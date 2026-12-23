@@ -961,6 +961,156 @@ public class PSDeveloperMessagesTmxParityTest {
     }
   }
 
+  /**
+   * #8932 (Erlang-fix round 4, codex pass 2 [P2]): {@code Remove drops that handler} uses
+   * {@code drops} as a verb meaning discards/deletes the handler entry; most locales
+   * rendered liquid drops instead (de {@code Tropfen}, fr {@code suppressions}, es/it/pt
+   * gotas/gocce/gotas, pl krople, sv droppar, tr damlalar, uk краплі, ar قطرات, he טיפות,
+   * ja ドロップ). Corrected phrases mirror the locales that already translate the verb
+   * sense in the sibling stylesheet TU (de/fr) and the correct locales here (hi/ru/te/zh);
+   * the cache must not resurrect the liquid-drops phrases. lou has no cache entry, as
+   * before, so its TMX segment is pinned by the same phrase asserts without a cache check.
+   */
+  @Test
+  public void commandHandlerRemoveDropsTranslation_matchesHandlerRemovalSense() throws Exception {
+    String appFlow = "Command-handler default application-flow redirects (Workbench System Def application flo"
+        + "w). Save acquires and releases the system-definition lock. Remove drops that handler. At"
+        + " least one handler is required. Empty href keeps an empty default path. Expand Condition"
+        + "als to add, edit, reorder, or remove conditional redirect entries and their variable/ope"
+        + "rator/value rule clauses.";
+    String stylesheets = "Command-handler default stylesheet associations (Workbench System Def stylesheets). Save"
+        + " acquires and releases the system-definition lock. Blank href or Remove drops that handl"
+        + "er. At least one handler is required. Expand Conditionals to add, edit, reorder, or remo"
+        + "ve conditional stylesheet entries and their variable/operator/value rule clauses.";
+    Map<String, String[]> phrasesByTuAndLang = new LinkedHashMap<>();
+    // lang -> {wrongPhrase, correctedPhrase} per TU, in FIX order below.
+    phrasesByTuAndLang.put(appFlow + "\n" + "ar", new String[] {"إزالة قطرات هذا المعالج.", "إزالة هذا المعالج."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "bn", new String[] {"ড্রপস যে হ্যান্ডলার সরান.", "সেই হ্যান্ডলারটি সরান."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "de", new String[] {"Entfernen Sie Tropfen, die der Handler entfernt.", "Entfernen löscht diesen Handler."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "es", new String[] {"Quitar las gotas de ese manejador.", "Quitar elimina ese controlador."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "fr", new String[] {"Supprimez les suppressions de ce gestionnaire.", "Supprimer supprime ce gestionnaire."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "he", new String[] {"הסר את הטיפות המטפל הזה.", "הסר את המטפל הזה."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "it", new String[] {"Rimuovi le gocce da quel gestore.", "Rimuovi quel gestore."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "ja-jp", new String[] {"ハンドラーのドロップを削除します。", "そのハンドラーを削除します。"});
+    phrasesByTuAndLang.put(appFlow + "\n" + "lou", new String[] {"Wété drops sa handler.", "Wété sa handler."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "nb", new String[] {"Fjern dråper som behandler.", "Fjern behandleren."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "nl", new String[] {"Verwijder druppels die handler.", "Verwijder de handler."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "pl", new String[] {"Usuń krople tego handlera.", "Usuń tego handlera."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "pt", new String[] {"Remova as gotas desse manipulador.", "Remova esse manipulador."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "sv", new String[] {"Ta bort droppar som hanteraren.", "Ta bort hanteraren."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "tr", new String[] {"İşleyicinin damlalarını kaldırın.", "İşleyiciyi kaldırın."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "uk", new String[] {"Видаліть краплі цього обробника.", "Видаліть цей обробник."});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "ar", new String[] {"فارغ href أو قم بإزالة القطرات التي يحملها المعالج.", "فارغ href أو إزالة هذا المعالج."});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "bn", new String[] {"খালি href বা যে হ্যান্ডলার ড্রপ সরান.", "খালি href বা সেই হ্যান্ডলারটি সরান."});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "he", new String[] {"ריק href או הסר טיפות המטפל הזה.", "ריק href או הסר את המטפל הזה."});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "hi", new String[] {"खाली href या उस हैंडलर की बूंदों को हटा दें।", "खाली href या उस हैंडलर को हटा दें।"});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "lou", new String[] {"Blank href oswa Wété drops sa handler.", "Blank href oswa Wété sa handler."});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "nb", new String[] {"Blank href eller Fjern dråper som behandler.", "Blank href eller Fjern behandleren."});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "nl", new String[] {"Leeg href of Verwijder druppels die handler.", "Leeg href of Verwijder de handler."});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "tr", new String[] {"İşleyicinin damlalarını kaldır.", "İşleyiciyi kaldır."});
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String[]> entry : phrasesByTuAndLang.entrySet()) {
+      String[] parts = entry.getKey().split("\n", -1);
+      String tuid = PREFIX + parts[0];
+      String lang = parts[1];
+      Map<String, String> tu = segments.get(tuid);
+      assertNotNull(tu, "DeveloperUi.tmx missing " + tuid);
+      String seg = tu.get(lang);
+      assertNotNull(seg, "DeveloperUi.tmx " + lang + " segment missing for " + tuid);
+      assertTrue(
+          seg.contains(entry.getValue()[1]),
+          "DeveloperUi.tmx " + lang + " segment must carry handler-removal phrase: "
+              + entry.getValue()[1]);
+      assertFalse(
+          seg.contains(entry.getValue()[0]),
+          "DeveloperUi.tmx " + lang + " segment resurrected liquid-drops phrase: "
+              + entry.getValue()[0]);
+      if (!"lou".equals(lang)) {
+        assertTrue(
+            cache.contains(entry.getValue()[1]),
+            "i18n_translate.json must contain corrected handler-removal phrase for " + lang);
+        assertFalse(
+            cache.contains(entry.getValue()[0]),
+            "i18n_translate.json resurrected liquid-drops phrase for " + lang);
+      }
+    }
+  }
+
+  /**
+   * #8932 (Erlang-fix round 4, codex pass 2 [P2]): {@code the set is locked} in the
+   * auto-translations save errors denotes the locked translation set; fr/it/nl rendered
+   * a locked device (appareil/apparecchio/toestel) in both lock TUs. Corrected segments
+   * name the set (fr ensemble, it insieme, nl set — the loanword already used by
+   * de/he/hi/ja/nb/sv/te/tr) and the checked-in cache agrees. Mirrors {@link
+   * #wellFormedXmlSaveAnywayTranslation_matchesFileSaveSenseAndCache()}.
+   */
+  @Test
+  public void autoTranslationsLockedSetTranslation_matchesSetSenseAndCache() throws Exception {
+    String en1 = "Could not save auto-translations; the set is locked.";
+    String en2 = "Could not save locale auto-translations; the set is locked.";
+    Map<String, String> expected1 = new LinkedHashMap<>();
+    Map<String, String> wrongSense1 = new LinkedHashMap<>();
+    expected1.put("fr", "Impossible d'enregistrer les traductions automatiques ; l'ensemble est verrouillé.");
+    wrongSense1.put("fr", "Impossible d'enregistrer les traductions automatiques ; l'appareil est verrouillé.");
+    expected1.put("it", "Impossibile salvare le traduzioni automatiche; l'insieme è bloccato.");
+    wrongSense1.put("it", "Impossibile salvare le traduzioni automatiche; l'apparecchio è bloccato.");
+    expected1.put("nl", "Kon automatische vertalingen niet opslaan; de set is vergrendeld.");
+    wrongSense1.put("nl", "Kon automatische vertalingen niet opslaan; het toestel is vergrendeld.");
+    Map<String, String> expected2 = new LinkedHashMap<>();
+    Map<String, String> wrongSense2 = new LinkedHashMap<>();
+    expected2.put("fr", "Impossible d'enregistrer les traductions automatiques des paramètres régionaux ; l'ensem" + "ble est verrouillé.");
+    wrongSense2.put("fr", "Impossible d'enregistrer les traductions automatiques des paramètres régionaux ; l'appar" + "eil est verrouillé.");
+    expected2.put("it", "Impossibile salvare le traduzioni automatiche delle impostazioni locali; l'insieme è blo" + "ccato.");
+    wrongSense2.put("it", "Impossibile salvare le traduzioni automatiche delle impostazioni locali; l'apparecchio è" + " bloccato.");
+    expected2.put("nl", "Kan lokale automatische vertalingen niet opslaan; de set is vergrendeld.");
+    wrongSense2.put("nl", "Kan lokale automatische vertalingen niet opslaan; het toestel is vergrendeld.");
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    Map<String, String> tu1 = segments.get(PREFIX + en1);
+    assertNotNull(tu1, "DeveloperUi.tmx missing " + PREFIX + en1);
+    assertEquals(en1, tu1.get("en-us"));
+    for (Map.Entry<String, String> entry : expected1.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu1.get(entry.getKey()),
+          "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+    for (Map.Entry<String, String> entry : expected1.entrySet()) {
+      String key = translateCacheKey(en1, entry.getKey());
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + entry.getValue() + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry must be the set segment");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongSense1.get(entry.getKey()) + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry resurrected locked-device sense");
+    }
+    Map<String, String> tu2 = segments.get(PREFIX + en2);
+    assertNotNull(tu2, "DeveloperUi.tmx missing " + PREFIX + en2);
+    assertEquals(en2, tu2.get("en-us"));
+    for (Map.Entry<String, String> entry : expected2.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu2.get(entry.getKey()),
+          "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+    for (Map.Entry<String, String> entry : expected2.entrySet()) {
+      String key = translateCacheKey(en2, entry.getKey());
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + entry.getValue() + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry must be the set segment");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongSense2.get(entry.getKey()) + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry resurrected locked-device sense");
+    }
+  }
+
   private static Map<String, List<String>> loadDeveloperEnSegments(Document doc) {
     Map<String, List<String>> enSegsByTuid = new LinkedHashMap<>();
     NodeList tus = doc.getElementsByTagName("tu");
