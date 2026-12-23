@@ -447,14 +447,18 @@ export function LogsSection({
 
       {confirmPurge && (
         <div role="dialog" aria-modal="true" style={{ marginTop: 12 }}>
-          <p>Confirm purge of {selected.size} log(s)?</p>
+          <p>
+            {message(MSG.PUBLISH.SECTIONS.LOGS.PURGE_CONFIRM_PROMPT, [
+              selected.size,
+            ])}
+          </p>
           <button
             type="button"
             style={buttonStyle}
             onClick={() => void onPurgeConfirmed()}
             data-testid="publish-logs-purge-confirm"
           >
-            Confirm
+            {message(MSG.PUBLISH.SECTIONS.LOGS.PURGE_CONFIRM)}
           </button>
           <button
             type="button"
@@ -462,7 +466,7 @@ export function LogsSection({
             onClick={() => setConfirmPurge(false)}
             data-testid="publish-logs-purge-cancel"
           >
-            Cancel
+            {message(MSG.PUBLISH.SECTIONS.LOGS.PURGE_CANCEL)}
           </button>
         </div>
       )}

@@ -38,6 +38,7 @@ const {
   isPubstatusLogsUrl,
   isKnownPublishConsoleNoise,
 } = require("../helpers/publishing-logs-filter");
+const { proofScreenshot } = require("../helpers/proof-shot");
 
 const ROWS = [
   {
@@ -190,8 +191,21 @@ test.describe("PublishingShell Logs table, filters, and purge (#8900)", () => {
     await expect(purgeButton).toBeEnabled();
 
     // Cancel: dialog closes, no purge POST, selection and row survive.
+    // Prompt + button labels are TMX-resolved (#8921); en cell text pins
+    // the English catalog copy behind the publish-logs-purge testids.
     await purgeButton.click();
     await expect(page.getByRole("dialog")).toContainText(/Confirm purge of 1/i);
+    await expect(page.getByTestId("publish-logs-purge-confirm")).toHaveText(
+      "Confirm",
+    );
+    await expect(page.getByTestId("publish-logs-purge-cancel")).toHaveText(
+      "Cancel",
+    );
+    // Live-proof capture of the purge dialog surface (#8921).
+    await proofScreenshot(
+      page.getByRole("dialog"),
+      "issue-8921-logs-purge.png",
+    );
     await page.getByTestId("publish-logs-purge-cancel").click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(state.purgeRequests, "cancel must not post a purge").toEqual([]);

@@ -1427,6 +1427,15 @@ GADGET_DESC_DASHBOARD_CONFIG:
         SELECT_LOG_ARIA: "perc.ui.publish.sections.logs@select log {0}",
         SERVER_ID: "perc.ui.publish.sections.logs@Server id",
         DAYS: "perc.ui.publish.sections.logs@Days",
+        /** Purge-dialog prompt; {0} is the selected log count (#8921). */
+        PURGE_CONFIRM_PROMPT:
+          "perc.ui.publish.sections.logs@Confirm purge of {0} log(s)?",
+        /** Purge-dialog Confirm button (#8921); generic publish.modern TU. */
+        PURGE_CONFIRM: "perc.ui.publish.modern@Confirm",
+        /** Purge-dialog Cancel button (#8921); reuses the catalogued
+         * publish.modern Cancel TU (alias pattern of
+         * PUBLISH_CREATE_SITE_CANCEL / PUBLISH_DELIVERY_ACTION_CANCEL). */
+        PURGE_CANCEL: "perc.ui.publish.modern@Cancel",
       },
       RUNTIME: {
         SITE: "perc.ui.publish.title@Site",
