@@ -1284,6 +1284,92 @@ public class PSDeveloperMessagesTmxParityTest {
         "DeveloperUi.tmx H-L technical examples were translated: " + offenders);
   }
 
+  /**
+   * Batch 3 (#8898) closed-vocabulary lowercase mode literals embedded in H-L guidance
+   * prose, mirroring the #8911/#8897 closed-vocabulary precedent (PipelineTransactionMode
+   * none/row/all): icon strategy modes {@code none}/{@code specified}/{@code
+   * fromFileField} ({@code contentTypesApi.CONTENT_TYPE_ICON_FROM_FILE_FIELD} and the
+   * none/specified/fromFileField source validation) and the choice catalog "Type none"
+   * clear token. These are values a user types or selects; they must stay byte-identical
+   * in every locale while surrounding prose is translated.
+   */
+  private static final Map<String, List<String>> BATCH3_MODE_LITERALS_BY_EN =
+      new LinkedHashMap<>();
+
+  static {
+    BATCH3_MODE_LITERALS_BY_EN.put(
+        PREFIX
+            + "Lock to edit. none clears the icon. specified is a file path or name. fromFi"
+            + "leField is a file field name. Save writes while the lock is held and does no"
+            + "t unlock. This chrome does not upload icon binaries.",
+        List.of("none", "specified", "fromFileField"));
+    BATCH3_MODE_LITERALS_BY_EN.put(
+        PREFIX
+            + "Icon uploaded and set to specified.",
+        List.of("specified"));
+    BATCH3_MODE_LITERALS_BY_EN.put(
+        PREFIX
+            + "Lock to edit display-control parameter values and the choice catalog for the"
+            + " selected field, then save. Save replaces property values. Unchanged catalog"
+            + "s are omitted so they are not cleared. Type none clears the catalog. Save do"
+            + "es not unlock.",
+        List.of("none"));
+    BATCH3_MODE_LITERALS_BY_EN.put(
+        PREFIX
+            + "Lock to edit. none clears the icon. specified is a file path or name. fromFi"
+            + "leField is a file field name. Save writes while the lock is held and does no"
+            + "t unlock. Upload a binary icon (.png, .gif, .jpg, .jpeg, .ico) to store it u"
+            + "nder rx_resources/images/ContentTypeIcons/ and set specified.",
+        List.of("none", "specified", "fromFileField"));
+    BATCH3_MODE_LITERALS_BY_EN.put(
+        PREFIX
+            + "Lock to set or clear this field's choice source (none, local list, keyword, "
+            + "lookup, or table). Properties-only save leaves the catalog unchanged. Type n"
+            + "one clears it.",
+        List.of("none"));
+  }
+
+  /** Issue #8898: H-L closed-vocabulary mode literals stay byte-identical in all 21 locales. */
+  @Test
+  public void batch3DeveloperTranslations_preserveModeLiterals() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, List<String>> entry : BATCH3_MODE_LITERALS_BY_EN.entrySet()) {
+      String tuid = entry.getKey();
+      Map<String, String> byLang = segsByTuid.get(tuid);
+      if (byLang == null) {
+        offenders.add(tuid + " [missing TU]");
+        continue;
+      }
+      String en = byLang.get("en-us");
+      for (String literal : entry.getValue()) {
+        if (en == null || !containsAsToken(en, literal)) {
+          offenders.add(tuid + " [en-us] source segment no longer carries literal: " + literal);
+        }
+      }
+      for (String lang : BATCH3_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        for (String literal : entry.getValue()) {
+          if (seg == null || !containsAsToken(seg, literal)) {
+            offenders.add(tuid + " [" + lang + "] missing mode literal " + literal);
+          }
+        }
+      }
+    }
+    assertTrue(
+        BATCH3_MODE_LITERALS_BY_EN.size() >= 5,
+        "Expected at least 5 H-L Developer mode-literal keys, got "
+            + BATCH3_MODE_LITERALS_BY_EN.size());
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx H-L translations altered mode literals (must stay byte-identical): "
+            + offenders);
+  }
+
   private static List<String> resolveBatch3Scope8898(Set<String> developerTuids) {
     return developerTuids.stream()
         .filter(tuid -> tuid.startsWith(PREFIX))
