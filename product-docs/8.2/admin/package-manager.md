@@ -11,6 +11,21 @@ tags: [admin, packages, operations]
 
 Administrators can inspect, upload, export, and manage installed CMS packages in the React Admin UI under **Admin → Packages** (`/cm/app/admin/packages`). Access to **Admin → Packages** requires the **Admin** role.
 
+## Permissions, Statuses, and Lock States
+
+Every Package Manager action — listing packages, uploading, verifying, reapplying configuration or visibility, converting to source, uninstalling, building packages, and editing visibility — requires the **Admin** role (the server also requires the Admin access level to install an uploaded archive). Non-admin users cannot open the tab.
+
+Each row carries four independent state fields:
+
+| Field | Values | Meaning |
+|---|---|---|
+| **Package Status** | `Success`, `Error`, `Uninstall` | Whether the package installed cleanly, failed, or was already uninstalled. `Uninstall` rows render muted and cannot be selected. |
+| **Config Status** | `Success`, `Error`, `None` | Whether the package's configuration was applied without errors. |
+| **Category** | `System`, `User` | System packages ship with the product and cannot be uninstalled from this UI; user packages were installed (or built) locally. |
+| **Lock Status** | `Locked`, `Unlocked` | Locked packages cannot be converted back to source (**Convert to Source** stays disabled). |
+
+While an operation runs, the affected dialog shows a progress status (`role="status"`); failures appear inline as an error banner (`role="alert"`) in the dialog or at the top of the section, and the operation can be retried without leaving the page.
+
 ## Packages Table
 
 The **Packages** tab lists installed packages returned by the server (`/services/pkgmgt/packages.json`), including:
@@ -57,7 +72,46 @@ Select one installed package in the **Packages** table and select **View Element
 
 ## Export a Package as `.ppkg`
 
-Select one installed package and select **Export .ppkg**. The server builds an export archive with the deployment export job and streams it back as an `application/octet-stream` attachment; the browser downloads it as `<package-name>.ppkg`. A success banner reports the exported filename, and export failures appear as an error banner.
+Select one installed package and select **Export .ppkg**. The server builds an export archive with the deployment export job and streams it back as an `application/octet-stream` attachment; the browser downloads it as `<package-name>.ppkg`. The download name comes from the server `Content-Disposition` header when present, with unsafe filename characters replaced by `_` and a `.ppkg` suffix guaranteed. A success banner reports the exported filename, and export failures appear as an error banner.
+
+## Uninstall a Package
+
+Select one **User** package (the **Uninstall** action is disabled for `System` packages) and select **Uninstall**. Before removing anything, the UI checks the package dependencies on the server:
+
+1. If other objects depend on the package, a dependency-warning step lists each server message (package name, type, and body) and asks you to confirm before proceeding.
+2. If nothing depends on the package, the uninstall runs immediately.
+3. On completion the package list refreshes and the package shows with status `Uninstall` (muted, unselectable) until it is purged from the registry by other means.
+
+**Convert to Source** follows the same single-package pattern: select one `Unlocked` package, confirm the prompt, and the deployed package is converted back to a source package on the server; the list refreshes on success.
+
+## REST Endpoints
+
+The Package Manager UI drives the `PSPackageService` JAX-RS endpoints under `/services/pkgmgt/`:
+
+| Endpoint | Used by |
+|---|---|
+| `GET /services/pkgmgt/packages.json` | Packages table |
+| `GET /services/pkgmgt/packageElements.json?packageName=…` | **View Elements** dialog |
+| `GET /services/pkgmgt/validationResults.json?packageName=…` | **Verify** report |
+| `POST /services/pkgmgt/installPackage.json` (multipart) | **Upload & Install .ppkg** |
+| `GET /services/pkgmgt/exportPackage?packageName=…` | **Export .ppkg** download |
+| `GET /services/pkgmgt/reapplyConfigs.json?packageNames=…` | **Reapply Configuration** |
+| `GET /services/pkgmgt/reapplyVisibility.json?packageNames=…` | **Reapply Visibility** |
+| `POST /services/pkgmgt/checkPackageDependencies.json?packageName=…` | Uninstall dependency check |
+| `POST /services/pkgmgt/uninstallPackage.json?packageName=…` | **Uninstall** |
+| `POST /services/pkgmgt/convertPackage.json?packageName=…` | **Convert to Source** |
+| `GET /services/pkgmgt/builderTypes.json`, `GET /services/pkgmgt/builderObjects.json?type=…` | Package Builder pickers |
+| `POST /services/pkgmgt/resolveBuilderDependencies.json` | **Preview Dependencies** |
+| `POST /services/pkgmgt/buildPackage` | **Build & Download .ppkg** |
+| `GET /services/pkgmgt/packageCommunities.json`, `GET /services/pkgmgt/communityPackages.json` | Visibility tab lists |
+| `POST /services/pkgmgt/updatePackageCommunities.json`, `POST /services/pkgmgt/updateCommunityPackages.json` | **Save Visibility** |
+
+## Troubleshooting
+
+- **Upload rejected before install:** the dialog stays open and shows the server's validation message verbatim. Check the `.ppkg` extension, that the file name carries no path segments, that the payload is a non-empty ZIP-compatible archive, and that it is no larger than 100 MB.
+- **Verify reports failures:** open **Verify** on the package and read the server validation report; fix the reported design objects, then re-verify or reapply.
+- **Uninstall blocked by dependencies:** the dependency-warning step names the dependent messages returned by the server — remove or repoint those dependents first, then uninstall.
+- **Empty table or missing package:** confirm the **Category** filter is not hiding it, then **Refresh**; a package with status `Uninstall` stays listed (muted) and cannot be re-selected.
 
 ## Create a Package with Package Builder
 
