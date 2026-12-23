@@ -36827,5 +36827,10 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Context menu">
       <tuv xml:lang="en-us"><seg>Context menu</seg></tuv>
     <tuv xml:lang="lou"><seg>Context menu</seg></tuv></tu>
+    <!-- #8921 (parent #4530): LogsSection purge-dialog prompt + Confirm button externalized (en-us only, #8823 pattern; Cancel reuses the existing perc.ui.publish.modern@Cancel TU, non-en back-fill via i18n_translate.py). -->
+    <tu tuid="perc.ui.publish.sections.logs@Confirm purge of {0} log(s)?">
+      <tuv xml:lang="en-us"><seg>Confirm purge of {0} log(s)?</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.modern@Confirm">
+      <tuv xml:lang="en-us"><seg>Confirm</seg></tuv></tu>
   </body>
 </tmx>
