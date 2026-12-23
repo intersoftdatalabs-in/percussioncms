@@ -58,8 +58,8 @@ the full workflow, including its step list. The catalog-level fields are:
 Saving keeps the **Name**, **Default**, and **Staging Role** columns accurate;
 server failures appear in an error banner at the top of the tab and the editor
 stays open. **Delete** asks for confirmation naming the workflow, and the
-default workflow's **Delete** button is disabled — clear the default flag on
-another workflow first if you must remove it.
+default workflow's **Delete** button is disabled. To remove it, edit another
+workflow, enable **Make default**, save, then delete the former default.
 
 ### Roles and Users tabs
 
