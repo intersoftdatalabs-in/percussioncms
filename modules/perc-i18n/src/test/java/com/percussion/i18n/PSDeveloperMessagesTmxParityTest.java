@@ -821,6 +821,146 @@ public class PSDeveloperMessagesTmxParityTest {
     }
   }
 
+  /**
+   * #8932 (Erlang re-review round 4): the {@code Configure result-pager settings}:
+   * {@code page caps} denotes pagination limits (the Max pages / Max page links
+   * settings in PipelineDetailPanel), not capital letters. fr/nl rendered capital
+   * letters ({@code majuscules de page}/{@code paginahoofdletters}); ar/de/he/nb/pl/sv/tr/uk
+   * rendered lids, roofs, headings/titles, capsules, or the top of the page; bn/hi/ja-jp/te/lou
+   * kept transliterated English caps. All fifteen now use the limit word attested for
+   * that locale elsewhere in DeveloperUi.tmx (e.g. bn সীমা, hi सीमाएँ, te పరిమితులు, uk обмеження)
+   * and the checked-in translate cache agrees (lou has no cache entry, as before), so a
+   * re-translate cannot resurrect the wrong sense. Mirrors {@link
+   * #wellFormedXmlSaveAnywayTranslation_matchesFileSaveSenseAndCache()}.
+   */
+  @Test
+  public void pagerHintPageCapsTranslation_matchesPageLimitSenseAndCache() throws Exception {
+    String en =
+        "Configure result-pager settings for the selected resource: page size, page caps, and order"
+            + "ed sort columns. Paging is a query-path concern — -1 means all rows or all pages.";
+    Map<String, String> expected = new LinkedHashMap<>();
+    expected.put("ar", "قم بتكوين إعدادات جهاز استدعاء النتائج للمورد المحدد: حجم الصفحة، وحدود الصفحات، وأعمدة "
+        + "الفرز المرتبة. يعد الترحيل أحد اهتمامات مسار الاستعلام - -1 يعني جميع الصفوف أو جميع الص"
+        + "فحات.");
+    expected.put("bn", "নির্বাচিত সংস্থানগুলির জন্য ফলাফল-পেজার সেটিংস কনফিগার করুন: পৃষ্ঠার আকার, পৃষ্ঠার সীমা,"
+        + " এবং সাজানো কলামগুলি। পেজিং একটি কোয়েরি-পাথ উদ্বেগ — -1 মানে সমস্ত সারি বা সমস্ত পৃষ্ঠা"
+        + "৷");
+    expected.put("de", "Konfigurieren Sie die Ergebnissepager-Einstellungen für die ausgewählte Ressource: Seite"
+        + "ngröße, Seitengrenzen und geordnete Sortierspalten. Paging ist ein Problem des Abfragepf"
+        + "ads – -1 bedeutet alle Zeilen oder alle Seiten.");
+    expected.put("fr", "Configurez les paramètres du pager de résultats pour la ressource sélectionnée : taille "
+        + "de page, limites de page et colonnes de tri ordonnées. La pagination est un problème de "
+        + "chemin de requête — -1 signifie toutes les lignes ou toutes les pages.");
+    expected.put("he", "הגדר הגדרות של דף תוצאות עבור המשאב הנבחר: גודל עמוד, מגבלות עמוד ועמודות מיון מסודרות. "
+        + "ההחלפה היא עניין של נתיב שאילתה - -1 פירושו כל השורות או כל הדפים.");
+    expected.put("hi", "चयनित संसाधन के लिए परिणाम-पेजर सेटिंग्स कॉन्फ़िगर करें: पृष्ठ आकार, पृष्ठ सीमाएँ, और क्"
+        + "रमबद्ध सॉर्ट कॉलम। पेजिंग एक क्वेरी-पथ चिंता का विषय है - -1 का अर्थ है सभी पंक्तियाँ या"
+        + " सभी पृष्ठ।");
+    expected.put("ja-jp", "選択したリソースの結果ページャー設定 (ページ サイズ、ページ上限、順序付けされた並べ替え列) を構成します。ページングは​​クエリ パスの問題です。-1 はすべての行またはす"
+        + "べてのページを意味します。");
+    expected.put("lou", "Configure result-pager réglaj pou la chwazi resource: paj size, paj limit, épi ordered s"
+        + "ort columns. Paging sé yon query-path concern — -1 means tout rows oswa tout pages.");
+    expected.put("nb", "Konfigurer innstillinger for resultatsøker for den valgte ressursen: sidestørrelse, side"
+        + "grenser og sorteringskolonner. Personsøking er et problem med søkebane — -1 betyr alle r"
+        + "ader eller alle sider.");
+    expected.put("nl", "Configureer de resultatenpagerinstellingen voor de geselecteerde bron: paginagrootte, pa"
+        + "ginalimieten en geordende sorteerkolommen. Paging is een probleem met het zoekpad — -1 b"
+        + "etekent alle rijen of alle pagina's.");
+    expected.put("pl", "Skonfiguruj ustawienia pagera wyników dla wybranego zasobu: rozmiar strony, limity stron"
+        + " i uporządkowane kolumny sortowania. Stronicowanie dotyczy ścieżki zapytania — -1 oznacz"
+        + "a wszystkie wiersze lub wszystkie strony.");
+    expected.put("sv", "Konfigurera inställningar för resultatsökare för den valda resursen: sidstorlek, sidgrän"
+        + "ser och ordnade sorteringskolumner. Personsökning är en fråga om sökväg — -1 betyder all"
+        + "a rader eller alla sidor.");
+    expected.put("te", "ఎంచుకున్న వనరు కోసం రిజల్ట్-పేజర్ సెట్టింగ్‌లను కాన్ఫిగర్ చేయండి: పేజీ పరిమాణం, పేజీ పరి"
+        + "మితులు మరియు ఆర్డర్ చేసిన క్రమబద్ధమైన నిలువు వరుసలు. పేజింగ్ అనేది క్వెరీ-పాత్ ఆందోళన — "
+        + "-1 అంటే అన్ని అడ్డు వరుసలు లేదా అన్ని పేజీలు.");
+    expected.put("tr", "Seçilen kaynak için sonuç çağrı cihazı ayarlarını yapılandırın: sayfa boyutu, sayfa limi"
+        + "tleri ve sıralı sıralama sütunları. Sayfalama bir sorgu yolu sorunudur — -1 tüm satırlar"
+        + " veya tüm sayfalar anlamına gelir.");
+    expected.put("uk", "Налаштуйте параметри пейджера результатів для вибраного ресурсу: розмір сторінки, обмеже"
+        + "ння сторінок та впорядковане сортування стовпців. Розбиття сторінок є проблемою шляху за"
+        + "питу — -1 означає всі рядки або всі сторінки.");
+    Map<String, String> wrongSense = new LinkedHashMap<>();
+    wrongSense.put("ar", "قم بتكوين إعدادات جهاز استدعاء النتائج للمورد المحدد: حجم الصفحة، وأحرف استهلالية الصفحا"
+        + "ت، وأعمدة الفرز المرتبة. يعد الترحيل أحد اهتمامات مسار الاستعلام - -1 يعني جميع الصفوف أ"
+        + "و جميع الصفحات.");
+    wrongSense.put("bn", "নির্বাচিত সংস্থানগুলির জন্য ফলাফল-পেজার সেটিংস কনফিগার করুন: পৃষ্ঠার আকার, পৃষ্ঠার ক্যাপ"
+        + "স, এবং সাজানো কলামগুলি। পেজিং একটি কোয়েরি-পাথ উদ্বেগ — -1 মানে সমস্ত সারি বা সমস্ত পৃষ্"
+        + "ঠা৷");
+    wrongSense.put("de", "Konfigurieren Sie die Ergebnissepager-Einstellungen für die ausgewählte Ressource: Seite"
+        + "ngröße, Seitendeckel und geordnete Sortierspalten. Paging ist ein Problem des Abfragepfa"
+        + "ds – -1 bedeutet alle Zeilen oder alle Seiten.");
+    wrongSense.put("fr", "Configurez les paramètres du pager de résultats pour la ressource sélectionnée : taille "
+        + "de page, majuscules de page et colonnes de tri ordonnées. La pagination est un problème "
+        + "de chemin de requête — -1 signifie toutes les lignes ou toutes les pages.");
+    wrongSense.put("he", "הגדר הגדרות של דף תוצאות עבור המשאב הנבחר: גודל עמוד, כותרות עמוד ועמודות מיון מסודרות. "
+        + "ההחלפה היא עניין של נתיב שאילתה - -1 פירושו כל השורות או כל הדפים.");
+    wrongSense.put("hi", "चयनित संसाधन के लिए परिणाम-पेजर सेटिंग्स कॉन्फ़िगर करें: पृष्ठ आकार, पृष्ठ कैप्स, और क्र"
+        + "मबद्ध सॉर्ट कॉलम। पेजिंग एक क्वेरी-पथ चिंता का विषय है - -1 का अर्थ है सभी पंक्तियाँ या "
+        + "सभी पृष्ठ।");
+    wrongSense.put("ja-jp", "選択したリソースの結果ページャー設定 (ページ サイズ、ページ キャップ、順序付けされた並べ替え列) を構成します。ページングは​​クエリ パスの問題です。-1 はすべての行ま"
+        + "たはすべてのページを意味します。");
+    wrongSense.put("lou", "Configure result-pager réglaj pou la chwazi resource: paj size, paj caps, épi ordered so"
+        + "rt columns. Paging sé yon query-path concern — -1 means tout rows oswa tout pages.");
+    wrongSense.put("nb", "Konfigurer innstillinger for resultatsøker for den valgte ressursen: sidestørrelse, side"
+        + "tak og sorteringskolonner. Personsøking er et problem med søkebane — -1 betyr alle rader"
+        + " eller alle sider.");
+    wrongSense.put("nl", "Configureer de resultatenpagerinstellingen voor de geselecteerde bron: paginagrootte, pa"
+        + "ginahoofdletters en geordende sorteerkolommen. Paging is een probleem met het zoekpad — "
+        + "-1 betekent alle rijen of alle pagina's.");
+    wrongSense.put("pl", "Skonfiguruj ustawienia pagera wyników dla wybranego zasobu: rozmiar strony, tytuły stron"
+        + " i uporządkowane kolumny sortowania. Stronicowanie dotyczy ścieżki zapytania — -1 oznacz"
+        + "a wszystkie wiersze lub wszystkie strony.");
+    wrongSense.put("sv", "Konfigurera inställningar för resultatsökare för den valda resursen: sidstorlek, sidkaps"
+        + "lar och ordnade sorteringskolumner. Personsökning är en fråga om sökväg — -1 betyder all"
+        + "a rader eller alla sidor.");
+    wrongSense.put("te", "ఎంచుకున్న వనరు కోసం రిజల్ట్-పేజర్ సెట్టింగ్‌లను కాన్ఫిగర్ చేయండి: పేజీ పరిమాణం, పేజీ క్య"
+        + "ాప్‌లు మరియు ఆర్డర్ చేసిన క్రమబద్ధమైన నిలువు వరుసలు. పేజింగ్ అనేది క్వెరీ-పాత్ ఆందోళన — "
+        + "-1 అంటే అన్ని అడ్డు వరుసలు లేదా అన్ని పేజీలు.");
+    wrongSense.put("tr", "Seçilen kaynak için sonuç çağrı cihazı ayarlarını yapılandırın: sayfa boyutu, sayfa kapa"
+        + "kları ve sıralı sıralama sütunları. Sayfalama bir sorgu yolu sorunudur — -1 tüm satırlar"
+        + " veya tüm sayfalar anlamına gelir.");
+    wrongSense.put("uk", "Налаштуйте параметри пейджера результатів для вибраного ресурсу: розмір сторінки, верхню"
+        + " частину сторінки та впорядковане сортування стовпців. Розбиття сторінок є проблемою шля"
+        + "ху запиту — -1 означає всі рядки або всі сторінки.");
+
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Map<String, String> tu = segments.get(PREFIX + en);
+    assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+    assertEquals(en, tu.get("en-us"));
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu.get(entry.getKey()), "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      if ("lou".equals(entry.getKey())) {
+        // lou has no checked-in translate-cache entry (pre-existing); the exact TMX
+        // assert above still pins its segment.
+        continue;
+      }
+      String key = translateCacheKey(en, entry.getKey());
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + entry.getValue() + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry must be the page-limit segment: "
+              + entry.getValue());
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongSense.get(entry.getKey()) + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry resurrected wrong-sense page caps: "
+              + wrongSense.get(entry.getKey()));
+    }
+  }
+
   private static Map<String, List<String>> loadDeveloperEnSegments(Document doc) {
     Map<String, List<String>> enSegsByTuid = new LinkedHashMap<>();
     NodeList tus = doc.getElementsByTagName("tu");
