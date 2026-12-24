@@ -433,13 +433,15 @@ test.describe("Design page template layout editor (#8395)", () => {
       ).toHaveAttribute("data-hovered", "true");
 
       // Undo/redo restore prior layout states (theme change round-trip).
+      // Include the "None" ("") option: a QA cell with a single installed
+      // theme still offers a distinct selectable theme value.
       const themeSelect = page.locator('[data-testid="design-layout-theme"]');
       const themeOptions = await themeSelect
         .locator("option")
-        .evaluateAll((opts) => opts.map((o) => o.value).filter((v) => v));
+        .evaluateAll((opts) => opts.map((o) => o.value));
       const currentTheme = await themeSelect.inputValue();
       const altTheme = themeOptions.find((value) => value !== currentTheme);
-      if (!altTheme) {
+      if (altTheme === undefined) {
         test.skip(true, "QA cell offers only one layout theme; cannot exercise undo");
         return;
       }
