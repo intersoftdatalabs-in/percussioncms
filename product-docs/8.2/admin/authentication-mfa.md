@@ -330,13 +330,16 @@ Selecting one starts an OpenID Connect Authorization Code flow with PKCE (`S256`
    invalid or replayed `state`, bad signature, wrong `iss`/`aud`/`exp`/`nbf`/`nonce`, or token
    endpoint rejection — returns the user to the sign-in page with a fixed error message and
    issues **no** CMS session.
-4. Claims map to a CMS account in this order: `preferred_username`, then a valid `email`, then
-   `sub`. Claim-role mappings (for example `groups` containing `cms-editors` → CMS role
-   `Editor`; an empty external value matches any value of that claim) are canonicalized against
-   defined CMS roles. A pre-provisioned user (one that already holds at least one CMS role)
-   keeps those roles and gains any mapped roles. An unknown user is created only when
-   **Provision new users on first SSO sign-in (JIT)** is enabled **and** at least one CMS role
-   maps; the verified `email` claim is stored on the JIT account when present.
+4. Claims map to a CMS account in this order: `preferred_username`, then a valid `email` whose
+   `email_verified` claim is boolean `true`, then `sub`. An `email` claim with a missing or
+   false `email_verified` is never used to match an existing CMS account (sign-in falls through
+   to `sub` instead) and is not stored on a JIT account. Claim-role mappings (for example
+   `groups` containing `cms-editors` → CMS role `Editor`; an empty external value matches any
+   value of that claim) are canonicalized against defined CMS roles. A pre-provisioned user
+   (one that already holds at least one CMS role) keeps those roles and gains any mapped roles.
+   An unknown user is created only when **Provision new users on first SSO sign-in (JIT)** is
+   enabled **and** at least one CMS role maps; the verified `email` claim is stored on the JIT
+   account when present.
 
 Successful SSO sign-in creates the normal CMS session (including the interactive MFA policy
 and audit logging) and honors the post-login redirect validated by the login flow. SAML 2.0

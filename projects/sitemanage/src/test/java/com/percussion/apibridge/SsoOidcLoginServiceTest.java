@@ -51,6 +51,7 @@ import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -61,6 +62,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -318,11 +321,12 @@ class SsoOidcLoginServiceTest {
   }
 
   @Test
-  void userNameFallsBackToEmailThenSub() throws Exception {
+  void userNameFallsBackToVerifiedEmailThenSub() throws Exception {
     directory.roles.put("oidc-user@example.com", new LinkedHashSet<>(List.of("Contributor")));
     idp.extraClaims = new LinkedHashMap<>();
     idp.extraClaims.put("preferred_username", "bad name with spaces");
     idp.extraClaims.put("email", "oidc-user@example.com");
+    idp.extraClaims.put("email_verified", Boolean.TRUE);
     saveProvider("corp", oidcBody(false));
 
     PSSsoLoginStart start = startWithMatchingNonce();
@@ -330,6 +334,91 @@ class SsoOidcLoginServiceTest {
 
     assertEquals("oidc-user@example.com", result.userName());
     assertEquals(List.of("Contributor"), result.roles());
+  }
+
+  @Test
+  void unverifiedEmailClaimDoesNotMatchExistingAccountAndFallsThroughToSub() throws Exception {
+    // Regression (#8979 Erlang P1): an unverified email naming a pre-provisioned account must not
+    // authenticate as that account (even with JIT off); the login falls through to sub.
+    directory.roles.put("victim@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    directory.roles.put("subuser", new LinkedHashSet<>(List.of("Editor")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "bad name with spaces");
+    idp.extraClaims.put("email", "victim@example.com");
+    idp.extraClaims.put("email_verified", Boolean.FALSE);
+    idp.extraClaims.put("sub", "subuser");
+    saveProvider("corp", oidcBody(false));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("subuser", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(Set.of("Contributor"), directory.roles.get("victim@example.com"));
+  }
+
+  @Test
+  void missingEmailVerifiedClaimDoesNotMatchExistingAccount() throws Exception {
+    directory.roles.put("victim@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "bad name with spaces");
+    idp.extraClaims.put("email", "victim@example.com");
+    idp.extraClaims.put("email_verified", null);
+    idp.extraClaims.put("sub", "unknown-subject");
+    saveProvider("corp", oidcBody(false));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+    // Falls through to the unknown sub, which has no account and JIT is off.
+    assertEquals(ErrorCode.PROVISIONING_DENIED, ex.getErrorCode());
+    assertEquals(0, directory.setRolesCalls);
+    assertEquals(Set.of("Contributor"), directory.roles.get("victim@example.com"));
+  }
+
+  @Test
+  void jitUserDoesNotStoreUnverifiedEmail() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "jit-user");
+    idp.extraClaims.put("email", "jit-user@example.com");
+    idp.extraClaims.put("email_verified", Boolean.FALSE);
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("jit-user", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertFalse(directory.emails.containsKey("jit-user"));
+  }
+
+  @Test
+  void stalledDiscoveryBodyReadTimesOut() throws Exception {
+    // Regression (#8979 Erlang P2): response headers followed by a stalled body must fail at the
+    // body-read deadline instead of pinning the caller thread (short test deadline injected).
+    service =
+        new SsoOidcLoginService(
+            configAdaptor, directory, SsoOidcLoginService.defaultHttpClient(), Duration.ofMillis(500));
+    saveProvider("corp", oidcBody(true));
+    idp.stallDiscoveryBody = true;
+
+    long startNanos = System.nanoTime();
+    PSSsoLoginException ex = assertThrows(PSSsoLoginException.class, this::start);
+    long elapsedMillis = (System.nanoTime() - startNanos) / 1_000_000L;
+
+    assertEquals(ErrorCode.DISCOVERY_FAILED, ex.getErrorCode());
+    assertTrue(elapsedMillis < 5_000L, "stalled discovery read took too long: " + elapsedMillis + "ms");
+  }
+
+  @Test
+  void oversizedDiscoveryBodyIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true));
+    idp.oversizedDiscoveryBody = true;
+
+    PSSsoLoginException ex = assertThrows(PSSsoLoginException.class, this::start);
+    assertEquals(ErrorCode.DISCOVERY_FAILED, ex.getErrorCode());
   }
 
   // ------------------------------------------------------------------ rejections
@@ -598,6 +687,7 @@ class SsoOidcLoginServiceTest {
         Map.of(
             "preferred_username", "oidc-editor",
             "email", "oidc-editor@example.com",
+            "email_verified", Boolean.TRUE,
             "groups", List.of("qa-editors"));
 
     private final HttpServer server;
@@ -615,6 +705,9 @@ class SsoOidcLoginServiceTest {
     volatile boolean discoveryIssuerMismatch;
     volatile boolean crossOriginAuthorizationEndpoint;
     volatile boolean discoveryFails;
+    volatile boolean stallDiscoveryBody;
+    volatile boolean oversizedDiscoveryBody;
+    final CountDownLatch releaseStalledBody = new CountDownLatch(1);
 
     volatile boolean sawPkceVerifier;
     volatile String lastCodeVerifier;
@@ -638,6 +731,25 @@ class SsoOidcLoginServiceTest {
     }
 
     private void handleDiscovery(HttpExchange exchange) throws IOException {
+      if (stallDiscoveryBody) {
+        byte[] partial = "{\"issuer\":".getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(200, 1024);
+        try (OutputStream out = exchange.getResponseBody()) {
+          out.write(partial);
+          out.flush();
+          try {
+            releaseStalledBody.await(10, TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        }
+        return;
+      }
+      if (oversizedDiscoveryBody) {
+        respond(exchange, 200, "x".repeat(300 * 1024));
+        return;
+      }
       if (discoveryFails) {
         respond(exchange, 500, "{}");
         return;
@@ -704,7 +816,10 @@ class SsoOidcLoginServiceTest {
           claims.notBeforeTime(new java.util.Date(System.currentTimeMillis() + nbfOffsetMillis));
         }
         for (Map.Entry<String, Object> e : merged.entrySet()) {
-          claims.claim(e.getKey(), e.getValue());
+          // A null claim value in a test override means "claim absent" (e.g. no email_verified).
+          if (e.getValue() != null) {
+            claims.claim(e.getKey(), e.getValue());
+          }
         }
         SignedJWT jwt =
             new SignedJWT(
@@ -752,6 +867,7 @@ class SsoOidcLoginServiceTest {
 
     @Override
     public void close() {
+      releaseStalledBody.countDown();
       server.stop(0);
     }
   }

@@ -41,6 +41,7 @@ import com.percussion.services.auth.sso.PSSsoLoginStart;
 import com.percussion.services.auth.sso.PSSsoLoginState;
 import com.percussion.services.auth.sso.PSSsoProviderSummary;
 import com.percussion.system.utils.PSSiteManageBean;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -65,6 +66,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
@@ -94,7 +102,9 @@ import tools.jackson.databind.json.JsonMapper;
  * </ol>
  *
  * <p>Claim mapping: CMS user name comes from the first usable claim in {@code preferred_username},
- * {@code email}, {@code sub}. Roles come from the provider's configured {@link ClaimRoleMapping}
+ * {@code email} (only when {@code email_verified} is boolean {@code true}; fail-closed otherwise,
+ * falling through to {@code sub}), {@code sub}. Roles come from the provider's configured
+ * {@link ClaimRoleMapping}
  * rules, canonicalized against defined CMS roles. Existing CMS users keep their roles and gain
  * mapped roles; unknown users are provisioned only when JIT provisioning is enabled and at least
  * one CMS role maps. Role directory membership is checked by exact name (see {@link
@@ -123,6 +133,7 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
   private final transient SsoIdpConfigAdaptor configAdaptor;
   private final transient SsoRoleDirectory directory;
   private final transient HttpClient httpClient;
+  private final transient Duration responseReadTimeout;
 
   @Autowired
   public SsoOidcLoginService(SsoIdpConfigAdaptor configAdaptor) {
@@ -132,6 +143,18 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
   /** Package-visible constructor for isolated tests (mock IdP, fake role directory). */
   SsoOidcLoginService(
       SsoIdpConfigAdaptor configAdaptor, SsoRoleDirectory directory, HttpClient httpClient) {
+    this(configAdaptor, directory, httpClient, REQUEST_TIMEOUT);
+  }
+
+  /**
+   * Package-visible constructor for isolated tests, with an explicit IdP response-body read
+   * deadline (production uses {@link #REQUEST_TIMEOUT}).
+   */
+  SsoOidcLoginService(
+      SsoIdpConfigAdaptor configAdaptor,
+      SsoRoleDirectory directory,
+      HttpClient httpClient,
+      Duration responseReadTimeout) {
     if (configAdaptor == null) {
       throw new IllegalArgumentException("configAdaptor may not be null");
     }
@@ -141,6 +164,12 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     this.configAdaptor = configAdaptor;
     this.directory = directory;
     this.httpClient = httpClient != null ? httpClient : defaultHttpClient();
+    this.responseReadTimeout =
+        (responseReadTimeout == null
+                || responseReadTimeout.isZero()
+                || responseReadTimeout.isNegative())
+            ? REQUEST_TIMEOUT
+            : responseReadTimeout;
   }
 
   static HttpClient defaultHttpClient() {
@@ -544,10 +573,56 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     }
   }
 
-  private static byte[] readLimited(InputStream in, ErrorCode failureCode)
+  /**
+   * Reads an IdP response body with both a size cap ({@link #MAX_RESPONSE_BYTES}) and a read
+   * deadline. {@code BodyHandlers.ofInputStream()} lets {@code send()} return after the headers,
+   * so the request timeout alone does not bound the subsequent reads: an IdP that stalls mid-body
+   * would otherwise pin the servlet thread indefinitely. The actual reads run on a daemon worker;
+   * on deadline expiry (or interruption) the stream is closed to unblock that worker and the
+   * future is cancelled before failing closed.
+   */
+  private byte[] readLimited(InputStream in, ErrorCode failureCode)
+      throws IOException, PSSsoLoginException {
+    ThreadFactory threadFactory =
+        runnable -> {
+          Thread thread = new Thread(runnable, "sso-oidc-body-read");
+          thread.setDaemon(true);
+          return thread;
+        };
+    ExecutorService executor = Executors.newSingleThreadExecutor(threadFactory);
+    Future<byte[]> future = executor.submit(() -> readUpToLimit(in, failureCode));
+    try {
+      return future.get(responseReadTimeout.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (TimeoutException e) {
+      future.cancel(true);
+      closeQuietly(in);
+      throw new PSSsoLoginException(
+          failureCode, "Identity provider response read timed out", e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      future.cancel(true);
+      closeQuietly(in);
+      throw new PSSsoLoginException(
+          failureCode, "Identity provider response read interrupted", e);
+    } catch (ExecutionException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof PSSsoLoginException sso) {
+        throw sso;
+      }
+      if (cause instanceof IOException io) {
+        throw io;
+      }
+      throw new PSSsoLoginException(
+          failureCode, "Identity provider response read failed", cause);
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  private static byte[] readUpToLimit(InputStream in, ErrorCode failureCode)
       throws IOException, PSSsoLoginException {
     byte[] buffer = new byte[8192];
-    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
     int total = 0;
     int read;
     while ((read = in.read(buffer)) != -1) {
@@ -559,6 +634,15 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       out.write(buffer, 0, read);
     }
     return out.toByteArray();
+  }
+
+  private static void closeQuietly(InputStream in) {
+    try {
+      in.close();
+    } catch (IOException | RuntimeException e) {
+      // Best effort: the timeout/interrupt path already fails the login closed.
+      log.debug("SSO OIDC IdP response stream close failed: {}", e.getMessage());
+    }
   }
 
   private static JsonNode parseJson(byte[] bytes, ErrorCode failureCode)
@@ -760,7 +844,9 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       try {
         directory.setUserRoles(userName, mappedRoles);
         String email = claimAsString(claims, "email");
-        if (email != null && EMAIL_PATTERN.matcher(email.trim()).matches()) {
+        if (email != null
+            && isEmailVerified(claims)
+            && EMAIL_PATTERN.matcher(email.trim()).matches()) {
           try {
             directory.setUserEmail(userName, email.trim());
           } catch (RuntimeException e) {
@@ -785,7 +871,12 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       return preferred.trim();
     }
     String email = claimAsString(claims, "email");
-    if (email != null && EMAIL_PATTERN.matcher(email.trim()).matches()) {
+    // Fail-closed: an unverified (or absent) email_verified claim must never select an existing
+    // CMS account — a signed claim proves the IdP asserted the address, not mailbox ownership.
+    // Fall through to sub instead.
+    if (email != null
+        && isEmailVerified(claims)
+        && EMAIL_PATTERN.matcher(email.trim()).matches()) {
       return email.trim();
     }
     String sub = claimAsString(claims, "sub");
@@ -801,6 +892,14 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     }
     String candidate = value.trim();
     return !candidate.isEmpty() && USER_NAME_PATTERN.matcher(candidate).matches();
+  }
+
+  /**
+   * {@code true} only when {@code email_verified} is the JSON boolean {@code true}. Missing,
+   * {@code false}, or string-typed values are treated as unverified (fail-closed).
+   */
+  private static boolean isEmailVerified(JWTClaimsSet claims) {
+    return Boolean.TRUE.equals(claims.getClaim("email_verified"));
   }
 
   private static String claimAsString(JWTClaimsSet claims, String claimName) {
