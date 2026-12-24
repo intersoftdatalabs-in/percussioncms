@@ -284,9 +284,11 @@ At the end of the Report phase, write `${NIGHT_REPORT_PATH}` with:
   `prune-stale-worktrees.py --apply` sweep run in the Report phase; the
   launcher re-sweeps after exit, but the report is the audit trail)
 - Close audit: for every issue this run closed (via `Fixes #N` or otherwise),
-  one line stating which acceptance criterion each PR evidences; reopen with a
-  reason comment anything closed without it, and file the missing residual /
-  follow-on (see Work step 10).
+  one line stating which acceptance criterion each PR evidences; also check
+  recently closed issues whose PR merged before Cycle verify (PRISM step 35)
+  completed in an interrupted prior cycle. Reopen with a reason comment
+  anything closed without integration-tip evidence, and file the missing
+  residual / follow-on (see Work step 10).
 
 Do not commit the report file. It is a per-run artifact.
 
@@ -301,8 +303,9 @@ Do not commit the report file. It is a per-run artifact.
   checks; owner direction 2026-12-02). Host MUST still spawn Phase 8
   `erlang-review` whenever open owned PRs exist so `erlang-review` can
   run `codex` (`agy` fallback) and execute the dual-model merge. Dual-label Grok+OpenCode
-  PRs are other-model. GitHub same-login APPROVE failure → COMMENT LGTM +
-  `--admin` merge.
+  PRs are other-model. GitHub same-login APPROVE failure → COMMENT LGTM
+  (include reviewed head SHA and reviewer model/seat identity) + `--admin`
+  merge.
 
 ## Provenance stamp
 

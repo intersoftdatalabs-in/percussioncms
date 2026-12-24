@@ -4,7 +4,7 @@ Filled annex for **this repository**. Rows match the portable template in [PRISM
 
 | PRISM element | Percussion CMS |
 |---|---|
-| Constitution embed | `docs/policies/UC-EMBED-v1.0.2.md` (hashsealed; wins over global copies). Signer key `.hashseal/allowed_signers` (vendored from upstream `monkeyking-hq/universal-code`). From the repository root: `hashseal check --require-signature --allowed-signers .hashseal/allowed_signers docs/policies/UC-EMBED-v1.0.2.md`. hashseal 0.7.0 writes `hashseal-bundle/report.json` in the working directory; it is gitignored. |
+| Constitution embed | `docs/policies/UC-EMBED-v1.0.2.md` (hashsealed; wins over global copies). Signer key `.hashseal/allowed_signers` (vendored from upstream `monkeyking-hq/universal-code`). From the repository root: `hashseal check --require-signature --allowed-signers .hashseal/allowed_signers docs/policies/UC-EMBED-v1.0.2.md` (or `python3 scripts/night-seed-worktree.py --verify-uc <worktree>`). hashseal 0.7.0 writes `hashseal-bundle/report.json` in the working directory; it is gitignored. |
 | Root contract | `AGENTS.md` |
 | Phase 7 cadence | Nightly scheduled OpenCode/Grok cycle; defined in `.grok/workflows/README.md` (wins over mirrors) + `night-gates` skill + `.opencode/agents/*`. Wait bounds follow that README (heartbeat, timeout, one retry, capped live-proof retries); on exhaustion record a structured failure and continue. |
 | Rule-file classes (human gate) | `AGENTS*.md`, `Claude.md`, `modules/ai-shared-develop/src/main/resources/{skills,agents,prompts}/**`, `.kilocode/**`, `.grok/**`, `.opencode/**` |
@@ -30,4 +30,4 @@ Filled annex for **this repository**. Rows match the portable template in [PRISM
 | License rule | Apache-2.0; owner by file birth year per `AGENTS.md` |
 | Close action | `Fixes #N` / `Closes #N` only with per-criterion evidence on the integration tip. These auto-close at merge (steps 28/31), before tip proof (step 35), so the step 36 close audit is the effective gate. |
 | Phase 7 mapping | Workflow Phase 7 as written. Local night names: Decision front (Preflight fallback, incl. stale claim cleanup) → 23–24 · Reconcile → 25 · PR follow-up PRE → 26 · Triage → 27 · Peer PR review → 28 · Erlang leftover → 29 · Work → 30 · Erlang review (this run) → 31 · PR follow-up POST → 32 · PR cluster → 33 · Security audit → 34 · Cycle verify → 35 · Report → 36. Night step 1 (Identity) records host and model before step 23. |
-| Known contract drift | Root `AGENTS.md` (*Pre-PR Maven verification*, change-class step 5) and `.grok/workflows/README.md` (C1, C2, B1, B2) still prescribe per-seat `clean install`. Stale relative to the isolation decision above; reconciling it is a human-gated rule change. Until then the contract formally outranks this row. |
+| Known contract drift | `none` for Maven isolation (root `AGENTS.md` and `.grok/workflows/README.md` reconciled to workspace-local `mvnw package` per seat and `clean install` on the integration tip in #8989). |

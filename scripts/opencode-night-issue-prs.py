@@ -833,6 +833,25 @@ def propagate_agents_local(repo_root: Path, worktree: Path) -> None:
         LOGGER.info("propagated AGENTS.local.md (%s) to %s", names, worktree)
 
 
+def verify_worktree_uc_seal(worktree: Path) -> bool:
+    """Verify the vendored Universal Code embed seal in ``worktree`` (PRISM Step 4).
+
+    Delegates to ``scripts/night-seed-worktree.py`` ``verify_uc_seal``.
+    Returns True if verification passed, False otherwise.
+    """
+    try:
+        helper = _load_seed_helper()
+        ok, message = helper.verify_uc_seal(Path(worktree))
+    except (ImportError, OSError) as exc:
+        LOGGER.error("could not verify Universal Code seal in %s: %s", worktree, exc)
+        return False
+    if not ok:
+        LOGGER.error("Universal Code seal check failed in %s: %s", worktree, message)
+        return False
+    LOGGER.info("Universal Code seal verified in %s: %s", worktree, message)
+    return True
+
+
 def build_workflow_args(args: argparse.Namespace) -> str:
     """Serialize workflow args as a JSON object for the agent to parse.
 

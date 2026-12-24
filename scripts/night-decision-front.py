@@ -391,23 +391,23 @@ def rule_skip_issue(issue: dict) -> tuple[bool, str]:
 
 
 def compute_low_slots(max_issues: int, quota_pct: int, min_debt_slots: int = 0) -> int:
-    """Floor-plus-one debt seats with an optional floor (2.2.6-draft).
+    """Ceiling-rounded debt seats with an optional explicit floor.
 
-    Floor division (max*quota//100) truncates a small-max reservation to 0
-    (max=3, quota=20 -> 0), which is the observed "debt never selected"
-    failure. Floor-plus-one guarantees quota>0 yields >=1 seat when max_issues>=1.
-    min_debt_slots is the explicit "tech-debt count" floor: when the
-    operator passes a debt count, it wins over the percentage.
+    Uses ceiling division ``ceil(max_issues * quota_pct / 100)`` so small-max
+    and fractional allocations match ``.grok/workflows/README.md`` (e.g.,
+    ``12 @ 20% -> 3``, ``3 @ 20% -> 1``). ``min_debt_slots`` is the explicit
+    "tech-debt count" floor: when the operator passes a debt count, it wins
+    over the percentage.
     """
     if max_issues <= 0:
         return 0
     quota_pct = max(0, min(50, quota_pct))
     if quota_pct <= 0 and min_debt_slots <= 0:
         return 0
-    floor_slots = (max_issues * quota_pct) // 100 if quota_pct > 0 else 0
+    ceil_slots = (max_issues * quota_pct + 99) // 100 if quota_pct > 0 else 0
     if quota_pct > 0 and max_issues >= 1:
-        floor_slots = max(floor_slots, 1)
-    return max(floor_slots, max(0, min_debt_slots), 0)
+        ceil_slots = max(ceil_slots, 1)
+    return max(ceil_slots, max(0, min_debt_slots), 0)
 
 
 def pn_rank(p: str) -> int:
@@ -842,7 +842,7 @@ def main(argv: list[str] | None = None) -> int:
         "--low-priority-quota-pct",
         type=int,
         default=20,
-        help="Debt tax pct seated on top of max_issues (floor pct, min 1 when quota>0; default 20, pass 0 for no debt).",
+        help="Debt tax pct seated on top of max_issues (ceil pct, min 1 when quota>0; default 20, pass 0 for no debt).",
     )
     p.add_argument(
         "--min-debt-slots",
