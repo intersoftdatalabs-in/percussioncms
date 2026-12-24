@@ -140,7 +140,61 @@ export function isTabbableElement(element: HTMLElement): boolean {
   return element.tabIndex >= 0;
 }
 
-/** Tabbable elements under {@code container}, in document order. */
+function isRadioTabStop(radio: HTMLElement): boolean {
+  if (radio.tagName.toLowerCase() !== "input") {
+    return true;
+  }
+  const input = radio as HTMLInputElement;
+  if (input.type !== "radio" || !input.name) {
+    return true;
+  }
+  const scope: ParentNode | null = input.form ?? input.ownerDocument ?? null;
+  if (scope == null) {
+    return true;
+  }
+  let checked: HTMLInputElement | null = null;
+  let firstEnabled: HTMLInputElement | null = null;
+  const inputs = scope.querySelectorAll('input[type="radio"]');
+  for (const node of Array.from(inputs)) {
+    const candidate = node as HTMLInputElement;
+    if (candidate.name !== input.name || candidate.form !== input.form) {
+      continue;
+    }
+    if (isElementDisabled(candidate) || isElementHidden(candidate)) {
+      continue;
+    }
+    if (firstEnabled == null) {
+      firstEnabled = candidate;
+    }
+    if (candidate.checked) {
+      checked = candidate;
+      break;
+    }
+  }
+  return checked != null ? checked === input : firstEnabled === input;
+}
+
+function compareSequentialFocusOrder(a: HTMLElement, b: HTMLElement): number {
+  const aPositive = a.tabIndex > 0;
+  const bPositive = b.tabIndex > 0;
+  if (aPositive && bPositive) {
+    return a.tabIndex - b.tabIndex;
+  }
+  if (aPositive) {
+    return -1;
+  }
+  if (bPositive) {
+    return 1;
+  }
+  return 0;
+}
+
+/**
+ * Tabbable elements under {@code container}, in sequential keyboard focus
+ * order: positive tabindex values first (ascending), then default tab order
+ * in document order. Radio groups contribute only their current tab stop
+ * (the checked radio, or the first enabled radio when none is checked).
+ */
 export function getFocusableElements(
   container: ParentNode | null,
 ): HTMLElement[] {
@@ -150,10 +204,15 @@ export function getFocusableElements(
   const nodes = container.querySelectorAll(FOCUSABLE_SELECTOR);
   const result: HTMLElement[] = [];
   for (const node of Array.from(nodes)) {
-    if (isHtmlElementNode(node) && isTabbableElement(node)) {
+    if (
+      isHtmlElementNode(node) &&
+      isTabbableElement(node) &&
+      isRadioTabStop(node)
+    ) {
       result.push(node);
     }
   }
+  result.sort(compareSequentialFocusOrder);
   return result;
 }
 

@@ -130,6 +130,42 @@ describe("focusManagement — focusable discovery", () => {
     expect(getFocusableElements(null)).toEqual([]);
   });
 
+  it("orders positive tabindex stops first and keeps one radio-group tab stop", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const a = appendButton("a", container);
+    const b = appendButton("b", container);
+    b.setAttribute("tabindex", "1");
+    const c = appendButton("c", container);
+
+    const form = document.createElement("form");
+    container.appendChild(form);
+    const r1 = document.createElement("input");
+    r1.type = "radio";
+    r1.name = "mode";
+    r1.value = "one";
+    const r2 = document.createElement("input");
+    r2.type = "radio";
+    r2.name = "mode";
+    r2.value = "two";
+    r2.checked = true;
+    const r3 = document.createElement("input");
+    r3.type = "radio";
+    r3.name = "mode";
+    r3.value = "three";
+    const r4 = document.createElement("input");
+    r4.type = "radio";
+    r4.name = "other";
+    r4.value = "x";
+    const r5 = document.createElement("input");
+    r5.type = "radio";
+    r5.name = "other";
+    r5.value = "y";
+    form.append(r1, r2, r3, r4, r5);
+
+    expect(getFocusableElements(container)).toEqual([b, a, c, r2, r4]);
+  });
+
   it("checks tabbability of individual elements", () => {
     const button = document.createElement("button");
     document.body.appendChild(button);
@@ -273,6 +309,61 @@ describe("focusManagement — focus trap", () => {
       focusTarget: last,
     });
     expect(document.activeElement).toBe(last);
+  });
+
+  it("wraps using sequential tab order and radio-group tab stops", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const a = appendButton("a", container);
+    const b = appendButton("b", container);
+    b.setAttribute("tabindex", "1");
+    const c = appendButton("c", container);
+
+    focusElement(b);
+    const backward = keyEvent("Tab", true);
+    expect(handleFocusTrapKeyDown(backward, container)).toEqual({
+      handled: true,
+      focusTarget: c,
+    });
+    expect(backward.preventDefault).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(c);
+
+    focusElement(c);
+    const forward = keyEvent("Tab");
+    expect(handleFocusTrapKeyDown(forward, container)).toEqual({
+      handled: true,
+      focusTarget: b,
+    });
+    expect(document.activeElement).toBe(b);
+
+    focusElement(a);
+    const interior = keyEvent("Tab");
+    expect(handleFocusTrapKeyDown(interior, container)).toEqual({
+      handled: false,
+      focusTarget: null,
+    });
+    expect(interior.preventDefault).not.toHaveBeenCalled();
+
+    const radioContainer = document.createElement("div");
+    document.body.appendChild(radioContainer);
+    const first = appendButton("first", radioContainer);
+    const checked = document.createElement("input");
+    checked.type = "radio";
+    checked.name = "group";
+    checked.checked = true;
+    const unchecked = document.createElement("input");
+    unchecked.type = "radio";
+    unchecked.name = "group";
+    radioContainer.append(checked, unchecked);
+
+    focusElement(checked);
+    const radioForward = keyEvent("Tab");
+    expect(handleFocusTrapKeyDown(radioForward, radioContainer)).toEqual({
+      handled: true,
+      focusTarget: first,
+    });
+    expect(radioForward.preventDefault).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(first);
   });
 
   it("handles null containers and containers with no focusable children", () => {
