@@ -130,6 +130,20 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void secretWhitespaceIsPreservedExactly() throws Exception {
+    // Client secrets are opaque: significant leading/trailing whitespace is part of
+    // the credential and must round-trip byte-for-byte (Codex round-3 P2, #8978).
+    SsoIdpConfig body = oidcBody();
+    body.setClientSecret("  spaced-secret-value  ");
+    adaptor.saveConfig("okta", body);
+
+    assertEquals(
+        "  spaced-secret-value  ", adaptor.decryptSecrets("okta").orElseThrow().clientSecret());
+    String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertFalse(fileText.contains("spaced-secret-value"), "plaintext secret leaked to disk");
+  }
+
+  @Test
   void oidcUpdateWithBlankSecretKeepsStoredSecret() {
     adaptor.saveConfig("okta", oidcBody());
 

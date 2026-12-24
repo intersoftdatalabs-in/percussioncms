@@ -223,7 +223,10 @@ export const SsoIdpSection: React.FC = () => {
       displayName: cleanOptional(form.displayName),
       issuer: cleanOptional(form.issuer),
       clientId: cleanOptional(form.clientId),
-      clientSecret: cleanOptional(form.clientSecret),
+      // Secrets are opaque: preserve significant whitespace (Codex round-3 P2, #8978);
+      // only an all-whitespace value means "keep the stored secret".
+      clientSecret:
+        form.clientSecret && form.clientSecret.trim() ? form.clientSecret : undefined,
       authorizationEndpoint: cleanOptional(form.authorizationEndpoint),
       tokenEndpoint: cleanOptional(form.tokenEndpoint),
       jwksUri: cleanOptional(form.jwksUri),
@@ -236,7 +239,10 @@ export const SsoIdpSection: React.FC = () => {
       sloServiceUrl: cleanOptional(form.sloServiceUrl),
       idpCertificate: cleanOptional(form.idpCertificate),
       signingCertificate: cleanOptional(form.signingCertificate),
-      signingPrivateKey: cleanOptional(form.signingPrivateKey),
+      signingPrivateKey:
+        form.signingPrivateKey && form.signingPrivateKey.trim()
+          ? form.signingPrivateKey
+          : undefined,
       claimRoleMappings: mappings,
     };
     setSaving(true);

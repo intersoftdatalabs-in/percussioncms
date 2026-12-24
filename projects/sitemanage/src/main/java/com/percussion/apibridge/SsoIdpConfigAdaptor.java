@@ -494,16 +494,20 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return out;
   }
 
+  /**
+   * Secrets are opaque credentials: a nonblank value is preserved exactly (significant leading/
+   * trailing whitespace included, Codex round-3 P2 #8978); only all-whitespace counts as blank
+   * (keep-stored semantics on update).
+   */
   private static String blankToNull(String value) {
     if (value == null || value.isBlank()) {
       return null;
     }
-    String trimmed = value.trim();
-    if (trimmed.length() > MAX_SECRET_LENGTH) {
+    if (value.length() > MAX_SECRET_LENGTH) {
       throw new IllegalArgumentException(
           "Secret exceeds maximum length " + MAX_SECRET_LENGTH);
     }
-    return trimmed;
+    return value;
   }
 
   private String encryptSecret(String plaintext, String label) {
