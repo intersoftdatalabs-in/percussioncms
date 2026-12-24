@@ -145,6 +145,7 @@ import { RichTextToolbar } from "./RichTextToolbar";
 import {
   applyFieldOverlay,
   applyOverlayDraft,
+  applyOverlayDraftDetailed,
   ASSEMBLY_VALUE_CHOICE,
   ASSEMBLY_VALUE_LONGTEXT,
   blankRequiredChoiceFieldNames,
@@ -1083,16 +1084,44 @@ export function AssemblyHost({
       }
     }
     restoreAttemptedRef.current = true;
-    const applied = applyOverlayDraft(
+    const applied = applyOverlayDraftDetailed(
       [getPreviewDocument(frameRef.current), fieldBarNode()],
       toApply,
     );
-    const appliedNames = new Set(applied);
+    const appliedKeySet = new Set(applied.appliedKeys);
     const failed = new Set<string>();
     for (const key of Object.keys(toApply)) {
       const separator = key.indexOf("\n");
       const name = separator > 0 ? key.slice(separator + 1) : key;
-      if (!appliedNames.has(name)) {
+      const keyContentId = separator > 0 ? key.slice(0, separator) : null;
+      // Success is tracked by complete content-id identity: same-named
+      // fields of the page and a snippet are independent entries.
+      const appliedExact = appliedKeySet.has(key);
+      const appliedLegacy =
+        separator <= 0 &&
+        applied.appliedKeys.some((appliedKey) =>
+          appliedKey.endsWith(`\n${key}`),
+        );
+      if (!appliedExact && !appliedLegacy) {
+        failed.add(key);
+        continue;
+      }
+      // A choice restored before its catalog landed applies against the
+      // fallback options only; the catalog-arrival remount would reset
+      // it to the server value. Keep it in the retry set until the
+      // catalog has actually driven a remount.
+      const isOwnerKey =
+        keyContentId == null ||
+        (contentId != null && keyContentId === String(contentId));
+      const ownerField = isOwnerKey
+        ? overlayFieldsRef.current.find((field) => field.name === name)
+        : undefined;
+      if (
+        ownerField != null &&
+        (ownerField.kind === "singlechoice" ||
+          ownerField.kind === "multichoice") &&
+        !Object.prototype.hasOwnProperty.call(choiceCatalogsRef.current, name)
+      ) {
         failed.add(key);
       }
     }
@@ -1105,7 +1134,11 @@ export function AssemblyHost({
       }
     }
     failedRestoreKeysRef.current = failed;
-    if (applied.length > 0 && failed.size === 0 && canConsumePendingDraft()) {
+    if (
+      applied.appliedNames.length > 0 &&
+      failed.size === 0 &&
+      canConsumePendingDraft()
+    ) {
       pendingRestoreDraftRef.current = null;
       failedRestoreKeysRef.current = new Set();
       restoreAttemptedRef.current = false;

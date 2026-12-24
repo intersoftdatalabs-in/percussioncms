@@ -2318,11 +2318,30 @@ export function restoreOverlayValues(
  * names actually applied, in root scan order with duplicates removed.
  * Restoring only fills local nodes; it never issues a fields PUT.
  */
+export interface OverlayDraftApplyResult {
+  /** Field names applied, in root scan order with duplicates removed. */
+  appliedNames: string[];
+  /**
+   * Complete applied identities ({@code contentId\nname} for owned nodes,
+   * bare name otherwise) so same-named fields of different items can be
+   * told apart by the caller.
+   */
+  appliedKeys: string[];
+}
+
 export function applyOverlayDraft(
   roots: ReadonlyArray<ParentNode | null>,
   draft: Readonly<Record<string, string>>,
 ): string[] {
+  return applyOverlayDraftDetailed(roots, draft).appliedNames;
+}
+
+export function applyOverlayDraftDetailed(
+  roots: ReadonlyArray<ParentNode | null>,
+  draft: Readonly<Record<string, string>>,
+): OverlayDraftApplyResult {
   const applied: string[] = [];
+  const appliedKeys: string[] = [];
   const seen = new Set<string>();
   for (const root of roots) {
     if (root == null) {
@@ -2364,9 +2383,10 @@ export function applyOverlayDraft(
         seen.add(name);
         applied.push(name);
       }
+      appliedKeys.push(keyedKey ?? name);
     });
   }
-  return applied;
+  return { appliedNames: applied, appliedKeys };
 }
 
 export function mergeOverlayEdits(

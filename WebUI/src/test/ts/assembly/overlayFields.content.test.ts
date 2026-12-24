@@ -20,6 +20,7 @@ import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
 import {
   applyFieldOverlay,
   applyOverlayDraft,
+  applyOverlayDraftDetailed,
   blankRequiredChoiceFieldNames,
   blankRequiredImageAltFieldNames,
   contentOverlayFields,
@@ -267,6 +268,19 @@ describe("applyOverlayDraft", () => {
     expect(applied).toEqual([]);
     const select = root.querySelector("select") as HTMLSelectElement;
     expect(select.value).toBe("narrow");
+  });
+
+  it("reports complete content-id identities for applied nodes", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `
+      <input data-assembly-field="title" data-assembly-content-id="42" data-assembly-value="text" value="Page">
+    `;
+    const result = applyOverlayDraftDetailed([root], {
+      "42\ntitle": "Restored page",
+      "7\ntitle": "Restored snippet",
+    });
+    expect(result.appliedNames).toEqual(["title"]);
+    expect(result.appliedKeys).toEqual(["42\ntitle"]);
   });
 
   it("tolerates null roots and empty drafts", () => {

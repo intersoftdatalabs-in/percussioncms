@@ -791,6 +791,74 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
     ).toBe("narrow");
   });
 
+  it("keeps a restored empty choice across the catalog remount (Codex round-6 P2)", async () => {
+    const storage = fakeStorage();
+    storage.map.set(
+      "perc-assembly-autosave-42",
+      JSON.stringify({
+        version: 1,
+        contentId: "42",
+        savedAt: "2026-12-24T00:00:00.000Z",
+        revision: 3,
+        draft: { "42\nlayoutKind": "" },
+      }),
+    );
+    const payload: ItemEditorFields = {
+      ...pageFields,
+      fields: [
+        { name: "displaytitle", value: "Welcome" },
+        { name: "layoutKind", value: "narrow" },
+      ],
+    };
+    const schema: ContentTypeFieldSummary[] = [
+      { name: "displaytitle", label: "Title", control: "sys_EditBox" },
+      { name: "layoutKind", label: "Layout", control: "sys_DropDownSingle" },
+    ];
+    let resolveChoices: (options: { value: string; label: string }[]) => void =
+      () => {};
+    const loadChoices = vi.fn(
+      () =>
+        new Promise<{ value: string; label: string }[]>((resolve) => {
+          resolveChoices = resolve;
+        }),
+    );
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        autosaveStorage: storage,
+        loadFields: vi.fn().mockResolvedValue(payload),
+        loadType: vi.fn().mockResolvedValue({ fields: schema }),
+        loadChoices,
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-autosave-banner")).toBeTruthy();
+    });
+    // Preview already loaded; catalog still pending. Restoring "" lands
+    // on the fallback empty option but must survive the remount.
+    fireEvent.load(screen.getByTestId("assembly-preview-frame"));
+    fireEvent.click(screen.getByTestId("assembly-autosave-restore"));
+    expect(
+      (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
+        .value,
+    ).toBe("");
+    resolveChoices([
+      { value: "narrow", label: "Narrow" },
+      { value: "wide", label: "Wide" },
+    ]);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
+          .disabled,
+      ).toBe(false);
+    });
+    expect(
+      (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
+        .value,
+    ).toBe("");
+    expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+  });
+
   it("edits image alt text and choice fields inline with validation (T013)", async () => {
     const payload: ItemEditorFields = {
       ...pageFields,
