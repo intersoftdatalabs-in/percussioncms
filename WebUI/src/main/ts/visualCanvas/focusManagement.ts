@@ -51,6 +51,20 @@ function isHtmlElementNode(node: Element | ParentNode): node is HTMLElement {
   );
 }
 
+const FIELDSET_DISABLEABLE_TAGS: ReadonlySet<string> = new Set([
+  "button",
+  "fieldset",
+  "input",
+  "object",
+  "output",
+  "select",
+  "textarea",
+]);
+
+function isFieldsetDisableable(element: HTMLElement): boolean {
+  return FIELDSET_DISABLEABLE_TAGS.has(element.tagName.toLowerCase());
+}
+
 function isDisabledByFieldset(element: HTMLElement): boolean {
   let current: Element | null = element.parentElement;
   while (current != null) {
@@ -71,6 +85,9 @@ function isDisabledByFieldset(element: HTMLElement): boolean {
 }
 
 function isElementDisabled(element: HTMLElement): boolean {
+  if (!isFieldsetDisableable(element)) {
+    return false;
+  }
   if (element.hasAttribute("disabled")) {
     return true;
   }
@@ -78,6 +95,25 @@ function isElementDisabled(element: HTMLElement): boolean {
     return true;
   }
   return isDisabledByFieldset(element);
+}
+
+function isHiddenByClosedDetails(element: HTMLElement): boolean {
+  let current: Element | null = element.parentElement;
+  while (current != null) {
+    if (
+      current.tagName.toLowerCase() === "details" &&
+      (current as HTMLDetailsElement).open !== true
+    ) {
+      const firstSummary = Array.from(current.children).find(
+        (child) => child.tagName.toLowerCase() === "summary",
+      );
+      if (firstSummary == null || !firstSummary.contains(element)) {
+        return true;
+      }
+    }
+    current = current.parentElement;
+  }
+  return false;
 }
 
 function isElementHidden(element: HTMLElement): boolean {
@@ -89,6 +125,9 @@ function isElementHidden(element: HTMLElement): boolean {
       "[hidden], [aria-hidden=\"true\"], [inert]",
     ) != null
   ) {
+    return true;
+  }
+  if (isHiddenByClosedDetails(element)) {
     return true;
   }
   const view = element.ownerDocument?.defaultView;
@@ -148,7 +187,11 @@ function isRadioTabStop(radio: HTMLElement): boolean {
   if (input.type !== "radio" || !input.name) {
     return true;
   }
-  const scope: ParentNode | null = input.form ?? input.ownerDocument ?? null;
+  const root = input.getRootNode();
+  const scope: ParentNode | null =
+    root != null && "querySelectorAll" in root
+      ? (root as ParentNode)
+      : (input.ownerDocument ?? null);
   if (scope == null) {
     return true;
   }

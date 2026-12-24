@@ -118,6 +118,23 @@ describe("focusManagement — focusable discovery", () => {
     const fieldsetButton = document.createElement("button");
     fieldsetButton.textContent = "fieldset-button";
     fieldset.appendChild(fieldsetButton);
+    const fieldsetLink = document.createElement("a");
+    fieldsetLink.href = "#fieldset-link";
+    fieldsetLink.textContent = "fieldset-link";
+    fieldset.appendChild(fieldsetLink);
+    const fieldsetCustom = document.createElement("div");
+    fieldsetCustom.setAttribute("tabindex", "0");
+    fieldset.appendChild(fieldsetCustom);
+
+    const closedDetails = document.createElement("details");
+    container.appendChild(closedDetails);
+    const summary = document.createElement("summary");
+    closedDetails.appendChild(summary);
+    appendButton("collapsed-details", closedDetails);
+    const openDetails = document.createElement("details");
+    openDetails.open = true;
+    container.appendChild(openDetails);
+    const openDetailsButton = appendButton("open-details", openDetails);
 
     expect(getFocusableElements(container)).toEqual([
       first,
@@ -126,6 +143,10 @@ describe("focusManagement — focusable discovery", () => {
       custom,
       editable,
       legendButton,
+      fieldsetLink,
+      fieldsetCustom,
+      summary,
+      openDetailsButton,
     ]);
     expect(getFocusableElements(null)).toEqual([]);
   });
@@ -164,6 +185,30 @@ describe("focusManagement — focusable discovery", () => {
     form.append(r1, r2, r3, r4, r5);
 
     expect(getFocusableElements(container)).toEqual([b, a, c, r2, r4]);
+
+    const externalContainer = document.createElement("div");
+    document.body.appendChild(externalContainer);
+    const externalButton = appendButton("external-button", externalContainer);
+    const externalForm = document.createElement("form");
+    externalForm.id = "external-radio-form";
+    externalContainer.appendChild(externalForm);
+    const insideUnchecked = document.createElement("input");
+    insideUnchecked.type = "radio";
+    insideUnchecked.name = "extmode";
+    insideUnchecked.value = "inside";
+    externalForm.appendChild(insideUnchecked);
+    const outsideChecked = document.createElement("input");
+    outsideChecked.type = "radio";
+    outsideChecked.name = "extmode";
+    outsideChecked.value = "outside";
+    outsideChecked.checked = true;
+    outsideChecked.setAttribute("form", externalForm.id);
+    externalContainer.appendChild(outsideChecked);
+
+    expect(getFocusableElements(externalContainer)).toEqual([
+      externalButton,
+      outsideChecked,
+    ]);
   });
 
   it("checks tabbability of individual elements", () => {
@@ -364,6 +409,44 @@ describe("focusManagement — focus trap", () => {
     });
     expect(radioForward.preventDefault).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(first);
+
+    const externalRadioContainer = document.createElement("div");
+    document.body.appendChild(externalRadioContainer);
+    const externalButton = appendButton("ext-btn", externalRadioContainer);
+    const extForm = document.createElement("form");
+    extForm.id = "trap-external-form";
+    externalRadioContainer.appendChild(extForm);
+    const insideUnchecked = document.createElement("input");
+    insideUnchecked.type = "radio";
+    insideUnchecked.name = "trapmode";
+    extForm.appendChild(insideUnchecked);
+    const externalChecked = document.createElement("input");
+    externalChecked.type = "radio";
+    externalChecked.name = "trapmode";
+    externalChecked.checked = true;
+    externalChecked.setAttribute("form", extForm.id);
+    externalRadioContainer.appendChild(externalChecked);
+
+    focusElement(externalButton);
+    const externalTab = keyEvent("Tab");
+    expect(handleFocusTrapKeyDown(externalTab, externalRadioContainer)).toEqual(
+      { handled: false, focusTarget: null },
+    );
+    expect(externalTab.preventDefault).not.toHaveBeenCalled();
+
+    const closedDetailsContainer = document.createElement("div");
+    document.body.appendChild(closedDetailsContainer);
+    const closedDetailsButton = appendButton("closed-btn", closedDetailsContainer);
+    const closedDetails = document.createElement("details");
+    closedDetailsContainer.appendChild(closedDetails);
+    const closedSummary = document.createElement("summary");
+    closedDetails.appendChild(closedSummary);
+    appendButton("hidden-details-stop", closedDetails);
+
+    expect(getFocusableElements(closedDetailsContainer)).toEqual([
+      closedDetailsButton,
+      closedSummary,
+    ]);
   });
 
   it("handles null containers and containers with no focusable children", () => {
