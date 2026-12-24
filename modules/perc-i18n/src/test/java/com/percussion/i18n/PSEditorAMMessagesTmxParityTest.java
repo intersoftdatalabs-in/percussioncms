@@ -172,6 +172,40 @@ public class PSEditorAMMessagesTmxParityTest {
           "perc.ui.editor@Move this item to the recycle bin? It will leave the folder and this editor.", "perc.ui.editor@Move to another slot", "perc.ui.editor@Move to folder",
           "perc.ui.editor@Move to slot", "perc.ui.editor@Move up", "perc.ui.editor@Moving…");
 
+  /**
+   * Exact product-sense pins for the unapprove-failure TU corrected by #8993 (mirrors the
+   * {@code perc.ui.publish.modern} approval-revocation fix in PR #8987): every locale must
+   * convey that approval could not be revoked — never object removal ({@code sv} pre-fix),
+   * never the opposite approve operation ({@code te} pre-fix), and never rejection
+   * ({@code hi} pre-fix).
+   */
+  private static final Map<String, Map<String, String>> PINNED_SENSE =
+      Map.ofEntries(
+          Map.entry(
+              "perc.ui.editor@Could not unapprove this item on the incremental queue.",
+              Map.ofEntries(
+                  Map.entry("ar", "تعذر إلغاء الموافقة على هذا العنصر في قائمة الانتظار المتزايدة."),
+                  Map.entry("bn", "ক্রমবর্ধমান সারিতে এই আইটেমটিকে অনুমোদন বাতিল করা যায়নি৷"),
+                  Map.entry("de", "Die Genehmigung dieses Elements in der inkrementellen Warteschlange konnte nicht aufgehoben werden."),
+                  Map.entry("es", "No se pudo desaprobar este elemento en la cola incremental."),
+                  Map.entry("fr", "Impossible de désapprouver cet élément dans la file d'attente incrémentielle."),
+                  Map.entry("he", "לא ניתן לבטל את אישור הפריט הזה בתור המצטבר."),
+                  Map.entry("hi", "वृद्धिशील कतार पर इस आइटम से अनुमोदन नहीं हटाया जा सका."),
+                  Map.entry("it", "Impossibile annullare l'approvazione di questo elemento nella coda incrementale."),
+                  Map.entry("ja-jp", "増分キュー上のこのアイテムの承認を取り消すことができませんでした。"),
+                  Map.entry("lou", "Could pa unapprove sa-a item asou la incremental queue."),
+                  Map.entry("nb", "Kunne ikke oppheve godkjenningen av dette elementet i den inkrementelle køen."),
+                  Map.entry("nl", "Kan de goedkeuring van dit item in de incrementele wachtrij niet ongedaan maken."),
+                  Map.entry("pl", "Nie można cofnąć zatwierdzenia tego elementu w kolejce przyrostowej."),
+                  Map.entry("pt", "Não foi possível cancelar a aprovação deste item na fila incremental."),
+                  Map.entry("ru", "Не удалось отменить утверждение этого элемента в добавочной очереди."),
+                  Map.entry("sv", "Det gick inte att ta bort godkännandet från det här objektet i den inkrementella kön."),
+                  Map.entry("te", "పెరుగుతున్న క్యూలో ఈ అంశం నుండి ఆమోదాన్ని తీసివేయడం సాధ్యపడలేదు."),
+                  Map.entry("tr", "Bu öğenin artımlı kuyruğundaki onayı iptal edilemedi."),
+                  Map.entry("uk", "Не вдалося скасувати схвалення цього елемента в додатковій черзі."),
+                  Map.entry("zh-cn", "无法取消批准增量队列上的此项。"),
+                  Map.entry("zh-tw", "無法取消批准增量隊列上的此項。"))));
+
   @Test
   public void editorAMKeys_haveExpectedCount() throws Exception {
     Map<String, Map<String, String>> segsByTuid = loadSegsByTuid();
@@ -359,6 +393,36 @@ public class PSEditorAMMessagesTmxParityTest {
     assertTrue(
         offenders.isEmpty(),
         "i18n_translate.json cache disagrees with shipped CmsUi.tmx (#8888): " + offenders);
+  }
+
+  /** Exact product-sense pins for reviewed domain terms (mutation must fail, #8993). */
+  @Test
+  public void editorAMKeys_usePinnedProductSenses() throws Exception {
+    Map<String, Map<String, String>> segsByTuid = loadSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> pin : PINNED_SENSE.entrySet()) {
+      Map<String, String> segs = segsByTuid.get(pin.getKey());
+      if (segs == null) {
+        offenders.add(pin.getKey() + " missing");
+        continue;
+      }
+      for (Map.Entry<String, String> e : pin.getValue().entrySet()) {
+        String actual = segs.get(e.getKey());
+        if (!e.getValue().equals(actual)) {
+          offenders.add(
+              pin.getKey()
+                  + " ["
+                  + e.getKey()
+                  + "] expected="
+                  + e.getValue()
+                  + " actual="
+                  + actual);
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "CmsUi.tmx perc.ui.editor unapprove product-sense pins failed (#8993): " + offenders);
   }
 
   /**
