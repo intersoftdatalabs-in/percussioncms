@@ -1,0 +1,716 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.servlets;
+
+import com.percussion.security.PSRoleEntry;
+import com.percussion.security.PSUserEntry;
+import com.percussion.server.PSServer;
+import com.percussion.services.PSBaseServiceLocator;
+import com.percussion.services.audit.PSSystemAuditLogger;
+import com.percussion.services.auth.policy.PSLoginPolicyDecision;
+import com.percussion.services.auth.sso.IPSSsoSamlLoginService;
+import com.percussion.services.auth.sso.PSSsoSamlException;
+import com.percussion.services.auth.sso.PSSsoSamlLoginResult;
+import com.percussion.services.auth.sso.PSSsoSamlLoginStart;
+import com.percussion.services.auth.sso.PSSsoSamlLoginState;
+import com.percussion.services.auth.sso.PSSsoSamlSpEndpoints;
+import com.percussion.services.security.PSJaasUtils;
+import com.percussion.services.security.PSServletRequestWrapper;
+import com.percussion.system.utils.IPSHtmlParameters;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpSession;
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import javax.security.auth.Subject;
+import javax.security.auth.login.LoginException;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+/**
+ * Public SAML 2.0 Service Provider servlet endpoints (#8980, parent #8977 Track A), routed from
+ * {@link PSAuthServlet} under {@code /auth/saml/*} (already anonymous in the system security
+ * configuration):
+ *
+ * <ul>
+ *   <li>{@code GET /auth/saml/{providerId}/metadata} — SP metadata XML (entityID, ACS URL, SLO
+ *       URL, SP signing certificate) for import into the IdP
+ *   <li>{@code GET /auth/saml/{providerId}/login} — start SP-initiated login via HTTP-Redirect
+ *       (default) or HTTP-POST ({@code binding=post})
+ *   <li>{@code POST /auth/saml/{providerId}/acs} — Assertion Consumer Service callback
+ *   <li>{@code GET|POST /auth/saml/{providerId}/slo} — Single Logout Service endpoint (local
+ *       session sign-out hook; full IdP SLO UX lands in #8981)
+ * </ul>
+ *
+ * <p>Pending login state is held server-side keyed by the single-use RelayState so the ACS POST
+ * works even when the browser's session cookie is withheld on a cross-site POST. Every rejection
+ * redirects to the login page with a fixed, user-safe error message and issues no CMS session.
+ */
+public class PSSsoSamlAuthServlet extends HttpServlet {
+
+  private static final long serialVersionUID = 1L;
+  private static final Logger log = LogManager.getLogger(PSSsoSamlAuthServlet.class);
+
+  static final int MAX_PENDING_LOGINS = 1024;
+  private static final int MAX_PATH_LENGTH = 256;
+  private static final long MAX_ACS_BODY_BYTES = 1024L * 1024L;
+  static final String CORRELATION_COOKIE = "PERC_SAML_CORRELATION";
+  private static final int CORRELATION_TOKEN_BYTES = 32;
+  private static final SecureRandom RANDOM = new SecureRandom();
+
+  private static final String PATH_PREFIX = "/saml/";
+  private static final String SUFFIX_METADATA = "/metadata";
+  private static final String SUFFIX_LOGIN = "/login";
+  private static final String SUFFIX_ACS = "/acs";
+  private static final String SUFFIX_SLO = "/slo";
+
+  private static final java.util.regex.Pattern PROVIDER_ID_PATTERN =
+      java.util.regex.Pattern.compile("[A-Za-z][A-Za-z0-9_.-]{0,63}");
+  private static final java.util.regex.Pattern RELAY_STATE_PATTERN =
+      java.util.regex.Pattern.compile("[A-Za-z0-9_-]{32,64}");
+  private static final java.util.regex.Pattern CORRELATION_TOKEN_PATTERN =
+      java.util.regex.Pattern.compile("[A-Za-z0-9_-]{32,64}");
+
+  private static final String MSG_INVALID_STATE =
+      "Sign-in session expired or invalid. Please try again.";
+  private static final String MSG_IDP_UNVERIFIED =
+      "The identity provider response could not be verified. Please try again.";
+  private static final String MSG_PROVISIONING =
+      "No CMS account is available for this identity. Contact your administrator.";
+  private static final String MSG_NO_ROLES =
+      "Your account has no assigned CMS role. Contact your administrator.";
+  private static final String MSG_PROVIDER_UNAVAILABLE =
+      "This identity provider is not available for sign-in.";
+  private static final String MSG_UNAVAILABLE = "Single sign-on is not available.";
+  private static final String MSG_LOGIN_FAILED =
+      "Unable to complete sign-in. Please try again.";
+
+  @FunctionalInterface
+  interface SessionFinalizer {
+    HttpServletRequest finalizeSession(
+        HttpServletRequest req, HttpServletResponse res, Subject sub, String locale)
+        throws LoginException;
+  }
+
+  @FunctionalInterface
+  interface PolicyEvaluator {
+    PSLoginPolicyDecision evaluate(
+        HttpServletRequest req, HttpServletResponse res, Subject sub, String userName);
+  }
+
+  @FunctionalInterface
+  interface MfaChallengeStarter {
+    void start(
+        HttpServletRequest req,
+        HttpServletResponse res,
+        Subject sub,
+        PSLoginPolicyDecision decision,
+        String safeRedirectUrl,
+        String locale)
+        throws IOException;
+  }
+
+  private final transient IPSSsoSamlLoginService service;
+  private final transient SessionFinalizer sessionFinalizer;
+  private final transient PolicyEvaluator policyEvaluator;
+  private final transient MfaChallengeStarter mfaChallengeStarter;
+  private final transient Map<String, PendingLogin> pendingLogins = new ConcurrentHashMap<>();
+
+  /** Browser-bound pending login: state plus the correlation cookie token minted at login start. */
+  private static final class PendingLogin {
+    private final PSSsoSamlLoginState state;
+    private final String correlationToken;
+
+    private PendingLogin(PSSsoSamlLoginState state, String correlationToken) {
+      this.state = state;
+      this.correlationToken = correlationToken;
+    }
+  }
+
+  /** Production constructor: resolves the service bean lazily from the Spring context. */
+  public PSSsoSamlAuthServlet() {
+    this(
+        null,
+        PSSecurityFilter::finalizeAuthenticatedSession,
+        (req, res, sub, userName) ->
+            PSSecurityFilter.evaluateInteractivePolicy(
+                new PSServletRequestWrapper(req, sub), userName, true),
+        PSSecurityFilter::beginMfaLoginChallenge);
+  }
+
+  /** Package-visible constructor for isolated unit tests. */
+  PSSsoSamlAuthServlet(
+      IPSSsoSamlLoginService service,
+      SessionFinalizer sessionFinalizer,
+      PolicyEvaluator policyEvaluator,
+      MfaChallengeStarter mfaChallengeStarter) {
+    this.service = service;
+    this.sessionFinalizer =
+        sessionFinalizer != null
+            ? sessionFinalizer
+            : PSSecurityFilter::finalizeAuthenticatedSession;
+    this.policyEvaluator =
+        policyEvaluator != null
+            ? policyEvaluator
+            : (req, res, sub, userName) ->
+                PSSecurityFilter.evaluateInteractivePolicy(
+                    new PSServletRequestWrapper(req, sub), userName, true);
+    this.mfaChallengeStarter =
+        mfaChallengeStarter != null
+            ? mfaChallengeStarter
+            : PSSecurityFilter::beginMfaLoginChallenge;
+  }
+
+  /** True when the path belongs to the SAML endpoints routed by {@link PSAuthServlet}. */
+  static boolean handlesPath(String pathInfo) {
+    return pathInfo != null
+        && (pathInfo.equals("/saml") || pathInfo.startsWith(PATH_PREFIX));
+  }
+
+  @Override
+  public void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+    applySecurityHeaders(response);
+    String pathInfo = normalizePathInfo(request.getPathInfo());
+    if (!pathInfo.startsWith(PATH_PREFIX) || pathInfo.length() > MAX_PATH_LENGTH) {
+      response.sendError(HttpServletResponse.SC_NOT_FOUND);
+      return;
+    }
+    if (pathInfo.endsWith(SUFFIX_METADATA)) {
+      String providerId = providerIdFromPath(pathInfo, SUFFIX_METADATA);
+      if (providerId == null) {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND);
+        return;
+      }
+      handleMetadata(request, response, providerId);
+      return;
+    }
+    if (pathInfo.endsWith(SUFFIX_LOGIN)) {
+      String providerId = providerIdFromPath(pathInfo, SUFFIX_LOGIN);
+      if (providerId == null) {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND);
+        return;
+      }
+      handleLoginStart(request, response, providerId);
+      return;
+    }
+    if (pathInfo.endsWith(SUFFIX_SLO)) {
+      String providerId = providerIdFromPath(pathInfo, SUFFIX_SLO);
+      if (providerId == null) {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND);
+        return;
+      }
+      handleSlo(request, response);
+      return;
+    }
+    response.sendError(HttpServletResponse.SC_NOT_FOUND);
+  }
+
+  @Override
+  public void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+    applySecurityHeaders(response);
+    String pathInfo = normalizePathInfo(request.getPathInfo());
+    if (!pathInfo.startsWith(PATH_PREFIX) || pathInfo.length() > MAX_PATH_LENGTH) {
+      response.sendError(HttpServletResponse.SC_NOT_FOUND);
+      return;
+    }
+    if (pathInfo.endsWith(SUFFIX_ACS)) {
+      String providerId = providerIdFromPath(pathInfo, SUFFIX_ACS);
+      if (providerId == null) {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND);
+        return;
+      }
+      handleAcs(request, response, providerId);
+      return;
+    }
+    if (pathInfo.endsWith(SUFFIX_SLO)) {
+      String providerId = providerIdFromPath(pathInfo, SUFFIX_SLO);
+      if (providerId == null) {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND);
+        return;
+      }
+      handleSlo(request, response);
+      return;
+    }
+    response.sendError(HttpServletResponse.SC_NOT_FOUND);
+  }
+
+  private void handleMetadata(
+      HttpServletRequest request, HttpServletResponse response, String providerId)
+      throws IOException {
+    String baseUrl = resolveBaseUrl(request);
+    if (baseUrl == null) {
+      response.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Base URL unavailable");
+      return;
+    }
+    IPSSsoSamlLoginService svc = resolveService();
+    if (svc == null) {
+      response.sendError(
+          HttpServletResponse.SC_SERVICE_UNAVAILABLE, "SAML sign-in is not available");
+      return;
+    }
+    try {
+      String metadataXml = svc.buildSpMetadata(providerId, baseUrl);
+      if (StringUtils.isBlank(metadataXml)) {
+        response.sendError(
+            HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "SAML metadata unavailable");
+        return;
+      }
+      response.setStatus(HttpServletResponse.SC_OK);
+      response.setContentType("application/xml;charset=UTF-8");
+      response.setHeader(
+          "Content-Disposition",
+          "attachment; filename=\"sp-metadata-" + providerId + ".xml\"");
+      response.getWriter().write(metadataXml);
+    } catch (PSSsoSamlException e) {
+      log.debug("SAML metadata rejected for provider {}: {}", providerId, e.getErrorCode());
+      if (e.getErrorCode() == PSSsoSamlException.ErrorCode.PROVIDER_NOT_FOUND
+          || e.getErrorCode() == PSSsoSamlException.ErrorCode.PROVIDER_UNSUPPORTED) {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND);
+      } else {
+        response.sendError(
+            HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "SAML metadata unavailable");
+      }
+    } catch (RuntimeException e) {
+      log.error("SAML metadata generation failed for provider {}", providerId);
+      response.sendError(
+          HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "SAML metadata unavailable");
+    }
+  }
+
+  private void handleLoginStart(
+      HttpServletRequest request, HttpServletResponse response, String providerId)
+      throws IOException {
+    IPSSsoSamlLoginService svc = resolveService();
+    if (svc == null) {
+      redirectLoginError(request, response, MSG_UNAVAILABLE);
+      return;
+    }
+    String baseUrl = resolveBaseUrl(request);
+    if (baseUrl == null) {
+      redirectLoginError(request, response, MSG_LOGIN_FAILED);
+      return;
+    }
+    String postLogin =
+        PSLoginServlet.resolveSafePostLoginRedirect(
+            request, request.getParameter(IPSHtmlParameters.SYS_REDIRECT));
+    String locale = PSLoginServlet.firstNonBlankLocale(request.getParameter("j_locale"));
+    String binding = request.getParameter("binding");
+    try {
+      PSSsoSamlLoginStart start =
+          svc.startLogin(providerId, baseUrl, postLogin, locale, binding);
+      if (start == null || start.state() == null) {
+        redirectLoginError(request, response, MSG_LOGIN_FAILED);
+        return;
+      }
+      storePendingLogin(start.state(), request, response);
+      if (start.isPostBinding()) {
+        response.setStatus(HttpServletResponse.SC_OK);
+        response.setContentType("text/html;charset=UTF-8");
+        response.getWriter().write(start.postHtml());
+        return;
+      }
+      if (StringUtils.isBlank(start.redirectUrl())) {
+        redirectLoginError(request, response, MSG_LOGIN_FAILED);
+        return;
+      }
+      response.sendRedirect(start.redirectUrl());
+    } catch (PSSsoSamlException e) {
+      log.debug("SAML login start rejected for provider {}: {}", providerId, e.getErrorCode());
+      redirectLoginError(request, response, messageFor(e.getErrorCode()));
+    } catch (RuntimeException e) {
+      log.error("SAML login start failed for provider {}", providerId);
+      redirectLoginError(request, response, MSG_LOGIN_FAILED);
+    }
+  }
+
+  private void handleAcs(
+      HttpServletRequest request, HttpServletResponse response, String providerId)
+      throws IOException {
+    if (request.getContentLengthLong() > MAX_ACS_BODY_BYTES) {
+      log.debug("SAML ACS callback rejected: request body too large");
+      redirectLoginError(request, response, MSG_LOGIN_FAILED);
+      return;
+    }
+    String relayState = request.getParameter("RelayState");
+    PendingLogin pendingLogin = takePendingLogin(relayState);
+    if (pendingLogin == null) {
+      log.debug("SAML ACS callback rejected: missing, replayed, or unknown RelayState");
+      redirectLoginError(request, response, MSG_INVALID_STATE);
+      return;
+    }
+    PSSsoSamlLoginState pending = pendingLogin.state;
+    String correlationCookie = readCorrelationCookie(request);
+    if (!constantTimeEquals(correlationCookie, pendingLogin.correlationToken)) {
+      // Login CSRF protection: the ACS POST must originate from the browser that started
+      // this pending login, proven by the dedicated SameSite=None correlation cookie. This
+      // works even when a cross-site IdP POST omits the normal session cookie.
+      log.debug("SAML ACS callback rejected: missing or mismatched browser correlation cookie");
+      redirectLoginError(request, response, MSG_INVALID_STATE);
+      return;
+    }
+    if (!constantTimeEquals(providerId, pending.providerId())) {
+      log.debug("SAML ACS callback rejected: provider mismatch for RelayState");
+      redirectLoginError(request, response, MSG_INVALID_STATE);
+      return;
+    }
+    String samlResponse = request.getParameter("SAMLResponse");
+    if (StringUtils.isBlank(samlResponse)) {
+      log.debug("SAML ACS callback rejected: SAMLResponse is missing");
+      redirectLoginError(request, response, MSG_IDP_UNVERIFIED);
+      return;
+    }
+    IPSSsoSamlLoginService svc = resolveService();
+    if (svc == null) {
+      redirectLoginError(request, response, MSG_UNAVAILABLE);
+      return;
+    }
+    String baseUrl = resolveBaseUrl(request);
+    if (baseUrl == null) {
+      redirectLoginError(request, response, MSG_LOGIN_FAILED);
+      return;
+    }
+    try {
+      PSSsoSamlLoginResult result = svc.completeLogin(providerId, samlResponse, pending, baseUrl);
+      Subject subject = buildSubject(result);
+      PSServletRequestWrapper wrapped = new PSServletRequestWrapper(request, subject);
+      String userName = PSSecurityFilter.extractSubjectUserName(wrapped, subject);
+      PSLoginPolicyDecision decision =
+          policyEvaluator.evaluate(request, response, subject, userName);
+      String safeRedirect =
+          contextPrefixedPath(request, resolvePostLoginTarget(request, pending));
+      if (decision != PSLoginPolicyDecision.ALLOW_DIRECT_SESSION) {
+        mfaChallengeStarter.start(
+            request, response, subject, decision, safeRedirect, pending.locale());
+        return;
+      }
+      HttpServletRequest authReq =
+          sessionFinalizer.finalizeSession(request, response, subject, pending.locale());
+      try {
+        PSSystemAuditLogger.loginSuccess(authReq, userName);
+      } catch (RuntimeException auditEx) {
+        log.debug("SAML login success audit skipped: {}", auditEx.getMessage());
+      }
+      response.sendRedirect(safeRedirect);
+    } catch (PSSsoSamlException e) {
+      log.debug("SAML ACS callback rejected for provider {}: {}", providerId, e.getErrorCode());
+      try {
+        PSSystemAuditLogger.loginFailure(request, null, e.getErrorCode().name());
+      } catch (RuntimeException auditEx) {
+        log.debug("SAML login failure audit skipped: {}", auditEx.getMessage());
+      }
+      redirectLoginError(request, response, messageFor(e.getErrorCode()));
+    } catch (LoginException e) {
+      log.error("Failed to finalize SAML session for provider {}", providerId);
+      redirectLoginError(request, response, MSG_LOGIN_FAILED);
+    } catch (RuntimeException e) {
+      log.error("SAML ACS callback failed for provider {}", providerId);
+      redirectLoginError(request, response, MSG_LOGIN_FAILED);
+    }
+  }
+
+  private void handleSlo(HttpServletRequest request, HttpServletResponse response)
+      throws IOException {
+    HttpSession session = request.getSession(false);
+    if (session != null) {
+      try {
+        String sessionId = (String) session.getAttribute(IPSHtmlParameters.SYS_SESSIONID);
+        if (StringUtils.isNotBlank(sessionId)) {
+          PSSecurityFilter.logout(request, sessionId);
+        }
+      } catch (RuntimeException e) {
+        log.debug("SAML SLO session manager logout skipped: {}", e.getMessage());
+      }
+      try {
+        session.invalidate();
+      } catch (IllegalStateException ignored) {
+        // Already invalidated.
+      }
+    }
+    String ctxPath = StringUtils.trimToEmpty(request.getContextPath());
+    response.sendRedirect(ctxPath + "/login");
+  }
+
+  private static Subject buildSubject(PSSsoSamlLoginResult result) {
+    PSRoleEntry[] roleEntries =
+        result.roles().stream().map(role -> new PSRoleEntry(role, 0)).toArray(PSRoleEntry[]::new);
+    PSUserEntry entry = new PSUserEntry(result.userName(), 0, null, roleEntries, null, null);
+    return PSJaasUtils.userEntryToSubject(entry, null);
+  }
+
+  private static String resolvePostLoginTarget(
+      HttpServletRequest request, PSSsoSamlLoginState pending) {
+    String raw = pending.postLoginRedirect();
+    if (StringUtils.isBlank(raw)) {
+      return PSLoginServlet.resolveSafePostLoginRedirect(request, null);
+    }
+    return PSLoginServlet.resolveSafePostLoginRedirect(request, raw);
+  }
+
+  /** Prefix a post-login path with the webapp context path (same contract as PSAuthServlet). */
+  static String contextPrefixedPath(HttpServletRequest request, String safeRedirect) {
+    String ctxPath = StringUtils.trimToEmpty(request.getContextPath());
+    if (!ctxPath.isEmpty()
+        && safeRedirect.startsWith("/")
+        && !safeRedirect.startsWith(ctxPath + "/")
+        && !safeRedirect.equals(ctxPath)) {
+      return ctxPath + safeRedirect;
+    }
+    return safeRedirect;
+  }
+
+  private void storePendingLogin(
+      PSSsoSamlLoginState state, HttpServletRequest request, HttpServletResponse response) {
+    if (state == null
+        || StringUtils.isBlank(state.relayState())
+        || !RELAY_STATE_PATTERN.matcher(state.relayState()).matches()) {
+      throw new IllegalStateException("SAML login state is malformed");
+    }
+    long now = System.currentTimeMillis();
+    pruneExpired(now);
+    if (pendingLogins.size() >= MAX_PENDING_LOGINS) {
+      Iterator<String> it = pendingLogins.keySet().iterator();
+      if (it.hasNext()) {
+        pendingLogins.remove(it.next());
+      }
+    }
+    // Reuse the browser's existing correlation token across concurrent sign-in attempts
+    // (tabs/providers): overwriting it would invalidate an earlier in-flight handshake.
+    String correlationToken = existingValidCorrelationCookie(request);
+    if (correlationToken == null) {
+      byte[] tokenBytes = new byte[CORRELATION_TOKEN_BYTES];
+      RANDOM.nextBytes(tokenBytes);
+      correlationToken = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
+    }
+    pendingLogins.put(state.relayState(), new PendingLogin(state, correlationToken));
+    setCorrelationCookie(request, response, correlationToken);
+  }
+
+  private PendingLogin takePendingLogin(String relayState) {
+    if (relayState == null || !RELAY_STATE_PATTERN.matcher(relayState).matches()) {
+      return null;
+    }
+    PendingLogin stored = pendingLogins.remove(relayState);
+    if (stored == null || stored.state == null) {
+      return null;
+    }
+    if (!constantTimeEquals(relayState, stored.state.relayState())) {
+      return null;
+    }
+    long now = System.currentTimeMillis();
+    if (now - stored.state.createdAtEpochMs()
+        > IPSSsoSamlLoginService.LOGIN_STATE_TTL_MILLIS) {
+      return null;
+    }
+    return stored;
+  }
+
+  private static void setCorrelationCookie(
+      HttpServletRequest request, HttpServletResponse response, String token) {
+    String path = StringUtils.trimToEmpty(request.getContextPath());
+    if (path.isEmpty()) {
+      path = "/";
+    }
+    response.addHeader(
+        "Set-Cookie",
+        CORRELATION_COOKIE
+            + "="
+            + token
+            + ";Path="
+            + path
+            + ";Max-Age="
+            + (IPSSsoSamlLoginService.LOGIN_STATE_TTL_MILLIS / 1000L)
+            + ";HttpOnly;SameSite=None;Secure");
+  }
+
+  private static String readCorrelationCookie(HttpServletRequest request) {
+    Cookie[] cookies = request.getCookies();
+    if (cookies == null) {
+      return null;
+    }
+    for (Cookie cookie : cookies) {
+      if (cookie != null && CORRELATION_COOKIE.equals(cookie.getName())) {
+        return cookie.getValue();
+      }
+    }
+    return null;
+  }
+
+  private static String existingValidCorrelationCookie(HttpServletRequest request) {
+    String existing = readCorrelationCookie(request);
+    if (existing != null && CORRELATION_TOKEN_PATTERN.matcher(existing).matches()) {
+      return existing;
+    }
+    return null;
+  }
+
+  private void pruneExpired(long now) {
+    long ttl = IPSSsoSamlLoginService.LOGIN_STATE_TTL_MILLIS;
+    pendingLogins
+        .entrySet()
+        .removeIf(
+            entry ->
+                entry.getValue() == null
+                    || entry.getValue().state == null
+                    || now - entry.getValue().state.createdAtEpochMs() > ttl);
+  }
+
+  int pendingLoginCount() {
+    return pendingLogins.size();
+  }
+
+  private static boolean constantTimeEquals(String left, String right) {
+    if (left == null || right == null) {
+      return false;
+    }
+    return MessageDigest.isEqual(
+        left.getBytes(StandardCharsets.UTF_8), right.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private void redirectLoginError(
+      HttpServletRequest request, HttpServletResponse response, String message) throws IOException {
+    String ctxPath = StringUtils.trimToEmpty(request.getContextPath());
+    String encoded = URLEncoder.encode(StringUtils.defaultString(message), StandardCharsets.UTF_8);
+    response.sendRedirect(ctxPath + "/login?j_error=" + encoded);
+  }
+
+  private static String normalizePathInfo(String rawPathInfo) {
+    String path = StringUtils.trimToEmpty(rawPathInfo);
+    while (path.length() > 1 && path.endsWith("/")) {
+      path = path.substring(0, path.length() - 1);
+    }
+    return path;
+  }
+
+  static String providerIdFromPath(String pathInfo, String suffix) {
+    if (pathInfo == null
+        || suffix == null
+        || !pathInfo.startsWith(PATH_PREFIX)
+        || !pathInfo.endsWith(suffix)) {
+      return null;
+    }
+    int end = pathInfo.length() - suffix.length();
+    int start = PATH_PREFIX.length();
+    if (end <= start) {
+      return null;
+    }
+    String id = pathInfo.substring(start, end);
+    if (id.contains("/") || !PROVIDER_ID_PATTERN.matcher(id).matches()) {
+      return null;
+    }
+    return id;
+  }
+
+  private IPSSsoSamlLoginService resolveService() {
+    if (service != null) {
+      return service;
+    }
+    try {
+      Object bean = PSBaseServiceLocator.getBean("sys_ssoSamlLoginService");
+      return bean instanceof IPSSsoSamlLoginService svc ? svc : null;
+    } catch (RuntimeException e) {
+      log.debug("SAML login service unavailable: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  /** Fixed, safe user-facing message for a rejection code (never echoes IdP data). */
+  static String messageFor(PSSsoSamlException.ErrorCode code) {
+    if (code == null) {
+      return MSG_LOGIN_FAILED;
+    }
+    return switch (code) {
+      case INVALID_STATE -> MSG_INVALID_STATE;
+      case INVALID_SIGNATURE,
+          INVALID_RESPONSE,
+          INVALID_ISSUER,
+          INVALID_CONDITIONS,
+          EXPIRED_ASSERTION,
+          NOT_YET_VALID,
+          INVALID_AUDIENCE,
+          INVALID_RECIPIENT,
+          INVALID_DESTINATION,
+          INVALID_IN_RESPONSE_TO,
+          REPLAY_DETECTED,
+          INVALID_NAME_ID ->
+          MSG_IDP_UNVERIFIED;
+      case PROVISIONING_DENIED -> MSG_PROVISIONING;
+      case NO_ROLES -> MSG_NO_ROLES;
+      case PROVIDER_NOT_FOUND, PROVIDER_DISABLED, PROVIDER_UNSUPPORTED -> MSG_PROVIDER_UNAVAILABLE;
+      case CONFIG_ERROR, INVALID_BINDING -> MSG_LOGIN_FAILED;
+    };
+  }
+
+  private static void applySecurityHeaders(HttpServletResponse response) {
+    response.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    response.setHeader("Pragma", "no-cache");
+    response.setHeader("X-Content-Type-Options", "nosniff");
+  }
+
+  static String resolveBaseUrl(HttpServletRequest request) {
+    String configured = null;
+    try {
+      configured = StringUtils.trimToNull(PSServer.getProperty("auth.publicBaseUrl", null));
+    } catch (RuntimeException ignored) {
+      // Server not initialized (unit tests) or property unavailable: derive from request.
+    }
+    return resolveBaseUrl(request, configured);
+  }
+
+  static String resolveBaseUrl(HttpServletRequest request, String configured) {
+    if (StringUtils.isNotBlank(configured)) {
+      try {
+        return PSSsoSamlSpEndpoints.normalizeBaseUrl(configured);
+      } catch (IllegalArgumentException ignored) {
+        // Fall through to request-derived base URL.
+      }
+    }
+    if (request == null) {
+      return null;
+    }
+    String scheme = StringUtils.trimToEmpty(request.getHeader("X-Forwarded-Proto"));
+    if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+      scheme = StringUtils.defaultIfBlank(request.getScheme(), "http");
+    }
+    scheme = scheme.toLowerCase(java.util.Locale.ROOT);
+    String host = StringUtils.defaultIfBlank(request.getServerName(), "localhost");
+    StringBuilder sb = new StringBuilder();
+    sb.append(scheme).append("://").append(host);
+    int port = request.getServerPort();
+    boolean defaultPort =
+        ("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443);
+    if (port > 0 && !defaultPort) {
+      sb.append(':').append(port);
+    }
+    sb.append(StringUtils.defaultString(request.getContextPath()));
+    try {
+      return PSSsoSamlSpEndpoints.normalizeBaseUrl(sb.toString());
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+  }
+}

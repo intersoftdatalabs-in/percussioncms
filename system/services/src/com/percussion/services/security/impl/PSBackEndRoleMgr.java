@@ -69,7 +69,9 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 import com.intsof.percussioncms.auditlog.codes.ServiceSecurityErrorCodes;
@@ -164,6 +166,44 @@ public class PSBackEndRoleMgr implements IPSBackEndRoleMgr {
         }
 
         return roleNames;
+    }
+
+    // see IPSBackendRoleMgr interface
+    public List<String> getExactRhythmyxRoles(String subjectName, int subjectType) {
+        if (StringUtils.isBlank(subjectName)) {
+            return new ArrayList<>();
+        }
+        Session session = getSession();
+        StringBuilder hql = new StringBuilder(
+            "from PSBackEndSubject s where lower(s.name) = :name");
+        if (subjectType != 0) {
+            hql.append(" and s.type = :type");
+        }
+        Query<PSBackEndSubject> query =
+            session.createQuery(hql.toString(), PSBackEndSubject.class);
+        query.setParameter("name", subjectName.trim().toLowerCase(Locale.ROOT));
+        if (subjectType != 0) {
+            query.setParameter("type", subjectType);
+        }
+        return rolesFromSubjects(query.list());
+    }
+
+    /** Extracts distinct non-blank role names from exact subject matches. */
+    static List<String> rolesFromSubjects(List<PSBackEndSubject> subjects) {
+        Set<String> roleNames = new LinkedHashSet<>();
+        if (subjects != null) {
+            for (PSBackEndSubject sub : subjects) {
+                if (sub == null || sub.getRoles() == null) {
+                    continue;
+                }
+                for (PSBackEndRole role : sub.getRoles()) {
+                    if (role != null && StringUtils.isNotBlank(role.getName())) {
+                        roleNames.add(role.getName().trim());
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(roleNames);
     }
 
     /*

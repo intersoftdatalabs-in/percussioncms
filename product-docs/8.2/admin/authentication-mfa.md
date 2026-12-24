@@ -438,6 +438,55 @@ Admin-only JSON endpoints: `GET` list/get one (secrets redacted, `…Configured`
 `PUT /{id}` create or replace (secrets accepted once and encrypted at rest), `DELETE /{id}`,
 and `POST /{id}/test` for the local configuration test.
 
+### SAML 2.0 Service Provider sign-in
+
+Configured SAML 2.0 providers expose Service Provider endpoints under `/auth/saml/{providerId}/`:
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/auth/saml/{providerId}/metadata` | `GET` | Download SP metadata XML (entityID, HTTP-POST ACS URL, SLO URL, and the configured SP signing certificate) for import into the IdP. |
+| `/auth/saml/{providerId}/login` | `GET` | Start SP-initiated sign-in. Uses HTTP-Redirect by default; add `binding=post` for an auto-submitting HTTP-POST form. Optional `sys_redirect` and `j_locale` parameters preserve the post-login target and locale. |
+| `/auth/saml/{providerId}/acs` | `POST` | Assertion Consumer Service callback receiving the IdP's `SAMLResponse` and `RelayState`. |
+| `/auth/saml/{providerId}/slo` | `GET`/`POST` | Single Logout Service endpoint; clears the local CMS session and returns to sign-in. |
+
+Absolute SP URLs use `auth.publicBaseUrl` from `rxconfig/Server/server.properties` when configured
+(for example `https://cms.example.com/Rhythmyx`); otherwise they are derived from the incoming
+request scheme, host, and context path. After importing the metadata into the IdP, configure at
+least the IdP **Entity ID**, **SSO URL**, and **IdP Signing Certificate** (PEM or Base64 X.509) on
+the provider; optionally supply the SP signing certificate/private key pair so the certificate is
+published in the metadata. The `/auth/saml/{providerId}/acs` and `/slo` routes are exempted from
+the OWASP CSRFGuard token filter because IdP POSTs cannot carry a CMS CSRF token; they remain
+bound to the initiating browser by the single-use pending state and `SameSite=None` correlation
+cookie, plus signed-assertion and `InResponseTo` validation.
+
+For each SAML sign-in the server builds an AuthnRequest with a unique request ID, single-use
+RelayState, and single-use pending login state (10-minute lifetime). On the ACS callback the
+assertion is accepted only when all of these hold, otherwise the browser returns to sign-in with a
+fixed error message and **no** CMS session is issued:
+
+- The XML Response is parsed with DOCTYPE, external entities, and external DTDs disabled (XXE-safe),
+  contains exactly one Assertion, and its `Destination` matches this SP's ACS URL.
+- Status is `Success` and Issuer matches the configured IdP Entity ID.
+- The Response or Assertion carries a valid XML signature from the configured IdP certificate
+  (RSA/ECDSA SHA-256/384/512; SHA-1 and unrecognized transforms are rejected). Tampered or
+  unsigned assertions are rejected.
+- `Conditions` `NotBefore`/`NotOnOrAfter` are valid with a bounded 2-minute clock skew, and an
+  `AudienceRestriction` contains this SP's entityID.
+- Bearer `SubjectConfirmationData` has `Recipient` equal to the ACS URL, `InResponseTo` equal to
+  the pending AuthnRequest ID, and an unexpired `NotOnOrAfter`.
+- The RelayState/AuthnRequest is single-use and the Assertion ID has not been replayed.
+
+Identity mapping uses the SAML `NameID` as the CMS user name. Attributes named `email`/`mail` and
+`displayName`/`name`/`cn` (including standard OID and WS-Federation URIs) populate the account's
+email and display-name attributes when a new account is provisioned. Role mapping uses the
+provider's **Claim Role Mappings**: the attribute name in `sourceClaim` (for example `groups`,
+`roles`, or `memberOf`) with optional matching `externalValue` grants the canonical CMS role in
+`roleName` (case-insensitive match against defined roles; an empty external value matches any
+attribute value). Existing users keep their current roles and gain mapped roles; unknown users
+are created only when **Provision new users on first SSO sign-in (JIT)** is enabled and at least
+one CMS role maps. Break-glass local administrator sign-in remains governed by the provider's
+policy toggle.
+
 ## Related
 
 - [Users, roles & security](id:admin-users-roles)

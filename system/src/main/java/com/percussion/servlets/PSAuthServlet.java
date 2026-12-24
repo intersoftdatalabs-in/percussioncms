@@ -127,6 +127,7 @@ public class PSAuthServlet extends HttpServlet {
   private final transient PSAuthCsrfGuard csrfGuard;
   private final transient SessionFinalizer sessionFinalizer;
   private final transient UserRoleResolver userRoleResolver;
+  private transient PSSsoSamlAuthServlet samlAuthServlet = new PSSsoSamlAuthServlet();
 
   public PSAuthServlet() {
     this.accountSecurityService = null;
@@ -197,6 +198,10 @@ public class PSAuthServlet extends HttpServlet {
   @Override
   protected void doGet(HttpServletRequest request, HttpServletResponse response)
       throws ServletException, IOException {
+    if (PSSsoSamlAuthServlet.handlesPath(request.getPathInfo())) {
+      samlAuthServlet.doGet(request, response);
+      return;
+    }
     applySecurityHeaders(response);
     String subPath = normalizeSubPath(request.getPathInfo());
     String view = resolveGetView(subPath);
@@ -230,6 +235,10 @@ public class PSAuthServlet extends HttpServlet {
   @Override
   protected void doPost(HttpServletRequest request, HttpServletResponse response)
       throws IOException {
+    if (PSSsoSamlAuthServlet.handlesPath(request.getPathInfo())) {
+      samlAuthServlet.doPost(request, response);
+      return;
+    }
     applySecurityHeaders(response);
     if (!csrfGuard.validatePostRequest(request)) {
       writeJson(

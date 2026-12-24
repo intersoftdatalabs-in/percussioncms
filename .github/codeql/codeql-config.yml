@@ -516,3 +516,27 @@ query-filters:
         (createFolder/delete/move traversal 400; resolveUnderAppRoot
         rejects File("../escape"); deleteRecursively_removesTreeUnderTempDir).
         Do not re-edit annotated sinks.
+  # --- CodeQL #2125/#2126 PSSsoSamlAuthServlet writer sinks (PR #9032) ---
+  # Runtime: SsoSamlLoginService renders metadata XML / POST form with
+  # escapeXml on every interpolated value, validates provider id by pattern
+  # and base/SSO URLs as URIs (isSafeServiceUrl / normalizeBaseUrl); servlet
+  # sinks left unedited per do-not-re-edit-sinks precedent (#2103/#2107).
+  # Model pack barriers for escapeXml/buildSpMetadata (GHA does not load
+  # local packs). Tests: SsoSamlLoginServiceTest
+  # startLoginPostFormEscapesSsoUrlQuerySeparators +
+  # metadataAndStartLoginRejectHostileBaseUrlAndProviderId.
+  - exclude:
+      id: java/xss
+      paths:
+        - "system/src/main/java/com/percussion/servlets/PSSsoSamlAuthServlet.java"
+        - "**/servlets/PSSsoSamlAuthServlet.java"
+      reason: >-
+        Alerts #2125/#2126 (PR #9032): getWriter().write of service-rendered
+        SP metadata XML / SAML POST form. Runtime escapeXml (& < > " ')
+        on entity/ACS/SLO URLs, SSO URL, base64 SAMLRequest and RelayState;
+        provider id pattern-validated in servlet and service; base URL
+        URI-normalized; SSO URL isSafeServiceUrl-validated (https or
+        loopback http, URISyntax rejected). Model pack ReturnValue barriers
+        for escapeXml/buildSpMetadata; GHA does not load local packs.
+        Dismissed FP via code-scanning API after review-thread evidence.
+        Do not re-edit sinks to chase re-fingerprinted IDs.
