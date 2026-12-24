@@ -367,6 +367,51 @@ describe("applyFieldOverlay", () => {
     ]);
   });
 
+  it("normalizes each mounted form kind and keeps raw values for kinds with no rule", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `
+      <input data-assembly-field="flag" data-assembly-value="yesno" value=" YES ">
+      <input data-assembly-field="maybeflag" data-assembly-value="yesno" value=" maybe ">
+      <input data-assembly-field="qty" data-assembly-value="number" value=" 27 ">
+      <input data-assembly-field="topic" data-assembly-value="keyword" value=" news ">
+      <input data-assembly-field="choice" data-assembly-value="choice" value="  padded  ">
+      <input data-assembly-field="plainnum" value="  raw  ">
+    `;
+    const byName = new Map(
+      readOverlayEdits(root, "42").map((edit) => [edit.name, edit.value]),
+    );
+    expect(byName.get("flag")).toBe("yes");
+    // An unrecognized yes-no value falls back to the trimmed raw value.
+    expect(byName.get("maybeflag")).toBe("maybe");
+    expect(byName.get("qty")).toBe("27");
+    expect(byName.get("topic")).toBe("news");
+    // Kinds with no form rule keep the raw control value, untrimmed.
+    expect(byName.get("choice")).toBe("  padded  ");
+    expect(byName.get("plainnum")).toBe("  raw  ");
+  });
+
+  it("reads plain-node kinds from their trimmed text (datetime converted)", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `
+      <span data-assembly-field="when" data-assembly-value="datetime">2026-11-02T09:05</span>
+      <span data-assembly-field="day" data-assembly-value="date"> 2026-11-02 </span>
+      <span data-assembly-field="flag" data-assembly-value="yesno"> YES </span>
+      <span data-assembly-field="linktext" data-assembly-value="link"> /Sites/Home </span>
+    `;
+    const edits = readOverlayEdits(root, "42");
+    const byName = new Map(edits.map((edit) => [edit.name, edit.value]));
+    expect(byName.get("when")).toBe("2026-11-02 09:05:00");
+    expect(byName.get("day")).toBe("2026-11-02");
+    // Plain nodes are not form-canonicalized; they read back trimmed.
+    expect(byName.get("flag")).toBe("YES");
+    expect(edits.find((edit) => edit.name === "linktext")).toEqual({
+      contentId: "42",
+      name: "linktext",
+      value: "/Sites/Home",
+      dataType: "link",
+    });
+  });
+
   it("drops unchanged fields so one text edit does not rewrite the rest", () => {
     const baseline = new Map<string, string>([
       [overlayEditKey({ contentId: "42", name: "displaytitle" }), "Welcome"],
