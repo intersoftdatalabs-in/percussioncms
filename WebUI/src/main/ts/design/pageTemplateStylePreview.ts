@@ -154,6 +154,74 @@ export function normalizeCssClassList(raw: string | null | undefined): string[] 
 }
 
 /**
+ * Root-relative URL prefix under which the CMS serves installed theme
+ * files (the same {@code web_resources/themes} tree the server-side
+ * preview render links point at). Callers may prefix the CMS context
+ * segment (see {@code withCmsContextPrefix}) when the SPA itself is
+ * served under it.
+ */
+export const TEMPLATE_PREVIEW_THEME_BASE_URL = "/web_resources/themes";
+
+const THEME_CSS_SEGMENT_RE = /^[A-Za-z0-9._~-]+$/;
+
+/**
+ * Resolve a theme catalog {@code cssFilePath} (relative to the themes
+ * root, e.g. {@code perc-default/perc-default.css}) to the preview
+ * stylesheet URL. Returns {@code ""} for anything that is not a plain
+ * relative {@code .css} path — absolute or protocol-relative URLs,
+ * schemes, backslashes, queries/fragments, whitespace/control text,
+ * and {@code .}/{@code ..} segments are refused so a hostile catalog
+ * value cannot make the preview load an arbitrary stylesheet. Each
+ * segment is percent-encoded before joining.
+ */
+export function themeStylesheetPreviewUrl(
+  cssFilePath: string | null | undefined,
+): string {
+  const raw = (cssFilePath ?? "").trim();
+  if (!raw) return "";
+  if (
+    raw.startsWith("/") ||
+    raw.includes("\\") ||
+    raw.includes(":") ||
+    raw.includes("?") ||
+    raw.includes("#") ||
+    /[\s\x00-\x1f\x7f]/.test(raw)
+  ) {
+    return "";
+  }
+  const segments = raw.split("/");
+  if (
+    segments.length === 0 ||
+    segments.some(
+      (segment) =>
+        !segment ||
+        segment === "." ||
+        segment === ".." ||
+        !THEME_CSS_SEGMENT_RE.test(segment),
+    )
+  ) {
+    return "";
+  }
+  if (!/\.css$/i.test(raw)) return "";
+  return `${TEMPLATE_PREVIEW_THEME_BASE_URL}/${segments
+    .map((segment) => encodeURIComponent(segment))
+    .join("/")}`;
+}
+
+/** Escape text for HTML element content in the generated preview document. */
+export function escapePreviewHtmlText(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/** Escape text for a double-quoted HTML attribute in the preview document. */
+export function escapePreviewHtmlAttribute(value: string): string {
+  return escapePreviewHtmlText(value).replace(/"/g, "&quot;");
+}
+
+/**
  * Deterministic preview class for a theme name, e.g.
  * {@code perc-default} becomes {@code theme-perc-default}. Blank themes
  * (and themes with no slug characters) yield no class.
@@ -249,6 +317,12 @@ export interface TemplatePreviewRegionModel {
 
 export interface TemplatePreviewModelInput {
   readonly theme: string;
+  /**
+   * Catalog {@code cssFilePath} for the selected theme, when the caller
+   * knows it (theme summaries). Resolved to a stylesheet URL and loaded
+   * in the preview document; blank/invalid values load nothing.
+   */
+  readonly themeCssFilePath?: string;
   readonly cssOverride: string;
   readonly viewportId: TemplatePreviewViewportId;
   readonly customWidth?: number | string | null;
@@ -263,6 +337,8 @@ export interface TemplatePreviewModel {
   readonly customWidthInvalid: boolean;
   readonly themeClass: string;
   readonly frameClassName: string;
+  /** Stylesheet URL for the selected theme, or "" when not previewing one. */
+  readonly themeStylesheetHref: string;
   readonly sanitizedCss: SanitizedCssForPreview;
   readonly regions: readonly TemplatePreviewRegionModel[];
 }
@@ -287,6 +363,9 @@ export function buildTemplatePreviewModel(
     customWidthInvalid: viewport == null,
     themeClass,
     frameClassName: frameTokens.join(" "),
+    themeStylesheetHref: input.themePreviewEnabled
+      ? themeStylesheetPreviewUrl(input.themeCssFilePath)
+      : "",
     sanitizedCss: sanitizeCssOverrideForPreview(input.cssOverride),
     regions: (input.regions ?? []).map((region) => ({
       regionId: region.regionId,
@@ -295,4 +374,94 @@ export function buildTemplatePreviewModel(
       depth: Math.max(0, region.depth ?? 0),
     })),
   };
+}
+
+export interface TemplatePreviewDocumentInput {
+  readonly model: TemplatePreviewModel;
+  /**
+   * Fetched theme stylesheet text (already content-type validated by
+   * the caller). Sanitized here with the same rules as the CSS
+   * override; a blocked payload emits no theme layer. Empty/absent
+   * means no theme stylesheet is applied.
+   */
+  readonly themeCss?: string;
+  /** data-testid prefix emitted on in-document preview elements. */
+  readonly testIdPrefix: string;
+  /** Text for the region-less empty state (already localized). */
+  readonly emptyText: string;
+}
+
+/**
+ * Build the complete HTML document rendered inside the isolated preview
+ * iframe ({@code srcDoc}).
+ *
+ * <p>Isolation and precedence are structural, in source order:</p>
+ * <ol>
+ *   <li>sketch chrome — wrapped in {@code :where(...)} (zero specificity)
+ *       and carrying no inline styles, so any author rule from the theme
+ *       or the CSS override outranks it instead of being masked by it;</li>
+ *   <li>the selected theme's stylesheet text, fetched by the caller from
+ *       the catalog {@code cssFilePath} URL and inlined here after
+ *       sanitization (a {@code <link>} is not used: current Jetty
+ *       packaging does not serve {@code web_resources} themes over HTTP,
+ *       so a link only produced a refused-login-HTML stylesheet);</li>
+ *   <li>the sanitized CSS override ({@code <style>}) — last, so it wins
+ *       over the theme at equal specificity, as an override should.</li>
+ * </ol>
+ *
+ * <p>Because the document lives in its own iframe at the preset width,
+ * global selectors in the override (e.g. {@code button{display:none}} or
+ * {@code body{...}}) apply only inside the preview, and {@code @media}
+ * queries evaluate against the preset viewport width — neither can
+ * leak into or be masked by the surrounding editor document. Region ids
+ * and class text are HTML-escaped; the CSS text is the already-sanitized
+ * override (script-breakout payloads are blocked before this point).
+ */
+export function buildTemplatePreviewDocument(
+  input: TemplatePreviewDocumentInput,
+): string {
+  const { model, testIdPrefix, emptyText } = input;
+  const themeCss = sanitizeCssOverrideForPreview(input.themeCss ?? "");
+  const depths = [...new Set(model.regions.map((region) => region.depth))]
+    .filter((depth) => depth > 0)
+    .sort((a, b) => a - b);
+  const sketchCss = [
+    ":where(body){margin:0;font-family:system-ui,sans-serif;background:#fafbfc}",
+    ":where(.perc-preview-root){padding:12px;box-sizing:border-box}",
+    ":where(.perc-preview-region){border:1px dashed #c3cad4;border-radius:4px;padding:8px 10px;margin-bottom:8px;background:#fff;font-size:0.85rem;box-sizing:border-box}",
+    ...depths.map(
+      (depth) =>
+        `:where(.perc-preview-region[data-depth="${depth}"]){margin-left:${depth * 16}px}`,
+    ),
+  ].join("\n");
+  const bodyClass = ["perc-preview-root", ...model.frameClassName.split(/\s+/)]
+    .filter(Boolean)
+    .join(" ");
+  const regionHtml =
+    model.regions.length === 0
+      ? `<div data-testid="${escapePreviewHtmlAttribute(`${testIdPrefix}-empty`)}">${escapePreviewHtmlText(emptyText)}</div>`
+      : model.regions
+          .map((region, index) => {
+            const classes = ["perc-preview-region", ...region.classTokens].join(" ");
+            const label = region.cssClass
+              ? ` <span>· ${escapePreviewHtmlText(region.cssClass)}</span>`
+              : "";
+            return `<div data-testid="${escapePreviewHtmlAttribute(`${testIdPrefix}-region-${index}`)}" data-region-id="${escapePreviewHtmlAttribute(region.regionId)}" data-depth="${region.depth}" class="${escapePreviewHtmlAttribute(classes)}"><code>${escapePreviewHtmlText(region.regionId)}</code>${label}</div>`;
+          })
+          .join("\n");
+  const themeStyle = themeCss.css
+    ? `<style data-perc-preview-theme>${themeCss.css}</style>`
+    : "";
+  const overrideStyle = model.sanitizedCss.css
+    ? `<style data-testid="${escapePreviewHtmlAttribute(`${testIdPrefix}-css`)}">${model.sanitizedCss.css}</style>`
+    : "";
+  return [
+    "<!doctype html>",
+    '<html lang="en">',
+    `<head><meta charset="utf-8"><style data-perc-preview-sketch>${sketchCss}</style>${themeStyle}${overrideStyle}</head>`,
+    `<body class="${escapePreviewHtmlAttribute(bodyClass)}">`,
+    regionHtml,
+    "</body>",
+    "</html>",
+  ].join("\n");
 }

@@ -407,17 +407,30 @@ Choose **Edit layout** to open the editor:
 - **Style and theme preview** — directly below the CSS override, a live
   preview sketches the template at the selected **Desktop** (1280px),
   **Tablet** (768px), **Mobile** (375px), or **Custom** width (whole number
-  of pixels, 320–3840). Regions appear in tree order with their CSS classes,
-  the selected theme is applied to the preview frame, and the CSS override
-  is applied as you type, so theme, style, and region-class edits can be
-  checked before saving. Turn **Theme preview** off to see the same layout
-  without the theme class. CSS containing script-bearing constructs (for
-  example a closing `</style>` tag or `javascript:`) is blocked in the
-  preview with an explanatory message and is not applied. The preview is
-  an editing aid only — saving the layout (or, in **HTML metadata**, the
-  metadata) is what persists the values. The **HTML metadata** panel shows
-  the same preview for any `<style>` blocks saved in the template's
-  additional head content, with the protected region sketched in the frame.
+  of pixels, 320–3840). The preview renders in an isolated frame sized to
+  exactly that width, so `@media` rules in the theme or CSS override
+  evaluate against the selected width, and global rules (for example
+  `button { display: none; }`) apply only inside the preview — they
+  cannot hide editor controls. When the **Theme preview** toggle is on,
+  the selected theme's stylesheet from the theme catalog is fetched and
+  applied in the preview, and the CSS override is applied after it, so
+  it wins at equal specificity. (If a server install does not yet serve
+  theme files over HTTP, the fetch returns no stylesheet and the
+  preview shows the layout without theme styles; the toggle still
+  controls the theme preview.) Regions appear in tree order with their CSS
+  classes, and the CSS override is applied as you type, so theme, style,
+  and region-class edits can be checked before saving. Turn **Theme
+  preview** off to see the same layout without the theme stylesheet.
+  When a preset is wider than the panel, the preview area scrolls
+  horizontally rather than shrinking the frame — the width shown is
+  always the width the preview rules evaluate against. CSS containing
+  script-bearing constructs (for example a closing `</style>` tag or
+  `javascript:`) is blocked in the preview with an explanatory message
+  and is not applied. The preview is an editing aid only — saving the
+  layout (or, in **HTML metadata**, the metadata) is what persists the
+  values. The **HTML metadata** panel shows the same preview for any
+  `<style>` blocks saved in the template's additional head content, with
+  the protected region sketched in the frame.
 - **Regions** — inspect the region tree (regions are shown nested by depth),
   edit each region's **CSS class**, **Add child region**, or **Remove region**.
   Removing a region also removes its widgets; the last remaining region cannot

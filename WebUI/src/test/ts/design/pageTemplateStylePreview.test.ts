@@ -17,7 +17,10 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  buildTemplatePreviewDocument,
   buildTemplatePreviewModel,
+  escapePreviewHtmlAttribute,
+  escapePreviewHtmlText,
   extractStyleBlocksFromHeadContent,
   isValidCssClassToken,
   normalizeCssClassList,
@@ -25,6 +28,7 @@ import {
   resolveTemplatePreviewViewport,
   sanitizeCssOverrideForPreview,
   themePreviewClassName,
+  themeStylesheetPreviewUrl,
 } from "../../../main/ts/design/pageTemplateStylePreview";
 
 describe("pageTemplateStylePreview (#8965)", () => {
@@ -154,5 +158,152 @@ describe("pageTemplateStylePreview (#8965)", () => {
     expect(off.viewport).toBeNull();
     expect(off.customWidthInvalid).toBe(true);
     expect(off.frameClassName).toBe("");
+  });
+
+  it("resolves a theme cssFilePath to a stylesheet URL and refuses unsafe paths", () => {
+    expect(themeStylesheetPreviewUrl("perc-default/perc-default.css")).toBe(
+      "/web_resources/themes/perc-default/perc-default.css",
+    );
+    expect(themeStylesheetPreviewUrl("perc-default.css")).toBe(
+      "/web_resources/themes/perc-default.css",
+    );
+    expect(themeStylesheetPreviewUrl("  my theme/my file.css ")).toBe("");
+    expect(themeStylesheetPreviewUrl("../evil.css")).toBe("");
+    expect(themeStylesheetPreviewUrl("perc/../../evil.css")).toBe("");
+    expect(themeStylesheetPreviewUrl("/abs/evil.css")).toBe("");
+    expect(themeStylesheetPreviewUrl("//host/evil.css")).toBe("");
+    expect(themeStylesheetPreviewUrl("https://host/evil.css")).toBe("");
+    expect(themeStylesheetPreviewUrl("perc\\evil.css")).toBe("");
+    expect(themeStylesheetPreviewUrl("evil.css?v=1")).toBe("");
+    expect(themeStylesheetPreviewUrl("evil.js")).toBe("");
+    expect(themeStylesheetPreviewUrl("")).toBe("");
+    expect(themeStylesheetPreviewUrl(undefined)).toBe("");
+  });
+
+  it("exposes the theme stylesheet href on the model only while preview is on", () => {
+    const on = buildTemplatePreviewModel({
+      theme: "perc-alt",
+      themeCssFilePath: "perc-alt/alt.css",
+      cssOverride: "",
+      viewportId: "desktop",
+      themePreviewEnabled: true,
+    });
+    expect(on.themeStylesheetHref).toBe("/web_resources/themes/perc-alt/alt.css");
+    const off = buildTemplatePreviewModel({
+      theme: "perc-alt",
+      themeCssFilePath: "perc-alt/alt.css",
+      cssOverride: "",
+      viewportId: "desktop",
+      themePreviewEnabled: false,
+    });
+    expect(off.themeStylesheetHref).toBe("");
+    const unsafe = buildTemplatePreviewModel({
+      theme: "perc-alt",
+      themeCssFilePath: "https://host/evil.css",
+      cssOverride: "",
+      viewportId: "desktop",
+      themePreviewEnabled: true,
+    });
+    expect(unsafe.themeStylesheetHref).toBe("");
+  });
+
+  it("builds an isolated preview document: sketch (:where, no inline) < theme < override", () => {
+    const model = buildTemplatePreviewModel({
+      theme: "perc-alt",
+      themeCssFilePath: "perc-alt/alt.css",
+      cssOverride: ".hero{padding:32px} @media (max-width:600px){.hero{color:red}}",
+      viewportId: "mobile",
+      themePreviewEnabled: true,
+      regions: [
+        { regionId: "container", cssClass: "hero", depth: 0 },
+        { regionId: "content", cssClass: "body-text", depth: 2 },
+      ],
+    });
+    const doc = buildTemplatePreviewDocument({
+      model,
+      themeCss: ".hero{background:#def} body{margin:4px}",
+      testIdPrefix: "preview",
+      emptyText: "Nothing here",
+    });
+    expect(doc.startsWith("<!doctype html>")).toBe(true);
+    const sketchAt = doc.indexOf("data-perc-preview-sketch");
+    const themeAt = doc.indexOf("data-perc-preview-theme");
+    const overrideAt = doc.indexOf('data-testid="preview-css"');
+    expect(sketchAt).toBeGreaterThan(-1);
+    expect(themeAt).toBeGreaterThan(sketchAt);
+    expect(overrideAt).toBeGreaterThan(themeAt);
+    expect(doc).toContain("<style data-perc-preview-theme>.hero{background:#def}");
+    expect(doc).toContain(".hero{padding:32px}");
+    expect(doc).toContain("@media (max-width:600px)");
+    // Sketch chrome is zero-specificity and region markup carries no
+    // inline style that could mask author rules.
+    expect(doc).toContain(":where(.perc-preview-region)");
+    expect(doc).toContain(':where(.perc-preview-region[data-depth="2"])');
+    expect(doc).not.toContain("style=\"");
+    expect(doc).toContain('data-testid="preview-region-0"');
+    expect(doc).toContain('data-region-id="container"');
+    expect(doc).toContain('class="perc-preview-region hero"');
+    expect(doc).toContain('data-depth="2"');
+    expect(doc).toContain('<body class="perc-preview-root theme-perc-alt">');
+  });
+
+  it("preview document escapes region text and omits override when sanitizer blocks", () => {
+    const model = buildTemplatePreviewModel({
+      theme: "",
+      cssOverride: "</style><script>alert(1)</script>",
+      viewportId: "desktop",
+      themePreviewEnabled: false,
+      regions: [{ regionId: "<b>x</b>", cssClass: "hero", depth: 0 }],
+    });
+    const doc = buildTemplatePreviewDocument({
+      model,
+      testIdPrefix: "preview",
+      emptyText: "Nothing here",
+    });
+    expect(doc).not.toContain("</style><script>");
+    expect(doc).not.toContain("<b>x</b>");
+    expect(doc).toContain("&lt;b&gt;x&lt;/b&gt;");
+    expect(doc).not.toContain("preview-css");
+  });
+
+  it("preview document drops a theme stylesheet that fails sanitization", () => {
+    const model = buildTemplatePreviewModel({
+      theme: "perc-alt",
+      cssOverride: ".a{color:red}",
+      viewportId: "desktop",
+      themePreviewEnabled: true,
+    });
+    const doc = buildTemplatePreviewDocument({
+      model,
+      themeCss: ".x{} </style><script>alert(1)</script>",
+      testIdPrefix: "preview",
+      emptyText: "Nothing here",
+    });
+    expect(doc).not.toContain("data-perc-preview-theme");
+    expect(doc).not.toContain("alert(1)");
+    expect(doc).toContain(".a{color:red}");
+  });
+
+  it("preview document shows the empty state inside the frame when there are no regions", () => {
+    const model = buildTemplatePreviewModel({
+      theme: "",
+      cssOverride: "",
+      viewportId: "desktop",
+      themePreviewEnabled: true,
+    });
+    const doc = buildTemplatePreviewDocument({
+      model,
+      testIdPrefix: "preview",
+      emptyText: "Nothing here",
+    });
+    expect(doc).toContain('data-testid="preview-empty"');
+    expect(doc).toContain("Nothing here");
+  });
+
+  it("escapes HTML text and attribute values", () => {
+    expect(escapePreviewHtmlText('<a & b>')).toBe("&lt;a &amp; b&gt;");
+    expect(escapePreviewHtmlAttribute('say "hi" <now>')).toBe(
+      "say &quot;hi&quot; &lt;now&gt;",
+    );
   });
 });

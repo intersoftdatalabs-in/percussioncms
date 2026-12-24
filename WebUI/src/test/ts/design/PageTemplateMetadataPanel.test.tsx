@@ -255,14 +255,16 @@ describe("PageTemplateMetadataPanel (#8825)", () => {
     );
     expect(frame.getAttribute("data-viewport")).toBe("desktop");
     expect(frame.getAttribute("data-viewport-width")).toBe("1280");
-    expect(
-      screen.getByTestId("design-layout-metadata-style-preview-css").textContent,
-    ).toBe(".from-head { color: green; }");
-    expect(
+    const previewDoc = (): string =>
       screen
-        .getByTestId("design-layout-metadata-style-preview-region-0")
-        .getAttribute("data-region-id"),
-    ).toBe("region-1");
+        .getByTestId("design-layout-metadata-style-preview-iframe")
+        .getAttribute("srcdoc") ?? "";
+    expect(previewDoc()).toContain(".from-head { color: green; }");
+    expect(previewDoc()).toContain('data-region-id="region-1"');
+    // Head style blocks stay inside the preview iframe document.
+    expect(
+      screen.queryByTestId("design-layout-metadata-style-preview-css"),
+    ).toBeNull();
 
     fireEvent.click(
       screen.getByTestId(
@@ -277,11 +279,7 @@ describe("PageTemplateMetadataPanel (#8825)", () => {
     fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
       target: { value: "<meta name=\"edited\">" },
     });
-    await waitFor(() =>
-      expect(
-        screen.queryByTestId("design-layout-metadata-style-preview-css"),
-      ).toBeNull(),
-    );
+    await waitFor(() => expect(previewDoc()).not.toContain(".from-head"));
   });
 
   it("surfaces an API load failure with its status and renders no editor", async () => {

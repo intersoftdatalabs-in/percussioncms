@@ -839,6 +839,10 @@ export function PageTemplateLayoutEditor({
             />
             <PageTemplateStylePreviewPanel
               theme={layout.theme}
+              themeCssFilePath={
+                themes.find((option) => option.name === layout.theme)
+                  ?.cssFilePath
+              }
               cssOverride={layout.cssOverride}
               regions={flatRegions.map((row) => ({
                 regionId: row.region.regionId,

@@ -526,16 +526,57 @@ test.describe("Design page template layout editor (#8395)", () => {
       });
 
       // Live style/theme preview starts on desktop with the current theme.
+      // The preview renders in an isolated iframe (srcDoc) at exactly the
+      // preset width; region sketch elements live in that document.
       const previewFrame = page.locator(
         '[data-testid="design-layout-style-preview-frame"]',
+      );
+      const previewIframeEl = page.locator(
+        '[data-testid="design-layout-style-preview-iframe"]',
+      );
+      const previewDoc = page.frameLocator(
+        '[data-testid="design-layout-style-preview-iframe"]',
       );
       await expect(previewFrame).toBeVisible({ timeout: 15_000 });
       await expect(previewFrame).toHaveAttribute("data-theme-preview", "on");
       await expect(previewFrame).toHaveAttribute("data-viewport", "desktop");
       await expect(previewFrame).toHaveAttribute("data-viewport-width", "1280");
       await expect(
-        page.locator('[data-testid="design-layout-style-preview-region-0"]'),
-      ).toBeVisible();
+        previewDoc.locator('[data-testid="design-layout-style-preview-region-0"]'),
+      ).toBeVisible({ timeout: 15_000 });
+      await expect.poll(async () => (await previewIframeEl.boundingBox())?.width).toBe(1280);
+
+      // When the selected theme has a catalog cssFilePath, the panel
+      // fetches that stylesheet and inlines it in the preview document.
+      // Current Jetty packaging does not serve web_resources themes over
+      // HTTP (the fetch returns login HTML), in which case no theme
+      // layer is applied and the gap is recorded as a test annotation
+      // instead of silently passing or failing on console noise.
+      const themeHref = await previewFrame.getAttribute("data-theme-stylesheet-href");
+      if (themeHref) {
+        expect(themeHref).toContain("/web_resources/themes/");
+        const serving = await page.evaluate(async (href) => {
+          const res = await fetch(href, { credentials: "same-origin" });
+          const contentType = res.headers.get("content-type") ?? "";
+          return { ok: res.ok, contentType };
+        }, themeHref);
+        const servedAsCss =
+          serving.ok &&
+          (serving.contentType.includes("text/css") ||
+            serving.contentType.includes("text/plain"));
+        if (servedAsCss) {
+          await expect.poll(async () =>
+            previewDoc.locator("style[data-perc-preview-theme]").evaluateAll(
+              (els) => els.map((el) => el.textContent ?? "").join("\n"),
+            ),
+          ).not.toBe("");
+        } else {
+          test.info().annotations.push({
+            type: "theme-css-serving-gap",
+            description: `Theme stylesheet ${themeHref} not served as CSS on this cell (${serving.contentType}); preview theme layer deferred (residual filed)`,
+          });
+        }
+      }
 
       // Theme preview toggle removes/restores the theme from the frame.
       const themeToggle = page.locator(
@@ -544,6 +585,8 @@ test.describe("Design page template layout editor (#8395)", () => {
       await themeToggle.uncheck();
       await expect(previewFrame).toHaveAttribute("data-theme-preview", "off");
       await expect(previewFrame).toHaveAttribute("data-theme", "");
+      await expect(previewFrame).toHaveAttribute("data-theme-stylesheet-href", "");
+      await expect(previewDoc.locator("style[data-perc-preview-theme]")).toHaveCount(0);
       await themeToggle.check();
       await expect(previewFrame).toHaveAttribute("data-theme-preview", "on");
 
@@ -558,6 +601,9 @@ test.describe("Design page template layout editor (#8395)", () => {
         .click();
       await expect(previewFrame).toHaveAttribute("data-viewport", "mobile");
       await expect(previewFrame).toHaveAttribute("data-viewport-width", "375");
+      // The iframe itself is 375px wide, so @media rules inside the
+      // preview evaluate against the mobile width, not the window.
+      await expect.poll(async () => (await previewIframeEl.boundingBox())?.width).toBe(375);
       await page
         .locator('[data-testid="design-layout-style-preview-viewport-custom"]')
         .click();
@@ -581,24 +627,49 @@ test.describe("Design page template layout editor (#8395)", () => {
       await themeSelect.selectOption(selectedTheme);
       await expect(previewFrame).toHaveAttribute("data-theme", selectedTheme);
 
-      const cssMarker = `.qa8965-${marker} { color: #123456; }`;
-      await page.locator('[data-testid="design-layout-css-override"]').fill(cssMarker);
-      // <style> text is not rendered text, so read textContent directly.
-      await expect
-        .poll(async () =>
-          page
-            .locator('[data-testid="design-layout-style-preview-css"]')
-            .evaluate((el) => el.textContent ?? ""),
-        )
-        .toContain(cssMarker);
-
       const regionClassMarker = `qa8965-region-${marker}`;
       await page
         .locator('[data-testid="design-layout-region-cssclass-0"]')
         .fill(regionClassMarker);
       await expect(
-        page.locator('[data-testid="design-layout-style-preview-region-0"]'),
+        previewDoc.locator('[data-testid="design-layout-style-preview-region-0"]'),
       ).toHaveClass(new RegExp(regionClassMarker));
+
+      // Isolation: a global rule in the override must not touch editor
+      // chrome (Save/Back stay visible) — it applies only in the iframe.
+      await page
+        .locator('[data-testid="design-layout-css-override"]')
+        .fill("button{display:none}");
+      await expect
+        .poll(async () => (await previewIframeEl.getAttribute("srcdoc")) ?? "")
+        .toContain("button{display:none}");
+      await expect(page.locator('[data-testid="design-layout-save"]')).toBeVisible();
+      await expect(page.locator('[data-testid="design-layout-back"]')).toBeVisible();
+
+      // Precedence + real media-query switching: the class rule beats
+      // the sketch chrome, and only applies at the mobile width.
+      const cssMarker = `.qa8965-${marker} { color: #123456; }\n@media (max-width: 600px) { .${regionClassMarker} { padding: 32px; } }`;
+      await page.locator('[data-testid="design-layout-css-override"]').fill(cssMarker);
+      await expect
+        .poll(async () => (await previewIframeEl.getAttribute("srcdoc")) ?? "")
+        .toContain(cssMarker);
+      const previewRegionPaddingTop = async () =>
+        previewDoc
+          .locator('[data-testid="design-layout-style-preview-region-0"]')
+          .evaluate((el) => getComputedStyle(el).paddingTop);
+      // Desktop iframe (1280px): media query does not match.
+      await expect.poll(previewRegionPaddingTop).toBe("8px");
+      await page
+        .locator('[data-testid="design-layout-style-preview-viewport-mobile"]')
+        .click();
+      await expect(previewFrame).toHaveAttribute("data-viewport-width", "375");
+      // Mobile iframe (375px): media query matches and the author rule
+      // wins over the zero-specificity sketch padding.
+      await expect.poll(previewRegionPaddingTop).toBe("32px");
+      await page
+        .locator('[data-testid="design-layout-style-preview-viewport-desktop"]')
+        .click();
+      await expect.poll(previewRegionPaddingTop).toBe("8px");
 
       // Create/edit region and drop a widget (add) so the saved layout and
       // the preview sketch both carry the new region.
@@ -632,10 +703,15 @@ test.describe("Design page template layout editor (#8395)", () => {
         .locator(`[data-testid="design-layout-widget-name-${newRegionIndex}-0"]`)
         .fill(widgetName);
       await expect(
-        page.locator(
+        previewDoc.locator(
           `[data-testid="design-layout-style-preview-region-${newRegionIndex}"]`,
         ),
       ).toBeVisible();
+
+      if (process.env.QA_SCREENSHOT_PATH) {
+        await previewIframeEl.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: process.env.QA_SCREENSHOT_PATH, fullPage: true });
+      }
 
       await page.locator('[data-testid="design-layout-save"]').click();
       await expect(page.locator('[data-testid="design-layout-notice"]')).toBeVisible({
@@ -672,12 +748,12 @@ test.describe("Design page template layout editor (#8395)", () => {
       );
       await expect(reloadedFrame).toHaveAttribute("data-viewport", "desktop");
       await expect(reloadedFrame).toHaveAttribute("data-theme", selectedTheme);
-      // <style> text is not rendered text, so read textContent directly.
+      // Saved CSS is reproduced in the isolated preview document.
       await expect
         .poll(async () =>
-          page
-            .locator('[data-testid="design-layout-style-preview-css"]')
-            .evaluate((el) => el.textContent ?? ""),
+          (await page
+            .locator('[data-testid="design-layout-style-preview-iframe"]')
+            .getAttribute("srcdoc")) ?? "",
         )
         .toContain(cssMarker);
       const reloadedWidgetValues = await page

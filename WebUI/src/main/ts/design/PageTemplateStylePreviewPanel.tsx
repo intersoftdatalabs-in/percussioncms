@@ -15,10 +15,12 @@
  * limitations under the License.
  */
 
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { withCmsContextPrefix } from "../api/paths";
 import { catalogColors } from "../developer/catalogStyles";
 import { DESIGN_MSG } from "./messages";
 import {
+  buildTemplatePreviewDocument,
   buildTemplatePreviewModel,
   TEMPLATE_PREVIEW_VIEWPORT_IDS,
   type TemplatePreviewRegionInput,
@@ -28,6 +30,12 @@ import {
 export interface PageTemplateStylePreviewPanelProps {
   /** Selected template theme (empty = no theme). */
   theme: string;
+  /**
+   * Catalog {@code cssFilePath} for the selected theme. When the theme
+   * preview is enabled the resolved stylesheet is loaded inside the
+   * preview iframe; omit when the caller has no catalog entry.
+   */
+  themeCssFilePath?: string;
   /** Operator CSS override text to preview (sanitized before applying). */
   cssOverride: string;
   /** Regions to sketch in the preview frame, in tree order. */
@@ -58,13 +66,19 @@ const VIEWPORT_LABEL_KEYS: Record<TemplatePreviewViewportId, string> = {
  * <p>Shared by the page-template layout editor (theme + CSS override +
  * region classes, persisted on layout save) and the HTML metadata panel
  * (style blocks extracted from the saved head content). The preview is a
- * structured in-page sketch — a width-constrained frame carrying the
- * theme class and region CSS classes, with the sanitized CSS applied in a
- * {@code <style>} text node — never an iframe replay of rendered output,
- * so no server round-trip is needed while editing.</p>
+ * structured sketch rendered in an isolated {@code <iframe srcDoc>} at
+ * exactly the preset viewport width: global selectors in the theme or
+ * CSS override apply only inside that document (they cannot hide or
+ * restyle editor chrome), {@code @media} queries evaluate against the
+ * preset width, the selected theme's stylesheet is fetched and applied, and
+ * the CSS override is applied last so it wins over the theme and over
+ * the zero-specificity sketch chrome. It is a sketch of regions and
+ * classes, not a replay of rendered output, so no server render
+ * round-trip is needed while editing.</p>
  */
 export function PageTemplateStylePreviewPanel({
   theme,
+  themeCssFilePath,
   cssOverride,
   regions,
   extraCssClasses,
@@ -78,6 +92,7 @@ export function PageTemplateStylePreviewPanel({
 }: PageTemplateStylePreviewPanelProps): React.ReactElement {
   const model = buildTemplatePreviewModel({
     theme,
+    themeCssFilePath,
     cssOverride,
     viewportId: viewport,
     customWidth,
@@ -87,6 +102,57 @@ export function PageTemplateStylePreviewPanel({
   });
   const frameWidth = model.viewport?.width;
   const blockedReasons = model.sanitizedCss.reasons.join(", ");
+  const themeStylesheetHref = model.themeStylesheetHref
+    ? withCmsContextPrefix(model.themeStylesheetHref)
+    : "";
+
+  // Load the selected theme's stylesheet text for the preview document.
+  // Fetched (not <link>ed) so installs that do not serve theme files
+  // over HTTP degrade silently: a non-CSS response (login/error HTML)
+  // or a failed request simply yields no theme layer, with no console
+  // MIME errors. The builder sanitizes whatever is applied.
+  const [themeCssState, setThemeCssState] = useState<{ href: string; css: string }>({
+    href: "",
+    css: "",
+  });
+  useEffect(() => {
+    if (!themeStylesheetHref || typeof fetch !== "function") return;
+    let cancelled = false;
+    const href = themeStylesheetHref;
+    fetch(href, {
+      credentials: "same-origin",
+      headers: { Accept: "text/css" },
+    })
+      .then(async (res) => {
+        if (!res.ok) return "";
+        const contentType = res.headers.get("content-type") ?? "";
+        if (!contentType.includes("text/css") && !contentType.includes("text/plain")) {
+          return "";
+        }
+        const text = await res.text();
+        return text.trimStart().startsWith("<") ? "" : text;
+      })
+      .then((text) => {
+        if (!cancelled) setThemeCssState({ href, css: text });
+      })
+      .catch(() => {
+        if (!cancelled) setThemeCssState({ href, css: "" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [themeStylesheetHref]);
+  // Only the stylesheet fetched for the current href may be applied; a
+  // stale fetch from a previous theme never survives an href change.
+  const fetchedThemeCss =
+    themeCssState.href === themeStylesheetHref ? themeCssState.css : "";
+
+  const previewDocument = buildTemplatePreviewDocument({
+    model,
+    themeCss: fetchedThemeCss,
+    testIdPrefix,
+    emptyText: DESIGN_MSG.LAYOUT_STYLE_PREVIEW_EMPTY,
+  });
 
   return (
     <section
@@ -204,22 +270,17 @@ export function PageTemplateStylePreviewPanel({
         data-viewport-width={frameWidth != null ? String(frameWidth) : ""}
         data-theme={themePreviewEnabled ? theme : ""}
         data-theme-preview={themePreviewEnabled ? "on" : "off"}
-        className={model.frameClassName || undefined}
+        data-theme-stylesheet-href={themeStylesheetHref}
         style={{
           marginTop: "10px",
           border: `1px solid ${catalogColors.softBorder}`,
           borderRadius: "6px",
           padding: "12px",
-          maxWidth: frameWidth != null ? `${frameWidth}px` : undefined,
           width: "100%",
           boxSizing: "border-box",
           background: "#fafbfc",
-          transition: "max-width 120ms ease",
         }}
       >
-        {model.sanitizedCss.css ? (
-          <style data-testid={`${testIdPrefix}-css`}>{model.sanitizedCss.css}</style>
-        ) : null}
         <div
           data-testid={`${testIdPrefix}-summary`}
           style={{ fontSize: "0.85rem", color: catalogColors.muted, marginBottom: "8px" }}
@@ -228,37 +289,29 @@ export function PageTemplateStylePreviewPanel({
             themePreviewEnabled && theme ? ` · ${theme}` : ""
           }`}
         </div>
-        {model.regions.length === 0 ? (
-          <div
-            data-testid={`${testIdPrefix}-empty`}
-            style={{ color: catalogColors.muted, fontSize: "0.85rem" }}
-          >
-            {DESIGN_MSG.LAYOUT_STYLE_PREVIEW_EMPTY}
-          </div>
-        ) : (
-          model.regions.map((region, index) => (
-            <div
-              key={`${region.regionId}-${index}`}
-              data-testid={`${testIdPrefix}-region-${index}`}
-              data-region-id={region.regionId}
-              className={region.classTokens.join(" ") || undefined}
-              style={{
-                border: `1px dashed ${catalogColors.softBorder}`,
-                borderRadius: "4px",
-                padding: "8px 10px",
-                marginBottom: "8px",
-                marginLeft: `${region.depth * 16}px`,
-                background: "#fff",
-                fontSize: "0.85rem",
-              }}
-            >
-              <code>{region.regionId}</code>
-              {region.cssClass ? (
-                <span style={{ color: catalogColors.muted }}> · {region.cssClass}</span>
-              ) : null}
-            </div>
-          ))
-        )}
+        {/* Horizontal scroll (not clipping) when the preset is wider
+            than the panel: the iframe keeps the exact preset width so
+            @media queries inside the preview evaluate truthfully. */}
+        <div style={{ overflowX: "auto" }}>
+          {/* No sandbox attribute: the srcDoc is fully generated here
+              (escaped text, sanitized CSS, no script elements), and a
+              sandbox repeatedly logged blocked-script console errors
+              in Chromium on every preview render. */}
+          <iframe
+            data-testid={`${testIdPrefix}-iframe`}
+            title={DESIGN_MSG.LAYOUT_STYLE_PREVIEW_TITLE}
+            srcDoc={previewDocument}
+            style={{
+              display: "block",
+              border: 0,
+              background: "#fafbfc",
+              width: frameWidth != null ? `${frameWidth}px` : "100%",
+              maxWidth: "none",
+              height: "480px",
+              flex: "none",
+            }}
+          />
+        </div>
       </div>
     </section>
   );

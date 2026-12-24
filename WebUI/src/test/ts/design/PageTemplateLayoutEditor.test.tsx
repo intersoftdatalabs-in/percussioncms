@@ -83,7 +83,10 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     ]);
     loadPageTemplateLayout.mockImplementation(async () => freshLayout());
     listLayoutThemes.mockResolvedValue([
-      { name: "perc-default" },
+      {
+        name: "perc-default",
+        cssFilePath: "perc-default/perc-default.css",
+      },
       { name: "perc-alt" },
     ]);
     listLayoutWidgets.mockResolvedValue([
@@ -307,29 +310,35 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     expect(frame.getAttribute("data-viewport")).toBe("desktop");
     expect(frame.getAttribute("data-viewport-width")).toBe("1280");
     expect(frame.getAttribute("data-theme")).toBe("perc-default");
-    expect(frame.className).toContain("theme-perc-default");
-    expect(screen.getByTestId("design-layout-style-preview-css").textContent).toBe(
-      ".sample { color: red; }",
+    // The selected theme's catalog stylesheet is loaded in the preview.
+    expect(frame.getAttribute("data-theme-stylesheet-href")).toBe(
+      "/web_resources/themes/perc-default/perc-default.css",
     );
-    expect(screen.getByTestId("design-layout-style-preview-region-0")).toHaveAttribute(
-      "data-region-id",
-      "container",
-    );
+    const previewDoc = (): string =>
+      screen
+        .getByTestId("design-layout-style-preview-iframe")
+        .getAttribute("srcdoc") ?? "";
+    expect(previewDoc()).toContain(".sample { color: red; }");
+    expect(previewDoc()).toContain("theme-perc-default");
+    expect(previewDoc()).toContain('data-region-id="container"');
+    // Preview markup/CSS stay inside the iframe document.
+    expect(screen.queryByTestId("design-layout-style-preview-css")).toBeNull();
+    expect(
+      screen.queryByTestId("design-layout-style-preview-region-0"),
+    ).toBeNull();
 
     // CSS override edits flow into the live preview immediately.
     fireEvent.change(screen.getByTestId("design-layout-css-override"), {
       target: { value: ".qa-live { margin: 0; }" },
     });
-    expect(screen.getByTestId("design-layout-style-preview-css").textContent).toBe(
-      ".qa-live { margin: 0; }",
-    );
+    expect(previewDoc()).toContain(".qa-live { margin: 0; }");
 
     // Region CSS class edits flow into the preview frame region sketch.
     fireEvent.change(screen.getByTestId("design-layout-region-cssclass-0"), {
       target: { value: "container-updated" },
     });
-    expect(screen.getByTestId("design-layout-style-preview-region-0")).toHaveClass(
-      "container-updated",
+    expect(previewDoc()).toContain(
+      'class="perc-preview-region container-updated"',
     );
 
     // Viewport switcher: desktop -> mobile -> custom width.
@@ -347,14 +356,16 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
       expect(frame.getAttribute("data-viewport-width")).toBe("900");
     });
 
-    // Theme preview toggle drops the theme class from the frame.
+    // Theme preview toggle drops the theme class and stylesheet link.
     fireEvent.click(
       screen.getByTestId("design-layout-style-preview-theme-toggle"),
     );
     await waitFor(() => {
       expect(frame.getAttribute("data-theme-preview")).toBe("off");
       expect(frame.getAttribute("data-theme")).toBe("");
-      expect(frame.className).not.toContain("theme-perc-default");
+      expect(frame.getAttribute("data-theme-stylesheet-href")).toBe("");
+      expect(previewDoc()).not.toContain("theme-perc-default");
+      expect(previewDoc()).not.toContain("data-perc-preview-theme");
     });
     // Preview interactions alone must not dirty the layout or enable Save
     // beyond the CSS/region edits already made above.
