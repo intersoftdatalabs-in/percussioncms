@@ -304,6 +304,52 @@ class SsoSamlLoginServiceTest {
   }
 
   @Test
+  void startLoginPostFormEscapesSsoUrlQuerySeparators() throws Exception {
+    // CodeQL java/xss (#2125/#2126, PR #9032 follow-up): the POST form action is built
+    // with escapeXml, so a legal query-bearing IdP URL cannot break out of the
+    // double-quoted attribute; the AuthnRequest Destination keeps the raw URL.
+    String ssoUrl = "https://idp.example.com/saml/sso?tenant=a&region=eu";
+    SsoIdpConfig body = samlBody(false, List.of());
+    body.setSsoServiceUrl(ssoUrl);
+    adaptor.saveConfig(PROVIDER, body);
+
+    PSSsoSamlLoginStart start = service.startLogin(PROVIDER, BASE_URL, null, null, "POST");
+
+    assertTrue(start.isPostBinding());
+    assertTrue(
+        start.postHtml().contains("action=\"https://idp.example.com/saml/sso?tenant=a&amp;region=eu\""),
+        "form action must XML-escape the query separator, got: " + start.postHtml());
+    assertFalse(start.postHtml().contains("tenant=a&region="));
+    String encoded = extractHiddenValue(start.postHtml(), "SAMLRequest");
+    String xml =
+        new String(java.util.Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8);
+    Document doc = SsoSamlTestSupport.parseXml(xml);
+    assertEquals(ssoUrl, doc.getDocumentElement().getAttribute("Destination"));
+  }
+
+  @Test
+  void metadataAndStartLoginRejectHostileBaseUrlAndProviderId() {
+    // CodeQL java/xss (#2125/#2126): markup-bearing base URLs never reach the
+    // servlet writers — endpoint derivation rejects them as CONFIG_ERROR and
+    // the provider-id pattern rejects markup-bearing ids outright.
+    String hostileBaseUrl = "https://cms.example.com/\"><script>alert(1)</script>";
+    PSSsoSamlException metadataError =
+        assertThrows(
+            PSSsoSamlException.class, () -> service.buildSpMetadata(PROVIDER, hostileBaseUrl));
+    assertEquals(ErrorCode.CONFIG_ERROR, metadataError.getErrorCode());
+    PSSsoSamlException loginError =
+        assertThrows(
+            PSSsoSamlException.class,
+            () -> service.startLogin(PROVIDER, hostileBaseUrl, null, null, "POST"));
+    assertEquals(ErrorCode.CONFIG_ERROR, loginError.getErrorCode());
+    PSSsoSamlException providerError =
+        assertThrows(
+            PSSsoSamlException.class,
+            () -> service.buildSpMetadata("corp\"><script>alert(1)</script>", BASE_URL));
+    assertEquals(ErrorCode.PROVIDER_NOT_FOUND, providerError.getErrorCode());
+  }
+
+  @Test
   void startLoginRejectsDisabledProviderAndUnknownBinding() throws Exception {
     configure(true, List.of());
     SsoIdpConfig body = samlBody(true, List.of());
