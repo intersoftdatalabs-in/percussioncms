@@ -964,10 +964,10 @@
       <tuv xml:lang="ar"><seg>يعرض</seg></tuv>
       <tuv xml:lang="bn"><seg>দেখান</seg></tuv>
       <tuv xml:lang="de"><seg>Zeigen</seg></tuv>
-      <tuv xml:lang="es"><seg>Espectáculo</seg></tuv>
+      <tuv xml:lang="es"><seg>Mostrar</seg></tuv>
       <tuv xml:lang="fr"><seg>Montrer</seg></tuv>
       <tuv xml:lang="hi"><seg>दिखाओ</seg></tuv>
-      <tuv xml:lang="it"><seg>Spettacolo</seg></tuv>
+      <tuv xml:lang="it"><seg>Mostra</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>見せる</seg></tuv>
       <tuv xml:lang="nl"><seg>Show</seg></tuv>
       <tuv xml:lang="pt"><seg>Mostrar</seg></tuv>
@@ -3693,7 +3693,7 @@ Documentación' href='https://percussioncmshelp.intsof.com/'&gt;percussioncmshel
       <tuv xml:lang="es"><seg>Mostrar</seg></tuv>
       <tuv xml:lang="fr"><seg>Montrer</seg></tuv>
       <tuv xml:lang="hi"><seg>दिखाओ</seg></tuv>
-      <tuv xml:lang="it"><seg>Spettacolo</seg></tuv>
+      <tuv xml:lang="it"><seg>Mostra</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>見せる</seg></tuv>
       <tuv xml:lang="nl"><seg>Show</seg></tuv>
       <tuv xml:lang="pt"><seg>Mostrar</seg></tuv>
@@ -26159,7 +26159,7 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tuv xml:lang="ar"><seg>أيام</seg></tuv><tuv xml:lang="bn"><seg>দিন</seg></tuv><tuv xml:lang="de"><seg>Tage</seg></tuv><tuv xml:lang="es"><seg>dias</seg></tuv><tuv xml:lang="fr"><seg>Jours</seg></tuv><tuv xml:lang="he"><seg>ימים</seg></tuv><tuv xml:lang="hi"><seg>दिन</seg></tuv><tuv xml:lang="it"><seg>Giorni</seg></tuv><tuv xml:lang="ja-jp"><seg>日数</seg></tuv><tuv xml:lang="lou"><seg>Days</seg></tuv><tuv xml:lang="nb"><seg>Dager</seg></tuv><tuv xml:lang="nl"><seg>Dagen</seg></tuv><tuv xml:lang="pl"><seg>Dni</seg></tuv><tuv xml:lang="pt"><seg>Dias</seg></tuv><tuv xml:lang="ru"><seg>Дни</seg></tuv><tuv xml:lang="sv"><seg>dagar</seg></tuv><tuv xml:lang="te"><seg>రోజులు</seg></tuv><tuv xml:lang="tr"><seg>Günler</seg></tuv><tuv xml:lang="uk"><seg>днів</seg></tuv><tuv xml:lang="zh-cn"><seg>天数</seg></tuv><tuv xml:lang="zh-tw"><seg>天數</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Show">
       <tuv xml:lang="en-us"><seg>Show</seg></tuv>
-    <tuv xml:lang="ar"><seg>يعرض</seg></tuv><tuv xml:lang="bn"><seg>দেখান</seg></tuv><tuv xml:lang="de"><seg>Zeigen</seg></tuv><tuv xml:lang="es"><seg>Espectáculo</seg></tuv><tuv xml:lang="fr"><seg>Montrer</seg></tuv><tuv xml:lang="he"><seg>לְהַצִיג</seg></tuv><tuv xml:lang="hi"><seg>दिखाओ</seg></tuv><tuv xml:lang="it"><seg>Spettacolo</seg></tuv><tuv xml:lang="ja-jp"><seg>見せる</seg></tuv><tuv xml:lang="lou"><seg>Montre</seg></tuv><tuv xml:lang="nb"><seg>Vise</seg></tuv><tuv xml:lang="nl"><seg>Show</seg></tuv><tuv xml:lang="pl"><seg>Pokazywać</seg></tuv><tuv xml:lang="pt"><seg>Mostrar</seg></tuv><tuv xml:lang="ru"><seg>Показывать</seg></tuv><tuv xml:lang="sv"><seg>Visa</seg></tuv><tuv xml:lang="te"><seg>చూపించు</seg></tuv><tuv xml:lang="tr"><seg>Göstermek</seg></tuv><tuv xml:lang="uk"><seg>Показати</seg></tuv><tuv xml:lang="zh-cn"><seg>展示</seg></tuv><tuv xml:lang="zh-tw"><seg>展示</seg></tuv></tu>
+    <tuv xml:lang="ar"><seg>يعرض</seg></tuv><tuv xml:lang="bn"><seg>দেখান</seg></tuv><tuv xml:lang="de"><seg>Zeigen</seg></tuv><tuv xml:lang="es"><seg>Mostrar</seg></tuv><tuv xml:lang="fr"><seg>Montrer</seg></tuv><tuv xml:lang="he"><seg>לְהַצִיג</seg></tuv><tuv xml:lang="hi"><seg>दिखाओ</seg></tuv><tuv xml:lang="it"><seg>Mostra</seg></tuv><tuv xml:lang="ja-jp"><seg>見せる</seg></tuv><tuv xml:lang="lou"><seg>Montre</seg></tuv><tuv xml:lang="nb"><seg>Vise</seg></tuv><tuv xml:lang="nl"><seg>Show</seg></tuv><tuv xml:lang="pl"><seg>Pokazywać</seg></tuv><tuv xml:lang="pt"><seg>Mostrar</seg></tuv><tuv xml:lang="ru"><seg>Показывать</seg></tuv><tuv xml:lang="sv"><seg>Visa</seg></tuv><tuv xml:lang="te"><seg>చూపించు</seg></tuv><tuv xml:lang="tr"><seg>Göstermek</seg></tuv><tuv xml:lang="uk"><seg>Показати</seg></tuv><tuv xml:lang="zh-cn"><seg>展示</seg></tuv><tuv xml:lang="zh-tw"><seg>展示</seg></tuv></tu>
     <tu tuid="perc.ui.publish.modern@Status">
       <tuv xml:lang="en-us"><seg>Status</seg></tuv>
     <tuv xml:lang="ar"><seg>حالة</seg></tuv><tuv xml:lang="bn"><seg>স্ট্যাটাস</seg></tuv><tuv xml:lang="de"><seg>Status</seg></tuv><tuv xml:lang="es"><seg>Estado</seg></tuv><tuv xml:lang="fr"><seg>Statut</seg></tuv><tuv xml:lang="he"><seg>סטָטוּס</seg></tuv><tuv xml:lang="hi"><seg>स्थिति</seg></tuv><tuv xml:lang="it"><seg>Stato</seg></tuv><tuv xml:lang="ja-jp"><seg>状態</seg></tuv><tuv xml:lang="lou"><seg>Status</seg></tuv><tuv xml:lang="nb"><seg>Status</seg></tuv><tuv xml:lang="nl"><seg>Status</seg></tuv><tuv xml:lang="pl"><seg>Status</seg></tuv><tuv xml:lang="pt"><seg>Status</seg></tuv><tuv xml:lang="ru"><seg>Статус</seg></tuv><tuv xml:lang="sv"><seg>Status</seg></tuv><tuv xml:lang="te"><seg>స్థితి</seg></tuv><tuv xml:lang="tr"><seg>Durum</seg></tuv><tuv xml:lang="uk"><seg>Статус</seg></tuv><tuv xml:lang="zh-cn"><seg>状态</seg></tuv><tuv xml:lang="zh-tw"><seg>狀態</seg></tuv></tu>

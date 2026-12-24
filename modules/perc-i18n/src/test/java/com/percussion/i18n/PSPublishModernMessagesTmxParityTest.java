@@ -983,7 +983,31 @@ public class PSPublishModernMessagesTmxParityTest {
               Map.entry("tr", "Onaylandı"),
               Map.entry("uk", "Затверджено"),
               Map.entry("zh-cn", "已批准"),
-              Map.entry("zh-tw", "已批准"))));
+              Map.entry("zh-tw", "已批准"))),
+      Map.entry(
+          "perc.ui.publish.modern@Show",
+          Map.ofEntries(
+              Map.entry("ar", "يعرض"),
+              Map.entry("bn", "দেখান"),
+              Map.entry("de", "Zeigen"),
+              Map.entry("es", "Mostrar"),
+              Map.entry("fr", "Montrer"),
+              Map.entry("he", "לְהַצִיג"),
+              Map.entry("hi", "दिखाओ"),
+              Map.entry("it", "Mostra"),
+              Map.entry("ja-jp", "見せる"),
+              Map.entry("lou", "Montre"),
+              Map.entry("nb", "Vise"),
+              Map.entry("nl", "Show"),
+              Map.entry("pl", "Pokazywać"),
+              Map.entry("pt", "Mostrar"),
+              Map.entry("ru", "Показывать"),
+              Map.entry("sv", "Visa"),
+              Map.entry("te", "చూపించు"),
+              Map.entry("tr", "Göstermek"),
+              Map.entry("uk", "Показати"),
+              Map.entry("zh-cn", "展示"),
+              Map.entry("zh-tw", "展示"))));
 
   @Test
   public void publishModernKeys_haveExpectedCount() throws Exception {
