@@ -518,6 +518,7 @@ export function PageTemplateLayoutEditor({
   function renderCanvasRegion(
     region: LayoutRegion,
     depth: number,
+    parentSelection: LayoutCanvasSelection | null = null,
   ): React.ReactElement {
     const flatIndex = flatIndexByRegionId.get(region.regionId);
     const widgets = layout ? widgetsForRegion(layout, region.regionId) : [];
@@ -553,7 +554,7 @@ export function PageTemplateLayoutEditor({
           outlineOffset: "1px",
         }}
         onMouseEnter={() => hoverCanvas(regionSel)}
-        onMouseLeave={() => hoverCanvas(null)}
+        onMouseLeave={() => hoverCanvas(parentSelection)}
       >
         <button
           type="button"
@@ -650,7 +651,7 @@ export function PageTemplateLayoutEditor({
           })}
         </div>
         {childRegions.map((child) =>
-          renderCanvasRegion(child.region, depth + 1),
+          renderCanvasRegion(child.region, depth + 1, regionSel),
         )}
       </div>
     );

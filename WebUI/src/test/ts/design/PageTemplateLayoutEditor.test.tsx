@@ -332,6 +332,23 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
       screen.getByTestId("design-layout-canvas-region-0").getAttribute("data-hovered"),
     ).toBe("true");
 
+    // Canvas nesting: leaving a child region restores its parent's hover.
+    // (Emulate a real child->parent pointer move: mouseout whose
+    // relatedTarget is still inside the parent canvas region.)
+    fireEvent.mouseEnter(screen.getByTestId("design-layout-canvas-region-1"));
+    expect(
+      screen.getByTestId("design-layout-canvas-region-1").getAttribute("data-hovered"),
+    ).toBe("true");
+    fireEvent.mouseOut(screen.getByTestId("design-layout-canvas-region-1"), {
+      relatedTarget: screen.getByTestId("design-layout-canvas-region-0"),
+    });
+    expect(
+      screen.getByTestId("design-layout-canvas-region-0").getAttribute("data-hovered"),
+    ).toBe("true");
+    expect(
+      screen.getByTestId("design-layout-canvas-region-1").getAttribute("data-hovered"),
+    ).toBeNull();
+
     // Canvas -> tree: selecting a canvas widget highlights its tree card.
     fireEvent.click(screen.getByTestId("design-layout-canvas-widget-1-0"));
     expect(
