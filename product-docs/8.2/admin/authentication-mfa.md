@@ -182,6 +182,86 @@ The sign-in page provides a **Forgot password?** link (`/auth/forgot-password`):
 - **Enumeration-safe lookup & directory guidance:** Submitting a username or verified email address via `POST /auth/forgot-password` always returns the same generic acknowledgment regardless of whether the account exists or holds a verified email. If the matched account is directory/SSO-managed with a verified email, Percussion sends identity-provider guidance instead of a local password reset token.
 - **Scanner-safe confirmation flow:** `GET /auth/reset-password?token=...` renders the new-password form without consuming the token, protecting links from email security scanners. `POST /auth/reset-password` validates the submitted password against the active password policy **before** atomically consuming the single-use hashed reset token, updates the internal password, invalidates existing sessions via `SESSION_VERSION`, preserves enrolled MFA factors (so password resets never bypass MFA), and logs `PASSWORD_RESET_EVENT` (`1015`).
 
+## End-user authentication screens
+
+The authentication pages under `/auth/*` are scanner-safe: opening a link from email never
+consumes the token or posts the request until you explicitly submit the form.
+
+### MFA Setup (`/auth/setup`)
+
+When MFA is required for your account (`auth.mfa.mode=required` or your role/user is in
+`auth.mfa.requiredCohorts`) and you have no enrolled factor, signing in redirects to
+**Set up two-step verification** instead of issuing an application session.
+
+1. If the setup session is missing or expired, the page shows **Your setup session has expired
+   or is invalid. Return to sign in to start again.** and the **Back to sign in** link, with no
+   enrollment controls. Sign in again to receive a fresh setup session.
+2. When your browser supports WebAuthn, choose the **Authenticator app** (default) or
+   **Passkey** tab. Both tabs are unavailable when WebAuthn is not supported.
+3. Authenticator app:
+   - The page prepares a QR code and a **Manual setup key** (showing **Preparing authenticator
+     setup…** while loading). If the setup request fails, the server message is shown and a
+     **Try again** button retries the request.
+   - Scan the QR code with your authenticator app, or copy the manual key with **Copy setup
+     key** (**Copied** confirms the clipboard write).
+   - Enter the authenticator's **6-digit verification code** and click **Verify and activate**
+     (**Activating…** while pending).
+   - Errors stay inline on the form: a blank code shows **Enter a verification code.**; a
+     rejected or expired code shows the server message, or **Verification failed. Check your
+     code and try again.** when no message is returned. Correct the code and resubmit.
+4. Passkey:
+   - Optionally enter a **Passkey name** (for example, a laptop or security key), then click
+     **Register passkey** (**Follow your browser prompt…** while the browser prompt is open).
+   - Cancelling or rejecting the browser prompt shows **Passkey verification was cancelled or
+     failed. Try again or use a verification code.**; server-side failures show the server
+     error message. Retry the registration or switch back to the authenticator tab.
+5. After either method succeeds, **Save your recovery codes** lists the one-time recovery
+   codes. Copy them with **Copy recovery codes** (**Copied** confirms), download them with
+   **Download (.txt)**, then click **Continue to Percussion CMS** (the page follows the
+   validated server redirect URL, or the default application URL when none is supplied). The
+   codes are shown only once; store them offline.
+6. Clicking **Cancel sign-in** cancels the pending setup transaction and returns to the sign-in
+   page (even if the cancel request fails).
+
+### Reset Password (`/auth/reset-password?token=...`)
+
+The password reset email link opens **Reset your password**. The page does not consume the
+token until you submit a new password.
+
+1. If the link has no token, the page shows **No password reset token was provided in this
+   link.** and no form. Request a new reset email from **Forgot password?**.
+2. Enter **New password** and **Confirm new password**. The hint under the field shows the
+   active bounds (**Use N to M characters.**), where the minimum comes from
+   `auth.password.minLength` (clamped to `8`–`150`) and the maximum defaults to `150`.
+3. Inline validation runs before any request is sent and clears as you edit:
+   - Blank password or confirmation: **Enter a new password.**
+   - Too short: **Password must be at least N characters long.**
+   - Too long: **Password must be at most N characters long.**
+   - Mismatch: **Passwords do not match.**
+4. Click **Reset password** (**Resetting password…** disables the fields and button while the
+   request runs). On success the form is replaced by the server confirmation message and all
+   existing sessions are signed out.
+5. Failure states keep you on the form with an inline alert: an invalid, expired, or already
+   used link shows the server message, or **Unable to reset your password. Request a new link
+   and try again.** when the server returns no message or the network request fails.
+6. Use **Back to sign in** to return to the sign-in page without changing your password.
+
+### Verify Email (`/auth/verify-email?token=...`)
+
+Opening the verification link shows **Confirm your email address**. The page never posts
+automatically, so email link scanners cannot consume the token.
+
+1. If the link has no token, the page shows **No verification token was provided in this
+   link.** and no confirmation button.
+2. Click **Confirm email address** (**Verifying…** disables the button while the request
+   runs) to submit the token.
+3. On success the server's confirmation message replaces the button.
+4. Failure states keep the button visible so you can retry: an invalid or expired link shows
+   the server message, or **Unable to verify your email address. Request a new link from your
+   profile.** when the server returns no message or the network request fails. You can request
+   a fresh verification email from **My profile → Account**.
+5. Use **Back to sign in** to return to the sign-in page.
+
 ## Admin break-glass MFA recovery and last-administrator lockout runbook
 
 Administrators can assist locked-out human accounts from **Admin → System Tools → Auth & MFA Readiness → Break-glass MFA recovery** or `POST /services/auth/admin/recovery` (`AdminRecoveryRequest` / `AdminRecoveryResponse`):
