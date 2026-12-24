@@ -53,18 +53,39 @@ perc-devctl.py logs-path
 perc-devctl.py inspect-install
 perc-devctl.py show-generated-passwords
 # QA mode — H2-in-Docker CMS for Playwright (no host install) — #1827 / #1927
-perc-devctl.py qa-up [--timeout-seconds N] [--skip-image-build] [--then-qa-deploy-webui] [--then-qa-deploy-war-jars] [--no-restart-jetty] [--with-dts] [--with-apache]
+perc-devctl.py qa-up [--timeout-seconds N] [--skip-image-build] [--then-qa-deploy-webui] [--then-qa-deploy-war-jars] [--no-restart-jetty] [--with-dts] [--with-apache] [--with-openldap]
 perc-devctl.py qa-preflight [--strict] [--no-content-hash]
 perc-devctl.py qa-rebuild-chain [--skip-tests] [--dist-only] [--then-qa-up] [--then-qa-deploy-webui] [--skip-webui-deploy] [--dry-run]
-perc-devctl.py qa-health [--timeout-seconds N] [--interval-seconds N] [--url URL] [--with-dts] [--with-apache]
+perc-devctl.py qa-health [--timeout-seconds N] [--interval-seconds N] [--url URL] [--with-dts] [--with-apache] [--with-openldap]
 perc-devctl.py qa-deploy-webui [--src DIR] [--container NAME]
 perc-devctl.py qa-deploy-war-jars [--container NAME] [--dest PATH] [--restart-jetty]
 perc-devctl.py qa-down [--container NAME]
 # Frontend cell: qa-up --with-apache (implies --with-dts) adds the stock
 # httpd:2.4 sidecar terminating 80/443 + DTS reverse proxy (#7323);
 # qa-health --with-apache gates the vhost legs; qa-down removes the sidecar.
+# LDAP fixture: qa-up --with-openldap adds the stock osixia/openldap:1.5.0
+# sidecar on perc-matrix-net seeded from docker/openldap/seed.ldif (#9026);
+# qa-health --with-openldap gates its health + bind/search; qa-down removes it.
+# Compose alternative: docker compose --profile openldap up -d openldap
+# (service openldap, container percussion-openldap, host port QA_LDAP_HOST_PORT=1389).
 perc-devctl.py qa-service-lifecycle [--product cms|dts] [--cell-suffix S] [--timeout-seconds N] [--install-timeout-seconds N] [--skip-image-build] [--keep] [--dry-run]
 ```
+
+### OpenLDAP QA fixture (#9026)
+
+`docker/scripts/qa_openldap_cell.py` owns the unprivileged OpenLDAP
+sidecar for `perc-devctl.py qa-up --with-openldap` (stock
+`osixia/openldap:1.5.0`, deterministic `docker/openldap/seed.ldif`,
+healthcheck + manager bind/search gate, freeport publish, banner tokens
+`QA_LDAP_HOST_PORT=` / `LDAP_URL=` / `LDAP_CONTAINER_URL=` /
+`LDAP_CONTAINER:` / `LDAP_BASE_DN=` / `LDAP_ADMIN_DN=`). Compose profile
+`openldap` exposes the same fixtures as service `openldap` /
+`percussion-openldap`. Seed credentials are test-only fixtures; see
+`modules/perc-qa-automation/README.md` → **OpenLDAP directory fixture
+(#9026)** for startup and the Playwright surface spec. Container safety:
+no `--privileged`, host namespaces, devices, or `/dev` /
+`/sys/fs/cgroup` mounts (`assert_unprivileged_run_argv` fail-closed).
+Unit tests (no Docker): `python -m pytest docker/scripts/test_qa_openldap_cell.py docker/scripts/test_perc_devctl.py -q`.
 
 #### Service-lifecycle cell — systemd units + systemctl (GH-7324)
 

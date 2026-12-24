@@ -14,6 +14,11 @@ services:
       PERC_INSTALL_ROOT: ${PERC_INSTALL_ROOT:-/opt/Percussion}
       CMS_PORT: ${CMS_PORT:-9992}
       DTS_PORT: ${DTS_PORT:-9980}
+      # OpenLDAP QA fixture defaults (compose profile: openldap, #9026).
+      # Container DNS name `openldap` is reachable on the compose network.
+      LDAP_URL: ${LDAP_URL:-ldap://openldap:389}
+      LDAP_BASE_DN: ${LDAP_BASE_DN:-dc=percussion,dc=local}
+      LDAP_ADMIN_DN: ${LDAP_ADMIN_DN:-cn=admin,dc=percussion,dc=local}
     ports:
       - "${CMS_PORT:-9992}:9992"
       - "${DTS_PORT:-9980}:9980"
@@ -162,6 +167,44 @@ services:
       timeout: 10s
       retries: 20
       start_period: 120s
+
+  # ============================================================
+  # OpenLDAP directory fixture for LDAP integration QA (#9026).
+  # Opt-in profile only (not part of default up):
+  #   docker compose --profile openldap up -d openldap
+  # Deterministic seed LDIF is bind-mounted read-only; healthcheck binds
+  # as the manager and reads the base entry. Unprivileged container (no
+  # --privileged / host namespaces / devices). Test-only fixture creds.
+  # QA H2 cells reach the service as `openldap:389` on perc-matrix-net
+  # when launched via `perc-devctl.py qa-up --with-openldap`.
+  # ============================================================
+  openldap:
+    image: osixia/openldap:1.5.0
+    container_name: percussion-openldap
+    restart: unless-stopped
+    profiles:
+      - openldap
+    environment:
+      LDAP_ORGANISATION: Percussion QA
+      LDAP_DOMAIN: percussion.local
+      LDAP_ADMIN_PASSWORD: ${QA_LDAP_ADMIN_PASSWORD:-qa-ldap-admin-pass}
+      LDAP_TLS: "false"
+    ports:
+      - "${QA_LDAP_HOST_PORT:-1389}:389"
+    volumes:
+      - ./docker/openldap/seed.ldif:/container/service/slapd/assets/config/bootstrap/ldif/custom/50-qa-seed.ldif:ro
+    command:
+      - --copy-service
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'ldapsearch -x -LLL -H ldap://127.0.0.1:389 -D "cn=admin,dc=percussion,dc=local" -w "$$LDAP_ADMIN_PASSWORD" -b "dc=percussion,dc=local" -s base "(objectClass=*)" dn >/dev/null || exit 1',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
 
 volumes:
   mysql-data:

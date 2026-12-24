@@ -13,6 +13,7 @@ import argparse
 import importlib.util
 import logging
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -43,6 +44,9 @@ _PORT_ENV_KEYS = (
     "QA_APACHE_HTTP_PORT",
     "QA_APACHE_HTTPS_PORT",
     "QA_APACHE_HOSTNAME",
+    # #9026 — OpenLDAP sidecar leg pins / overrides.
+    "QA_LDAP_HOST_PORT",
+    "QA_LDAP_ADMIN_PASSWORD",
 )
 
 
@@ -2057,6 +2061,11 @@ class TestQaWithDts(unittest.TestCase):
             unittest.mock.patch.object(
                 pdc, "_qa_health_probe_apache", return_value=(200, 200, 200, True)
             ),
+            # OpenLDAP leg (#9026): default cells have no sidecar; stub the
+            # probe so auto-detect cannot call real docker in unit tests.
+            unittest.mock.patch.object(
+                pdc, "_qa_health_probe_openldap", return_value=True
+            ),
             unittest.mock.patch.object(
                 pdc, "_docker_logs_tail",
                 return_value="INFO [Server] Started @7879ms\n",
@@ -3123,6 +3132,178 @@ class TestQaWithApache(unittest.TestCase):
             )
         finally:
             _clear_port_env()
+
+
+class TestQaWithOpenldap(unittest.TestCase):
+    """Issue #9026: ``qa-up --with-openldap`` / health / down wiring."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        _clear_port_env()
+        self.addCleanup(_clear_port_env)
+        self.repo_root = _stub_repo_root(Path(self.td.name))
+        (self.repo_root / "docker" / "openldap").mkdir(parents=True)
+        (
+            self.repo_root / "docker" / "openldap" / "seed.ldif"
+        ).write_text(
+            "dn: ou=users,dc=percussion,dc=local\n", encoding="utf-8"
+        )
+        self.runner = _CliRunner(self.repo_root)
+
+    def test_qa_up_with_openldap_dry_run_banner(self):
+        rc, out = self.runner.run(
+            ["qa-up", "--with-openldap", "--timeout-seconds", "60"]
+        )
+        self.assertEqual(rc, pdc.EXIT_OK)
+        self.assertIn("QA_DETAIL:qa-up-openldap dry-run plan", out)
+        self.assertRegex(out, r"QA_LDAP_HOST_PORT=\d+")
+        self.assertRegex(out, r"LDAP_URL=ldap://127\.0\.0\.1:\d+")
+        self.assertIn(
+            "LDAP_CONTAINER_URL=ldap://perc-matrix-openldap-h2:389", out
+        )
+        self.assertIn("LDAP_CONTAINER:perc-matrix-openldap-h2", out)
+        self.assertIn("LDAP_BASE_DN=dc=percussion,dc=local", out)
+        self.assertIn("LDAP_ADMIN_DN=cn=admin,dc=percussion,dc=local", out)
+        self.assertIn("LDAP_SEED_LDIF=docker/openldap/seed.ldif", out)
+        # Independent of the DTS/Apache legs.
+        self.assertNotIn("DTS_URL=", out)
+        self.assertNotIn("APACHE_URL=", out)
+
+    def test_qa_up_default_dry_run_has_no_ldap_lines(self):
+        rc, out = self.runner.run(["qa-up", "--timeout-seconds", "60"])
+        self.assertEqual(rc, pdc.EXIT_OK)
+        self.assertNotIn("LDAP_URL=", out)
+        self.assertNotIn("QA_LDAP_HOST_PORT=", out)
+        self.assertNotIn("LDAP_CONTAINER:", out)
+
+    def test_qa_down_dry_run_includes_openldap_step(self):
+        rc, out = self.runner.run(["qa-down"])
+        self.assertEqual(rc, pdc.EXIT_OK)
+        self.assertIn("RESULT:OK STEP:qa-down-openldap", out)
+
+    def test_qa_health_with_openldap_dry_run(self):
+        rc, out = self.runner.run(
+            ["qa-health", "--with-openldap", "--timeout-seconds", "30"]
+        )
+        self.assertEqual(rc, pdc.EXIT_OK)
+        self.assertIn("RESULT:OK STEP:qa-health", out)
+        log_match = re.search(r"LOG:(\S+)", out)
+        self.assertIsNotNone(log_match, out)
+        log_text = Path(log_match.group(1)).read_text(encoding="utf-8")
+        self.assertIn("openldap=required (--with-openldap)", log_text)
+        self.assertIn(
+            "openldap_container=perc-matrix-openldap-h2", log_text
+        )
+
+    def _health_ns(self, **overrides):
+        base = dict(
+            dry_run=False,
+            timeout_seconds=10,
+            interval_seconds=10,
+            url=None,
+            with_dts=False,
+            with_apache=False,
+            with_openldap=True,
+            cell_suffix=None,
+            container=None,
+        )
+        base.update(overrides)
+        return pdc.argparse.Namespace(**base)
+
+    def test_resolve_openldap_flag_absent_fails_fast(self):
+        ctx = pdc._qa_health_resolve_context(
+            self._health_ns(), (self.repo_root, self.repo_root, self.repo_root)
+        )
+        with unittest.mock.patch.object(
+            pdc, "_docker_container_present", return_value=False
+        ):
+            import io
+            from contextlib import redirect_stdout
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                leg = pdc._qa_health_resolve_openldap(ctx)
+        self.assertIsNone(leg)
+        self.assertIn("openldap_container_missing", buf.getvalue())
+
+    def test_probe_openldap_absent_is_vacuously_ready(self):
+        ctx = pdc._qa_health_resolve_context(
+            self._health_ns(with_openldap=False),
+            (self.repo_root, self.repo_root, self.repo_root),
+        )
+        with unittest.mock.patch.object(
+            pdc, "_docker_container_present", return_value=False
+        ):
+            leg = pdc._qa_health_resolve_openldap(ctx)
+        self.assertIsNotNone(leg)
+        assert leg is not None
+        self.assertFalse(leg.expected)
+        self.assertTrue(pdc._qa_health_probe_openldap(leg))
+
+    def test_probe_openldap_checks_health_and_bind_search(self):
+        ctx = pdc._qa_health_resolve_context(
+            self._health_ns(),
+            (self.repo_root, self.repo_root, self.repo_root),
+        )
+        import qa_openldap_cell as qoc
+
+        with unittest.mock.patch.object(
+            pdc, "_docker_container_present", return_value=True
+        ), unittest.mock.patch.object(
+            qoc, "_docker_port", return_value=None
+        ), unittest.mock.patch.object(
+            qoc, "_latest_qa_up_log_ldap_port", return_value=None
+        ), unittest.mock.patch(
+            "perc_host_ports.is_port_free", return_value=True
+        ):
+            leg = pdc._qa_health_resolve_openldap(ctx)
+        self.assertIsNotNone(leg)
+        assert leg is not None
+        self.assertTrue(leg.expected)
+        with unittest.mock.patch.object(
+            qoc, "container_health_status", return_value="healthy"
+        ), unittest.mock.patch.object(
+            qoc, "verify_bind_search", return_value=(True, "bind_search_ok")
+        ):
+            self.assertTrue(pdc._qa_health_probe_openldap(leg))
+        with unittest.mock.patch.object(
+            qoc, "container_health_status", return_value="unhealthy"
+        ):
+            self.assertFalse(pdc._qa_health_probe_openldap(leg))
+        with unittest.mock.patch.object(
+            qoc, "container_health_status", return_value="healthy"
+        ), unittest.mock.patch.object(
+            qoc, "verify_bind_search", return_value=(False, "bind_failed")
+        ):
+            self.assertFalse(pdc._qa_health_probe_openldap(leg))
+
+    def test_qa_up_openldap_missing_seed_fails_fast(self):
+        (self.repo_root / "docker" / "openldap" / "seed.ldif").unlink()
+        ctx = pdc._QaUpContext(
+            repo_root=self.repo_root,
+            log_dir=self.repo_root / "docker" / "logs",
+            dry_run=False,
+            probe_timeout=60,
+            skip_image_build=True,
+            skip_preflight=True,
+            cell_suffix="",
+            container="perc-matrix-cms-h2",
+            dts_cell="perc-matrix-dts-h2",
+            host_port=19993,
+            apache_cell="perc-matrix-apache-h2",
+            openldap_cell="perc-matrix-openldap-h2",
+        )
+        os.environ["QA_LDAP_HOST_PORT"] = "11389"
+        import io
+        from contextlib import redirect_stdout
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            port, rc, _log = pdc._qa_up_start_openldap_cell(ctx, True)
+        self.assertIsNone(port)
+        self.assertEqual(rc, pdc.EXIT_SUBPROCESS_FAILED)
+        self.assertIn("DETAIL:seed_ldif_missing", buf.getvalue())
 
 
 class ResolveDtsHttpsBaseTests(unittest.TestCase):

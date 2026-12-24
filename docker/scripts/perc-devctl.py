@@ -218,6 +218,13 @@ def qa_apache_container(suffix: object = None) -> str:
     import qa_apache_cell as qac
 
     return qac.apache_container(suffix)
+
+
+def qa_openldap_container(suffix: object = None) -> str:
+    """QA OpenLDAP sidecar name for the current cell suffix (#9026)."""
+    import qa_openldap_cell as qoc
+
+    return qoc.openldap_container(suffix)
 # In-cell DTS Tomcat HTTPS listen port (``https.port`` in
 # ``conf/perc/perc-catalina.properties``) and the preferred host publish
 # for it. ``qa-up --with-dts`` publishes the mapping so host-side seeds
@@ -966,6 +973,17 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     pqu.add_argument(
+        "--with-openldap",
+        action="store_true",
+        help=(
+            "Also bring up the QA OpenLDAP directory sidecar "
+            "(issue #9026) seeded from docker/openldap/seed.ldif. "
+            "Publishes a freeport and prints QA_LDAP_HOST_PORT / LDAP_URL / "
+            "LDAP_CONTAINER_URL / LDAP_BASE_DN / LDAP_ADMIN_DN in the "
+            "endpoint banner. Default (flag absent) path is unchanged."
+        ),
+    )
+    pqu.add_argument(
         "--cell-suffix",
         default=None,
         help=(
@@ -1173,6 +1191,16 @@ def _build_arg_parser() -> argparse.ArgumentParser:
             "(issue #7323). Without the flag, a running Apache sidecar "
             "is still gated (auto-detect); the flag fails fast when the "
             "Apache cell is absent."
+        ),
+    )
+    pqh.add_argument(
+        "--with-openldap",
+        action="store_true",
+        help=(
+            "Require the QA OpenLDAP sidecar probe alongside CMS "
+            "(issue #9026). Without the flag, a running OpenLDAP sidecar "
+            "is still gated (auto-detect); the flag fails fast when the "
+            "sidecar is absent."
         ),
     )
     pqh.add_argument(
@@ -2580,6 +2608,8 @@ def _qa_print_endpoint_banner(
     apache_https_host_port: Optional[int] = None,
     apache_container: Optional[str] = None,
     apache_ca_pem: Optional[str] = None,
+    openldap_host_port: Optional[int] = None,
+    openldap_container: Optional[str] = None,
 ) -> None:
     """Emit agent-parseable endpoint + credential guidance after qa-up.
 
@@ -2648,6 +2678,11 @@ def _qa_print_endpoint_banner(
             "Contributor= too)"
         )
     if dts_host_port is None:
+        if openldap_host_port is not None:
+            _qa_print_openldap_banner(
+                openldap_host_port=openldap_host_port,
+                openldap_container=openldap_container,
+            )
         return
     dts_base = qa_dts_base_url(dts_host_port)
     print(f"QA_DTS_HOST_PORT={dts_host_port}")
@@ -2685,14 +2720,18 @@ def _qa_print_endpoint_banner(
         "DTS_LOG_FILES=comments.log feeds.log forms.log "
         "membership.log metadata.log polls.log"
     )
-    if apache_host_port is None:
-        return
-    _qa_print_apache_banner(
-        apache_host_port=apache_host_port,
-        apache_https_host_port=apache_https_host_port,
-        apache_container=apache_container,
-        apache_ca_pem=apache_ca_pem,
-    )
+    if apache_host_port is not None:
+        _qa_print_apache_banner(
+            apache_host_port=apache_host_port,
+            apache_https_host_port=apache_https_host_port,
+            apache_container=apache_container,
+            apache_ca_pem=apache_ca_pem,
+        )
+    if openldap_host_port is not None:
+        _qa_print_openldap_banner(
+            openldap_host_port=openldap_host_port,
+            openldap_container=openldap_container,
+        )
 
 
 def _qa_print_apache_banner(
@@ -2730,6 +2769,26 @@ def _qa_print_apache_banner(
         # help text, never a host path join.
         "/usr/local/apache2/logs/qa-cell-*-access.log)"
     )
+
+
+def _qa_print_openldap_banner(
+    *,
+    openldap_host_port: int,
+    openldap_container: Optional[str],
+) -> None:
+    """OpenLDAP leg of the qa-up endpoint banner (#9026).
+
+    Split from :func:`_qa_print_endpoint_banner` to hold that function's
+    complexity gate; CMS-only / DTS-only / Apache banners stay
+    byte-identical.
+    """
+    import qa_openldap_cell as qoc
+
+    for line in qoc.openldap_banner_lines(
+        openldap_host_port,
+        openldap_container or qoc.openldap_container(),
+    ):
+        print(line)
 
 
 def _qa_parse_generated_password_env_lines(text: str) -> List[str]:
@@ -2854,6 +2913,7 @@ class _QaUpContext(NamedTuple):
     dts_cell: str
     host_port: int
     apache_cell: str = ""
+    openldap_cell: str = ""
 
 
 def _qa_up_resolve_context(
@@ -2892,6 +2952,7 @@ def _qa_up_resolve_context(
         dts_cell=dts_cell,
         host_port=host_port,
         apache_cell=qa_apache_container(cell_suffix),
+        openldap_cell=qa_openldap_container(cell_suffix),
     )
 
 
@@ -3257,6 +3318,87 @@ def _qa_up_apache_service_parity(ctx: _QaUpContext, http_port: int) -> bool:
     return False
 
 
+def _qa_up_start_openldap_cell(
+    ctx: _QaUpContext, with_openldap: bool
+) -> tuple:
+    """Bring up the OpenLDAP directory sidecar beside the QA cell (#9026).
+
+    ``with_openldap`` is independent of the DTS/Apache legs. Steps:
+    pin the host publish port, then (live) ``docker run`` the stock
+    ``osixia/openldap:1.5.0`` image with the deterministic seed LDIF
+    bind-mounted read-only, wait for Docker health ``healthy`` and a
+    real manager bind/search over the seeded user, then print the
+    endpoint banner lines.
+
+    Returns ``(host_port, rc, log_file)`` where the port is ``None``
+    when ``with_openldap`` is False and ``rc`` is non-zero only when
+    the OpenLDAP leg failed (detail already printed).
+    """
+    import qa_openldap_cell as qoc
+
+    if not with_openldap:
+        return None, EXIT_OK, None
+    host_port = qoc.ensure_qa_ldap_host_port()
+    seed_file = qoc.openldap_seed_file(ctx.repo_root)
+    if ctx.dry_run:
+        print(
+            "QA_DETAIL:qa-up-openldap dry-run plan "
+            f"image={qoc.LDAP_IMAGE} port={host_port} "
+            f"container={ctx.openldap_cell} seed={seed_file}"
+        )
+        return host_port, EXIT_OK, None
+    if not seed_file.is_file():
+        print(
+            "RESULT:FAIL STEP:qa-up-openldap DETAIL:seed_ldif_missing "
+            f"MATCH:{seed_file}"
+        )
+        return None, EXIT_SUBPROCESS_FAILED, None
+    run_argv = qoc.build_openldap_run_argv(
+        container=ctx.openldap_cell,
+        network=qoc.LDAP_CELL_NETWORK,
+        host_port=host_port,
+        seed_file=seed_file,
+    )
+    # Scoped rm -f (suffix-aware, #6704): never touches another shard's
+    # sidecar; a missing container is a no-op skip.
+    _run_logged(
+        "qa-up-openldap-rm",
+        _qa_destroy_argv(ctx.openldap_cell),
+        log_dir=ctx.log_dir,
+        cwd=ctx.repo_root,
+        dry_run=ctx.dry_run,
+    )
+    rc, log_file = _run_logged(
+        "qa-up-openldap",
+        run_argv,
+        log_dir=ctx.log_dir,
+        cwd=ctx.repo_root,
+        dry_run=ctx.dry_run,
+    )
+    if rc != EXIT_OK:
+        print(
+            "QA_DETAIL:openldap sidecar docker run failed "
+            f"QA_LDAP_HOST_PORT={host_port} LOG:{log_file}"
+        )
+        return None, rc, log_file
+    ok, detail = qoc.wait_openldap_ready(
+        ctx.openldap_cell,
+        timeout_seconds=min(ctx.probe_timeout, 180),
+    )
+    if not ok:
+        print(
+            "RESULT:FAIL STEP:qa-up-openldap DETAIL:sidecar_not_ready "
+            f"INFO:{detail} QA_LDAP_HOST_PORT={host_port} "
+            f"CONTAINER:{ctx.openldap_cell} LOG:{log_file}"
+        )
+        return None, EXIT_SUBPROCESS_FAILED, log_file
+    print(
+        f"QA_DETAIL:openldap sidecar ready ({detail}) "
+        f"container={ctx.openldap_cell}"
+    )
+    return host_port, EXIT_OK, log_file
+
+
 def _qa_apache_ca_pem_str(
     ctx: _QaUpContext, apache_https_host_port: Optional[int]
 ) -> Optional[str]:
@@ -3305,6 +3447,7 @@ def _qa_up_finish_dry_run(
     *,
     apache_host_port: Optional[int] = None,
     apache_https_host_port: Optional[int] = None,
+    openldap_host_port: Optional[int] = None,
 ) -> int:
     """Dry-run finish: banner plus planned deploys (#6782)."""
     _qa_print_endpoint_banner(
@@ -3317,6 +3460,8 @@ def _qa_up_finish_dry_run(
         apache_https_host_port=apache_https_host_port,
         apache_container=ctx.apache_cell,
         apache_ca_pem=_qa_apache_ca_pem_str(ctx, apache_https_host_port),
+        openldap_host_port=openldap_host_port,
+        openldap_container=ctx.openldap_cell,
     )
     rc = EXIT_OK
     if deploy_webui:
@@ -3349,6 +3494,7 @@ def _qa_up_finish_live(
     *,
     apache_host_port: Optional[int] = None,
     apache_https_host_port: Optional[int] = None,
+    openldap_host_port: Optional[int] = None,
 ) -> int:
     """Live finish: password banner plus post-up deploys (#6782)."""
     pwd_lines = _qa_fetch_generated_password_env_lines(ctx.container)
@@ -3368,6 +3514,8 @@ def _qa_up_finish_live(
         apache_https_host_port=apache_https_host_port,
         apache_container=ctx.apache_cell,
         apache_ca_pem=_qa_apache_ca_pem_str(ctx, apache_https_host_port),
+        openldap_host_port=openldap_host_port,
+        openldap_container=ctx.openldap_cell,
     )
     rc = EXIT_OK
     if deploy_webui:
@@ -3456,6 +3604,13 @@ def cmd_qa_up(args: argparse.Namespace, paths: tuple[Path, Path, Path]) -> int:
     if rc_apache != EXIT_OK:
         return rc_apache
 
+    with_openldap = bool(getattr(args, "with_openldap", False))
+    openldap_host_port, rc_openldap, _log_openldap = (
+        _qa_up_start_openldap_cell(ctx, with_openldap)
+    )
+    if rc_openldap != EXIT_OK:
+        return rc_openldap
+
     deploy_webui, deploy_jars = _qa_up_deploy_flags(args, ctx.skip_image_build)
 
     if ctx.dry_run:
@@ -3464,12 +3619,14 @@ def cmd_qa_up(args: argparse.Namespace, paths: tuple[Path, Path, Path]) -> int:
             deploy_webui, deploy_jars,
             apache_host_port=apache_host_port,
             apache_https_host_port=apache_https_host_port,
+            openldap_host_port=openldap_host_port,
         )
     return _qa_up_finish_live(
         ctx, args, paths, dts_host_port, dts_https_host_port,
         deploy_webui, deploy_jars,
         apache_host_port=apache_host_port,
         apache_https_host_port=apache_https_host_port,
+        openldap_host_port=openldap_host_port,
     )
 
 
@@ -3496,6 +3653,8 @@ class _QaHealthContext(NamedTuple):
     with_dts_flag: bool
     apache_cell: str = ""
     with_apache_flag: bool = False
+    openldap_cell: str = ""
+    with_openldap_flag: bool = False
     cell_suffix: str = ""
 
 
@@ -3521,6 +3680,16 @@ class _QaHealthApache(NamedTuple):
     container: str = ""
 
 
+class _QaHealthOpenldap(NamedTuple):
+    """OpenLDAP sidecar leg of a ``qa-health`` run (#9026)."""
+
+    expected: bool
+    url: str
+    port: int
+    port_source: str
+    container: str = ""
+
+
 class _QaHealthProbe(NamedTuple):
     """One poll iteration: HTTP codes, health, logs, readiness (#6832)."""
 
@@ -3536,6 +3705,7 @@ class _QaHealthProbe(NamedTuple):
     apache_https_code: int = 0
     apache_proxy_code: int = 0
     apache_ready: bool = True
+    openldap_ready: bool = True
 
 
 def _qa_health_resolve_context(
@@ -3563,6 +3733,7 @@ def _qa_health_resolve_context(
     log_file = _new_log_file(log_dir, "qa-health")
     with_dts_flag = bool(getattr(args, "with_dts", False))
     with_apache_flag = bool(getattr(args, "with_apache", False))
+    with_openldap_flag = bool(getattr(args, "with_openldap", False))
     return _QaHealthContext(
         repo_root=repo_root,
         log_dir=log_dir,
@@ -3578,6 +3749,8 @@ def _qa_health_resolve_context(
         with_dts_flag=with_dts_flag,
         apache_cell=qa_apache_container(cell_suffix),
         with_apache_flag=with_apache_flag,
+        openldap_cell=qa_openldap_container(cell_suffix),
+        with_openldap_flag=with_openldap_flag,
         cell_suffix=cell_suffix,
     )
 
@@ -3625,6 +3798,11 @@ def _qa_health_finish_dry_run(ctx: _QaHealthContext) -> int:
             f.write(
                 "apache=required (--with-apache)\n"
                 f"apache_container={ctx.apache_cell}\n"
+            )
+        if ctx.with_openldap_flag:
+            f.write(
+                "openldap=required (--with-openldap)\n"
+                f"openldap_container={ctx.openldap_cell}\n"
             )
     if ctx.with_dts_flag:
         print(
@@ -3750,6 +3928,55 @@ def _qa_health_resolve_apache(
     )
 
 
+def _qa_health_resolve_openldap(
+    ctx: _QaHealthContext,
+) -> Optional[_QaHealthOpenldap]:
+    """Resolve the OpenLDAP sidecar leg (#9026; mirrors the Apache gate).
+
+    An explicitly requested (``--with-openldap``) but absent sidecar
+    fails fast; a running sidecar without the flag is still gated
+    (auto-detect). Returns the leg, or ``None`` when the missing-cell
+    FAIL line was already printed.
+    """
+    import qa_openldap_cell as qoc
+
+    openldap_present = _docker_container_present(ctx.openldap_cell)
+    if ctx.with_openldap_flag and not openldap_present:
+        with ctx.log_file.open("w", encoding="utf-8") as f:
+            f.write("qa-health failed\n")
+            f.write(f"url={ctx.url}\n")
+            f.write(f"container={ctx.container}\n")
+            f.write(f"openldap_container={ctx.openldap_cell}\n")
+            f.write("detail=openldap_container_missing\n")
+            f.write(
+                "hint: qa-health --with-openldap requires the QA OpenLDAP "
+                "sidecar; bring it up with qa-up --with-openldap "
+                "first (#9026).\n"
+            )
+        print(
+            "RESULT:FAIL STEP:qa-health DETAIL:openldap_container_missing "
+            f"MATCH:{ctx.openldap_cell} HTTP:0 HEALTH:unknown "
+            f"URL:{ctx.url} CONTAINER:{ctx.container} LOG:{ctx.log_file}"
+        )
+        return None
+    openldap_expected = ctx.with_openldap_flag or openldap_present
+    openldap_port = 0
+    openldap_port_source = "none"
+    openldap_url = ""
+    if openldap_expected:
+        openldap_port, openldap_port_source = qoc.resolve_qa_ldap_host_port(
+            ctx.repo_root, container=ctx.openldap_cell
+        )
+        openldap_url = qoc.openldap_base_url(openldap_port)
+    return _QaHealthOpenldap(
+        expected=openldap_expected,
+        url=openldap_url,
+        port=openldap_port,
+        port_source=openldap_port_source,
+        container=ctx.openldap_cell,
+    )
+
+
 def _qa_health_probe_apache(apache: Optional[_QaHealthApache]) -> tuple:
     """Probe the Apache leg: static :80, TLS :443, proxy path (#7323).
 
@@ -3791,10 +4018,31 @@ def _qa_health_probe_apache(apache: Optional[_QaHealthApache]) -> tuple:
     )
 
 
+def _qa_health_probe_openldap(
+    openldap: Optional[_QaHealthOpenldap],
+) -> bool:
+    """Probe the OpenLDAP sidecar leg (#9026).
+
+    Requires Docker health ``healthy`` plus a real manager simple-bind /
+    seeded-user search against the container. A missing leg (``None`` or
+    not expected) is vacuously ready so CMS-only runs stay byte-identical.
+    """
+    import qa_openldap_cell as qoc
+
+    if openldap is None or not openldap.expected:
+        return True
+    status = qoc.container_health_status(openldap.container)
+    if status != "healthy":
+        return False
+    ok, _detail = qoc.verify_bind_search(openldap.container)
+    return ok
+
+
 def _qa_health_probe(
     ctx: _QaHealthContext,
     dts: _QaHealthDts,
     apache: Optional[_QaHealthApache] = None,
+    openldap: Optional[_QaHealthOpenldap] = None,
 ) -> _QaHealthProbe:
     """Run one poll iteration: HTTP, health, logs, readiness (#6832).
 
@@ -3811,6 +4059,7 @@ def _qa_health_probe(
     apache_code, apache_https_code, apache_proxy_code, apache_ready = (
         _qa_health_probe_apache(apache)
     )
+    openldap_ready = _qa_health_probe_openldap(openldap)
     health = _docker_health(ctx.container)
     logs = _docker_logs_tail(ctx.container)
     server_logs = _docker_read_server_log(ctx.container)
@@ -3830,6 +4079,7 @@ def _qa_health_probe(
         apache_https_code=apache_https_code,
         apache_proxy_code=apache_proxy_code,
         apache_ready=apache_ready,
+        openldap_ready=openldap_ready,
     )
 
 
@@ -3899,12 +4149,37 @@ def _qa_health_apache_log_lines(
     )
 
 
+def _qa_health_openldap_log_lines(
+    openldap: Optional[_QaHealthOpenldap], probe: _QaHealthProbe
+) -> str:
+    """OpenLDAP leg log keys (empty when the leg is absent, #9026)."""
+    if openldap is None or not openldap.expected:
+        return ""
+    return (
+        f"openldap_url={openldap.url}\n"
+        f"openldap_port={openldap.port}\n"
+        f"openldap_port_source={openldap.port_source}\n"
+        f"openldap_ready={probe.openldap_ready}\n"
+        f"openldap_container={openldap.container}\n"
+    )
+
+
+def _qa_health_openldap_suffix(
+    openldap: Optional[_QaHealthOpenldap],
+) -> str:
+    """``LDAP_URL`` RESULT token (empty when the leg is absent, #9026)."""
+    if openldap is None or not openldap.expected:
+        return ""
+    return f" LDAP_URL:{openldap.url}"
+
+
 def _qa_health_succeed(
     ctx: _QaHealthContext,
     dts: _QaHealthDts,
     probe: _QaHealthProbe,
     check: int,
     apache: Optional[_QaHealthApache] = None,
+    openldap: Optional[_QaHealthOpenldap] = None,
 ) -> int:
     """Record a clean poll: HTTP + logs + healthy (+ DTS probe) (#6832).
 
@@ -3926,18 +4201,22 @@ def _qa_health_succeed(
             f.write(f"dts_http={probe.dts_code}\n")
             f.write(f"dts_port_source={dts.port_source}\n")
         f.write(_qa_health_apache_log_lines(apache, probe))
+        f.write(_qa_health_openldap_log_lines(openldap, probe))
     apache_suffix = _qa_health_apache_suffix(apache, probe)
+    openldap_suffix = _qa_health_openldap_suffix(openldap)
     if dts.expected:
         print(
             f"RESULT:OK STEP:qa-health HTTP:{probe.code} "
             f"DTS_HTTP:{probe.dts_code} HEALTH:{probe.health} "
             f"URL:{ctx.url} DTS_URL:{dts.url} "
-            f"CONTAINER:{ctx.container}{apache_suffix} LOG:{ctx.log_file}"
+            f"CONTAINER:{ctx.container}{apache_suffix}{openldap_suffix} "
+            f"LOG:{ctx.log_file}"
         )
     else:
         print(
             f"RESULT:OK STEP:qa-health HTTP:{probe.code} HEALTH:{probe.health} "
-            f"URL:{ctx.url} CONTAINER:{ctx.container}{apache_suffix} LOG:{ctx.log_file}"
+            f"URL:{ctx.url} CONTAINER:{ctx.container}{apache_suffix}"
+            f"{openldap_suffix} LOG:{ctx.log_file}"
         )
     return EXIT_OK
 
@@ -3995,6 +4274,7 @@ def _qa_health_write_timeout_log(
     final_detail: Optional[str],
     final_match: Optional[str],
     apache: Optional[_QaHealthApache] = None,
+    openldap: Optional[_QaHealthOpenldap] = None,
 ) -> None:
     """Write the timeout-path log file (re-scan DETAIL preferred) (#6832)."""
     with ctx.log_file.open("w", encoding="utf-8") as f:
@@ -4011,6 +4291,7 @@ def _qa_health_write_timeout_log(
             f.write(f"dts_http={probe.dts_code}\n")
             f.write(f"dts_port_source={dts.port_source}\n")
         f.write(_qa_health_apache_log_lines(apache, probe))
+        f.write(_qa_health_openldap_log_lines(openldap, probe))
         if final_match:
             f.write(f"match={final_match}\n")
             f.write(
@@ -4036,30 +4317,35 @@ def _qa_health_print_timeout(
     final_detail: Optional[str],
     final_match: Optional[str],
     apache: Optional[_QaHealthApache] = None,
+    openldap: Optional[_QaHealthOpenldap] = None,
 ) -> int:
     """Print the timeout-path RESULT line (server-logs > context > plain) (#6832)."""
     dts_suffix = ""
     if dts.expected:
         dts_suffix = f" DTS_HTTP:{probe.dts_code} DTS_URL:{dts.url}"
     apache_suffix = _qa_health_apache_suffix(apache, probe)
+    openldap_suffix = _qa_health_openldap_suffix(openldap)
     if final_detail and DETAIL_SERVER_LOG_ERRORS in final_detail:
         print(
             f"RESULT:FAIL STEP:qa-health DETAIL:{DETAIL_SERVER_LOG_ERRORS} "
             f"MATCH:{final_match} HTTP:{probe.code} HEALTH:{probe.health} "
-            f"URL:{ctx.url} CONTAINER:{ctx.container}{dts_suffix}{apache_suffix} LOG:{ctx.log_file}"
+            f"URL:{ctx.url} CONTAINER:{ctx.container}{dts_suffix}"
+            f"{apache_suffix}{openldap_suffix} LOG:{ctx.log_file}"
         )
     elif final_match:
         print(
             f"RESULT:FAIL STEP:qa-health DETAIL:{DETAIL_CONTEXT_FAILED} "
             f"MATCH:{final_match} HTTP:{probe.code} HEALTH:{probe.health} "
-            f"URL:{ctx.url} CONTAINER:{ctx.container}{dts_suffix}{apache_suffix} LOG:{ctx.log_file}"
+            f"URL:{ctx.url} CONTAINER:{ctx.container}{dts_suffix}"
+            f"{apache_suffix}{openldap_suffix} LOG:{ctx.log_file}"
         )
     else:
         mismatch = _qa_health_timeout_mismatch_suffix(ctx, probe.code)
         print(
             f"RESULT:FAIL STEP:qa-health DETAIL:timeout after {ctx.timeout}s "
             f"(last_http={probe.code} health={probe.health}) URL:{ctx.url} "
-            f"CONTAINER:{ctx.container}{dts_suffix}{apache_suffix}{mismatch} LOG:{ctx.log_file}"
+            f"CONTAINER:{ctx.container}{dts_suffix}{apache_suffix}"
+            f"{openldap_suffix}{mismatch} LOG:{ctx.log_file}"
         )
     return EXIT_SUBPROCESS_FAILED
 
@@ -4069,6 +4355,7 @@ def _qa_health_finish_timeout(
     dts: _QaHealthDts,
     probe: _QaHealthProbe,
     apache: Optional[_QaHealthApache] = None,
+    openldap: Optional[_QaHealthOpenldap] = None,
 ) -> int:
     """Timeout path: re-scan logs once more so DETAIL prefers startup failure (#6832)."""
     final_logs = _docker_logs_tail(ctx.container)
@@ -4079,14 +4366,19 @@ def _qa_health_finish_timeout(
         if final_detail
         else None
     )
-    _qa_health_write_timeout_log(ctx, dts, probe, final_detail, final_match, apache)
-    return _qa_health_print_timeout(ctx, dts, probe, final_detail, final_match, apache)
+    _qa_health_write_timeout_log(
+        ctx, dts, probe, final_detail, final_match, apache, openldap
+    )
+    return _qa_health_print_timeout(
+        ctx, dts, probe, final_detail, final_match, apache, openldap
+    )
 
 
 def _qa_health_poll(
     ctx: _QaHealthContext,
     dts: _QaHealthDts,
     apache: Optional[_QaHealthApache] = None,
+    openldap: Optional[_QaHealthOpenldap] = None,
 ) -> int:
     """Run the poll loop: fail-fast, success, or timeout finish (#6832).
 
@@ -4096,16 +4388,24 @@ def _qa_health_poll(
     """
     last_probe: Optional[_QaHealthProbe] = None
     for check in range(1, ctx.max_checks + 1):
-        probe = _qa_health_probe(ctx, dts, apache)
+        probe = _qa_health_probe(ctx, dts, apache, openldap)
         last_probe = probe
         # Fail-fast: dead Spring context or ERROR/FATAL in product/install logs.
         if DETAIL_CONTEXT_FAILED in probe.detail or DETAIL_SERVER_LOG_ERRORS in probe.detail:
             return _qa_health_fail_context(ctx, probe, check)
-        if probe.ready and probe.health == "healthy" and probe.dts_ready and probe.apache_ready:
-            return _qa_health_succeed(ctx, dts, probe, check, apache)
+        if (
+            probe.ready
+            and probe.health == "healthy"
+            and probe.dts_ready
+            and probe.apache_ready
+            and probe.openldap_ready
+        ):
+            return _qa_health_succeed(ctx, dts, probe, check, apache, openldap)
         time.sleep(ctx.interval)
     assert last_probe is not None  # max_checks >= 1 guarantees one iteration
-    return _qa_health_finish_timeout(ctx, dts, last_probe, apache)
+    return _qa_health_finish_timeout(
+        ctx, dts, last_probe, apache, openldap
+    )
 
 
 def cmd_qa_health(args: argparse.Namespace, paths: tuple[Path, Path, Path]) -> int:
@@ -4155,7 +4455,10 @@ def cmd_qa_health(args: argparse.Namespace, paths: tuple[Path, Path, Path]) -> i
     apache = _qa_health_resolve_apache(ctx)
     if apache is None:
         return EXIT_SUBPROCESS_FAILED
-    return _qa_health_poll(ctx, dts, apache)
+    openldap = _qa_health_resolve_openldap(ctx)
+    if openldap is None:
+        return EXIT_SUBPROCESS_FAILED
+    return _qa_health_poll(ctx, dts, apache, openldap)
 
 
 def cmd_qa_down(args: argparse.Namespace, paths: tuple[Path, Path, Path]) -> int:
@@ -4221,19 +4524,39 @@ def cmd_qa_down(args: argparse.Namespace, paths: tuple[Path, Path, Path]) -> int
     if not apache_present:
         print(f"QA_CONTAINER:{default_apache}")
         print("QA_DETAIL:apache-absent-skip (no Apache sidecar to remove)")
+    else:
+        rc_apache, _log_apache = _run_logged(
+            "qa-down-apache",
+            _qa_destroy_argv(default_apache),
+            log_dir=log_dir,
+            cwd=repo_root,
+            dry_run=dry_run,
+        )
+        print(f"QA_CONTAINER:{default_apache}")
+        if rc_apache == EXIT_OK:
+            print("QA_DETAIL:apache-removed (ports/disk freed)")
+        else:
+            rc = rc_apache
+    # OpenLDAP sidecar (qa-up --with-openldap companion, #9026),
+    # best-effort like DTS/Apache: a missing sidecar is a no-op skip.
+    default_openldap = qa_openldap_container(cell_suffix)
+    openldap_present = dry_run or _docker_container_present(default_openldap)
+    if not openldap_present:
+        print(f"QA_CONTAINER:{default_openldap}")
+        print("QA_DETAIL:openldap-absent-skip (no OpenLDAP sidecar to remove)")
         return rc
-    rc_apache, _log_apache = _run_logged(
-        "qa-down-apache",
-        _qa_destroy_argv(default_apache),
+    rc_openldap, _log_openldap = _run_logged(
+        "qa-down-openldap",
+        _qa_destroy_argv(default_openldap),
         log_dir=log_dir,
         cwd=repo_root,
         dry_run=dry_run,
     )
-    print(f"QA_CONTAINER:{default_apache}")
-    if rc_apache == EXIT_OK:
-        print("QA_DETAIL:apache-removed (ports/disk freed)")
+    print(f"QA_CONTAINER:{default_openldap}")
+    if rc_openldap == EXIT_OK:
+        print("QA_DETAIL:openldap-removed (ports/disk freed)")
         return rc
-    return rc_apache
+    return rc_openldap
 
 
 def cmd_qa_service_lifecycle(
