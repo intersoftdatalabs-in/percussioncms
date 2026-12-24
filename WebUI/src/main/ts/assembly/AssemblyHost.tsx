@@ -144,7 +144,6 @@ import { ASSEMBLY_MSG } from "./messages";
 import { RichTextToolbar } from "./RichTextToolbar";
 import {
   applyFieldOverlay,
-  applyOverlayDraft,
   applyOverlayDraftDetailed,
   ASSEMBLY_VALUE_CHOICE,
   ASSEMBLY_VALUE_LONGTEXT,

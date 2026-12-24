@@ -2193,35 +2193,49 @@ function writeHtmlMarkup(el: HTMLElement, value: string): void {
   }
 }
 
+function selectHasOption(select: HTMLSelectElement, value: string): boolean {
+  for (let i = 0; i < select.options.length; i += 1) {
+    if (select.options[i]?.value === value) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Write a multi-select value. A non-empty wanted set with no matching
+ * option (catalog not loaded or failed) must not clear the current
+ * selection: the caller keeps the value pending instead of treating it
+ * as applied.
+ */
+function writeMultiSelectValue(select: HTMLSelectElement, value: string): void {
+  const wanted = new Set(
+    value === "" ? [] : value.split(MULTI_VALUE_SEPARATOR),
+  );
+  if (wanted.size > 0) {
+    let anyPresent = false;
+    for (const wantedValue of wanted) {
+      if (selectHasOption(select, wantedValue)) {
+        anyPresent = true;
+        break;
+      }
+    }
+    if (!anyPresent) {
+      return;
+    }
+  }
+  for (let i = 0; i < select.options.length; i += 1) {
+    const option = select.options[i];
+    if (option) {
+      option.selected = wanted.has(option.value);
+    }
+  }
+}
+
 function writeNodeValue(el: Element, value: string): void {
   const valueKind = el.getAttribute("data-assembly-value");
   if (el.tagName === "SELECT" && (el as HTMLSelectElement).multiple) {
-    const wanted = new Set(
-      value === "" ? [] : value.split(MULTI_VALUE_SEPARATOR),
-    );
-    const select = el as HTMLSelectElement;
-    // A non-empty wanted set with no matching option (catalog not loaded
-    // or failed) must not clear the current selection: the caller keeps
-    // the value pending instead of treating it as applied.
-    if (wanted.size > 0) {
-      let anyPresent = false;
-      for (let i = 0; i < select.options.length; i += 1) {
-        const option = select.options[i];
-        if (option && wanted.has(option.value)) {
-          anyPresent = true;
-          break;
-        }
-      }
-      if (!anyPresent) {
-        return;
-      }
-    }
-    for (let i = 0; i < select.options.length; i += 1) {
-      const option = select.options[i];
-      if (option) {
-        option.selected = wanted.has(option.value);
-      }
-    }
+    writeMultiSelectValue(el as HTMLSelectElement, value);
     return;
   }
   if (isFormValueElement(el)) {
@@ -2229,18 +2243,12 @@ function writeNodeValue(el: Element, value: string): void {
       valueKind === ASSEMBLY_VALUE_DATETIME
         ? toWidgetValue("datetime", value) || value
         : value;
-    if (el.tagName === "SELECT" && next !== "") {
-      const select = el as HTMLSelectElement;
-      let exists = false;
-      for (let i = 0; i < select.options.length; i += 1) {
-        if (select.options[i]?.value === next) {
-          exists = true;
-          break;
-        }
-      }
-      if (!exists) {
-        return;
-      }
+    if (
+      el.tagName === "SELECT" &&
+      next !== "" &&
+      !selectHasOption(el as HTMLSelectElement, next)
+    ) {
+      return;
     }
     (el as HTMLInputElement).value = next;
     return;
@@ -2336,6 +2344,42 @@ export function applyOverlayDraft(
   return applyOverlayDraftDetailed(roots, draft).appliedNames;
 }
 
+/** Draft lookup for one node: keyed identity first, bare name fallback. */
+function draftValueForNode(
+  el: Element,
+  name: string,
+  draft: Readonly<Record<string, string>>,
+): { keyedKey: string | null; value: string | undefined } {
+  const nodeOwnerId =
+    el.getAttribute("data-assembly-content-id")?.trim() ?? "";
+  const keyedKey = nodeOwnerId ? `${nodeOwnerId}\n${name}` : null;
+  const value =
+    keyedKey != null && Object.prototype.hasOwnProperty.call(draft, keyedKey)
+      ? draft[keyedKey]
+      : Object.prototype.hasOwnProperty.call(draft, name)
+        ? draft[name]
+        : undefined;
+  return { keyedKey, value };
+}
+
+/**
+ * True when a select node's read-back value equals the intended draft
+ * value. A select whose options do not contain the draft value (catalog
+ * unavailable) keeps its current selection and reads back differently;
+ * multi-select reads normalize to sorted order, so compare sorted.
+ */
+function selectReadBackMatches(el: Element, value: string): boolean {
+  const expected =
+    (el as HTMLSelectElement).multiple && value
+      ? value
+          .split(MULTI_VALUE_SEPARATOR)
+          .filter(Boolean)
+          .sort()
+          .join(MULTI_VALUE_SEPARATOR)
+      : value;
+  return readNodeValue(el) === expected;
+}
+
 export function applyOverlayDraftDetailed(
   roots: ReadonlyArray<ParentNode | null>,
   draft: Readonly<Record<string, string>>,
@@ -2352,32 +2396,13 @@ export function applyOverlayDraftDetailed(
       if (!name) {
         return;
       }
-      const nodeOwnerId =
-        el.getAttribute("data-assembly-content-id")?.trim() ?? "";
-      const keyedKey = nodeOwnerId ? `${nodeOwnerId}\n${name}` : null;
-      const value =
-        keyedKey != null &&
-        Object.prototype.hasOwnProperty.call(draft, keyedKey)
-          ? draft[keyedKey]
-          : Object.prototype.hasOwnProperty.call(draft, name)
-            ? draft[name]
-            : undefined;
+      const { keyedKey, value } = draftValueForNode(el, name, draft);
       if (value === undefined) {
         return;
       }
       writeNodeValue(el, value ?? "");
-      // A select whose options do not contain the draft value (catalog
-      // unavailable) keeps its current selection; report it as not
-      // applied so the caller retains the draft instead of consuming it.
-      // Multi-select reads normalize to sorted order, so compare sorted.
-      if (el.tagName === "SELECT") {
-        const expected =
-          (el as HTMLSelectElement).multiple && value
-            ? value.split(MULTI_VALUE_SEPARATOR).filter(Boolean).sort().join(MULTI_VALUE_SEPARATOR)
-            : (value ?? "");
-        if (readNodeValue(el) !== expected) {
-          return;
-        }
+      if (el.tagName === "SELECT" && !selectReadBackMatches(el, value ?? "")) {
+        return;
       }
       if (!seen.has(name)) {
         seen.add(name);
