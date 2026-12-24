@@ -1,0 +1,389 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Shared keyboard focus-management helpers for the visual editor surfaces
+ * (Spec 998 T004 / #8962): tabbable element discovery, focus trapping for
+ * drawers and dialogs, focus capture/restoration, and roving tabindex
+ * navigation for toolbars, palettes, and region trees.
+ *
+ * <p>Works with a {@link Document}, {@link Element}, or iframe document
+ * because containers are typed as {@link ParentNode} and element detection
+ * uses node-type checks rather than a single-realm {@code instanceof}.</p>
+ */
+
+/** Elements that can receive keyboard focus in document tab order. */
+export const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "area[href]",
+  "button:not([disabled])",
+  'input:not([disabled]):not([type="hidden"])',
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "iframe",
+  "object",
+  "embed",
+  "audio[controls]",
+  "video[controls]",
+  "summary",
+  "[contenteditable]:not([contenteditable=\"false\"])",
+  "[tabindex]",
+].join(",");
+
+function isHtmlElementNode(node: Element | ParentNode): node is HTMLElement {
+  return (
+    node.nodeType === 1 &&
+    typeof (node as HTMLElement).focus === "function"
+  );
+}
+
+function isElementDisabled(element: HTMLElement): boolean {
+  if (element.hasAttribute("disabled")) {
+    return true;
+  }
+  const disabled = (element as { disabled?: unknown }).disabled;
+  return disabled === true;
+}
+
+function isElementHidden(element: HTMLElement): boolean {
+  if (element.hidden === true || element.hasAttribute("hidden")) {
+    return true;
+  }
+  if (
+    element.closest(
+      "[hidden], [aria-hidden=\"true\"], [inert]",
+    ) != null
+  ) {
+    return true;
+  }
+  const view = element.ownerDocument?.defaultView;
+  if (view != null) {
+    const style = view.getComputedStyle(element);
+    if (
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      style.visibility === "collapse"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when {@code element} is enabled, visible enough to receive focus,
+ * and part of the document tab order (not {@code tabindex="-1"}).
+ */
+export function isTabbableElement(element: HTMLElement): boolean {
+  if (!isHtmlElementNode(element)) {
+    return false;
+  }
+  if (isElementDisabled(element)) {
+    return false;
+  }
+  if (isElementHidden(element)) {
+    return false;
+  }
+  const tag = element.tagName.toLowerCase();
+  if (
+    tag === "input" &&
+    element.getAttribute("type")?.toLowerCase() === "hidden"
+  ) {
+    return false;
+  }
+  const contentEditable = element.getAttribute("contenteditable");
+  if (
+    contentEditable !== null &&
+    contentEditable.toLowerCase() !== "false"
+  ) {
+    return element.tabIndex >= 0 || !element.hasAttribute("tabindex");
+  }
+  return element.tabIndex >= 0;
+}
+
+/** Tabbable elements under {@code container}, in document order. */
+export function getFocusableElements(
+  container: ParentNode | null,
+): HTMLElement[] {
+  if (container == null) {
+    return [];
+  }
+  const nodes = container.querySelectorAll(FOCUSABLE_SELECTOR);
+  const result: HTMLElement[] = [];
+  for (const node of Array.from(nodes)) {
+    if (isHtmlElementNode(node) && isTabbableElement(node)) {
+      result.push(node);
+    }
+  }
+  return result;
+}
+
+/**
+ * Focus an element and report whether it became the document active
+ * element. Disconnected or non-focusable elements return {@code false}.
+ */
+export function focusElement(
+  element: HTMLElement | null | undefined,
+  options?: FocusOptions,
+): boolean {
+  if (element == null || typeof element.focus !== "function") {
+    return false;
+  }
+  if (element.isConnected === false) {
+    return false;
+  }
+  try {
+    if (options !== undefined) {
+      element.focus(options);
+    } else {
+      element.focus();
+    }
+  } catch {
+    return false;
+  }
+  const doc = element.ownerDocument;
+  return doc == null || doc.activeElement === element;
+}
+
+/** Focus the first tabbable descendant, or the container itself if focusable. */
+export function focusFirstFocusable(
+  container: ParentNode | null,
+  options?: FocusOptions,
+): boolean {
+  if (container == null) {
+    return false;
+  }
+  const focusables = getFocusableElements(container);
+  if (focusables.length > 0) {
+    return focusElement(focusables[0], options);
+  }
+  if (container.nodeType === 1 && isHtmlElementNode(container as Element)) {
+    return focusElement(container as HTMLElement, options);
+  }
+  return false;
+}
+
+/** Restore focus to a previously focused element if it is still connected. */
+export function restoreFocus(
+  previous: HTMLElement | null | undefined,
+): boolean {
+  if (previous == null || previous.isConnected === false) {
+    return false;
+  }
+  return focusElement(previous);
+}
+
+/**
+ * Capture the document's current active element and return a restorer for
+ * dialogs and drawers that need to return focus to their opener.
+ */
+export function captureFocusRestorer(
+  doc?: Document | null,
+): () => boolean {
+  const targetDoc =
+    doc === undefined
+      ? (typeof document !== "undefined" ? document : null)
+      : doc;
+  const active = targetDoc?.activeElement ?? null;
+  const previous =
+    active != null &&
+    active.nodeType === 1 &&
+    typeof (active as HTMLElement).focus === "function"
+      ? (active as HTMLElement)
+      : null;
+  return () => restoreFocus(previous);
+}
+
+export interface FocusTrapKeyEvent {
+  readonly key: string;
+  readonly shiftKey?: boolean;
+  readonly target?: EventTarget | null;
+  preventDefault(): void;
+}
+
+export interface FocusTrapOutcome {
+  readonly handled: boolean;
+  readonly focusTarget: HTMLElement | null;
+}
+
+/**
+ * Handle a Tab / Shift+Tab keydown for a focus-trapped container. Wraps at
+ * the first and last tabbable elements and pulls focus back when it is
+ * outside the container. Non-Tab keys and in-bounds moves return
+ * {@code handled: false} so the browser's native behavior continues.
+ */
+export function handleFocusTrapKeyDown(
+  event: FocusTrapKeyEvent,
+  container: ParentNode | null,
+): FocusTrapOutcome {
+  if (event.key !== "Tab" || container == null) {
+    return { handled: false, focusTarget: null };
+  }
+  const doc =
+    container.nodeType === 9
+      ? (container as Document)
+      : (container as Node).ownerDocument ?? null;
+  const active = doc?.activeElement ?? null;
+  const focusables = getFocusableElements(container);
+  if (focusables.length === 0) {
+    event.preventDefault();
+    let focusTarget: HTMLElement | null = null;
+    if (
+      container.nodeType === 1 &&
+      isHtmlElementNode(container as Element)
+    ) {
+      const element = container as HTMLElement;
+      if (element.hasAttribute("tabindex") || element.tabIndex >= 0) {
+        focusTarget = element;
+        focusElement(focusTarget);
+      }
+    }
+    return { handled: true, focusTarget };
+  }
+  const activeIndex =
+    active == null ? -1 : focusables.indexOf(active as HTMLElement);
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey === true) {
+    if (activeIndex <= 0) {
+      event.preventDefault();
+      focusElement(last);
+      return { handled: true, focusTarget: last };
+    }
+    return { handled: false, focusTarget: null };
+  }
+  if (activeIndex === -1 || activeIndex === focusables.length - 1) {
+    event.preventDefault();
+    focusElement(first);
+    return { handled: true, focusTarget: first };
+  }
+  return { handled: false, focusTarget: null };
+}
+
+export type RovingOrientation = "vertical" | "horizontal" | "both";
+
+export interface RovingNavigationOptions {
+  /** Wrap at the ends (default {@code true}). */
+  readonly wrap?: boolean;
+  /** Arrow-key axis (default {@code both}). */
+  readonly orientation?: RovingOrientation;
+}
+
+/**
+ * Compute the next index for roving-tabindex keyboard navigation. Supports
+ * Home/End and the arrow keys for the chosen orientation. Returns
+ * {@code null} when the key is not a navigation key or movement is blocked
+ * at a boundary with {@code wrap: false}.
+ */
+export function rovingIndexForKey(
+  key: string,
+  currentIndex: number,
+  count: number,
+  options?: RovingNavigationOptions,
+): number | null {
+  if (!Number.isInteger(count) || count <= 0) {
+    return null;
+  }
+  if (key === "Home") {
+    return 0;
+  }
+  if (key === "End") {
+    return count - 1;
+  }
+  const orientation = options?.orientation ?? "both";
+  const nextKeys =
+    orientation === "vertical"
+      ? ["ArrowDown"]
+      : orientation === "horizontal"
+        ? ["ArrowRight"]
+        : ["ArrowDown", "ArrowRight"];
+  const prevKeys =
+    orientation === "vertical"
+      ? ["ArrowUp"]
+      : orientation === "horizontal"
+        ? ["ArrowLeft"]
+        : ["ArrowUp", "ArrowLeft"];
+  const step = nextKeys.includes(key) ? 1 : prevKeys.includes(key) ? -1 : 0;
+  if (step === 0) {
+    return null;
+  }
+  if (
+    !Number.isInteger(currentIndex) ||
+    currentIndex < 0 ||
+    currentIndex >= count
+  ) {
+    return step > 0 ? 0 : count - 1;
+  }
+  const next = currentIndex + step;
+  if (next < 0 || next >= count) {
+    if (options?.wrap === false) {
+      return null;
+    }
+    return next < 0 ? count - 1 : 0;
+  }
+  return next;
+}
+
+/**
+ * Apply a single-tabbable roving tabindex to an ordered group: the active
+ * item gets {@code tabindex="0"} and all others {@code tabindex="-1"}.
+ */
+export function applyRovingTabIndex(
+  elements: readonly (HTMLElement | null | undefined)[],
+  activeIndex: number,
+): void {
+  elements.forEach((element, index) => {
+    if (element == null || typeof element.setAttribute !== "function") {
+      return;
+    }
+    element.setAttribute("tabindex", index === activeIndex ? "0" : "-1");
+  });
+}
+
+export interface RovingKeyEvent {
+  readonly key: string;
+  preventDefault(): void;
+}
+
+/**
+ * Move roving focus for a navigation key. Updates tabindex, focuses the
+ * newly active item, and prevents default only when the index changes.
+ */
+export function handleRovingKeyDown(
+  event: RovingKeyEvent,
+  elements: readonly (HTMLElement | null | undefined)[],
+  currentIndex: number,
+  options?: RovingNavigationOptions,
+): number | null {
+  const next = rovingIndexForKey(
+    event.key,
+    currentIndex,
+    elements.length,
+    options,
+  );
+  if (next == null) {
+    return null;
+  }
+  const target = elements[next];
+  if (target == null) {
+    return null;
+  }
+  event.preventDefault();
+  applyRovingTabIndex(elements, next);
+  focusElement(target);
+  return next;
+}

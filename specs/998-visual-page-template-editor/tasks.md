@@ -6,8 +6,8 @@
 
 - [x] **T001**: Audit legacy CM1 `view=design` / `editTemplate` / `view=editor` screens and confirm every row in `checklists/cm1-parity-gap-matrix.md` (status, owner, FR mapping). *(#8961, 2026-12-23: all 35 rows verified against live code; owner + evidence columns added; 0 status flips, 4 surface corrections.)*
 - [x] **T002**: Audit `rest/` (`PagesResource.java`, `TemplatesResource.java`, `AssetsResource.java`) and `sitemanage` template/page layout endpoints; list any missing OpenAPI operations for layout overrides and shared/local asset promotion/detachment. *(#8961, 2026-12-23: see `checklists/public-rest-gap-inventory.md`, gaps G1–G6; G4/G5 filed as residual #8975, G1/G2/G6 owned by #8969, G3 by #8967.)*
-- [ ] **T003**: Design and implement typed, origin-checked iframe `postMessage` canvas protocol module (shared by `WebUI/src/main/ts/design/` and `WebUI/src/main/ts/assembly/`) with Vitest unit tests.
-- [ ] **T004**: Add shared responsive viewport preset helper (Desktop / Tablet / Mobile / Custom width) and keyboard focus-management helper with Vitest tests.
+- [x] **T003**: Design and implement typed, origin-checked iframe `postMessage` canvas protocol module (shared by `WebUI/src/main/ts/design/` and `WebUI/src/main/ts/assembly/`) with Vitest unit tests. *(#8962, 2026-12-24: `WebUI/src/main/ts/visualCanvas/canvasProtocol.ts` — envelope channel/version/direction, host/canvas message schemas for select, hover, drop-target, drop, inline commit/ack, and viewport; exact http(s) origin allow-list, source-window binding, strict payload parsing, and validated post/subscribe helpers; 3 Vitest files cover schema and origin rejection.)*
+- [x] **T004**: Add shared responsive viewport preset helper (Desktop / Tablet / Mobile / Custom width) and keyboard focus-management helper with Vitest tests. *(#8962, 2026-12-24: `viewportPresets.ts` (Desktop 1280×800, Tablet 768×1024, Mobile 375×812, Custom 320–3840 width with default 1024) and `focusManagement.ts` (tabbable discovery, focus trap, capture/restore, roving tabindex); shared `visualCanvas/index.ts` barrel for design/ and assembly/.)*
 
 ## Phase 2 — Page Template Visual Layout Canvas
 

@@ -1,0 +1,365 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  applyRovingTabIndex,
+  captureFocusRestorer,
+  focusElement,
+  focusFirstFocusable,
+  getFocusableElements,
+  handleFocusTrapKeyDown,
+  handleRovingKeyDown,
+  isTabbableElement,
+  restoreFocus,
+  rovingIndexForKey,
+} from "../../../main/ts/visualCanvas/focusManagement";
+
+function appendButton(label: string, parent: ParentNode = document.body): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.textContent = label;
+  parent.appendChild(button as Node);
+  return button;
+}
+
+function keyEvent(
+  key: string,
+  shiftKey = false,
+): {
+  key: string;
+  shiftKey: boolean;
+  preventDefault: ReturnType<typeof vi.fn<() => void>>;
+} {
+  return { key, shiftKey, preventDefault: vi.fn<() => void>() };
+}
+
+describe("focusManagement — focusable discovery", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+  });
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("lists tabbable elements in document order and excludes hidden/disabled", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const first = appendButton("first", container);
+    const disabled = document.createElement("button");
+    disabled.textContent = "disabled";
+    disabled.disabled = true;
+    container.appendChild(disabled);
+    const hidden = appendButton("hidden", container);
+    hidden.hidden = true;
+
+    const link = document.createElement("a");
+    link.href = "#target";
+    link.textContent = "link";
+    container.appendChild(link);
+
+    const textInput = document.createElement("input");
+    textInput.type = "text";
+    container.appendChild(textInput);
+    const hiddenInput = document.createElement("input");
+    hiddenInput.type = "hidden";
+    container.appendChild(hiddenInput);
+
+    const rovingMinus = document.createElement("div");
+    rovingMinus.setAttribute("tabindex", "-1");
+    container.appendChild(rovingMinus);
+
+    const custom = document.createElement("div");
+    custom.setAttribute("tabindex", "0");
+    container.appendChild(custom);
+
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "true");
+    container.appendChild(editable);
+
+    const inertWrap = document.createElement("div");
+    inertWrap.setAttribute("inert", "");
+    container.appendChild(inertWrap);
+    appendButton("inert", inertWrap);
+
+    const ariaHiddenWrap = document.createElement("div");
+    ariaHiddenWrap.setAttribute("aria-hidden", "true");
+    container.appendChild(ariaHiddenWrap);
+    appendButton("aria", ariaHiddenWrap);
+
+    expect(getFocusableElements(container)).toEqual([
+      first,
+      link,
+      textInput,
+      custom,
+      editable,
+    ]);
+    expect(getFocusableElements(null)).toEqual([]);
+  });
+
+  it("checks tabbability of individual elements", () => {
+    const button = document.createElement("button");
+    document.body.appendChild(button);
+    expect(isTabbableElement(button)).toBe(true);
+
+    button.disabled = true;
+    expect(isTabbableElement(button)).toBe(false);
+    button.disabled = false;
+
+    const div = document.createElement("div");
+    document.body.appendChild(div);
+    expect(isTabbableElement(div)).toBe(false);
+
+    div.setAttribute("tabindex", "0");
+    expect(isTabbableElement(div)).toBe(true);
+    div.setAttribute("tabindex", "-1");
+    expect(isTabbableElement(div)).toBe(false);
+
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "true");
+    document.body.appendChild(editable);
+    expect(isTabbableElement(editable)).toBe(true);
+    editable.setAttribute("contenteditable", "false");
+    expect(isTabbableElement(editable)).toBe(false);
+
+    const input = document.createElement("input");
+    input.type = "hidden";
+    document.body.appendChild(input);
+    expect(isTabbableElement(input)).toBe(false);
+
+    const hidden = document.createElement("button");
+    hidden.setAttribute("aria-hidden", "true");
+    document.body.appendChild(hidden);
+    expect(isTabbableElement(hidden)).toBe(false);
+  });
+
+  it("focuses elements, first focusables, and restores prior focus", () => {
+    const first = appendButton("first");
+    const second = appendButton("second");
+    const detached = document.createElement("button");
+
+    expect(focusElement(null)).toBe(false);
+    expect(focusElement(detached)).toBe(false);
+    expect(focusElement(first)).toBe(true);
+    expect(document.activeElement).toBe(first);
+
+    expect(focusFirstFocusable(document.body)).toBe(true);
+    expect(document.activeElement).toBe(first);
+
+    expect(focusElement(second)).toBe(true);
+    expect(document.activeElement).toBe(second);
+    expect(restoreFocus(first)).toBe(true);
+    expect(document.activeElement).toBe(first);
+    expect(restoreFocus(null)).toBe(false);
+    expect(restoreFocus(detached)).toBe(false);
+
+    const container = document.createElement("div");
+    container.setAttribute("tabindex", "-1");
+    document.body.appendChild(container);
+    expect(focusFirstFocusable(container)).toBe(true);
+    expect(document.activeElement).toBe(container);
+    expect(focusFirstFocusable(null)).toBe(false);
+
+    expect(focusElement(second)).toBe(true);
+    const restorer = captureFocusRestorer();
+    expect(focusElement(first)).toBe(true);
+    expect(restorer()).toBe(true);
+    expect(document.activeElement).toBe(second);
+
+    expect(captureFocusRestorer(null)()).toBe(false);
+  });
+});
+
+describe("focusManagement — focus trap", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+  });
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("wraps Tab and Shift+Tab at the container boundaries", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const first = appendButton("first", container);
+    const middle = appendButton("middle", container);
+    const last = appendButton("last", container);
+
+    focusElement(last);
+    const forward = keyEvent("Tab");
+    const forwardOutcome = handleFocusTrapKeyDown(forward, container);
+    expect(forwardOutcome).toEqual({ handled: true, focusTarget: first });
+    expect(forward.preventDefault).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(first);
+
+    focusElement(first);
+    const backward = keyEvent("Tab", true);
+    const backwardOutcome = handleFocusTrapKeyDown(backward, container);
+    expect(backwardOutcome).toEqual({ handled: true, focusTarget: last });
+    expect(backward.preventDefault).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(last);
+
+    focusElement(middle);
+    const interior = keyEvent("Tab");
+    expect(handleFocusTrapKeyDown(interior, container)).toEqual({
+      handled: false,
+      focusTarget: null,
+    });
+    expect(interior.preventDefault).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(middle);
+
+    const escape = keyEvent("Escape");
+    expect(handleFocusTrapKeyDown(escape, container)).toEqual({
+      handled: false,
+      focusTarget: null,
+    });
+    expect(escape.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it("pulls focus back when it is outside the container", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const first = appendButton("first", container);
+    appendButton("last", container);
+
+    const outside = appendButton("outside");
+    focusElement(outside);
+
+    const forward = keyEvent("Tab");
+    expect(handleFocusTrapKeyDown(forward, container)).toEqual({
+      handled: true,
+      focusTarget: first,
+    });
+    expect(document.activeElement).toBe(first);
+
+    focusElement(outside);
+    const backward = keyEvent("Tab", true);
+    const last = container.querySelectorAll("button")[1] as HTMLButtonElement;
+    expect(handleFocusTrapKeyDown(backward, container)).toEqual({
+      handled: true,
+      focusTarget: last,
+    });
+    expect(document.activeElement).toBe(last);
+  });
+
+  it("handles null containers and containers with no focusable children", () => {
+    const nullOutcome = handleFocusTrapKeyDown(keyEvent("Tab"), null);
+    expect(nullOutcome).toEqual({ handled: false, focusTarget: null });
+
+    const empty = document.createElement("div");
+    empty.setAttribute("tabindex", "-1");
+    document.body.appendChild(empty);
+    const event = keyEvent("Tab");
+    const outcome = handleFocusTrapKeyDown(event, empty);
+    expect(outcome.handled).toBe(true);
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    expect(outcome.focusTarget).toBe(empty);
+    expect(document.activeElement).toBe(empty);
+
+    const plain = document.createElement("div");
+    document.body.appendChild(plain);
+    const plainEvent = keyEvent("Tab");
+    const plainOutcome = handleFocusTrapKeyDown(plainEvent, plain);
+    expect(plainOutcome).toEqual({ handled: true, focusTarget: null });
+    expect(plainEvent.preventDefault).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("focusManagement — roving tabindex navigation", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+  });
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("computes next indices for orientation, wrap, and Home/End", () => {
+    expect(rovingIndexForKey("ArrowDown", 0, 0)).toBeNull();
+    expect(rovingIndexForKey("ArrowDown", 0, -1)).toBeNull();
+    expect(rovingIndexForKey("Home", 2, 3)).toBe(0);
+    expect(rovingIndexForKey("End", 0, 3)).toBe(2);
+    expect(rovingIndexForKey("Enter", 0, 3)).toBeNull();
+
+    expect(rovingIndexForKey("ArrowDown", 0, 3)).toBe(1);
+    expect(rovingIndexForKey("ArrowRight", 0, 3)).toBe(1);
+    expect(rovingIndexForKey("ArrowUp", 0, 3)).toBe(2);
+    expect(rovingIndexForKey("ArrowLeft", 0, 3)).toBe(2);
+    expect(rovingIndexForKey("ArrowDown", 2, 3)).toBe(0);
+    expect(rovingIndexForKey("ArrowDown", 2, 3, { wrap: false })).toBeNull();
+    expect(rovingIndexForKey("ArrowUp", 0, 3, { wrap: false })).toBeNull();
+
+    expect(
+      rovingIndexForKey("ArrowDown", 0, 3, { orientation: "vertical" }),
+    ).toBe(1);
+    expect(
+      rovingIndexForKey("ArrowRight", 0, 3, { orientation: "vertical" }),
+    ).toBeNull();
+    expect(
+      rovingIndexForKey("ArrowRight", 0, 3, { orientation: "horizontal" }),
+    ).toBe(1);
+    expect(
+      rovingIndexForKey("ArrowDown", 0, 3, { orientation: "horizontal" }),
+    ).toBeNull();
+
+    expect(rovingIndexForKey("ArrowDown", -1, 3)).toBe(0);
+    expect(rovingIndexForKey("ArrowDown", 9, 3)).toBe(0);
+    expect(rovingIndexForKey("ArrowUp", 9, 3)).toBe(2);
+  });
+
+  it("applies roving tabindex and moves focus on navigation keys", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const items = [
+      appendButton("one", container),
+      appendButton("two", container),
+      appendButton("three", container),
+    ];
+
+    applyRovingTabIndex([...items, null], 1);
+    expect(items.map((item) => item.getAttribute("tabindex"))).toEqual([
+      "-1",
+      "0",
+      "-1",
+    ]);
+
+    focusElement(items[1]);
+    const down = keyEvent("ArrowDown");
+    expect(handleRovingKeyDown(down, items, 1)).toBe(2);
+    expect(down.preventDefault).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(items[2]);
+    expect(items.map((item) => item.getAttribute("tabindex"))).toEqual([
+      "-1",
+      "-1",
+      "0",
+    ]);
+
+    const noWrap = keyEvent("ArrowDown");
+    expect(handleRovingKeyDown(noWrap, items, 2, { wrap: false })).toBeNull();
+    expect(noWrap.preventDefault).not.toHaveBeenCalled();
+
+    const ignored = keyEvent("Tab");
+    expect(handleRovingKeyDown(ignored, items, 0)).toBeNull();
+    expect(ignored.preventDefault).not.toHaveBeenCalled();
+
+    const end = keyEvent("End");
+    expect(handleRovingKeyDown(end, items, 0)).toBe(2);
+    expect(document.activeElement).toBe(items[2]);
+
+    const home = keyEvent("Home");
+    expect(handleRovingKeyDown(home, items, 2)).toBe(0);
+    expect(document.activeElement).toBe(items[0]);
+  });
+});
