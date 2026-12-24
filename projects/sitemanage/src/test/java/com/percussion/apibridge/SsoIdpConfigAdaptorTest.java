@@ -452,6 +452,67 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void rotationListenerReencryptsAsynchronously() throws Exception {
+    // Codex round-6 P1 (#8978): the listener runs on the PSEncryptor rotation thread,
+    // which holds the PSEncryptor class monitor. It must return promptly (async
+    // hand-off) instead of blocking on registryLock (lock-order inversion/deadlock),
+    // while still re-encrypting shortly after.
+    java.util.function.Function<String, String> decode =
+        ct -> {
+          int colon = ct.indexOf(':');
+          return new String(
+              Base64.getDecoder().decode(ct.substring(colon + 1)), StandardCharsets.UTF_8);
+        };
+    SsoIdpConfigAdaptor.SecretCipher cipherV1 =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            return "ENC1:"
+                + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return ciphertext == null ? null : decode.apply(ciphertext);
+          }
+        };
+    SsoIdpConfigAdaptor.SecretCipher cipherV2 =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            return "ENC2:"
+                + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return ciphertext == null ? null : decode.apply(ciphertext);
+          }
+        };
+
+    new SsoIdpConfigAdaptor(registryFile::get, () -> true, cipherV1).saveConfig("okta", oidcBody());
+    SsoIdpConfigAdaptor after =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, cipherV2);
+
+    long started = System.nanoTime();
+    after.onSecureKeyRotation(null);
+    long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+    assertTrue(elapsedMs < 2000, "rotation listener must not block, took " + elapsedMs + "ms");
+
+    long deadline = System.currentTimeMillis() + 10_000;
+    String text = "";
+    while (System.currentTimeMillis() < deadline) {
+      text = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+      if (text.contains("ENC2:")) {
+        break;
+      }
+      Thread.sleep(50);
+    }
+    assertTrue(text.contains("ENC2:"), "async rotation must re-encrypt stored secrets");
+    assertFalse(text.contains("ENC1:"));
+  }
+
+  @Test
   void encryptionFailureFailsClosedWithoutPersistingPlaintext() throws Exception {
     SsoIdpConfigAdaptor.SecretCipher broken =
         new SsoIdpConfigAdaptor.SecretCipher() {

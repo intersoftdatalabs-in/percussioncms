@@ -150,12 +150,31 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
   }
 
-  private void onSecureKeyRotation(PropertyChangeEvent event) {
-    try {
-      rotateSecrets();
-    } catch (RuntimeException e) {
-      log.error("SSO secure-key rotation re-encryption failed", e);
-    }
+  /**
+   * Single daemon thread for rotation re-encryption. The listener must never block the rotating
+   * {@code PSEncryptor} thread on {@link #registryLock}: a concurrent save holds {@code
+   * registryLock} while encryption acquires the {@code PSEncryptor} class monitor, so a
+   * synchronous listener waiting on {@code registryLock} inverts the lock order and deadlocks
+   * (Codex round-6 P1, #8978). Submitting asynchronously breaks the cycle — the encryptor thread
+   * returns immediately, and old-key decryption remains available until re-encryption lands.
+   */
+  private static final java.util.concurrent.ExecutorService ROTATION_EXECUTOR =
+      java.util.concurrent.Executors.newSingleThreadExecutor(
+          runnable -> {
+            Thread thread = new Thread(runnable, "sso-idp-key-rotation");
+            thread.setDaemon(true);
+            return thread;
+          });
+
+  void onSecureKeyRotation(PropertyChangeEvent event) {
+    ROTATION_EXECUTOR.submit(
+        () -> {
+          try {
+            rotateSecrets();
+          } catch (RuntimeException e) {
+            log.error("SSO secure-key rotation re-encryption failed", e);
+          }
+        });
   }
 
   /**
