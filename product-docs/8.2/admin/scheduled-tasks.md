@@ -65,9 +65,12 @@ deleting removes the card without reloading the tab.
 | **Edit** | Opens the task editor with the stored values; **Save** updates the task (`PUT /services/taskmanagement/tasks/{id}`) |
 | **Delete** | Asks `Are you sure you want to delete task "{name}"?` first. Confirm deletes the task (`DELETE /services/taskmanagement/tasks/{id}`) and removes its card; Cancel keeps it |
 
-**Run Now** only triggers execution — it is not a synchronous run. Watch
-the **Execution Logs** tab for the outcome (start/end times, server, and
-problem description) after triggering.
+**Run Now** executes the task **synchronously**: the request runs the
+task job directly and returns only after execution finishes and its log
+row is written, so a long-running task holds the request (and the page’s
+success notice) for its duration. The outcome to record is the
+**Execution Logs** row (start/end times, server, and problem
+description) for that run.
 
 ### Task editor fields
 
@@ -216,10 +219,12 @@ broken tool panel does not take down the other System Tools tabs.
   string at save time and only resolved when the job executes. Verify
   the fully-qualified class name, then use **Run Now** once and read
   the resulting **Execution Logs** row for the failure text.
-- **Run Now shows success but no log row appears.** Execution is
-  asynchronous; refresh/reopen the **Execution Logs** tab and look for
-  the newest row for that task/server. Check the row’s problem text
-  before re-running.
+- **Run Now shows success but no log row appears.** Manual execution
+  completes before the success notice returns, so a missing row is not
+  “still running”. The logs tab loads its list when it opens and does
+  not auto-refresh: switch away and back (or reload the page) to re-read
+  `GET /services/taskmanagement/tasks/logs`, then look for the newest
+  row for that task/server and check its problem text before re-running.
 - **No notification mail arrives.** Verify all three legs on the task:
   **Send Alerts** checked, at least one email address, and a
   **Notification Template** other than **-- No Notification --**. Then
