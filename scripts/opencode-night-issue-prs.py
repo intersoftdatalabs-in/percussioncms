@@ -1684,6 +1684,10 @@ def main(argv: list[str] | None = None) -> int:
     if not _prepare_worktree(args, worktree, base_branch, repo_root):
         return 2
 
+    if (worktree / ".hashseal" / "allowed_signers").is_file() and not verify_worktree_uc_seal(worktree):
+        LOGGER.error("Universal Code seal pre-flight failed; not launching opencode")
+        return 2
+
     if args.cleanup:
         # Start-of-run sweep: remove worktrees left stale by previously
         # merged/closed PRs before the agent starts branching.
