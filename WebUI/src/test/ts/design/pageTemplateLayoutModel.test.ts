@@ -463,6 +463,9 @@ describe("pageTemplateLayoutModel canvas selection sync (#8963 T005)", () => {
     expect(
       canvasSelectionsEqual(selection, widgetCanvasSelection("content", 0)),
     ).toBe(false);
+  });
+});
+
 describe("pageTemplateLayoutModel drag-and-drop region mutations (#8964)", () => {
   it("splits a nested region with a generated sibling in the chosen direction", () => {
     const layout = sample();
@@ -481,7 +484,7 @@ describe("pageTemplateLayoutModel drag-and-drop region mutations (#8964)", () =>
     // (.perc-horizontal > .perc-region floats its children), so the parent
     // "container" orients horizontal and the new sibling keeps stacked.
     expect(flattenRegions(splitH.rootRegion)[0]?.region.startTag).toContain(
-      'class=" perc-horizontal "',
+      "perc-horizontal",
     );
     expect(region1?.startTag).toContain('class=" perc-vertical "');
     expect(region1?.startTag).not.toContain("perc-horizontal");
@@ -500,12 +503,13 @@ describe("pageTemplateLayoutModel drag-and-drop region mutations (#8964)", () =>
     ]);
     expect(rows[1]?.region.startTag).toContain("perc-vertical");
     // The stacked split orients the shared parent docker vertical.
-    expect(rows[0]?.region.startTag).toContain('class=" perc-vertical "');
+    expect(rows[0]?.region.startTag).toContain("perc-vertical");
+    expect(rows[0]?.region.startTag).not.toContain("perc-horizontal");
     expect(createSplitRegion("x", "horizontal").startTag).toContain("perc-horizontal");
 
     const childH = addChildRegion(layout, [1, 0], "horizontal");
     const childRows = flattenRegions(childH.rootRegion);
-    expect(childRows[1]?.region.startTag).toContain('class=" perc-horizontal "');
+    expect(childRows[1]?.region.startTag).toContain("perc-horizontal");
     expect(childRows[2]?.region.startTag).toContain('class=" perc-vertical "');
   });
 

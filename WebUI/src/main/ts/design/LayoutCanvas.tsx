@@ -71,6 +71,18 @@ export interface LayoutCanvasProps {
     direction: RegionSplitDirection,
   ) => void;
   onRemoveRegion: (path: readonly number[]) => void;
+  /** Region id currently hovered (shared with the region tree), if any. */
+  hoveredRegionId?: string;
+  /** Widget id currently hovered (shared with the region tree), if any. */
+  hoveredWidgetId?: string;
+  onHoverRegion?: (regionId: string | null) => void;
+  onHoverWidget?: (
+    widget: {
+      regionId: string;
+      widgetIndex: number;
+      widgetId?: string;
+    } | null,
+  ) => void;
 }
 
 const zoneStyle: React.CSSProperties = {
@@ -113,6 +125,10 @@ export function LayoutCanvas({
   onDropWidgetMove,
   onSplitRegion,
   onRemoveRegion,
+  hoveredRegionId = "",
+  hoveredWidgetId = "",
+  onHoverRegion,
+  onHoverWidget,
 }: LayoutCanvasProps): React.ReactElement {
   const flatIndexByPath = new Map<string, number>();
   flatRegions.forEach((row, index) => {
@@ -159,12 +175,21 @@ export function LayoutCanvas({
         if (disabled) return;
         event.preventDefault();
         event.stopPropagation();
-        // Negotiate with both copy sources (widget palette items and the
-        // new-region chip set effectAllowed="copy") and move sources
-        // (region/widget drags set "move"). "copyMove" is accepted by either
-        // source; a plain "move" would make native DnD silently reject every
-        // copy drop before onDrop ever fires.
-        if (event.dataTransfer) event.dataTransfer.dropEffect = "copyMove";
+        // The dropEffect must intersect the source's effectAllowed or the
+        // browser silently rejects the drop before onDrop fires. Payload
+        // data is protected during dragover, but the MIME `types` list is
+        // readable: region/widget-move drags are move sources, while palette
+        // widgets and the new-region chip are copy sources. (An unconditional
+        // "move" here made every copy drop a no-op in a real browser.)
+        const transfer = event.dataTransfer;
+        if (transfer) {
+          const types = Array.from(transfer.types ?? []);
+          transfer.dropEffect =
+            types.includes(REGION_DRAG_MIME) ||
+            types.includes(WIDGET_MOVE_DRAG_MIME)
+              ? "move"
+              : "copy";
+        }
       },
       onDrop: (event: React.DragEvent<HTMLDivElement>) =>
         handleDrop(event, targetPath, targetRegionId, position),
@@ -174,11 +199,13 @@ export function LayoutCanvas({
   function renderRegion(
     region: LayoutRegion,
     path: readonly number[],
+    parentRegionId: string | null = null,
   ): React.ReactElement {
     const key = regionPathKey(path);
     const flatIndex = flatIndexByPath.get(key) ?? -1;
     const widgets = widgetsForRegion(layout, region.regionId);
     const selected = selectedRegionId === region.regionId;
+    const hovered = hoveredRegionId === region.regionId;
     const canSplit = canSplitRegion(layout, path);
     const canRemove = canRemoveRegion(layout, path);
 
@@ -197,6 +224,10 @@ export function LayoutCanvas({
         <div
           data-testid={`design-layout-canvas-region-${flatIndex}`}
           data-region-id={region.regionId}
+          data-selected={selected || undefined}
+          data-hovered={hovered || undefined}
+          onMouseEnter={() => onHoverRegion?.(region.regionId)}
+          onMouseLeave={() => onHoverRegion?.(parentRegionId)}
           aria-label={DESIGN_MSG.LAYOUT_CANVAS_REGION_ARIA.replace(
             "{0}",
             region.regionId,
@@ -352,11 +383,31 @@ export function LayoutCanvas({
                   const label =
                     widget.name || widget.definitionId || `widget ${widgetIndex + 1}`;
                   const widgetSelected = selectedWidgetId === widget.id;
+                  const widgetHovered =
+                    hoveredWidgetId !== "" && hoveredWidgetId === widget.id;
                   return (
                     <button
                       key={`${widget.id || "new"}-${widgetIndex}`}
                       type="button"
                       draggable={!disabled}
+                      data-selected={widgetSelected || undefined}
+                      data-hovered={widgetHovered || undefined}
+                      onMouseEnter={() =>
+                        onHoverWidget?.({
+                          regionId: region.regionId,
+                          widgetIndex,
+                          widgetId: widget.id ? widget.id : undefined,
+                        })
+                      }
+                      onMouseLeave={() => onHoverRegion?.(region.regionId)}
+                      onFocus={() =>
+                        onHoverWidget?.({
+                          regionId: region.regionId,
+                          widgetIndex,
+                          widgetId: widget.id ? widget.id : undefined,
+                        })
+                      }
+                      onBlur={() => onHoverRegion?.(region.regionId)}
                       data-testid={`design-layout-canvas-widget-${flatIndex}-${widgetIndex}`}
                       aria-label={DESIGN_MSG.LAYOUT_CANVAS_WIDGET_ARIA.replace(
                         "{0}",
@@ -412,7 +463,11 @@ export function LayoutCanvas({
           >
             {region.children.map((child: LayoutRegionChild, childIndex) =>
               child.kind === "region"
-                ? renderRegion(child.region, [...path, childIndex])
+                ? renderRegion(
+                    child.region,
+                    [...path, childIndex],
+                    region.regionId,
+                  )
                 : null,
             )}
           </div>

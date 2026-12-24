@@ -614,6 +614,7 @@ export function PageTemplateLayoutEditor({
   async function handleSave(): Promise<void> {
     if (!layout) return;
     const result = validatePageTemplateLayout(
+      layout,
       knownWidgetIds.size > 0 ? knownWidgetIds : undefined,
     );
     if (!result.ok) {
@@ -680,6 +681,7 @@ export function PageTemplateLayoutEditor({
               onChange={(e) =>
                 patchLayout((current) =>
                   updateWidgetProperty(
+                    current,
                     regionId,
                     widgetIndex,
                     list,
@@ -699,6 +701,11 @@ export function PageTemplateLayoutEditor({
               onChange={(e) =>
                 patchLayout((current) =>
                   updateWidgetProperty(
+                    current,
+                    regionId,
+                    widgetIndex,
+                    list,
+                    propIndex,
                     { valueJson: e.target.value },
                   ),
                 )
@@ -715,6 +722,11 @@ export function PageTemplateLayoutEditor({
               onClick={() =>
                 patchLayout((current) =>
                   removeWidgetProperty(
+                    current,
+                    regionId,
+                    widgetIndex,
+                    list,
+                    propIndex,
                   ),
                 )
               }
@@ -975,6 +987,28 @@ export function PageTemplateLayoutEditor({
             onDropWidgetMove={handleDropWidgetMove}
             onSplitRegion={handleSplitRegion}
             onRemoveRegion={handleRemoveRegion}
+            hoveredRegionId={
+              hoveredCanvas?.kind === "region" ? hoveredCanvas.regionId : ""
+            }
+            hoveredWidgetId={
+              hoveredCanvas?.kind === "widget"
+                ? (hoveredCanvas.widgetId ?? "")
+                : ""
+            }
+            onHoverRegion={(regionId) =>
+              hoverCanvas(regionId ? regionCanvasSelection(regionId) : null)
+            }
+            onHoverWidget={(widget) =>
+              hoverCanvas(
+                widget
+                  ? widgetCanvasSelection(
+                      widget.regionId,
+                      widget.widgetIndex,
+                      widget.widgetId,
+                    )
+                  : null,
+              )
+            }
           />
 
           <section
@@ -1109,6 +1143,7 @@ export function PageTemplateLayoutEditor({
                       onChange={(e) =>
                         patchLayout((current) =>
                           updateRegionCssClass(
+                            current,
                             row.path,
                             e.target.value,
                           ),
@@ -1260,6 +1295,7 @@ export function PageTemplateLayoutEditor({
                       const widgetErrors = issuesForWidget(
                         issues,
                         row.path,
+                        widgetIndex,
                       );
                       const defOptions = widgetOptions.map((option) => option);
                       const hasCurrentOption = defOptions.some(
@@ -1267,12 +1303,16 @@ export function PageTemplateLayoutEditor({
                       );
                       const widgetSel = widgetCanvasSelection(
                         region.regionId,
+                        widgetIndex,
                         widget.id ? widget.id : undefined,
                       );
                       const widgetSelected = canvasSelectionsEqual(
+                        selectedCanvas,
                         widgetSel,
                       );
                       const widgetHovered = canvasSelectionsEqual(
+                        hoveredCanvas,
+                        widgetSel,
                       );
                       return (
                         <div
@@ -1340,7 +1380,9 @@ export function PageTemplateLayoutEditor({
                                 onClick={() =>
                                   patchLayout((current) =>
                                     moveWidget(
+                                      current,
                                       region.regionId,
+                                      widgetIndex,
                                       -1,
                                     ),
                                   )
@@ -1361,7 +1403,9 @@ export function PageTemplateLayoutEditor({
                                 onClick={() =>
                                   patchLayout((current) =>
                                     moveWidget(
+                                      current,
                                       region.regionId,
+                                      widgetIndex,
                                       1,
                                     ),
                                   )
@@ -1380,7 +1424,9 @@ export function PageTemplateLayoutEditor({
                                 onClick={() =>
                                   patchLayout((current) =>
                                     removeWidget(
+                                      current,
                                       region.regionId,
+                                      widgetIndex,
                                     ),
                                   )
                                 }
@@ -1431,7 +1477,9 @@ export function PageTemplateLayoutEditor({
                                 onChange={(e) =>
                                   patchLayout((current) =>
                                     updateWidget(
+                                      current,
                                       region.regionId,
+                                      widgetIndex,
                                       (currentWidget) => ({
                                         ...currentWidget,
                                         definitionId: e.target.value,
@@ -1472,7 +1520,9 @@ export function PageTemplateLayoutEditor({
                                 onChange={(e) =>
                                   patchLayout((current) =>
                                     updateWidget(
+                                      current,
                                       region.regionId,
+                                      widgetIndex,
                                       (currentWidget) => ({
                                         ...currentWidget,
                                         name: e.target.value,
@@ -1502,7 +1552,9 @@ export function PageTemplateLayoutEditor({
                                 onChange={(e) =>
                                   patchLayout((current) =>
                                     updateWidget(
+                                      current,
                                       region.regionId,
+                                      widgetIndex,
                                       (currentWidget) => ({
                                         ...currentWidget,
                                         description: e.target.value,
@@ -1527,6 +1579,7 @@ export function PageTemplateLayoutEditor({
                             {renderPropertyList(
                               region.regionId,
                               regionIndex,
+                              widgetIndex,
                               widget,
                               "properties",
                               DESIGN_MSG.LAYOUT_WIDGET_PROPERTIES,
@@ -1534,6 +1587,9 @@ export function PageTemplateLayoutEditor({
                             )}
                             {renderPropertyList(
                               region.regionId,
+                              regionIndex,
+                              widgetIndex,
+                              widget,
                               "cssProperties",
                               DESIGN_MSG.LAYOUT_WIDGET_CSS_PROPERTIES,
                               "cssprop",

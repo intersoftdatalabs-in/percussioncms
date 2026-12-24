@@ -926,6 +926,8 @@ export function resolveCanvasSelection(
     return null;
   }
   return { path, widgetIndex: selection.widgetIndex };
+}
+
 /* -------------------------------------------------------------------------- */
 /* Drag-and-drop region & widget mutations (Spec 998 T007/T008, #8964)        */
 /* -------------------------------------------------------------------------- */
@@ -1024,7 +1026,23 @@ function withDockerOrientation(
 ): string {
   const from = direction === "horizontal" ? "perc-vertical" : "perc-horizontal";
   const to = direction === "horizontal" ? "perc-horizontal" : "perc-vertical";
-  return startTag.split(from).join(to);
+  if (startTag.includes(from) || startTag.includes(to)) {
+    return startTag.split(from).join(to);
+  }
+  // Parsed templates may carry a bare startTag (e.g. `<div id="container">`)
+  // with no orientation token. The docker is the LAST div opened in the
+  // startTag (child regions render inside it), so inject the token there;
+  // without this a side-by-side split would silently stay stacked.
+  const lastDiv = startTag.lastIndexOf("<div");
+  if (lastDiv < 0) return startTag;
+  const tagEnd = startTag.indexOf(">", lastDiv);
+  if (tagEnd < 0) return startTag;
+  const tag = startTag.slice(lastDiv, tagEnd + 1);
+  const classMatch = /\bclass="([^"]*)"/.exec(tag);
+  const orientedTag = classMatch
+    ? tag.replace(classMatch[0], `class="${to} ${classMatch[1]}"`)
+    : tag.replace(/<div/, `<div class="${to}"`);
+  return startTag.slice(0, lastDiv) + orientedTag + startTag.slice(tagEnd + 1);
 }
 
 /**

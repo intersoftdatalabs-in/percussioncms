@@ -580,11 +580,14 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
 
 function makeDataTransfer() {
   const store = new Map<string, string>();
+  const types: string[] = [];
   return {
     setData: (mime: string, value: string) => {
       store.set(mime, value);
+      if (!types.includes(mime)) types.push(mime);
     },
     getData: (mime: string) => store.get(mime) ?? "",
+    types,
     effectAllowed: "",
     dropEffect: "",
   };
@@ -673,7 +676,7 @@ describe("PageTemplateLayoutEditor drag-and-drop, palette & drawer (#8964)", () 
     expect(dataTransfer.effectAllowed).toBe("copy");
     const dropZone = screen.getByTestId("design-layout-canvas-drop-1-inside");
     fireEvent.dragOver(dropZone, { dataTransfer });
-    expect(dataTransfer.dropEffect).toBe("copyMove");
+    expect(dataTransfer.dropEffect).toBe("copy");
     fireEvent.drop(dropZone, { dataTransfer });
 
     await waitFor(() => {
@@ -730,7 +733,12 @@ describe("PageTemplateLayoutEditor drag-and-drop, palette & drawer (#8964)", () 
       path: [1, 1],
       regionId: "region1",
     });
-    dropOn(screen.getByTestId("design-layout-canvas-drop-1-before"), regionTransfer);
+    // Region drags are move sources, so the zone must advertise "move".
+    expect(regionTransfer.effectAllowed).toBe("move");
+    const beforeZone = screen.getByTestId("design-layout-canvas-drop-1-before");
+    fireEvent.dragOver(beforeZone, { dataTransfer: regionTransfer });
+    expect(regionTransfer.dropEffect).toBe("move");
+    fireEvent.drop(beforeZone, { dataTransfer: regionTransfer });
     await waitFor(() => {
       expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
         "region1",
