@@ -98,7 +98,7 @@ describe("focusManagement — focusable discovery", () => {
     const ariaHiddenWrap = document.createElement("div");
     ariaHiddenWrap.setAttribute("aria-hidden", "true");
     container.appendChild(ariaHiddenWrap);
-    appendButton("aria", ariaHiddenWrap);
+    const ariaHiddenButton = appendButton("aria", ariaHiddenWrap);
 
     const wrapper = document.createElement("div");
     wrapper.style.display = "none";
@@ -149,6 +149,7 @@ describe("focusManagement — focusable discovery", () => {
       textInput,
       custom,
       editable,
+      ariaHiddenButton,
       legendButton,
       fieldsetLink,
       fieldsetCustom,
@@ -266,10 +267,15 @@ describe("focusManagement — focusable discovery", () => {
     document.body.appendChild(input);
     expect(isTabbableElement(input)).toBe(false);
 
-    const hidden = document.createElement("button");
-    hidden.setAttribute("aria-hidden", "true");
-    document.body.appendChild(hidden);
-    expect(isTabbableElement(hidden)).toBe(false);
+    const ariaHidden = document.createElement("button");
+    ariaHidden.setAttribute("aria-hidden", "true");
+    document.body.appendChild(ariaHidden);
+    expect(isTabbableElement(ariaHidden)).toBe(true);
+
+    const inert = document.createElement("button");
+    inert.setAttribute("inert", "");
+    document.body.appendChild(inert);
+    expect(isTabbableElement(inert)).toBe(false);
   });
 
   it("focuses elements, first focusables, and restores prior focus", () => {

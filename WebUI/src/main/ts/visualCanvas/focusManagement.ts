@@ -120,11 +120,7 @@ function isElementHidden(element: HTMLElement): boolean {
   if (element.hidden === true || element.hasAttribute("hidden")) {
     return true;
   }
-  if (
-    element.closest(
-      "[hidden], [aria-hidden=\"true\"], [inert]",
-    ) != null
-  ) {
+  if (element.closest("[hidden], [inert]") != null) {
     return true;
   }
   if (isHiddenByClosedDetails(element)) {
