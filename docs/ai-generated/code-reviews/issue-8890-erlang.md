@@ -6,7 +6,7 @@ Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 1 analyzed
+- Files: 2 analyzed
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -25,11 +25,6 @@ _No issues._
 
 ### Codex review
 
-The backfill introduces a misleading Japanese configuration label. The module's full test suite passes: 238 tests with no failures.
+No actionable defects were identified in the translation backfill, cache updates, or regression tests. All nine new parity tests passed; the full module suite was not rerun.
 
-Review comment:
-
-- [P2] Preserve the publishing meaning of canonical distribution — ~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-stonemonkey-20261223/modules/perc-i18n/src/main/resources/i18n/CmsUi.tmx:34913-34913
-  For Japanese users, `正規分布` means the statistical “normal distribution,” not the site's canonical distribution setting. `SiteCanonicalDistPanel` uses this translation to label its `pages`/`sections` selector, so the new label misidentifies the configuration being edited. Use publishing-specific terminology and synchronize the cached translation, as required by [the module guidance](modules/perc-i18n/AGENTS.md#L276-L278).
-
-_Addressed:_ the P2 canonical-distribution finding was fixed (ja-jp 正規配信; pl/ru/uk/tr/zh-cn product-sense normalization) and pinned in `PSPublishModernMessagesTmxParityTest`.
+_Review rounds:_ Codex rounds 1-4 raised in-diff P2 product-sense issues (canonical distribution ja/pl/ru/uk/tr/zh; Reviewed/Review failed, Export and Status zh/ja/tr/hi/bn/te/it; approval-removal ja and Approved zh; Show es/it). All were fixed in commits 187441017c, 0a6436f4b1, 12db5321f7 and 645457fc05 and pinned in `PSPublishModernMessagesTmxParityTest`; the final round below identified no actionable defects.
