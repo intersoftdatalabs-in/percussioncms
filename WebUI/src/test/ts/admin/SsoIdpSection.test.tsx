@@ -236,6 +236,68 @@ describe("SsoIdpSection", () => {
     expect(api.saveSsoIdpConfig).not.toHaveBeenCalled();
   });
 
+  it("does not submit stale OIDC fields after switching to SAML (Erlang P2, #8978)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "adfs" },
+    });
+    // Stale OIDC values: the issuer would fail server URL validation if submitted.
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "http://idp.example.com" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-id"), {
+      target: { value: "stale-client" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-secret"), {
+      target: { value: "stale-secret" },
+    });
+
+    fireEvent.change(screen.getByTestId("sso-idp-type"), {
+      target: { value: "SAML" },
+    });
+    expect(screen.queryByTestId("sso-idp-issuer")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("sso-idp-entity-id"), {
+      target: { value: "https://idp.example.com/saml" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-sso-url"), {
+      target: { value: "https://idp.example.com/saml/sso" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-idp-cert"), {
+      target: { value: "MIICertIdp" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-mapping-claim-0"), {
+      target: { value: "groups" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-mapping-role-0"), {
+      target: { value: "Editor" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.type).toBe("SAML");
+    expect(payload.issuer).toBeUndefined();
+    expect(payload.clientId).toBeUndefined();
+    expect(payload.clientSecret).toBeUndefined();
+    expect(payload.authorizationEndpoint).toBeUndefined();
+    expect(payload.tokenEndpoint).toBeUndefined();
+    expect(payload.jwksUri).toBeUndefined();
+    expect(payload.userInfoEndpoint).toBeUndefined();
+    expect(payload.endSessionEndpoint).toBeUndefined();
+    expect(payload.redirectUri).toBeUndefined();
+    expect(payload.scopes).toEqual([]);
+    expect(payload.entityId).toBe("https://idp.example.com/saml");
+    expect(payload.ssoServiceUrl).toBe("https://idp.example.com/saml/sso");
+    expect(payload.idpCertificate).toBe("MIICertIdp");
+    await waitFor(() =>
+      expect(screen.queryByTestId("sso-idp-form")).toBeNull(),
+    );
+    expect(screen.queryByTestId("sso-idp-form-errors")).toBeNull();
+  });
+
   it("runs the configuration test and renders its messages", async () => {
     render(<SsoIdpSection />);
     fireEvent.click(await screen.findByTestId("sso-idp-test-okta"));

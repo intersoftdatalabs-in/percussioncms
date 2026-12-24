@@ -187,9 +187,12 @@ export const SsoIdpSection: React.FC = () => {
         errors.push(message(ADMIN_MSG.SSO_ERR_SIGNING_PAIR));
       }
     }
-    for (const url of [form.sloServiceUrl]) {
-      if (cleanOptional(url) && !isSafeServiceUrl(url ?? "")) {
-        errors.push(message(ADMIN_MSG.SSO_ERR_URL_HTTPS));
+    // SLO is a SAML-only field: a stale hidden value must not block an OIDC save.
+    if (form.type === "SAML") {
+      for (const url of [form.sloServiceUrl]) {
+        if (cleanOptional(url) && !isSafeServiceUrl(url ?? "")) {
+          errors.push(message(ADMIN_MSG.SSO_ERR_URL_HTTPS));
+        }
       }
     }
     for (const mapping of form.claimRoleMappings ?? []) {
@@ -217,30 +220,46 @@ export const SsoIdpSection: React.FC = () => {
         roleName: m.roleName.trim(),
       }))
       .filter((m) => m.sourceClaim && m.roleName);
+    const isOidc = form.type === "OIDC";
     const payload: SsoIdpConfig = {
       ...form,
       id: (editingId ?? form.id).trim(),
       displayName: cleanOptional(form.displayName),
-      issuer: cleanOptional(form.issuer),
-      clientId: cleanOptional(form.clientId),
+      // Only fields for the selected protocol are submitted. Hidden fields for the
+      // other protocol can hold stale values (e.g. an issuer typed before switching
+      // OIDC -> SAML on create); submitting them made the server reject an
+      // otherwise valid single-protocol save. (Erlang P2, #8978)
+      issuer: isOidc ? cleanOptional(form.issuer) : undefined,
+      clientId: isOidc ? cleanOptional(form.clientId) : undefined,
+      clientSecretConfigured: isOidc ? form.clientSecretConfigured : undefined,
       // Secrets are opaque: preserve significant whitespace (Codex round-3 P2, #8978);
       // only an all-whitespace value means "keep the stored secret".
-      clientSecret:
-        form.clientSecret && form.clientSecret.trim() ? form.clientSecret : undefined,
-      authorizationEndpoint: cleanOptional(form.authorizationEndpoint),
-      tokenEndpoint: cleanOptional(form.tokenEndpoint),
-      jwksUri: cleanOptional(form.jwksUri),
-      userInfoEndpoint: cleanOptional(form.userInfoEndpoint),
-      endSessionEndpoint: cleanOptional(form.endSessionEndpoint),
-      redirectUri: cleanOptional(form.redirectUri),
-      scopes: scopesText.trim() ? scopesText.trim().split(/\s+/) : [],
-      entityId: cleanOptional(form.entityId),
-      ssoServiceUrl: cleanOptional(form.ssoServiceUrl),
-      sloServiceUrl: cleanOptional(form.sloServiceUrl),
-      idpCertificate: cleanOptional(form.idpCertificate),
-      signingCertificate: cleanOptional(form.signingCertificate),
-      signingPrivateKey:
-        form.signingPrivateKey && form.signingPrivateKey.trim()
+      clientSecret: isOidc
+        ? form.clientSecret && form.clientSecret.trim()
+          ? form.clientSecret
+          : undefined
+        : undefined,
+      authorizationEndpoint: isOidc
+        ? cleanOptional(form.authorizationEndpoint)
+        : undefined,
+      tokenEndpoint: isOidc ? cleanOptional(form.tokenEndpoint) : undefined,
+      jwksUri: isOidc ? cleanOptional(form.jwksUri) : undefined,
+      userInfoEndpoint: isOidc ? cleanOptional(form.userInfoEndpoint) : undefined,
+      endSessionEndpoint: isOidc ? cleanOptional(form.endSessionEndpoint) : undefined,
+      redirectUri: isOidc ? cleanOptional(form.redirectUri) : undefined,
+      scopes:
+        isOidc && scopesText.trim() ? scopesText.trim().split(/\s+/) : [],
+      entityId: isOidc ? undefined : cleanOptional(form.entityId),
+      ssoServiceUrl: isOidc ? undefined : cleanOptional(form.ssoServiceUrl),
+      sloServiceUrl: isOidc ? undefined : cleanOptional(form.sloServiceUrl),
+      idpCertificate: isOidc ? undefined : cleanOptional(form.idpCertificate),
+      signingCertificate: isOidc ? undefined : cleanOptional(form.signingCertificate),
+      signingPrivateKeyConfigured: isOidc
+        ? undefined
+        : form.signingPrivateKeyConfigured,
+      signingPrivateKey: isOidc
+        ? undefined
+        : form.signingPrivateKey && form.signingPrivateKey.trim()
           ? form.signingPrivateKey
           : undefined,
       claimRoleMappings: mappings,
@@ -311,6 +330,39 @@ export const SsoIdpSection: React.FC = () => {
       claimRoleMappings: (prev.claimRoleMappings ?? []).map((m, i) =>
         i === index ? { ...m, ...patch } : m,
       ),
+    }));
+  };
+
+  const updateType = (nextType: SsoProviderType): void => {
+    // Clear inactive-protocol fields when changing provider type so values typed
+    // for the previous protocol cannot leak into the save for the new one.
+    setScopesText("");
+    setForm((prev) => ({
+      ...prev,
+      type: nextType,
+      ...(nextType === "OIDC"
+        ? {
+            entityId: undefined,
+            ssoServiceUrl: undefined,
+            sloServiceUrl: undefined,
+            idpCertificate: undefined,
+            signingCertificate: undefined,
+            signingPrivateKey: undefined,
+            signingPrivateKeyConfigured: undefined,
+          }
+        : {
+            issuer: undefined,
+            clientId: undefined,
+            clientSecret: undefined,
+            clientSecretConfigured: undefined,
+            authorizationEndpoint: undefined,
+            tokenEndpoint: undefined,
+            jwksUri: undefined,
+            userInfoEndpoint: undefined,
+            endSessionEndpoint: undefined,
+            redirectUri: undefined,
+            scopes: [],
+          }),
     }));
   };
 
@@ -484,9 +536,7 @@ export const SsoIdpSection: React.FC = () => {
             data-testid="sso-idp-type"
             value={form.type}
             disabled={editingId != null}
-            onChange={(e) =>
-              setForm({ ...form, type: e.target.value as SsoProviderType })
-            }
+            onChange={(e) => updateType(e.target.value as SsoProviderType)}
           >
             <option value="OIDC">OIDC</option>
             <option value="SAML">SAML</option>

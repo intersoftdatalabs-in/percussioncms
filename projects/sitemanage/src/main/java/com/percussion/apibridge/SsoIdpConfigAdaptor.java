@@ -296,18 +296,29 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       throw new IllegalArgumentException(TYPE_CHANGE_FORBIDDEN);
     }
 
+    boolean oidc = body.getType() == SsoProviderType.OIDC;
+
     // Effective secrets: a newly supplied secret wins; blank keeps the stored ciphertext.
+    // Only the selected protocol's secret is kept — a stale secret supplied for the other
+    // protocol is dropped, never encrypted or stored (Erlang P2, #8978).
     String newClientSecret = blankToNull(body.getClientSecret());
     String newSigningKey = blankToNull(body.getSigningPrivateKey());
     String encryptedClientSecret =
-        newClientSecret != null
-            ? encryptSecret(newClientSecret, "client secret")
-            : (existing != null ? existing.encryptedClientSecret() : null);
+        !oidc
+            ? null
+            : newClientSecret != null
+                ? encryptSecret(newClientSecret, "client secret")
+                : (existing != null ? existing.encryptedClientSecret() : null);
     String encryptedSigningKey =
-        newSigningKey != null
-            ? encryptSecret(newSigningKey, "signing private key")
-            : (existing != null ? existing.encryptedSigningPrivateKey() : null);
+        oidc
+            ? null
+            : newSigningKey != null
+                ? encryptSecret(newSigningKey, "signing private key")
+                : (existing != null ? existing.encryptedSigningPrivateKey() : null);
 
+    // Inactive-protocol fields are dropped without validation or storage: a stale hidden
+    // value typed for the other protocol (e.g. an OIDC issuer before switching to SAML)
+    // must not reject an otherwise valid single-protocol save (Erlang P2, #8978).
     StoredIdp candidate =
         new StoredIdp(
             cleanText(body.getDisplayName(), "displayName", MAX_TEXT_LENGTH, key),
@@ -318,21 +329,25 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
                 ? true
                 : body.getBreakGlassLocalAdminEnabled(),
             Boolean.TRUE.equals(body.getJitProvisioningEnabled()),
-            cleanText(body.getIssuer(), "issuer", MAX_URL_LENGTH, null),
-            cleanText(body.getClientId(), "clientId", MAX_TEXT_LENGTH, null),
+            cleanText(oidc ? body.getIssuer() : null, "issuer", MAX_URL_LENGTH, null),
+            cleanText(oidc ? body.getClientId() : null, "clientId", MAX_TEXT_LENGTH, null),
             encryptedClientSecret,
-            cleanUrl(body.getAuthorizationEndpoint(), "authorizationEndpoint"),
-            cleanUrl(body.getTokenEndpoint(), "tokenEndpoint"),
-            cleanUrl(body.getJwksUri(), "jwksUri"),
-            cleanUrl(body.getUserInfoEndpoint(), "userInfoEndpoint"),
-            cleanUrl(body.getEndSessionEndpoint(), "endSessionEndpoint"),
-            cleanUrl(body.getRedirectUri(), "redirectUri"),
-            cleanScopes(body.getScopes()),
-            cleanText(body.getEntityId(), "entityId", MAX_TEXT_LENGTH, null),
-            cleanUrl(body.getSsoServiceUrl(), "ssoServiceUrl"),
-            cleanUrl(body.getSloServiceUrl(), "sloServiceUrl"),
-            cleanText(body.getIdpCertificate(), "idpCertificate", MAX_CERT_LENGTH, null),
-            cleanText(body.getSigningCertificate(), "signingCertificate", MAX_CERT_LENGTH, null),
+            cleanUrl(oidc ? body.getAuthorizationEndpoint() : null, "authorizationEndpoint"),
+            cleanUrl(oidc ? body.getTokenEndpoint() : null, "tokenEndpoint"),
+            cleanUrl(oidc ? body.getJwksUri() : null, "jwksUri"),
+            cleanUrl(oidc ? body.getUserInfoEndpoint() : null, "userInfoEndpoint"),
+            cleanUrl(oidc ? body.getEndSessionEndpoint() : null, "endSessionEndpoint"),
+            cleanUrl(oidc ? body.getRedirectUri() : null, "redirectUri"),
+            cleanScopes(oidc ? body.getScopes() : null),
+            cleanText(oidc ? null : body.getEntityId(), "entityId", MAX_TEXT_LENGTH, null),
+            cleanUrl(oidc ? null : body.getSsoServiceUrl(), "ssoServiceUrl"),
+            cleanUrl(oidc ? null : body.getSloServiceUrl(), "sloServiceUrl"),
+            cleanText(oidc ? null : body.getIdpCertificate(), "idpCertificate", MAX_CERT_LENGTH, null),
+            cleanText(
+                oidc ? null : body.getSigningCertificate(),
+                "signingCertificate",
+                MAX_CERT_LENGTH,
+                null),
             encryptedSigningKey,
             cleanMappings(body.getClaimRoleMappings()));
 
@@ -468,18 +483,34 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   }
 
   private static void collectUrlProblems(StoredIdp stored, List<String> problems) {
-    // URL shape for every stored URL field (already validated on save; re-checked for test).
-    // (ArrayList, not List.of: most fields are null for the other protocol.)
+    // URL shape for the URL fields of the selected protocol only (already validated on
+    // save; re-checked for test). A stale invalid URL stored for the other protocol must
+    // not flag an otherwise valid provider (Erlang P2, #8978).
+    // (ArrayList, not List.of: optional fields may be null.)
     List<String> urls = new ArrayList<>();
-    urls.add(stored.issuer());
-    urls.add(stored.authorizationEndpoint());
-    urls.add(stored.tokenEndpoint());
-    urls.add(stored.jwksUri());
-    urls.add(stored.userInfoEndpoint());
-    urls.add(stored.endSessionEndpoint());
-    urls.add(stored.redirectUri());
-    urls.add(stored.ssoServiceUrl());
-    urls.add(stored.sloServiceUrl());
+    if (stored.type() == SsoProviderType.OIDC) {
+      urls.add(stored.issuer());
+      urls.add(stored.authorizationEndpoint());
+      urls.add(stored.tokenEndpoint());
+      urls.add(stored.jwksUri());
+      urls.add(stored.userInfoEndpoint());
+      urls.add(stored.endSessionEndpoint());
+      urls.add(stored.redirectUri());
+    } else if (stored.type() == SsoProviderType.SAML) {
+      urls.add(stored.ssoServiceUrl());
+      urls.add(stored.sloServiceUrl());
+    } else {
+      // Unknown type (e.g. a hand-seeded registry entry): fall back to every URL field.
+      urls.add(stored.issuer());
+      urls.add(stored.authorizationEndpoint());
+      urls.add(stored.tokenEndpoint());
+      urls.add(stored.jwksUri());
+      urls.add(stored.userInfoEndpoint());
+      urls.add(stored.endSessionEndpoint());
+      urls.add(stored.redirectUri());
+      urls.add(stored.ssoServiceUrl());
+      urls.add(stored.sloServiceUrl());
+    }
     for (String url : urls) {
       if (StringUtils.isNotBlank(url) && !isSafeServiceUrl(url)) {
         problems.add("Invalid service URL: " + urlLabel(url));

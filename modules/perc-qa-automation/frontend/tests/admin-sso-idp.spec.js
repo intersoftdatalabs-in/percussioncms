@@ -31,6 +31,7 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 
 const PROVIDER_ID = `qa-sso-${Date.now()}`;
+const SAML_PROVIDER_ID = `qa-sso-saml-${Date.now() + 1}`;
 const CLIENT_SECRET = "qa-sso-secret-must-not-render";
 
 function ssoTabUrl() {
@@ -62,19 +63,21 @@ test.describe("Admin SSO Providers (#8978)", () => {
       .catch((err) => {
         console.warn(`sso-idp cleanup navigation failed: ${err.message}`);
       });
-    const row = page.getByTestId(`sso-idp-row-${PROVIDER_ID}`);
-    const visible = await row.isVisible().catch((err) => {
-      console.warn(`sso-idp cleanup visibility check failed: ${err.message}`);
-      return false;
-    });
-    if (visible) {
-      await page.getByTestId(`sso-idp-delete-${PROVIDER_ID}`).click();
-      await page.getByTestId(`sso-idp-delete-confirm-${PROVIDER_ID}`).click();
-      await expect(row)
-        .toHaveCount(0, { timeout: 15_000 })
-        .catch((err) => {
-          console.warn(`sso-idp cleanup delete did not converge: ${err.message}`);
-        });
+    for (const providerId of [PROVIDER_ID, SAML_PROVIDER_ID]) {
+      const row = page.getByTestId(`sso-idp-row-${providerId}`);
+      const visible = await row.isVisible().catch((err) => {
+        console.warn(`sso-idp cleanup visibility check failed: ${err.message}`);
+        return false;
+      });
+      if (visible) {
+        await page.getByTestId(`sso-idp-delete-${providerId}`).click();
+        await page.getByTestId(`sso-idp-delete-confirm-${providerId}`).click();
+        await expect(row)
+          .toHaveCount(0, { timeout: 15_000 })
+          .catch((err) => {
+            console.warn(`sso-idp cleanup delete did not converge: ${err.message}`);
+          });
+      }
     }
   });
 
@@ -124,6 +127,46 @@ test.describe("Admin SSO Providers (#8978)", () => {
     ).toBeVisible();
     await page.getByTestId(`sso-idp-delete-confirm-${PROVIDER_ID}`).click();
     await expect(row).toHaveCount(0, { timeout: 20_000 });
+  });
+
+  test("saves a SAML provider after switching from OIDC with a stale invalid issuer", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+
+    // Stale OIDC values typed before the type switch: the plain-http issuer would
+    // fail server URL validation if it were submitted with the SAML provider.
+    await page.getByTestId("sso-idp-id").fill(SAML_PROVIDER_ID);
+    await page.getByTestId("sso-idp-issuer").fill("http://idp.example.com");
+    await page.getByTestId("sso-idp-client-id").fill("stale-client");
+    await page.getByTestId("sso-idp-client-secret").fill("qa-sso-stale-secret");
+
+    await page.getByTestId("sso-idp-type").selectOption("SAML");
+    await expect(page.getByTestId("sso-idp-entity-id")).toBeVisible();
+    await page.getByTestId("sso-idp-entity-id").fill("https://idp.example.com/saml");
+    await page
+      .getByTestId("sso-idp-sso-url")
+      .fill("https://idp.example.com/saml/sso");
+    await page.getByTestId("sso-idp-idp-cert").fill("MIICertIdp");
+    await page.getByTestId("sso-idp-mapping-claim-0").fill("groups");
+    await page.getByTestId("sso-idp-mapping-value-0").fill("qa-editors");
+    await page.getByTestId("sso-idp-mapping-role-0").fill("Editor");
+    await page.getByTestId("sso-idp-save").click();
+
+    const row = page.getByTestId(`sso-idp-row-${SAML_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await expect(row).toContainText("SAML");
+    await expect(page.getByTestId("perc-sso-idp-section")).not.toContainText(
+      "qa-sso-stale-secret",
+    );
+
+    // Local configuration test reports the stored SAML provider as valid.
+    await page.getByTestId(`sso-idp-test-${SAML_PROVIDER_ID}`).click();
+    const result = page.getByTestId("sso-idp-test-result");
+    await expect(result).toBeVisible({ timeout: 20_000 });
+    await expect(result).toContainText(/valid|complete/i);
   });
 
   test("shows the SAML field set when SAML is selected", async ({ page }) => {

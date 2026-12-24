@@ -195,6 +195,44 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void staleOtherProtocolFieldsIgnoredForSelectedProtocol() {
+    // Erlang P2 (#8978): stale hidden fields for the other protocol (e.g. an OIDC issuer
+    // typed before switching the create form to SAML) must not reject a valid
+    // single-protocol save, and must not be stored.
+    SsoIdpConfig saml = samlBody();
+    saml.setIssuer("http://idp.example.com");
+    saml.setAuthorizationEndpoint("not a url");
+    saml.setClientId("stale-client");
+    saml.setClientSecret("stale-secret");
+    SsoIdpConfig storedSaml = adaptor.saveConfig("adfs", saml);
+
+    assertEquals(SsoProviderType.SAML, storedSaml.getType());
+    assertNull(storedSaml.getIssuer());
+    assertNull(storedSaml.getClientId());
+    assertNull(storedSaml.getAuthorizationEndpoint());
+    assertEquals(Boolean.FALSE, storedSaml.getClientSecretConfigured());
+    assertEquals(Boolean.TRUE, adaptor.testConfig("adfs").getValid());
+
+    // Symmetric: a valid OIDC save carrying stale invalid SAML fields also succeeds.
+    SsoIdpConfig oidc = oidcBody();
+    oidc.setEntityId("stale-entity");
+    oidc.setSsoServiceUrl("http://idp.example.com/sso");
+    oidc.setSloServiceUrl("not-a-url");
+    oidc.setSigningCertificate("stale-cert");
+    oidc.setSigningPrivateKey("stale-key");
+    SsoIdpConfig storedOidc = adaptor.saveConfig("okta", oidc);
+
+    assertEquals(SsoProviderType.OIDC, storedOidc.getType());
+    assertNull(storedOidc.getEntityId());
+    assertNull(storedOidc.getSsoServiceUrl());
+    assertNull(storedOidc.getSloServiceUrl());
+    assertNull(storedOidc.getSigningCertificate());
+    assertEquals(Boolean.TRUE, storedOidc.getClientSecretConfigured());
+    assertEquals(Boolean.FALSE, storedOidc.getSigningPrivateKeyConfigured());
+    assertEquals(Boolean.TRUE, adaptor.testConfig("okta").getValid());
+  }
+
+  @Test
   void samlSaveRequiresEntitySsoUrlAndCertificate() {
     SsoIdpConfig stored = adaptor.saveConfig("adfs", samlBody());
     assertEquals(SsoProviderType.SAML, stored.getType());
