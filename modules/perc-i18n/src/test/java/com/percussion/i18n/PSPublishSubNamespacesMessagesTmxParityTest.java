@@ -580,7 +580,31 @@ public class PSPublishSubNamespacesMessagesTmxParityTest {
               Map.entry("tr", "Başarısızlıkta devam et"),
               Map.entry("uk", "Продовжити у разі невдачі"),
               Map.entry("zh-cn", "失败后继续"),
-              Map.entry("zh-tw", "失敗後繼續"))));
+              Map.entry("zh-tw", "失敗後繼續"))),
+      Map.entry(
+          "perc.ui.publish.server.editor@File",
+          Map.ofEntries(
+              Map.entry("ar", "ملف"),
+              Map.entry("bn", "ফাইল"),
+              Map.entry("de", "Datei"),
+              Map.entry("es", "Archivo"),
+              Map.entry("fr", "Fichier"),
+              Map.entry("he", "קוֹבֶץ"),
+              Map.entry("hi", "फ़ाइल"),
+              Map.entry("it", "File"),
+              Map.entry("ja-jp", "ファイル"),
+              Map.entry("lou", "Fiché"),
+              Map.entry("nb", "Fil"),
+              Map.entry("nl", "Bestand"),
+              Map.entry("pl", "Plik"),
+              Map.entry("pt", "Arquivo"),
+              Map.entry("ru", "Файл"),
+              Map.entry("sv", "Fil"),
+              Map.entry("te", "ఫైల్"),
+              Map.entry("tr", "Dosya"),
+              Map.entry("uk", "Файл"),
+              Map.entry("zh-cn", "文件"),
+              Map.entry("zh-tw", "文件"))));
 
   @Test
   public void publishSubNamespaceKeys_haveExpectedCount() throws Exception {
