@@ -57,6 +57,7 @@ import java.security.SecureRandom;
 import java.text.ParseException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collection;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -96,9 +97,11 @@ import tools.jackson.databind.json.JsonMapper;
  *       single-use {@code state}, {@code nonce}, and a PKCE {@code code_verifier} (S256
  *       challenge), and returns the IdP authorization URL.
  *   <li>{@link #completeLogin} validates the pending state, exchanges the authorization code at
- *       the token endpoint with the PKCE verifier and client secret, verifies the ID token
- *       signature against the IdP JWKS and validates {@code iss}, {@code aud}, {@code exp},
- *       {@code nbf}, and {@code nonce}, then maps claims to a CMS user and roles.
+ *       the token endpoint with the PKCE verifier and client credentials (discovery
+ *       {@code token_endpoint_auth_methods_supported} selects {@code client_secret_basic} HTTP
+ *       Basic when post is not advertised; {@code client_secret_post} stays the default), verifies
+ *       the ID token signature against the IdP JWKS and validates {@code iss}, {@code aud}, {@code
+ *       exp}, {@code nbf}, and {@code nonce}, then maps claims to a CMS user and roles.
  * </ol>
  *
  * <p>Claim mapping: CMS user name comes from the first usable claim in {@code preferred_username},
@@ -122,6 +125,8 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
   private static final int MAX_RESPONSE_BYTES = 256 * 1024;
   private static final long CLOCK_SKEW_MILLIS = 60_000L;
   private static final int MAX_FIELD_LENGTH = 2048;
+  private static final String TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC = "client_secret_basic";
+  private static final String TOKEN_AUTH_METHOD_CLIENT_SECRET_POST = "client_secret_post";
 
   private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -329,9 +334,13 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     }
   }
 
-  /** Resolved OIDC endpoints for one provider (discovery or admin overrides). */
+  /** Resolved OIDC endpoints and token-endpoint client authentication method. */
   record OidcMetadata(
-      String issuer, String authorizationEndpoint, String tokenEndpoint, String jwksUri) {}
+      String issuer,
+      String authorizationEndpoint,
+      String tokenEndpoint,
+      String jwksUri,
+      String tokenEndpointAuthMethod) {}
 
   private OidcMetadata resolveMetadata(SsoIdpConfig cfg) throws PSSsoLoginException {
     String issuer = StringUtils.trimToNull(cfg.getIssuer());
@@ -342,6 +351,7 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     String authorizationEndpoint = StringUtils.trimToNull(cfg.getAuthorizationEndpoint());
     String tokenEndpoint = StringUtils.trimToNull(cfg.getTokenEndpoint());
     String jwksUri = StringUtils.trimToNull(cfg.getJwksUri());
+    List<String> tokenEndpointAuthMethods = List.of();
 
     if (authorizationEndpoint == null || tokenEndpoint == null || jwksUri == null) {
       String discoveryUrl = normalizedIssuer + "/.well-known/openid-configuration";
@@ -365,13 +375,71 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       if (jwksUri == null) {
         jwksUri = textOrNull(discovery, "jwks_uri");
       }
+      tokenEndpointAuthMethods = parseTokenEndpointAuthMethods(discovery);
     }
 
     requireSafeEndpoint(authorizationEndpoint, normalizedIssuer, ErrorCode.DISCOVERY_FAILED);
     requireSafeEndpoint(tokenEndpoint, normalizedIssuer, ErrorCode.DISCOVERY_FAILED);
     requireSafeEndpoint(jwksUri, normalizedIssuer, ErrorCode.DISCOVERY_FAILED);
     return new OidcMetadata(
-        normalizedIssuer, authorizationEndpoint, tokenEndpoint, jwksUri);
+        normalizedIssuer,
+        authorizationEndpoint,
+        tokenEndpoint,
+        jwksUri,
+        resolveTokenEndpointAuthMethod(tokenEndpointAuthMethods));
+  }
+
+  /**
+   * Parses discovery {@code token_endpoint_auth_methods_supported}. Absent or null metadata means
+   * "not advertised"; malformed metadata fails discovery closed instead of guessing.
+   */
+  private static List<String> parseTokenEndpointAuthMethods(JsonNode discovery)
+      throws PSSsoLoginException {
+    if (discovery == null || !discovery.has("token_endpoint_auth_methods_supported")) {
+      return List.of();
+    }
+    JsonNode raw = discovery.get("token_endpoint_auth_methods_supported");
+    if (raw == null || raw.isNull()) {
+      return List.of();
+    }
+    if (!raw.isArray()) {
+      throw new PSSsoLoginException(
+          ErrorCode.DISCOVERY_FAILED,
+          "Discovery token_endpoint_auth_methods_supported is not an array");
+    }
+    List<String> methods = new ArrayList<>();
+    for (int i = 0; i < raw.size(); i++) {
+      JsonNode entry = raw.get(i);
+      if (entry == null || !entry.isString() || StringUtils.isBlank(entry.stringValue())) {
+        throw new PSSsoLoginException(
+            ErrorCode.DISCOVERY_FAILED,
+            "Discovery token_endpoint_auth_methods_supported contains an invalid entry");
+      }
+      methods.add(entry.stringValue().trim());
+    }
+    return methods;
+  }
+
+  /**
+   * Picks the token-endpoint client authentication method to send. Keeps {@code
+   * client_secret_post} when discovery metadata is unavailable (including explicit endpoint
+   * overrides) or advertises post; selects {@code client_secret_basic} when the provider advertises
+   * only basic (client_secret_basic-only registrations reject body credentials). Fails closed when
+   * the provider advertises none of the supported methods.
+   */
+  private static String resolveTokenEndpointAuthMethod(List<String> advertised)
+      throws PSSsoLoginException {
+    if (advertised == null
+        || advertised.isEmpty()
+        || advertised.contains(TOKEN_AUTH_METHOD_CLIENT_SECRET_POST)) {
+      return TOKEN_AUTH_METHOD_CLIENT_SECRET_POST;
+    }
+    if (advertised.contains(TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC)) {
+      return TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC;
+    }
+    throw new PSSsoLoginException(
+        ErrorCode.CONFIG_ERROR,
+        "Identity provider does not advertise a supported token endpoint authentication method");
   }
 
   /**
@@ -488,22 +556,30 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     form.put("grant_type", "authorization_code");
     form.put("code", code);
     form.put("redirect_uri", state.redirectUri());
-    form.put("client_id", cfg.getClientId().trim());
     form.put("code_verifier", state.codeVerifier());
-    form.put("client_secret", secrets.clientSecret());
+    String authorization = null;
+    if (TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC.equals(meta.tokenEndpointAuthMethod())) {
+      authorization = basicAuthorization(cfg.getClientId().trim(), secrets.clientSecret());
+    } else {
+      form.put("client_id", cfg.getClientId().trim());
+      form.put("client_secret", secrets.clientSecret());
+    }
     String body =
         form.entrySet().stream()
             .map(e -> urlEncode(e.getKey()) + "=" + urlEncode(e.getValue()))
             .collect(Collectors.joining("&"));
 
-    HttpRequest request =
+    HttpRequest.Builder requestBuilder =
         HttpRequest.newBuilder(URI.create(meta.tokenEndpoint()))
             .timeout(REQUEST_TIMEOUT)
             .header("Content-Type", "application/x-www-form-urlencoded")
             .header("Accept", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-            .build();
-    HttpResponse<InputStream> response = send(request, ErrorCode.TOKEN_EXCHANGE_FAILED);
+            .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+    if (authorization != null) {
+      requestBuilder.header("Authorization", authorization);
+    }
+    HttpResponse<InputStream> response =
+        send(requestBuilder.build(), ErrorCode.TOKEN_EXCHANGE_FAILED);
     try (InputStream in = response.body()) {
       if (response.statusCode() / 100 != 2) {
         throw new PSSsoLoginException(
@@ -1024,6 +1100,20 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException("SHA-256 is unavailable", e);
     }
+  }
+
+  /**
+   * RFC 6749 section 2.3.1 {@code client_secret_basic} authorization header: client id and secret
+   * are each {@code application/x-www-form-urlencoded} encoded, joined with a colon, and Base64
+   * encoded.
+   */
+  private static String basicAuthorization(String clientId, String clientSecret) {
+    String credentials =
+        URLEncoder.encode(StringUtils.defaultString(clientId), StandardCharsets.UTF_8)
+            + ":"
+            + URLEncoder.encode(StringUtils.defaultString(clientSecret), StandardCharsets.UTF_8);
+    return "Basic "
+        + Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
   }
 
   private static String urlEncode(String value) {

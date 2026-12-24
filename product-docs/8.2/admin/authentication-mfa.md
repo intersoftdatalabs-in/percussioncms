@@ -405,8 +405,14 @@ Selecting one starts an OpenID Connect Authorization Code flow with PKCE (`S256`
    `/auth/sso/{providerId}/callback` (register this URL — or the provider's explicit
    **Redirect URI** — with the IdP; the explicit **Redirect URI** wins when set). Pending
    `state`/`nonce`/PKCE verifier values are held server-side for 10 minutes and are single-use.
-3. The server exchanges the code at the token endpoint (PKCE verifier + client secret),
-   verifies the ID token signature against the IdP JWKS, and validates `iss`, `aud` (including
+3. The server exchanges the code at the token endpoint (PKCE `code_verifier` plus client
+   credentials). Client authentication follows the provider discovery metadata
+   `token_endpoint_auth_methods_supported`: `client_secret_post` (form body `client_id` and
+   `client_secret`) is used when the provider advertises it or when discovery is skipped by
+   explicit endpoint overrides; when the provider advertises only `client_secret_basic` (the OIDC
+   default), the server sends the credentials in an HTTP Basic `Authorization` header instead.
+   Discovery metadata advertising none of those methods fails sign-in closed. The server verifies
+   the ID token signature against the IdP JWKS, and validates `iss`, `aud` (including
    authorized-party checks for multi-audience tokens), `exp`, `nbf`, and `nonce`. Any failure —
    invalid or replayed `state`, bad signature, wrong `iss`/`aud`/`exp`/`nbf`/`nonce`, or token
    endpoint rejection — returns the user to the sign-in page with a fixed error message and
