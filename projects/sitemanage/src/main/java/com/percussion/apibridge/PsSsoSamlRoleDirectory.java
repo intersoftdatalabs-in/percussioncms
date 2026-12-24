@@ -18,8 +18,6 @@
 package com.percussion.apibridge;
 
 import com.percussion.design.objectstore.PSSubject;
-import com.percussion.security.IPSTypedPrincipal;
-import com.percussion.security.PSSecurityCatalogException;
 import com.percussion.security.PSThreadRequestUtils;
 import com.percussion.server.PSServer;
 import com.percussion.services.security.IPSRoleMgr;
@@ -28,16 +26,15 @@ import com.percussion.utils.request.PSRequestInfo;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Set;
 import org.apache.commons.lang3.StringUtils;
 
 /**
  * Production {@link SsoSamlRoleDirectory} over the Rhythmyx backend role manager (#8980).
  *
- * <p>Membership is verified with {@link IPSRoleMgr#getRoleMembers(String)} and an exact
- * case-insensitive name comparison because the backend "get roles for subject" APIs match subject
- * names by SQL LIKE substring; relying on those would let a mapped user name such as {@code adm}
- * inherit {@code Admin}.
+ * <p>Membership uses the backend exact subject-name lookup ({@link
+ * com.percussion.services.security.IPSBackEndRoleMgr#getExactRhythmyxRoles(String, int)}), never
+ * the SQL LIKE/string-substring catalog queries: those would let a user name such as {@code adm}
+ * inherit {@code Admin} or wildcard role names match sibling roles.
  */
 final class PsSsoSamlRoleDirectory implements SsoSamlRoleDirectory {
 
@@ -55,36 +52,13 @@ final class PsSsoSamlRoleDirectory implements SsoSamlRoleDirectory {
     if (StringUtils.isBlank(userName)) {
       return List.of();
     }
-    String target = userName.trim();
-    IPSRoleMgr roleMgr = PSRoleMgrLocator.getRoleManager();
-    List<String> roles = new ArrayList<>();
-    for (String role : allRoles()) {
-      if (StringUtils.isBlank(role)) {
-        continue;
-      }
-      Set<IPSTypedPrincipal> members;
-      try {
-        members = roleMgr.getRoleMembers(role);
-      } catch (PSSecurityCatalogException e) {
-        throw new IllegalStateException("CMS role catalog lookup failed", e);
-      }
-      if (members == null) {
-        continue;
-      }
-      for (IPSTypedPrincipal member : members) {
-        if (member == null || member.getName() == null) {
-          continue;
-        }
-        if (IPSTypedPrincipal.PrincipalTypes.GROUP.equals(member.getPrincipalType())) {
-          continue;
-        }
-        if (member.getName().equalsIgnoreCase(target)) {
-          roles.add(role);
-          break;
-        }
-      }
-    }
-    return roles;
+    // Use the exact subject-name lookup: getRoleMembers(role)/getRhythmyxRoles use SQL LIKE
+    // patterns, so wildcard/substring matches (for example '_' or substring usernames) could
+    // otherwise grant roles the user does not actually hold.
+    List<String> roles =
+        PSRoleMgrLocator.getBackEndRoleManager()
+            .getExactRhythmyxRoles(userName.trim(), PSSubject.SUBJECT_TYPE_USER);
+    return roles == null ? List.of() : new ArrayList<>(roles);
   }
 
   @Override

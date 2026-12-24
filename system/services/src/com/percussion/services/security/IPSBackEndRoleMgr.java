@@ -57,6 +57,20 @@ public interface IPSBackEndRoleMgr
     * role. The list will not contain duplicates.
     */
    public List<String> getRhythmyxRoles(String subjectName, int subjectType); 
+
+   /**
+    * Gets the Rhythmyx roles for a specific subject using an exact
+    * (case-insensitive) subject name match, unlike
+    * {@link #getRhythmyxRoles(String, int)} which performs a substring
+    * (SQL LIKE) match. Used by SSO login role mapping where wildcard or
+    * substring matches must never grant another account's roles.
+    *
+    * @param subjectName the exact subject name; blank returns an empty list.
+    * @param subjectType one of the PSSubject.SUBJECT_TYPE_xxx types, or 0 to
+    * ignore subject type.
+    * @return the matching role names, never <code>null</code>, may be empty.
+    */
+   List<String> getExactRhythmyxRoles(String subjectName, int subjectType); 
    
    /**
     * Set the specified subject to be a member of the specified roles.

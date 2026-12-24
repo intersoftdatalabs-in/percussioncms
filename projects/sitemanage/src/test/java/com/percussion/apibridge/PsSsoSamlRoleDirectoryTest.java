@@ -24,26 +24,24 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.design.objectstore.PSSubject;
-import com.percussion.security.IPSTypedPrincipal;
-import com.percussion.security.PSSecurityCatalogException;
 import com.percussion.server.PSServer;
 import com.percussion.services.security.IPSBackEndRoleMgr;
 import com.percussion.services.security.IPSRoleMgr;
 import com.percussion.services.security.PSRoleMgrLocator;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 
 /**
- * Privileged role-write wrapper for the SAML ACS callback (#8980): the callback has no
- * authenticated CMS subject, so role/profile writes run on the internal request.
+ * Role-directory seam for the SAML ACS callback (#8980): exact backend membership lookup and
+ * privileged role/profile writes under the internal request.
  */
 @Tag("UnitTest")
 class PsSsoSamlRoleDirectoryTest {
@@ -76,47 +74,52 @@ class PsSsoSamlRoleDirectoryTest {
   }
 
   @Test
-  void rolesForUserMatchesExactUserNameCaseInsensitivelyAndIgnoresGroups() throws Exception {
-    IPSRoleMgr roleMgr = mock(IPSRoleMgr.class);
-    when(roleMgr.getDefinedRoles()).thenReturn(List.of("Admin", "Editor", "Viewer", " "));
-    IPSTypedPrincipal adminUser = principal("ALICE", IPSTypedPrincipal.PrincipalTypes.USER);
-    IPSTypedPrincipal adminGroup = principal("alice", IPSTypedPrincipal.PrincipalTypes.GROUP);
-    IPSTypedPrincipal editorGroup = principal("Alice", IPSTypedPrincipal.PrincipalTypes.GROUP);
-    IPSTypedPrincipal viewerOther = principal("alice2", IPSTypedPrincipal.PrincipalTypes.USER);
-    when(roleMgr.getRoleMembers("Admin")).thenReturn(Set.of(adminUser, adminGroup));
-    when(roleMgr.getRoleMembers("Editor")).thenReturn(Set.of(editorGroup));
-    when(roleMgr.getRoleMembers("Viewer")).thenReturn(Set.of(viewerOther));
-
+  void rolesForUserUsesExactBackendLookupAndReturnsCopy() {
+    IPSBackEndRoleMgr backend = mock(IPSBackEndRoleMgr.class);
+    when(backend.getExactRhythmyxRoles("alice", PSSubject.SUBJECT_TYPE_USER))
+        .thenReturn(List.of("Admin", "Editor"));
     try (MockedStatic<PSRoleMgrLocator> locator = mockStatic(PSRoleMgrLocator.class)) {
-      locator.when(PSRoleMgrLocator::getRoleManager).thenReturn(roleMgr);
+      locator.when(PSRoleMgrLocator::getBackEndRoleManager).thenReturn(backend);
       PsSsoSamlRoleDirectory directory = new PsSsoSamlRoleDirectory();
 
-      assertEquals(List.of("Admin"), directory.rolesForUser("alice"));
+      assertEquals(List.of("Admin", "Editor"), directory.rolesForUser(" alice "));
       assertEquals(List.of(), directory.rolesForUser("  "));
-      assertTrue(directory.allRoles().contains("Editor"));
+      verify(backend, never()).getRhythmyxRoles("alice", PSSubject.SUBJECT_TYPE_USER);
     }
   }
 
   @Test
-  void rolesForUserPropagatesCatalogFailuresAndNullDefinitions() throws Exception {
-    IPSRoleMgr roleMgr = mock(IPSRoleMgr.class);
-    when(roleMgr.getDefinedRoles()).thenReturn(null);
+  void rolesForUserReturnsEmptyForNullBackendResultAndPropagatesFailures() {
+    IPSBackEndRoleMgr nullBackend = mock(IPSBackEndRoleMgr.class);
+    when(nullBackend.getExactRhythmyxRoles("alice", PSSubject.SUBJECT_TYPE_USER)).thenReturn(null);
+    IPSBackEndRoleMgr failing = mock(IPSBackEndRoleMgr.class);
+    when(failing.getExactRhythmyxRoles("alice", PSSubject.SUBJECT_TYPE_USER))
+        .thenThrow(new IllegalStateException("role store unavailable"));
     try (MockedStatic<PSRoleMgrLocator> locator = mockStatic(PSRoleMgrLocator.class)) {
-      locator.when(PSRoleMgrLocator::getRoleManager).thenReturn(roleMgr);
-      assertTrue(new PsSsoSamlRoleDirectory().allRoles().isEmpty());
-    }
+      locator.when(PSRoleMgrLocator::getBackEndRoleManager).thenReturn(nullBackend);
+      assertTrue(new PsSsoSamlRoleDirectory().rolesForUser("alice").isEmpty());
 
-    IPSRoleMgr failing = mock(IPSRoleMgr.class);
-    when(failing.getDefinedRoles()).thenReturn(List.of("Admin"));
-    when(failing.getRoleMembers("Admin"))
-        .thenThrow(new PSSecurityCatalogException("catalog unavailable"));
-    try (MockedStatic<PSRoleMgrLocator> locator = mockStatic(PSRoleMgrLocator.class)) {
-      locator.when(PSRoleMgrLocator::getRoleManager).thenReturn(failing);
+      locator.when(PSRoleMgrLocator::getBackEndRoleManager).thenReturn(failing);
       IllegalStateException ex =
           assertThrows(
               IllegalStateException.class,
               () -> new PsSsoSamlRoleDirectory().rolesForUser("alice"));
-      assertEquals("CMS role catalog lookup failed", ex.getMessage());
+      assertEquals("role store unavailable", ex.getMessage());
+    }
+  }
+
+  @Test
+  void allRolesReturnsDefinedRolesOrEmptyWhenUnavailable() {
+    IPSRoleMgr roleMgr = mock(IPSRoleMgr.class);
+    when(roleMgr.getDefinedRoles()).thenReturn(List.of("Admin", "Editor"));
+    IPSRoleMgr nullRoles = mock(IPSRoleMgr.class);
+    when(nullRoles.getDefinedRoles()).thenReturn(null);
+    try (MockedStatic<PSRoleMgrLocator> locator = mockStatic(PSRoleMgrLocator.class)) {
+      locator.when(PSRoleMgrLocator::getRoleManager).thenReturn(roleMgr);
+      assertEquals(List.of("Admin", "Editor"), new PsSsoSamlRoleDirectory().allRoles());
+
+      locator.when(PSRoleMgrLocator::getRoleManager).thenReturn(nullRoles);
+      assertTrue(new PsSsoSamlRoleDirectory().allRoles().isEmpty());
     }
   }
 
@@ -141,10 +144,4 @@ class PsSsoSamlRoleDirectoryTest {
     }
   }
 
-  private static IPSTypedPrincipal principal(String name, IPSTypedPrincipal.PrincipalTypes type) {
-    IPSTypedPrincipal principal = mock(IPSTypedPrincipal.class);
-    when(principal.getName()).thenReturn(name);
-    when(principal.getPrincipalType()).thenReturn(type);
-    return principal;
-  }
 }

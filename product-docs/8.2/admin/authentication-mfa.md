@@ -454,7 +454,10 @@ Absolute SP URLs use `auth.publicBaseUrl` from `rxconfig/Server/server.propertie
 request scheme, host, and context path. After importing the metadata into the IdP, configure at
 least the IdP **Entity ID**, **SSO URL**, and **IdP Signing Certificate** (PEM or Base64 X.509) on
 the provider; optionally supply the SP signing certificate/private key pair so the certificate is
-published in the metadata.
+published in the metadata. The `/auth/saml/{providerId}/acs` and `/slo` routes are exempted from
+the OWASP CSRFGuard token filter because IdP POSTs cannot carry a CMS CSRF token; they remain
+bound to the initiating browser by the single-use pending state and `SameSite=None` correlation
+cookie, plus signed-assertion and `InResponseTo` validation.
 
 For each SAML sign-in the server builds an AuthnRequest with a unique request ID, single-use
 RelayState, and single-use pending login state (10-minute lifetime). On the ACS callback the
