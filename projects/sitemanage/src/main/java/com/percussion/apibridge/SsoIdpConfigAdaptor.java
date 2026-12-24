@@ -301,32 +301,45 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   static List<String> collectProblems(StoredIdp stored) {
     List<String> problems = new ArrayList<>();
     if (stored.type() == SsoProviderType.OIDC) {
-      if (StringUtils.isBlank(stored.issuer())) {
-        problems.add("OIDC issuer is required");
-      }
-      if (StringUtils.isBlank(stored.clientId())) {
-        problems.add("OIDC clientId is required");
-      }
-      if (StringUtils.isBlank(stored.encryptedClientSecret())) {
-        problems.add("OIDC clientSecret is required");
-      }
+      collectOidcProblems(stored, problems);
     } else if (stored.type() == SsoProviderType.SAML) {
-      if (StringUtils.isBlank(stored.entityId())) {
-        problems.add("SAML entityId (IdP entityID) is required");
-      }
-      if (StringUtils.isBlank(stored.ssoServiceUrl())) {
-        problems.add("SAML ssoServiceUrl (IdP SingleSignOnService) is required");
-      }
-      if (StringUtils.isBlank(stored.idpCertificate())) {
-        problems.add("SAML idpCertificate is required");
-      }
-      boolean hasCert = StringUtils.isNotBlank(stored.signingCertificate());
-      boolean hasKey = StringUtils.isNotBlank(stored.encryptedSigningPrivateKey());
-      if (hasCert != hasKey) {
-        problems.add(
-            "SAML signingCertificate and signingPrivateKey must be supplied together");
-      }
+      collectSamlProblems(stored, problems);
     }
+    collectUrlProblems(stored, problems);
+    collectMappingProblems(stored, problems);
+    return problems;
+  }
+
+  private static void collectOidcProblems(StoredIdp stored, List<String> problems) {
+    if (StringUtils.isBlank(stored.issuer())) {
+      problems.add("OIDC issuer is required");
+    }
+    if (StringUtils.isBlank(stored.clientId())) {
+      problems.add("OIDC clientId is required");
+    }
+    if (StringUtils.isBlank(stored.encryptedClientSecret())) {
+      problems.add("OIDC clientSecret is required");
+    }
+  }
+
+  private static void collectSamlProblems(StoredIdp stored, List<String> problems) {
+    if (StringUtils.isBlank(stored.entityId())) {
+      problems.add("SAML entityId (IdP entityID) is required");
+    }
+    if (StringUtils.isBlank(stored.ssoServiceUrl())) {
+      problems.add("SAML ssoServiceUrl (IdP SingleSignOnService) is required");
+    }
+    if (StringUtils.isBlank(stored.idpCertificate())) {
+      problems.add("SAML idpCertificate is required");
+    }
+    boolean hasCert = StringUtils.isNotBlank(stored.signingCertificate());
+    boolean hasKey = StringUtils.isNotBlank(stored.encryptedSigningPrivateKey());
+    if (hasCert != hasKey) {
+      problems.add("SAML signingCertificate and signingPrivateKey must be supplied together");
+    }
+  }
+
+  private static void collectUrlProblems(StoredIdp stored, List<String> problems) {
     // URL shape for every stored URL field (already validated on save; re-checked for test).
     // (ArrayList, not List.of: most fields are null for the other protocol.)
     List<String> urls = new ArrayList<>();
@@ -345,13 +358,15 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         break;
       }
     }
+  }
+
+  private static void collectMappingProblems(StoredIdp stored, List<String> problems) {
     for (ClaimRoleMapping m : stored.claimRoleMappings()) {
       if (StringUtils.isBlank(m.getSourceClaim()) || StringUtils.isBlank(m.getRoleName())) {
         problems.add("Every claim role mapping needs a sourceClaim and a roleName");
         break;
       }
     }
-    return problems;
   }
 
   private static String urlLabel(String url) {

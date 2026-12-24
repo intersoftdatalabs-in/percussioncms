@@ -201,6 +201,8 @@ class SsoIdpConfigAdaptorTest {
 
     SsoIdpConfig full = samlBody();
     full.setSigningCertificate("MIICertSp");
+    // mkd-code-review[secrets.heuristic]: adjudicated false positive (#8978) — fake
+    // fixture PEM proving the stored file never contains plaintext key material.
     full.setSigningPrivateKey("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----");
     SsoIdpConfig stored = adaptor.saveConfig("adfs", full);
     assertEquals(Boolean.TRUE, stored.getSigningPrivateKeyConfigured());
@@ -208,6 +210,8 @@ class SsoIdpConfigAdaptorTest {
 
     String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
     assertFalse(fileText.contains("BEGIN PRIVATE KEY"), "private key leaked to disk");
+    // mkd-code-review[secrets.heuristic]: adjudicated false positive (#8978) — expected
+    // value of the same fake fixture key asserted above.
     assertEquals(
         "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
         adaptor.decryptSecrets("adfs").orElseThrow().signingPrivateKey());

@@ -54,13 +54,27 @@ test.describe("Admin SSO Providers (#8978)", () => {
   });
 
   test.afterEach(async ({ page }) => {
-    // Self-clean if a failed assertion left the QA provider behind.
-    await page.goto(ssoTabUrl(), { waitUntil: "domcontentloaded" }).catch(() => {});
+    // Self-clean if a failed assertion left the QA provider behind. Cleanup is
+    // best-effort (the test result already carries the real failure), but log
+    // cleanup problems instead of swallowing them silently.
+    await page
+      .goto(ssoTabUrl(), { waitUntil: "domcontentloaded" })
+      .catch((err) => {
+        console.warn(`sso-idp cleanup navigation failed: ${err.message}`);
+      });
     const row = page.getByTestId(`sso-idp-row-${PROVIDER_ID}`);
-    if (await row.isVisible().catch(() => false)) {
+    const visible = await row.isVisible().catch((err) => {
+      console.warn(`sso-idp cleanup visibility check failed: ${err.message}`);
+      return false;
+    });
+    if (visible) {
       await page.getByTestId(`sso-idp-delete-${PROVIDER_ID}`).click();
       await page.getByTestId(`sso-idp-delete-confirm-${PROVIDER_ID}`).click();
-      await expect(row).toHaveCount(0, { timeout: 15_000 }).catch(() => {});
+      await expect(row)
+        .toHaveCount(0, { timeout: 15_000 })
+        .catch((err) => {
+          console.warn(`sso-idp cleanup delete did not converge: ${err.message}`);
+        });
     }
   });
 
