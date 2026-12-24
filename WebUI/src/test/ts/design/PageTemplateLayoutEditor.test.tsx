@@ -300,6 +300,69 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     ).toBe(true);
   });
 
+  it("previews theme/CSS/regions live and switches responsive viewports (#8965)", async () => {
+    await openEditor();
+
+    const frame = screen.getByTestId("design-layout-style-preview-frame");
+    expect(frame.getAttribute("data-viewport")).toBe("desktop");
+    expect(frame.getAttribute("data-viewport-width")).toBe("1280");
+    expect(frame.getAttribute("data-theme")).toBe("perc-default");
+    expect(frame.className).toContain("theme-perc-default");
+    expect(screen.getByTestId("design-layout-style-preview-css").textContent).toBe(
+      ".sample { color: red; }",
+    );
+    expect(screen.getByTestId("design-layout-style-preview-region-0")).toHaveAttribute(
+      "data-region-id",
+      "container",
+    );
+
+    // CSS override edits flow into the live preview immediately.
+    fireEvent.change(screen.getByTestId("design-layout-css-override"), {
+      target: { value: ".qa-live { margin: 0; }" },
+    });
+    expect(screen.getByTestId("design-layout-style-preview-css").textContent).toBe(
+      ".qa-live { margin: 0; }",
+    );
+
+    // Region CSS class edits flow into the preview frame region sketch.
+    fireEvent.change(screen.getByTestId("design-layout-region-cssclass-0"), {
+      target: { value: "container-updated" },
+    });
+    expect(screen.getByTestId("design-layout-style-preview-region-0")).toHaveClass(
+      "container-updated",
+    );
+
+    // Viewport switcher: desktop -> mobile -> custom width.
+    fireEvent.click(screen.getByTestId("design-layout-style-preview-viewport-mobile"));
+    await waitFor(() => {
+      expect(frame.getAttribute("data-viewport")).toBe("mobile");
+      expect(frame.getAttribute("data-viewport-width")).toBe("375");
+    });
+    fireEvent.click(screen.getByTestId("design-layout-style-preview-viewport-custom"));
+    fireEvent.change(
+      screen.getByTestId("design-layout-style-preview-viewport-custom-width"),
+      { target: { value: "900" } },
+    );
+    await waitFor(() => {
+      expect(frame.getAttribute("data-viewport-width")).toBe("900");
+    });
+
+    // Theme preview toggle drops the theme class from the frame.
+    fireEvent.click(
+      screen.getByTestId("design-layout-style-preview-theme-toggle"),
+    );
+    await waitFor(() => {
+      expect(frame.getAttribute("data-theme-preview")).toBe("off");
+      expect(frame.getAttribute("data-theme")).toBe("");
+      expect(frame.className).not.toContain("theme-perc-default");
+    });
+    // Preview interactions alone must not dirty the layout or enable Save
+    // beyond the CSS/region edits already made above.
+    expect(
+      (screen.getByTestId("design-layout-save") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
   it("returns to the list from the editor", async () => {
     await openEditor();
     fireEvent.click(screen.getByTestId("design-layout-back"));

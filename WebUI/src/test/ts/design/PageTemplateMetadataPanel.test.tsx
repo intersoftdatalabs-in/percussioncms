@@ -240,6 +240,50 @@ describe("PageTemplateMetadataPanel (#8825)", () => {
     expect(screen.getByTestId("design-layout-metadata-save")).not.toBeDisabled();
   });
 
+  it("previews head style blocks with viewport switcher and protected region (#8965)", async () => {
+    loadPageTemplateHtmlMetadata.mockResolvedValue(
+      metadataFixture({
+        additionalHeadContent:
+          '<meta name="x"><style>.from-head { color: green; }</style>',
+      }),
+    );
+    renderPanel();
+    await screen.findByTestId("design-layout-metadata-head");
+
+    const frame = screen.getByTestId(
+      "design-layout-metadata-style-preview-frame",
+    );
+    expect(frame.getAttribute("data-viewport")).toBe("desktop");
+    expect(frame.getAttribute("data-viewport-width")).toBe("1280");
+    expect(
+      screen.getByTestId("design-layout-metadata-style-preview-css").textContent,
+    ).toBe(".from-head { color: green; }");
+    expect(
+      screen
+        .getByTestId("design-layout-metadata-style-preview-region-0")
+        .getAttribute("data-region-id"),
+    ).toBe("region-1");
+
+    fireEvent.click(
+      screen.getByTestId(
+        "design-layout-metadata-style-preview-viewport-tablet",
+      ),
+    );
+    await waitFor(() =>
+      expect(frame.getAttribute("data-viewport-width")).toBe("768"),
+    );
+
+    // Editing head content without a style block clears the preview CSS.
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: "<meta name=\"edited\">" },
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("design-layout-metadata-style-preview-css"),
+      ).toBeNull(),
+    );
+  });
+
   it("surfaces an API load failure with its status and renders no editor", async () => {
     loadPageTemplateHtmlMetadata.mockRejectedValue({
       status: 500,

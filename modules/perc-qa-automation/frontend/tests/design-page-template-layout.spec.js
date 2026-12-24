@@ -476,4 +476,247 @@ test.describe("Design page template layout editor (#8395)", () => {
       }
     }
   });
+  test("previews CSS/theme/responsive viewport live, saves, and persists preview output (#8965) @ui", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const marker = String(Date.now());
+    const templateName = `qa.preview.${marker}`;
+    let templateId = null;
+    try {
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await page.locator('[data-testid="tab-design-page-templates"]').click();
+      await expect(page.locator('[data-testid="design-layout-panel"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      if (await page.locator('[data-testid="design-layout-empty"]').isVisible()) {
+        test.skip(true, "No CM1 page templates installed on this QA cell");
+        return;
+      }
+
+      const fixture = await createWritableLayoutTemplate(page, templateName);
+      if (fixture.skip) {
+        test.skip(true, fixture.skip);
+        return;
+      }
+      templateId = fixture.templateId;
+
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const namedRow = page
+        .locator('tr[data-testid^="design-layout-row-"]')
+        .filter({ hasText: templateName });
+      await expect(namedRow).toHaveCount(1, { timeout: 20_000 });
+      await namedRow.locator('[data-testid^="design-layout-open-"]').click();
+      await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-region-0"]')).toBeVisible({
+        timeout: 20_000,
+      });
+
+      // Live style/theme preview starts on desktop with the current theme.
+      const previewFrame = page.locator(
+        '[data-testid="design-layout-style-preview-frame"]',
+      );
+      await expect(previewFrame).toBeVisible({ timeout: 15_000 });
+      await expect(previewFrame).toHaveAttribute("data-theme-preview", "on");
+      await expect(previewFrame).toHaveAttribute("data-viewport", "desktop");
+      await expect(previewFrame).toHaveAttribute("data-viewport-width", "1280");
+      await expect(
+        page.locator('[data-testid="design-layout-style-preview-region-0"]'),
+      ).toBeVisible();
+
+      // Theme preview toggle removes/restores the theme from the frame.
+      const themeToggle = page.locator(
+        '[data-testid="design-layout-style-preview-theme-toggle"]',
+      );
+      await themeToggle.uncheck();
+      await expect(previewFrame).toHaveAttribute("data-theme-preview", "off");
+      await expect(previewFrame).toHaveAttribute("data-theme", "");
+      await themeToggle.check();
+      await expect(previewFrame).toHaveAttribute("data-theme-preview", "on");
+
+      // Responsive viewport switcher: desktop -> tablet -> mobile -> custom.
+      await page
+        .locator('[data-testid="design-layout-style-preview-viewport-tablet"]')
+        .click();
+      await expect(previewFrame).toHaveAttribute("data-viewport", "tablet");
+      await expect(previewFrame).toHaveAttribute("data-viewport-width", "768");
+      await page
+        .locator('[data-testid="design-layout-style-preview-viewport-mobile"]')
+        .click();
+      await expect(previewFrame).toHaveAttribute("data-viewport", "mobile");
+      await expect(previewFrame).toHaveAttribute("data-viewport-width", "375");
+      await page
+        .locator('[data-testid="design-layout-style-preview-viewport-custom"]')
+        .click();
+      await page
+        .locator('[data-testid="design-layout-style-preview-viewport-custom-width"]')
+        .fill("900");
+      await expect(previewFrame).toHaveAttribute("data-viewport-width", "900");
+      await page
+        .locator('[data-testid="design-layout-style-preview-viewport-desktop"]')
+        .click();
+      await expect(previewFrame).toHaveAttribute("data-viewport-width", "1280");
+
+      // Theme + CSS override edits apply to the live preview immediately.
+      const themeSelect = page.locator('[data-testid="design-layout-theme"]');
+      const themeOptions = await themeSelect
+        .locator("option")
+        .evaluateAll((opts) => opts.map((o) => o.value));
+      const currentTheme = await themeSelect.inputValue();
+      const selectedTheme =
+        themeOptions.find((value) => value !== currentTheme) ?? currentTheme;
+      await themeSelect.selectOption(selectedTheme);
+      await expect(previewFrame).toHaveAttribute("data-theme", selectedTheme);
+
+      const cssMarker = `.qa8965-${marker} { color: #123456; }`;
+      await page.locator('[data-testid="design-layout-css-override"]').fill(cssMarker);
+      // <style> text is not rendered text, so read textContent directly.
+      await expect
+        .poll(async () =>
+          page
+            .locator('[data-testid="design-layout-style-preview-css"]')
+            .evaluate((el) => el.textContent ?? ""),
+        )
+        .toContain(cssMarker);
+
+      const regionClassMarker = `qa8965-region-${marker}`;
+      await page
+        .locator('[data-testid="design-layout-region-cssclass-0"]')
+        .fill(regionClassMarker);
+      await expect(
+        page.locator('[data-testid="design-layout-style-preview-region-0"]'),
+      ).toHaveClass(new RegExp(regionClassMarker));
+
+      // Create/edit region and drop a widget (add) so the saved layout and
+      // the preview sketch both carry the new region.
+      const regionCountBefore = await page
+        .locator('[data-testid^="design-layout-region-id-"]')
+        .count();
+      await page.locator('[data-testid="design-layout-region-add-0"]').click();
+      await expect
+        .poll(() => page.locator('[data-testid^="design-layout-region-id-"]').count(), {
+          timeout: 10_000,
+        })
+        .toBeGreaterThan(regionCountBefore);
+      const newRegionIndex =
+        (await page.locator('[data-testid^="design-layout-region-id-"]').count()) - 1;
+      const widgetSelect = page.locator(
+        `[data-testid="design-layout-add-widget-select-${newRegionIndex}"]`,
+      );
+      const widgetOptions = await widgetSelect
+        .locator("option")
+        .evaluateAll((opts) => opts.map((o) => o.value).filter((v) => v));
+      if (widgetOptions.length === 0) {
+        throw new Error("Widget catalog returned no widget definitions on this QA cell");
+      }
+      await widgetSelect.selectOption(widgetOptions[0]);
+      await page.locator(`[data-testid="design-layout-add-widget-${newRegionIndex}"]`).click();
+      await expect(
+        page.locator(`[data-testid="design-layout-widget-${newRegionIndex}-0"]`),
+      ).toBeVisible({ timeout: 10_000 });
+      const widgetName = `QA Preview Widget ${marker}`;
+      await page
+        .locator(`[data-testid="design-layout-widget-name-${newRegionIndex}-0"]`)
+        .fill(widgetName);
+      await expect(
+        page.locator(
+          `[data-testid="design-layout-style-preview-region-${newRegionIndex}"]`,
+        ),
+      ).toBeVisible();
+
+      await page.locator('[data-testid="design-layout-save"]').click();
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-error"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="design-layout-validation"]')).toHaveCount(0);
+
+      // Reload and reopen: saved theme/CSS/region/widget persist and the
+      // preview reproduces the saved CSS at the default desktop viewport.
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloadedRow = page
+        .locator('tr[data-testid^="design-layout-row-"]')
+        .filter({ hasText: templateName });
+      await expect(reloadedRow).toHaveCount(1, { timeout: 20_000 });
+      await reloadedRow.locator('[data-testid^="design-layout-open-"]').click();
+      await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-theme"]')).toHaveValue(
+        selectedTheme,
+      );
+      await expect(page.locator('[data-testid="design-layout-css-override"]')).toHaveValue(
+        cssMarker,
+      );
+      await expect(
+        page.locator('[data-testid="design-layout-region-cssclass-0"]'),
+      ).toHaveValue(regionClassMarker);
+      const reloadedFrame = page.locator(
+        '[data-testid="design-layout-style-preview-frame"]',
+      );
+      await expect(reloadedFrame).toHaveAttribute("data-viewport", "desktop");
+      await expect(reloadedFrame).toHaveAttribute("data-theme", selectedTheme);
+      // <style> text is not rendered text, so read textContent directly.
+      await expect
+        .poll(async () =>
+          page
+            .locator('[data-testid="design-layout-style-preview-css"]')
+            .evaluate((el) => el.textContent ?? ""),
+        )
+        .toContain(cssMarker);
+      const reloadedWidgetValues = await page
+        .locator('[data-testid^="design-layout-widget-name-"]')
+        .evaluateAll((els) => els.map((el) => el.value));
+      expect(reloadedWidgetValues).toContain(widgetName);
+
+      // HTML metadata panel reuses the same preview (T009 integration):
+      // viewport switching works there without touching layout fields.
+      await page.locator('[data-testid="design-layout-back"]').click();
+      await expect(page.locator('[data-testid="design-layout-panel"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const listRowAgain = page
+        .locator('tr[data-testid^="design-layout-row-"]')
+        .filter({ hasText: templateName });
+      await expect(listRowAgain).toHaveCount(1, { timeout: 20_000 });
+      await listRowAgain.locator('[data-testid^="design-layout-metadata-"]').click();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-panel"]'),
+      ).toBeVisible({ timeout: 20_000 });
+      const metadataFrame = page.locator(
+        '[data-testid="design-layout-metadata-style-preview-frame"]',
+      );
+      await expect(metadataFrame).toBeVisible({ timeout: 15_000 });
+      await page
+        .locator(
+          '[data-testid="design-layout-metadata-style-preview-viewport-mobile"]',
+        )
+        .click();
+      await expect(metadataFrame).toHaveAttribute("data-viewport", "mobile");
+      await expect(metadataFrame).toHaveAttribute("data-viewport-width", "375");
+
+      expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+    } finally {
+      if (templateId) {
+        await deleteTemplate(page, templateId);
+      }
+    }
+  });
+
 });
