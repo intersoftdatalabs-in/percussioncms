@@ -294,23 +294,50 @@ export function extractPageCssOverride(head: string | null | undefined): string 
   return match?.[1]?.trim() ?? "";
 }
 
+const CSS_BREAKOUT_TAG_RE = /<\s*\/?\s*(?:style|script)\b[^>]*>|<!--/gi;
+
+/**
+ * Remove markup that could terminate the surrounding {@code <style>}
+ * element (or open a script/comment context) from operator-supplied CSS.
+ * Runs until stable so nested spellings (e.g. {@code <</style>style>})
+ * cannot reassemble a breakout sequence after one pass. Defense in depth:
+ * callers still gate CSS through the design CSS sanitizer and refuse
+ * blocked payloads before calling {@link applyPageCssOverrideToHead}.
+ */
+function neutralizeCssBreakoutTags(css: string): string {
+  let neutralized = css;
+  let previous: string;
+  do {
+    previous = neutralized;
+    neutralized = neutralized.replace(CSS_BREAKOUT_TAG_RE, "");
+  } while (neutralized !== previous);
+  return neutralized;
+}
+
 /**
  * Write {@code css} into the marked override block of {@code head}:
  * replaces the existing marked block, appends one when absent, and
  * removes the block entirely for blank CSS. All other head content is
  * preserved. Callers gate {@code css} through the design CSS sanitizer
- * first and must not call this with blocked payloads.
+ * first and must not call this with blocked payloads; as defense in depth
+ * this writer also neutralizes style/script breakout tags in {@code css}.
  */
 export function applyPageCssOverrideToHead(
   head: string | null | undefined,
   css: string,
 ): string {
   const current = head ?? "";
-  const block = css.trim()
-    ? `<style ${PAGE_CSS_OVERRIDE_MARKER}>${css}</style>`
+  const safeCss = neutralizeCssBreakoutTags(css);
+  const block = safeCss.trim()
+    ? `<style ${PAGE_CSS_OVERRIDE_MARKER}>${safeCss}</style>`
     : "";
-  if (PAGE_STYLE_BLOCK_RE.test(current)) {
-    return current.replace(PAGE_STYLE_BLOCK_RE, () => block);
+  const existing = PAGE_STYLE_BLOCK_RE.exec(current);
+  if (existing) {
+    return (
+      current.slice(0, existing.index) +
+      block +
+      current.slice(existing.index + existing[0].length)
+    );
   }
   if (!block) {
     return current;

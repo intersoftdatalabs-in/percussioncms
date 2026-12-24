@@ -263,6 +263,30 @@ describe("pageLayoutOverrides style head block (#8967 T015)", () => {
     expect(removed).not.toContain("data-perc-page-css-override");
   });
 
+  it("neutralizes style/script breakout tags embedded in the css (#2127)", () => {
+    const head = '<meta name="x" content="1">';
+    const result = applyPageCssOverrideToHead(
+      head,
+      '.a{color:red}</style><script>alert(1)</script><!--<style>.b{margin:0}',
+    );
+    // Exactly one </style> remains: the override block's own closer.
+    expect(result.match(/<\/style/gi) ?? []).toHaveLength(1);
+    expect(result).not.toContain("<script");
+    expect(result).not.toContain("<!--");
+    expect(extractPageCssOverride(result)).toContain(".a{color:red}");
+    expect(extractPageCssOverride(result)).toContain(".b{margin:0}");
+  });
+
+  it("neutralizes nested breakout spellings that reassemble after one pass (#2127)", () => {
+    const result = applyPageCssOverrideToHead(
+      "",
+      ".a{color:red}<</style>style><script>alert(1)</script>",
+    );
+    expect(result.match(/<\/style/gi) ?? []).toHaveLength(1);
+    expect(result).not.toContain("<script");
+    expect(extractPageCssOverride(result)).toContain(".a{color:red}");
+  });
+
   it("round-trips blank head input and compares trimmed css for dirty state", () => {
     expect(applyPageCssOverrideToHead("", ".a{}")).toContain(
       "data-perc-page-css-override",

@@ -2589,10 +2589,7 @@ export function AssemblyHost({
         ...base.page,
         code: {
           ...base.page.code,
-          head: applyPageCssOverrideToHead(
-            base.page.code?.head,
-            pageCssOverride,
-          ),
+          head: applyPageCssOverrideToHead(base.page.code?.head, sanitized.css),
         },
       };
       const saved = await savePageOverrides(page);
