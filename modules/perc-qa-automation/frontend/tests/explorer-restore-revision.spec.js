@@ -345,6 +345,80 @@ test.describe("modern React Content Explorer — restore one older revision", ()
   );
 
   test(
+    "restore confirm Escape cancels without restoring and focus starts on OK (#8956)",
+    { tag: ["@explorer-restore-revision", "@explorer-revisions", "@explorer"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      const consoleErrors = [];
+      const restoreUrls = [];
+      page.on("pageerror", (err) => {
+        pageErrors.push(String(err));
+      });
+      page.on("console", (msg) => {
+        if (msg.type() === "error") {
+          consoleErrors.push(msg.text());
+        }
+      });
+      await stubExplorerList(page);
+      await stubRevisionCompare(page);
+      await page.route("**/itemmanagement/item/revisions/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(summary(2)),
+        });
+      });
+      await page.route("**/itemmanagement/item/restoreRevision/**", async (route) => {
+        restoreUrls.push(route.request().url());
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      });
+
+      await openExplorer(page);
+      const itemRow = page.locator('[data-testid="detail-row-42"][data-row-kind="item"]');
+      await expect(itemRow).toBeVisible({ timeout: 20_000 });
+      await itemRow.click();
+      await openRevisions(page);
+      await expect(page.locator('[data-testid="revisions-current"]')).toHaveAttribute(
+        "data-current-rev",
+        "2",
+        { timeout: 10_000 },
+      );
+
+      await page.locator('[data-testid="revisions-restore-1"]').click();
+      const confirm = page.locator('[data-testid="revisions-restore-confirm"]');
+      await expect(confirm).toBeVisible();
+      await expect(confirm).toHaveAttribute("data-rev-id", "1");
+      // Initial focus lands on OK (the confirm action) for this dialog.
+      await expect(page.locator('[data-testid="revisions-restore-ok"]')).toBeFocused();
+
+      // Escape cancels: no restore posts and the current revision is unchanged.
+      await page.keyboard.press("Escape");
+      await expect(confirm).toHaveCount(0, { timeout: 10_000 });
+      expect(restoreUrls).toEqual([]);
+      await expect(page.locator('[data-testid="revisions-current"]')).toHaveAttribute(
+        "data-current-rev",
+        "2",
+      );
+
+      // Cancel button path likewise leaves the revision in place.
+      await page.locator('[data-testid="revisions-restore-1"]').click();
+      await expect(confirm).toBeVisible();
+      await page.locator('[data-testid="revisions-restore-cancel"]').click();
+      await expect(confirm).toHaveCount(0);
+      expect(restoreUrls).toEqual([]);
+      expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
+      expect(
+        unexpectedConsoleErrors(consoleErrors),
+        `console error: ${consoleErrors.join(" | ")}`,
+      ).toEqual([]);
+    },
+  );
+
+  test(
     "restore confirm shows a read-only current-vs-revision diff before restore",
     { tag: ["@explorer-restore-revision", "@explorer-revisions", "@explorer"] },
     async ({ page }) => {

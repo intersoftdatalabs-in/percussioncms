@@ -1930,4 +1930,124 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
     },
   );
+
+  test(
+    "Clear scheduled dates single dialog: Escape cancels, focus starts on Cancel, empty dates read None (#8956)",
+    { tag: ["@explorer-action-dispatch", "@explorer", "@explorer-clear-schedule"] },
+    async ({ page }) => {
+      test.setTimeout(90_000);
+      const pageErrors = [];
+      page.on("pageerror", (err) => {
+        pageErrors.push(String(err));
+      });
+      const posted = [];
+      await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            PagedItemList: {
+              childrenInPage: [
+                {
+                  id: "42",
+                  name: "Home",
+                  path: "/Sites/Demo/Home",
+                  type: "percPage",
+                  category: "page",
+                  accessLevel: "WRITE",
+                  leaf: true,
+                },
+              ],
+              childrenCount: 1,
+              startIndex: 0,
+            },
+          }),
+        });
+      });
+      await page.route("**/itemmanagement/item/getitemdates/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ItemDates: { itemId: "42", startDate: "", endDate: "", comments: "" },
+          }),
+        });
+      });
+      // Benign lookups so the mocked row id never hits the real server
+      // (a lookup for a fake id logs a server ERROR), as in the tests above.
+      await page.route("**/rest/explorer/identity/batch", async (route) => {
+        await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+      });
+      await page.route("**/actions/find/templates/**", async (route) => {
+        await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+      });
+      await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            EditorItemLockInfo: {
+              itemName: "Home",
+              checkOutUser: "",
+              currentUser: "Admin",
+              assignmentType: "Reader",
+            },
+          }),
+        });
+      });
+      await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
+        await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+      });
+      await page.route("**/itemmanagement/item/setitemdates**", async (route) => {
+        const body = route.request().postDataJSON();
+        posted.push(body);
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ItemDates: body?.ItemDates ?? {} }),
+        });
+      });
+
+      await page.goto(explorerSpaUrl(BASE_URL));
+      await page.waitForLoadState("networkidle");
+      const home = page.locator('[data-testid="detail-row-42"][data-row-kind="item"]');
+      await expect(home).toBeVisible({ timeout: 20_000 });
+      await home.click();
+      const clear = page.locator(
+        '[data-testid="action-toolbar-item-Clear_Scheduled_Dates"]',
+      );
+      await expect(clear).toBeVisible({ timeout: 15_000 });
+      await clear.click();
+
+      const dialog = page.locator('[data-testid="explorer-clear-schedule-dialog"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      // GET returned empty dates: the current-dates line reads the None copy.
+      await expect(
+        page.locator('[data-testid="explorer-clear-schedule-current"]'),
+      ).toContainText(/no scheduled dates/i);
+      // Destructive confirm starts focus on Cancel, never on Confirm.
+      await expect(
+        page.locator('[data-testid="explorer-clear-schedule-cancel"]'),
+      ).toBeFocused();
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="explorer-clear-schedule-dialog"]',
+      });
+
+      // Escape cancels the single-item dialog: nothing is written.
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0, { timeout: 10_000 });
+      expect(posted).toEqual([]);
+      await expect(clear).toBeVisible();
+
+      // Reopen and confirm: empty dates are posted and the dialog closes.
+      await clear.click();
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-clear-schedule-confirm"]').click();
+      await expect(dialog).toHaveCount(0, { timeout: 10_000 });
+      expect(posted).toHaveLength(1);
+      expect(posted[0]?.ItemDates?.startDate ?? "").toBe("");
+      expect(posted[0]?.ItemDates?.endDate ?? "").toBe("");
+      expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
 });
