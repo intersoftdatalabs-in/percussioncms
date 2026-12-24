@@ -795,4 +795,138 @@ test.describe("Design page template layout editor (#8395)", () => {
     }
   });
 
+  test("searchable palette, keyboard region split, and widget properties drawer (#8964) @ui", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const marker = String(Date.now());
+    const templateName = `qa.layout.dnd.${marker}`;
+    let templateId = null;
+    try {
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const tab = page.locator('[data-testid="tab-design-page-templates"]');
+      await expect(tab).toBeVisible({ timeout: 15_000 });
+      await tab.click();
+      await expect(page.locator('[data-testid="design-layout-panel"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      if (await page.locator('[data-testid="design-layout-empty"]').isVisible()) {
+        test.skip(true, "No CM1 page templates installed on this QA cell");
+        return;
+      }
+
+      const fixture = await createWritableLayoutTemplate(page, templateName);
+      if (fixture.skip) {
+        test.skip(true, fixture.skip);
+        return;
+      }
+      templateId = fixture.templateId;
+
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const namedRow = page
+        .locator('tr[data-testid^="design-layout-row-"]')
+        .filter({ hasText: templateName });
+      await expect(namedRow).toHaveCount(1, { timeout: 20_000 });
+      await namedRow.locator('[data-testid^="design-layout-open-"]').click();
+      await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-palette"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-canvas"]')).toBeVisible({
+        timeout: 20_000,
+      });
+
+      // Searchable palette: filter narrows the list, then add to selected region.
+      const firstPaletteItem = page.locator(
+        '[data-testid="design-layout-palette-item-0"]',
+      );
+      await expect(firstPaletteItem).toBeVisible({ timeout: 10_000 });
+      const firstLabel = (await firstPaletteItem.innerText()).trim();
+      const paletteSearch = page.locator(
+        '[data-testid="design-layout-palette-search"]',
+      );
+      await paletteSearch.fill(firstLabel.slice(0, 4));
+      await expect(
+        page.locator('[data-testid="design-layout-palette-item-0"]'),
+      ).toBeVisible();
+      await paletteSearch.fill("");
+      await firstPaletteItem.click();
+      const addToRegion = page.locator('[data-testid="design-layout-palette-add"]');
+      await expect(addToRegion).toBeEnabled({ timeout: 10_000 });
+      const canvasWidgetsBefore = await page
+        .locator('[data-testid^="design-layout-canvas-widget-"]')
+        .count();
+      await addToRegion.click();
+      await expect
+        .poll(
+          () =>
+            page.locator('[data-testid^="design-layout-canvas-widget-"]').count(),
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(canvasWidgetsBefore);
+
+      // Accessible keyboard equivalent: add a child region, then press "s" on
+      // the focused region tree item to split it.
+      const regionCountBefore = await page
+        .locator('[data-testid^="design-layout-region-id-"]')
+        .count();
+      await page.locator('[data-testid="design-layout-region-add-0"]').click();
+      await expect
+        .poll(
+          () =>
+            page.locator('[data-testid^="design-layout-region-id-"]').count(),
+          { timeout: 10_000 },
+        )
+        .toBe(regionCountBefore + 1);
+      const addedRegionIndex = regionCountBefore;
+      await page.locator(`[data-testid="design-layout-region-${addedRegionIndex}"]`).focus();
+      await page.keyboard.press("s");
+      await expect
+        .poll(
+          () =>
+            page.locator('[data-testid^="design-layout-region-id-"]').count(),
+          { timeout: 10_000 },
+        )
+        .toBe(regionCountBefore + 2);
+
+      // Clicking a widget on the canvas opens the contextual properties drawer.
+      const canvasWidget = page
+        .locator('[data-testid^="design-layout-canvas-widget-"]')
+        .first();
+      await canvasWidget.click();
+      const drawer = page.locator('[data-testid="design-layout-drawer"]');
+      await expect(drawer).toBeVisible({ timeout: 10_000 });
+      const drawerName = `QA Drawer ${marker}`;
+      await page.locator('[data-testid="design-layout-drawer-name"]').fill(drawerName);
+      await expect(
+        page.locator('[data-testid="design-layout-drawer-error"]'),
+      ).toHaveCount(0);
+      await page.locator('[data-testid="design-layout-drawer-close"]').click();
+      await expect(drawer).toHaveCount(0);
+      const treeNames = await page
+        .locator('[data-testid^="design-layout-widget-name-"]')
+        .evaluateAll((els) => els.map((el) => el.value));
+      expect(treeNames).toContain(drawerName);
+
+      expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+    } finally {
+      if (templateId) {
+        await deleteTemplate(page, templateId);
+      }
+    }
+  });
+
 });

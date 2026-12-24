@@ -431,11 +431,32 @@ Choose **Edit layout** to open the editor:
   values. The **HTML metadata** panel shows the same preview for any
   `<style>` blocks saved in the template's additional head content, with
   the protected region sketched in the frame.
+- **Widget palette** — search the widget catalog (by label, name, id, or
+  description) and drag a widget onto a canvas region, or select a widget and
+  use **Add to selected region** (keyboard-friendly: the currently selected
+  canvas/tree region is the target). The selected region is shown next to the
+  button.
+- **Visual layout canvas** — nested region boxes mirror the region tree and
+  show each region's widgets. Drag a region onto a region's before/after drop
+  zone to reorder or move it as a sibling, or onto the inside zone to nest it;
+  drag a widget between regions to move it; use **Split side by side** /
+  **Split stacked** to add a sibling split region (the **New region** handle
+  can also be dragged onto a region to split or nest it). Removing a region
+  also removes its widgets; the last remaining region cannot be removed.
+- **Widget properties drawer** — click a widget on the canvas to open a
+  contextual drawer with its definition, name, description, widget id, type,
+  region and position, the list of editable property bindings, and the
+  **Properties** / **CSS properties** rows. Validation messages for that widget
+  appear live in the drawer as you edit. Close the drawer with **Close**.
 - **Regions** — inspect the region tree (regions are shown nested by depth),
-  edit each region's **CSS class**, **Add child region**, or **Remove region**.
-  Removing a region also removes its widgets; the last remaining region cannot
-  be removed. The template rendering markup is regenerated from the edited
-  region tree on save.
+  edit each region's **CSS class**, and use the region actions: **Move region
+  up** / **Move region down** (reorder siblings), **Nest region** (into the
+  previous sibling), **Outdent region**, **Split region**, **Add child
+  region**, or **Remove region**. The same operations have keyboard
+  equivalents on a focused region tree item: `Alt+ArrowUp` / `Alt+ArrowDown`
+  reorder, `Alt+ArrowRight` nests, `Alt+ArrowLeft` outdents, `S` splits, and
+  `Delete` removes. The template rendering markup is regenerated from the
+  edited region tree on save.
 - **Widgets** — each region lists its widgets in order. Choose a widget
   definition from the widget catalog and choose **Add widget** to append one;
   use **Move up** / **Move down** to reorder and **Remove widget** to delete.
@@ -474,7 +495,8 @@ region or widget card (plus a summary message):
 - Widget definitions must resolve in the widget catalog when the catalog is
   available.
 - Widget names must be unique across the template when non-blank (the server
-  rejects duplicate widget names).
+  rejects duplicate widget names; every widget sharing a duplicate name is
+  flagged).
 - Every widget/CSS property needs a non-empty name and a valid JSON value.
 
 The editor uses the existing internal CM1 template REST contract:

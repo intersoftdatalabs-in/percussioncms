@@ -26,10 +26,21 @@ import {
   canvasSelectionsEqual,
   createLayoutHistory,
   findRegionPathById,
+  canDropRegion,
+  canNestRegion,
+  canOutdentRegion,
+  canRemoveRegion,
+  canReorderRegion,
+  canSplitRegion,
+  createSplitRegion,
   flattenRegions,
   isLayoutDirty,
   layoutsEqual,
+  locateWidget,
+  moveRegion,
   moveWidget,
+  moveWidgetToRegion,
+  nestRegion,
   nextRegionId,
   pushLayoutHistory,
   redoLayoutHistory,
@@ -39,6 +50,10 @@ import {
   removeWidgetProperty,
   resolveCanvasSelection,
   undoLayoutHistory,
+  outdentRegion,
+  previousSiblingRegionPath,
+  reorderRegion,
+  splitRegion,
   updateRegionCssClass,
   updateWidget,
   updateWidgetProperty,
@@ -448,5 +463,213 @@ describe("pageTemplateLayoutModel canvas selection sync (#8963 T005)", () => {
     expect(
       canvasSelectionsEqual(selection, widgetCanvasSelection("content", 0)),
     ).toBe(false);
+describe("pageTemplateLayoutModel drag-and-drop region mutations (#8964)", () => {
+  it("splits a nested region with a generated sibling in the chosen direction", () => {
+    const layout = sample();
+    // Outer region under root cannot be split (would create two outer regions).
+    expect(canSplitRegion(layout, [1])).toBe(false);
+    expect(splitRegion(layout, [1])).toBe(layout);
+
+    const splitH = splitRegion(layout, [1, 0], "horizontal");
+    expect(flattenRegions(splitH.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "content",
+      "region1",
+    ]);
+    const region1 = flattenRegions(splitH.rootRegion)[2]?.region;
+    // Side-by-side is a property of the shared parent docker
+    // (.perc-horizontal > .perc-region floats its children), so the parent
+    // "container" orients horizontal and the new sibling keeps stacked.
+    expect(flattenRegions(splitH.rootRegion)[0]?.region.startTag).toContain(
+      'class=" perc-horizontal "',
+    );
+    expect(region1?.startTag).toContain('class=" perc-vertical "');
+    expect(region1?.startTag).not.toContain("perc-horizontal");
+    expect(region1?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '#region("region1","","","","")',
+    });
+    expect(validatePageTemplateLayout(splitH).ok).toBe(true);
+
+    const splitV = splitRegion(layout, [1, 0], "vertical", "before");
+    const rows = flattenRegions(splitV.rootRegion);
+    expect(rows.map((row) => row.region.regionId)).toEqual([
+      "container",
+      "region1",
+      "content",
+    ]);
+    expect(rows[1]?.region.startTag).toContain("perc-vertical");
+    // The stacked split orients the shared parent docker vertical.
+    expect(rows[0]?.region.startTag).toContain('class=" perc-vertical "');
+    expect(createSplitRegion("x", "horizontal").startTag).toContain("perc-horizontal");
+
+    const childH = addChildRegion(layout, [1, 0], "horizontal");
+    const childRows = flattenRegions(childH.rootRegion);
+    expect(childRows[1]?.region.startTag).toContain('class=" perc-horizontal "');
+    expect(childRows[2]?.region.startTag).toContain('class=" perc-vertical "');
+  });
+
+  it("reorders sibling regions while keeping code children in place", () => {
+    let layout = addChildRegion(sample(), [1]);
+    expect(flattenRegions(layout.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "content",
+      "region1",
+    ]);
+    expect(canReorderRegion(layout, [1, 0], -1)).toBe(false);
+    expect(canReorderRegion(layout, [1, 0], 1)).toBe(true);
+
+    layout = reorderRegion(layout, [1, 1], -1);
+    expect(flattenRegions(layout.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "region1",
+      "content",
+    ]);
+    expect(canReorderRegion(layout, [1, 0], 1)).toBe(true);
+    expect(canReorderRegion(layout, [1, 0], -1)).toBe(false);
+
+    layout = reorderRegion(layout, [1, 0], 1);
+    expect(flattenRegions(layout.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "content",
+      "region1",
+    ]);
+    expect(previousSiblingRegionPath(layout, [1, 1])).toEqual([1, 0]);
+    expect(previousSiblingRegionPath(layout, [1, 0])).toBeNull();
+    // Reflexive / out-of-range reorder is a no-op.
+    expect(reorderRegion(layout, [1, 0], 1)).not.toBe(layout);
+    expect(reorderRegion(layout, [1, 1], 1)).toBe(layout);
+  });
+
+  it("moves a region before/after a sibling and nests it inside another region", () => {
+    const layout = addChildRegion(sample(), [1]);
+    // Root-level sibling creation is refused.
+    expect(canDropRegion(layout, [1, 0], [1], "before")).toBe(false);
+    // Dropping into its own subtree is refused.
+    expect(canDropRegion(layout, [1], [1, 0], "inside")).toBe(false);
+    // No-op immediate neighbour drops are refused.
+    expect(canDropRegion(layout, [1, 0], [1, 1], "before")).toBe(false);
+    expect(canDropRegion(layout, [1, 1], [1, 0], "after")).toBe(false);
+
+    const before = moveRegion(layout, [1, 1], [1, 0], "before");
+    expect(flattenRegions(before.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "region1",
+      "content",
+    ]);
+    const after = moveRegion(before, [1, 0], [1, 1], "after");
+    expect(flattenRegions(after.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "content",
+      "region1",
+    ]);
+
+    const nested = nestRegion(layout, [1, 1], [1, 0]);
+    const rows = flattenRegions(nested.rootRegion);
+    expect(rows.map((row) => [row.region.regionId, row.depth])).toEqual([
+      ["container", 0],
+      ["content", 1],
+      ["region1", 2],
+    ]);
+    expect(canNestRegion(layout, [1, 0], [1, 0])).toBe(false);
+    expect(validatePageTemplateLayout(nested).ok).toBe(true);
+  });
+
+  it("keeps widget associations with a moved region subtree", () => {
+    const layout = addChildRegion(sample(), [1]);
+    const nested = nestRegion(layout, [1, 0], [1, 1]);
+    expect(widgetsForRegion(nested, "content").map((w) => w.name)).toEqual([
+      "Hero",
+      "Sidebar",
+    ]);
+    const outdented = outdentRegion(nested, [1, 0, 0]);
+    expect(flattenRegions(outdented.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "region1",
+      "content",
+    ]);
+    expect(widgetsForRegion(outdented, "content")).toHaveLength(2);
+    expect(validatePageTemplateLayout(outdented).ok).toBe(true);
+  });
+
+  it("outdents nested regions one level and refuses root-level outdent", () => {
+    const layout = addChildRegion(sample(), [1, 0]);
+    // region1 is nested under content: path [1, 0, 1].
+    const rows = flattenRegions(layout.rootRegion);
+    expect(rows.map((row) => [row.region.regionId, row.path])).toEqual([
+      ["container", [1]],
+      ["content", [1, 0]],
+      ["region1", [1, 0, 1]],
+    ]);
+    expect(canOutdentRegion(layout, [1, 0])).toBe(false);
+    expect(canOutdentRegion(layout, [1, 0, 1])).toBe(true);
+    const outdented = outdentRegion(layout, [1, 0, 1]);
+    expect(flattenRegions(outdented.rootRegion).map((row) => [row.region.regionId, row.depth])).toEqual([
+      ["container", 0],
+      ["content", 1],
+      ["region1", 1],
+    ]);
+    // Outdenting to root (path length 2) is refused.
+    expect(outdentRegion(outdented, [1, 1])).toBe(outdented);
+  });
+
+  it("removes a region only when another region survives", () => {
+    const layout = addChildRegion(sample(), [1]);
+    expect(canRemoveRegion(layout, [1, 1])).toBe(true);
+    const removed = removeRegion(layout, [1, 1]);
+    expect(flattenRegions(removed.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "content",
+    ]);
+    // Removing the last remaining descendant still leaves the outer container.
+    const onlyContainer = removeRegion(removed, [1, 0]);
+    expect(flattenRegions(onlyContainer.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+    ]);
+    expect(canRemoveRegion(onlyContainer, [1])).toBe(false);
+  });
+});
+
+describe("pageTemplateLayoutModel drag-and-drop widget mutations (#8964)", () => {
+  it("moves widgets between regions and drops empty associations", () => {
+    let layout = addChildRegion(sample(), [1]);
+    layout = moveWidgetToRegion(layout, "content", 0, "region1");
+    expect(widgetsForRegion(layout, "content").map((w) => w.name)).toEqual([
+      "Sidebar",
+    ]);
+    expect(widgetsForRegion(layout, "region1").map((w) => w.name)).toEqual([
+      "Hero",
+    ]);
+    layout = moveWidgetToRegion(layout, "content", 0, "region1", 0);
+    expect(widgetsForRegion(layout, "content")).toEqual([]);
+    expect(
+      layout.regionWidgets.some((assoc) => assoc.regionId === "content"),
+    ).toBe(false);
+    expect(widgetsForRegion(layout, "region1").map((w) => w.name)).toEqual([
+      "Sidebar",
+      "Hero",
+    ]);
+  });
+
+  it("reorders widgets within a region and refuses unknown targets", () => {
+    const layout = sample();
+    const reordered = moveWidgetToRegion(layout, "content", 0, "content", 1);
+    expect(widgetsForRegion(reordered, "content").map((w) => w.name)).toEqual([
+      "Sidebar",
+      "Hero",
+    ]);
+    expect(moveWidgetToRegion(layout, "content", 0, "content", 0)).toBe(layout);
+    expect(moveWidgetToRegion(layout, "content", 0, "ghost")).toBe(layout);
+    expect(moveWidgetToRegion(layout, "content", 9, "content", 1)).toBe(layout);
+  });
+
+  it("locates widgets by id for the properties drawer", () => {
+    const layout = sample();
+    const hero = locateWidget(layout, "957627309");
+    expect(hero?.regionId).toBe("content");
+    expect(hero?.widgetIndex).toBe(0);
+    expect(hero?.widget.name).toBe("Hero");
+    expect(locateWidget(layout, "missing")).toBeNull();
+    expect(locateWidget(layout, "")).toBeNull();
   });
 });
