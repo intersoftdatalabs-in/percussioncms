@@ -556,7 +556,31 @@ public class PSPublishSubNamespacesMessagesTmxParityTest {
               Map.entry("tr", "değer"),
               Map.entry("uk", "значення"),
               Map.entry("zh-cn", "值"),
-              Map.entry("zh-tw", "值"))));
+              Map.entry("zh-tw", "值"))),
+      Map.entry(
+          "perc.ui.publish.design.editions@Continue on failure",
+          Map.ofEntries(
+              Map.entry("ar", "المتابعة عند الفشل"),
+              Map.entry("bn", "ব্যর্থ হলে চালিয়ে যান"),
+              Map.entry("de", "Bei Fehler fortfahren"),
+              Map.entry("es", "Continuar en caso de fallo"),
+              Map.entry("fr", "Continuer en cas d'échec"),
+              Map.entry("he", "המשך במקרה של כישלון"),
+              Map.entry("hi", "विफलता पर जारी रखें"),
+              Map.entry("it", "Continua in caso di fallimento"),
+              Map.entry("ja-jp", "失敗しても続行"),
+              Map.entry("lou", "Kontiné asou échèk"),
+              Map.entry("nb", "Fortsett på feil"),
+              Map.entry("nl", "Doorgaan bij een fout"),
+              Map.entry("pl", "Kontynuuj w przypadku niepowodzenia"),
+              Map.entry("pt", "Continuar em caso de falha"),
+              Map.entry("ru", "Продолжить в случае неудачи"),
+              Map.entry("sv", "Fortsätt vid misslyckande"),
+              Map.entry("te", "వైఫల్యంలో కొనసాగించు"),
+              Map.entry("tr", "Başarısızlıkta devam et"),
+              Map.entry("uk", "Продовжити у разі невдачі"),
+              Map.entry("zh-cn", "失败后继续"),
+              Map.entry("zh-tw", "失敗後繼續"))));
 
   @Test
   public void publishSubNamespaceKeys_haveExpectedCount() throws Exception {
