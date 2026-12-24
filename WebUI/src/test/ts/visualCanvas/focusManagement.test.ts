@@ -211,6 +211,23 @@ describe("focusManagement — focusable discovery", () => {
     ]);
   });
 
+  it("excludes nested contenteditable regions without an explicit tabindex", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const outer = document.createElement("div");
+    outer.setAttribute("contenteditable", "true");
+    container.appendChild(outer);
+    const nestedImplicit = document.createElement("div");
+    nestedImplicit.setAttribute("contenteditable", "true");
+    outer.appendChild(nestedImplicit);
+    const nestedExplicit = document.createElement("div");
+    nestedExplicit.setAttribute("contenteditable", "true");
+    nestedExplicit.setAttribute("tabindex", "0");
+    outer.appendChild(nestedExplicit);
+
+    expect(getFocusableElements(container)).toEqual([outer, nestedExplicit]);
+  });
+
   it("checks tabbability of individual elements", () => {
     const button = document.createElement("button");
     document.body.appendChild(button);

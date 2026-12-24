@@ -148,6 +148,18 @@ function isElementHidden(element: HTMLElement): boolean {
   return false;
 }
 
+function isInsideEditableAncestor(element: HTMLElement): boolean {
+  let current: Element | null = element.parentElement;
+  while (current != null) {
+    const editable = current.getAttribute("contenteditable");
+    if (editable !== null) {
+      return editable.toLowerCase() !== "false";
+    }
+    current = current.parentElement;
+  }
+  return false;
+}
+
 /**
  * True when {@code element} is enabled, visible enough to receive focus,
  * and part of the document tab order (not {@code tabindex="-1"}).
@@ -174,7 +186,10 @@ export function isTabbableElement(element: HTMLElement): boolean {
     contentEditable !== null &&
     contentEditable.toLowerCase() !== "false"
   ) {
-    return element.tabIndex >= 0 || !element.hasAttribute("tabindex");
+    if (element.hasAttribute("tabindex")) {
+      return element.tabIndex >= 0;
+    }
+    return !isInsideEditableAncestor(element);
   }
   return element.tabIndex >= 0;
 }
