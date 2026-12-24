@@ -402,7 +402,8 @@ public class PSAdminMessagesTmxParityTest {
    * plus the round-2 repairs on PR #8997 (Server Console command execution for Run / Running…,
    * scheduler Cron for Cron Expression, and package access visibility for Visibility),
    * plus the round-3 repairs on PR #8997 (scheduler Cron for Cron: — zh krone-currency and
-   * it chronology senses corrected — and Doctor repository-repair Fix for perc.ui.admin.doctor@Fix).
+   * it chronology senses corrected — Doctor repository-repair Fix for perc.ui.admin.doctor@Fix,
+   * and doctor Item aligned to the merged #8995 canonical Élément family on rebase).
    */
   private static final Map<String, Map<String, String>> SENSE_PINS =
       Map.ofEntries(
@@ -771,6 +772,16 @@ public class PSAdminMessagesTmxParityTest {
             Map.entry("pl", "Problemy"),
             Map.entry("sv", "Problem"),
             Map.entry("uk", "Проблеми")
+          )
+      ),
+      Map.entry(
+      "Item",
+          Map.ofEntries(
+            Map.entry("fr", "Élément"),
+            Map.entry("it", "Elemento"),
+            Map.entry("pl", "Element"),
+            Map.entry("zh-cn", "项目"),
+            Map.entry("zh-tw", "項目")
           )
       ),
       Map.entry(
