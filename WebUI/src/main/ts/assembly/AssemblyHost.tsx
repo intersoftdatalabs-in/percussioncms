@@ -1906,6 +1906,7 @@ export function AssemblyHost({
       setFieldNoticeRole("status");
       setFieldNotice(message(ASSEMBLY_MSG.FIELD_SAVED));
       clearAutosavedEditorDraft(autosaveStore, ownerId);
+      pendingRestoreDraftRef.current = null;
       setDirtyFieldNames([]);
       setAutosaveNotice(null);
       setAutosaveDiscarded(false);
@@ -1978,6 +1979,7 @@ export function AssemblyHost({
     setFieldNotice(null);
     setFieldNoticeRole("status");
     setRichField(null);
+    pendingRestoreDraftRef.current = null;
     clearAutosavedEditorDraft(autosaveStore, ownerId);
     setDirtyFieldNames([]);
     setAutosaveNotice(null);
@@ -1990,10 +1992,16 @@ export function AssemblyHost({
       return;
     }
     pendingRestoreDraftRef.current = { ...autosaveNotice.draft };
-    applyOverlayDraft(
+    const applied = applyOverlayDraft(
       [getPreviewDocument(frameRef.current), fieldBarNode()],
       pendingRestoreDraftRef.current,
     );
+    // Consume the pending draft once it lands on painted controls; keeping
+    // it armed would let a later repaint resurrect values the author has
+    // since discarded or saved over.
+    if (applied.length > 0) {
+      pendingRestoreDraftRef.current = null;
+    }
     setAutosaveNotice(null);
     setAutosaveDiscarded(false);
     syncSessionDraft();
@@ -2004,6 +2012,7 @@ export function AssemblyHost({
     if (contentId == null) {
       return;
     }
+    pendingRestoreDraftRef.current = null;
     clearAutosavedEditorDraft(autosaveStore, String(contentId));
     setAutosaveNotice(null);
     setAutosaveDiscarded(true);
@@ -2762,6 +2771,12 @@ export function AssemblyHost({
                     />
                   ) : field.kind === "singlechoice" ? (
                     <select
+                      // Remount when the async catalog lands: defaultValue only
+                      // applies on mount, and the fallback-only options are
+                      // replaced by catalog options (Codex P1 regression).
+                      key={`singlechoice-${field.name}-${(field.choices ?? [])
+                        .map((choice) => choice.value)
+                        .join("\u0001")}`}
                       className={styles.fieldEdit}
                       defaultValue={field.value}
                       data-assembly-field={field.name}
@@ -2788,6 +2803,12 @@ export function AssemblyHost({
                     </select>
                   ) : field.kind === "multichoice" ? (
                     <select
+                      // Remount when the async catalog lands so the stored
+                      // selection reapplies instead of silently clearing
+                      // (Codex P1 regression).
+                      key={`multichoice-${field.name}-${(field.choices ?? [])
+                        .map((choice) => choice.value)
+                        .join("\u0001")}`}
                       className={styles.fieldEdit}
                       multiple
                       defaultValue={

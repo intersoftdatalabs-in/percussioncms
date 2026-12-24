@@ -328,6 +328,136 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
     });
   });
 
+  it("preserves stored multi-choice selections when the catalog arrives (Codex P1)", async () => {
+    const payload: ItemEditorFields = {
+      ...pageFields,
+      fields: [
+        { name: "displaytitle", value: "Welcome" },
+        { name: "audience", value: "a\nb" },
+      ],
+    };
+    const schema: ContentTypeFieldSummary[] = [
+      { name: "displaytitle", label: "Title", control: "sys_EditBox" },
+      { name: "audience", label: "Audience", control: "sys_DropDownMultiple" },
+    ];
+    let resolveChoices: (options: { value: string; label: string }[]) => void =
+      () => {};
+    const loadChoices = vi.fn(
+      () =>
+        new Promise<{ value: string; label: string }[]>((resolve) => {
+          resolveChoices = resolve;
+        }),
+    );
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadFields: vi.fn().mockResolvedValue(payload),
+        loadType: vi.fn().mockResolvedValue({ fields: schema }),
+        loadChoices,
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-overlay-field-audience")).toBeTruthy();
+    });
+    // Re-query on every read: the select remounts when the catalog lands.
+    const currentSelect = () =>
+      screen.getByTestId(
+        "assembly-overlay-field-audience",
+      ) as HTMLSelectElement;
+    const selectedValues = () =>
+      [...currentSelect().selectedOptions].map((option) => option.value);
+    expect(selectedValues()).toEqual(["a", "b"]);
+    resolveChoices([
+      { value: "a", label: "A" },
+      { value: "b", label: "B" },
+      { value: "c", label: "C" },
+    ]);
+    await waitFor(() => {
+      expect(currentSelect().querySelector('option[value="c"]')).toBeTruthy();
+    });
+    expect(selectedValues()).toEqual(["a", "b"]);
+  });
+
+  it("does not reapply a restored draft after cancel and repaint (Codex P2)", async () => {
+    const storage = fakeStorage();
+    storage.map.set(
+      "perc-editor-autosave-42",
+      JSON.stringify({
+        version: 1,
+        contentId: "42",
+        savedAt: "2026-12-24T00:00:00.000Z",
+        revision: 3,
+        draft: { displaytitle: "Draft title" },
+      }),
+    );
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        autosaveStorage: storage,
+        fetchPreview: vi.fn().mockImplementation((_c: number, t: number) =>
+          Promise.resolve({
+            previewUrl: `/assembler/render?sys_contentid=42&sys_template=${t}`,
+            contentId: 42,
+            templateId: t,
+            revision: 1,
+          }),
+        ),
+        loadTemplates: vi.fn().mockResolvedValue([
+          {
+            name: "rffPgGeneric",
+            label: "Generic Page",
+            url: "../assembler/render?sys_template=7",
+            sortRank: 0,
+            menuType: "MENUITEM",
+          },
+          {
+            name: "rffPgAlt",
+            label: "Alt Page",
+            url: "../assembler/render?sys_template=9",
+            sortRank: 1,
+            menuType: "MENUITEM",
+          },
+        ]),
+      }),
+    );
+    await awaitTitleField();
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-autosave-banner")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-autosave-restore"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("assembly-overlay-field-displaytitle") as HTMLInputElement)
+          .value,
+      ).toBe("Draft title");
+    });
+    fireEvent.click(screen.getByTestId("assembly-field-cancel"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("assembly-overlay-field-displaytitle") as HTMLInputElement)
+          .value,
+      ).toBe("Welcome");
+    });
+    // A template switch forces a repaint; the discarded draft must not return.
+    fireEvent.change(screen.getByTestId("assembly-template-select"), {
+      target: { value: "9" },
+    });
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-preview-frame")
+          .getAttribute("src"),
+      ).toContain("sys_template=9");
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("assembly-overlay-field-displaytitle") as HTMLInputElement)
+          .value,
+      ).toBe("Welcome");
+    });
+    expect(screen.getByTestId("assembly-session-clean")).toBeTruthy();
+  });
+
   it("edits image alt text and choice fields inline with validation (T013)", async () => {
     const payload: ItemEditorFields = {
       ...pageFields,

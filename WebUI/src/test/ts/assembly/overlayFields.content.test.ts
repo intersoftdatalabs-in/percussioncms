@@ -18,10 +18,12 @@
 import { describe, expect, it } from "vitest";
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
 import {
+  applyFieldOverlay,
   applyOverlayDraft,
   blankRequiredChoiceFieldNames,
   blankRequiredImageAltFieldNames,
   contentOverlayFields,
+  isPreviewPaintableKind,
   nulChoiceFieldNames,
   nulImageAltFieldNames,
   readOverlayEdits,
@@ -167,6 +169,37 @@ describe("choice and image-alt validation", () => {
     ).toEqual(["heroImage_alt"]);
     expect(nulChoiceFieldNames(fields, [])).toEqual([]);
     expect(nulImageAltFieldNames(fields, [])).toEqual([]);
+  });
+});
+
+describe("preview painting exclusions (Codex P2 regression)", () => {
+  it("keeps choice and image-alt fields in the field bar, never contenteditable", () => {
+    expect(isPreviewPaintableKind("singlechoice")).toBe(false);
+    expect(isPreviewPaintableKind("multichoice")).toBe(false);
+    expect(isPreviewPaintableKind("imagealt")).toBe(false);
+    expect(isPreviewPaintableKind("text")).toBe(true);
+
+    const root = document.createElement("div");
+    root.innerHTML = `
+      <div data-perc-field="layoutKind">narrow</div>
+      <div data-perc-field="heroImage_alt">Team photo</div>
+      <h1 data-perc-field="displaytitle">Welcome</h1>
+    `;
+    const fields = contentOverlayFields(basePayload, schema);
+    const hits = applyFieldOverlay(root, fields, "42");
+    expect(hits.map((hit) => hit.name)).toEqual(["displaytitle"]);
+    const choiceNode = root.querySelector(
+      '[data-perc-field="layoutKind"]',
+    ) as HTMLElement;
+    expect(choiceNode.getAttribute("data-assembly-field")).toBeNull();
+    expect(choiceNode.getAttribute("contenteditable")).toBeNull();
+    expect(String(choiceNode.contentEditable ?? "")).not.toBe("true");
+    const altNode = root.querySelector(
+      '[data-perc-field="heroImage_alt"]',
+    ) as HTMLElement;
+    expect(altNode.getAttribute("data-assembly-field")).toBeNull();
+    expect(altNode.getAttribute("contenteditable")).toBeNull();
+    expect(String(altNode.contentEditable ?? "")).not.toBe("true");
   });
 });
 

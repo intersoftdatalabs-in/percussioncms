@@ -1957,6 +1957,24 @@ export function repaintFieldOverlay(
   return { hits, preserved: prior.length > 0 };
 }
 
+/**
+ * Field kinds that stay in the host field bar and never paint onto preview
+ * nodes (spec 998 T013): choice catalogs need a real picker (a generic
+ * contenteditable would accept arbitrary text the catalog never offered),
+ * and image alt text edits its {@code <image>_alt} sibling from the bar,
+ * mirroring the Content Editor form rows.
+ */
+const BAR_ONLY_OVERLAY_KINDS: ReadonlySet<OverlayFieldKind> = new Set([
+  "singlechoice",
+  "multichoice",
+  "imagealt",
+]);
+
+/** True when a field kind paints inline controls onto preview nodes. */
+export function isPreviewPaintableKind(kind: OverlayFieldKind): boolean {
+  return !BAR_ONLY_OVERLAY_KINDS.has(kind);
+}
+
 export function applyFieldOverlay(
   root: ParentNode,
   fields: OverlayField[],
@@ -1964,10 +1982,13 @@ export function applyFieldOverlay(
 ): OverlayFieldHit[] {
   stripLeftoverAaChrome(root);
   clearFieldOverlay(root);
-  const hits = mapAssembledFieldElements(root, fields, ownerId);
+  const paintable = fields.filter((field) =>
+    isPreviewPaintableKind(field.kind),
+  );
+  const hits = mapAssembledFieldElements(root, paintable, ownerId);
   for (const hit of hits) {
     const html = hit.element as HTMLElement;
-    const field = fields.find((row) => row.name === hit.name);
+    const field = paintable.find((row) => row.name === hit.name);
     if (field?.kind === "link") {
       mountLinkInput(html, hit, field);
       continue;
