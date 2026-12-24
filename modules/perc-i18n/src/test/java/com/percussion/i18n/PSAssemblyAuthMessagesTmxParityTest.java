@@ -49,7 +49,8 @@ import org.xml.sax.InputSource;
  * namespaces in {@code CmsUi.tmx} (issue #8833, parent #4530).
  *
  * <p>On {@code main} prior to #8833, all 121 {@code perc.ui.assembly*} and 78 {@code
- * perc.ui.auth*} translation units carried no non-English segment at all. This test pins the
+ * perc.ui.auth*} translation units carried no non-English segment at all (#9017 later backfilled
+ * the 18 unified-session assembly keys from #9014, taking the assembly count to 139). This test pins the
  * #8833 backfill: every TU in scope must ship a non-blank segment for {@code en-us} and for each
  * of the 21 ship-matrix non-en locales (same {@code REQUIRED_NON_EN_LOCALES} contract as {@code
  * PSDesignMessagesTmxParityTest}), with message placeholders ({@code {0}}, {@code {1}})
@@ -96,7 +97,7 @@ public class PSAssemblyAuthMessagesTmxParityTest {
     long assemblyCount =
         segsByTuid.keySet().stream().filter(t -> t.startsWith(ASSEMBLY_PREFIX)).count();
     long authCount = segsByTuid.keySet().stream().filter(t -> t.startsWith(AUTH_PREFIX)).count();
-    assertEquals(121, assemblyCount, "perc.ui.assembly* TU count changed (#8833 scope)");
+    assertEquals(139, assemblyCount, "perc.ui.assembly* TU count changed (#8833/#9017 scope)");
     assertEquals(78, authCount, "perc.ui.auth* TU count changed (#8833 scope)");
   }
 
