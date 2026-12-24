@@ -20,9 +20,9 @@
 
 ## Phase 3 — Page Visual Editor (Content / Layout / Style)
 
-- [ ] **T011**: Unify checkout, dirty-state, autosave, and save/check-in state between `WebUI/src/main/ts/assembly/AssemblyHost.tsx` and `WebUI/src/main/ts/editor/` helpers (`editorCheckout.ts`, `editorSave.ts`, `editorAutosave.ts`).
-- [ ] **T012**: Add CM1-parity **Content / Layout / Style** mode tabs to `AssemblyHost.tsx` with Vitest tests and i18n keys (`ASSEMBLY_MSG` / `EDITOR_MSG`).
-- [ ] **T013**: Complete **Content** mode inline editing for rich HTML (`RichTextToolbar.tsx`/TipTap), images (with alt text via `imageAlt.ts`), raw HTML, and custom widget fields with validation and discard support.
+- [x] **T011**: Unify checkout, dirty-state, autosave, and save/check-in state between `WebUI/src/main/ts/assembly/AssemblyHost.tsx` and `WebUI/src/main/ts/editor/` helpers (`editorCheckout.ts`, `editorSave.ts`, `editorAutosave.ts`). *(#8966: `assemblyEditorSession.ts` + session strip; dirty-guarded check-in, autosave draft restore, shared lock/save error classifiers.)*
+- [x] **T012**: Add CM1-parity **Content / Layout / Style** mode tabs to `AssemblyHost.tsx` with Vitest tests and i18n keys (`ASSEMBLY_MSG` / `EDITOR_MSG`). *(#8966: tablist with keyboard travel and `?mode=` deep link; Layout hosts the slot bar, Style placeholder owned by #8967 T014–T015.)*
+- [x] **T013**: Complete **Content** mode inline editing for rich HTML (`RichTextToolbar.tsx`/TipTap), images (with alt text via `imageAlt.ts`), raw HTML, and custom widget fields with validation and discard support. *(#8966: managed image-alt rows + single/multi-choice fields inline with required/NUL validation; discard/autosave in the unified session.)*
 - [ ] **T014**: Implement **Layout** mode page-level region/widget overrides in unlocked template regions (preserving locked template regions as read-only) with save persistence and unit tests.
 - [ ] **T015**: Implement **Style** mode CSS class/override controls and theme preview for pages.
 - [ ] **T016**: Wire `EditorPageMetadataPanel.tsx`, `EditorWorkflowPanel.tsx`, `EditorPublishNowDialog.tsx`, and `AssemblyCompareHost.tsx` cleanly into the visual page editor chrome.
