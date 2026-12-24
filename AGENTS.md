@@ -12,6 +12,16 @@ This project follows the Universal Code v1.0.2 - read docs/policies/UC-EMBED-v1.
 
 This repository is a large mono-repo with many modules.  This code base has a lot of history and is currently in the process of being modernized and refactored; Do not assume that all code is up to date with current best practices.  When making code changes, follow these guidelines:
 
+## PRISM Governance
+
+This repository instantiates the portable **PRISM** governance model:
+
+- Method (why): `docs/prism/PRISM-METHOD.md`
+- Workflow (how, Phases 0–7 / steps 1–36): `docs/prism/PRISM-WORKFLOW.md`
+- Filled Annex for this repository (commands, paths, tools): `docs/prism/PRISM-ANNEX-percussioncms.md`
+
+On conflict: Universal Code (`docs/policies/UC-EMBED-v1.0.2.md`, verified via `python3 scripts/night-seed-worktree.py --verify-uc <worktree>`) → this contract (`AGENTS.md` / local / module overrides) → PRISM.
+
 ## Human review of agent rules (HARD GATE — read first)
 
 **The human owner reviews every rule change before it is committed.** Agents may draft or propose instruction updates; they must **not** commit, push, or open/update a PR that ships rule changes until the human has explicitly reviewed and approved those rule diffs.
@@ -203,7 +213,7 @@ Tool-agnostic one-shot prompt: `modules/ai-shared-develop/src/main/resources/pro
 4. **Match production types and wiring in tests** — when faking statics, Spring beans, or config:
    * Use the **exact field/bean type** production uses (subclasses matter for `Field.set` and DI).
    * If production code is component-scanned into a shared test `ApplicationContext`, the test classpath must satisfy **every** new constructor/field injection that context will attempt — not only the class under test.
-5. **Verify at the blast-radius layer** — `cd` into **each changed module** and run standalone `…/mvnw clean install` (see **Pre-PR Maven verification**). A green focused `-Dtest=MyNewTest` is necessary but **not sufficient** when the module has shared Spring/CXF contexts or broad Surefire suites.
+5. **Verify at the blast-radius layer** — `cd` into **each changed module** and run standalone `…/mvnw package` (or pass `-Dmaven.repo.local=<worktree>/tmp/m2-worktree/repository` if `install` is needed; see **Pre-PR Maven verification**). Reserve `clean install` into the shared local repository for the integration tip (PRISM Workflow step 35). A green focused `-Dtest=MyNewTest` is necessary but **not sufficient** when the module has shared Spring/CXF contexts or broad Surefire suites.
 6. **Read the first failure, not the cascade** — “failure threshold exceeded” / long lists of sibling tests are almost always **one** root cause earlier in the log (`No qualifying bean`, `BeanCreationException`, wrong type on reflective set, etc.).
 7. **Prefer general rules when documenting gaps** — if instructions missed a companion, fix the **change-class** rule (this section + module `AGENTS.md`), not only a ticket-specific footnote. **Rule file commits still require human review** (see top of this file).
 
@@ -337,13 +347,13 @@ Adapt the comment style for `//`, `#`, or XML `<!-- -->` as appropriate. Prefer 
 
 ## Pre-PR Maven verification (HARD GATE)
 
-**Before** opening or updating a GitHub PR (and before treating a change set as “done”), agents **MUST** run a real Maven **clean install** against every module whose sources, tests, resources, or `pom.xml` they changed. Partial compiles, IDE “make project”, or “tests only on one class” are **not** a substitute.
+**Before** opening or updating a GitHub PR (and before treating a change set as “done”), agents **MUST** run a real Maven **`package`** build (outputs in workspace `target/`; do not publish feature-branch SNAPSHOTs into the shared `~/.m2`) against every module whose sources, tests, resources, or `pom.xml` they changed. If a seat must run `install` (e.g., cross-module change where B depends on A), isolate it with `-Dmaven.repo.local=<worktree>/tmp/m2-worktree/repository` (seeded by `scripts/night-seed-worktree.py --m2`). Reserve `clean install` into the shared local repository for the integration tip (PRISM Workflow step 35). Partial compiles, IDE “make project”, or “tests only on one class” are **not** a substitute.
 
 **Tiered verification (2026-12-01):** per-seat, affected test scope
-(`clean install -Dtest=<affected test classes>
+(`package -Dtest=<affected test classes>
 -Dsurefire.failIfNoSpecifiedTests=false`; Vitest: affected spec files)
 satisfies this gate for PR opening — never `-DskipTests` /
-`-Dmaven.test.skip` / compile-only. The FULL suite for every changed
+`-Dmaven.test.skip` / compile-only. The FULL `clean install` suite for every changed
 module runs at cycle-verify on the integration tip, which re-proves the
 change in full before the cycle closes. Excluded from tiering: changes
 touching shared Spring/CXF application contexts, component-scanned beans,

@@ -343,3 +343,105 @@ def test_write_worktree_maven_config_and_git_exclude_idempotent(tmp_path: Path) 
 
     status = subprocess.run(["git", "-C", str(wt), "status", "--porcelain"], check=True, capture_output=True, text=True)
     assert status.stdout.strip() == ""
+
+
+def _create_uc_files(worktree: Path) -> None:
+    embed = worktree / "docs" / "policies" / "UC-EMBED-v1.0.2.md"
+    signers = worktree / ".hashseal" / "allowed_signers"
+    embed.parent.mkdir(parents=True, exist_ok=True)
+    signers.parent.mkdir(parents=True, exist_ok=True)
+    embed.write_text("# UC\n", encoding="utf-8")
+    signers.write_text("signer ssh-ed25519 AAAA\n", encoding="utf-8")
+
+
+def test_verify_uc_seal_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load_module()
+    wt = _plain_worktree(tmp_path)
+    _create_uc_files(wt)
+
+    recorded: dict[str, object] = {}
+
+    def fake_run(cmd, **kwargs):
+        recorded["cmd"] = cmd
+        recorded["kwargs"] = kwargs
+        return subprocess.CompletedProcess(cmd, 0, stdout="HashSeal check passed: 1 file(s) ok\n", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    ok, msg = mod.verify_uc_seal(wt)
+    assert ok is True
+    assert "HashSeal check passed" in msg
+    assert recorded["cmd"] == [
+        "hashseal",
+        "check",
+        "--require-signature",
+        "--allowed-signers",
+        str(mod.UC_ALLOWED_SIGNERS_RELPATH),
+        str(mod.UC_EMBED_RELPATH),
+    ]
+    assert recorded["kwargs"]["shell"] is False
+    assert recorded["kwargs"]["cwd"] == str(wt)
+
+
+def test_verify_uc_seal_missing_embed(tmp_path: Path) -> None:
+    mod = _load_module()
+    wt = _plain_worktree(tmp_path)
+    signers = wt / ".hashseal" / "allowed_signers"
+    signers.parent.mkdir(parents=True, exist_ok=True)
+    signers.write_text("signer ssh-ed25519 AAAA\n", encoding="utf-8")
+
+    ok, msg = mod.verify_uc_seal(wt)
+    assert ok is False
+    assert "missing Universal Code embed" in msg
+
+
+def test_verify_uc_seal_missing_signers(tmp_path: Path) -> None:
+    mod = _load_module()
+    wt = _plain_worktree(tmp_path)
+    embed = wt / "docs" / "policies" / "UC-EMBED-v1.0.2.md"
+    embed.parent.mkdir(parents=True, exist_ok=True)
+    embed.write_text("# UC\n", encoding="utf-8")
+
+    ok, msg = mod.verify_uc_seal(wt)
+    assert ok is False
+    assert "missing allowed signers file" in msg
+
+
+def test_verify_uc_seal_nonzero_exit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load_module()
+    wt = _plain_worktree(tmp_path)
+    _create_uc_files(wt)
+
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="signature verification failed\n")
+
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    ok, msg = mod.verify_uc_seal(wt)
+    assert ok is False
+    assert "signature verification failed" in msg
+
+
+def test_verify_uc_seal_missing_binary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load_module()
+    wt = _plain_worktree(tmp_path)
+    _create_uc_files(wt)
+
+    def fake_run(cmd, **kwargs):
+        raise FileNotFoundError("No such file or directory: 'hashseal'")
+
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    ok, msg = mod.verify_uc_seal(wt)
+    assert ok is False
+    assert "hashseal binary not found" in msg
+
+
+def test_cli_verify_uc_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load_module()
+    wt = _plain_worktree(tmp_path)
+    primary = tmp_path / "primary"
+    primary.mkdir()
+
+    monkeypatch.setattr(mod, "verify_uc_seal", lambda *a, **k: (True, "HashSeal check passed"))
+    assert mod.main(["--verify-uc", "--primary", str(primary), str(wt)]) == 0
+
+    monkeypatch.setattr(mod, "verify_uc_seal", lambda *a, **k: (False, "bad signature"))
+    assert mod.main(["--verify-uc", "--primary", str(primary), str(wt)]) == mod.EXIT_UC_SEAL_FAILED
