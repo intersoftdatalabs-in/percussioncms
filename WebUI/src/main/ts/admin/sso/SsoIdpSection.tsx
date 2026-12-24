@@ -44,11 +44,11 @@ function isSafeServiceUrl(value: string): boolean {
     if (url.protocol === "https:") {
       return true;
     }
+    // Browser URL.hostname retains IPv6 brackets ("[::1]"); normalize before comparing.
+    const host = url.hostname.replace(/^\[|\]$/g, "");
     return (
       url.protocol === "http:" &&
-      (url.hostname === "localhost" ||
-        url.hostname === "127.0.0.1" ||
-        url.hostname === "::1")
+      (host === "localhost" || host === "127.0.0.1" || host === "::1")
     );
   } catch {
     return false;

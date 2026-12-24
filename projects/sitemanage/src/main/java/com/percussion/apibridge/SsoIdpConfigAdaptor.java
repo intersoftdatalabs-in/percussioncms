@@ -179,7 +179,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   }
 
   private SsoIdpConfig saveConfigLocked(String key, SsoIdpConfig body) {
-    Map<String, StoredIdp> registry = readRegistry();
+    Map<String, StoredIdp> registry = readRegistryStrict();
     StoredIdp existing = registry.get(key);
     if (existing != null && existing.type() != body.getType()) {
       throw new IllegalArgumentException(TYPE_CHANGE_FORBIDDEN);
@@ -237,7 +237,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     requireAdmin(ADMIN_REQUIRED_DELETE);
     String key = normalizeId(id);
     synchronized (registryLock) {
-      Map<String, StoredIdp> registry = readRegistry();
+      Map<String, StoredIdp> registry = readRegistryStrict();
       // Remove before writing: an unknown id leaves the registry file untouched (404, fail
       // closed) instead of rewriting it. Inside registryLock so a concurrent save cannot be
       // undone by a stale snapshot (Codex P2, #8978).
@@ -414,7 +414,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         return true;
       }
       if ("http".equals(scheme)) {
+        // URI.getHost() may retain IPv6 brackets ("[::1]"); normalize before comparing.
         String host = uri.getHost().toLowerCase(Locale.ROOT);
+        if (host.startsWith("[") && host.endsWith("]")) {
+          host = host.substring(1, host.length() - 1);
+        }
         return host.equals("localhost") || host.equals("127.0.0.1") || host.equals("::1");
       }
       return false;
@@ -581,6 +585,46 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       log.error("SSO IdP registry unreadable, treating as empty", e);
       return new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     }
+  }
+
+  /**
+   * Registry read for mutations. Unlike {@link #readRegistry()}, an existing-but-unreadable or
+   * malformed file is a hard failure (500): overwriting it from an empty snapshot would silently
+   * destroy every previously configured provider and secret (Codex round-4 P2, #8978). An absent
+   * file is still an empty registry.
+   */
+  Map<String, StoredIdp> readRegistryStrict() {
+    Path file = registryFile.get();
+    if (file == null) {
+      throw new WebApplicationException(
+          "SSO identity provider registry location unavailable",
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+    if (!Files.isRegularFile(file)) {
+      return new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    }
+    try {
+      return parseRegistryTextStrict(Files.readString(file, StandardCharsets.UTF_8));
+    } catch (IOException | RuntimeException e) {
+      log.error("SSO IdP registry unreadable; refusing mutation", e);
+      throw new WebApplicationException(
+          "SSO identity provider registry is unreadable; refusing to overwrite it",
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  static Map<String, StoredIdp> parseRegistryTextStrict(String text) {
+    Map<String, StoredIdp> out = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    if (text == null || text.isBlank()) {
+      return out;
+    }
+    JsonNode providers = MAPPER.readTree(text).get("providers");
+    if (providers == null || !providers.isObject()) {
+      throw new IllegalStateException("SSO IdP registry has no providers object");
+    }
+    providers.properties().forEach(e -> parseStoredEntry(e.getKey(), e.getValue()).ifPresent(
+        entry -> out.put(entry.getKey(), entry.getValue())));
+    return out;
   }
 
   private Path registryFileOrWarn() {

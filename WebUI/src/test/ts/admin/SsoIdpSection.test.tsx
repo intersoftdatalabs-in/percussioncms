@@ -147,6 +147,51 @@ describe("SsoIdpSection", () => {
     expect(api.fetchSsoIdpConfigs).toHaveBeenCalledTimes(2);
   });
 
+  it("accepts a bracketed IPv6 loopback issuer (Codex round-4 P2)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "mock6" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "http://[::1]:8180" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-id"), {
+      target: { value: "cms" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-secret"), {
+      target: { value: "dev-secret" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("sso-idp-form-errors")).toBeNull();
+  });
+
+  it("preserves significant whitespace in the client secret on save", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "spaced" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://idp.example.com" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-id"), {
+      target: { value: "cms" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-secret"), {
+      target: { value: "  spaced-secret  " },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.clientSecret).toBe("  spaced-secret  ");
+  });
+
   it("edit leaves the secret blank (keep stored) and shows the keep hint", async () => {
     render(<SsoIdpSection />);
     fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));

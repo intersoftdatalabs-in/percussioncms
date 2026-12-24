@@ -306,6 +306,32 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void corruptRegistryRefusesMutationsWithoutOverwriting() throws Exception {
+    // Codex round-4 P2 (#8978): a malformed existing registry must never be replaced
+    // from an empty snapshot — that would destroy all providers and secrets.
+    String corrupt = "not-json{{{";
+    Files.writeString(registryFile.get(), corrupt, StandardCharsets.UTF_8);
+
+    WebApplicationException saveEx =
+        assertThrows(WebApplicationException.class, () -> adaptor.saveConfig("okta", oidcBody()));
+    assertEquals(500, saveEx.getResponse().getStatus());
+
+    WebApplicationException deleteEx =
+        assertThrows(WebApplicationException.class, () -> adaptor.deleteConfig("okta"));
+    assertEquals(500, deleteEx.getResponse().getStatus());
+
+    assertEquals(corrupt, Files.readString(registryFile.get(), StandardCharsets.UTF_8));
+  }
+
+  @Test
+  void ipv6LoopbackHttpIssuerAccepted() {
+    // Codex round-4 P2 (#8978): URI.getHost() retains IPv6 brackets ("[::1]").
+    SsoIdpConfig body = oidcBody();
+    body.setIssuer("http://[::1]:8180");
+    assertEquals("http://[::1]:8180", adaptor.saveConfig("mock6", body).getIssuer());
+  }
+
+  @Test
   void concurrentSavesDoNotLoseUpdates() throws Exception {
     // Codex P2 (#8978): without transaction locking, concurrent saves read independent
     // snapshots and the last writer silently drops the others' providers.
