@@ -87,6 +87,24 @@ describe("advance / back / isFinalStep / currentStepId", () => {
     expect(currentStepId(w)).toBe("source");
     expect(currentStepId({ ...w, current: 2 })).toBe("options");
   });
+
+  it("currentStepId throws when the current index points past the steps", () => {
+    const w = { ...createWizard(steps), current: 99 };
+    expect(() => currentStepId(w)).toThrow(/no current step/);
+  });
+
+  it("isFinalStep is false at the last step while a submit is in flight", () => {
+    const w = { ...createWizard(steps), current: 3, submitting: true };
+    expect(isFinalStep(w)).toBe(false);
+  });
+
+  it("back keeps non-navigation state and does not mutate the source state", () => {
+    const w = { ...createWizard(steps), current: 2 };
+    const moved = back(w);
+    expect(moved.current).toBe(1);
+    expect(moved.steps).toBe(w.steps);
+    expect(w.current).toBe(2);
+  });
 });
 
 describe("finishWizard / resetWizard / isFinished", () => {

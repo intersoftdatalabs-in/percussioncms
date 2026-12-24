@@ -138,8 +138,21 @@ describe("canPasteInto (FR-016 read-only-without-rights gate)", () => {
     const cb = setClipboard(EMPTY_CLIPBOARD, "copy", [
       item({ id: "a", sourceAccessLevel: "VIEW" }),
       item({ id: "b", sourceAccessLevel: "READ" }),
+      item({ id: "c", sourceAccessLevel: "WRITE" }),
+      item({ id: "d", sourceAccessLevel: "ADMIN" }),
     ]);
     expect(canPasteInto(cb, "ADMIN")).toBe(true);
+  });
+
+  it("returns false when any item has an unrecognized source access level", () => {
+    const cb = setClipboard(EMPTY_CLIPBOARD, "copy", [
+      item({ id: "a", sourceAccessLevel: "VIEW" }),
+      item({
+        id: "b",
+        sourceAccessLevel: "NONE" as ClipboardItem["sourceAccessLevel"],
+      }),
+    ]);
+    expect(canPasteInto(cb, "ADMIN")).toBe(false);
   });
 });
 
