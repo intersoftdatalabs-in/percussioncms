@@ -34,12 +34,19 @@ checkout — no git hook required.
   ``~/.m2`` and poisons sibling cells. Seeding is marker-guarded and
   idempotent; ``--no-m2-seed`` creates the directory without copying.
 
+- ``--verify-uc`` (opt-in, PRISM Step 4) checks the vendored Universal
+  Code embed signature against ``.hashseal/allowed_signers`` using
+  ``hashseal check --require-signature``. Exits 3 if the embed, signer
+  key, or ``hashseal`` binary is missing, times out, or fails
+  verification.
+
 ## Usage
 
     python3 scripts/night-seed-worktree.py <worktree>
     python3 scripts/night-seed-worktree.py --check <worktree>
     python3 scripts/night-seed-worktree.py --overwrite <worktree>
     python3 scripts/night-seed-worktree.py --m2 <worktree>
+    python3 scripts/night-seed-worktree.py --verify-uc <worktree>
     eval "$(python3 scripts/night-seed-worktree.py --m2 <worktree>)"
 """
 from __future__ import annotations
@@ -76,6 +83,56 @@ _SKIP_DIRS = frozenset(
 
 # --check: primary has AGENTS.local.md but the worktree still does not.
 EXIT_CHECK_FAILED = 2
+
+# --verify-uc: Universal Code embed seal verification failed (PRISM Step 4).
+UC_EMBED_RELPATH = Path("docs") / "policies" / "UC-EMBED-v1.0.2.md"
+UC_ALLOWED_SIGNERS_RELPATH = Path(".hashseal") / "allowed_signers"
+EXIT_UC_SEAL_FAILED = 3
+
+
+def verify_uc_seal(worktree: Path, hashseal_bin: str = "hashseal") -> tuple[bool, str]:
+    """Verify the vendored Universal Code embed seal against the pinned signer key.
+
+    Runs ``hashseal check --require-signature --allowed-signers ... <embed>``
+    inside ``worktree`` with ``shell=False``. Returns ``(ok, message)``.
+    """
+    worktree = Path(worktree)
+    embed = worktree / UC_EMBED_RELPATH
+    signers = worktree / UC_ALLOWED_SIGNERS_RELPATH
+    if not embed.is_file():
+        return False, f"missing Universal Code embed: {UC_EMBED_RELPATH.as_posix()}"
+    if not signers.is_file():
+        return False, f"missing allowed signers file: {UC_ALLOWED_SIGNERS_RELPATH.as_posix()}"
+
+    cmd = [
+        hashseal_bin,
+        "check",
+        "--require-signature",
+        "--allowed-signers",
+        str(UC_ALLOWED_SIGNERS_RELPATH),
+        str(UC_EMBED_RELPATH),
+    ]
+    try:
+        completed = subprocess.run(
+            cmd,
+            cwd=str(worktree),
+            shell=False,
+            check=False,
+            timeout=30,
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError:
+        return False, f"hashseal binary not found: {hashseal_bin}"
+    except subprocess.TimeoutExpired:
+        return False, "hashseal check timed out after 30s"
+
+    stdout = completed.stdout.strip()
+    stderr = completed.stderr.strip()
+    if completed.returncode != 0:
+        detail = stderr or stdout or f"exit code {completed.returncode}"
+        return False, f"hashseal check failed: {detail}"
+    return True, stdout or "HashSeal check passed"
 
 
 def resolve_primary_checkout(repo: Path) -> Path:
@@ -318,6 +375,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Create the per-worktree repository without copying artifacts.",
     )
+    parser.add_argument(
+        "--verify-uc",
+        action="store_true",
+        help=(
+            "Verify the vendored Universal Code embed signature against "
+            ".hashseal/allowed_signers (PRISM Step 4); exits 3 on failure."
+        ),
+    )
     args = parser.parse_args(argv)
 
     worktree = args.worktree
@@ -359,6 +424,15 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return EXIT_CHECK_FAILED
+    if args.verify_uc:
+        ok, message = verify_uc_seal(worktree)
+        if not ok:
+            print(
+                f"night-seed-worktree: STOP — Universal Code seal check failed: {message}",
+                file=sys.stderr,
+            )
+            return EXIT_UC_SEAL_FAILED
+        print(f"night-seed-worktree: {message}")
     if args.m2:
         try:
             repo, export = ensure_worktree_m2(
