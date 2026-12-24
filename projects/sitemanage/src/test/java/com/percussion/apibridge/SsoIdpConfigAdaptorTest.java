@@ -627,4 +627,37 @@ class SsoIdpConfigAdaptorTest {
               .contains("plain-secret-value"));
     }
   }
+
+  @Test
+  void loginSeamsReadWithoutAdminRoleAndRedactSecrets() {
+    SsoIdpConfig enabledOidc = oidcBody();
+    enabledOidc.setEnabled(true);
+    adaptor.saveConfig("okta", enabledOidc);
+    SsoIdpConfig disabled = oidcBody();
+    disabled.setEnabled(false);
+    adaptor.saveConfig("disabled-idp", disabled);
+    adaptor.saveConfig("saml-idp", samlBody());
+
+    SsoIdpConfigAdaptor nonAdmin =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> false, FAKE_CIPHER);
+
+    SsoIdpConfig found = nonAdmin.findConfigForLogin("okta").orElseThrow();
+    assertEquals("https://idp.example.com", found.getIssuer());
+    assertNull(found.getClientSecret(), "login seam must never expose the client secret");
+    assertEquals(Boolean.TRUE, found.getClientSecretConfigured());
+    assertEquals(Boolean.TRUE, found.getEnabled());
+
+    List<SsoIdpConfig> enabled = nonAdmin.listEnabledOidcProvidersForLogin();
+    assertEquals(1, enabled.size());
+    assertEquals("okta", enabled.get(0).getId());
+    assertNull(enabled.get(0).getClientSecret());
+
+    assertTrue(nonAdmin.findConfigForLogin("missing").isEmpty());
+    assertThrows(IllegalArgumentException.class, () -> nonAdmin.findConfigForLogin("../escape"));
+
+    // Admin-facing methods stay Admin-only (403).
+    WebApplicationException forbidden =
+        assertThrows(WebApplicationException.class, nonAdmin::listConfigs);
+    assertEquals(403, forbidden.getResponse().getStatus());
+  }
 }

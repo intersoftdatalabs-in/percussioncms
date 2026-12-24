@@ -1,0 +1,76 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.services.auth.sso;
+
+import java.util.List;
+
+/**
+ * OpenID Connect Authorization Code + PKCE (S256) login service (#8979, parent #8977 Track A).
+ *
+ * <p>Implementations live in {@code projects/sitemanage} (they consume the SSO IdP configuration
+ * registry and CMS role directory) and are resolved from the system servlet by bean name {@code
+ * sys_ssoOidcLoginService}. No implementation may issue a CMS session; the servlet finalizes
+ * sessions only after this contract returns a validated user/role mapping.
+ */
+public interface IPSSsoOidcLoginService {
+
+  /** Maximum age of a pending login state between login start and callback (10 minutes). */
+  long STATE_TTL_MILLIS = 10L * 60L * 1000L;
+
+  /**
+   * Enabled OIDC providers offered on the login page. Never exposes secrets, issuer internals, or
+   * disabled providers.
+   *
+   * @return summaries sorted by provider id, never {@code null}
+   */
+  List<PSSsoProviderSummary> listEnabledOidcProviders();
+
+  /**
+   * Begin an OIDC authorization-code + PKCE login: resolve provider metadata (discovery or
+   * admin overrides), generate single-use state/nonce/PKCE S256 verifier, and build the
+   * authorization URL the browser must visit.
+   *
+   * @param providerId configured OIDC provider id
+   * @param requestedRedirectUri callback URL derived from the incoming request; used only when
+   *     the provider has no explicit {@code redirectUri} configured
+   * @param postLoginRedirect validated post-login target to honor after success (may be blank)
+   * @param locale optional locale tag to apply on session finalization (may be null)
+   * @return authorization URL + pending state to store in the caller's HTTP session
+   * @throws PSSsoLoginException when the provider is missing/disabled/unsupported or discovery
+   *     fails
+   */
+  PSSsoLoginStart startLogin(
+      String providerId, String requestedRedirectUri, String postLoginRedirect, String locale)
+      throws PSSsoLoginException;
+
+  /**
+   * Complete an OIDC login: validate the pending state (provider, expiry), exchange the
+   * authorization code at the token endpoint with PKCE {@code code_verifier}, validate the ID
+   * token signature (JWKS) and {@code iss}/{@code aud}/{@code exp}/{@code nbf}/{@code nonce}, then
+   * map claims to a CMS user and roles (JIT provisioning or pre-provisioned matching).
+   *
+   * @param providerId provider id from the callback path
+   * @param code authorization code from the callback query
+   * @param storedState single-use pending state previously returned by {@link #startLogin}
+   * @return mapped CMS user + roles; never {@code null}
+   * @throws PSSsoLoginException on any validation/provisioning rejection (no session may be
+   *     issued)
+   */
+  PSSsoLoginResult completeLogin(String providerId, String code, PSSsoLoginState storedState)
+      throws PSSsoLoginException;
+}

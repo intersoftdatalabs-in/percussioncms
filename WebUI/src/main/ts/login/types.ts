@@ -44,6 +44,12 @@ export interface LocaleFormatBootstrap {
   calendar?: string;
 }
 
+/** Enabled OIDC provider offered on the login page (GET /auth/sso/providers). */
+export interface LoginSsoProvider {
+  id: string;
+  displayName: string;
+}
+
 export interface LoginBootstrap {
   /** Available CMS locales for the login form */
   locales: LoginLocaleOption[];

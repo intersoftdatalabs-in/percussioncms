@@ -16,8 +16,12 @@
  */
 
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { act, render, screen, fireEvent } from "@testing-library/react";
-import { LoginPage } from "@/login/LoginPage";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  LoginPage,
+  buildSsoLoginHref,
+  sanitizeSsoProviders,
+} from "@/login/LoginPage";
 import { __resetTmxLoaderCache } from "@/login/tmxLoader";
 import type { LoginBootstrap } from "@/login/types";
 
@@ -44,6 +48,7 @@ describe("LoginPage", () => {
       .querySelectorAll("script[data-perc-tmx-locale]")
       .forEach((s) => s.remove());
     __resetTmxLoaderCache();
+    vi.unstubAllGlobals();
   });
 
   it("applies text direction from localeFormat bootstrap", () => {
@@ -330,5 +335,76 @@ describe("LoginPage", () => {
       delete (window as { jQuery?: unknown }).jQuery;
       delete (window as { $?: unknown }).$;
     }
+  });
+
+  it("renders enabled OIDC provider buttons from GET /auth/sso/providers", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        providers: [
+          { id: "corp-oidc", displayName: "Corporate SSO" },
+          { id: "second", displayName: "Second IdP" },
+        ],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<LoginPage bootstrap={baseBootstrap} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-login-sso")).toBeDefined();
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/auth/sso/providers",
+      expect.objectContaining({ credentials: "same-origin" }),
+    );
+    const button = screen.getByTestId("perc-login-sso-corp-oidc");
+    expect(button.textContent).toContain("Corporate SSO");
+    expect(button.getAttribute("data-i18n-key")).toBe(
+      "perc.ui.login.modern@Sign in with",
+    );
+    const href = button.getAttribute("href") ?? "";
+    expect(href).toContain("/auth/sso/corp-oidc/login?");
+    const params = new URLSearchParams(href.split("?")[1]);
+    expect(params.get("sys_redirect")).toBe("/cm/app/spa.jsp?entry=home");
+    expect(params.get("j_locale")).toBe("en-us");
+    expect(screen.getByTestId("perc-login-sso-second")).toBeDefined();
+  });
+
+  it("fails soft and keeps local sign-in when the providers lookup fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network down")));
+    render(<LoginPage bootstrap={baseBootstrap} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-login-form")).toBeDefined();
+    });
+    expect(screen.queryByTestId("perc-login-sso")).toBeNull();
+  });
+
+  it("ignores malformed or unsafe provider entries", () => {
+    expect(
+      sanitizeSsoProviders({
+        providers: [
+          { id: "ok-1", displayName: "OK" },
+          { id: "../escape", displayName: "Bad id" },
+          { id: "no-name", displayName: "  " },
+          { id: "", displayName: "No id" },
+          "not-an-object",
+        ],
+      }),
+    ).toEqual([{ id: "ok-1", displayName: "OK" }]);
+    expect(sanitizeSsoProviders({ providers: "nope" })).toEqual([]);
+    expect(sanitizeSsoProviders(null)).toEqual([]);
+  });
+
+  it("encodes the provider id in the SSO login href", () => {
+    const href = buildSsoLoginHref(
+      "id with space/slash",
+      baseBootstrap,
+      "fr-fr",
+    );
+    expect(href).toContain(
+      `/auth/sso/${encodeURIComponent("id with space/slash")}/login?`,
+    );
+    expect(href).toContain("j_locale=fr-fr");
   });
 });

@@ -1072,6 +1072,11 @@
         <servlet-name>PSAuthServlet</servlet-name>
         <servlet-class>com.percussion.servlets.PSAuthServlet</servlet-class>
     </servlet>
+    <!-- #8979 OIDC authorization-code + PKCE login callback (public; /auth/* is anonymous) -->
+    <servlet>
+        <servlet-name>PSSsoAuthServlet</servlet-name>
+        <servlet-class>com.percussion.servlets.PSSsoAuthServlet</servlet-class>
+    </servlet>
     <servlet>
         <servlet-name>rxwebdav</servlet-name>
         <servlet-class>com.percussion.utils.spring.PSPassThruDispatcherServlet</servlet-class>
@@ -1212,6 +1217,10 @@
     <servlet-mapping>
         <servlet-name>PSAuthServlet</servlet-name>
         <url-pattern>/auth/*</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSSsoAuthServlet</servlet-name>
+        <url-pattern>/auth/sso/*</url-pattern>
     </servlet-mapping>
     
     <servlet-mapping>

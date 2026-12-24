@@ -36657,6 +36657,9 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.login.modern@Forgot username?">
       <tuv xml:lang="en-us"><seg>Forgot username?</seg></tuv>
     <tuv xml:lang="lou"><seg>Forgot username?</seg></tuv></tu>
+    <tu tuid="perc.ui.login.modern@Sign in with">
+      <tuv xml:lang="en-us"><seg>Sign in with</seg></tuv>
+    <tuv xml:lang="lou"><seg>Konekte avèk</seg></tuv></tu>
     <tu tuid="perc.ui.contentBrowser@Cancel">
       <tuv xml:lang="en-us"><seg>Cancel</seg></tuv>
     <tuv xml:lang="lou"><seg>Anulé</seg></tuv></tu>

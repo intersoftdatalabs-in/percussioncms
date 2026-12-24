@@ -1,0 +1,934 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.apibridge;
+
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.JWSVerifier;
+import com.nimbusds.jose.crypto.ECDSAVerifier;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jose.jwk.ECKey;
+import com.nimbusds.jose.jwk.JWK;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.util.Base64URL;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import com.percussion.rest.sso.ClaimRoleMapping;
+import com.percussion.rest.sso.SsoIdpConfig;
+import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
+import com.percussion.services.auth.sso.PSSsoLoginException;
+import com.percussion.services.auth.sso.PSSsoLoginException.ErrorCode;
+import com.percussion.services.auth.sso.PSSsoLoginResult;
+import com.percussion.services.auth.sso.PSSsoLoginStart;
+import com.percussion.services.auth.sso.PSSsoLoginState;
+import com.percussion.services.auth.sso.PSSsoProviderSummary;
+import com.percussion.system.utils.PSSiteManageBean;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.text.ParseException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.springframework.beans.factory.annotation.Autowired;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * OpenID Connect Authorization Code + PKCE (S256) sign-in service (#8979, parent #8977 Track A).
+ *
+ * <p>Uses the persisted SSO identity-provider configuration registry (#8978) and Nimbus JOSE+JWT
+ * for JWS/JWK verification (no custom cryptography). Flow:
+ *
+ * <ol>
+ *   <li>{@link #startLogin} resolves provider metadata from the configured issuer's {@code
+ *       /.well-known/openid-configuration} (admin endpoint overrides allowed), validates every URL
+ *       is https (or http loopback for local mock IdPs) and same-origin with the issuer, generates
+ *       single-use {@code state}, {@code nonce}, and a PKCE {@code code_verifier} (S256
+ *       challenge), and returns the IdP authorization URL.
+ *   <li>{@link #completeLogin} validates the pending state, exchanges the authorization code at
+ *       the token endpoint with the PKCE verifier and client secret, verifies the ID token
+ *       signature against the IdP JWKS and validates {@code iss}, {@code aud}, {@code exp},
+ *       {@code nbf}, and {@code nonce}, then maps claims to a CMS user and roles.
+ * </ol>
+ *
+ * <p>Claim mapping: CMS user name comes from the first usable claim in {@code preferred_username},
+ * {@code email}, {@code sub}. Roles come from the provider's configured {@link ClaimRoleMapping}
+ * rules, canonicalized against defined CMS roles. Existing CMS users keep their roles and gain
+ * mapped roles; unknown users are provisioned only when JIT provisioning is enabled and at least
+ * one CMS role maps. Role directory membership is checked by exact name (see {@link
+ * PsSsoRoleDirectory}).
+ */
+@PSSiteManageBean("sys_ssoOidcLoginService")
+public class SsoOidcLoginService implements IPSSsoOidcLoginService {
+
+  private static final Logger log = LogManager.getLogger(SsoOidcLoginService.class);
+
+  private static final ObjectMapper JSON = JsonMapper.builder().build();
+
+  private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+  private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
+  private static final int MAX_RESPONSE_BYTES = 256 * 1024;
+  private static final long CLOCK_SKEW_MILLIS = 60_000L;
+  private static final int MAX_FIELD_LENGTH = 2048;
+
+  private static final SecureRandom RANDOM = new SecureRandom();
+
+  private static final Pattern USER_NAME_PATTERN =
+      Pattern.compile("[A-Za-z0-9._@+|~-]{1,128}");
+  private static final Pattern EMAIL_PATTERN =
+      Pattern.compile("[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}");
+
+  private final transient SsoIdpConfigAdaptor configAdaptor;
+  private final transient SsoRoleDirectory directory;
+  private final transient HttpClient httpClient;
+
+  @Autowired
+  public SsoOidcLoginService(SsoIdpConfigAdaptor configAdaptor) {
+    this(configAdaptor, new PsSsoRoleDirectory(), defaultHttpClient());
+  }
+
+  /** Package-visible constructor for isolated tests (mock IdP, fake role directory). */
+  SsoOidcLoginService(
+      SsoIdpConfigAdaptor configAdaptor, SsoRoleDirectory directory, HttpClient httpClient) {
+    if (configAdaptor == null) {
+      throw new IllegalArgumentException("configAdaptor may not be null");
+    }
+    if (directory == null) {
+      throw new IllegalArgumentException("directory may not be null");
+    }
+    this.configAdaptor = configAdaptor;
+    this.directory = directory;
+    this.httpClient = httpClient != null ? httpClient : defaultHttpClient();
+  }
+
+  static HttpClient defaultHttpClient() {
+    return HttpClient.newBuilder()
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .connectTimeout(CONNECT_TIMEOUT)
+        .build();
+  }
+
+  @Override
+  public List<PSSsoProviderSummary> listEnabledOidcProviders() {
+    List<SsoIdpConfig> configs;
+    try {
+      configs = configAdaptor.listEnabledOidcProvidersForLogin();
+    } catch (RuntimeException e) {
+      log.debug("SSO OIDC provider lookup failed: {}", e.getMessage());
+      return List.of();
+    }
+    List<PSSsoProviderSummary> out = new ArrayList<>();
+    for (SsoIdpConfig cfg : configs) {
+      if (cfg == null || StringUtils.isBlank(cfg.getId())) {
+        continue;
+      }
+      String display = StringUtils.defaultIfBlank(cfg.getDisplayName(), cfg.getId());
+      out.add(new PSSsoProviderSummary(cfg.getId().trim(), display.trim()));
+    }
+    return out;
+  }
+
+  @Override
+  public PSSsoLoginStart startLogin(
+      String providerId, String requestedRedirectUri, String postLoginRedirect, String locale)
+      throws PSSsoLoginException {
+    SsoIdpConfig cfg = requireUsableOidcProvider(providerId);
+    OidcMetadata meta = resolveMetadata(cfg);
+    String redirectUri = resolveRedirectUri(cfg, requestedRedirectUri);
+
+    String state = randomToken();
+    String nonce = randomToken();
+    String codeVerifier = randomToken();
+    String challenge = s256Challenge(codeVerifier);
+
+    String authorizationUrl =
+        buildAuthorizationUrl(cfg, meta, redirectUri, state, nonce, challenge);
+    PSSsoLoginState pendingState =
+        new PSSsoLoginState(
+            cfg.getId().trim(),
+            state,
+            nonce,
+            codeVerifier,
+            redirectUri,
+            StringUtils.defaultString(postLoginRedirect),
+            StringUtils.trimToNull(locale),
+            System.currentTimeMillis());
+    return new PSSsoLoginStart(authorizationUrl, pendingState);
+  }
+
+  @Override
+  public PSSsoLoginResult completeLogin(
+      String providerId, String code, PSSsoLoginState storedState) throws PSSsoLoginException {
+    if (storedState == null
+        || StringUtils.isBlank(storedState.providerId())
+        || !storedState.providerId().equals(StringUtils.trimToEmpty(providerId))) {
+      throw new PSSsoLoginException(ErrorCode.INVALID_STATE, "Pending login state mismatch");
+    }
+    long now = System.currentTimeMillis();
+    if (now - storedState.createdAtEpochMs() > IPSSsoOidcLoginService.STATE_TTL_MILLIS) {
+      throw new PSSsoLoginException(ErrorCode.INVALID_STATE, "Pending login state expired");
+    }
+    if (StringUtils.isBlank(code)) {
+      throw new PSSsoLoginException(ErrorCode.INVALID_CODE, "Authorization code is required");
+    }
+    if (StringUtils.isBlank(storedState.nonce())
+        || StringUtils.isBlank(storedState.codeVerifier())
+        || StringUtils.isBlank(storedState.redirectUri())) {
+      throw new PSSsoLoginException(ErrorCode.INVALID_STATE, "Pending login state incomplete");
+    }
+
+    SsoIdpConfig cfg = requireUsableOidcProvider(storedState.providerId());
+    SsoIdpConfigAdaptor.SsoSecrets secrets = requireSecrets(storedState.providerId());
+    OidcMetadata meta = resolveMetadata(cfg);
+    String idToken = exchangeCode(cfg, secrets, meta, code.trim(), storedState);
+    JWTClaimsSet claims = validateIdToken(cfg, meta, idToken, storedState.nonce());
+    return mapClaims(cfg, claims);
+  }
+
+  private SsoIdpConfig requireUsableOidcProvider(String providerId) throws PSSsoLoginException {
+    Optional<SsoIdpConfig> found;
+    try {
+      found = configAdaptor.findConfigForLogin(providerId);
+    } catch (IllegalArgumentException e) {
+      throw new PSSsoLoginException(ErrorCode.PROVIDER_NOT_FOUND, "Invalid provider id", e);
+    } catch (RuntimeException e) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "Identity provider configuration unavailable", e);
+    }
+    SsoIdpConfig cfg = found == null ? null : found.orElse(null);
+    if (cfg == null) {
+      throw new PSSsoLoginException(ErrorCode.PROVIDER_NOT_FOUND, "Identity provider not found");
+    }
+    if (cfg.getType() != SsoProviderType.OIDC) {
+      throw new PSSsoLoginException(
+          ErrorCode.PROVIDER_UNSUPPORTED, "Identity provider is not an OIDC provider");
+    }
+    if (!Boolean.TRUE.equals(cfg.getEnabled())) {
+      throw new PSSsoLoginException(
+          ErrorCode.PROVIDER_DISABLED, "Identity provider is not enabled for sign-in");
+    }
+    if (StringUtils.isBlank(cfg.getIssuer())
+        || StringUtils.isBlank(cfg.getClientId())
+        || !Boolean.TRUE.equals(cfg.getClientSecretConfigured())) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "Identity provider configuration is incomplete");
+    }
+    return cfg;
+  }
+
+  private SsoIdpConfigAdaptor.SsoSecrets requireSecrets(String providerId)
+      throws PSSsoLoginException {
+    SsoIdpConfigAdaptor.SsoSecrets secrets;
+    try {
+      secrets = configAdaptor.decryptSecrets(providerId).orElse(null);
+    } catch (RuntimeException e) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "Identity provider secret could not be decrypted", e);
+    }
+    if (secrets == null || StringUtils.isBlank(secrets.clientSecret())) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "Identity provider client secret is not configured");
+    }
+    return secrets;
+  }
+
+  private static String resolveRedirectUri(SsoIdpConfig cfg, String requestedRedirectUri)
+      throws PSSsoLoginException {
+    String configured = StringUtils.trimToNull(cfg.getRedirectUri());
+    String candidate = configured != null ? configured : StringUtils.trimToNull(requestedRedirectUri);
+    if (candidate == null
+        || candidate.length() > MAX_FIELD_LENGTH
+        || !isSafeRedirectUri(candidate)) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "OIDC redirect URI is not a valid absolute http(s) URL");
+    }
+    return candidate;
+  }
+
+  private static boolean isSafeRedirectUri(String value) {
+    try {
+      URI uri = new URI(value);
+      String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+      return ("http".equals(scheme) || "https".equals(scheme))
+          && uri.getHost() != null
+          && uri.getUserInfo() == null
+          && uri.getFragment() == null;
+    } catch (URISyntaxException e) {
+      return false;
+    }
+  }
+
+  /** Resolved OIDC endpoints for one provider (discovery or admin overrides). */
+  record OidcMetadata(
+      String issuer, String authorizationEndpoint, String tokenEndpoint, String jwksUri) {}
+
+  private OidcMetadata resolveMetadata(SsoIdpConfig cfg) throws PSSsoLoginException {
+    String issuer = StringUtils.trimToNull(cfg.getIssuer());
+    if (issuer == null || !SsoIdpConfigAdaptor.isSafeServiceUrl(issuer)) {
+      throw new PSSsoLoginException(ErrorCode.CONFIG_ERROR, "Issuer URL is not allowed");
+    }
+    String normalizedIssuer = stripTrailingSlash(issuer);
+    String authorizationEndpoint = StringUtils.trimToNull(cfg.getAuthorizationEndpoint());
+    String tokenEndpoint = StringUtils.trimToNull(cfg.getTokenEndpoint());
+    String jwksUri = StringUtils.trimToNull(cfg.getJwksUri());
+
+    if (authorizationEndpoint == null || tokenEndpoint == null || jwksUri == null) {
+      String discoveryUrl = normalizedIssuer + "/.well-known/openid-configuration";
+      if (!SsoIdpConfigAdaptor.isSafeServiceUrl(discoveryUrl)) {
+        throw new PSSsoLoginException(
+            ErrorCode.DISCOVERY_FAILED, "Issuer discovery URL is not allowed");
+      }
+      JsonNode discovery = fetchJson(discoveryUrl, ErrorCode.DISCOVERY_FAILED);
+      String discoveredIssuer = textOrNull(discovery, "issuer");
+      if (discoveredIssuer == null
+          || !stripTrailingSlash(discoveredIssuer.trim()).equalsIgnoreCase(normalizedIssuer)) {
+        throw new PSSsoLoginException(
+            ErrorCode.DISCOVERY_FAILED, "Discovery issuer does not match configured issuer");
+      }
+      if (authorizationEndpoint == null) {
+        authorizationEndpoint = textOrNull(discovery, "authorization_endpoint");
+      }
+      if (tokenEndpoint == null) {
+        tokenEndpoint = textOrNull(discovery, "token_endpoint");
+      }
+      if (jwksUri == null) {
+        jwksUri = textOrNull(discovery, "jwks_uri");
+      }
+    }
+
+    requireSafeEndpoint(authorizationEndpoint, normalizedIssuer, ErrorCode.DISCOVERY_FAILED);
+    requireSafeEndpoint(tokenEndpoint, normalizedIssuer, ErrorCode.DISCOVERY_FAILED);
+    requireSafeEndpoint(jwksUri, normalizedIssuer, ErrorCode.DISCOVERY_FAILED);
+    return new OidcMetadata(
+        normalizedIssuer, authorizationEndpoint, tokenEndpoint, jwksUri);
+  }
+
+  /**
+   * SSRF/allowlist safeguard: every resolved endpoint must be https (http loopback for mock IdPs
+   * in dev/QA), free of embedded credentials, and share scheme/host/port with the configured
+   * issuer so discovered metadata cannot pivot the server to another host.
+   */
+  private static void requireSafeEndpoint(String endpoint, String issuer, ErrorCode code)
+      throws PSSsoLoginException {
+    if (endpoint == null
+        || endpoint.length() > MAX_FIELD_LENGTH
+        || !SsoIdpConfigAdaptor.isSafeServiceUrl(endpoint)
+        || !sameOrigin(endpoint, issuer)) {
+      throw new PSSsoLoginException(code, "OIDC endpoint is not an allowed issuer-origin URL");
+    }
+  }
+
+  private static boolean sameOrigin(String endpoint, String issuer) {
+    try {
+      URI e = new URI(endpoint);
+      URI i = new URI(issuer);
+      return e.getHost() != null
+          && i.getHost() != null
+          && e.getScheme() != null
+          && i.getScheme() != null
+          && e.getScheme().equalsIgnoreCase(i.getScheme())
+          && e.getHost().equalsIgnoreCase(i.getHost())
+          && effectivePort(e) == effectivePort(i);
+    } catch (URISyntaxException ex) {
+      return false;
+    }
+  }
+
+  private static int effectivePort(URI uri) {
+    if (uri.getPort() >= 0) {
+      return uri.getPort();
+    }
+    return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+  }
+
+  private static String stripTrailingSlash(String value) {
+    String out = value == null ? "" : value.trim();
+    while (out.endsWith("/")) {
+      out = out.substring(0, out.length() - 1);
+    }
+    return out;
+  }
+
+  private static String buildAuthorizationUrl(
+      SsoIdpConfig cfg,
+      OidcMetadata meta,
+      String redirectUri,
+      String state,
+      String nonce,
+      String challenge)
+      throws PSSsoLoginException {
+    URI endpoint;
+    try {
+      endpoint = new URI(meta.authorizationEndpoint());
+    } catch (URISyntaxException e) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "Authorization endpoint is not a valid URL", e);
+    }
+    if (endpoint.getRawFragment() != null) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "Authorization endpoint must not contain a fragment");
+    }
+    StringBuilder sb = new StringBuilder(meta.authorizationEndpoint());
+    char sep = StringUtils.isBlank(endpoint.getRawQuery()) ? '?' : '&';
+    sep = appendParam(sb, sep, "response_type", "code");
+    sep = appendParam(sb, sep, "client_id", cfg.getClientId().trim());
+    sep = appendParam(sb, sep, "redirect_uri", redirectUri);
+    sep = appendParam(sb, sep, "scope", effectiveScopes(cfg));
+    sep = appendParam(sb, sep, "state", state);
+    sep = appendParam(sb, sep, "nonce", nonce);
+    sep = appendParam(sb, sep, "code_challenge", challenge);
+    appendParam(sb, sep, "code_challenge_method", "S256");
+    return sb.toString();
+  }
+
+  private static char appendParam(StringBuilder sb, char sep, String name, String value) {
+    sb.append(sep).append(urlEncode(name)).append('=').append(urlEncode(value));
+    return '&';
+  }
+
+  private static String effectiveScopes(SsoIdpConfig cfg) {
+    List<String> scopes = new ArrayList<>();
+    if (cfg.getScopes() != null) {
+      for (String scope : cfg.getScopes()) {
+        if (StringUtils.isNotBlank(scope)) {
+          scopes.add(scope.trim());
+        }
+      }
+    }
+    if (scopes.isEmpty()) {
+      return "openid profile email";
+    }
+    boolean hasOpenid =
+        scopes.stream().anyMatch(scope -> "openid".equalsIgnoreCase(scope));
+    if (!hasOpenid) {
+      scopes.add(0, "openid");
+    }
+    return String.join(" ", scopes);
+  }
+
+  private String exchangeCode(
+      SsoIdpConfig cfg,
+      SsoIdpConfigAdaptor.SsoSecrets secrets,
+      OidcMetadata meta,
+      String code,
+      PSSsoLoginState state)
+      throws PSSsoLoginException {
+    Map<String, String> form = new LinkedHashMap<>();
+    form.put("grant_type", "authorization_code");
+    form.put("code", code);
+    form.put("redirect_uri", state.redirectUri());
+    form.put("client_id", cfg.getClientId().trim());
+    form.put("code_verifier", state.codeVerifier());
+    form.put("client_secret", secrets.clientSecret());
+    String body =
+        form.entrySet().stream()
+            .map(e -> urlEncode(e.getKey()) + "=" + urlEncode(e.getValue()))
+            .collect(Collectors.joining("&"));
+
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create(meta.tokenEndpoint()))
+            .timeout(REQUEST_TIMEOUT)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .header("Accept", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+            .build();
+    HttpResponse<InputStream> response = send(request, ErrorCode.TOKEN_EXCHANGE_FAILED);
+    try (InputStream in = response.body()) {
+      if (response.statusCode() / 100 != 2) {
+        throw new PSSsoLoginException(
+            ErrorCode.INVALID_CODE,
+            "Token endpoint rejected the authorization code (HTTP "
+                + response.statusCode()
+                + ")");
+      }
+      byte[] bytes = readLimited(in, ErrorCode.TOKEN_EXCHANGE_FAILED);
+      JsonNode doc = parseJson(bytes, ErrorCode.TOKEN_EXCHANGE_FAILED);
+      String idToken = textOrNull(doc, "id_token");
+      if (idToken == null) {
+        throw new PSSsoLoginException(
+            ErrorCode.INVALID_TOKEN, "Token response did not include an ID token");
+      }
+      return idToken;
+    } catch (IOException e) {
+      throw new PSSsoLoginException(
+          ErrorCode.TOKEN_EXCHANGE_FAILED, "Token response could not be read", e);
+    }
+  }
+
+  private JWKSet fetchJwks(String jwksUri) throws PSSsoLoginException {
+    try {
+      JsonNode doc = fetchJson(jwksUri, ErrorCode.JWKS_FAILED);
+      return JWKSet.parse(doc.toString());
+    } catch (ParseException e) {
+      throw new PSSsoLoginException(
+          ErrorCode.JWKS_FAILED, "Identity provider JWKS could not be parsed", e);
+    } catch (PSSsoLoginException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new PSSsoLoginException(
+          ErrorCode.JWKS_FAILED, "Identity provider JWKS could not be parsed", e);
+    }
+  }
+
+  private JsonNode fetchJson(String url, ErrorCode failureCode) throws PSSsoLoginException {
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create(url))
+            .timeout(REQUEST_TIMEOUT)
+            .header("Accept", "application/json")
+            .GET()
+            .build();
+    HttpResponse<InputStream> response = send(request, failureCode);
+    try (InputStream in = response.body()) {
+      if (response.statusCode() / 100 != 2) {
+        throw new PSSsoLoginException(
+            failureCode, "Identity provider returned HTTP " + response.statusCode());
+      }
+      byte[] bytes = readLimited(in, failureCode);
+      return parseJson(bytes, failureCode);
+    } catch (IOException e) {
+      throw new PSSsoLoginException(failureCode, "Identity provider response read failed", e);
+    }
+  }
+
+  private HttpResponse<InputStream> send(HttpRequest request, ErrorCode failureCode)
+      throws PSSsoLoginException {
+    try {
+      return httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new PSSsoLoginException(failureCode, "Identity provider request interrupted", e);
+    } catch (IOException e) {
+      throw new PSSsoLoginException(failureCode, "Identity provider request failed", e);
+    }
+  }
+
+  private static byte[] readLimited(InputStream in, ErrorCode failureCode)
+      throws IOException, PSSsoLoginException {
+    byte[] buffer = new byte[8192];
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    int total = 0;
+    int read;
+    while ((read = in.read(buffer)) != -1) {
+      total += read;
+      if (total > MAX_RESPONSE_BYTES) {
+        throw new PSSsoLoginException(
+            failureCode, "Identity provider response exceeded size limit");
+      }
+      out.write(buffer, 0, read);
+    }
+    return out.toByteArray();
+  }
+
+  private static JsonNode parseJson(byte[] bytes, ErrorCode failureCode)
+      throws PSSsoLoginException {
+    try {
+      JsonNode node = JSON.readTree(bytes);
+      if (node == null || !node.isObject()) {
+        throw new PSSsoLoginException(failureCode, "Identity provider response was not JSON");
+      }
+      return node;
+    } catch (PSSsoLoginException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new PSSsoLoginException(failureCode, "Identity provider response was not JSON", e);
+    }
+  }
+
+  private static String textOrNull(JsonNode node, String field) {
+    if (node == null || !node.has(field) || !node.get(field).isString()) {
+      return null;
+    }
+    String value = node.get(field).stringValue();
+    return value == null || value.isBlank() ? null : value;
+  }
+
+  private JWTClaimsSet validateIdToken(
+      SsoIdpConfig cfg, OidcMetadata meta, String idToken, String expectedNonce)
+      throws PSSsoLoginException {
+    SignedJWT jwt;
+    try {
+      jwt = SignedJWT.parse(idToken);
+    } catch (ParseException e) {
+      throw new PSSsoLoginException(ErrorCode.INVALID_TOKEN, "ID token could not be parsed", e);
+    }
+    JWSHeader header = jwt.getHeader();
+    JWSAlgorithm algorithm = header == null ? null : header.getAlgorithm();
+    if (algorithm == null
+        || JWSAlgorithm.NONE.equals(algorithm)
+        || !(JWSAlgorithm.Family.RSA.contains(algorithm)
+            || JWSAlgorithm.Family.EC.contains(algorithm))) {
+      throw new PSSsoLoginException(
+          ErrorCode.INVALID_SIGNATURE, "ID token signing algorithm is not allowed");
+    }
+    JWKSet jwks = fetchJwks(meta.jwksUri());
+    if (!verifySignature(jwt, algorithm, jwks, header.getKeyID())) {
+      throw new PSSsoLoginException(
+          ErrorCode.INVALID_SIGNATURE, "ID token signature could not be verified");
+    }
+
+    JWTClaimsSet claims;
+    try {
+      claims = jwt.getJWTClaimsSet();
+    } catch (ParseException e) {
+      throw new PSSsoLoginException(
+          ErrorCode.INVALID_TOKEN, "ID token claims could not be parsed", e);
+    }
+    long now = System.currentTimeMillis();
+
+    String expectedIssuer = stripTrailingSlash(cfg.getIssuer());
+    String tokenIssuer = claims.getIssuer();
+    if (tokenIssuer == null
+        || !constantTimeEquals(stripTrailingSlash(tokenIssuer), expectedIssuer)) {
+      throw new PSSsoLoginException(
+          ErrorCode.INVALID_ISSUER, "ID token issuer does not match the configured issuer");
+    }
+    if (!audienceMatches(claims, cfg.getClientId().trim())) {
+      throw new PSSsoLoginException(
+          ErrorCode.INVALID_AUDIENCE,
+          "ID token audience does not match the configured client id");
+    }
+    Date expiration = claims.getExpirationTime();
+    if (expiration == null) {
+      throw new PSSsoLoginException(ErrorCode.INVALID_TOKEN, "ID token is missing exp");
+    }
+    if (expiration.getTime() + CLOCK_SKEW_MILLIS < now) {
+      throw new PSSsoLoginException(ErrorCode.EXPIRED_TOKEN, "ID token has expired");
+    }
+    Date notBefore = claims.getNotBeforeTime();
+    if (notBefore != null && notBefore.getTime() - CLOCK_SKEW_MILLIS > now) {
+      throw new PSSsoLoginException(ErrorCode.TOKEN_NOT_YET_VALID, "ID token is not yet valid");
+    }
+    Object nonceClaim = claims.getClaim("nonce");
+    if (!(nonceClaim instanceof String tokenNonce)
+        || StringUtils.isBlank(tokenNonce)
+        || expectedNonce == null
+        || !constantTimeEquals(tokenNonce.trim(), expectedNonce)) {
+      throw new PSSsoLoginException(
+          ErrorCode.INVALID_NONCE, "ID token nonce does not match the pending login");
+    }
+    return claims;
+  }
+
+  private static boolean verifySignature(
+      SignedJWT jwt, JWSAlgorithm algorithm, JWKSet jwks, String keyId) {
+    List<JWK> keys = jwks == null ? null : jwks.getKeys();
+    if (keys == null || keys.isEmpty()) {
+      return false;
+    }
+    for (JWK key : keys) {
+      if (key == null) {
+        continue;
+      }
+      if (keyId != null && !keyId.equals(key.getKeyID())) {
+        continue;
+      }
+      JWSVerifier verifier = verifierFor(key, algorithm);
+      if (verifier == null) {
+        continue;
+      }
+      try {
+        if (jwt.verify(verifier)) {
+          return true;
+        }
+      } catch (JOSEException | RuntimeException e) {
+        // Try the next candidate key.
+      }
+    }
+    return false;
+  }
+
+  /** Verifier for one JWK/algorithm pair, or {@code null} when the key type cannot serve it. */
+  private static JWSVerifier verifierFor(JWK key, JWSAlgorithm algorithm) {
+    try {
+      if (JWSAlgorithm.Family.RSA.contains(algorithm) && key instanceof RSAKey rsaKey) {
+        return new RSASSAVerifier(rsaKey.toRSAPublicKey());
+      }
+      if (JWSAlgorithm.Family.EC.contains(algorithm) && key instanceof ECKey ecKey) {
+        return new ECDSAVerifier(ecKey.toECPublicKey());
+      }
+    } catch (JOSEException | RuntimeException e) {
+      // Unusable key material: not a verification failure, just skip this key.
+    }
+    return null;
+  }
+
+  private static boolean audienceMatches(JWTClaimsSet claims, String clientId) {
+    List<String> audience = claims.getAudience();
+    if (audience == null || audience.isEmpty() || StringUtils.isBlank(clientId)) {
+      return false;
+    }
+    boolean contains = audience.stream().anyMatch(a -> clientId.equals(a));
+    if (!contains) {
+      return false;
+    }
+    if (audience.size() > 1) {
+      Object azp = claims.getClaim("azp");
+      return azp instanceof String authorizedParty && clientId.equals(authorizedParty);
+    }
+    return true;
+  }
+
+  private static boolean constantTimeEquals(String left, String right) {
+    if (left == null || right == null) {
+      return false;
+    }
+    return MessageDigest.isEqual(
+        left.getBytes(StandardCharsets.UTF_8), right.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private PSSsoLoginResult mapClaims(SsoIdpConfig cfg, JWTClaimsSet claims)
+      throws PSSsoLoginException {
+    String userName = resolveUserName(claims);
+    if (userName == null) {
+      throw new PSSsoLoginException(
+          ErrorCode.PROVISIONING_DENIED,
+          "OIDC claims did not contain a usable CMS user name");
+    }
+    List<String> allRoles;
+    List<String> existingRoles;
+    try {
+      allRoles = nullSafe(directory.allRoles());
+      existingRoles = nullSafe(directory.rolesForUser(userName));
+    } catch (RuntimeException e) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "CMS role directory lookup failed", e);
+    }
+    List<String> mappedRoles = canonicalRoles(cfg.getClaimRoleMappings(), claims, allRoles);
+    List<String> finalRoles;
+    if (!existingRoles.isEmpty()) {
+      finalRoles = unionRoles(existingRoles, mappedRoles);
+      if (!sameRoleSet(existingRoles, finalRoles)) {
+        try {
+          directory.setUserRoles(userName, finalRoles);
+        } catch (RuntimeException e) {
+          throw new PSSsoLoginException(
+              ErrorCode.CONFIG_ERROR, "Failed to update CMS roles for SSO user", e);
+        }
+      }
+    } else {
+      if (!Boolean.TRUE.equals(cfg.getJitProvisioningEnabled())) {
+        throw new PSSsoLoginException(
+            ErrorCode.PROVISIONING_DENIED,
+            "No CMS account exists and JIT provisioning is disabled");
+      }
+      if (mappedRoles.isEmpty()) {
+        throw new PSSsoLoginException(
+            ErrorCode.NO_ROLES, "No CMS role is mapped for this identity");
+      }
+      try {
+        directory.setUserRoles(userName, mappedRoles);
+        String email = claimAsString(claims, "email");
+        if (email != null && EMAIL_PATTERN.matcher(email.trim()).matches()) {
+          try {
+            directory.setUserEmail(userName, email.trim());
+          } catch (RuntimeException e) {
+            log.debug("SSO JIT email store skipped for {}: {}", userName, e.getMessage());
+          }
+        }
+      } catch (RuntimeException e) {
+        throw new PSSsoLoginException(
+            ErrorCode.CONFIG_ERROR, "Failed to provision CMS roles for SSO user", e);
+      }
+      finalRoles = mappedRoles;
+    }
+    if (finalRoles.isEmpty()) {
+      throw new PSSsoLoginException(ErrorCode.NO_ROLES, "No CMS role is assigned for this user");
+    }
+    return new PSSsoLoginResult(userName, finalRoles);
+  }
+
+  private static String resolveUserName(JWTClaimsSet claims) {
+    String preferred = claimAsString(claims, "preferred_username");
+    if (isUsableUserName(preferred)) {
+      return preferred.trim();
+    }
+    String email = claimAsString(claims, "email");
+    if (email != null && EMAIL_PATTERN.matcher(email.trim()).matches()) {
+      return email.trim();
+    }
+    String sub = claimAsString(claims, "sub");
+    if (isUsableUserName(sub)) {
+      return sub.trim();
+    }
+    return null;
+  }
+
+  private static boolean isUsableUserName(String value) {
+    if (value == null) {
+      return false;
+    }
+    String candidate = value.trim();
+    return !candidate.isEmpty() && USER_NAME_PATTERN.matcher(candidate).matches();
+  }
+
+  private static String claimAsString(JWTClaimsSet claims, String claimName) {
+    Object raw = claims.getClaim(claimName);
+    return raw instanceof String value ? value : null;
+  }
+
+  private static List<String> canonicalRoles(
+      List<ClaimRoleMapping> mappings, JWTClaimsSet claims, List<String> allRoles) {
+    if (mappings == null || mappings.isEmpty()) {
+      return new ArrayList<>();
+    }
+    Set<String> roles = new LinkedHashSet<>();
+    for (ClaimRoleMapping mapping : mappings) {
+      if (mapping == null) {
+        continue;
+      }
+      String claimName = StringUtils.trimToNull(mapping.getSourceClaim());
+      String roleName = StringUtils.trimToNull(mapping.getRoleName());
+      if (claimName == null || roleName == null) {
+        continue;
+      }
+      List<String> values = claimValues(claims, claimName);
+      if (values.isEmpty()) {
+        continue;
+      }
+      String expected = StringUtils.trimToNull(mapping.getExternalValue());
+      boolean matched =
+          expected == null
+              || values.stream().anyMatch(value -> value.trim().equals(expected));
+      if (!matched) {
+        continue;
+      }
+      String canonical = canonicalRoleName(allRoles, roleName);
+      if (canonical != null) {
+        roles.add(canonical);
+      }
+    }
+    return new ArrayList<>(roles);
+  }
+
+  private static List<String> claimValues(JWTClaimsSet claims, String claimName) {
+    Object raw = claims.getClaim(claimName);
+    List<String> values = new ArrayList<>();
+    if (raw instanceof String s) {
+      if (StringUtils.isNotBlank(s)) {
+        values.add(s.trim());
+      }
+    } else if (raw instanceof Collection<?> collection) {
+      for (Object item : collection) {
+        if (item instanceof String s && StringUtils.isNotBlank(s)) {
+          values.add(s.trim());
+        }
+      }
+    }
+    return values;
+  }
+
+  private static String canonicalRoleName(List<String> allRoles, String candidate) {
+    for (String role : allRoles) {
+      if (role != null && role.trim().equalsIgnoreCase(candidate)) {
+        return role.trim();
+      }
+    }
+    return null;
+  }
+
+  private static List<String> unionRoles(List<String> existing, List<String> mapped) {
+    Set<String> out = new LinkedHashSet<>();
+    Set<String> seenLower = new LinkedHashSet<>();
+    for (String role : existing) {
+      addRole(out, seenLower, role);
+    }
+    for (String role : mapped) {
+      addRole(out, seenLower, role);
+    }
+    return new ArrayList<>(out);
+  }
+
+  private static void addRole(Set<String> out, Set<String> seenLower, String role) {
+    if (StringUtils.isBlank(role)) {
+      return;
+    }
+    String trimmed = role.trim();
+    String key = trimmed.toLowerCase(Locale.ROOT);
+    if (seenLower.add(key)) {
+      out.add(trimmed);
+    }
+  }
+
+  private static boolean sameRoleSet(List<String> left, List<String> right) {
+    Set<String> a = lowerSet(left);
+    Set<String> b = lowerSet(right);
+    return a.equals(b);
+  }
+
+  private static Set<String> lowerSet(List<String> roles) {
+    Set<String> out = new LinkedHashSet<>();
+    for (String role : roles) {
+      if (StringUtils.isNotBlank(role)) {
+        out.add(role.trim().toLowerCase(Locale.ROOT));
+      }
+    }
+    return out;
+  }
+
+  private static List<String> nullSafe(List<String> values) {
+    return values == null ? List.of() : new ArrayList<>(values);
+  }
+
+  private static String randomToken() {
+    byte[] bytes = new byte[32];
+    RANDOM.nextBytes(bytes);
+    return Base64URL.encode(bytes).toString();
+  }
+
+  private static String s256Challenge(String codeVerifier) {
+    try {
+      MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      return Base64URL.encode(digest.digest(codeVerifier.getBytes(StandardCharsets.US_ASCII)))
+          .toString();
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 is unavailable", e);
+    }
+  }
+
+  private static String urlEncode(String value) {
+    return URLEncoder.encode(StringUtils.defaultString(value), StandardCharsets.UTF_8)
+        .replace("+", "%20");
+  }
+}

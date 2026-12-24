@@ -38,6 +38,7 @@ export const LOGIN_KEYS = {
   SUBMIT: "perc.ui.login.modern@Login",
   FORGOT_USERNAME: "perc.ui.login.modern@Forgot username?",
   FORGOT_PASSWORD: "perc.ui.login.modern@Forgot password?",
+  SSO_SIGN_IN_WITH: "perc.ui.login.modern@Sign in with",
 } as const;
 
 export type LoginKey = (typeof LOGIN_KEYS)[keyof typeof LOGIN_KEYS];
