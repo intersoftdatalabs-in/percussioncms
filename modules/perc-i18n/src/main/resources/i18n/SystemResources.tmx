@@ -7889,7 +7889,7 @@ To have chwazi a kopi la source Sit Subfolder épi la following opsyon-yé:
       <tuv xml:lang="it"><seg>Flusso di lavoro</seg></tuv>
       <tuv xml:lang="nl"><seg>Werkstroom</seg></tuv>
       <tuv xml:lang="pt"><seg>Fluxo de trabalho</seg></tuv>
-      <tuv xml:lang="te"><seg>వర్క్‌ఫ్లో</seg></tuv>
+      <tuv xml:lang="te"><seg>వర్క్ఫ్లో</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>工作流程</seg></tuv>
     <tuv xml:lang="ru"><seg>Рабочий процесс</seg></tuv><tuv xml:lang="he"><seg>זרימת עבודה</seg></tuv><tuv xml:lang="uk"><seg>робочий процес</seg></tuv><tuv xml:lang="lou"><seg>Workflow</seg></tuv><tuv xml:lang="pl"><seg>Przepływ pracy</seg></tuv><tuv xml:lang="tr"><seg>İş akışı</seg></tuv><tuv xml:lang="zh-cn"><seg>工作流程</seg></tuv><tuv xml:lang="ja-jp"><seg>ワークフロー</seg></tuv><tuv xml:lang="nb"><seg>Arbeidsflyt</seg></tuv><tuv xml:lang="sv"><seg>Arbetsflöde</seg></tuv></tu>
     <tu tuid="jsp_banner@Admin">
@@ -8740,7 +8740,7 @@ To have chwazi a kopi la source Sit Subfolder épi la following opsyon-yé:
       <tuv xml:lang="pt"><seg>Carregando...</seg></tuv>
       <tuv xml:lang="te"><seg>లోడ్ అవుతోంది...</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>載入中...</seg></tuv>
-    <tuv xml:lang="ru"><seg>Загрузка...</seg></tuv><tuv xml:lang="he"><seg>טְעִינָה...</seg></tuv><tuv xml:lang="uk"><seg>Завантаження...</seg></tuv><tuv xml:lang="lou"><seg>Ka chajé...</seg></tuv><tuv xml:lang="pl"><seg>Załadunek...</seg></tuv><tuv xml:lang="tr"><seg>Yükleniyor...</seg></tuv><tuv xml:lang="zh-cn"><seg>加载中...</seg></tuv><tuv xml:lang="ja-jp"><seg>読み込み中...</seg></tuv><tuv xml:lang="nb"><seg>Laster inn...</seg></tuv><tuv xml:lang="sv"><seg>Belastning...</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Загрузка...</seg></tuv><tuv xml:lang="he"><seg>טוען...</seg></tuv><tuv xml:lang="uk"><seg>Завантаження...</seg></tuv><tuv xml:lang="lou"><seg>Ka chajé...</seg></tuv><tuv xml:lang="pl"><seg>Ładowanie...</seg></tuv><tuv xml:lang="tr"><seg>Yükleniyor...</seg></tuv><tuv xml:lang="zh-cn"><seg>加载中...</seg></tuv><tuv xml:lang="ja-jp"><seg>読み込み中...</seg></tuv><tuv xml:lang="nb"><seg>Laster inn...</seg></tuv><tuv xml:lang="sv"><seg>Laddar...</seg></tuv></tu>
     <tu tuid="jsp_selecttemplate@selecttemplate">
       <tuv xml:lang="en-us"><seg>Select a Template</seg></tuv>
       <tuv xml:lang="ar"><seg>حدد قالبًا</seg></tuv>

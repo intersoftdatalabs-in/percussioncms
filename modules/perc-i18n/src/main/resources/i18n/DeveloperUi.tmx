@@ -555,12 +555,12 @@
       <tuv xml:lang="bn"><seg>ক্ষেত্র</seg></tuv>
       <tuv xml:lang="es"><seg>Campos</seg></tuv>
       <tuv xml:lang="fr"><seg>Champs</seg></tuv>
-      <tuv xml:lang="hi"><seg>खेत</seg></tuv>
+      <tuv xml:lang="hi"><seg>फ़ील्ड्स</seg></tuv>
       <tuv xml:lang="it"><seg>Campi</seg></tuv>
       <tuv xml:lang="nl"><seg>Velden</seg></tuv>
       <tuv xml:lang="te"><seg>ఫీల్డ్స్</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>領域</seg></tuv>
-    <tuv xml:lang="ru"><seg>Поля</seg></tuv><tuv xml:lang="he"><seg>שדות</seg></tuv><tuv xml:lang="uk"><seg>поля</seg></tuv><tuv xml:lang="lou"><seg>Fields</seg></tuv><tuv xml:lang="pl"><seg>Pola</seg></tuv><tuv xml:lang="tr"><seg>Alanlar</seg></tuv><tuv xml:lang="de"><seg>Felder</seg></tuv><tuv xml:lang="zh-cn"><seg>领域</seg></tuv><tuv xml:lang="ja-jp"><seg>フィールド</seg></tuv><tuv xml:lang="nb"><seg>Felter</seg></tuv><tuv xml:lang="pt"><seg>Campos</seg></tuv><tuv xml:lang="sv"><seg>Fält</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>欄位</seg></tuv>
+    <tuv xml:lang="ru"><seg>Поля</seg></tuv><tuv xml:lang="he"><seg>שדות</seg></tuv><tuv xml:lang="uk"><seg>поля</seg></tuv><tuv xml:lang="lou"><seg>Fields</seg></tuv><tuv xml:lang="pl"><seg>Pola</seg></tuv><tuv xml:lang="tr"><seg>Alanlar</seg></tuv><tuv xml:lang="de"><seg>Felder</seg></tuv><tuv xml:lang="zh-cn"><seg>字段</seg></tuv><tuv xml:lang="ja-jp"><seg>フィールド</seg></tuv><tuv xml:lang="nb"><seg>Felter</seg></tuv><tuv xml:lang="pt"><seg>Campos</seg></tuv><tuv xml:lang="sv"><seg>Fält</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Toggle searchable / required for local fields. Save acquires a design lock, writes, and releases.">
       <tuv xml:lang="en-us"><seg>Toggle searchable / required for local fields. Save acquires a design lock, writes, and releases.</seg></tuv>
       <tuv xml:lang="ar"><seg>تبديل قابل للبحث / مطلوب للحقول المحلية. يكتسب Save قفل التصميم ويكتب ويصدر.</seg></tuv>
