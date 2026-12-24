@@ -88,6 +88,21 @@ public class PSDesignMessagesTmxParityTest {
           "slot_styles",
           "modules/perc-packages");
 
+  /**
+   * Exact product-sense pins for the three wrong-sense design segments corrected by #8943
+   * (residual of #8832): "Property name" is an attribute name (Hebrew {@code שם המאפיין}), not a
+   * real-estate asset ({@code שם הנכס}); "Choose an assembler." is a template assembler
+   * (Simplified Chinese {@code 选择一个组装器。}, Traditional {@code 選擇一個組裝器。}), not a code
+   * assembler/compiler ({@code 汇编器}/{@code 彙編器}). The zh-tw segment is the OpenCC s2tw
+   * companion of the zh-cn fix.
+   */
+  private static final Map<String, Map<String, String>> PINNED_SENSE =
+      Map.ofEntries(
+          Map.entry("perc.ui.design.modern@Property name", Map.of("he", "שם המאפיין")),
+          Map.entry(
+              "perc.ui.design.modern@Choose an assembler.",
+              Map.of("zh-cn", "选择一个组装器。", "zh-tw", "選擇一個組裝器。")));
+
   @Test
   public void designKeys_haveNonBlankTranslationsForShipMatrix() throws Exception {
     Map<String, Map<String, String>> segsByTuid = loadSegsByTuid();
@@ -249,6 +264,35 @@ public class PSDesignMessagesTmxParityTest {
     assertFalse(hasCleanlyBoundedOccurrence("slot_layout only", "slot_styles"));
     assertTrue(
         hasCleanlyBoundedOccurrence("\u0648slot_styles and slot_styles.", "slot_styles"));
+  }
+
+  @Test
+  public void designKeys_usePinnedProductSenses() throws Exception {
+    Map<String, Map<String, String>> segsByTuid = loadSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> pin : PINNED_SENSE.entrySet()) {
+      Map<String, String> segs = segsByTuid.get(pin.getKey());
+      if (segs == null) {
+        offenders.add(pin.getKey() + " missing");
+        continue;
+      }
+      for (Map.Entry<String, String> e : pin.getValue().entrySet()) {
+        String actual = segs.get(e.getKey());
+        if (!e.getValue().equals(actual)) {
+          offenders.add(
+              pin.getKey()
+                  + " ["
+                  + e.getKey()
+                  + "] expected="
+                  + e.getValue()
+                  + " actual="
+                  + actual);
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "CmsUi.tmx perc.ui.design product-sense pins failed (#8943): " + offenders);
   }
 
   /**
