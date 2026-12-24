@@ -156,4 +156,31 @@ export const ASSEMBLY_MSG = {
   COMPARE_FRAME_LEFT: "perc.ui.assembly@Left revision preview",
   COMPARE_FRAME_RIGHT: "perc.ui.assembly@Right revision preview",
   COMPARE_CLOSE: "perc.ui.assembly@Close compare",
+  MODE_TABS_LABEL: "perc.ui.assembly@Page editor mode",
+  MODE_CONTENT: "perc.ui.assembly@Content",
+  MODE_LAYOUT: "perc.ui.assembly@Layout",
+  MODE_STYLE: "perc.ui.assembly@Style",
+  MODE_STYLE_NOTE:
+    "perc.ui.assembly@Style overrides for this page will appear here. Content edits and slot arrangement keep working from the Content and Layout tabs.",
+  SESSION_DIRTY: "perc.ui.assembly@Unsaved changes",
+  SESSION_CLEAN: "perc.ui.assembly@No unsaved changes",
+  AUTOSAVE_RESTORE_PROMPT:
+    "perc.ui.assembly@An unsaved draft from {0} is available.",
+  AUTOSAVE_RESTORE: "perc.ui.assembly@Restore draft",
+  AUTOSAVE_DISCARD: "perc.ui.assembly@Discard draft",
+  AUTOSAVE_DISCARDED: "perc.ui.assembly@Unsaved draft discarded",
+  CHECKIN_DIRTY:
+    "perc.ui.assembly@Save or discard your edits before checking in.",
+  CHECKOUT_FORBIDDEN:
+    "perc.ui.assembly@You do not have permission to check out this item.",
+  CHECKIN_FORBIDDEN:
+    "perc.ui.assembly@You do not have permission to check in this item.",
+  FIELD_SAVE_STALE:
+    "perc.ui.assembly@Could not save: this item changed since you opened it. Reload before saving.",
+  FIELD_CHOICE_NUL:
+    "perc.ui.assembly@That choice contains a character that cannot be saved.",
+  FIELD_IMAGE_ALT_NUL:
+    "perc.ui.assembly@That alt text contains a character that cannot be saved.",
+  IMAGE_ALT_LABEL: "perc.ui.assembly@{0} alt text",
+  CHOICE_EMPTY: "perc.ui.assembly@Select a choice",
 };

@@ -1,0 +1,205 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { describe, expect, it } from "vitest";
+import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
+import {
+  applyOverlayDraft,
+  blankRequiredChoiceFieldNames,
+  blankRequiredImageAltFieldNames,
+  contentOverlayFields,
+  nulChoiceFieldNames,
+  nulImageAltFieldNames,
+  readOverlayEdits,
+  scalarOverlayFields,
+  type OverlayField,
+} from "../../../main/ts/assembly/overlayFields";
+
+const basePayload: ItemEditorFields = {
+  contentId: "42",
+  contentType: "percPage",
+  name: "Home",
+  checkoutUser: "admin",
+  fields: [
+    { name: "displaytitle", value: "Welcome" },
+    { name: "heroImage", value: "hero.jpg" },
+    { name: "heroImage_alt", value: "Team photo" },
+    { name: "layoutKind", value: "narrow" },
+    { name: "audience", value: "Staff\nPublic" },
+  ],
+};
+
+const schema = [
+  { name: "displaytitle", label: "Title", control: "sys_EditBox" },
+  { name: "heroImage", label: "Hero image", control: "sys_Image", required: true },
+  { name: "heroImage_alt", label: "Hero alt", control: "sys_EditBox" },
+  { name: "layoutKind", label: "Layout", control: "sys_DropDownSingle" },
+  { name: "audience", label: "Audience", control: "sys_DropDownMultiple" },
+];
+
+describe("contentOverlayFields (spec 998 T013)", () => {
+  it("adds one managed image-alt row and no duplicate scalar alt row", () => {
+    const rows = contentOverlayFields(basePayload, schema);
+    const names = rows.map((row) => row.name);
+    expect(names.filter((name) => name === "heroImage_alt")).toHaveLength(1);
+    const alt = rows.find((row) => row.kind === "imagealt");
+    expect(alt).toMatchObject({
+      name: "heroImage_alt",
+      value: "Team photo",
+      kind: "imagealt",
+      required: true,
+      imageFieldName: "heroImage",
+    });
+    // The binary image field itself stays on the Content Editor.
+    expect(names).not.toContain("heroImage");
+  });
+
+  it("keeps choice kinds as scalar rows with wire values intact", () => {
+    const rows = scalarOverlayFields(basePayload, schema);
+    expect(rows.find((row) => row.name === "layoutKind")?.kind).toBe(
+      "singlechoice",
+    );
+    expect(rows.find((row) => row.name === "audience")).toMatchObject({
+      kind: "multichoice",
+      value: "Staff\nPublic",
+    });
+  });
+
+  it("omits image-alt rows without a managed sibling or when read-only", () => {
+    const noSibling = contentOverlayFields(
+      {
+        ...basePayload,
+        fields: basePayload.fields.filter((f) => f.name !== "heroImage_alt"),
+      },
+      schema,
+    );
+    expect(noSibling.some((row) => row.kind === "imagealt")).toBe(false);
+
+    const readOnly = contentOverlayFields(basePayload, [
+      ...schema.slice(0, 2),
+      { name: "heroImage", label: "Hero image", control: "sys_Image", readOnly: true },
+      ...schema.slice(2),
+    ]);
+    expect(readOnly.some((row) => row.kind === "imagealt")).toBe(false);
+  });
+
+  it("keeps an unpaired alt sibling as a plain text row", () => {
+    const rows = contentOverlayFields(
+      {
+        ...basePayload,
+        fields: [{ name: "orphan_alt", value: "Loose alt" }],
+      },
+      [{ name: "orphan_alt", label: "Alt", control: "sys_EditBox" }],
+    );
+    expect(rows).toMatchObject([{ name: "orphan_alt", kind: "text" }]);
+  });
+});
+
+describe("choice and image-alt validation", () => {
+  const fields: OverlayField[] = [
+    {
+      name: "layoutKind",
+      value: "narrow",
+      label: "Layout",
+      kind: "singlechoice",
+      readOnly: false,
+      required: true,
+    },
+    {
+      name: "audience",
+      value: "",
+      label: "Audience",
+      kind: "multichoice",
+      readOnly: false,
+      required: true,
+    },
+    {
+      name: "heroImage_alt",
+      value: "Team photo",
+      label: "Hero image alt text",
+      kind: "imagealt",
+      readOnly: false,
+      required: true,
+      imageFieldName: "heroImage",
+    },
+  ];
+
+  it("refuses blank required choices and managed alt text", () => {
+    expect(blankRequiredChoiceFieldNames(fields, [])).toEqual(["audience"]);
+    expect(
+      blankRequiredChoiceFieldNames(fields, [
+        { name: "audience", value: "Staff" },
+        { name: "layoutKind", value: "  " },
+      ]),
+    ).toEqual(["layoutKind"]);
+    expect(blankRequiredImageAltFieldNames(fields, [])).toEqual([]);
+    expect(
+      blankRequiredImageAltFieldNames(fields, [
+        { name: "heroImage_alt", value: "   " },
+      ]),
+    ).toEqual(["heroImage_alt"]);
+  });
+
+  it("refuses NUL values in choices and alt text", () => {
+    expect(
+      nulChoiceFieldNames(fields, [
+        { name: "layoutKind", value: "nar\u0000row" },
+      ]),
+    ).toEqual(["layoutKind"]);
+    expect(
+      nulImageAltFieldNames(fields, [
+        { name: "heroImage_alt", value: "bad\u0000alt" },
+      ]),
+    ).toEqual(["heroImage_alt"]);
+    expect(nulChoiceFieldNames(fields, [])).toEqual([]);
+    expect(nulImageAltFieldNames(fields, [])).toEqual([]);
+  });
+});
+
+describe("applyOverlayDraft", () => {
+  it("writes draft values into inputs and multi-selects", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `
+      <input data-assembly-field="displaytitle" data-assembly-value="text" value="Welcome">
+      <select multiple data-assembly-field="audience" data-assembly-value="choice">
+        <option value="Staff">Staff</option>
+        <option value="Public">Public</option>
+        <option value="Alumni">Alumni</option>
+      </select>
+      <input data-assembly-field="missing" data-assembly-value="text" value="x">
+    `;
+    const applied = applyOverlayDraft([root], {
+      displaytitle: "Restored title",
+      audience: "Public\nAlumni",
+      notPainted: "ignored",
+    });
+    expect(applied).toEqual(["displaytitle", "audience"]);
+    const edits = readOverlayEdits(root, "42");
+    expect(edits.find((row) => row.name === "displaytitle")?.value).toBe(
+      "Restored title",
+    );
+    expect(edits.find((row) => row.name === "audience")?.value).toBe(
+      "Public\nAlumni",
+    );
+  });
+
+  it("tolerates null roots and empty drafts", () => {
+    expect(applyOverlayDraft([null], { a: "1" })).toEqual([]);
+    const root = document.createElement("div");
+    expect(applyOverlayDraft([root], {})).toEqual([]);
+  });
+});

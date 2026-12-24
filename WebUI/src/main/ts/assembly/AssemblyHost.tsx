@@ -59,7 +59,6 @@ import {
   fetchPreviewLocation,
   type PreviewLocation,
 } from "../api/contentExplorer/assemblyApi";
-import { isApiError } from "../api/client";
 import {
   checkInItem,
   checkOutItem,
@@ -89,6 +88,23 @@ import {
 } from "../contentExplorer/actionDispatch";
 import { ExplorerConfirmDialog } from "../contentExplorer/ExplorerConfirmDialog";
 import { EXPLORER_MSG } from "../contentExplorer/messages";
+import {
+  fetchFieldChoiceCatalog,
+  type ChoiceOption,
+} from "../editor/choiceField";
+import {
+  browserAutosaveStorage,
+  clearAutosavedEditorDraft,
+  readAutosavedEditorDraft,
+  shouldOfferAutosaveRestore,
+  writeAutosavedEditorDraft,
+  type AutosaveStorage,
+  type AutosavedEditorDraft,
+} from "../editor/editorAutosave";
+import {
+  isCheckedOutToSelf,
+  type EditorCheckoutUserInfo,
+} from "../editor/editorCheckout";
 import { createEditorItem } from "../editor/itemCreateApi";
 import {
   checkoutEditorItem,
@@ -110,22 +126,40 @@ import {
   canPreviewSnippetRow,
   openSnippetPreview,
 } from "../contentExplorer/snippetPreview";
+import {
+  ASSEMBLY_EDITOR_MODES,
+  assemblyDirtyFieldNames,
+  assemblyEditorModeForTabKey,
+  assemblyEditorModeFromParam,
+  assemblyLockErrorReason,
+  assemblySaveErrorReason,
+  overlayDraftFromEdits,
+  shouldGuardAssemblyUnload,
+  type AssemblyEditorMode,
+} from "./assemblyEditorSession";
 import { parsePositiveInt, withCmsContextPrefix } from "./assemblyHostUrl";
 import styles from "./AssemblyHost.module.css";
 import { ASSEMBLY_MSG } from "./messages";
 import { RichTextToolbar } from "./RichTextToolbar";
 import {
   applyFieldOverlay,
+  applyOverlayDraft,
+  ASSEMBLY_VALUE_CHOICE,
   ASSEMBLY_VALUE_LONGTEXT,
+  blankRequiredChoiceFieldNames,
   blankRequiredDateFieldNames,
   blankRequiredDatetimeFieldNames,
   blankRequiredHtmlFieldNames,
+  blankRequiredImageAltFieldNames,
   blankRequiredKeywordFieldNames,
   blankRequiredLinkFieldNames,
   blankRequiredNumberFieldNames,
   blankRequiredTextFieldNames,
   changedOverlayEdits,
+  contentOverlayFields,
+  nulChoiceFieldNames,
   nulHtmlFieldNames,
+  nulImageAltFieldNames,
   nulKeywordFieldNames,
   nulLinkFieldNames,
   nulLongTextFieldNames,
@@ -142,7 +176,6 @@ import {
   resolveCanvasSlotSelection,
   restoreOverlayValues,
   setPreviewOnly,
-  scalarOverlayFields,
   type OverlayField,
   type OverlayFieldEdit,
 } from "./overlayFields";
@@ -229,6 +262,13 @@ export interface AssemblyHostProps {
   checkOutPage?: (itemId: string) => Promise<void>;
   checkInPage?: (itemId: string) => Promise<void>;
   runWorkflowTransition?: typeof transitionItem;
+  /** Choice catalog loader for single/multi-choice custom widget fields. */
+  loadChoices?: (contentType: string, fieldName: string) => Promise<ChoiceOption[]>;
+  /**
+   * Autosave draft storage seam (spec 998 T011). Undefined resolves the
+   * browser {@code localStorage}; null disables draft mirroring.
+   */
+  autosaveStorage?: AutosaveStorage | null;
 }
 
 export function templateOptionsFromMenus(
@@ -333,6 +373,8 @@ export interface FieldValidationSnapshot {
   blankRequiredDates: string[];
   blankRequiredDatetimes: string[];
   blankRequiredKeywords: string[];
+  blankRequiredChoices: string[];
+  blankRequiredImageAlts: string[];
   requiredBlank: boolean;
   badNumbers: string[];
   badDates: string[];
@@ -343,6 +385,8 @@ export interface FieldValidationSnapshot {
   nulHtml: string[];
   nulLink: string[];
   nulKeyword: string[];
+  nulChoices: string[];
+  nulImageAlts: string[];
   hasErrors: boolean;
 }
 
@@ -383,6 +427,8 @@ export function validateFieldEdits(
   const nulHtml = nulHtmlFieldNames(fields, visibleEdits);
   const nulLink = nulLinkFieldNames(fields, visibleEdits);
   const nulKeyword = nulKeywordFieldNames(fields, visibleEdits);
+  const nulChoices = nulChoiceFieldNames(fields, visibleEdits);
+  const nulImageAlts = nulImageAltFieldNames(fields, visibleEdits);
   const badNumbers = invalidChangedNumberFieldNames(
     fields,
     visibleEdits,
@@ -395,6 +441,14 @@ export function validateFieldEdits(
     baseline,
   );
   const badYesNo = invalidChangedYesNoFieldNames(fields, visibleEdits, baseline);
+  const blankRequiredChoices = blankRequiredChoiceFieldNames(
+    fields,
+    visibleEdits,
+  );
+  const blankRequiredImageAlts = blankRequiredImageAltFieldNames(
+    fields,
+    visibleEdits,
+  );
   const requiredLists = [
     blankRequiredText,
     blankRequiredLinks,
@@ -403,6 +457,8 @@ export function validateFieldEdits(
     blankRequiredDates,
     blankRequiredDatetimes,
     blankRequiredKeywords,
+    blankRequiredChoices,
+    blankRequiredImageAlts,
   ];
   const requiredBlank = requiredLists.some((names) => names.length > 0);
   const hasErrors = [
@@ -412,6 +468,8 @@ export function validateFieldEdits(
     nulHtml,
     nulLink,
     nulKeyword,
+    nulChoices,
+    nulImageAlts,
     badNumbers,
     badDates,
     badDatetimes,
@@ -425,6 +483,8 @@ export function validateFieldEdits(
     blankRequiredDates,
     blankRequiredDatetimes,
     blankRequiredKeywords,
+    blankRequiredChoices,
+    blankRequiredImageAlts,
     requiredBlank,
     badNumbers,
     badDates,
@@ -435,6 +495,8 @@ export function validateFieldEdits(
     nulHtml,
     nulLink,
     nulKeyword,
+    nulChoices,
+    nulImageAlts,
     hasErrors,
   };
 }
@@ -451,6 +513,8 @@ interface FieldErrorTexts {
   htmlNul: string;
   linkNul: string;
   keywordNul: string;
+  choiceNul: string;
+  imageAltNul: string;
 }
 
 function fieldErrorTexts(): FieldErrorTexts {
@@ -466,6 +530,8 @@ function fieldErrorTexts(): FieldErrorTexts {
     htmlNul: message(ASSEMBLY_MSG.FIELD_HTML_NUL),
     linkNul: message(ASSEMBLY_MSG.FIELD_LINK_NUL),
     keywordNul: message(ASSEMBLY_MSG.FIELD_KEYWORD_NUL),
+    choiceNul: message(ASSEMBLY_MSG.FIELD_CHOICE_NUL),
+    imageAltNul: message(ASSEMBLY_MSG.FIELD_IMAGE_ALT_NUL),
   };
 }
 
@@ -493,6 +559,8 @@ export function buildFieldSaveErrors(
   assignFieldErrors(errors, validation.blankRequiredDates, texts.required);
   assignFieldErrors(errors, validation.blankRequiredDatetimes, texts.required);
   assignFieldErrors(errors, validation.blankRequiredKeywords, texts.required);
+  assignFieldErrors(errors, validation.blankRequiredChoices, texts.required);
+  assignFieldErrors(errors, validation.blankRequiredImageAlts, texts.required);
   for (const name of validation.badNumbers) {
     const row = fields.find((field) => field.name === name);
     errors[name] = row?.numericFloat === true ? texts.decimal : texts.number;
@@ -505,6 +573,8 @@ export function buildFieldSaveErrors(
   assignFieldErrors(errors, validation.nulHtml, texts.htmlNul);
   assignFieldErrors(errors, validation.nulLink, texts.linkNul);
   assignFieldErrors(errors, validation.nulKeyword, texts.keywordNul);
+  assignFieldErrors(errors, validation.nulChoices, texts.choiceNul);
+  assignFieldErrors(errors, validation.nulImageAlts, texts.imageAltNul);
   return errors;
 }
 
@@ -544,6 +614,12 @@ export function pickFieldSaveNotice(
   }
   if (validation.nulLink.length > 0) {
     return texts.linkNul;
+  }
+  if (validation.nulChoices.length > 0) {
+    return texts.choiceNul;
+  }
+  if (validation.nulImageAlts.length > 0) {
+    return texts.imageAltNul;
   }
   return texts.keywordNul;
 }
@@ -595,10 +671,34 @@ export function AssemblyHost({
   checkOutPage = checkOutItem,
   checkInPage = checkInItem,
   runWorkflowTransition = transitionItem,
+  loadChoices = fetchFieldChoiceCatalog,
+  autosaveStorage,
 }: AssemblyHostProps = {}): React.ReactElement {
   const [params] = useSearchParams();
   const contentId = parsePositiveInt(params.get("contentId"));
   const requestedTemplateId = parsePositiveInt(params.get("templateId"));
+  const autosaveStore: AutosaveStorage | null =
+    autosaveStorage === undefined
+      ? browserAutosaveStorage()
+      : autosaveStorage;
+  /** Unified visual-editor mode (spec 998 T012); deep-linkable via {@code ?mode=}. */
+  const [editorMode, setEditorMode] = useState<AssemblyEditorMode>(() =>
+    assemblyEditorModeFromParam((params.get("mode") ?? "").trim().toLowerCase()),
+  );
+  const [dirtyFieldNames, setDirtyFieldNames] = useState<string[]>([]);
+  const [autosaveNotice, setAutosaveNotice] =
+    useState<AutosavedEditorDraft | null>(null);
+  const [autosaveDiscarded, setAutosaveDiscarded] = useState(false);
+  const [choiceCatalogs, setChoiceCatalogs] = useState<
+    Record<string, ChoiceOption[]>
+  >({});
+  const [lockInfo, setLockInfo] = useState<EditorCheckoutUserInfo | null>(
+    null,
+  );
+  const [checkoutEstablished, setCheckoutEstablished] = useState(false);
+  const fieldPayloadRef = useRef<ItemEditorFields | null>(null);
+  const pendingRestoreDraftRef = useRef<Record<string, string> | null>(null);
+  const autosaveOfferCheckedForRef = useRef<string | null>(null);
 
   const [templates, setTemplates] = useState<AssemblyTemplateOption[]>([]);
   const [templateId, setTemplateId] = useState<number | null>(null);
@@ -777,7 +877,8 @@ export function AssemblyHost({
     const yesNoEmpty = message(ASSEMBLY_MSG.YESNO_EMPTY);
     const yesLabel = message(ASSEMBLY_MSG.YESNO_YES);
     const noLabel = message(ASSEMBLY_MSG.YESNO_NO);
-    return scalarOverlayFields(fieldPayload, schemaFields).map((row) => {
+    const choiceEmpty = message(ASSEMBLY_MSG.CHOICE_EMPTY);
+    return contentOverlayFields(fieldPayload, schemaFields).map((row) => {
       if (row.kind === "keyword") {
         return {
           ...row,
@@ -793,9 +894,28 @@ export function AssemblyHost({
           noLabel,
         };
       }
+      if (row.kind === "singlechoice" || row.kind === "multichoice") {
+        return {
+          ...row,
+          choices: choiceCatalogs[row.name] ?? [],
+          emptyChoiceLabel: choiceEmpty,
+        };
+      }
+      if (row.kind === "imagealt") {
+        return {
+          ...row,
+          label: message(ASSEMBLY_MSG.IMAGE_ALT_LABEL, [row.label]),
+        };
+      }
       return row;
     });
-  }, [fieldPayload, schemaFields, schemaReady, keywordCatalog]);
+  }, [
+    fieldPayload,
+    schemaFields,
+    schemaReady,
+    keywordCatalog,
+    choiceCatalogs,
+  ]);
 
   useEffect(() => {
     if (contentId == null) {
@@ -809,7 +929,13 @@ export function AssemblyHost({
     setSchemaReady(false);
     void (async () => {
       try {
-        await checkout(String(contentId));
+        const info = (await checkout(String(contentId))) as
+          | EditorCheckoutUserInfo
+          | void;
+        if (!cancelled && info != null && typeof info === "object") {
+          setLockInfo(info);
+          setCheckoutEstablished(true);
+        }
       } catch {
         // Preview still works when checkout is unavailable.
       }
@@ -877,6 +1003,136 @@ export function AssemblyHost({
   /** Latest overlay fields for the preview-document toolbar listeners. */
   const overlayFieldsRef = useRef(overlayFields);
   overlayFieldsRef.current = overlayFields;
+  fieldPayloadRef.current = fieldPayload;
+
+  /**
+   * Unified-session draft sync (spec 998 T011): recompute dirty names from
+   * the painted overlay and mirror the visible edits to the autosave draft
+   * store. A clean form clears the stored draft. Returns the dirty names so
+   * click-time guards (check-in) read fresh DOM state, not render state.
+   */
+  const syncSessionDraft = useCallback((): string[] => {
+    if (contentId == null) {
+      return [];
+    }
+    const ownerId = String(contentId);
+    const visible = collectVisibleFieldEdits(
+      getPreviewDocument(frameRef.current),
+      fieldBarNode(),
+      ownerId,
+      overlayFieldsRef.current,
+    );
+    const dirty = assemblyDirtyFieldNames(
+      fieldBaselineRef.current,
+      visible,
+    );
+    setDirtyFieldNames((prev) =>
+      prev.length === dirty.length &&
+      prev.every((name, index) => name === dirty[index])
+        ? prev
+        : dirty,
+    );
+    if (overlayFieldsRef.current.length > 0) {
+      if (dirty.length === 0) {
+        clearAutosavedEditorDraft(autosaveStore, ownerId);
+      } else {
+        writeAutosavedEditorDraft(
+          autosaveStore,
+          ownerId,
+          overlayDraftFromEdits(visible),
+          fieldPayloadRef.current?.revision ?? null,
+        );
+      }
+    }
+    return dirty;
+  }, [contentId, getPreviewDocument, autosaveStore]);
+  const syncSessionDraftRef = useRef(syncSessionDraft);
+  syncSessionDraftRef.current = syncSessionDraft;
+
+  const sessionCheckedOutToSelf = isCheckedOutToSelf(
+    lockInfo?.checkOutUser,
+    lockInfo?.currentUser,
+    fieldPayload?.checkoutUser,
+    checkoutEstablished,
+  );
+
+  /** Choice catalogs for single/multi-choice custom widget fields. */
+  useEffect(() => {
+    const contentType = fieldPayload?.contentType ?? "";
+    if (contentId == null || !contentType) {
+      return;
+    }
+    const choiceNames = schemaFields
+      .map((field) => {
+        const kind = classifyEditorControl(field, field.name ?? "");
+        return kind === "singlechoice" || kind === "multichoice"
+          ? (field.name ?? "").trim()
+          : "";
+      })
+      .filter((name) => name.length > 0);
+    if (choiceNames.length === 0) {
+      setChoiceCatalogs((prev) =>
+        Object.keys(prev).length === 0 ? prev : {},
+      );
+      return;
+    }
+    let cancelled = false;
+    void Promise.allSettled(
+      choiceNames.map(async (name) => ({
+        name,
+        options: await loadChoices(contentType, name),
+      })),
+    ).then((results) => {
+      if (cancelled) {
+        return;
+      }
+      const next: Record<string, ChoiceOption[]> = {};
+      for (const result of results) {
+        if (result.status === "fulfilled") {
+          next[result.value.name] = result.value.options;
+        }
+      }
+      setChoiceCatalogs(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [contentId, fieldPayload?.contentType, schemaFields, loadChoices]);
+
+  /** Offer a stored autosave draft once per item after fields paint. */
+  useEffect(() => {
+    if (contentId == null || !schemaReady || overlayFields.length === 0) {
+      return;
+    }
+    const ownerId = String(contentId);
+    if (autosaveOfferCheckedForRef.current === ownerId) {
+      return;
+    }
+    autosaveOfferCheckedForRef.current = ownerId;
+    const stored = readAutosavedEditorDraft(autosaveStore, ownerId);
+    if (shouldOfferAutosaveRestore(stored, overlayFields)) {
+      setAutosaveNotice(stored);
+      setAutosaveDiscarded(false);
+    }
+  }, [contentId, schemaReady, overlayFields, autosaveStore]);
+
+  /** Browser-close guard for unsaved unified-session work (T011). */
+  useEffect(() => {
+    if (
+      !shouldGuardAssemblyUnload(
+        dirtyFieldNames.length > 0,
+        savingFields,
+      )
+    ) {
+      return;
+    }
+    const handler = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [dirtyFieldNames, savingFields]);
 
   /**
    * Show the rich-text toolbar (R15 / #8118) when an inline HTML region
@@ -955,10 +1211,43 @@ export function AssemblyHost({
     });
   }, []);
 
+  /**
+   * Mirror inline preview edits into the unified session (T011): one input
+   * listener per preview document, attached with the overlay paint like the
+   * rich-toolbar listeners. The ref indirection keeps the once-attached
+   * listener calling the latest sync closure.
+   */
+  const attachAutosaveListeners = useCallback((doc: Document): void => {
+    const root = doc.documentElement;
+    if (
+      root == null ||
+      root.getAttribute("data-aa-autosave-listeners") === "true"
+    ) {
+      return;
+    }
+    root.setAttribute("data-aa-autosave-listeners", "true");
+    doc.addEventListener("input", () => {
+      syncSessionDraftRef.current();
+    });
+  }, []);
+
   const paintFieldOverlay = useCallback(() => {
     const doc = getPreviewDocument(frameRef.current);
     if (doc == null || contentId == null || !schemaReady) {
       setInlineFieldNames([]);
+      // Without a preview document the field bar is the only painted
+      // surface; snapshot its baseline once so dirty state is measurable.
+      if (
+        doc == null &&
+        contentId != null &&
+        schemaReady &&
+        fieldBaselineRef.current.size === 0
+      ) {
+        fieldBaselineRef.current = snapshotFieldBaseline(
+          String(contentId),
+          [fieldBarNode()],
+        );
+      }
       return;
     }
     const ownerId = String(contentId);
@@ -966,16 +1255,49 @@ export function AssemblyHost({
     setInlineFieldNames([...new Set(painted.hits.map((h) => h.name))]);
     attachRichToolbarListeners(doc);
     attachCanvasSlotSelectionListeners(doc);
+    attachAutosaveListeners(doc);
     // A repaint must not resurrect edit chrome while Preview Only is on (#8342).
     if (previewOnlyRef.current) {
       setPreviewOnly(doc, true);
     }
     // A second paint (iframe load after the author cleared a datetime) must
-    // not adopt the in-progress values as the saved baseline.
+    // not adopt the in-progress values as the saved baseline. Repaints merge
+    // the fresh preview-document snapshot into the existing baseline: doc
+    // names take the new saved values, while field-bar-only names keep
+    // their first-paint baseline so an iframe reload cannot silently adopt
+    // unsaved bar edits as the baseline (which would drop them from the
+    // next save and hide them from dirty tracking).
     if (!painted.preserved) {
-      fieldBaselineRef.current = snapshotFieldBaseline(ownerId, [doc, fieldBarNode()]);
+      if (fieldBaselineRef.current.size === 0) {
+        fieldBaselineRef.current = snapshotFieldBaseline(ownerId, [doc, fieldBarNode()]);
+      } else {
+        const docBaseline = snapshotFieldBaseline(ownerId, [doc]);
+        const docNames = new Set(
+          [...docBaseline.keys()].map((key) => key.split("\n")[1] ?? ""),
+        );
+        const merged = new Map<string, string>();
+        for (const [key, value] of fieldBaselineRef.current) {
+          if (!docNames.has(key.split("\n")[1] ?? "")) {
+            merged.set(key, value);
+          }
+        }
+        for (const [key, value] of docBaseline) {
+          merged.set(key, value);
+        }
+        fieldBaselineRef.current = merged;
+      }
     }
-  }, [contentId, overlayFields, getPreviewDocument, schemaReady, attachRichToolbarListeners, attachCanvasSlotSelectionListeners]);
+    // A chosen autosave restore lands after the baseline snapshot so the
+    // restored values read as dirty, never as the saved baseline.
+    const pendingDraft = pendingRestoreDraftRef.current;
+    if (pendingDraft != null) {
+      const applied = applyOverlayDraft([doc, fieldBarNode()], pendingDraft);
+      if (applied.length > 0) {
+        pendingRestoreDraftRef.current = null;
+        syncSessionDraftRef.current();
+      }
+    }
+  }, [contentId, overlayFields, getPreviewDocument, schemaReady, attachRichToolbarListeners, attachCanvasSlotSelectionListeners, attachAutosaveListeners]);
 
   useEffect(() => {
     paintFieldOverlay();
@@ -1396,17 +1718,21 @@ export function AssemblyHost({
     setWorkflowNoticeRole("status");
     try {
       await checkOutPage(String(contentId));
+      setCheckoutEstablished(true);
       if (!(await refreshPageState())) {
         return;
       }
       setWorkflowNotice(message(ASSEMBLY_MSG.CHECKOUT_DONE));
     } catch (err) {
+      const reason = assemblyLockErrorReason(err);
       setWorkflowNoticeRole("alert");
       setWorkflowNotice(
         message(
-          isApiError(err) && err.status === 409
+          reason === "conflict"
             ? ASSEMBLY_MSG.CHECKOUT_CONFLICT
-            : ASSEMBLY_MSG.CHECKOUT_FAILED,
+            : reason === "forbidden"
+              ? ASSEMBLY_MSG.CHECKOUT_FORBIDDEN
+              : ASSEMBLY_MSG.CHECKOUT_FAILED,
         ),
       );
     } finally {
@@ -1416,6 +1742,13 @@ export function AssemblyHost({
 
   async function runCheckIn(): Promise<void> {
     if (contentId == null || workflowRunning) {
+      return;
+    }
+    // Unified lifecycle (T011): unsaved Content edits must be saved or
+    // discarded first, or the refresh after check-in would lose them.
+    if (syncSessionDraft().length > 0) {
+      setWorkflowNoticeRole("alert");
+      setWorkflowNotice(message(ASSEMBLY_MSG.CHECKIN_DIRTY));
       return;
     }
     setWorkflowRunning(true);
@@ -1428,12 +1761,15 @@ export function AssemblyHost({
       }
       setWorkflowNotice(message(ASSEMBLY_MSG.CHECKIN_DONE));
     } catch (err) {
+      const reason = assemblyLockErrorReason(err);
       setWorkflowNoticeRole("alert");
       setWorkflowNotice(
         message(
-          isApiError(err) && err.status === 409
+          reason === "conflict"
             ? ASSEMBLY_MSG.CHECKIN_CONFLICT
-            : ASSEMBLY_MSG.CHECKIN_FAILED,
+            : reason === "forbidden"
+              ? ASSEMBLY_MSG.CHECKIN_FORBIDDEN
+              : ASSEMBLY_MSG.CHECKIN_FAILED,
         ),
       );
     } finally {
@@ -1550,6 +1886,7 @@ export function AssemblyHost({
       markAssemblyFieldErrors(bar, errors);
       setFieldNotice(pickFieldSaveNotice(overlayFields, validation));
       setFieldNoticeRole("alert");
+      syncSessionDraft();
       return;
     }
     setFieldErrors({});
@@ -1568,9 +1905,13 @@ export function AssemblyHost({
       setFieldErrors({});
       setFieldNoticeRole("status");
       setFieldNotice(message(ASSEMBLY_MSG.FIELD_SAVED));
+      clearAutosavedEditorDraft(autosaveStore, ownerId);
+      setDirtyFieldNames([]);
+      setAutosaveNotice(null);
+      setAutosaveDiscarded(false);
       // A completed save closes the toolbar; the author reselects to format more.
       setRichField(null);
-      const savedOverlay = scalarOverlayFields(saved, schemaFields);
+      const savedOverlay = contentOverlayFields(saved, schemaFields);
       const savedDoc = getPreviewDocument(frameRef.current);
       if (savedDoc != null) {
         const hits = applyFieldOverlay(savedDoc, savedOverlay, ownerId);
@@ -1585,7 +1926,7 @@ export function AssemblyHost({
         savedDoc,
         savedBar,
       ]);
-    } catch {
+    } catch (err) {
       const failedDoc = getPreviewDocument(frameRef.current);
       if (failedDoc != null) {
         restoreOverlayValues(failedDoc, overlayFields);
@@ -1599,13 +1940,26 @@ export function AssemblyHost({
         failedBar,
       ]);
       setFieldErrors({});
+      setDirtyFieldNames([]);
+      setAutosaveNotice(null);
       setFieldNoticeRole("alert");
-      setFieldNotice(message(ASSEMBLY_MSG.FIELD_SAVE_FAILED));
+      setFieldNotice(
+        message(
+          assemblySaveErrorReason(err) === "stale"
+            ? ASSEMBLY_MSG.FIELD_SAVE_STALE
+            : ASSEMBLY_MSG.FIELD_SAVE_FAILED,
+        ),
+      );
     } finally {
       setSavingFields(false);
     }
   }
 
+  /**
+   * Discard support (T013): restore every painted value to the loaded
+   * baseline, drop the autosave draft, and close the rich toolbar. Shared
+   * by the session bar Discard button in every mode.
+   */
   function handleCancelFields(): void {
     if (contentId == null) {
       return;
@@ -1624,6 +1978,49 @@ export function AssemblyHost({
     setFieldNotice(null);
     setFieldNoticeRole("status");
     setRichField(null);
+    clearAutosavedEditorDraft(autosaveStore, ownerId);
+    setDirtyFieldNames([]);
+    setAutosaveNotice(null);
+    setAutosaveDiscarded(false);
+  }
+
+  /** Restore the offered autosave draft into the painted overlay (no PUT). */
+  function handleRestoreAutosave(): void {
+    if (autosaveNotice == null || contentId == null) {
+      return;
+    }
+    pendingRestoreDraftRef.current = { ...autosaveNotice.draft };
+    applyOverlayDraft(
+      [getPreviewDocument(frameRef.current), fieldBarNode()],
+      pendingRestoreDraftRef.current,
+    );
+    setAutosaveNotice(null);
+    setAutosaveDiscarded(false);
+    syncSessionDraft();
+  }
+
+  /** Discard the offered autosave draft and drop the stored entry. */
+  function handleDiscardAutosave(): void {
+    if (contentId == null) {
+      return;
+    }
+    clearAutosavedEditorDraft(autosaveStore, String(contentId));
+    setAutosaveNotice(null);
+    setAutosaveDiscarded(true);
+  }
+
+  /** Mode tab travel: arrows/Home/End move selection and focus together. */
+  function handleModeTabKeyDown(
+    event: React.KeyboardEvent,
+    current: AssemblyEditorMode,
+  ): void {
+    const next = assemblyEditorModeForTabKey(current, event.key);
+    if (next === current) {
+      return;
+    }
+    event.preventDefault();
+    setEditorMode(next);
+    document.getElementById(`assembly-mode-tab-${next}`)?.focus();
   }
 
   return (
@@ -1801,6 +2198,133 @@ export function AssemblyHost({
           </span>
         ) : null}
       </div>
+      <div
+        className={styles.sessionBar}
+        data-testid="assembly-session-bar"
+        data-checked-out-to-self={
+          sessionCheckedOutToSelf ? "true" : "false"
+        }
+        role="group"
+        aria-label={message(ASSEMBLY_MSG.MODE_TABS_LABEL)}
+      >
+        {dirtyFieldNames.length > 0 ? (
+          <span
+            role="status"
+            data-testid="assembly-session-dirty"
+            data-dirty-count={dirtyFieldNames.length}
+          >
+            {`${message(ASSEMBLY_MSG.SESSION_DIRTY)} (${dirtyFieldNames.length})`}
+          </span>
+        ) : (
+          <span data-testid="assembly-session-clean">
+            {message(ASSEMBLY_MSG.SESSION_CLEAN)}
+          </span>
+        )}
+        <button
+          type="button"
+          className={styles.slotBtn}
+          data-testid="assembly-field-save"
+          disabled={
+            previewOnly ||
+            savingFields ||
+            fieldPayload == null ||
+            overlayFields.length === 0
+          }
+          onClick={() => void handleSaveFields()}
+        >
+          {message(
+            savingFields ? ASSEMBLY_MSG.FIELD_SAVING : ASSEMBLY_MSG.FIELD_SAVE,
+          )}
+        </button>
+        <button
+          type="button"
+          className={styles.slotBtn}
+          data-testid="assembly-field-cancel"
+          disabled={
+            previewOnly ||
+            savingFields ||
+            fieldPayload == null ||
+            overlayFields.length === 0
+          }
+          onClick={handleCancelFields}
+        >
+          {message(ASSEMBLY_MSG.SLOT_CANCEL)}
+        </button>
+        {autosaveNotice ? (
+          <span
+            className={styles.autosaveBanner}
+            data-testid="assembly-autosave-banner"
+            role="status"
+          >
+            {message(ASSEMBLY_MSG.AUTOSAVE_RESTORE_PROMPT, [
+              autosaveNotice.savedAt || "—",
+            ])}
+            <button
+              type="button"
+              className={styles.slotBtn}
+              data-testid="assembly-autosave-restore"
+              onClick={handleRestoreAutosave}
+            >
+              {message(ASSEMBLY_MSG.AUTOSAVE_RESTORE)}
+            </button>
+            <button
+              type="button"
+              className={styles.slotBtn}
+              data-testid="assembly-autosave-discard"
+              onClick={handleDiscardAutosave}
+            >
+              {message(ASSEMBLY_MSG.AUTOSAVE_DISCARD)}
+            </button>
+          </span>
+        ) : autosaveDiscarded ? (
+          <span role="status" data-testid="assembly-autosave-discarded">
+            {message(ASSEMBLY_MSG.AUTOSAVE_DISCARDED)}
+          </span>
+        ) : null}
+        {fieldNotice ? (
+          <span role={fieldNoticeRole} data-testid="assembly-field-notice">
+            {fieldNotice}
+          </span>
+        ) : null}
+      </div>
+      <div
+        className={styles.modeTabs}
+        role="tablist"
+        aria-label={message(ASSEMBLY_MSG.MODE_TABS_LABEL)}
+        data-testid="assembly-mode-tabs"
+      >
+        {ASSEMBLY_EDITOR_MODES.map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            role="tab"
+            id={`assembly-mode-tab-${mode}`}
+            aria-selected={editorMode === mode}
+            aria-controls={`assembly-mode-panel-${mode}`}
+            tabIndex={editorMode === mode ? 0 : -1}
+            className={styles.modeTab}
+            data-testid={`assembly-mode-tab-${mode}`}
+            data-mode={mode}
+            onClick={() => setEditorMode(mode)}
+            onKeyDown={(event) => handleModeTabKeyDown(event, mode)}
+          >
+            {message(
+              mode === "content"
+                ? ASSEMBLY_MSG.MODE_CONTENT
+                : mode === "layout"
+                  ? ASSEMBLY_MSG.MODE_LAYOUT
+                  : ASSEMBLY_MSG.MODE_STYLE,
+            )}
+          </button>
+        ))}
+      </div>
+      <div
+        role="tabpanel"
+        id="assembly-mode-panel-layout"
+        aria-labelledby="assembly-mode-tab-layout"
+        data-testid="assembly-layout-panel"
+        hidden={editorMode !== "layout"}
+      >
       <div className={styles.slotBar} data-testid="assembly-slot-bar">
         <span className={styles.label}>{message(ASSEMBLY_MSG.SLOTS)}</span>
         {canvas == null || canvas.slots.length === 0 ? (
@@ -2003,10 +2527,29 @@ export function AssemblyHost({
           </span>
         ) : null}
       </div>
+      </div>
+      <div
+        role="tabpanel"
+        id="assembly-mode-panel-style"
+        aria-labelledby="assembly-mode-tab-style"
+        data-testid="assembly-style-panel"
+        hidden={editorMode !== "style"}
+      >
+        <p className={styles.styleNote}>{message(ASSEMBLY_MSG.MODE_STYLE_NOTE)}</p>
+      </div>
+      <div
+        role="tabpanel"
+        id="assembly-mode-panel-content"
+        aria-labelledby="assembly-mode-tab-content"
+        data-testid="assembly-content-panel"
+        hidden={editorMode !== "content"}
+      >
       <div
         className={styles.fieldBar}
         data-testid="assembly-field-bar"
         data-preview-only={previewOnly ? "true" : undefined}
+        onInput={() => syncSessionDraft()}
+        onChange={() => syncSessionDraft()}
       >
         <span className={styles.label}>{message(ASSEMBLY_MSG.FIELDS)}</span>
         {overlayFields.length === 0 ? (
@@ -2042,7 +2585,10 @@ export function AssemblyHost({
                       field.kind === "date" ||
                       field.kind === "datetime" ||
                       field.kind === "keyword" ||
-                      field.kind === "yesno") &&
+                      field.kind === "yesno" ||
+                      field.kind === "singlechoice" ||
+                      field.kind === "multichoice" ||
+                      field.kind === "imagealt") &&
                     field.required
                       ? "true"
                       : "false"
@@ -2197,6 +2743,85 @@ export function AssemblyHost({
                         <option value={field.value}>{field.value}</option>
                       ) : null}
                     </select>
+                  ) : field.kind === "imagealt" ? (
+                    <input
+                      className={styles.fieldEdit}
+                      type="text"
+                      defaultValue={field.value}
+                      data-assembly-field={field.name}
+                      data-assembly-content-id={String(contentId ?? "")}
+                      data-assembly-value="text"
+                      data-assembly-image-field={field.imageFieldName ?? ""}
+                      data-assembly-required={field.required ? "true" : undefined}
+                      data-testid={`assembly-overlay-field-${field.name}`}
+                      aria-label={field.label}
+                      aria-required={field.required ? true : undefined}
+                      aria-invalid={fieldErrors[field.name] ? true : undefined}
+                      spellCheck={false}
+                      autoComplete="off"
+                    />
+                  ) : field.kind === "singlechoice" ? (
+                    <select
+                      className={styles.fieldEdit}
+                      defaultValue={field.value}
+                      data-assembly-field={field.name}
+                      data-assembly-content-id={String(contentId ?? "")}
+                      data-assembly-value={ASSEMBLY_VALUE_CHOICE}
+                      data-assembly-required={field.required ? "true" : undefined}
+                      data-testid={`assembly-overlay-field-${field.name}`}
+                      aria-label={field.label}
+                      aria-required={field.required ? true : undefined}
+                      aria-invalid={fieldErrors[field.name] ? true : undefined}
+                    >
+                      <option value="">
+                        {field.emptyChoiceLabel || message(ASSEMBLY_MSG.CHOICE_EMPTY)}
+                      </option>
+                      {field.value &&
+                      !(field.choices ?? []).some((choice) => choice.value === field.value) ? (
+                        <option value={field.value}>{field.value}</option>
+                      ) : null}
+                      {(field.choices ?? []).map((choice) => (
+                        <option key={choice.value} value={choice.value}>
+                          {choice.label || choice.value}
+                        </option>
+                      ))}
+                    </select>
+                  ) : field.kind === "multichoice" ? (
+                    <select
+                      className={styles.fieldEdit}
+                      multiple
+                      defaultValue={
+                        field.value ? field.value.split("\n") : []
+                      }
+                      data-assembly-field={field.name}
+                      data-assembly-content-id={String(contentId ?? "")}
+                      data-assembly-value={ASSEMBLY_VALUE_CHOICE}
+                      data-assembly-required={field.required ? "true" : undefined}
+                      data-testid={`assembly-overlay-field-${field.name}`}
+                      aria-label={field.label}
+                      aria-required={field.required ? true : undefined}
+                      aria-invalid={fieldErrors[field.name] ? true : undefined}
+                    >
+                      {field.value
+                        .split("\n")
+                        .filter((value) => value.length > 0)
+                        .filter(
+                          (value) =>
+                            !(field.choices ?? []).some(
+                              (choice) => choice.value === value,
+                            ),
+                        )
+                        .map((value) => (
+                          <option key={value} value={value} selected>
+                            {value}
+                          </option>
+                        ))}
+                      {(field.choices ?? []).map((choice) => (
+                        <option key={choice.value} value={choice.value}>
+                          {choice.label || choice.value}
+                        </option>
+                      ))}
+                    </select>
                   ) : (
                     <textarea
                       className={styles.fieldEdit}
@@ -2225,41 +2850,7 @@ export function AssemblyHost({
             </div>
           </>
         )}
-        <button
-          type="button"
-          className={styles.slotBtn}
-          data-testid="assembly-field-save"
-          disabled={
-            previewOnly ||
-            savingFields ||
-            fieldPayload == null ||
-            overlayFields.length === 0
-          }
-          onClick={() => void handleSaveFields()}
-        >
-          {message(
-            savingFields ? ASSEMBLY_MSG.FIELD_SAVING : ASSEMBLY_MSG.FIELD_SAVE,
-          )}
-        </button>
-        <button
-          type="button"
-          className={styles.slotBtn}
-          data-testid="assembly-field-cancel"
-          disabled={
-            previewOnly ||
-            savingFields ||
-            fieldPayload == null ||
-            overlayFields.length === 0
-          }
-          onClick={handleCancelFields}
-        >
-          {message(ASSEMBLY_MSG.SLOT_CANCEL)}
-        </button>
-        {fieldNotice ? (
-          <span role={fieldNoticeRole} data-testid="assembly-field-notice">
-            {fieldNotice}
-          </span>
-        ) : null}
+      </div>
       </div>
       {dialog === "add" && selectedSlotId != null && contentId != null ? (
         <div className={styles.dialog} data-testid="assembly-slot-add-dialog">
@@ -2336,6 +2927,9 @@ export function AssemblyHost({
             fieldName={richField.name}
             fieldLabel={richField.label}
             onClose={() => setRichField(null)}
+            onApplied={() => {
+              syncSessionDraft();
+            }}
           />
         ) : null}
         {errorKey ? (

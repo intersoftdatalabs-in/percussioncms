@@ -17,20 +17,35 @@
 
 /**
  * Map known text, long-text, HTML, link, whole-number, decimal-number,
- * calendar-date, datetime, keyword, and yes-no itemmanagement fields onto
- * assembled preview nodes and persist edits through the same fields API as
- * the React editor. Does not open leftover Active Assembly or Content Editor
- * HTML. A float is one decimal number. An integer still rejects a decimal. A
- * required keyword with no choice is refused before PUT. A keyword that
- * contains a NUL is refused before PUT. A keyword saves its catalog choice
- * with {@code dataType} keyword. A yes-no field saves {@code yes} or
- * {@code no} with {@code dataType} boolean. A later slice refuses a yes-no
- * NUL.
+ * calendar-date, datetime, keyword, yes-no, single-choice, multi-choice,
+ * and image alternative-text itemmanagement fields onto assembled preview
+ * nodes and persist edits through the same fields API as the React editor.
+ * Does not open leftover Active Assembly or Content Editor HTML. A float is
+ * one decimal number. An integer still rejects a decimal. A required
+ * keyword with no choice is refused before PUT. A keyword that contains a
+ * NUL is refused before PUT. A keyword saves its catalog choice with
+ * {@code dataType} keyword. A yes-no field saves {@code yes} or {@code no}
+ * with {@code dataType} boolean. A later slice refuses a yes-no NUL. Image
+ * alternative text (spec 998 T013) edits the {@code <image>_alt} sibling
+ * through the same PUT; a required managed image with blank alt text is
+ * refused before PUT, mirroring the Content Editor gate in
+ * {@code editor/imageAlt.ts}. Choice fields (custom widgets) save their
+ * catalog selection; multi-choice values travel newline-joined like the
+ * backend {@code MULTI_VALUE_SEPARATOR} contract.
  */
 
 import type { ContentTypeFieldSummary } from "../api/developer/types";
+import {
+  choiceContainsNul,
+  MULTI_VALUE_SEPARATOR,
+} from "../editor/choiceField";
 import { classifyEditorControl } from "../editor/controlKinds";
 import { fromWidgetValue, toWidgetValue } from "../editor/dateField";
+import {
+  imageAltFieldName,
+  imageAltStoredValue,
+  managedImageAltNames,
+} from "../editor/imageAlt";
 import type { ItemEditorField, ItemEditorFields } from "../editor/itemFieldsApi";
 import {
   keywordContainsNul,
@@ -48,7 +63,10 @@ export type OverlayFieldKind =
   | "date"
   | "datetime"
   | "keyword"
-  | "yesno";
+  | "yesno"
+  | "singlechoice"
+  | "multichoice"
+  | "imagealt";
 
 /** Assembled HTML nodes store markup in innerHTML, not stripped text. */
 export const ASSEMBLY_VALUE_HTML = "html";
@@ -82,6 +100,15 @@ export const ASSEMBLY_VALUE_KEYWORD = "keyword";
 
 /** Yes-no edits send {@code dataType: boolean} and {@code yes} or {@code no}. */
 export const ASSEMBLY_VALUE_YESNO = "yesno";
+
+/** Single/multi-choice catalog edits; multi-selects join with the wire separator. */
+export const ASSEMBLY_VALUE_CHOICE = "choice";
+
+/**
+ * Image alternative-text edits ride the {@code <image>_alt} sibling entry as
+ * single-line text, so the value kind stays {@link ASSEMBLY_VALUE_TEXT}; the
+ * field kind {@code imagealt} marks the managed-alt row for validation.
+ */
 
 const WHOLE_NUMBER_RE = /^-?\d+$/;
 const DECIMAL_NUMBER_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
@@ -751,6 +778,119 @@ export function nulKeywordFieldNames(
   return names;
 }
 
+function latestEditValues(
+  edits: readonly Pick<OverlayFieldEdit, "name" | "value">[],
+): Map<string, string> {
+  const values = new Map<string, string>();
+  for (const edit of edits) {
+    values.set(edit.name, edit.value);
+  }
+  return values;
+}
+
+/**
+ * Required single/multi-choice fields whose current value selects nothing.
+ * The DOM select restricts values to the loaded catalog, so no
+ * outside-catalog gate is needed here (unlike free-text keyword entry in
+ * the Content Editor). Later edits for the same name win.
+ */
+export function blankRequiredChoiceFieldNames(
+  fields: readonly (Pick<OverlayField, "name" | "kind" | "value"> & {
+    required?: boolean;
+  })[],
+  edits: readonly Pick<OverlayFieldEdit, "name" | "value">[],
+): string[] {
+  const values = latestEditValues(edits);
+  const names: string[] = [];
+  for (const field of fields) {
+    if (
+      (field.kind !== "singlechoice" && field.kind !== "multichoice") ||
+      field.required !== true
+    ) {
+      continue;
+    }
+    const value = values.has(field.name)
+      ? (values.get(field.name) ?? "")
+      : field.value;
+    if (value.trim().length === 0) {
+      names.push(field.name);
+    }
+  }
+  return names;
+}
+
+/** Choice fields whose current value contains a NUL. */
+export function nulChoiceFieldNames(
+  fields: readonly Pick<OverlayField, "name" | "kind" | "value">[],
+  edits: readonly Pick<OverlayFieldEdit, "name" | "value">[],
+): string[] {
+  const values = latestEditValues(edits);
+  const names: string[] = [];
+  for (const field of fields) {
+    if (field.kind !== "singlechoice" && field.kind !== "multichoice") {
+      continue;
+    }
+    const value = values.has(field.name)
+      ? (values.get(field.name) ?? "")
+      : field.value;
+    if (choiceContainsNul(value)) {
+      names.push(field.name);
+    }
+  }
+  return names;
+}
+
+/**
+ * Managed image alternative-text rows ({@code imagealt}) whose current alt
+ * text is blank while the parent image field is required. Names are the
+ * {@code <image>_alt} sibling names so the error lands on the alt chip,
+ * matching {@code markAssemblyFieldErrors} DOM matching in this host.
+ * Image fields without a managed alt sibling never produce rows, so the
+ * Content Editor required-alt gate applies only where an alt slot exists.
+ */
+export function blankRequiredImageAltFieldNames(
+  fields: readonly (Pick<OverlayField, "name" | "kind" | "value"> & {
+    required?: boolean;
+  })[],
+  edits: readonly Pick<OverlayFieldEdit, "name" | "value">[],
+): string[] {
+  const values = latestEditValues(edits);
+  const names: string[] = [];
+  for (const field of fields) {
+    if (field.kind !== "imagealt" || field.required !== true) {
+      continue;
+    }
+    const value = values.has(field.name)
+      ? (values.get(field.name) ?? "")
+      : field.value;
+    if (value.trim().length === 0) {
+      names.push(field.name);
+    }
+  }
+  return names;
+}
+
+/** Image alternative-text rows whose current alt text contains a NUL. */
+export function nulImageAltFieldNames(
+  fields: readonly Pick<OverlayField, "name" | "kind" | "value">[],
+  edits: readonly Pick<OverlayFieldEdit, "name" | "value">[],
+): string[] {
+  const values = latestEditValues(edits);
+  const names: string[] = [];
+  for (const field of fields) {
+    if (field.kind !== "imagealt") {
+      continue;
+    }
+    const value = values.has(field.name)
+      ? (values.get(field.name) ?? "")
+      : field.value;
+    if (singleLineTextContainsNul(value)) {
+      names.push(field.name);
+    }
+  }
+  return names;
+}
+
 /**
  * Yes-no fields the author changed to something other than {@code yes},
  * {@code no}, or empty. Unchanged values, including a blank that was already
@@ -877,6 +1017,12 @@ export interface OverlayField {
   yesLabel?: string;
   /** No option on a yes-no picker. */
   noLabel?: string;
+  /**
+   * Parent image field name for an {@code imagealt} row: {@code name} is the
+   * {@code <image>_alt} sibling that persists, while the image row label and
+   * required flag come from the image field itself.
+   */
+  imageFieldName?: string;
 }
 
 export interface OverlayFieldHit {
@@ -936,26 +1082,49 @@ export function isOverlayFieldKind(kind: string): kind is OverlayFieldKind {
     kind === "date" ||
     kind === "datetime" ||
     kind === "keyword" ||
-    kind === "yesno"
+    kind === "yesno" ||
+    kind === "singlechoice" ||
+    kind === "multichoice" ||
+    kind === "imagealt"
   );
 }
 
 /**
  * Text, long-text, HTML, link, whole-number, decimal-number, calendar-date,
- * datetime, keyword, and yes-no rows from itemmanagement. File, image,
- * community, and table stay on the Content Editor. Read-only rows are omitted
- * so the overlay cannot write them. A float row is a decimal number. An
- * integer or number row stays a whole number. A required keyword with no
- * choice is refused before PUT. A keyword that contains a NUL is refused
- * before PUT. A yes-no row sends {@code dataType} boolean.
+ * datetime, keyword, yes-no, single-choice, and multi-choice rows from
+ * itemmanagement. File, image binary, community, and table stay on the
+ * Content Editor (image alternative text is added by
+ * {@link imageAltOverlayFields}). Read-only rows are omitted so the overlay
+ * cannot write them. A float row is a decimal number. An integer or number
+ * row stays a whole number. A required keyword with no choice is refused
+ * before PUT. A keyword that contains a NUL is refused before PUT. A yes-no
+ * row sends {@code dataType} boolean. Choice rows carry their loaded value
+ * verbatim (multi-choice newline-joined); catalog options attach in the
+ * host once loaded.
  */
 export function scalarOverlayFields(
   payload: ItemEditorFields,
   schemaFields: ContentTypeFieldSummary[] = [],
 ): OverlayField[] {
   const byName = new Map(schemaFields.map((f) => [f.name ?? "", f]));
+  // Paired <image>_alt siblings hide behind their image row (#6263 parity
+  // with EditorHost): they classify as plain text, so without this skip a
+  // managed alt would render twice — once here and once as an imagealt row.
+  // Unpaired siblings (no image field in the payload) keep rendering.
+  const pairedAltNames = new Set(
+    payload.fields
+      .filter(
+        (field) =>
+          classifyEditorControl(byName.get(field.name), field.name) ===
+          "image",
+      )
+      .map((field) => imageAltFieldName(field.name).toLowerCase()),
+  );
   const out: OverlayField[] = [];
   for (const field of payload.fields) {
+    if (pairedAltNames.has(field.name.trim().toLowerCase())) {
+      continue;
+    }
     const schema = byName.get(field.name);
     const kind = classifyEditorControl(schema, field.name);
     if (!isOverlayFieldKind(kind) || schema?.readOnly === true) {
@@ -983,6 +1152,76 @@ export function scalarOverlayFields(
     });
   }
   return out;
+}
+
+/**
+ * Image alternative-text rows for image fields whose payload defines the
+ * {@code <image>_alt} sibling (managed alt slots, spec 998 T013). The row
+ * persists through the sibling entry on the ordinary fields PUT, exactly
+ * like the Content Editor ({@code editor/imageAlt.ts}); the binary itself
+ * stays on the Content Editor upload path. Read-only image rows and
+ * read-only alt siblings are omitted. The required flag mirrors the parent
+ * image field so {@link blankRequiredImageAltFieldNames} can refuse a
+ * blank alt on a required managed image.
+ */
+export function imageAltOverlayFields(
+  payload: ItemEditorFields,
+  schemaFields: ContentTypeFieldSummary[] = [],
+): OverlayField[] {
+  const byName = new Map(schemaFields.map((f) => [f.name ?? "", f]));
+  const imageRows = payload.fields.filter((field) => {
+    const schema = byName.get(field.name);
+    return (
+      classifyEditorControl(schema, field.name) === "image" &&
+      schema?.readOnly !== true
+    );
+  });
+  const managed = new Set(
+    managedImageAltNames(
+      imageRows.map((field) => field.name),
+      payload.fields.map((field) => ({
+        name: field.name,
+        value: field.value ?? "",
+      })),
+    ),
+  );
+  const out: OverlayField[] = [];
+  for (const field of imageRows) {
+    if (!managed.has(field.name)) {
+      continue;
+    }
+    const altName = imageAltFieldName(field.name);
+    const altSchema = byName.get(altName);
+    if (altSchema?.readOnly === true) {
+      continue;
+    }
+    const schema = byName.get(field.name);
+    out.push({
+      name: altName,
+      value: imageAltStoredValue(payload.fields, field.name),
+      label: schema?.label || field.name,
+      kind: "imagealt",
+      readOnly: false,
+      required: schema?.required === true,
+      imageFieldName: field.name,
+    });
+  }
+  return out;
+}
+
+/**
+ * Every Content-mode inline row: scalar/choice fields plus managed image
+ * alternative-text rows. This is the list the visual editor field bar and
+ * save validation operate on (spec 998 T013).
+ */
+export function contentOverlayFields(
+  payload: ItemEditorFields,
+  schemaFields: ContentTypeFieldSummary[] = [],
+): OverlayField[] {
+  return [
+    ...scalarOverlayFields(payload, schemaFields),
+    ...imageAltOverlayFields(payload, schemaFields),
+  ];
 }
 
 export function decodeAaObjectIdText(raw: string): string {
@@ -1843,6 +2082,17 @@ function readNodeValue(el: Element): string {
     return (el.textContent ?? "").trim();
   }
   if (isFormValueElement(el)) {
+    if (el.tagName === "SELECT" && (el as HTMLSelectElement).multiple) {
+      const selected: string[] = [];
+      const select = el as HTMLSelectElement;
+      for (let i = 0; i < select.options.length; i += 1) {
+        const option = select.options[i];
+        if (option?.selected) {
+          selected.push(option.value);
+        }
+      }
+      return selected.join(MULTI_VALUE_SEPARATOR);
+    }
     const raw = formValue(el);
     if (valueKind === ASSEMBLY_VALUE_TEXT) {
       return singleLineText(raw);
@@ -1906,6 +2156,19 @@ function writeHtmlMarkup(el: HTMLElement, value: string): void {
 
 function writeNodeValue(el: Element, value: string): void {
   const valueKind = el.getAttribute("data-assembly-value");
+  if (el.tagName === "SELECT" && (el as HTMLSelectElement).multiple) {
+    const wanted = new Set(
+      value === "" ? [] : value.split(MULTI_VALUE_SEPARATOR),
+    );
+    const select = el as HTMLSelectElement;
+    for (let i = 0; i < select.options.length; i += 1) {
+      const option = select.options[i];
+      if (option) {
+        option.selected = wanted.has(option.value);
+      }
+    }
+    return;
+  }
   if (isFormValueElement(el)) {
     const next =
       valueKind === ASSEMBLY_VALUE_DATETIME
@@ -1973,6 +2236,39 @@ export function restoreOverlayValues(
     }
     writeNodeValue(el, field.value);
   });
+}
+
+/**
+ * Write a stored autosave draft (name → value, spec 998 T011) into painted
+ * overlay nodes across the given roots. Names with no painted node are
+ * skipped silently — the field bar may hold a draft value whose preview
+ * node has not painted yet. Returns the names actually applied, in root
+ * scan order with duplicates removed. Restoring only fills local nodes;
+ * it never issues a fields PUT.
+ */
+export function applyOverlayDraft(
+  roots: ReadonlyArray<ParentNode | null>,
+  draft: Readonly<Record<string, string>>,
+): string[] {
+  const applied: string[] = [];
+  const seen = new Set<string>();
+  for (const root of roots) {
+    if (root == null) {
+      continue;
+    }
+    root.querySelectorAll("[data-assembly-field]").forEach((el) => {
+      const name = el.getAttribute("data-assembly-field")?.trim() ?? "";
+      if (!name || !Object.prototype.hasOwnProperty.call(draft, name)) {
+        return;
+      }
+      writeNodeValue(el, draft[name] ?? "");
+      if (!seen.has(name)) {
+        seen.add(name);
+        applied.push(name);
+      }
+    });
+  }
+  return applied;
 }
 
 export function mergeOverlayEdits(

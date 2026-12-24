@@ -1,7 +1,7 @@
 ---
 id: admin-active-assembly
 title: Active Assembly
-description: React Active Assembly — preview-first page assembly, in-canvas slot selection, drag-and-drop reordering, inline field editing, RichTextToolbar, preview-only mode, and Assembly Compare
+description: React Active Assembly — preview-first page assembly with Content/Layout/Style modes over one editing session, in-canvas slot selection, drag-and-drop reordering, inline field editing (including image alt text and choice fields), autosave draft recovery, RichTextToolbar, preview-only mode, and Assembly Compare
 version: "8.2"
 order: 43
 tags: [admin, active assembly, assembling, slots, ui, preview]
@@ -83,23 +83,61 @@ Snippet chips are draggable (**Drag to reorder**):
   on-canvas selection keep working while you arrange; drop targets are
   the slot chips themselves, so the destination is never ambiguous.
 
+## Content, Layout, and Style modes
+
+The host chrome carries three mode tabs — **Content**, **Layout**, and
+**Style** — over one shared editing session (checkout, unsaved-changes
+tracking, autosave, save, and discard behave identically in every mode;
+switching tabs never loses an unsaved edit):
+
+- **Content** shows the field bar: inline field editing (below) over the
+  assembled preview.
+- **Layout** shows the slot bar: select, add, create, arrange, and remove
+  slot items (see [Slots](#slots-select-add-arrange) above).
+- **Style** is reserved for page style overrides, which are expanding in
+  a follow-up; the tab explains this in place while Content and Layout
+  keep working.
+
+The session strip above the tabs shows **Unsaved changes** (with a count)
+or **No unsaved changes**, and keeps **Save fields** and **Cancel**
+reachable from every mode. **Cancel** discards every unsaved edit and
+restores the loaded values. Unsaved edits are mirrored to a per-item
+autosave draft in the browser as you type: after a reload the host offers
+the draft with **Restore draft** / **Discard draft**; restoring only fills
+the form — nothing is written until you save. Closing the tab or
+navigating away with unsaved changes prompts first, and **Check In** is
+refused while edits are unsaved (**Save or discard your edits before
+checking in**) so a check-in refresh cannot lose them. A save that meets
+HTTP **409** says the item changed since you opened it and asks you to
+reload before saving again. The mode can be deep-linked with
+`&mode=content|layout|style` on the assembly URL.
+
 ## Inline field editing
 
 Known scalar fields on the assembled item edit inline on the preview (or
-in the host field bar): single-line text, long text, HTML, link,
-whole-number and decimal-number, calendar date and datetime, keyword
-(catalog choice), and yes-no fields. **Save fields** persists the edits
+in the host field bar): single-line text, long text, HTML (rich regions
+edit visually with the [RichTextToolbar](#richtexttoolbar); the field bar
+textarea stays the raw-HTML editor), link, whole-number and
+decimal-number, calendar date and datetime, keyword (catalog choice),
+yes-no, single-choice and multi-choice custom-widget fields, and image
+**alt text** for image fields whose content type defines the companion
+`<field>_alt` text entry. **Save fields** persists the edits
 through `PUT /services/itemmanagement/item/fields/{id}` — the same write
-the Content Editor uses — and the preview reloads from the server values.
-**Cancel** restores the assembled values and sends nothing.
+the Content Editor uses (alt text saves through its sibling entry; the
+image binary itself stays on the Content Editor upload path) — and the
+preview reloads from the server values. **Cancel** restores the assembled
+values and sends nothing.
 
 Validation refuses the save before anything is written:
 
 - A required field left blank (including a whitespace-only HTML field)
   cannot be saved; a blank *optional* date also cannot silently clear a
-  stored date.
+  stored date. A required choice field must select a value, and a
+  required image with a managed alt-text entry cannot save with blank
+  alt text.
 - A keyword with no catalog choice, or a value containing a character
   that cannot be saved (NUL), is refused and the previous value stays.
+  The same NUL rule applies to choice selections and alt text.
 - Numbers must be whole or decimal as the field requires; dates must be
   one calendar day (or one date-time); yes-no fields save **yes**/**no**.
 - HTTP **400**, **403**, and **409** keep the edit on screen as an error —
@@ -132,7 +170,10 @@ the current **State**, the transitions that state allows, and the
 check-out controls. **Check Out** / **Check In** manage the checkout
 (**Checked out to** names the owner, **Not checked out** when free);
 checking out an item another user holds, or checking in an item that is
-not checked out to you, shows a conflict message instead of succeeding.
+not checked out to you, shows a conflict message instead of succeeding,
+and a permission refusal says so directly. **Check In** first asks you to
+save or discard unsaved field edits (see
+[Content, Layout, and Style modes](#content-layout-and-style-modes)).
 Comment-required transitions are marked **requires comment** and a
 missing comment blocks the run with an explanation. A completed
 transition shows **Workflow transition completed** and refreshes the

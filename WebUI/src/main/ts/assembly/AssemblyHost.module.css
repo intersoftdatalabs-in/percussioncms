@@ -136,6 +136,64 @@
   font-weight: 600;
 }
 
+.sessionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid #334155;
+  background: #0b1220;
+  font-size: 12px;
+}
+
+.modeTabs {
+  display: flex;
+  gap: 4px;
+  padding: 6px 12px 0;
+  background: #111827;
+}
+
+.modeTab {
+  padding: 4px 14px;
+  border: 1px solid #475569;
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+  background: transparent;
+  color: #e2e8f0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.modeTab[aria-selected="true"] {
+  border-color: #93c5fd;
+  background: #1e3a5f;
+  font-weight: 600;
+}
+
+.modeTab:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
+}
+
+.autosaveBanner {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: #fde68a;
+}
+
+.styleNote {
+  margin: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid #334155;
+  background: #111827;
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
 .workflowComment {
   display: inline-flex;
   align-items: center;
