@@ -2108,71 +2108,95 @@ function htmlMarkupFromElement(el: Element): string {
   return markup;
 }
 
-function readNodeValue(el: Element): string {
-  const valueKind = el.getAttribute("data-assembly-value");
-  if (valueKind === ASSEMBLY_VALUE_LINK) {
-    if (isFormValueElement(el)) {
-      return formValue(el).trim();
-    }
-    return (el.textContent ?? "").trim();
-  }
+/** Trimmed value of a link node: the input value when mounted, else its text. */
+function readLinkNodeValue(el: Element): string {
   if (isFormValueElement(el)) {
-    if (el.tagName === "SELECT" && (el as HTMLSelectElement).multiple) {
-      const selected: string[] = [];
-      const select = el as HTMLSelectElement;
-      for (let i = 0; i < select.options.length; i += 1) {
-        const option = select.options[i];
-        if (option?.selected) {
-          selected.push(option.value);
-        }
-      }
-      // A multi-choice value is a set: normalize to catalog-independent
-      // sorted order so a catalog arriving in a different option order
-      // cannot make an untouched field read as changed vs its baseline.
-      selected.sort();
-      return selected.join(MULTI_VALUE_SEPARATOR);
-    }
-    const raw = formValue(el);
-    if (valueKind === ASSEMBLY_VALUE_TEXT) {
-      return singleLineText(raw);
-    }
-    if (valueKind === ASSEMBLY_VALUE_LONGTEXT) {
-      return longTextValue(raw);
-    }
-    if (valueKind === ASSEMBLY_VALUE_NUMBER) {
-      return raw.trim();
-    }
-    if (valueKind === ASSEMBLY_VALUE_DATE) {
-      return raw.trim();
-    }
-    if (valueKind === ASSEMBLY_VALUE_DATETIME) {
-      return assemblyDatetimeValue(raw);
-    }
-    if (valueKind === ASSEMBLY_VALUE_KEYWORD) {
-      return raw.trim();
-    }
-    if (valueKind === ASSEMBLY_VALUE_YESNO) {
-      return yesNoText(raw) ?? raw.trim();
-    }
-    return raw;
+    return formValue(el).trim();
   }
+  return (el.textContent ?? "").trim();
+}
+
+/**
+ * Selected values of a multi-select in sorted order. A multi-choice value
+ * is a set: normalize to catalog-independent sorted order so a catalog
+ * arriving in a different option order cannot make an untouched field
+ * read as changed vs its baseline.
+ */
+function readMultiSelectValue(select: HTMLSelectElement): string {
+  const selected: string[] = [];
+  for (let i = 0; i < select.options.length; i += 1) {
+    const option = select.options[i];
+    if (option?.selected) {
+      selected.push(option.value);
+    }
+  }
+  selected.sort();
+  return selected.join(MULTI_VALUE_SEPARATOR);
+}
+
+/**
+ * Normalize one mounted form value by its assembly value kind. Kinds with
+ * no rule keep the raw control value untouched (not trimmed).
+ */
+function readFormScalarValue(valueKind: string | null, raw: string): string {
+  if (valueKind === ASSEMBLY_VALUE_TEXT) {
+    return singleLineText(raw);
+  }
+  if (valueKind === ASSEMBLY_VALUE_LONGTEXT) {
+    return longTextValue(raw);
+  }
+  if (valueKind === ASSEMBLY_VALUE_DATETIME) {
+    return assemblyDatetimeValue(raw);
+  }
+  if (valueKind === ASSEMBLY_VALUE_YESNO) {
+    return yesNoText(raw) ?? raw.trim();
+  }
+  if (
+    valueKind === ASSEMBLY_VALUE_NUMBER ||
+    valueKind === ASSEMBLY_VALUE_DATE ||
+    valueKind === ASSEMBLY_VALUE_KEYWORD
+  ) {
+    return raw.trim();
+  }
+  return raw;
+}
+
+/** Value of a mounted form node (input, textarea, or select). */
+function readFormNodeValue(el: Element, valueKind: string | null): string {
+  if (el.tagName === "SELECT" && (el as HTMLSelectElement).multiple) {
+    return readMultiSelectValue(el as HTMLSelectElement);
+  }
+  return readFormScalarValue(valueKind, formValue(el));
+}
+
+/**
+ * Value of a plain (non-form) assembled node. Number, date, keyword, and
+ * yes-no text read back trimmed like every other plain kind; only text
+ * additionally collapses line breaks.
+ */
+function readPlainNodeValue(el: Element, valueKind: string | null): string {
   if (valueKind === ASSEMBLY_VALUE_HTML) {
     return htmlMarkupFromElement(el);
   }
   if (valueKind === ASSEMBLY_VALUE_LONGTEXT) {
     return longTextFromElement(el);
   }
-  if (valueKind === ASSEMBLY_VALUE_NUMBER) {
-    return (el.textContent ?? "").trim();
-  }
-  if (valueKind === ASSEMBLY_VALUE_DATE) {
-    return (el.textContent ?? "").trim();
-  }
   if (valueKind === ASSEMBLY_VALUE_DATETIME) {
     return assemblyDatetimeValue(el.textContent ?? "");
   }
   const text = (el.textContent ?? "").trim();
   return valueKind === ASSEMBLY_VALUE_TEXT ? singleLineText(text) : text;
+}
+
+function readNodeValue(el: Element): string {
+  const valueKind = el.getAttribute("data-assembly-value");
+  if (valueKind === ASSEMBLY_VALUE_LINK) {
+    return readLinkNodeValue(el);
+  }
+  if (isFormValueElement(el)) {
+    return readFormNodeValue(el, valueKind);
+  }
+  return readPlainNodeValue(el, valueKind);
 }
 
 /**
