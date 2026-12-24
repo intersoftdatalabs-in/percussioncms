@@ -4,8 +4,8 @@
 
 ## Phase 1 — Parity Audit & Canvas Protocol
 
-- [ ] **T001**: Audit legacy CM1 `view=design` / `editTemplate` / `view=editor` screens and confirm every row in `checklists/cm1-parity-gap-matrix.md` (status, owner, FR mapping).
-- [ ] **T002**: Audit `rest/` (`PagesResource.java`, `TemplatesResource.java`, `AssetsResource.java`) and `sitemanage` template/page layout endpoints; list any missing OpenAPI operations for layout overrides and shared/local asset promotion/detachment.
+- [x] **T001**: Audit legacy CM1 `view=design` / `editTemplate` / `view=editor` screens and confirm every row in `checklists/cm1-parity-gap-matrix.md` (status, owner, FR mapping). *(#8961, 2026-12-23: all 35 rows verified against live code; owner + evidence columns added; 0 status flips, 4 surface corrections.)*
+- [x] **T002**: Audit `rest/` (`PagesResource.java`, `TemplatesResource.java`, `AssetsResource.java`) and `sitemanage` template/page layout endpoints; list any missing OpenAPI operations for layout overrides and shared/local asset promotion/detachment. *(#8961, 2026-12-23: see `checklists/public-rest-gap-inventory.md`, gaps G1–G6; G4/G5 filed as residual #8975, G1/G2/G6 owned by #8969, G3 by #8967.)*
 - [ ] **T003**: Design and implement typed, origin-checked iframe `postMessage` canvas protocol module (shared by `WebUI/src/main/ts/design/` and `WebUI/src/main/ts/assembly/`) with Vitest unit tests.
 - [ ] **T004**: Add shared responsive viewport preset helper (Desktop / Tablet / Mobile / Custom width) and keyboard focus-management helper with Vitest tests.
 
