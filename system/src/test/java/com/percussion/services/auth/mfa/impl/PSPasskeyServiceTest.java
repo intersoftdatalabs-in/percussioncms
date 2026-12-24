@@ -16,6 +16,7 @@
 package com.percussion.services.auth.mfa.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -365,5 +366,76 @@ class PSPasskeyServiceTest {
     assertEquals("YubiKey 5", f.service().listPasskeys("alice").get(0).label());
     f.service().deletePasskey("alice", passkeyId);
     assertTrue(f.service().listPasskeys("alice").isEmpty());
+  }
+
+  @Test
+  void loginAuthenticationSupportsDiscoverableAndUsernameFirstFlows() throws Exception {
+    TestFixture f = createFixture();
+    KeyPair kp = generateEcKeyPair();
+    byte[] credId = new byte[] {2, 4, 6, 8, 10, 12, 14, 16, 1, 3, 5, 7, 9, 11, 13, 15};
+
+    PSPasskeyOptions regOpts = f.service().startRegistration("alice", "Alice", "Laptop", ORIGIN);
+    String regChallenge = (String) JSON.readValue(regOpts.optionsJson(), MAP_TYPE).get("challenge");
+    byte regFlags =
+        (byte)
+            (AuthenticatorData.BIT_UP
+                | AuthenticatorData.BIT_UV
+                | AuthenticatorData.BIT_AT);
+    String regResp =
+        buildRegistrationResponse(f.objectConverter(), RP_ID, ORIGIN, regChallenge, credId, kp, 0L, regFlags);
+    f.service().finishRegistration("alice", regOpts.challengeTxId(), "Laptop", regResp, ORIGIN);
+
+    byte authFlags = (byte) (AuthenticatorData.BIT_UP | AuthenticatorData.BIT_UV);
+
+    // Discoverable / autofill flow: blank user -> options omit allowCredentials.
+    PSPasskeyOptions discover = f.service().startLoginAuthentication(null, ORIGIN);
+    Map<String, Object> discoverOpts = JSON.readValue(discover.optionsJson(), MAP_TYPE);
+    assertFalse(discoverOpts.containsKey("allowCredentials"));
+    String discoverChallenge = (String) discoverOpts.get("challenge");
+    String discoverAssertion =
+        buildAuthenticationResponse(
+            f.objectConverter(), RP_ID, ORIGIN, discoverChallenge, credId, kp, 1L, authFlags, false);
+    PSMfaPasskey verified =
+        f.service()
+            .verifyLoginAuthentication(discover.challengeTxId(), discoverAssertion, ORIGIN);
+    assertEquals("alice", verified.getUserName());
+    assertEquals(1L, verified.getSignCount());
+
+    // Challenge transaction replay is rejected.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            f.service()
+                .verifyLoginAuthentication(discover.challengeTxId(), discoverAssertion, ORIGIN));
+
+    // Username-first flow returns allowed credential descriptors for the user.
+    PSPasskeyOptions userFirst = f.service().startLoginAuthentication("alice", ORIGIN);
+    Map<String, Object> userOpts = JSON.readValue(userFirst.optionsJson(), MAP_TYPE);
+    assertTrue(userOpts.get("allowCredentials") instanceof List<?>);
+    String userChallenge = (String) userOpts.get("challenge");
+    String userAssertion =
+        buildAuthenticationResponse(
+            f.objectConverter(), RP_ID, ORIGIN, userChallenge, credId, kp, 2L, authFlags, false);
+    PSMfaPasskey verifiedUserFirst =
+        f.service()
+            .verifyLoginAuthentication(userFirst.challengeTxId(), userAssertion, ORIGIN);
+    assertEquals("alice", verifiedUserFirst.getUserName());
+
+    // Unknown account / no enrolled passkeys falls back to discoverable options (no enumeration).
+    PSPasskeyOptions unknown = f.service().startLoginAuthentication("nobody", ORIGIN);
+    Map<String, Object> unknownOpts = JSON.readValue(unknown.optionsJson(), MAP_TYPE);
+    assertFalse(unknownOpts.containsKey("allowCredentials"));
+
+    // Tampered signature is rejected on login verification.
+    PSPasskeyOptions badSig = f.service().startLoginAuthentication("alice", ORIGIN);
+    String badChallenge = (String) JSON.readValue(badSig.optionsJson(), MAP_TYPE).get("challenge");
+    String badAssertion =
+        buildAuthenticationResponse(
+            f.objectConverter(), RP_ID, ORIGIN, badChallenge, credId, kp, 3L, authFlags, true);
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            f.service()
+                .verifyLoginAuthentication(badSig.challengeTxId(), badAssertion, ORIGIN));
   }
 }

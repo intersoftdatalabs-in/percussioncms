@@ -235,6 +235,21 @@ authenticator apps:
   `auth.mfa.stepUpWindowMinutes` (HTTP `428`). While MFA policy requires enrollment for
   your account, Percussion prevents removing your last usable factor.
 
+## Signing in with a passkey (`/login`)
+
+When your browser supports WebAuthn passkeys, the sign-in page offers **Sign in with a
+passkey** alongside the password form and any configured SSO buttons:
+
+- **Discoverable passkey:** Leave **User name** empty and click **Sign in with a passkey**
+  to pick an enrolled passkey from your browser/device prompt, or select a passkey from the
+  **User name** field's autofill suggestions when your browser supports passkey autofill
+  (`username webauthn`).
+- **Username-first:** Enter your **User name** first, then click **Sign in with a passkey**
+  so the browser prompt offers the passkeys registered for that account.
+- **Cancellation and errors:** Cancelling the browser prompt or a rejected passkey shows a
+  fixed, accessible error message and never disables password or SSO sign-in. Repeated
+  failures still count toward the account lockout policy and verification rate limits.
+
 ## My profile — Verified email and self-service account recovery
 
 In **My profile → Account** and on the sign-in screen (`/login`):

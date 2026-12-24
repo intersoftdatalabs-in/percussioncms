@@ -201,8 +201,74 @@ public class PSPasskeyService implements IPSPasskeyService {
 
     String txId =
         saveCeremonyTx(PSAuthLoginTx.TYPE_WEBAUTHN_AUTH, cleanUser, challengeB64Url, cfg, "", "");
-    String optionsJson = buildRequestOptionsJson(cfg, challengeB64Url, active);
+    String optionsJson = buildRequestOptionsJson(cfg, challengeB64Url, active, false);
     return new PSPasskeyOptions(txId, optionsJson);
+  }
+
+  @Override
+  public PSPasskeyOptions startLoginAuthentication(String userName, String requestOrigin) {
+    String cleanUser = StringUtils.trimToEmpty(userName);
+    List<PSMfaPasskey> active =
+        cleanUser.isEmpty() ? List.of() : authSecurityDao.findActivePasskeysByUser(cleanUser);
+    // Unknown account or no enrolled passkey falls back to discoverable options so the
+    // response never reveals whether the account exists / has passkeys.
+    boolean discoverable = cleanUser.isEmpty() || active.isEmpty();
+    PSWebAuthnRpConfig cfg = configResolver.resolve(serverPropsSupplier.get(), requestOrigin);
+    String challengeB64Url = generateChallenge();
+    String txId =
+        saveCeremonyTx(
+            PSAuthLoginTx.TYPE_WEBAUTHN_AUTH,
+            discoverable ? "" : cleanUser,
+            challengeB64Url,
+            cfg,
+            "",
+            "");
+    String optionsJson =
+        buildRequestOptionsJson(cfg, challengeB64Url, discoverable ? List.of() : active, discoverable);
+    return new PSPasskeyOptions(txId, optionsJson);
+  }
+
+  @Override
+  public PSMfaPasskey verifyLoginAuthentication(
+      String challengeTxId, String authenticationResponseJson, String requestOrigin) {
+    if (StringUtils.isBlank(authenticationResponseJson)) {
+      throw new IllegalArgumentException("Passkey assertion response is required.");
+    }
+    String cleanTxId = StringUtils.trimToEmpty(challengeTxId);
+    if (cleanTxId.isEmpty()) {
+      throw new IllegalArgumentException("Passkey challenge session missing.");
+    }
+    PSAuthLoginTx tx =
+        authSecurityDao
+            .findLoginTx(cleanTxId)
+            .filter(t -> PSAuthLoginTx.TYPE_WEBAUTHN_AUTH.equals(t.getTxType()))
+            .orElseThrow(() -> new IllegalArgumentException("Passkey challenge expired or invalid."));
+    if (!PSAuthLoginTx.STATE_PENDING.equals(tx.getState())
+        || tx.getExpiresAt() == null
+        || !tx.getExpiresAt().toInstant().isAfter(clock.instant())) {
+      throw new IllegalArgumentException("Passkey challenge expired or invalid.");
+    }
+
+    AuthenticationData parsed = parseAuthenticationData(authenticationResponseJson);
+    String credentialIdB64Url = Base64UrlUtil.encodeToString(parsed.getCredentialId());
+    PSMfaPasskey candidate =
+        authSecurityDao
+            .findActivePasskeyByCredentialId(credentialIdB64Url)
+            .orElseThrow(() -> new IllegalArgumentException("Unrecognized passkey credential."));
+    String expectedUser = StringUtils.trimToEmpty(tx.getUserName());
+    if (expectedUser.isEmpty()) {
+      expectedUser = candidate.getUserName();
+    } else if (!expectedUser.equalsIgnoreCase(candidate.getUserName())) {
+      throw new IllegalArgumentException("Unrecognized passkey credential.");
+    }
+
+    int consumed =
+        authSecurityDao.consumeLoginTxAtomically(
+            cleanTxId, PSAuthLoginTx.TYPE_WEBAUTHN_AUTH, Date.from(clock.instant()));
+    if (consumed != 1) {
+      throw new IllegalArgumentException("Passkey challenge was already used or expired.");
+    }
+    return verifyAssertionForTx(tx, expectedUser, authenticationResponseJson, parsed, requestOrigin);
   }
 
   @Override
@@ -217,16 +283,25 @@ public class PSPasskeyService implements IPSPasskeyService {
     }
 
     PSAuthLoginTx tx = consumeCeremonyTx(challengeTxId, PSAuthLoginTx.TYPE_WEBAUTHN_AUTH, cleanUser);
+    AuthenticationData parsed = parseAuthenticationData(authenticationResponseJson);
+    return verifyAssertionForTx(tx, cleanUser, authenticationResponseJson, parsed, requestOrigin);
+  }
+
+  private PSMfaPasskey verifyAssertionForTx(
+      PSAuthLoginTx tx,
+      String expectedUserName,
+      String authenticationResponseJson,
+      AuthenticationData parsed,
+      String requestOrigin) {
     Map<String, Object> payload = parsePayload(tx.getPayloadJson());
     PSWebAuthnRpConfig cfg = configResolver.resolve(serverPropsSupplier.get(), requestOrigin);
     ServerProperty serverProperty = buildServerProperty(cfg, payload, tx.getChallengeB64());
 
-    AuthenticationData parsed = parseAuthenticationData(authenticationResponseJson);
     String credentialIdB64Url = Base64UrlUtil.encodeToString(parsed.getCredentialId());
     PSMfaPasskey stored =
         authSecurityDao
             .findActivePasskeyByCredentialId(credentialIdB64Url)
-            .filter(p -> cleanUser.equalsIgnoreCase(p.getUserName()))
+            .filter(p -> expectedUserName.equalsIgnoreCase(p.getUserName()))
             .orElseThrow(() -> new IllegalArgumentException("Unrecognized passkey credential."));
 
     CredentialRecord credentialRecord = toCredentialRecord(stored);
@@ -462,12 +537,17 @@ public class PSPasskeyService implements IPSPasskeyService {
   }
 
   private String buildRequestOptionsJson(
-      PSWebAuthnRpConfig cfg, String challengeB64Url, List<PSMfaPasskey> active) {
+      PSWebAuthnRpConfig cfg,
+      String challengeB64Url,
+      List<PSMfaPasskey> active,
+      boolean discoverable) {
     Map<String, Object> opts = new LinkedHashMap<>();
     opts.put("challenge", challengeB64Url);
     opts.put("timeout", CEREMONY_TIMEOUT_MS);
     opts.put("rpId", cfg.rpId());
-    opts.put("allowCredentials", toCredentialDescriptors(active));
+    if (!discoverable) {
+      opts.put("allowCredentials", toCredentialDescriptors(active));
+    }
     opts.put("userVerification", "required");
     return JSON.writeValueAsString(opts);
   }

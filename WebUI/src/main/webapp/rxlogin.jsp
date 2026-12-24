@@ -1,6 +1,7 @@
 <%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
 <%@ page import="java.util.*" %>
 <%@ page import="com.percussion.server.PSServer" %>
+<%@ page import="com.percussion.servlets.PSAuthCsrfGuard" %>
 <%@ page import="com.percussion.i18n.PSI18nUtils" %>
 <%@ page import="com.percussion.i18n.PSLocaleManager" %>
 <%@ page import="com.percussion.i18n.PSLocale" %>
@@ -128,6 +129,9 @@
         }
     }
     formatJson.append('}');
+
+    // Session-bound CSRF token for public /auth/* POST endpoints (passkey sign-in).
+    String authCsrfToken = new PSAuthCsrfGuard().ensureSessionToken(request);
 %>
 <!DOCTYPE html>
 <html lang="<%= locale %>" dir="<%= textDir %>">
@@ -176,6 +180,7 @@
   "defaultRedirect":<%= jsonString(defaultRedirect) %>,
   "csrfTokenName":"OWASP_CSRFTOKEN",
   "csrfTokenValue":"",
+  "authCsrfToken":<%= jsonString(authCsrfToken) %>,
   "formAction":"login",
   "localeFormat":<%= formatJson.toString() %>
 }</script>

@@ -67,6 +67,8 @@ export interface LoginBootstrap {
   csrfTokenName: string;
   /** CSRF token value */
   csrfTokenValue: string;
+  /** Session-bound CSRF token for public /auth/* POST endpoints (passkey sign-in) */
+  authCsrfToken?: string;
   /** Form action path (default /login) */
   formAction?: string;
   /** Resolved format for selected locale (dir, date, currency, …) */

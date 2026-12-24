@@ -15,8 +15,10 @@
  */
 package com.percussion.servlets;
 
+import com.percussion.security.IPSTypedPrincipal;
 import com.percussion.security.PSPasswordPolicyValidator;
 import com.percussion.security.PSRoleEntry;
+import com.percussion.security.PSSecurityCatalogException;
 import com.percussion.security.PSUserEntry;
 import com.percussion.server.PSServer;
 import com.percussion.services.audit.PSSystemAuditLogger;
@@ -28,6 +30,7 @@ import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.mfa.PSMfaChallengeOutcome;
 import com.percussion.services.auth.mfa.PSMfaLockoutException;
 import com.percussion.services.auth.mfa.PSMfaTxStatus;
+import com.percussion.services.auth.mfa.PSPasskeyLoginOutcome;
 import com.percussion.services.auth.mfa.PSPasskeyOptions;
 import com.percussion.services.auth.mfa.PSTotpConfirmOutcome;
 import com.percussion.services.auth.mfa.PSTotpEnrollmentStart;
@@ -36,7 +39,9 @@ import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
 import com.percussion.services.auth.recovery.PSAdminRecoveryRedeemResult;
 import com.percussion.services.auth.recovery.PSForgotPasswordResult;
 import com.percussion.services.auth.recovery.PSPasswordResetResult;
+import com.percussion.services.security.IPSRoleMgr;
 import com.percussion.services.security.PSJaasUtils;
+import com.percussion.services.security.PSRoleMgrLocator;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
@@ -47,10 +52,12 @@ import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import javax.security.auth.Subject;
 import javax.security.auth.login.LoginException;
 import org.apache.commons.lang3.StringUtils;
@@ -87,6 +94,8 @@ public class PSAuthServlet extends HttpServlet {
   private static final String PATH_CHALLENGE_RECOVERY = "/challenge/recovery-code";
   private static final String PATH_CHALLENGE_PASSKEY_OPTIONS = "/challenge/passkey/options";
   private static final String PATH_CHALLENGE_PASSKEY_VERIFY = "/challenge/passkey/verify";
+  private static final String PATH_LOGIN_PASSKEY_OPTIONS = "/login/passkey/options";
+  private static final String PATH_LOGIN_PASSKEY_VERIFY = "/login/passkey/verify";
   private static final String PATH_SETUP = "/setup";
   private static final String PATH_SETUP_TOTP_START = "/setup/totp/start";
   private static final String PATH_SETUP_TOTP_CONFIRM = "/setup/totp/confirm";
@@ -107,11 +116,17 @@ public class PSAuthServlet extends HttpServlet {
         throws LoginException;
   }
 
+  @FunctionalInterface
+  interface UserRoleResolver {
+    List<String> rolesFor(String userName);
+  }
+
   private final transient IPSAccountSecurityService accountSecurityService;
   private final transient IPSMfaService mfaService;
   private final transient IPSAccountRecoveryService accountRecoveryService;
   private final transient PSAuthCsrfGuard csrfGuard;
   private final transient SessionFinalizer sessionFinalizer;
+  private final transient UserRoleResolver userRoleResolver;
 
   public PSAuthServlet() {
     this.accountSecurityService = null;
@@ -119,6 +134,7 @@ public class PSAuthServlet extends HttpServlet {
     this.accountRecoveryService = null;
     this.csrfGuard = new PSAuthCsrfGuard();
     this.sessionFinalizer = PSSecurityFilter::finalizeAuthenticatedSession;
+    this.userRoleResolver = PSAuthServlet::loadUserRoles;
   }
 
   /** Package-visible constructor for isolated M2 tests. */
@@ -129,6 +145,7 @@ public class PSAuthServlet extends HttpServlet {
     this.accountRecoveryService = null;
     this.csrfGuard = Objects.requireNonNull(csrfGuard, "csrfGuard");
     this.sessionFinalizer = PSSecurityFilter::finalizeAuthenticatedSession;
+    this.userRoleResolver = PSAuthServlet::loadUserRoles;
   }
 
   /** Package-visible constructor for isolated M3 tests. */
@@ -142,6 +159,7 @@ public class PSAuthServlet extends HttpServlet {
     this.accountRecoveryService = null;
     this.csrfGuard = Objects.requireNonNull(csrfGuard, "csrfGuard");
     this.sessionFinalizer = Objects.requireNonNull(sessionFinalizer, "sessionFinalizer");
+    this.userRoleResolver = PSAuthServlet::loadUserRoles;
   }
 
   /** Package-visible constructor for isolated M5 recovery tests. */
@@ -151,12 +169,29 @@ public class PSAuthServlet extends HttpServlet {
       IPSAccountRecoveryService accountRecoveryService,
       PSAuthCsrfGuard csrfGuard,
       SessionFinalizer sessionFinalizer) {
+    this(
+        accountSecurityService,
+        mfaService,
+        Objects.requireNonNull(accountRecoveryService, "accountRecoveryService"),
+        csrfGuard,
+        sessionFinalizer,
+        PSAuthServlet::loadUserRoles);
+  }
+
+  /** Package-visible constructor for isolated passkey sign-in tests (#8984). */
+  PSAuthServlet(
+      IPSAccountSecurityService accountSecurityService,
+      IPSMfaService mfaService,
+      IPSAccountRecoveryService accountRecoveryService,
+      PSAuthCsrfGuard csrfGuard,
+      SessionFinalizer sessionFinalizer,
+      UserRoleResolver userRoleResolver) {
     this.accountSecurityService = accountSecurityService;
     this.mfaService = Objects.requireNonNull(mfaService, "mfaService");
-    this.accountRecoveryService =
-        Objects.requireNonNull(accountRecoveryService, "accountRecoveryService");
+    this.accountRecoveryService = accountRecoveryService;
     this.csrfGuard = Objects.requireNonNull(csrfGuard, "csrfGuard");
     this.sessionFinalizer = Objects.requireNonNull(sessionFinalizer, "sessionFinalizer");
+    this.userRoleResolver = Objects.requireNonNull(userRoleResolver, "userRoleResolver");
   }
 
   @Override
@@ -236,6 +271,10 @@ public class PSAuthServlet extends HttpServlet {
       case PATH_CHALLENGE_PASSKEY_OPTIONS -> handleChallengePasskeyOptionsPost(request, response);
       case PATH_CHALLENGE_PASSKEY_VERIFY ->
           handleChallengePasskeyVerifyPost(request, response, params);
+      case PATH_LOGIN_PASSKEY_OPTIONS ->
+          handleLoginPasskeyOptionsPost(request, response, params);
+      case PATH_LOGIN_PASSKEY_VERIFY ->
+          handleLoginPasskeyVerifyPost(request, response, params);
       case PATH_SETUP_TOTP_START ->
           handleSetupTotpStartPost(request, response, params.get("label"));
       case PATH_SETUP_TOTP_CONFIRM ->
@@ -513,6 +552,181 @@ public class PSAuthServlet extends HttpServlet {
           HttpServletResponse.SC_UNAUTHORIZED,
           "SESSION_FINALIZE_FAILED",
           "Unable to complete sign-in. Please try again.");
+    }
+  }
+
+  private void handleLoginPasskeyOptionsPost(
+      HttpServletRequest request, HttpServletResponse response, Map<String, String> params)
+      throws IOException {
+    try {
+      String username = StringUtils.trimToNull(params.get("username"));
+      PSPasskeyOptions opts =
+          resolveMfaService().startLoginPasskey(username, resolveRequestOrigin(request));
+      Map<String, Object> body = new LinkedHashMap<>();
+      body.put("challengeTxId", opts.challengeTxId());
+      body.put("optionsJson", opts.optionsJson());
+      body.put("discoverable", username == null);
+      writeJson(response, HttpServletResponse.SC_OK, body);
+    } catch (PSAuthRateLimitException ex) {
+      writeErrorJson(response, 429, "RATE_LIMITED", ex.getMessage());
+    } catch (IllegalArgumentException | IllegalStateException ex) {
+      log.debug("Passkey sign-in options unavailable: {}", ex.getMessage());
+      writeErrorJson(
+          response,
+          HttpServletResponse.SC_BAD_REQUEST,
+          "PASSKEY_UNAVAILABLE",
+          "Passkey sign-in is not available right now. Use your password or another sign-in method.");
+    }
+  }
+
+  private void handleLoginPasskeyVerifyPost(
+      HttpServletRequest request, HttpServletResponse response, Map<String, String> params)
+      throws IOException {
+    try {
+      PSPasskeyLoginOutcome outcome =
+          resolveMfaService()
+              .verifyLoginPasskey(
+                  params.get("challengeTxId"),
+                  params.get("credentialJson"),
+                  resolveRequestOrigin(request),
+                  resolveClientIp(request));
+      if (!outcome.verified()) {
+        int codeStatus =
+            PSPasskeyLoginOutcome.STATUS_TX_INVALID.equals(outcome.status())
+                ? HttpServletResponse.SC_BAD_REQUEST
+                : HttpServletResponse.SC_UNAUTHORIZED;
+        writeErrorJson(response, codeStatus, outcome.status(), outcome.message());
+        return;
+      }
+      String userName = outcome.userName();
+      List<String> roles = userRoleResolver.rolesFor(userName);
+      if (roles == null || roles.isEmpty()) {
+        auditLoginFailure(request, userName, "NO_ROLES");
+        writeErrorJson(
+            response,
+            HttpServletResponse.SC_FORBIDDEN,
+            "NO_ROLES",
+            "Your account has no assigned CMS role. Contact your administrator.");
+        return;
+      }
+      Subject subject = buildSubjectForUser(userName, roles);
+      String locale = PSLoginServlet.firstNonBlankLocale(params.get("j_locale"));
+      String safeRedirect =
+          PSLoginServlet.resolveSafePostLoginRedirect(request, params.get("sys_redirect"));
+      HttpServletRequest authReq;
+      try {
+        authReq = sessionFinalizer.finalizeSession(request, response, subject, locale);
+      } catch (LoginException ex) {
+        auditLoginFailure(request, userName, "SESSION_FINALIZE_FAILED");
+        writeErrorJson(
+            response,
+            HttpServletResponse.SC_UNAUTHORIZED,
+            "SESSION_FINALIZE_FAILED",
+            "Unable to complete sign-in. Please try again.");
+        return;
+      }
+      // A verified WebAuthn assertion (UV=required) is MFA assurance; refresh the
+      // step-up window so sensitive profile actions do not immediately re-prompt.
+      HttpSession authSession = authReq != null ? authReq.getSession(false) : null;
+      if (authSession != null) {
+        resolveMfaService().markStepUpAssured(authSession);
+      }
+      try {
+        PSSystemAuditLogger.loginSuccess(authReq != null ? authReq : request, userName);
+      } catch (RuntimeException ex) {
+        log.debug("Login success audit skipped after passkey sign-in: {}", ex.getMessage());
+      }
+      Map<String, Object> body = new LinkedHashMap<>();
+      body.put("authenticated", true);
+      body.put("redirectUrl", contextPrefixedPath(request, safeRedirect));
+      body.put("message", outcome.message());
+      writeJson(response, HttpServletResponse.SC_OK, body);
+    } catch (PSMfaLockoutException ex) {
+      writeErrorJson(response, 423, "MFA_LOCKED", ex.getMessage());
+    } catch (PSAuthRateLimitException ex) {
+      writeErrorJson(response, 429, "RATE_LIMITED", ex.getMessage());
+    } catch (RuntimeException ex) {
+      log.debug("Passkey sign-in verification failed: {}", ex.getMessage());
+      writeErrorJson(
+          response,
+          HttpServletResponse.SC_BAD_REQUEST,
+          "PASSKEY_LOGIN_FAILED",
+          "Unable to complete passkey sign-in. Try again or use your password.");
+    }
+  }
+
+  private static Subject buildSubjectForUser(String userName, List<String> roles) {
+    PSRoleEntry[] roleEntries =
+        roles.stream().map(role -> new PSRoleEntry(role, 0)).toArray(PSRoleEntry[]::new);
+    PSUserEntry entry = new PSUserEntry(userName, 0, null, roleEntries, null, null);
+    return PSJaasUtils.userEntryToSubject(entry, null);
+  }
+
+  /**
+   * Resolves direct role membership with exact case-insensitive user-name comparison (the backend
+   * "roles for subject" APIs match names with SQL LIKE substrings; relying on those would let a
+   * user such as {@code adm} inherit {@code Admin}).
+   */
+  private static List<String> loadUserRoles(String userName) {
+    if (StringUtils.isBlank(userName)) {
+      return List.of();
+    }
+    String target = userName.trim();
+    IPSRoleMgr roleMgr = PSRoleMgrLocator.getRoleManager();
+    List<String> defined = roleMgr.getDefinedRoles();
+    if (defined == null || defined.isEmpty()) {
+      return List.of();
+    }
+    List<String> roles = new ArrayList<>();
+    for (String role : defined) {
+      if (StringUtils.isNotBlank(role) && roleContainsDirectUser(roleMgr, role, target)) {
+        roles.add(role);
+      }
+    }
+    return roles;
+  }
+
+  private static boolean roleContainsDirectUser(
+      IPSRoleMgr roleMgr, String role, String userName) {
+    Set<IPSTypedPrincipal> members;
+    try {
+      members = roleMgr.getRoleMembers(role);
+    } catch (PSSecurityCatalogException ex) {
+      throw new IllegalStateException("CMS role catalog lookup failed", ex);
+    }
+    if (members == null || members.isEmpty()) {
+      return false;
+    }
+    for (IPSTypedPrincipal member : members) {
+      if (member == null
+          || member.getName() == null
+          || IPSTypedPrincipal.PrincipalTypes.GROUP.equals(member.getPrincipalType())) {
+        continue;
+      }
+      if (member.getName().equalsIgnoreCase(userName)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String contextPrefixedPath(HttpServletRequest request, String safeRedirect) {
+    String ctxPath = StringUtils.trimToEmpty(request.getContextPath());
+    if (!ctxPath.isEmpty()
+        && safeRedirect.startsWith("/")
+        && !safeRedirect.startsWith(ctxPath + "/")
+        && !safeRedirect.equals(ctxPath)) {
+      return ctxPath + safeRedirect;
+    }
+    return safeRedirect;
+  }
+
+  private static void auditLoginFailure(
+      HttpServletRequest request, String userName, String reason) {
+    try {
+      PSSystemAuditLogger.loginFailure(request, userName, reason);
+    } catch (RuntimeException ex) {
+      log.debug("Login failure audit skipped: {}", ex.getMessage());
     }
   }
 
@@ -796,6 +1010,8 @@ public class PSAuthServlet extends HttpServlet {
     copyParamIfPresent(request, out, "label");
     copyParamIfPresent(request, out, "challengeTxId");
     copyParamIfPresent(request, out, "credentialJson");
+    copyParamIfPresent(request, out, "sys_redirect");
+    copyParamIfPresent(request, out, "j_locale");
     return out;
   }
 

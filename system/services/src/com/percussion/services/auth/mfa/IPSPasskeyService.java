@@ -41,6 +41,22 @@ public interface IPSPasskeyService {
       String authenticationResponseJson,
       String requestOrigin);
 
+  /**
+   * Starts a public first-factor passkey sign-in ceremony. A blank {@code userName} selects the
+   * discoverable-credential flow (no {@code allowCredentials}); a known user name returns allowed
+   * credential descriptors for that user, falling back to discoverable options when the account
+   * has no active passkeys (never revealing account existence).
+   */
+  PSPasskeyOptions startLoginAuthentication(String userName, String requestOrigin);
+
+  /**
+   * Verifies a public first-factor passkey assertion. The user is taken from the challenge
+   * transaction for username-first flows or resolved from the presented credential for
+   * discoverable/autofill flows.
+   */
+  PSMfaPasskey verifyLoginAuthentication(
+      String challengeTxId, String authenticationResponseJson, String requestOrigin);
+
   List<PSPasskeySummary> listPasskeys(String userName);
 
   void renamePasskey(String userName, String passkeyId, String newLabel);

@@ -17,6 +17,7 @@ package com.percussion.servlets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -30,6 +31,7 @@ import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.mfa.PSMfaChallengeOutcome;
 import com.percussion.services.auth.mfa.PSMfaLockoutException;
 import com.percussion.services.auth.mfa.PSMfaTxStatus;
+import com.percussion.services.auth.mfa.PSPasskeyLoginOutcome;
 import com.percussion.services.auth.mfa.PSPasskeyOptions;
 import com.percussion.services.auth.mfa.PSTotpConfirmOutcome;
 import com.percussion.services.auth.mfa.PSTotpEnrollmentStart;
@@ -504,5 +506,138 @@ class PSAuthServletTest {
     assertEquals(200, bgRes.getStatus());
     assertTrue(bgRes.getContentAsString().contains("\"redeemed\":true"));
     assertTrue(bgRes.getContentAsString().contains("\"/Rhythmyx/login\""));
+  }
+
+  @Test
+  void passkeyLoginOptionsAndVerifyFlowRespectCsrfPolicyAndSessionFinalize()
+      throws Exception {
+    when(mfaService.startLoginPasskey("alice", "http://localhost"))
+        .thenReturn(new PSPasskeyOptions("w-login-1", "{\"challenge\":\"abc\"}"));
+    when(mfaService.startLoginPasskey(null, "http://localhost"))
+        .thenReturn(new PSPasskeyOptions("w-login-2", "{\"challenge\":\"def\"}"));
+
+    MockHttpServletRequest getReq = new MockHttpServletRequest("GET", "/auth/forgot-username");
+    getReq.setPathInfo("/forgot-username");
+    servlet.doGet(getReq, new MockHttpServletResponse());
+    String csrf = (String) getReq.getAttribute(PSAuthServlet.ATTR_CSRF_TOKEN);
+
+    MockHttpServletRequest optsReq =
+        new MockHttpServletRequest("POST", "/auth/login/passkey/options");
+    optsReq.setPathInfo("/login/passkey/options");
+    optsReq.setSession(getReq.getSession());
+    optsReq.addHeader(PSAuthCsrfGuard.HEADER_NAME, csrf);
+    optsReq.setContentType("application/json");
+    optsReq.setContent("{\"username\":\"alice\"}".getBytes(StandardCharsets.UTF_8));
+    MockHttpServletResponse optsRes = new MockHttpServletResponse();
+    servlet.doPost(optsReq, optsRes);
+    assertEquals(200, optsRes.getStatus());
+    assertTrue(optsRes.getContentAsString().contains("\"challengeTxId\":\"w-login-1\""));
+    assertTrue(optsRes.getContentAsString().contains("\"discoverable\":false"));
+
+    MockHttpServletRequest discoverReq =
+        new MockHttpServletRequest("POST", "/auth/login/passkey/options");
+    discoverReq.setPathInfo("/login/passkey/options");
+    discoverReq.setSession(getReq.getSession());
+    discoverReq.addHeader(PSAuthCsrfGuard.HEADER_NAME, csrf);
+    discoverReq.setContentType("application/json");
+    discoverReq.setContent("{}".getBytes(StandardCharsets.UTF_8));
+    MockHttpServletResponse discoverRes = new MockHttpServletResponse();
+    servlet.doPost(discoverReq, discoverRes);
+    assertEquals(200, discoverRes.getStatus());
+    assertTrue(discoverRes.getContentAsString().contains("\"challengeTxId\":\"w-login-2\""));
+    assertTrue(discoverRes.getContentAsString().contains("\"discoverable\":true"));
+
+    PSAuthServlet passkeyServlet =
+        new PSAuthServlet(
+            accountService,
+            mfaService,
+            recoveryService,
+            csrfGuard,
+            (req, res, sub, locale) -> req,
+            user -> "alice".equals(user) ? List.of("Admin") : List.of());
+
+    when(mfaService.verifyLoginPasskey(
+            "w-login-1", "{\"id\":\"c1\"}", "http://localhost", "127.0.0.1"))
+        .thenReturn(
+            new PSPasskeyLoginOutcome(
+                true,
+                PSPasskeyLoginOutcome.STATUS_VERIFIED,
+                "Sign-in successful.",
+                "alice"));
+    MockHttpServletRequest verifyReq =
+        new MockHttpServletRequest("POST", "/auth/login/passkey/verify");
+    verifyReq.setPathInfo("/login/passkey/verify");
+    verifyReq.setContextPath("/Rhythmyx");
+    verifyReq.setSession(getReq.getSession());
+    verifyReq.setRemoteAddr("127.0.0.1");
+    verifyReq.addHeader(PSAuthCsrfGuard.HEADER_NAME, csrf);
+    verifyReq.setContentType("application/json");
+    verifyReq.setContent(
+        "{\"challengeTxId\":\"w-login-1\",\"credentialJson\":\"{\\\"id\\\":\\\"c1\\\"}\",\"sys_redirect\":\"/cm/app/spa.jsp?entry=home\",\"j_locale\":\"en-us\"}"
+            .getBytes(StandardCharsets.UTF_8));
+    MockHttpServletResponse verifyRes = new MockHttpServletResponse();
+    passkeyServlet.doPost(verifyReq, verifyRes);
+    assertEquals(200, verifyRes.getStatus());
+    assertTrue(verifyRes.getContentAsString().contains("\"authenticated\":true"));
+    assertTrue(
+        verifyRes.getContentAsString().contains("\"/Rhythmyx/cm/app/spa.jsp?entry=home\""));
+    verify(mfaService).markStepUpAssured(any());
+
+    // Failed verification returns 401 without finalizing a session.
+    when(mfaService.verifyLoginPasskey(
+            "w-login-1", "{\"id\":\"c1\"}", "http://localhost", "127.0.0.1"))
+        .thenReturn(
+            new PSPasskeyLoginOutcome(
+                false,
+                PSPasskeyLoginOutcome.STATUS_INVALID_CREDENTIAL,
+                "Passkey sign-in failed.",
+                ""));
+    MockHttpServletRequest badVerify = newLoginPasskeyVerifyRequest(getReq.getSession(), csrf);
+    MockHttpServletResponse badRes = new MockHttpServletResponse();
+    passkeyServlet.doPost(badVerify, badRes);
+    assertEquals(401, badRes.getStatus());
+
+    // Account with no roles is rejected without finalizing a session.
+    when(mfaService.verifyLoginPasskey(
+            "w-login-1", "{\"id\":\"c1\"}", "http://localhost", "127.0.0.1"))
+        .thenReturn(
+            new PSPasskeyLoginOutcome(
+                true,
+                PSPasskeyLoginOutcome.STATUS_VERIFIED,
+                "Sign-in successful.",
+                "noroles"));
+    MockHttpServletResponse noRolesRes = new MockHttpServletResponse();
+    passkeyServlet.doPost(newLoginPasskeyVerifyRequest(getReq.getSession(), csrf), noRolesRes);
+    assertEquals(403, noRolesRes.getStatus());
+
+    // Lockout and rate-limit exceptions map to 423 / 429.
+    when(mfaService.verifyLoginPasskey(
+            "w-login-1", "{\"id\":\"c1\"}", "http://localhost", "127.0.0.1"))
+        .thenThrow(new PSMfaLockoutException("locked", Instant.now().plusSeconds(60)));
+    MockHttpServletResponse lockedRes = new MockHttpServletResponse();
+    passkeyServlet.doPost(newLoginPasskeyVerifyRequest(getReq.getSession(), csrf), lockedRes);
+    assertEquals(423, lockedRes.getStatus());
+
+    org.mockito.Mockito.doThrow(new PSAuthRateLimitException("slow down"))
+        .when(mfaService)
+        .verifyLoginPasskey("w-login-1", "{\"id\":\"c1\"}", "http://localhost", "127.0.0.1");
+    MockHttpServletResponse limitRes = new MockHttpServletResponse();
+    passkeyServlet.doPost(newLoginPasskeyVerifyRequest(getReq.getSession(), csrf), limitRes);
+    assertEquals(429, limitRes.getStatus());
+  }
+
+  private static MockHttpServletRequest newLoginPasskeyVerifyRequest(
+      jakarta.servlet.http.HttpSession session, String csrf) {
+    MockHttpServletRequest req =
+        new MockHttpServletRequest("POST", "/auth/login/passkey/verify");
+    req.setPathInfo("/login/passkey/verify");
+    req.setSession(session);
+    req.setRemoteAddr("127.0.0.1");
+    req.addHeader(PSAuthCsrfGuard.HEADER_NAME, csrf);
+    req.setContentType("application/json");
+    req.setContent(
+        "{\"challengeTxId\":\"w-login-1\",\"credentialJson\":\"{\\\"id\\\":\\\"c1\\\"}\"}"
+            .getBytes(StandardCharsets.UTF_8));
+    return req;
   }
 }
