@@ -39,6 +39,16 @@ export const LOGIN_KEYS = {
   FORGOT_USERNAME: "perc.ui.login.modern@Forgot username?",
   FORGOT_PASSWORD: "perc.ui.login.modern@Forgot password?",
   SSO_SIGN_IN_WITH: "perc.ui.login.modern@Sign in with",
+  PASSKEY_SIGN_IN: "perc.ui.login.modern@Sign in with a passkey",
+  PASSKEY_SIGNING_IN: "perc.ui.login.modern@Waiting for passkey…",
+  PASSKEY_CANCELLED:
+    "perc.ui.login.modern@Passkey sign-in was cancelled or did not complete. Try again or use your password.",
+  PASSKEY_UNAVAILABLE:
+    "perc.ui.login.modern@Passkey sign-in is not available right now. Use your password or another sign-in method.",
+  PASSKEY_FAILED:
+    "perc.ui.login.modern@Passkey sign-in failed. Try again or use your password or single sign-on.",
+  PASSKEY_LOCKED:
+    "perc.ui.login.modern@Too many failed sign-in attempts. Your account is temporarily locked. Try again later or use your password.",
 } as const;
 
 export type LoginKey = (typeof LOGIN_KEYS)[keyof typeof LOGIN_KEYS];

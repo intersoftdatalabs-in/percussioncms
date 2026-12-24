@@ -135,6 +135,52 @@
   word-break: break-word;
 }
 
+.passkeySection {
+  margin-top: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.passkeyButton {
+  width: 100%;
+  text-align: center;
+  padding: 0.7rem 1rem;
+  border: 1px solid var(--color-primary, #4a6aa3);
+  border-radius: 6px;
+  background: var(--color-surface, #fff);
+  color: var(--color-brand-900, #0b224a);
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+  word-break: break-word;
+}
+
+.passkeyButton:hover:not(:disabled) {
+  background: var(--color-surface-alt, #f5f7fb);
+}
+
+.passkeyButton:focus-visible {
+  outline: 2px solid var(--color-accent, #fbb03b);
+  outline-offset: 2px;
+}
+
+.passkeyButton:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.passkeyError {
+  padding: 0.65rem 0.8rem;
+  border-radius: 6px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 0.875rem;
+  font-weight: 600;
+  word-break: break-word;
+}
+
 .ssoSection {
   margin-top: 1rem;
   display: flex;

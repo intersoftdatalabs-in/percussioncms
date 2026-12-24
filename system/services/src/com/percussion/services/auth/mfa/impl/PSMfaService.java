@@ -20,6 +20,7 @@ import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.IPSAuthSecurityDao;
 import com.percussion.services.auth.data.PSAccountSecurity;
 import com.percussion.services.auth.data.PSAuthLoginTx;
+import com.percussion.services.auth.data.PSMfaPasskey;
 import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.mfa.IPSPasskeyService;
 import com.percussion.services.auth.mfa.IPSRecoveryCodeService;
@@ -27,6 +28,7 @@ import com.percussion.services.auth.mfa.IPSTotpService;
 import com.percussion.services.auth.mfa.PSMfaChallengeOutcome;
 import com.percussion.services.auth.mfa.PSMfaLockoutException;
 import com.percussion.services.auth.mfa.PSMfaTxStatus;
+import com.percussion.services.auth.mfa.PSPasskeyLoginOutcome;
 import com.percussion.services.auth.mfa.PSPasskeyOptions;
 import com.percussion.services.auth.mfa.PSPasskeyRegisterOutcome;
 import com.percussion.services.auth.mfa.PSPasskeySummary;
@@ -434,6 +436,108 @@ public class PSMfaService implements IPSMfaService {
   }
 
   @Override
+  public PSPasskeyOptions startLoginPasskey(String userName, String requestOrigin) {
+    return requirePasskeyService().startLoginAuthentication(userName, requestOrigin);
+  }
+
+  @Override
+  public PSPasskeyLoginOutcome verifyLoginPasskey(
+      String challengeTxId,
+      String credentialJson,
+      String requestOrigin,
+      String requestIp) {
+    if (StringUtils.isBlank(challengeTxId) || StringUtils.isBlank(credentialJson)) {
+      return new PSPasskeyLoginOutcome(
+          false,
+          PSPasskeyLoginOutcome.STATUS_TX_INVALID,
+          "Passkey sign-in session has expired. Please try again.",
+          "");
+    }
+    String cleanTxId = challengeTxId.trim();
+    enforceIpVerifyRateLimit(requestIp);
+    Optional<PSAuthLoginTx> txOpt = authSecurityDao.findLoginTx(cleanTxId);
+    if (txOpt.isEmpty()
+        || !PSAuthLoginTx.TYPE_WEBAUTHN_AUTH.equals(txOpt.get().getTxType())) {
+      return new PSPasskeyLoginOutcome(
+          false,
+          PSPasskeyLoginOutcome.STATUS_TX_INVALID,
+          "Passkey sign-in session has expired. Please try again.",
+          "");
+    }
+    PSAuthLoginTx tx = txOpt.get();
+    if (!PSAuthLoginTx.STATE_PENDING.equals(tx.getState())
+        || tx.getExpiresAt() == null
+        || !tx.getExpiresAt().toInstant().isAfter(clock.instant())) {
+      // Already-used or expired transactions must not count as failed attempts
+      // against the account (otherwise a consumed tx could be replayed to lock a user out).
+      return new PSPasskeyLoginOutcome(
+          false,
+          PSPasskeyLoginOutcome.STATUS_TX_INVALID,
+          "Passkey sign-in session has expired. Please try again.",
+          "");
+    }
+    // Prefer the canonical account bound to the presented credential (fixes
+    // username-first case mismatches / lockout accounting); fall back to the
+    // transaction's username when the credential is unknown.
+    String candidateUser = resolvePasskeyLoginUser(credentialJson);
+    if (StringUtils.isBlank(candidateUser)) {
+      candidateUser = StringUtils.trimToEmpty(tx.getUserName());
+    }
+    if (StringUtils.isNotBlank(candidateUser)) {
+      enforceUserVerifyRateLimit(candidateUser);
+      ensureNotLocked(candidateUser);
+    }
+    try {
+      PSMfaPasskey stored =
+          requirePasskeyService()
+              .verifyLoginAuthentication(cleanTxId, credentialJson, requestOrigin);
+      String user = stored.getUserName();
+      resetFailures(user);
+      PSSystemAuditLogger.mfaChallengeSuccess(null, user, "PASSKEY_LOGIN");
+      return new PSPasskeyLoginOutcome(
+          true, PSPasskeyLoginOutcome.STATUS_VERIFIED, "Sign-in successful.", user);
+    } catch (IllegalArgumentException | IllegalStateException ex) {
+      if (StringUtils.isNotBlank(candidateUser)) {
+        recordFailedAttempt(candidateUser, "PASSKEY_LOGIN");
+      }
+      return new PSPasskeyLoginOutcome(
+          false,
+          PSPasskeyLoginOutcome.STATUS_INVALID_CREDENTIAL,
+          "Passkey sign-in failed. Try again or use your password.",
+          "");
+    }
+  }
+
+  @Override
+  public void markStepUpAssured(HttpSession session) {
+    if (session == null) {
+      return;
+    }
+    long windowMinutes = readPositiveLong(PROP_STEP_UP_MINUTES, 5L);
+    session.setAttribute(
+        SESSION_ATTR_STEP_UP_UNTIL, clock.instant().plus(Duration.ofMinutes(windowMinutes)));
+  }
+
+  private String resolvePasskeyLoginUser(String credentialJson) {
+    try {
+      Map<String, Object> parsed = JSON.readValue(credentialJson, MAP_TYPE);
+      if (parsed == null) {
+        return "";
+      }
+      Object rawId = parsed.get("id");
+      if (!(rawId instanceof String id) || StringUtils.isBlank(id)) {
+        return "";
+      }
+      return authSecurityDao
+          .findActivePasskeyByCredentialId(id.trim())
+          .map(PSMfaPasskey::getUserName)
+          .orElse("");
+    } catch (RuntimeException ex) {
+      return "";
+    }
+  }
+
+  @Override
   public PSMfaChallengeOutcome verifyChallengePasskey(
       String txId,
       String challengeTxId,
@@ -805,17 +909,25 @@ public class PSMfaService implements IPSMfaService {
   }
 
   private void enforceVerifyRateLimits(String userName, String requestIp) {
-    long ipLimit = readPositiveLong(PROP_RATE_VERIFY_IP, 20L);
-    String ipKey = StringUtils.defaultIfBlank(requestIp, "_unknown");
-    if (!rateLimiter.tryConsume("mfa_verify_ip", ipKey, ipLimit, Duration.ofMinutes(1))) {
-      throw new PSAuthRateLimitException(
-          "Too many verification attempts from this address. Please wait a minute.");
-    }
+    enforceIpVerifyRateLimit(requestIp);
+    enforceUserVerifyRateLimit(userName);
+  }
+
+  private void enforceUserVerifyRateLimit(String userName) {
     long userLimit = readPositiveLong(PROP_RATE_VERIFY_USER, 10L);
     String userKey = userName.trim().toLowerCase(Locale.ROOT);
     if (!rateLimiter.tryConsume("mfa_verify_user", userKey, userLimit, Duration.ofMinutes(1))) {
       throw new PSAuthRateLimitException(
           "Too many verification attempts for this account. Please wait a minute.");
+    }
+  }
+
+  private void enforceIpVerifyRateLimit(String requestIp) {
+    long ipLimit = readPositiveLong(PROP_RATE_VERIFY_IP, 20L);
+    String ipKey = StringUtils.defaultIfBlank(requestIp, "_unknown");
+    if (!rateLimiter.tryConsume("mfa_verify_ip", ipKey, ipLimit, Duration.ofMinutes(1))) {
+      throw new PSAuthRateLimitException(
+          "Too many verification attempts from this address. Please wait a minute.");
     }
   }
 

@@ -32,16 +32,19 @@ import com.percussion.services.auth.IPSAuthSecurityDao;
 import com.percussion.services.auth.data.PSAccountSecurity;
 import com.percussion.services.auth.data.PSAuthLoginTx;
 import com.percussion.services.auth.data.PSMfaPasskey;
+import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.mfa.IPSPasskeyService;
 import com.percussion.services.auth.mfa.IPSRecoveryCodeService;
 import com.percussion.services.auth.mfa.IPSTotpService;
 import com.percussion.services.auth.mfa.PSMfaChallengeOutcome;
 import com.percussion.services.auth.mfa.PSMfaLockoutException;
 import com.percussion.services.auth.mfa.PSMfaTxStatus;
+import com.percussion.services.auth.mfa.PSPasskeyLoginOutcome;
 import com.percussion.services.auth.mfa.PSStepUpRequiredException;
 import com.percussion.services.auth.mfa.PSTotpConfirmOutcome;
 import com.percussion.services.auth.policy.IPSAuthPolicyService;
 import com.percussion.services.auth.ratelimit.IPSAuthRateLimiter;
+import com.percussion.services.auth.ratelimit.PSAuthRateLimitException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -208,5 +211,75 @@ class PSMfaServiceTest {
     assertTrue(service.canDeleteLastPasskey("alice", List.of("Admin")));
     service.deleteProfilePasskey("alice", "pk-1", List.of("Admin"), session);
     verify(passkeyService).deletePasskey("alice", "pk-1");
+  }
+
+  @Test
+  void passkeyLoginEnforcesLockoutRateLimitAndRecordsStepUpAssurance() {
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    IPSTotpService totp = mock(IPSTotpService.class);
+    IPSRecoveryCodeService rc = mock(IPSRecoveryCodeService.class);
+    IPSAuthPolicyService policy = mock(IPSAuthPolicyService.class);
+    IPSAuthRateLimiter rate = mock(IPSAuthRateLimiter.class);
+    IPSPasskeyService passkeyService = mock(IPSPasskeyService.class);
+    when(rate.tryConsume(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+
+    Clock clock = Clock.fixed(Instant.parse("2026-11-19T01:00:00Z"), ZoneOffset.UTC);
+    Properties props = new Properties();
+    props.setProperty(PSMfaService.PROP_MAX_FAILED_ATTEMPTS, "2");
+    PSMfaService service =
+        new PSMfaService(dao, totp, rc, policy, rate, passkeyService, () -> props, clock);
+
+    PSAuthLoginTx loginTx = new PSAuthLoginTx();
+    loginTx.setTxId("login-tx");
+    loginTx.setTxType(PSAuthLoginTx.TYPE_WEBAUTHN_AUTH);
+    loginTx.setUserName("");
+    loginTx.setState(PSAuthLoginTx.STATE_PENDING);
+    loginTx.setExpiresAt(Date.from(clock.instant().plusSeconds(300)));
+    when(dao.findLoginTx("login-tx")).thenReturn(Optional.of(loginTx));
+
+    PSMfaPasskey pk = new PSMfaPasskey();
+    pk.setPasskeyId("pk-1");
+    pk.setUserName("alice");
+    when(dao.findActivePasskeyByCredentialId("cred-1")).thenReturn(Optional.of(pk));
+    when(passkeyService.verifyLoginAuthentication(eq("login-tx"), anyString(), eq("https://cms")))
+        .thenReturn(pk);
+
+    PSAccountSecurity sec = new PSAccountSecurity();
+    sec.setUserName("alice");
+    when(dao.findAccountSecurity("alice")).thenReturn(Optional.of(sec));
+    when(dao.saveAccountSecurity(any(PSAccountSecurity.class))).thenAnswer(i -> i.getArgument(0));
+
+    PSPasskeyLoginOutcome ok =
+        service.verifyLoginPasskey("login-tx", "{\"id\":\"cred-1\"}", "https://cms", "127.0.0.1");
+    assertTrue(ok.verified());
+    assertEquals("alice", ok.userName());
+
+    MockHttpSession session = new MockHttpSession();
+    service.markStepUpAssured(session);
+    assertTrue(session.getAttribute(IPSMfaService.SESSION_ATTR_STEP_UP_UNTIL) != null);
+
+    // Failed assertions consume the transaction and count toward lockout.
+    when(passkeyService.verifyLoginAuthentication(eq("login-tx"), anyString(), eq("https://cms")))
+        .thenThrow(new IllegalArgumentException("bad signature"));
+    PSPasskeyLoginOutcome bad =
+        service.verifyLoginPasskey("login-tx", "{\"id\":\"cred-1\"}", "https://cms", "127.0.0.1");
+    assertFalse(bad.verified());
+    assertEquals(PSPasskeyLoginOutcome.STATUS_INVALID_CREDENTIAL, bad.status());
+    assertEquals(1, sec.getFailedLoginCount());
+
+    // Second failed attempt locks the account.
+    assertThrows(
+        PSMfaLockoutException.class,
+        () ->
+            service.verifyLoginPasskey(
+                "login-tx", "{\"id\":\"cred-1\"}", "https://cms", "127.0.0.1"));
+
+    // Rate limiting propagates before verification.
+    when(rate.tryConsume(anyString(), anyString(), anyLong(), any())).thenReturn(false);
+    assertThrows(
+        PSAuthRateLimitException.class,
+        () ->
+            service.verifyLoginPasskey(
+                "login-tx", "{\"id\":\"cred-1\"}", "https://cms", "127.0.0.1"));
   }
 }

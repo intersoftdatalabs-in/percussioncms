@@ -66,6 +66,25 @@ public interface IPSMfaService {
 
   PSPasskeyOptions startChallengePasskey(String txId, String requestOrigin);
 
+  /**
+   * Starts a public first-factor passkey sign-in ceremony (discoverable when {@code userName} is
+   * blank; username-first allowed credentials otherwise).
+   */
+  PSPasskeyOptions startLoginPasskey(String userName, String requestOrigin);
+
+  /**
+   * Verifies a public first-factor passkey sign-in assertion with rate-limit and account lockout
+   * enforcement; returns the resolved CMS user on success.
+   */
+  PSPasskeyLoginOutcome verifyLoginPasskey(
+      String challengeTxId,
+      String credentialJson,
+      String requestOrigin,
+      String requestIp);
+
+  /** Records passkey sign-in as recent MFA assurance for step-up-sensitive profile actions. */
+  void markStepUpAssured(HttpSession session);
+
   PSMfaChallengeOutcome verifyChallengePasskey(
       String txId,
       String challengeTxId,

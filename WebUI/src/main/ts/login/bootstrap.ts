@@ -90,6 +90,8 @@ export function readLoginBootstrap(): LoginBootstrap {
     ),
     csrfTokenName: csrf.name,
     csrfTokenValue: csrf.value,
+    authCsrfToken:
+      typeof raw?.authCsrfToken === "string" ? raw.authCsrfToken : undefined,
     // Prefer relative "login" (same as classic rxlogin) so context-path deployments work.
     formAction:
       typeof raw?.formAction === "string" && raw.formAction

@@ -15,13 +15,20 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  browserSupportsWebAuthn,
+  startAuthentication,
+  type AuthenticationResponseJSON,
+  type PublicKeyCredentialRequestOptionsJSON,
+} from "@simplewebauthn/browser";
 import { BrandBar, BrandFooter } from "../ui-themes/components";
 import { ThemeProvider } from "../ui-themes/ThemeProvider";
 import { useTheme } from "../ui-themes/ThemeProvider";
 import { i18nKeyAttr } from "../i18n/i18nDom";
 import { ensureMkdLanguage, configureMkdLanguage } from "../i18n/mkdLanguage";
 import { withCmsContextPrefix } from "../api/paths";
+import { safeRedirectUrl } from "../auth/authClient";
 import { LOGIN_KEYS, t } from "./i18n";
 import { LocaleSelect } from "./LocaleSelect";
 import { ensureTmxLoaded } from "./tmxLoader";
@@ -99,11 +106,107 @@ function applyDocumentLocale(
   document.documentElement.dir = textDirForLocale(code, bootstrapFormat);
 }
 
+/** Runner wrapper around navigator.credentials.get for passkey assertions. */
+export type PasskeyAuthRunner = (
+  optionsJSON: PublicKeyCredentialRequestOptionsJSON,
+  options?: { useBrowserAutofill?: boolean },
+) => Promise<AuthenticationResponseJSON>;
+
 export interface LoginPageProps {
   bootstrap: LoginBootstrap;
+  onNavigate?: (url: string) => void;
+  runPasskeyAuth?: PasskeyAuthRunner;
+  supportsWebAuthn?: boolean;
+  supportsConditionalMediation?: () => Promise<boolean>;
 }
 
-function LoginForm({ bootstrap }: LoginPageProps): React.ReactElement {
+interface PasskeyLoginOptionsResponse {
+  challengeTxId: string;
+  options: PublicKeyCredentialRequestOptionsJSON;
+}
+
+class LoginPasskeyError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message = "Passkey sign-in request failed") {
+    super(message);
+    this.name = "LoginPasskeyError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function defaultSupportsWebAuthn(): boolean {
+  try {
+    return browserSupportsWebAuthn();
+  } catch {
+    return false;
+  }
+}
+
+function defaultConditionalMediationAvailable(): Promise<boolean> {
+  try {
+    if (typeof window === "undefined") {
+      return Promise.resolve(false);
+    }
+    const pkc = (
+      window as unknown as {
+        PublicKeyCredential?: {
+          isConditionalMediationAvailable?: () => Promise<boolean>;
+        };
+      }
+    ).PublicKeyCredential;
+    if (!pkc || typeof pkc.isConditionalMediationAvailable !== "function") {
+      return Promise.resolve(false);
+    }
+    return Promise.resolve(pkc.isConditionalMediationAvailable());
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
+function isAbortLike(err: unknown): boolean {
+  if (!err || typeof err !== "object") {
+    return false;
+  }
+  const rec = err as { name?: unknown; code?: unknown };
+  const name = typeof rec.name === "string" ? rec.name : "";
+  const code = typeof rec.code === "string" ? rec.code : "";
+  return (
+    name === "AbortError" ||
+    name === "NotAllowedError" ||
+    code === "ERROR_CEREMONY_ABORTED" ||
+    code === "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY"
+  );
+}
+
+function passkeyErrorKey(err: unknown): string {
+  if (err instanceof LoginPasskeyError) {
+    if (err.status === 423 || err.code === "MFA_LOCKED") {
+      return LOGIN_KEYS.PASSKEY_LOCKED;
+    }
+    if (err.status === 429 || err.code === "RATE_LIMITED") {
+      return LOGIN_KEYS.PASSKEY_UNAVAILABLE;
+    }
+    if (err.status === 401 || err.status === 403) {
+      return LOGIN_KEYS.PASSKEY_FAILED;
+    }
+    return LOGIN_KEYS.PASSKEY_UNAVAILABLE;
+  }
+  if (isAbortLike(err)) {
+    return LOGIN_KEYS.PASSKEY_CANCELLED;
+  }
+  return LOGIN_KEYS.PASSKEY_FAILED;
+}
+
+function LoginForm({
+  bootstrap,
+  onNavigate,
+  runPasskeyAuth,
+  supportsWebAuthn,
+  supportsConditionalMediation,
+}: LoginPageProps): React.ReactElement {
   const theme = useTheme();
   const [username, setUsername] = useState(bootstrap.username ?? "");
   const [password, setPassword] = useState("");
@@ -112,6 +215,192 @@ function LoginForm({ bootstrap }: LoginPageProps): React.ReactElement {
   );
   const [tmxReady, setTmxReady] = useState(0);
   const [ssoProviders, setSsoProviders] = useState<LoginSsoProvider[]>([]);
+  const webauthnSupported = supportsWebAuthn ?? defaultSupportsWebAuthn();
+  const [conditionalSupported, setConditionalSupported] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeyError, setPasskeyError] = useState<string | null>(null);
+  const conditionalStartedRef = useRef(false);
+
+  const navigate =
+    onNavigate ??
+    ((url: string): void => {
+      if (typeof window !== "undefined") {
+        window.location.assign(url);
+      }
+    });
+  const authRunner: PasskeyAuthRunner =
+    runPasskeyAuth ??
+    ((optionsJSON, options) =>
+      startAuthentication({
+        optionsJSON,
+        useBrowserAutofill: Boolean(options?.useBrowserAutofill),
+      }));
+
+  const postLoginJson = async (
+    path: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "X-Requested-With": "XMLHttpRequest",
+    };
+    if (bootstrap.authCsrfToken) {
+      headers["X-Perc-Auth-Csrf"] = bootstrap.authCsrfToken;
+    }
+    if (bootstrap.csrfTokenName && bootstrap.csrfTokenValue) {
+      headers[bootstrap.csrfTokenName] = bootstrap.csrfTokenValue;
+    }
+    const res = await fetch(withCmsContextPrefix(path), {
+      method: "POST",
+      credentials: "same-origin",
+      headers,
+      body: JSON.stringify(body),
+    });
+    let parsed: Record<string, unknown> = {};
+    try {
+      const rawText = await res.text();
+      if (rawText) {
+        const obj: unknown = JSON.parse(rawText);
+        if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+          parsed = obj as Record<string, unknown>;
+        }
+      }
+    } catch {
+      parsed = {};
+    }
+    if (!res.ok) {
+      const code =
+        typeof parsed.error === "string"
+          ? parsed.error
+          : typeof parsed.status === "string"
+            ? parsed.status
+            : "";
+      throw new LoginPasskeyError(res.status, code);
+    }
+    return parsed;
+  };
+
+  const requestPasskeyOptions = async (
+    usernameForRequest: string,
+  ): Promise<PasskeyLoginOptionsResponse> => {
+    const cleanUser = usernameForRequest.trim();
+    const payload: Record<string, unknown> = cleanUser ? { username: cleanUser } : {};
+    const res = await postLoginJson("/auth/login/passkey/options", payload);
+    const challengeTxId =
+      typeof res.challengeTxId === "string" ? res.challengeTxId.trim() : "";
+    const optionsRaw = typeof res.optionsJson === "string" ? res.optionsJson : "";
+    if (!challengeTxId || !optionsRaw) {
+      throw new LoginPasskeyError(400, "INVALID_OPTIONS");
+    }
+    let parsedOptions: unknown;
+    try {
+      parsedOptions = JSON.parse(optionsRaw);
+    } catch {
+      throw new LoginPasskeyError(400, "INVALID_OPTIONS");
+    }
+    if (!parsedOptions || typeof parsedOptions !== "object") {
+      throw new LoginPasskeyError(400, "INVALID_OPTIONS");
+    }
+    return {
+      challengeTxId,
+      options: parsedOptions as PublicKeyCredentialRequestOptionsJSON,
+    };
+  };
+
+  const completePasskeySignIn = async (
+    challengeTxId: string,
+    assertion: AuthenticationResponseJSON,
+  ): Promise<void> => {
+    const res = await postLoginJson("/auth/login/passkey/verify", {
+      challengeTxId,
+      credentialJson: JSON.stringify(assertion),
+      sys_redirect: bootstrap.defaultRedirect,
+      j_locale: locale,
+    });
+    if (res.authenticated !== true) {
+      throw new LoginPasskeyError(401, "PASSKEY_LOGIN_FAILED");
+    }
+    const redirectUrl = typeof res.redirectUrl === "string" ? res.redirectUrl : "";
+    navigate(safeRedirectUrl(redirectUrl, bootstrap.defaultRedirect));
+  };
+
+  useEffect(() => {
+    let active = true;
+    if (!webauthnSupported) {
+      setConditionalSupported(false);
+      return () => {
+        active = false;
+      };
+    }
+    const probe = supportsConditionalMediation ?? defaultConditionalMediationAvailable;
+    Promise.resolve(probe())
+      .then((ok) => {
+        if (active) {
+          setConditionalSupported(Boolean(ok));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setConditionalSupported(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [webauthnSupported, supportsConditionalMediation]);
+
+  // Conditional mediation (autofill) when supported by the browser. Opportunistic:
+  // cancelled/silent failures never surface an error or block password/SSO.
+  useEffect(() => {
+    if (!webauthnSupported || !conditionalSupported || conditionalStartedRef.current) {
+      return undefined;
+    }
+    conditionalStartedRef.current = true;
+    let cancelled = false;
+    const start = async (): Promise<void> => {
+      let gotAssertion = false;
+      try {
+        const { challengeTxId, options } = await requestPasskeyOptions("");
+        if (cancelled) {
+          return;
+        }
+        const assertion = await authRunner(options, { useBrowserAutofill: true });
+        gotAssertion = true;
+        if (cancelled) {
+          return;
+        }
+        await completePasskeySignIn(challengeTxId, assertion);
+      } catch (err) {
+        if (!cancelled && gotAssertion && !isAbortLike(err)) {
+          setPasskeyError(passkeyErrorKey(err));
+        }
+      }
+    };
+    void start();
+    return () => {
+      cancelled = true;
+    };
+    // Dependencies intentionally limited to capability flags: run once per mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webauthnSupported, conditionalSupported]);
+
+  const onPasskeyClick = async (): Promise<void> => {
+    if (passkeyBusy) {
+      return;
+    }
+    setPasskeyError(null);
+    setPasskeyBusy(true);
+    try {
+      const { challengeTxId, options } = await requestPasskeyOptions(username);
+      const assertion = await authRunner(options, { useBrowserAutofill: false });
+      await completePasskeySignIn(challengeTxId, assertion);
+    } catch (err) {
+      setPasskeyError(passkeyErrorKey(err));
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
 
   // Public enabled OIDC providers (GET /auth/sso/providers). Fail soft: the local
   // password form must stay usable when the endpoint is absent or returns an error.
@@ -261,7 +550,11 @@ function LoginForm({ bootstrap }: LoginPageProps): React.ReactElement {
                 onChange={(e) => setUsername(e.target.value)}
                 tabIndex={1}
                 autoComplete={
-                  bootstrap.autocomplete === "off" ? "off" : "username"
+                  bootstrap.autocomplete === "off"
+                    ? "off"
+                    : webauthnSupported && conditionalSupported
+                      ? "username webauthn"
+                      : "username"
                 }
                 data-testid="perc-login-username"
                 data-mkd-lang-ignore="1"
@@ -327,6 +620,40 @@ function LoginForm({ bootstrap }: LoginPageProps): React.ReactElement {
             </button>
           </form>
 
+          {webauthnSupported ? (
+            <div
+              className={styles.passkeySection}
+              data-testid="perc-login-passkey-section"
+            >
+              <button
+                type="button"
+                className={styles.passkeyButton}
+                onClick={() => {
+                  void onPasskeyClick();
+                }}
+                disabled={passkeyBusy}
+                aria-busy={passkeyBusy}
+                data-testid="perc-login-passkey"
+                {...i18nKeyAttr(LOGIN_KEYS.PASSKEY_SIGN_IN)}
+              >
+                {passkeyBusy
+                  ? t(LOGIN_KEYS.PASSKEY_SIGNING_IN)
+                  : t(LOGIN_KEYS.PASSKEY_SIGN_IN)}
+              </button>
+              {passkeyError ? (
+                <div
+                  className={styles.passkeyError}
+                  role="alert"
+                  aria-live="assertive"
+                  data-testid="perc-login-passkey-error"
+                  {...i18nKeyAttr(passkeyError)}
+                >
+                  {t(passkeyError)}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           {ssoProviders.length > 0 ? (
             <div className={styles.ssoSection} data-testid="perc-login-sso">
               {ssoProviders.map((provider) => (
@@ -386,10 +713,22 @@ function LoginForm({ bootstrap }: LoginPageProps): React.ReactElement {
  * Product front-door login page (React). Posts credentials to the existing
  * {@code /login} servlet — no parallel auth API.
  */
-export function LoginPage({ bootstrap }: LoginPageProps): React.ReactElement {
+export function LoginPage({
+  bootstrap,
+  onNavigate,
+  runPasskeyAuth,
+  supportsWebAuthn,
+  supportsConditionalMediation,
+}: LoginPageProps): React.ReactElement {
   return (
     <ThemeProvider data-testid="perc-login-theme">
-      <LoginForm bootstrap={bootstrap} />
+      <LoginForm
+        bootstrap={bootstrap}
+        onNavigate={onNavigate}
+        runPasskeyAuth={runPasskeyAuth}
+        supportsWebAuthn={supportsWebAuthn}
+        supportsConditionalMediation={supportsConditionalMediation}
+      />
     </ThemeProvider>
   );
 }

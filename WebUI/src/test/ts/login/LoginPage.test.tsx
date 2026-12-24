@@ -38,7 +38,20 @@ const baseBootstrap: LoginBootstrap = {
   defaultRedirect: "/cm/app/spa.jsp?entry=home",
   csrfTokenName: "OWASP_CSRFTOKEN",
   csrfTokenValue: "test-csrf-token",
+  authCsrfToken: "auth-csrf-123",
   formAction: "login",
+};
+
+const fakeAssertion = {
+  id: "cred-1",
+  rawId: "cred-1",
+  type: "public-key",
+  response: {
+    authenticatorData: "auth-data",
+    clientDataJSON: "client-data",
+    signature: "sig",
+  },
+  clientExtensionResults: {},
 };
 
 describe("LoginPage", () => {
@@ -406,5 +419,284 @@ describe("LoginPage", () => {
       `/auth/sso/${encodeURIComponent("id with space/slash")}/login?`,
     );
     expect(href).toContain("j_locale=fr-fr");
+  });
+
+  function makePasskeyFetch(options: {
+    verifyStatus?: number;
+    verifyBody?: Record<string, unknown>;
+    optionsStatus?: number;
+    providers?: Array<{ id: string; displayName: string }>;
+  } = {}) {
+    return vi.fn(async (url: string) => {
+      const target = String(url);
+      if (target.includes("/auth/sso/providers")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ providers: options.providers ?? [] }),
+        };
+      }
+      if (target.includes("/auth/login/passkey/options")) {
+        if (options.optionsStatus && options.optionsStatus >= 400) {
+          return {
+            ok: false,
+            status: options.optionsStatus,
+            text: async () =>
+              JSON.stringify({
+                error: "RATE_LIMITED",
+                message: "internal rate-limit detail",
+              }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              challengeTxId: "w-tx-1",
+              optionsJson: JSON.stringify({ challenge: "abc", rpId: "localhost" }),
+            }),
+        };
+      }
+      if (target.includes("/auth/login/passkey/verify")) {
+        const status = options.verifyStatus ?? 200;
+        return {
+          ok: status < 400,
+          status,
+          text: async () =>
+            JSON.stringify(
+              options.verifyBody ?? {
+                authenticated: true,
+                redirectUrl: "/cm/app/spa.jsp?entry=home",
+                message: "Sign-in successful.",
+              },
+            ),
+        };
+      }
+      throw new Error(`unexpected fetch: ${target}`);
+    });
+  }
+
+  it("signs in with a passkey button using username-first options and safe redirect", async () => {
+    const fetchMock = makePasskeyFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const runPasskeyAuth = vi.fn().mockResolvedValue(fakeAssertion);
+    const navigate = vi.fn();
+
+    render(
+      <LoginPage
+        bootstrap={baseBootstrap}
+        supportsWebAuthn={true}
+        supportsConditionalMediation={() => Promise.resolve(false)}
+        runPasskeyAuth={runPasskeyAuth}
+        onNavigate={navigate}
+      />,
+    );
+
+    fireEvent.change(screen.getByTestId("perc-login-username"), {
+      target: { value: "alice" },
+    });
+    fireEvent.click(screen.getByTestId("perc-login-passkey"));
+
+    await waitFor(() => {
+      expect(navigate).toHaveBeenCalledWith("/cm/app/spa.jsp?entry=home");
+    });
+
+    const passkeyCalls = fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes("/auth/login/passkey/"),
+    );
+    expect(passkeyCalls).toHaveLength(2);
+    const [optionsUrl, optionsInit] = passkeyCalls[0] as unknown as [
+      string,
+      { headers: Record<string, string>; body: string },
+    ];
+    expect(optionsUrl).toBe("/auth/login/passkey/options");
+    expect(optionsInit.headers["X-Perc-Auth-Csrf"]).toBe("auth-csrf-123");
+    expect(optionsInit.headers.OWASP_CSRFTOKEN).toBe("test-csrf-token");
+    expect(JSON.parse(optionsInit.body)).toEqual({ username: "alice" });
+
+    expect(runPasskeyAuth).toHaveBeenCalledWith(
+      expect.objectContaining({ challenge: "abc" }),
+      { useBrowserAutofill: false },
+    );
+    const [, verifyInit] = passkeyCalls[1] as unknown as [
+      string,
+      { body: string },
+    ];
+    const verifyBody = JSON.parse(verifyInit.body);
+    expect(verifyBody.challengeTxId).toBe("w-tx-1");
+    expect(verifyBody.sys_redirect).toBe("/cm/app/spa.jsp?entry=home");
+    expect(verifyBody.j_locale).toBe("en-us");
+    expect(String(verifyBody.credentialJson)).toContain("cred-1");
+  });
+
+  it("enables conditional mediation autofill and signs in via discoverable options", async () => {
+    const fetchMock = makePasskeyFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const runPasskeyAuth = vi.fn().mockResolvedValue(fakeAssertion);
+    const navigate = vi.fn();
+
+    render(
+      <LoginPage
+        bootstrap={baseBootstrap}
+        supportsWebAuthn={true}
+        supportsConditionalMediation={() => Promise.resolve(true)}
+        runPasskeyAuth={runPasskeyAuth}
+        onNavigate={navigate}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(navigate).toHaveBeenCalledWith("/cm/app/spa.jsp?entry=home");
+    });
+    const usernameInput = screen.getByTestId(
+      "perc-login-username",
+    ) as HTMLInputElement;
+    expect(usernameInput.getAttribute("autocomplete")).toBe("username webauthn");
+    expect(runPasskeyAuth).toHaveBeenCalledWith(expect.any(Object), {
+      useBrowserAutofill: true,
+    });
+    const optionsCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).includes("/auth/login/passkey/options"),
+    ) as unknown as [string, { body: string }];
+    expect(JSON.parse(optionsCall[1].body)).toEqual({});
+  });
+
+  it("shows an accessible cancellation error and keeps password sign-in usable", async () => {
+    const fetchMock = makePasskeyFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const cancelled = Object.assign(new Error("user cancelled"), {
+      name: "NotAllowedError",
+    });
+    const runPasskeyAuth = vi.fn().mockRejectedValue(cancelled);
+    const navigate = vi.fn();
+
+    render(
+      <LoginPage
+        bootstrap={baseBootstrap}
+        supportsWebAuthn={true}
+        supportsConditionalMediation={() => Promise.resolve(false)}
+        runPasskeyAuth={runPasskeyAuth}
+        onNavigate={navigate}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("perc-login-passkey"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-login-passkey-error")).toBeDefined();
+    });
+    const alert = screen.getByTestId("perc-login-passkey-error");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain("cancelled or did not complete");
+    expect(alert.textContent).not.toContain("user cancelled");
+    expect(screen.getByTestId("perc-login-password")).not.toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(screen.getByTestId("perc-login-form")).toBeDefined();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("shows non-leaking error when passkey verification fails and keeps password/SSO usable", async () => {
+    const fetchMock = makePasskeyFetch({
+      verifyStatus: 401,
+      verifyBody: {
+        authenticated: false,
+        error: "INVALID_CREDENTIAL",
+        message: "internal secret detail from server",
+      },
+      providers: [{ id: "corp-oidc", displayName: "Corporate SSO" }],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const runPasskeyAuth = vi.fn().mockResolvedValue(fakeAssertion);
+
+    render(
+      <LoginPage
+        bootstrap={baseBootstrap}
+        supportsWebAuthn={true}
+        supportsConditionalMediation={() => Promise.resolve(false)}
+        runPasskeyAuth={runPasskeyAuth}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-login-sso-corp-oidc")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("perc-login-passkey"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-login-passkey-error")).toBeDefined();
+    });
+    const alert = screen.getByTestId("perc-login-passkey-error");
+    expect(alert.textContent).toContain("Passkey sign-in failed");
+    expect(alert.textContent).not.toContain("internal secret detail from server");
+    expect(screen.getByTestId("perc-login-submit")).toBeDefined();
+    expect(screen.getByTestId("perc-login-sso-corp-oidc")).toBeDefined();
+  });
+
+  it("shows unavailable error when passkey options are rate limited", async () => {
+    const fetchMock = makePasskeyFetch({ optionsStatus: 429 });
+    vi.stubGlobal("fetch", fetchMock);
+    const runPasskeyAuth = vi.fn();
+
+    render(
+      <LoginPage
+        bootstrap={baseBootstrap}
+        supportsWebAuthn={true}
+        supportsConditionalMediation={() => Promise.resolve(false)}
+        runPasskeyAuth={runPasskeyAuth}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("perc-login-passkey"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-login-passkey-error").textContent).toContain(
+        "not available right now",
+      );
+    });
+    expect(runPasskeyAuth).not.toHaveBeenCalled();
+    expect(screen.getByTestId("perc-login-form")).toBeDefined();
+  });
+
+  it("hides passkey sign-in when WebAuthn is unavailable", () => {
+    render(
+      <LoginPage
+        bootstrap={baseBootstrap}
+        supportsWebAuthn={false}
+        supportsConditionalMediation={() => Promise.resolve(true)}
+      />,
+    );
+    expect(screen.queryByTestId("perc-login-passkey")).toBeNull();
+    const usernameInput = screen.getByTestId(
+      "perc-login-username",
+    ) as HTMLInputElement;
+    expect(usernameInput.getAttribute("autocomplete")).toBe("username");
+  });
+
+  it("falls back to the safe default redirect when server returns an unsafe URL", async () => {
+    const fetchMock = makePasskeyFetch({
+      verifyBody: {
+        authenticated: true,
+        redirectUrl: "//evil.example/steal",
+        message: "Sign-in successful.",
+      },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const runPasskeyAuth = vi.fn().mockResolvedValue(fakeAssertion);
+    const navigate = vi.fn();
+
+    render(
+      <LoginPage
+        bootstrap={baseBootstrap}
+        supportsWebAuthn={true}
+        supportsConditionalMediation={() => Promise.resolve(false)}
+        runPasskeyAuth={runPasskeyAuth}
+        onNavigate={navigate}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("perc-login-passkey"));
+    await waitFor(() => {
+      expect(navigate).toHaveBeenCalledWith("/cm/app/spa.jsp?entry=home");
+    });
+    expect(navigate).not.toHaveBeenCalledWith("//evil.example/steal");
   });
 });
