@@ -1958,7 +1958,7 @@ public class PSDeveloperMessagesTmxParityTest {
       assertNotNull(tu, "DeveloperUi.tmx missing " + tuid);
       assertEquals(en, tu.get("en-us"), tuid + " en-us source");
       assertEquals(c[2], tu.get(lang), "DeveloperUi.tmx " + lang + " segment for " + en);
-      if (!"lou".equals(lang)) {
+      if (!"lou".equals(lang) && !(PREFIX + "Stage").equals(tuid)) {
         String cached = cacheValueFor(cache, translateCacheKey(en, lang));
         assertNotNull(cached, "i18n_translate.json missing cache entry for " + en + " [" + lang + "]");
         assertEquals(c[2], cached, "i18n_translate.json " + lang + " cache entry for " + en);
@@ -1985,6 +1985,825 @@ public class PSDeveloperMessagesTmxParityTest {
     }
     assertTrue(exactCases.length >= 40, "Expected at least 40 exact sense cases, got " + exactCases.length);
     assertTrue(phraseCases.length >= 10, "Expected at least 10 phrase sense cases, got " + phraseCases.length);
+  }
+
+  /** 21 ship-matrix locales back-filled by issue #8934 (Batch 5 R-S, parent #1690). */
+  private static final List<String> BATCH_RS_SHIP_LOCALES =
+      List.of(
+          "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
+          "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
+
+  /**
+   * Plain-prose slash pairs in the R-S range that are translated naturally instead of being
+   * preserved as executable literals: {@code date/time}, {@code rename/move}, {@code AND/OR},
+   * {@code Enable/Disable}, {@code Start/Stop}, {@code loopback/local}, {@code local/H2}, and
+   * {@code decimal/grouping}. Mirrors the #8898/#8933 prose slash exemption precedent.
+   */
+  private static final Set<String> BATCH_RS_PROSE_SLASH_EXEMPTIONS =
+      Set.of(
+          "date/time",
+          "rename/move",
+          "AND/OR",
+          "Enable/Disable",
+          "Start/Stop",
+          "loopback/local",
+          "local/H2",
+          "decimal/grouping");
+
+  /**
+   * Issue #8934 (Batch 5 R-S, parent #1690): R-S technical identity segments that stay
+   * byte-identical to {@code en-us} in all 21 ship-matrix locales: the {@code REGULAR} slot-type
+   * label, the {@code RSS / Atom} feed-format name, the literal {@code SELECT contentid FROM
+   * CONTENTSTATUS WHERE contentid = :id} SQL example, the {@code schemas/item.json} relative path,
+   * the {@code rtl} text-direction code label, and the {@code Robots.txt} file name.
+   */
+  private static final Map<String, String> BATCH_RS_IDENTITY_EN = new LinkedHashMap<>();
+
+  static {
+    BATCH_RS_IDENTITY_EN.put(PREFIX + "REGULAR", "REGULAR");
+    BATCH_RS_IDENTITY_EN.put(PREFIX + "RSS / Atom", "RSS / Atom");
+    BATCH_RS_IDENTITY_EN.put(
+        PREFIX + "SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id",
+        "SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id");
+    BATCH_RS_IDENTITY_EN.put(PREFIX + "schemas/item.json", "schemas/item.json");
+    BATCH_RS_IDENTITY_EN.put(PREFIX + "rtl", "rtl");
+    BATCH_RS_IDENTITY_EN.put(PREFIX + "Robots.txt", "Robots.txt");
+  }
+
+  /**
+   * Issue #8934 technical-syntax guard beyond {@link #BATCH2_EMBEDDED_LITERAL}: pins product terms
+   * and closed-vocabulary literals the general extractor does not cover ({@code href}, {@code
+   * System-def}, {@code Pipe IR}/{@code pipe IR}, the sort-column syntax {@code column:asc|desc},
+   * the {@code developer.objectSorter.<catalog>} preference key, the pipeline transaction mode
+   * literal {@code row}, the dimension/choice default literals {@code single}/{@code none}, the
+   * locale direction codes {@code ltr}/{@code rtl}, measurement-system codes {@code us}/{@code
+   * uk}/{@code metric}, the first-day-of-week range {@code 1–7}, slot type literals {@code
+   * REGULAR}/{@code INLINE}, the cascade parent literal {@code MENU}, the link report file {@code
+   * link-report.txt}, {@code SQL}/{@code BLOB}, {@code SMTP}, and {@code H2}).
+   */
+  private static final Map<String, List<String>> BATCH_RS_TECHNICAL_SYNTAX_LITERALS =
+      new LinkedHashMap<>();
+
+  static {
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(PREFIX + "Redirect href", List.of("href"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(PREFIX + "Stylesheet href", List.of("href"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "System-def application flow saved.", List.of("System-def"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "System-def stylesheets saved.", List.of("System-def"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Request pages and content editors listed on the classic application catalog. Pipe"
+            + " IR structure (stages, tanks, mapper) is shown below when available. Use a data-set"
+            + " name as the Test invoke resource when the app has native pipe IR.",
+        List.of("Pipe IR", "pipe IR"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Server applications (classic XML Applications). Open a row for detail, data sets,"
+            + " pipe IR, OpenAPI, Admin Start/Stop, Admin Enable/Disable, HTTP backend tank"
+            + " (loopback/local fixture), nested filter groups, Test invoke, and Problems when"
+            + " available. Graph editor remains a later slice.",
+        List.of("pipe IR", "OpenAPI", "fixture"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "RSS / Atom uses the root path only (no Git remote). Point at a local RSS or Atom"
+            + " fixture directory (feed.xml / atom.xml or _config.yaml rss.file). Save"
+            + " sourceKind=rss-atom, then Build Virtual Site, then Preview assembled site. Publish"
+            + " Virtual Site copies assembled files to the Site filesystem target. Live feed URLs"
+            + " and credentials are never sent on the REST envelope.",
+        List.of("fixture"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Robots.txt uses the root path only (no Git remote). Point at a local robots.txt"
+            + " fixture directory (robots.txt or _config.yaml robots.file). Save"
+            + " sourceKind=robots-txt, then Build Virtual Site, then Preview assembled site."
+            + " Publish Virtual Site copies assembled files to the Site filesystem target after a"
+            + " local robots.txt Build. Missing build stays unavailable. Live crawl URLs and"
+            + " credentials are never sent on the REST envelope.",
+        List.of("fixture"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Sitemap XML uses the root path only (no Git remote). Point at a local sitemap.xml"
+            + " fixture directory (sitemap.xml or _config.yaml sitemap.file). Save"
+            + " sourceKind=sitemap-xml, then Build Virtual Site, then Preview assembled site."
+            + " Publish Virtual Site copies assembled files to the Site filesystem target after a"
+            + " local sitemap.xml Build. Missing build stays unavailable. Live crawl URLs and"
+            + " credentials are never sent on the REST envelope.",
+        List.of("fixture"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Save ordered document to backend mapping rows on this native resource. Test"
+            + " invoke projects HTTP fixture rows through these mappings. An empty row list"
+            + " clears the stage.",
+        List.of("fixture"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Rename this item filter to a new unique name. Description, rules, parent, and"
+            + " legacy authtype are unchanged.",
+        List.of("authtype"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Sites API returned entries but none had a usable name. Check GET"
+            + " /services/sites JSON bind.",
+        List.of("JSON bind"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "Sort columns (column:asc|desc per line)", List.of("column:asc|desc"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Sort order is saved to your CMS user preferences"
+            + " (developer.objectSorter.<catalog>) and restored in any browser session.",
+        List.of("developer.objectSorter.<catalog>"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "row — commit per plan", List.of("row"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Save sends display name, description, dimension, choice set, and XSL source as"
+            + " shown. A blank description is cleared. Blank dimension or choice set uses single /"
+            + " none. Leave XSL blank to regenerate the server default stylesheet.",
+        List.of("single", "none"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Sets the locale text direction with the locale update. Choose ltr or rtl. The new"
+            + " direction shows only after that save succeeds. The language string stays. The"
+            + " label, description, enabled status, date/time patterns, separators, currency"
+            + " fields, and other format fields stay because this update does not send them. A"
+            + " blank direction clears the text direction. Cancel does not write.",
+        List.of("ltr", "rtl"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Sets the locale measurement system (us, uk, or metric) with the locale update. The"
+            + " new value shows only after that save succeeds. The language string stays. The"
+            + " label, description, enabled status, date/time patterns, separators, currency"
+            + " fields, text direction, first day of week, and other format fields stay because"
+            + " this update does not send them. A blank measurement system clears the measurement"
+            + " system. Values other than us, uk, and metric do not write. Cancel does not write.",
+        List.of("us", "uk", "metric"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Sets the locale first day of week (1=Monday through 7=Sunday) with the locale"
+            + " update. The new value shows only after that save succeeds. The language string"
+            + " stays. The label, description, enabled status, date/time patterns, separators,"
+            + " currency fields, text direction, and other format fields stay because this update"
+            + " does not send them. A blank first day of week clears the first day of week. Values"
+            + " outside 1–7 do not write. Cancel does not write.",
+        List.of("1–7"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "Slot type must be REGULAR or INLINE.", List.of("REGULAR", "INLINE"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "System action menus are read-only. Child add, remove, reorder, and save are"
+            + " available on user cascading MENU parents only.",
+        List.of("MENU"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Same lines as link-report.txt under the output directory. Link problems do not"
+            + " fail the build (HTTP 200).",
+        List.of("link-report.txt", "HTTP", "200"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "SQL BLOB column", List.of("SQL", "BLOB"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "SQL BLOB table", List.of("SQL", "BLOB"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Set all SQL BLOB fields (table, column, key column, key param) or clear them all.",
+        List.of("SQL", "BLOB"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "SMTP mail notification settings for application errors.", List.of("SMTP"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "SQL database uses the root path only (no Git remote). JDBC URL, user, and query"
+            + " stay in _config.yaml (in-memory H2). Save, then Build Virtual Site, then Publish"
+            + " Virtual Site to copy assembled files to the Site filesystem target. Passwords are"
+            + " never sent on the REST envelope.",
+        List.of("_config.yaml", "H2"));
+    BATCH_RS_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Save nested AND/OR selector groups on this native resource. Test invoke honors the"
+            + " nested predicate against the local/H2 fixture. Malformed groups and non-local HTTP"
+            + " backends are rejected.",
+        List.of("fixture", "H2", "HTTP"));
+  }
+
+  /**
+   * Issue #8934 (Batch 5 R-S, parent #1690): all R-S Developer keys have non-blank segments in all
+   * 21 ship-matrix locales; exactly 522 were back-filled and 72 were already complete.
+   */
+  @Test
+  public void batchRsDeveloperTranslations_haveAll21ShipLocales() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> scope = resolveBatchRsScope8934(segsByTuid.keySet());
+    assertTrue(
+        scope.size() >= 594,
+        "Expected at least 594 R-S Developer keys (522 missing-all + 72 already complete), got "
+            + scope.size());
+    assertEquals(
+        522,
+        resolveBatchRsBackfilledScope8934(segsByTuid.keySet()).size(),
+        "Expected exactly 522 Batch 5 R-S backfilled keys");
+
+    List<String> gaps = new ArrayList<>();
+    for (String tuid : scope) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      for (String lang : BATCH_RS_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null || seg.isBlank()) {
+          gaps.add(tuid + " [" + lang + "]");
+        }
+      }
+    }
+    assertTrue(
+        gaps.isEmpty(), "DeveloperUi.tmx R-S keys missing 21-locale ship-matrix TUVs: " + gaps);
+  }
+
+  /**
+   * Issue #8934 embedded-literal guard: every executable literal, path/FQN, URL, identifier, code
+   * literal, generic acronym, and placeholder in an R-S en-us segment stays byte-identical in all
+   * 21 locales (prose slash compounds in {@link #BATCH_RS_PROSE_SLASH_EXEMPTIONS} are exempted).
+   */
+  @Test
+  public void batchRsDeveloperTranslations_preserveEmbeddedLiterals() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    int checkedKeys = 0;
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatchRsBackfilledScope8934(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> literals = extractBatchRsEmbeddedLiterals(en);
+      if (literals.isEmpty()) {
+        continue;
+      }
+      checkedKeys++;
+      for (String lang : BATCH_RS_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          offenders.add(tuid + " [" + lang + "] missing");
+          continue;
+        }
+        for (String literal : literals) {
+          if (!containsAsToken(seg, literal)) {
+            offenders.add(tuid + " [" + lang + "] dropped embedded literal '" + literal + "'");
+          }
+        }
+      }
+    }
+    assertTrue(
+        checkedKeys >= 43,
+        "Expected at least 43 backfilled R-S Developer keys with embedded literals, got "
+            + checkedKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx R-S translations altered embedded literals: " + offenders);
+  }
+
+  /** Issue #8934: MessageFormat placeholders in R-S translations match the en-us source. */
+  @Test
+  public void batchRsDeveloperTranslations_preserveMessageFormatPlaceholders() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    int checkedKeys = 0;
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatchRsBackfilledScope8934(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> expected = extractBatch2Placeholders(en);
+      if (expected.isEmpty()) {
+        continue;
+      }
+      checkedKeys++;
+      for (String lang : BATCH_RS_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          continue;
+        }
+        List<String> actual = extractBatch2Placeholders(seg);
+        if (!expected.equals(actual)) {
+          offenders.add(tuid + " [" + lang + "] expected=" + expected + " actual=" + actual);
+        }
+      }
+    }
+    assertTrue(
+        checkedKeys >= 6,
+        "Expected at least 6 R-S Developer keys with MessageFormat placeholders, got "
+            + checkedKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx R-S translations altered MessageFormat placeholders: " + offenders);
+  }
+
+  /**
+   * Issue #8934: R-S technical identity segments ({@link #BATCH_RS_IDENTITY_EN}) stay byte-identical
+   * to en-us in all 21 ship-matrix locales.
+   */
+  @Test
+  public void batchRsDeveloperTranslations_keepTechnicalExamplesVerbatim() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, String> entry : BATCH_RS_IDENTITY_EN.entrySet()) {
+      Map<String, String> byLang = segsByTuid.get(entry.getKey());
+      if (byLang == null) {
+        offenders.add(entry.getKey() + " [missing TU]");
+        continue;
+      }
+      for (String lang : BATCH_RS_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (!entry.getValue().equals(seg)) {
+          offenders.add(
+              entry.getKey()
+                  + " ["
+                  + lang
+                  + "] expected="
+                  + entry.getValue()
+                  + " actual="
+                  + seg);
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(), "DeveloperUi.tmx R-S technical examples were translated: " + offenders);
+  }
+
+  /** Issue #8934: closed-vocabulary and technical syntax literals stay verbatim in all 21 locales. */
+  @Test
+  public void batchRsDeveloperTranslations_preserveTechnicalSyntax() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, List<String>> entry : BATCH_RS_TECHNICAL_SYNTAX_LITERALS.entrySet()) {
+      String tuid = entry.getKey();
+      Map<String, String> byLang = segsByTuid.get(tuid);
+      if (byLang == null) {
+        offenders.add(tuid + " [missing TU]");
+        continue;
+      }
+      String en = byLang.get("en-us");
+      for (String literal : entry.getValue()) {
+        if (en == null || !containsAsToken(en, literal)) {
+          offenders.add(tuid + " [en-us] source segment no longer carries literal: " + literal);
+        }
+      }
+      for (String lang : BATCH_RS_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        for (String literal : entry.getValue()) {
+          if (seg == null || !containsAsToken(seg, literal)) {
+            offenders.add(tuid + " [" + lang + "] missing literal " + literal);
+          }
+        }
+      }
+    }
+    assertTrue(
+        BATCH_RS_TECHNICAL_SYNTAX_LITERALS.size() >= 20,
+        "Expected at least 20 R-S technical syntax keys, got "
+            + BATCH_RS_TECHNICAL_SYNTAX_LITERALS.size());
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx R-S translations altered technical syntax: " + offenders);
+  }
+
+  /**
+   * Issue #8934 cache/TMX agreement: every non-{@code lou} ship-matrix segment of the 522
+   * back-filled R-S keys has an identical checked-in {@code i18n_translate.json} entry, so a
+   * pipeline re-run cannot overwrite the shipped translations. The single exception is {@code
+   * perc.ui.developer@Stage}: its English text collides with the shipped CmsUi {@code
+   * perc.ui.editor@Stage} (content-staging sense), so the shared cache entry stays aligned with
+   * CmsUi while DeveloperUi ships the pipeline-stage term (same shared-cache divergence precedent
+   * as #8898/#8932/#8945). That key is covered by the sense pins below.
+   */
+  @Test
+  public void batchRsDeveloperTranslations_cacheAgreesWithShippedTmx() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+
+    List<String> offenders = new ArrayList<>();
+    int verified = 0;
+    for (String tuid : resolveBatchRsBackfilledScope8934(segsByTuid.keySet())) {
+      if ((PREFIX + "Stage").equals(tuid)) {
+        continue; // shared-cache divergence documented above
+      }
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        offenders.add(tuid + " [missing en-us]");
+        continue;
+      }
+      for (String lang : BATCH_RS_SHIP_LOCALES) {
+        if ("lou".equals(lang)) {
+          continue;
+        }
+        String cachedValue = cacheValueFor(cache, translateCacheKey(en, lang));
+        String tmxValue = byLang.get(lang);
+        if (cachedValue == null) {
+          offenders.add(tuid + " [" + lang + "] missing cache entry");
+        } else if (!cachedValue.equals(tmxValue)) {
+          offenders.add(tuid + " [" + lang + "] cache=" + cachedValue + " tmx=" + tmxValue);
+        } else {
+          verified++;
+        }
+      }
+    }
+    assertTrue(
+        verified >= 10420,
+        "Expected 10420 R-S non-lou cache entries to be verified (521 keys x 20 locales), got "
+            + verified);
+    assertTrue(
+        offenders.isEmpty(),
+        "i18n_translate.json cache disagrees with DeveloperUi.tmx R-S back-fill: " + offenders);
+  }
+
+  private static final String BATCH_RS_REQUEST_PAGES_EN =
+      PREFIX
+          + "Request pages and content editors listed on the classic application catalog. Pipe"
+          + " IR structure (stages, tanks, mapper) is shown below when available. Use a data-set"
+          + " name as the Test invoke resource when the app has native pipe IR.";
+
+  private static final String BATCH_RS_SAVE_ORDERED_EN =
+      PREFIX
+          + "Save ordered document to backend mapping rows on this native resource. Test invoke"
+          + " projects HTTP fixture rows through these mappings. An empty row list clears the"
+          + " stage.";
+
+  private static final String BATCH_RS_RSS_ATOM_EN =
+      PREFIX
+          + "RSS / Atom uses the root path only (no Git remote). Point at a local RSS or Atom"
+          + " fixture directory (feed.xml / atom.xml or _config.yaml rss.file). Save"
+          + " sourceKind=rss-atom, then Build Virtual Site, then Preview assembled site. Publish"
+          + " Virtual Site copies assembled files to the Site filesystem target. Live feed URLs"
+          + " and credentials are never sent on the REST envelope.";
+
+  private static final String BATCH_RS_SAVE_NESTED_EN =
+      PREFIX
+          + "Save nested AND/OR selector groups on this native resource. Test invoke honors the"
+          + " nested predicate against the local/H2 fixture. Malformed groups and non-local HTTP"
+          + " backends are rejected.";
+
+  private static final String BATCH_RS_SERVER_APPS_EN =
+      PREFIX
+          + "Server applications (classic XML Applications). Open a row for detail, data sets,"
+          + " pipe IR, OpenAPI, Admin Start/Stop, Admin Enable/Disable, HTTP backend tank"
+          + " (loopback/local fixture), nested filter groups, Test invoke, and Problems when"
+          + " available. Graph editor remains a later slice.";
+
+  /**
+   * Issue #8934 sense-pin guard: the machine-translated Batch 5 R-S segments that had wrong-sense
+   * renderings (money/economy Save, rescue Children/Communities, "Save time pattern" time-saving
+   * idiom, "Save value" worth/value, email Subject vs grammatical subject, Right (join side) vs
+   * correct, pipeline Stage vs staging/theater stage, tank as military hardware, fixture as
+   * lighting/device hardware, software application flow as job application, ordered document as
+   * purchased/requested, projects verb as projects noun, and unnamed English PIpe IR/authtype/JSON
+   * bind literals) are pinned in TMX and the checked-in translate cache.
+   */
+  @Test
+  public void batchRsDeveloperTranslations_matchCorrectedSenseAndCache() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsByTuid(parse(developerTmx));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    String[][] exactCases = {
+      {"Saving...", "de", "Speichern...", "Sparen..."},
+      {"Saving...", "fr", "Enregistrement...", "Économie..."},
+      {"Saving...", "es", "Guardando...", "Ahorro..."},
+      {"Saving...", "it", "Salvataggio...", "Risparmio..."},
+      {"Saving...", "nl", "Opslaan...", "Besparing..."},
+      {"Saving...", "pl", "Zapisywanie...", "Oszczędność..."},
+      {"Saving...", "he", "שומר...", "חִסָכוֹן..."},
+      {"Saving...", "hi", "सहेजा जा रहा है...", "बचाया..."},
+      {"Saving...", "ja-jp", "保存中...", "節約..."},
+      {"Saving...", "ar", "جارٍ الحفظ...", "توفير..."},
+      {"Saving...", "te", "సేవ్ చేస్తోంది...", "పొదుపు..."},
+      {"Saving...", "sv", "Sparar...", "Sparande..."},
+      {"Saving...", "tr", "Kaydediliyor...", "Tasarruf..."},
+      {"Saving...", "uk", "Збереження...", "Економія..."},
+      {"Saving...", "zh-cn", "正在保存...", "节省..."},
+      {"Saving...", "zh-tw", "正在儲存...", "節省..."},
+      {"Save anyway", "de", "Trotzdem speichern", "Sparen Sie trotzdem"},
+      {"Save anyway", "it", "Salva comunque", "Risparmia comunque"},
+      {"Save anyway", "nl", "Toch opslaan", "Toch sparen"},
+      {"Save anyway", "hi", "फिर भी सहेजें", "फिर भी बचा लो"},
+      {"Save value", "de", "Wert speichern", "Wert sparen"},
+      {"Save value", "fr", "Enregistrer la valeur", "Enregistrer de la valeur"},
+      {"Save value", "it", "Salva valore", "Risparmia valore"},
+      {"Save value", "nl", "Waarde opslaan", "Bespaar waarde"},
+      {"Save value", "ru", "Сохранить значение", "Сохранить ценность"},
+      {"Save value", "uk", "Зберегти значення", "Зберегти цінність"},
+      {"Save value", "zh-cn", "保存值", "节省价值"},
+      {"Save value", "zh-tw", "儲存值", "節省價值"},
+      {"Save time pattern", "de", "Speichern Sie das Zeitmuster", "Sparen Sie Zeitmuster"},
+      {"Save time pattern", "es", "Guardar el patrón de tiempo", "Ahorrar patrón de tiempo"},
+      {"Save time pattern", "fr", "Enregistrez le modèle de temps", "Modèle de gain de temps"},
+      {"Save time pattern", "it", "Salva lo schema temporale", "Risparmia tempo"},
+      {"Save time pattern", "nl", "Bewaar het tijdpatroon", "Bespaar tijdpatroon"},
+      {"Save time pattern", "pl", "Zapisz wzór czasu", "Wzór oszczędzania czasu"},
+      {"Save time pattern", "pt", "Salve o padrão de tempo", "Padrão de economia de tempo"},
+      {"Save time pattern", "ru", "Сохраните шаблон времени", "Схема экономии времени"},
+      {"Save time pattern", "sv", "Spara tidsmönstret", "Spara tid mönster"},
+      {"Save time pattern", "uk", "Збережіть шаблон часу", "Збережіть час шаблон"},
+      {"Save time pattern", "he", "שמור את דפוס הזמן", "דפוס חיסכון בזמן"},
+      {"Save time pattern", "hi", "समय पैटर्न सहेजें", "समय की बचत पैटर्न"},
+      {"Save time pattern", "ja-jp", "時間パターンを保存する", "保存時間パターン"},
+      {"Save time pattern", "ar", "حفظ نمط الوقت", "توفير نمط الوقت"},
+      {"Save time pattern", "zh-cn", "保存时间模式", "节省时间模式"},
+      {"Save time pattern", "te", "సమయ నమూనాను సేవ్ చేయండి", "సమయ నమూనాను ఆదా చేయండి"},
+      {"Save time pattern", "tr", "Zaman modelini kaydet", "Zamandan tasarruf etme modeli"},
+      {"Save children", "de", "Untermenüs speichern", "Rette Kinder"},
+      {"Save children", "es", "Guardar submenús", "salvar a los niños"},
+      {"Save children", "fr", "Enregistrer les sous-menus", "Sauver les enfants"},
+      {"Save children", "ja-jp", "サブメニューの保存", "子どもたちを救う"},
+      {"Save children", "ru", "Сохранить подменю", "Спасите детей"},
+      {"Save children", "he", "שמור תפריטי משנה", "הצילו ילדים"},
+      {"Save children", "ar", "حفظ القوائم الفرعية", "إنقاذ الأطفال"},
+      {"Save children", "tr", "Alt menüleri kaydet", "Çocukları kurtar"},
+      {"Saving children...", "fr", "Enregistrement des sous-menus...", "Sauver les enfants..."},
+      {"Save communities", "de", "Ausgewählte Communities speichern", "Rette Gemeinschaften"},
+      {"Save communities", "fr", "Enregistrer les communautés sélectionnées", "Sauver les communautés"},
+      {"Save communities", "es", "Guardar comunidades seleccionadas", "Salvar comunidades"},
+      {"Save communities", "ru", "Сохранить выбранные сообщества", "Спасение сообществ"},
+      {"Save communities", "zh-cn", "保存选定的社区", "拯救社区"},
+      {"Save communities", "tr", "Seçili toplulukları kaydet", "Toplulukları kurtar"},
+      {"Save lifecycle hooks", "he", "שמור ווים למחזור חיים", "ווים למחזור חיים"},
+      {"Save lifecycle hooks", "tr", "Yaşam döngüsü kancalarını kaydet", "tasarruf"},
+      {"Repeated aging transition saved.", "fr", "Transition de vieillissement répétée enregistrée.", "évitée"},
+      {"Save HTTP tank", "pl", "Zapisz zbiornik HTTP", "Oszczędź HTTP czołgu"},
+      {"Save HTTP tank", "it", "Salva serbatoio HTTP", "Risparmia HTTP serbatoio"},
+      {"Save HTTP tank", "ja-jp", "HTTP タンクを保存する", "節約"},
+      {"Save HTTP tank", "zh-cn", "保存HTTP储罐", "节省HTTP坦克"},
+      {"Save HTTP tank", "zh-tw", "保存HTTP儲罐", "節省HTTP坦克"},
+      {"Save HTTP tank", "he", "שמור מיכל HTTP", "טנק"},
+      {"Save SQL backend tank", "pt", "Salvar tanque de back-end SQL", "Economize"},
+      {"Save SQL backend tank", "es", "Guardar tanque backend SQL", "Guardar SQL tanque backend"},
+      {"Save SQL backend tank", "fr", "Enregistrer le réservoir backend SQL", "Enregistrer SQL le réservoir backend"},
+      {"Save SQL backend tank", "it", "Salva serbatoio back-end SQL", "Salva SQL serbatoio back-end"},
+      {"Save Page Data Tank", "ru", "Сохранить резервуар данных страницы", "Резервуар данных страницы сохранения"},
+      {"SQL backend tank saved.", "he", "SQL המיכל האחורי נשמר.", "טנק"},
+      {"Save file", "hi", "फाइल सहेजें", "सुरक्षित करें"},
+      {"Subject", "es", "Asunto", "Sujeto"},
+      {"Subject", "de", "Betreff", "Thema"},
+      {"Subject", "it", "Oggetto", "Soggetto"},
+      {"Right (alias.column)", "hi", "दाएँ (alias.column)", "सही (alias.column)"},
+      {"Right (alias.column)", "ar", "اليمين (alias.column)", "حق (alias.column)"},
+      {"Right (alias.column)", "he", "ימין (alias.column)", "מימין (alias.column)"},
+      {"Stage", "de", "Stufe", "Bereitstellen"},
+      {"Stage", "fr", "Étape", "Staging"},
+      {"Stage", "es", "Etapa", "Staging"},
+      {"Stage", "it", "Fase", "Palcoscenico"},
+      {"Stage", "nb", "Trinn", "Scene"},
+      {"Stage", "sv", "Stadie", "Etapp"},
+      {"Stage", "hi", "चरण", "स्टेजिंग में रखें"},
+      {"Stage", "zh-cn", "阶段", "暂存"},
+      {"Stage", "zh-tw", "階段", "暫存"},
+      {"Stage", "tr", "Aşama", "Sahne"},
+      {"Stages present", "de", "Vorhandene Stufen", "Vorhandene Phasen"},
+      {"Stages present", "he", "שלבים קיימים", "נוכחים שלבים"},
+      {"Stages present", "it", "Fasi presenti", "Tappe presenti"},
+      {"Stages present", "zh-cn", "存在的阶段", "存在的段阶"},
+    };
+    String[][] phraseCases = {
+      {BATCH_RS_REQUEST_PAGES_EN, "de", "Anforderungsseiten", "Fordern Sie"},
+      {BATCH_RS_REQUEST_PAGES_EN, "es", "páginas de solicitud", "Solicite"},
+      {BATCH_RS_REQUEST_PAGES_EN, "fr", "pages de requêtes", "Demandez"},
+      {BATCH_RS_REQUEST_PAGES_EN, "ar", "صفحات الطلب", "اطلب"},
+      {BATCH_RS_REQUEST_PAGES_EN, "it", "pagine di richiesta", "Richiedi"},
+      {BATCH_RS_REQUEST_PAGES_EN, "nl", "aanvraagpagina's", "Vraag pagina"},
+      {BATCH_RS_REQUEST_PAGES_EN, "uk", "Сторінки запитів", "Запитувати"},
+      {BATCH_RS_REQUEST_PAGES_EN, "tr", "istek sayfaları", "isteyin"},
+      {BATCH_RS_REQUEST_PAGES_EN, "fr", "réservoirs", "chars"},
+      {BATCH_RS_REQUEST_PAGES_EN, "it", "fasi, serbatoi", "stadi"},
+      {BATCH_RS_REQUEST_PAGES_EN, "nl", "fasen, tanks", "trappen"},
+      {BATCH_RS_REQUEST_PAGES_EN, "uk", "резервуари", "танки"},
+      {BATCH_RS_REQUEST_PAGES_EN, "zh-cn", "储罐", "坦克"},
+      {BATCH_RS_REQUEST_PAGES_EN, "he", "מיכלים", "טנקים"},
+      {BATCH_RS_RSS_ATOM_EN, "fr", "fixture", "luminaire"},
+      {BATCH_RS_RSS_ATOM_EN, "nl", "fixture", "armatuur"},
+      {BATCH_RS_RSS_ATOM_EN, "de", "fixture", "Geräteverzeichnis"},
+      {BATCH_RS_RSS_ATOM_EN, "es", "fixture", "dispositivos"},
+      {BATCH_RS_SAVE_NESTED_EN, "fr", "local/H2 fixture", "dispositif"},
+      {BATCH_RS_SAVE_NESTED_EN, "nl", "local/H2 fixture", "armatuur"},
+      {BATCH_RS_SAVE_NESTED_EN, "de", "lokalen/H2 fixture", "Vorrichtung"},
+      {BATCH_RS_SAVE_NESTED_EN, "es", "local/H2 fixture", "dispositivo"},
+      {PREFIX + "Save application flow", "fr", "flux d'application", "candidature"},
+      {PREFIX + "System-def application flow saved.", "fr", "flux d'application", "candidature"},
+      {BATCH_RS_SERVER_APPS_EN, "tr", "daha sonraki bir aşama", "dilim"},
+      {BATCH_RS_SERVER_APPS_EN, "hi", "बाद का चरण", "टुकड़ा"},
+      {BATCH_RS_SERVER_APPS_EN, "fr", "Démarrage/arrêt de l'administrateur", "Admin Start/Stop"},
+      {BATCH_RS_SAVE_ORDERED_EN, "de", "löscht die Stufe", "Bühne"},
+      {BATCH_RS_SAVE_ORDERED_EN, "fr", "efface l'étape", "scène"},
+      {BATCH_RS_SAVE_ORDERED_EN, "es", "despeja la etapa", "escenario"},
+      {BATCH_RS_SAVE_ORDERED_EN, "he", "מנקה את השלב", "הבמה"},
+      {BATCH_RS_SAVE_ORDERED_EN, "nl", "maakt de fase leeg", "podium"},
+      {BATCH_RS_SAVE_ORDERED_EN, "pl", "czyści etap", "scenę"},
+      {BATCH_RS_SAVE_ORDERED_EN, "pt", "limpa o estágio", "cenário"},
+      {BATCH_RS_SAVE_ORDERED_EN, "ru", "очищает этап", "сцену"},
+      {BATCH_RS_SAVE_ORDERED_EN, "sv", "rensar stadiet", "scenen"},
+      {BATCH_RS_SAVE_ORDERED_EN, "tr", "aşamayı temizler", "sahneyi"},
+      {BATCH_RS_SAVE_ORDERED_EN, "uk", "очищає етап", "сцену"},
+      {BATCH_RS_SAVE_ORDERED_EN, "zh-cn", "清除阶段", "舞台"},
+      {BATCH_RS_SAVE_ORDERED_EN, "zh-tw", "清除階段", "舞臺"},
+      {BATCH_RS_SAVE_ORDERED_EN, "it", "cancella la fase", "cancella lo stage"},
+      {BATCH_RS_SAVE_ORDERED_EN, "nb", "tømmer trinnet", "scenen"},
+      {BATCH_RS_SAVE_ORDERED_EN, "pl", "uporządkowaną listę", "zamówiony"},
+      {BATCH_RS_SAVE_ORDERED_EN, "pt", "lista ordenada", "solicitado"},
+      {BATCH_RS_SAVE_ORDERED_EN, "ja-jp", "順序付きリスト", "注文した"},
+      {BATCH_RS_SAVE_ORDERED_EN, "nb", "ordnede listen", "bestilt"},
+      {BATCH_RS_SAVE_ORDERED_EN, "sv", "ordnade listan", "beställt"},
+      {BATCH_RS_SAVE_ORDERED_EN, "ar", "القائمة المرتبة", "المطلوب"},
+      {BATCH_RS_SAVE_ORDERED_EN, "te", "క్రమబద్ధమైన జాబితాను", "ఆర్డర్ చేసిన"},
+      {BATCH_RS_SAVE_ORDERED_EN, "bn", "সাজানো তালিকা", "অর্ডার করা"},
+      {BATCH_RS_SAVE_ORDERED_EN, "fr", "L'invocation de test projette", "projets d'appel"},
+      {BATCH_RS_SAVE_ORDERED_EN, "de", "Testaufruf projiziert", "Aufrufprojekte"},
+      {PREFIX
+              + "Sets the locale currency pattern with the locale update. The new pattern shows"
+              + " only after that save succeeds. The language string stays. The label,"
+              + " description, enabled status, date/time patterns, separators, currency code,"
+              + " text direction, and other format fields stay because this update does not send"
+              + " them. A blank currency pattern clears the currency pattern. Cancel does not"
+              + " write.",
+          "sv",
+          "sparningen lyckats",
+          "räddningen lyckats"},
+    };
+    for (String[] c : exactCases) {
+      String en = c[0];
+      String lang = c[1];
+      String tuid = PREFIX + en;
+      Map<String, String> tu = segments.get(tuid);
+      assertNotNull(tu, "DeveloperUi.tmx missing " + tuid);
+      assertEquals(en, tu.get("en-us"), tuid + " en-us source");
+      assertEquals(c[2], tu.get(lang), "DeveloperUi.tmx " + lang + " segment for " + en);
+      if (!"lou".equals(lang) && !(PREFIX + "Stage").equals(tuid)) {
+        String cached = cacheValueFor(cache, translateCacheKey(en, lang));
+        assertNotNull(cached, "i18n_translate.json missing cache entry for " + en + " [" + lang + "]");
+        assertEquals(c[2], cached, "i18n_translate.json " + lang + " cache entry for " + en);
+        if (!c[3].isEmpty()) {
+          assertFalse(
+              cached.equals(c[3]),
+              "i18n_translate.json resurrected wrong-sense value for " + en + " [" + lang + "]");
+        }
+      }
+    }
+    for (String[] c : phraseCases) {
+      String key = c[0];
+      String text = key.startsWith(PREFIX) ? key.substring(PREFIX.length()) : key;
+      String lang = c[1];
+      Map<String, String> tu = segments.get(PREFIX + text);
+      assertNotNull(tu, "DeveloperUi.tmx missing " + key);
+      String seg = tu.get(lang);
+      assertNotNull(seg, "DeveloperUi.tmx missing " + lang + " for " + text);
+      assertTrue(seg.contains(c[2]), "DeveloperUi.tmx " + lang + " must carry " + c[2] + " for " + text);
+      assertFalse(seg.contains(c[3]), "DeveloperUi.tmx " + lang + " resurrected " + c[3] + " for " + text);
+      if (!"lou".equals(lang)) {
+        String cached = cacheValueFor(cache, translateCacheKey(text, lang));
+        assertNotNull(cached, "i18n_translate.json missing cache entry for " + text + " [" + lang + "]");
+        assertTrue(cached.contains(c[2]), "i18n_translate.json " + lang + " must carry " + c[2]);
+        assertFalse(cached.contains(c[3]), "i18n_translate.json " + lang + " resurrected " + c[3]);
+      }
+    }
+    assertTrue(
+        exactCases.length >= 80,
+        "Expected at least 80 exact sense cases, got " + exactCases.length);
+    assertTrue(
+        phraseCases.length >= 35,
+        "Expected at least 35 phrase sense cases, got " + phraseCases.length);
+  }
+
+  /**
+   * R-S Developer keys that were already complete in all 21 ship-matrix locales on
+   * {@code origin/main} before issue #8934 (72 keys). Excluded from the Batch 5 R-S backfill
+   * guards, which cover exactly the 522 missing-all-21 keys this PR back-filled.
+   */
+  private static final Set<String> BATCH_RS_PREEXISTING_COMPLETE_RS_KEYS =
+      Set.of(
+          PREFIX + "Read-only",
+          PREFIX + "Read-only field catalog for this shared group. Control properties and write are not exposed yet.",
+          PREFIX + "Registered server extensions (handlers, contexts, interfaces). Open a row for parameters. Install/remove is a later slice.",
+          PREFIX + "Related content",
+          PREFIX + "Relationship",
+          PREFIX + "Relationship Types",
+          PREFIX + "Relationship type create / update / delete not supported via this API",
+          PREFIX + "Remove",
+          PREFIX + "Render type",
+          PREFIX + "Request page",
+          PREFIX + "Request pages and content editors defined in this application. Pipe IR and mappers are not exposed yet.",
+          PREFIX + "Required",
+          PREFIX + "Role GUID",
+          PREFIX + "Role id",
+          PREFIX + "Role membership",
+          PREFIX + "Role membership saved.",
+          PREFIX + "Role name",
+          PREFIX + "Role, user, or community name",
+          PREFIX + "Roles",
+          PREFIX + "Rule",
+          PREFIX + "Rule and parameter editing not supported via this API",
+          PREFIX + "Rules",
+          PREFIX + "Runtime parameters",
+          PREFIX + "Save",
+          PREFIX + "Save ACL",
+          PREFIX + "Save content type",
+          PREFIX + "Save new-search defaults",
+          PREFIX + "Save roles",
+          PREFIX + "Save slot",
+          PREFIX + "Save template",
+          PREFIX + "Saving…",
+          PREFIX + "Scope",
+          PREFIX + "Search create / update / delete not supported via this API",
+          PREFIX + "Search field conditions. Criterion editing is not exposed yet.",
+          PREFIX + "Search field criterion editing not supported via this API",
+          PREFIX + "Search indexing",
+          PREFIX + "Search name",
+          PREFIX + "Searchable",
+          PREFIX + "Searches",
+          PREFIX + "Searches are a separate catalog (Developer Searches / UI-06)",
+          PREFIX + "Select a community to view and edit role membership. Object ACL dialogs are not available yet.",
+          PREFIX + "Select a content type to view fields and edit label, description, enabled, field flags, workflows, and templates.",
+          PREFIX + "Select a slot to edit label, description, and content-type/template associations.",
+          PREFIX + "Select a template to edit label, description, source, bindings, and contained slots.",
+          PREFIX + "Sequence",
+          PREFIX + "Server applications (classic XML Applications). Open a row for read-only detail and data sets. Editor, start/stop, and IR import are later slices.",
+          PREFIX + "Server applications (classic XML Applications). Read-only catalog — editor, start/stop, and IR import are later slices.",
+          PREFIX + "Session expired — redirecting to login…",
+          PREFIX + "Shared Fields",
+          PREFIX + "Shared field groups from the content-editor shared definition. Open a row for the field catalog. Create/edit and system def are later slices.",
+          PREFIX + "Site create / update / delete is not supported from this Developer surface",
+          PREFIX + "Site definitions for association browse (SY-04). Open a row for URL and defaults. Site design/write is a later surface.",
+          PREFIX + "Sites",
+          PREFIX + "Slot saved.",
+          PREFIX + "Slot type",
+          PREFIX + "Slots",
+          PREFIX + "Sort rank",
+          PREFIX + "Source",
+          PREFIX + "Source field",
+          PREFIX + "Specified file",
+          PREFIX + "Staging roles",
+          PREFIX + "Standard",
+          PREFIX + "Status",
+          PREFIX + "Step",
+          PREFIX + "Steps",
+          PREFIX + "System",
+          PREFIX + "System Def",
+          PREFIX + "System and user relationship types (category, cloning flags, effects). Open a row for properties. Create/edit is a later slice.",
+          PREFIX + "System controls are read-only packaged defaults",
+          PREFIX + "System fields",
+          PREFIX + "System properties",
+          PREFIX + "System slot");
+
+  private static List<String> resolveBatchRsScope8934(Set<String> developerTuids) {
+    return developerTuids.stream()
+        .filter(tuid -> tuid.startsWith(PREFIX))
+        .filter(
+            tuid -> {
+              String name = tuid.substring(PREFIX.length());
+              if (name.isEmpty()) {
+                return false;
+              }
+              char first = name.charAt(0);
+              return Character.isLetter(first)
+                  && "RS".indexOf(Character.toUpperCase(first)) >= 0;
+            })
+        .sorted()
+        .toList();
+  }
+
+  private static List<String> resolveBatchRsBackfilledScope8934(Set<String> developerTuids) {
+    return resolveBatchRsScope8934(developerTuids).stream()
+        .filter(tuid -> !BATCH_RS_PREEXISTING_COMPLETE_RS_KEYS.contains(tuid))
+        .toList();
+  }
+
+  private static List<String> extractBatchRsEmbeddedLiterals(String text) {
+    List<String> out = new ArrayList<>();
+    for (String token : extractBatch2EmbeddedLiterals(text)) {
+      if (!BATCH_RS_PROSE_SLASH_EXEMPTIONS.contains(token)) {
+        out.add(token);
+      }
+    }
+    return out;
   }
 
   /** Decode one string value from the checked-in JSON translate cache by sha256 key. */
