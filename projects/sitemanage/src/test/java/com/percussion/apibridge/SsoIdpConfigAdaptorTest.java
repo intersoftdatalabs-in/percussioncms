@@ -292,6 +292,39 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void concurrentSavesDoNotLoseUpdates() throws Exception {
+    // Codex P2 (#8978): without transaction locking, concurrent saves read independent
+    // snapshots and the last writer silently drops the others' providers.
+    int threads = 4;
+    int perThread = 15;
+    java.util.concurrent.ExecutorService pool =
+        java.util.concurrent.Executors.newFixedThreadPool(threads);
+    java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+    java.util.List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+    try {
+      for (int t = 0; t < threads; t++) {
+        final int threadIndex = t;
+        futures.add(
+            pool.submit(
+                () -> {
+                  start.await();
+                  for (int i = 0; i < perThread; i++) {
+                    adaptor.saveConfig("p" + threadIndex + "-" + i, oidcBody());
+                  }
+                  return null;
+                }));
+      }
+      start.countDown();
+      for (java.util.concurrent.Future<?> f : futures) {
+        f.get();
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+    assertEquals(threads * perThread, adaptor.listConfigs().size());
+  }
+
+  @Test
   void nonAdminRejectedOnEveryMethod() {
     SsoIdpConfigAdaptor denied =
         new SsoIdpConfigAdaptor(registryFile::get, () -> false, FAKE_CIPHER);

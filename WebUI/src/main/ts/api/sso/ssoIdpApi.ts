@@ -177,12 +177,25 @@ export async function fetchSsoIdpConfigs(): Promise<SsoIdpConfig[]> {
   }
 }
 
+/** Jackson/JAXB root for SsoIdpConfig (UNWRAP_ROOT_VALUE on PUT, WRAP_ROOT_VALUE on reads). */
+export const SSO_IDP_CONFIG_ROOT = "SsoIdpConfig";
+
+/** Wire JSON for PUT — a flat body fails JAXB root unwrap on the production mapper. */
+export function wrapSsoIdpConfigForWire(
+  config: SsoIdpConfig,
+): Record<string, SsoIdpConfig> {
+  return { [SSO_IDP_CONFIG_ROOT]: config };
+}
+
 /** PUT /sso/idp-configs/{id} — create or replace (Admin). Secrets are sent once, never read back. */
 export async function saveSsoIdpConfig(
   config: SsoIdpConfig,
 ): Promise<SsoIdpConfig> {
   try {
-    const raw = await put<unknown>(PATHS.ssoIdpConfig(config.id), config);
+    const raw = await put<unknown>(
+      PATHS.ssoIdpConfig(config.id),
+      wrapSsoIdpConfigForWire(config),
+    );
     const mapped = mapConfig(raw);
     if (!mapped) {
       throw new Error("SSO identity provider save returned no configuration");

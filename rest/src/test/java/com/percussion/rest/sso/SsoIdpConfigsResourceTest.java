@@ -26,6 +26,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.percussion.rest.JacksonContextResolver;
 import jakarta.ws.rs.WebApplicationException;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -147,6 +149,32 @@ public class SsoIdpConfigsResourceTest {
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> resource.deleteConfig("missing"));
     assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  /**
+   * Production wire contract (#8978 Codex P1): the CXF {@link JacksonContextResolver} mapper
+   * unwraps the {@code SsoIdpConfig} root on PUT and wraps it on reads, and the write-only
+   * secret must never serialize. A flat PUT body (or a leaked secret) fails here.
+   */
+  @Test
+  public void wireContractWrappedPutAndSecretNeverSerialized() throws Exception {
+    ObjectMapper mapper = new JacksonContextResolver().getContext(SsoIdpConfig.class);
+
+    String putJson =
+        "{\"SsoIdpConfig\":{\"id\":\"okta\",\"type\":\"OIDC\","
+            + "\"issuer\":\"https://idp.example.com\",\"clientId\":\"cms\","
+            + "\"clientSecret\":\"wire-secret-value\"}}";
+    SsoIdpConfig decoded = mapper.readValue(putJson, SsoIdpConfig.class);
+    assertEquals("okta", decoded.getId());
+    assertEquals("wire-secret-value", decoded.getClientSecret());
+
+    SsoIdpConfig readBack = config("okta");
+    readBack.setClientSecret("wire-secret-value");
+    String readJson = mapper.writeValueAsString(readBack);
+    assertEquals(true, readJson.contains("\"SsoIdpConfig\""), readJson);
+    assertEquals(false, readJson.contains("wire-secret-value"), readJson);
+    assertEquals(false, readJson.contains("\"clientSecret\":"), readJson);
+    assertEquals(true, readJson.contains("\"clientSecretConfigured\":true"), readJson);
   }
 
   @Test

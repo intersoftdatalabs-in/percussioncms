@@ -111,6 +111,13 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   private final BooleanSupplier adminChecker;
   private final SecretCipher cipher;
 
+  /**
+   * Serializes registry read-modify-write transactions (save/delete). Atomic file replacement
+   * alone loses concurrent updates: two saves can read independent snapshots and the last writer
+   * wins, silently dropping the other's provider (Codex P2, #8978).
+   */
+  private final Object registryLock = new Object();
+
   /** Injected by Spring in production; unused when {@link #adminChecker} is overridden in tests. */
   @Autowired(required = false)
   private IPSUserService userService;
@@ -166,6 +173,12 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       throw new IllegalArgumentException("type is required (OIDC or SAML)");
     }
 
+    synchronized (registryLock) {
+      return saveConfigLocked(key, body);
+    }
+  }
+
+  private SsoIdpConfig saveConfigLocked(String key, SsoIdpConfig body) {
     Map<String, StoredIdp> registry = readRegistry();
     StoredIdp existing = registry.get(key);
     if (existing != null && existing.type() != body.getType()) {
@@ -223,12 +236,16 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   public void deleteConfig(String id) {
     requireAdmin(ADMIN_REQUIRED_DELETE);
     String key = normalizeId(id);
-    Map<String, StoredIdp> registry = readRegistry();
-    // Remove before writing: an unknown id leaves the registry file untouched (404, fail closed).
-    if (registry.remove(key) == null) {
-      throw new WebApplicationException(PROVIDER_NOT_FOUND, Response.Status.NOT_FOUND);
+    synchronized (registryLock) {
+      Map<String, StoredIdp> registry = readRegistry();
+      // Remove before writing: an unknown id leaves the registry file untouched (404, fail
+      // closed) instead of rewriting it. Inside registryLock so a concurrent save cannot be
+      // undone by a stale snapshot (Codex P2, #8978).
+      if (registry.remove(key) == null) {
+        throw new WebApplicationException(PROVIDER_NOT_FOUND, Response.Status.NOT_FOUND);
+      }
+      writeRegistry(registry);
     }
-    writeRegistry(registry);
   }
 
   @Override
