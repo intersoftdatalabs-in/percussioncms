@@ -777,6 +777,7 @@ public class PSAdminMessagesTmxParityTest {
       Map.entry(
       "Item",
           Map.ofEntries(
+            Map.entry("es", "Elemento"),
             Map.entry("fr", "Élément"),
             Map.entry("it", "Elemento"),
             Map.entry("pl", "Element"),
