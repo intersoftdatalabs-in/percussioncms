@@ -6490,12 +6490,12 @@ Fortsätta?</seg></tuv></tu>
       <tuv xml:lang="fr"><seg>Importer</seg></tuv>
       <tuv xml:lang="hi"><seg>आयात</seg></tuv>
       <tuv xml:lang="it"><seg>Importare</seg></tuv>
-      <tuv xml:lang="ja-jp"><seg>輸入</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>インポート</seg></tuv>
       <tuv xml:lang="nl"><seg>Importeren</seg></tuv>
       <tuv xml:lang="pt"><seg>Importar</seg></tuv>
       <tuv xml:lang="te"><seg>దిగుమతి</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>进口</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>進口</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>导入</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>導入</seg></tuv>
     <tuv xml:lang="ru"><seg>Импорт</seg></tuv><tuv xml:lang="he"><seg>יְבוּא</seg></tuv><tuv xml:lang="uk"><seg>Імпорт</seg></tuv><tuv xml:lang="lou"><seg>Importé</seg></tuv><tuv xml:lang="pl"><seg>Import</seg></tuv><tuv xml:lang="tr"><seg>İçe aktarmak</seg></tuv><tuv xml:lang="nb"><seg>Import</seg></tuv><tuv xml:lang="sv"><seg>Importera</seg></tuv></tu>
     <tu tuid="perc.ui.users.import.dialogs@Cancel">
       <tuv xml:lang="en-us"><seg>Cancel</seg></tuv>
@@ -6778,12 +6778,12 @@ Fortsätta?</seg></tuv></tu>
       <tuv xml:lang="fr"><seg>Importer</seg></tuv>
       <tuv xml:lang="hi"><seg>आयात</seg></tuv>
       <tuv xml:lang="it"><seg>Importare</seg></tuv>
-      <tuv xml:lang="ja-jp"><seg>輸入</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>インポート</seg></tuv>
       <tuv xml:lang="nl"><seg>Importeren</seg></tuv>
       <tuv xml:lang="pt"><seg>Importar</seg></tuv>
       <tuv xml:lang="te"><seg>దిగుమతి</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>进口</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>進口</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>导入</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>導入</seg></tuv>
     <tuv xml:lang="ru"><seg>Импорт</seg></tuv><tuv xml:lang="he"><seg>יְבוּא</seg></tuv><tuv xml:lang="uk"><seg>Імпорт</seg></tuv><tuv xml:lang="lou"><seg>Importé</seg></tuv><tuv xml:lang="pl"><seg>Import</seg></tuv><tuv xml:lang="tr"><seg>İçe aktarmak</seg></tuv><tuv xml:lang="nb"><seg>Import</seg></tuv><tuv xml:lang="sv"><seg>Importera</seg></tuv></tu>
     <tu tuid="perc.ui.ImportProgressDialog.message@Import failed message">
       <tuv xml:lang="en-us"><seg>Oops! Something went wrong and we could not import your site.&lt;br&gt;Click Close to try again.</seg></tuv>
@@ -15503,8 +15503,8 @@ Fortsätta?</seg></tuv></tu>
       <tuv xml:lang="nl"><seg>Geïmporteerd</seg></tuv>
       <tuv xml:lang="pt"><seg>Importado</seg></tuv>
       <tuv xml:lang="te"><seg>దిగుమతి చేయబడింది</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>进口</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>進口</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>导入</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>導入</seg></tuv>
     <tuv xml:lang="ru"><seg>Импортировано</seg></tuv><tuv xml:lang="he"><seg>מְיוֹבָּא</seg></tuv><tuv xml:lang="uk"><seg>Імпортні</seg></tuv><tuv xml:lang="lou"><seg>Imported </seg></tuv><tuv xml:lang="pl"><seg>Importowany</seg></tuv><tuv xml:lang="tr"><seg>İthal</seg></tuv><tuv xml:lang="nb"><seg>Importert</seg></tuv><tuv xml:lang="sv"><seg>Importerad</seg></tuv></tu>
     <tu tuid="perc.ui.template.design.view@Of">
       <tuv xml:lang="en-us"><seg> of </seg></tuv>
@@ -20007,8 +20007,8 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="nl"><seg>Geïmporteerd</seg></tuv>
       <tuv xml:lang="pt"><seg>Importado</seg></tuv>
       <tuv xml:lang="te"><seg>దిగుమతి చేయబడింది</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>进口</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>進口</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>导入</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>導入</seg></tuv>
     <tuv xml:lang="ru"><seg>Импортировано</seg></tuv><tuv xml:lang="he"><seg>מְיוֹבָּא</seg></tuv><tuv xml:lang="uk"><seg>Імпортні</seg></tuv><tuv xml:lang="lou"><seg>Imported</seg></tuv><tuv xml:lang="pl"><seg>Importowany</seg></tuv><tuv xml:lang="tr"><seg>İthal</seg></tuv><tuv xml:lang="nb"><seg>Importert</seg></tuv><tuv xml:lang="sv"><seg>Importerad</seg></tuv></tu>
     <tu tuid="perc.ui.template.create@Site Has Been Imported">
       <tuv xml:lang="en-us"><seg>Your site has been imported.</seg></tuv>
@@ -23234,12 +23234,12 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="fr"><seg>Importer</seg></tuv>
       <tuv xml:lang="hi"><seg>आयात</seg></tuv>
       <tuv xml:lang="it"><seg>Importare</seg></tuv>
-      <tuv xml:lang="ja-jp"><seg>輸入</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>インポート</seg></tuv>
       <tuv xml:lang="nl"><seg>Importeren</seg></tuv>
       <tuv xml:lang="pt"><seg>Importar</seg></tuv>
       <tuv xml:lang="te"><seg>దిగుమతి</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>进口</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>進口</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>导入</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>導入</seg></tuv>
     <tuv xml:lang="ru"><seg>Импорт</seg></tuv><tuv xml:lang="he"><seg>יְבוּא</seg></tuv><tuv xml:lang="uk"><seg>Імпорт</seg></tuv><tuv xml:lang="lou"><seg>Importé</seg></tuv><tuv xml:lang="pl"><seg>Import</seg></tuv><tuv xml:lang="tr"><seg>İçe aktarmak</seg></tuv><tuv xml:lang="nb"><seg>Import</seg></tuv><tuv xml:lang="sv"><seg>Importera</seg></tuv></tu>
     <tu tuid="perc.ui.gadgets.processmonitor@No cataloged pages waiting for import">
       <tuv xml:lang="en-us"><seg>No cataloged pages waiting for import</seg></tuv>
@@ -36859,7 +36859,7 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="he"><seg>יְבוּא</seg></tuv>
       <tuv xml:lang="hi"><seg>आयात</seg></tuv>
       <tuv xml:lang="it"><seg>Importare</seg></tuv>
-      <tuv xml:lang="ja-jp"><seg>輸入</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>インポート</seg></tuv>
       <tuv xml:lang="lou"><seg>Importé</seg></tuv>
       <tuv xml:lang="nb"><seg>Import</seg></tuv>
       <tuv xml:lang="nl"><seg>Importeren</seg></tuv>
@@ -36870,8 +36870,8 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="te"><seg>దిగుమతి</seg></tuv>
       <tuv xml:lang="tr"><seg>İçe aktarmak</seg></tuv>
       <tuv xml:lang="uk"><seg>Імпорт</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>进口</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>進口</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>导入</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>導入</seg></tuv>
     </tu>
     <tu tuid="perc.ui.users@Import from Directory">
       <tuv xml:lang="en-us"><seg>Import from Directory</seg></tuv>
