@@ -87,14 +87,18 @@ public class PSCrossNamespaceVariantTmxParityTest {
    * Counts include the Publish sub-namespace backfill TUs added by PR #8995 (#8891) after #8941
    * landed (Remove es/te/zh-tw, Template es/hi — publish TUs now ship the canonical segments) and
    * correct the stale Cancel/Preview pins to the counts already actual on main after #9004
-   * (Cancel hi, Preview lou); canonical segments are unchanged.
+   * (Cancel hi, Preview lou); canonical segments are unchanged. Counts also include the
+   * Architecture & Profile backfill TUs added by PR #9000 (#8893) on that pin base
+   * (architecture.modern@Close bn/hi/pl/ru, profile.modern@Cancel hi, profile.modern@Remove
+   * es/te/zh-tw — each now ships the canonical segment, +1 per listed locale); Preview and
+   * Template counts are unchanged by #9000.
    */
   private static final Map<String, Map<String, Integer>> EXPECTED_COUNTS =
       Map.ofEntries(
       Map.entry("Apply", Map.ofEntries(Map.entry("ar", 6), Map.entry("bn", 6), Map.entry("he", 6), Map.entry("hi", 6), Map.entry("it", 6), Map.entry("nb", 6), Map.entry("pl", 6), Map.entry("ru", 6), Map.entry("sv", 6), Map.entry("te", 6), Map.entry("zh-cn", 6), Map.entry("zh-tw", 6))),
       Map.entry("Bold", Map.ofEntries(Map.entry("uk", 4))),
-      Map.entry("Cancel", Map.ofEntries(Map.entry("hi", 20))),
-      Map.entry("Close", Map.ofEntries(Map.entry("bn", 11), Map.entry("hi", 11), Map.entry("pl", 11), Map.entry("ru", 11))),
+      Map.entry("Cancel", Map.ofEntries(Map.entry("hi", 21))),
+      Map.entry("Close", Map.ofEntries(Map.entry("bn", 12), Map.entry("hi", 12), Map.entry("pl", 12), Map.entry("ru", 12))),
       Map.entry("Content", Map.ofEntries(Map.entry("hi", 8))),
       Map.entry("Enter a valid email address.", Map.ofEntries(Map.entry("lou", 2))),
       Map.entry("Folder", Map.ofEntries(Map.entry("zh-tw", 8))),
@@ -102,7 +106,7 @@ public class PSCrossNamespaceVariantTmxParityTest {
       Map.entry("Loading workflow\u2026", Map.ofEntries(Map.entry("bn", 2))),
       Map.entry("New folder", Map.ofEntries(Map.entry("zh-tw", 3))),
       Map.entry("Preview", Map.ofEntries(Map.entry("lou", 11))),
-      Map.entry("Remove", Map.ofEntries(Map.entry("es", 8), Map.entry("te", 7), Map.entry("zh-tw", 7))),
+      Map.entry("Remove", Map.ofEntries(Map.entry("es", 9), Map.entry("te", 8), Map.entry("zh-tw", 8))),
       Map.entry("Removed", Map.ofEntries(Map.entry("hi", 2))),
       Map.entry("Slots", Map.ofEntries(Map.entry("te", 3))),
       Map.entry("Template", Map.ofEntries(Map.entry("es", 6), Map.entry("hi", 6))),
