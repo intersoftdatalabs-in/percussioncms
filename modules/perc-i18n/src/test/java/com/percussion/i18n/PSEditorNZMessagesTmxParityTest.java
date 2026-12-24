@@ -321,6 +321,11 @@ public class PSEditorNZMessagesTmxParityTest {
    * convey that approval could not be revoked — never the opposite approve operation
    * ({@code te} pre-fix), and never rejection ({@code hi} pre-fix). The already-correct
    * {@code sv} segment is pinned as a guard so it cannot regress to the removal sense.
+   *
+   * <p>Also pins the zh segments for {@code perc.ui.editor@That community contains a
+   * character that cannot be saved.} corrected by #9028 (residual of #9017/#9022): "character"
+   * is a text character, so zh-cn uses 字符 and zh-tw uses 字元 (consistent with the #9022
+   * "That choice" fix), never 角色 (role/persona) or 拯救 (rescue for "cannot be saved").
    */
   private static final Map<String, Map<String, String>> PINNED_SENSE =
       Map.ofEntries(
@@ -347,7 +352,12 @@ public class PSEditorNZMessagesTmxParityTest {
                   Map.entry("tr", "Bu öğenin artımlı kuyruktaki onayı geri çekilemedi."),
                   Map.entry("uk", "Не вдалося скасувати затвердження цього елемента в інкрементній черзі."),
                   Map.entry("zh-cn", "无法在增量队列上取消批准该项目。"),
-                  Map.entry("zh-tw", "無法在增量隊列上取消批准該項目。"))));
+                  Map.entry("zh-tw", "無法在增量隊列上取消批准該項目。"))),
+          Map.entry(
+              "perc.ui.editor@That community contains a character that cannot be saved.",
+              Map.ofEntries(
+                  Map.entry("zh-cn", "该社区包含无法保存的字符。"),
+                  Map.entry("zh-tw", "該社區包含無法保存的字元。"))));
 
   @Test
   public void editorNZKeys_haveExpectedCount() throws Exception {
@@ -565,7 +575,7 @@ public class PSEditorNZMessagesTmxParityTest {
     }
     assertTrue(
         offenders.isEmpty(),
-        "CmsUi.tmx perc.ui.editor unapprove product-sense pins failed (#8993): " + offenders);
+        "CmsUi.tmx perc.ui.editor product-sense pins failed (#8993, #9028): " + offenders);
   }
 
   /**
