@@ -143,7 +143,17 @@ public class PSAdminSsoMessagesTmxParityTest {
               "Client Secret", Map.ofEntries(Map.entry("it", "Segreto client"))),
           Map.entry("Display Name", Map.ofEntries(Map.entry("ja-jp", "表示名"))),
           Map.entry(
-              "Provider Type", Map.ofEntries(Map.entry("ru", "Тип провайдера"))));
+              "Provider Type", Map.ofEntries(Map.entry("ru", "Тип провайдера"))),
+          // #9039: repaired stray U+061C ARABIC LETTER MARK in the Telugu cell to ZWNJ
+          // (U+200C), matching the other Telugu joining suffixes in this namespace.
+          Map.entry(
+              "Client secret is required for a new provider.",
+              Map.ofEntries(
+                  Map.entry(
+                      "te",
+                      "కొత్త ప్రొవైడర్"
+                          + (char) 0x200C
+                          + "కు క్లయింట్ సీక్రెట్ అవసరం."))));
 
   @Test
   public void adminSsoKeys_haveExpectedCount() throws Exception {
@@ -284,6 +294,52 @@ public class PSAdminSsoMessagesTmxParityTest {
     assertTrue(
         offenders.isEmpty(),
         "CmsUi.tmx perc.ui.admin.sso product-sense pins failed (#9013): " + offenders);
+  }
+
+  /**
+   * Regression guard for #9039: non-RTL locale segments must not carry stray bidi /
+   * directional format controls (one Telugu cell had a U+061C ARABIC LETTER MARK instead of
+   * the ZWNJ used by its sibling Telugu suffixes).
+   */
+  @Test
+  public void adminSsoKeys_noStrayBidiControlsInNonRtlLocales() throws Exception {
+    Map<String, Map<String, String>> segsByTuid = loadSsoSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> entry : segsByTuid.entrySet()) {
+      for (String lang : REQUIRED_NON_EN_LOCALES) {
+        if ("ar".equals(lang) || "he".equals(lang)) {
+          continue;
+        }
+        String seg = entry.getValue().get(lang);
+        if (seg == null) {
+          continue;
+        }
+        for (int i = 0; i < seg.length(); i++) {
+          char c = seg.charAt(i);
+          if (isForbiddenBidiControl(c)) {
+            offenders.add(
+                entry.getKey()
+                    + " ["
+                    + lang
+                    + "] U+"
+                    + String.format("%04X", (int) c)
+                    + " at "
+                    + i);
+          }
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "CmsUi.tmx perc.ui.admin.sso segments carry stray bidi controls (#9039): " + offenders);
+  }
+
+  private static boolean isForbiddenBidiControl(char c) {
+    return c == 0x061C
+        || c == 0x200E
+        || c == 0x200F
+        || (c >= 0x202A && c <= 0x202E)
+        || (c >= 0x2066 && c <= 0x2069);
   }
 
   /**
