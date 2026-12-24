@@ -173,7 +173,9 @@ test.describe("LoginPage passkey sign-in (#8984) @auth @login @passkey-login", (
       const autocomplete = await page
         .getByTestId("perc-login-username")
         .getAttribute("autocomplete");
-      expect(["username", "username webauthn"]).toContain(autocomplete);
+      // QA cells may set loginAutoComplete=off; otherwise conditional mediation
+      // may upgrade the username field to "username webauthn".
+      expect(["off", "username", "username webauthn"]).toContain(autocomplete);
 
       await proofScreenshot(
         page.getByTestId("perc-login-passkey-section"),
