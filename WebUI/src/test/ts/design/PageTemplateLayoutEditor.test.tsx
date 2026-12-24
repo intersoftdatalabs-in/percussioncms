@@ -309,6 +309,142 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     expect(listPageTemplates).toHaveBeenCalledTimes(2);
   });
 
+  it("syncs canvas and tree selection/hover for regions and widgets (#8963 T005)", async () => {
+    await openEditor();
+    expect(screen.getByTestId("design-layout-canvas")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-canvas-region-0")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-canvas-region-1")).toBeTruthy();
+
+    // Canvas -> tree: selecting a canvas region highlights its tree card.
+    fireEvent.click(screen.getByTestId("design-layout-canvas-region-select-1"));
+    expect(
+      screen.getByTestId("design-layout-region-1").getAttribute("data-selected"),
+    ).toBe("true");
+    expect(
+      screen
+        .getByTestId("design-layout-canvas-region-1")
+        .getAttribute("data-selected"),
+    ).toBe("true");
+
+    // Tree -> canvas: hovering a tree region highlights its canvas box.
+    fireEvent.mouseEnter(screen.getByTestId("design-layout-region-0"));
+    expect(
+      screen.getByTestId("design-layout-canvas-region-0").getAttribute("data-hovered"),
+    ).toBe("true");
+
+    // Canvas -> tree: selecting a canvas widget highlights its tree card.
+    fireEvent.click(screen.getByTestId("design-layout-canvas-widget-1-0"));
+    expect(
+      screen
+        .getByTestId("design-layout-widget-1-0")
+        .getAttribute("data-selected"),
+    ).toBe("true");
+
+    // Tree -> canvas: selecting a tree widget highlights its canvas chip.
+    fireEvent.click(screen.getByTestId("design-layout-widget-select-1-1"));
+    expect(
+      screen
+        .getByTestId("design-layout-canvas-widget-1-1")
+        .getAttribute("data-selected"),
+    ).toBe("true");
+    expect(
+      screen
+        .getByTestId("design-layout-canvas-widget-1-1")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+
+  it("undoes and redoes layout edits from the toolbar (#8963 T006)", async () => {
+    await openEditor();
+    const undoBtn = screen.getByTestId("design-layout-undo") as HTMLButtonElement;
+    const redoBtn = screen.getByTestId("design-layout-redo") as HTMLButtonElement;
+    expect(undoBtn.disabled).toBe(true);
+    expect(redoBtn.disabled).toBe(true);
+
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+    expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-editor").getAttribute("data-dirty")).toBe(
+      "true",
+    );
+    expect(undoBtn.disabled).toBe(false);
+
+    fireEvent.click(undoBtn);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+      ).toBe("perc-default");
+    });
+    expect(screen.queryByTestId("design-layout-dirty")).toBeNull();
+    expect(redoBtn.disabled).toBe(false);
+
+    fireEvent.click(redoBtn);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+      ).toBe("perc-alt");
+    });
+    expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+  });
+
+  it("supports Ctrl+Z / Ctrl+Shift+Z keyboard undo and redo (#8963 T006)", async () => {
+    await openEditor();
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+      ).toBe("perc-default");
+    });
+    fireEvent.keyDown(document.body, { key: "Z", ctrlKey: true, shiftKey: true });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+      ).toBe("perc-alt");
+    });
+  });
+
+  it("guards Back navigation while edits are unsaved (#8963 T006)", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await openEditor();
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+
+    // Cancelled confirm keeps the editor (and edits) in place.
+    fireEvent.click(screen.getByTestId("design-layout-back"));
+    expect(confirmSpy).toHaveBeenCalled();
+    expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    expect(screen.queryByTestId("design-layout-panel")).toBeNull();
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("perc-alt");
+
+    // Confirmed discard returns to the list.
+    confirmSpy.mockReturnValue(true);
+    fireEvent.click(screen.getByTestId("design-layout-back"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-panel")).toBeTruthy();
+    });
+    confirmSpy.mockRestore();
+  });
+
+  it("warns on tab close while edits are unsaved (#8963 T006)", async () => {
+    await openEditor();
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+    const event = new Event("beforeunload");
+    const preventDefault = vi.fn();
+    (event as unknown as { preventDefault: () => void }).preventDefault =
+      preventDefault;
+    window.dispatchEvent(event);
+    expect(preventDefault).toHaveBeenCalled();
+  });
+
   it("shows empty and error states for page-template list", async () => {
     listPageTemplates.mockResolvedValueOnce([]);
     const first = render(<PageTemplateLayoutPanel />);

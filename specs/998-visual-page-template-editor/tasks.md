@@ -11,8 +11,8 @@
 
 ## Phase 2 — Page Template Visual Layout Canvas
 
-- [ ] **T005**: Integrate live visual preview canvas alongside the region tree in `WebUI/src/main/ts/design/PageTemplateLayoutEditor.tsx` with bidirectional hover/select synchronization and Vitest tests.
-- [ ] **T006**: Add undo/redo history stack and dirty-state navigation guard to `pageTemplateLayoutModel.ts` / `PageTemplateLayoutEditor.tsx` with Vitest tests.
+- [x] **T005**: Integrate live visual preview canvas alongside the region tree in `WebUI/src/main/ts/design/PageTemplateLayoutEditor.tsx` with bidirectional hover/select synchronization and Vitest tests. *(#8963: in-page structured visual preview canvas (`design-layout-canvas`) sharing selection/hover state with the region tree; payload-free of the T003 iframe `postMessage` protocol, whose wiring lands with #8994 integration. Vitest: canvas↔tree region/widget sync in `PageTemplateLayoutEditor.test.tsx`; selection resolution in `pageTemplateLayoutModel.test.ts`.)*
+- [x] **T006**: Add undo/redo history stack and dirty-state navigation guard to `pageTemplateLayoutModel.ts` / `PageTemplateLayoutEditor.tsx` with Vitest tests. *(#8963: pure `LayoutHistory` helpers in `pageTemplateLayoutModel.ts`; undo/redo toolbar + keyboard shortcuts, Back confirm guard, `beforeunload` warning, and unsaved-changes indicator. Vitest covers history push/undo/redo/caps and guard behavior.)*
 - [ ] **T007**: Implement drag-and-drop region split/nest/reorder/remove on the canvas with accessible keyboard equivalents in the region tree.
 - [ ] **T008**: Implement searchable widget palette with drag-and-drop placement onto canvas regions and contextual widget configuration/properties drawer.
 - [ ] **T009**: Add CSS class/style override panel, live theme preview toggle, and responsive viewport switcher integrated with `PageTemplateMetadataPanel.tsx`.

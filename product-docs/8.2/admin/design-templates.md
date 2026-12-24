@@ -415,6 +415,21 @@ Choose **Edit layout** to open the editor:
   For each widget you can edit its definition, name, description, and
   **Properties** / **CSS properties** rows (the property value is a JSON value,
   for example `"Welcome"`, `3`, or `true`).
+- **Visual preview** — the editor shows a live visual preview of the region
+  layout beside the structured region list. Selecting or hovering a region or
+  widget in either view highlights it in both views at once, so you can move
+  between the picture of the layout and its editable controls without losing
+  your place.
+- **Undo / Redo** — layout edits can be undone and redone with the **Undo** and
+  **Redo** buttons next to **Save**, or with `Ctrl+Z` / `Ctrl+Shift+Z` (macOS:
+  `Cmd+Z` / `Cmd+Shift+Z`) when focus is outside a text field. Undo restores
+  the previous layout state exactly; a new edit clears the redo history, and
+  a successful save starts a fresh history from the saved layout.
+- **Unsaved-changes guard** — while the layout differs from the last saved
+  version, the editor shows **Unsaved changes**. Choosing **Page templates**
+  (back) first asks you to confirm discarding the edits, and closing or
+  reloading the browser tab likewise warns before the unsaved edits are lost.
+  Saving (or undoing back to the saved state) clears the warning.
 - Choose **Save** to persist the template. Saving strips nothing from the
   template: all fields not shown in the editor (source, metadata, bindings)
   round-trip unchanged.
