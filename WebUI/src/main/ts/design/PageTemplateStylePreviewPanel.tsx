@@ -27,7 +27,7 @@ import {
 
 export interface PageTemplateStylePreviewPanelProps {
   /** Selected template theme (empty = no theme). */
-   theme: string;
+  theme: string;
   /** Operator CSS override text to preview (sanitized before applying). */
   cssOverride: string;
   /** Regions to sketch in the preview frame, in tree order. */
@@ -86,9 +86,7 @@ export function PageTemplateStylePreviewPanel({
     extraCssClasses,
   });
   const frameWidth = model.viewport?.width;
-  const blockedReasons = model.sanitizedCss.blocked
-    ? model.sanitizedCss.reasons.join(", ")
-    : model.sanitizedCss.reasons.join(", ");
+  const blockedReasons = model.sanitizedCss.reasons.join(", ");
 
   return (
     <section
@@ -121,7 +119,6 @@ export function PageTemplateStylePreviewPanel({
               type="button"
               role="radio"
               aria-checked={selected}
-              aria-pressed={selected}
               data-testid={`${testIdPrefix}-viewport-${presetId}`}
               data-viewport-id={presetId}
               onClick={() => onViewportChange(presetId)}
