@@ -662,6 +662,135 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
     expect(screen.getByTestId("assembly-session-clean")).toBeTruthy();
   });
 
+  it("retries only unresolved draft entries so newer edits survive (Codex round-5 P2)", async () => {
+    const storage = fakeStorage();
+    storage.map.set(
+      "perc-assembly-autosave-42",
+      JSON.stringify({
+        version: 1,
+        contentId: "42",
+        savedAt: "2026-12-24T00:00:00.000Z",
+        revision: 3,
+        draft: {
+          "42\ndisplaytitle": "Draft title",
+          "42\nlayoutKind": "wide",
+        },
+      }),
+    );
+    const payload: ItemEditorFields = {
+      ...pageFields,
+      fields: [
+        { name: "displaytitle", value: "Welcome" },
+        { name: "layoutKind", value: "narrow" },
+      ],
+    };
+    const schema: ContentTypeFieldSummary[] = [
+      { name: "displaytitle", label: "Title", control: "sys_EditBox" },
+      { name: "layoutKind", label: "Layout", control: "sys_DropDownSingle" },
+    ];
+    let resolveChoices: (options: { value: string; label: string }[]) => void =
+      () => {};
+    const loadChoices = vi.fn(
+      () =>
+        new Promise<{ value: string; label: string }[]>((resolve) => {
+          resolveChoices = resolve;
+        }),
+    );
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        autosaveStorage: storage,
+        loadFields: vi.fn().mockResolvedValue(payload),
+        loadType: vi.fn().mockResolvedValue({ fields: schema }),
+        loadChoices,
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-autosave-banner")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-autosave-restore"));
+    const title = screen.getByTestId(
+      "assembly-overlay-field-displaytitle",
+    ) as HTMLInputElement;
+    expect(title.value).toBe("Draft title");
+    // Newer edit after restore, while the choice catalog is still loading.
+    fireEvent.change(title, { target: { value: "Newer title" } });
+    resolveChoices([
+      { value: "narrow", label: "Narrow" },
+      { value: "wide", label: "Wide" },
+    ]);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
+          .value,
+      ).toBe("wide");
+    });
+    expect(
+      (screen.getByTestId("assembly-overlay-field-displaytitle") as HTMLInputElement)
+        .value,
+    ).toBe("Newer title");
+  });
+
+  it("keeps unresolved restored choices after saving other fields (Codex round-5 P2)", async () => {
+    const storage = fakeStorage();
+    storage.map.set(
+      "perc-assembly-autosave-42",
+      JSON.stringify({
+        version: 1,
+        contentId: "42",
+        savedAt: "2026-12-24T00:00:00.000Z",
+        revision: 3,
+        draft: { "42\nlayoutKind": "wide" },
+      }),
+    );
+    const payload: ItemEditorFields = {
+      ...pageFields,
+      fields: [
+        { name: "displaytitle", value: "Welcome" },
+        { name: "layoutKind", value: "narrow" },
+      ],
+    };
+    const schema: ContentTypeFieldSummary[] = [
+      { name: "displaytitle", label: "Title", control: "sys_EditBox" },
+      { name: "layoutKind", label: "Layout", control: "sys_DropDownSingle" },
+    ];
+    const saveFields = vi.fn().mockImplementation((_id: string, body: ItemEditorFields) =>
+      Promise.resolve(body),
+    );
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        autosaveStorage: storage,
+        loadFields: vi.fn().mockResolvedValue(payload),
+        loadType: vi.fn().mockResolvedValue({ fields: schema }),
+        loadChoices: vi.fn().mockRejectedValue(new Error("catalog down")),
+        saveFields,
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-autosave-banner")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-autosave-restore"));
+    fireEvent.change(screen.getByTestId("assembly-overlay-field-displaytitle"), {
+      target: { value: "Saved title" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-field-save"));
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-session-clean")).toBeTruthy();
+    });
+    const stored = JSON.parse(
+      storage.map.get("perc-assembly-autosave-42") ?? "{}",
+    );
+    expect(stored.draft["42\nlayoutKind"]).toBe("wide");
+    expect(
+      (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
+        .value,
+    ).toBe("narrow");
+  });
+
   it("edits image alt text and choice fields inline with validation (T013)", async () => {
     const payload: ItemEditorFields = {
       ...pageFields,

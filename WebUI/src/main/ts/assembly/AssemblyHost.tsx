@@ -708,6 +708,10 @@ export function AssemblyHost({
   const pendingRestoreDraftRef = useRef<Record<string, string> | null>(null);
   /** Draft keys whose last apply failed (e.g. choice catalog unavailable). */
   const failedRestoreKeysRef = useRef<Set<string>>(new Set());
+  /** True once an armed draft had its first apply attempt (retries are subset-only). */
+  const restoreAttemptedRef = useRef(false);
+  /** Visible edit values at the last draft sync, to spot genuine user edits. */
+  const lastVisibleValuesRef = useRef<Map<string, string>>(new Map());
   const autosaveOfferCheckedForRef = useRef<string | null>(null);
 
   const [templates, setTemplates] = useState<AssemblyTemplateOption[]>([]);
@@ -938,6 +942,7 @@ export function AssemblyHost({
     let cancelled = false;
     setSchemaReady(false);
     previewPaintedRef.current = false;
+    lastVisibleValuesRef.current = new Map();
     void (async () => {
       try {
         const info = (await checkout(String(contentId))) as
@@ -1067,16 +1072,35 @@ export function AssemblyHost({
     if (pending == null) {
       return false;
     }
+    // First attempt applies the whole draft; retries apply only the
+    // entries that have not landed yet, so a value the author edited
+    // after restoring is never overwritten by stale draft data.
+    const retryOnlyFailed = restoreAttemptedRef.current;
+    const toApply: Record<string, string> = {};
+    for (const [key, value] of Object.entries(pending)) {
+      if (!retryOnlyFailed || failedRestoreKeysRef.current.has(key)) {
+        toApply[key] = value;
+      }
+    }
+    restoreAttemptedRef.current = true;
     const applied = applyOverlayDraft(
       [getPreviewDocument(frameRef.current), fieldBarNode()],
-      pending,
+      toApply,
     );
     const appliedNames = new Set(applied);
     const failed = new Set<string>();
-    for (const key of Object.keys(pending)) {
+    for (const key of Object.keys(toApply)) {
       const separator = key.indexOf("\n");
       const name = separator > 0 ? key.slice(separator + 1) : key;
       if (!appliedNames.has(name)) {
+        failed.add(key);
+      }
+    }
+    // Entries written only to the field bar before the preview document
+    // has loaded still owe a transfer onto inline preview nodes; keep
+    // them in the retry set until the load paint has run.
+    if (!previewPaintedRef.current) {
+      for (const key of Object.keys(toApply)) {
         failed.add(key);
       }
     }
@@ -1084,6 +1108,7 @@ export function AssemblyHost({
     if (applied.length > 0 && failed.size === 0 && canConsumePendingDraft()) {
       pendingRestoreDraftRef.current = null;
       failedRestoreKeysRef.current = new Set();
+      restoreAttemptedRef.current = false;
     }
     return true;
   };
@@ -1094,7 +1119,7 @@ export function AssemblyHost({
    * store. A clean form clears the stored draft. Returns the dirty names so
    * click-time guards (check-in) read fresh DOM state, not render state.
    */
-  const syncSessionDraft = useCallback((): string[] => {
+  const syncSessionDraft = useCallback((fromUserEdit = false): string[] => {
     if (contentId == null) {
       return [];
     }
@@ -1116,6 +1141,35 @@ export function AssemblyHost({
         : dirty,
     );
     if (overlayFieldsRef.current.length > 0) {
+      const pendingDraft = pendingRestoreDraftRef.current;
+      const visibleByKey = new Map(
+        visible.map((row) => [overlayEditKey(row), row.value]),
+      );
+      if (
+        fromUserEdit &&
+        pendingDraft != null &&
+        failedRestoreKeysRef.current.size > 0
+      ) {
+        // A value the author has since edited supersedes the unresolved
+        // draft entry: drop it from the pending record so a later retry
+        // cannot overwrite the newer edit. Only a field whose visible
+        // value actually changed since the last sync counts as edited —
+        // a still-unapplied draft entry reads as its server value and
+        // must not supersede itself.
+        for (const key of [...failedRestoreKeysRef.current]) {
+          const seen = visibleByKey.get(key);
+          const previous = lastVisibleValuesRef.current.get(key);
+          if (
+            seen !== undefined &&
+            seen !== previous &&
+            seen !== pendingDraft[key]
+          ) {
+            delete pendingDraft[key];
+            failedRestoreKeysRef.current.delete(key);
+          }
+        }
+      }
+      lastVisibleValuesRef.current = visibleByKey;
       if (dirty.length === 0 && failedRestoreKeysRef.current.size === 0) {
         clearAutosavedEditorDraft(autosaveStore, ownerId);
       } else {
@@ -1123,11 +1177,10 @@ export function AssemblyHost({
         // Values that could not be applied yet (choice catalog
         // unavailable) stay in the stored draft instead of being
         // overwritten by the untouched visible selection.
-        const pending = pendingRestoreDraftRef.current;
-        if (pending != null) {
+        if (pendingDraft != null) {
           for (const key of failedRestoreKeysRef.current) {
-            if (pending[key] !== undefined) {
-              draftRecord[key] = pending[key];
+            if (pendingDraft[key] !== undefined) {
+              draftRecord[key] = pendingDraft[key];
             }
           }
         }
@@ -1341,7 +1394,7 @@ export function AssemblyHost({
     }
     root.setAttribute("data-aa-autosave-listeners", "true");
     doc.addEventListener("input", () => {
-      syncSessionDraftRef.current();
+      syncSessionDraftRef.current(true);
     });
   }, []);
 
@@ -2022,9 +2075,32 @@ export function AssemblyHost({
       setFieldErrors({});
       setFieldNoticeRole("status");
       setFieldNotice(message(ASSEMBLY_MSG.FIELD_SAVED));
-      clearAutosavedEditorDraft(autosaveStore, ownerId);
-      pendingRestoreDraftRef.current = null;
-      failedRestoreKeysRef.current = new Set();
+      // Unresolved restored values (not yet applicable, e.g. catalog
+      // unavailable) survive a successful save of other fields: keep
+      // them armed and stored instead of silently discarding them.
+      const pendingBeforeSave = pendingRestoreDraftRef.current;
+      const unresolved: Record<string, string> = {};
+      if (pendingBeforeSave != null) {
+        for (const key of failedRestoreKeysRef.current) {
+          if (pendingBeforeSave[key] !== undefined) {
+            unresolved[key] = pendingBeforeSave[key];
+          }
+        }
+      }
+      if (Object.keys(unresolved).length > 0) {
+        pendingRestoreDraftRef.current = unresolved;
+        writeAutosavedEditorDraft(
+          autosaveStore,
+          ownerId,
+          unresolved,
+          saved.revision ?? null,
+        );
+      } else {
+        clearAutosavedEditorDraft(autosaveStore, ownerId);
+        pendingRestoreDraftRef.current = null;
+        failedRestoreKeysRef.current = new Set();
+        restoreAttemptedRef.current = false;
+      }
       setDirtyFieldNames([]);
       setAutosaveNotice(null);
       setAutosaveDiscarded(false);
@@ -2063,6 +2139,7 @@ export function AssemblyHost({
       setAutosaveNotice(null);
       pendingRestoreDraftRef.current = null;
       failedRestoreKeysRef.current = new Set();
+      restoreAttemptedRef.current = false;
       setFieldNoticeRole("alert");
       setFieldNotice(
         message(
@@ -2101,6 +2178,7 @@ export function AssemblyHost({
     setRichField(null);
     pendingRestoreDraftRef.current = null;
     failedRestoreKeysRef.current = new Set();
+    restoreAttemptedRef.current = false;
     clearAutosavedEditorDraft(autosaveStore, ownerId);
     setDirtyFieldNames([]);
     setAutosaveNotice(null);
@@ -2113,6 +2191,8 @@ export function AssemblyHost({
       return;
     }
     pendingRestoreDraftRef.current = { ...autosaveNotice.draft };
+    restoreAttemptedRef.current = false;
+    failedRestoreKeysRef.current = new Set();
     attemptPendingRestore();
     setAutosaveNotice(null);
     setAutosaveDiscarded(false);
@@ -2126,6 +2206,7 @@ export function AssemblyHost({
     }
     pendingRestoreDraftRef.current = null;
     failedRestoreKeysRef.current = new Set();
+    restoreAttemptedRef.current = false;
     clearAutosavedEditorDraft(autosaveStore, String(contentId));
     setAutosaveNotice(null);
     setAutosaveDiscarded(true);
@@ -2670,8 +2751,8 @@ export function AssemblyHost({
         className={styles.fieldBar}
         data-testid="assembly-field-bar"
         data-preview-only={previewOnly ? "true" : undefined}
-        onInput={() => syncSessionDraft()}
-        onChange={() => syncSessionDraft()}
+        onInput={() => syncSessionDraft(true)}
+        onChange={() => syncSessionDraft(true)}
       >
         <span className={styles.label}>{message(ASSEMBLY_MSG.FIELDS)}</span>
         {overlayFields.length === 0 ? (
@@ -3092,7 +3173,7 @@ export function AssemblyHost({
             fieldLabel={richField.label}
             onClose={() => setRichField(null)}
             onApplied={() => {
-              syncSessionDraft();
+              syncSessionDraft(true);
             }}
           />
         ) : null}
