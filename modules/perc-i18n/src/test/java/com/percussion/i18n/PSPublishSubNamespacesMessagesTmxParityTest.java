@@ -532,7 +532,31 @@ public class PSPublishSubNamespacesMessagesTmxParityTest {
               Map.entry("tr", "Montaj bağlamı seç (isteğe bağlı)"),
               Map.entry("uk", "Вибрати контекст складання (необов'язково)"),
               Map.entry("zh-cn", "选择装配上下文(可选)"),
-              Map.entry("zh-tw", "選擇裝配上下文(可選)"))));
+              Map.entry("zh-tw", "選擇裝配上下文(可選)"))),
+      Map.entry(
+          "perc.ui.publish.design.contexts@value",
+          Map.ofEntries(
+              Map.entry("ar", "قيمة"),
+              Map.entry("bn", "মান"),
+              Map.entry("de", "Wert"),
+              Map.entry("es", "valor"),
+              Map.entry("fr", "valeur"),
+              Map.entry("he", "עֵרֶך"),
+              Map.entry("hi", "मान"),
+              Map.entry("it", "valore"),
+              Map.entry("ja-jp", "値"),
+              Map.entry("lou", "value"),
+              Map.entry("nb", "verdi"),
+              Map.entry("nl", "waarde"),
+              Map.entry("pl", "wartość"),
+              Map.entry("pt", "valor"),
+              Map.entry("ru", "значение"),
+              Map.entry("sv", "värde"),
+              Map.entry("te", "విలువ"),
+              Map.entry("tr", "değer"),
+              Map.entry("uk", "значення"),
+              Map.entry("zh-cn", "值"),
+              Map.entry("zh-tw", "值"))));
 
   @Test
   public void publishSubNamespaceKeys_haveExpectedCount() throws Exception {
