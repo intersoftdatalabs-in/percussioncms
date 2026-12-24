@@ -1,0 +1,315 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.apibridge;
+
+import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.regex.Pattern;
+import org.apache.commons.lang3.StringUtils;
+
+/**
+ * Static typed catalog for the Server/JVM configuration domain (#9029 Slice 1): keys sourced from
+ * {@code rxconfig/Server/server.properties} and {@code rxconfig/Server/config.xml} only.
+ *
+ * <p>Pure and server-singleton-free so masking/search behavior is unit-testable: callers inject
+ * the live-value lookup. Secret classification is defense-in-depth — an entry is secret when the
+ * catalog flags it <em>or</em> its key looks credential-bearing (password/passwd/secret/private
+ * key), so a future catalog addition cannot accidentally expose a raw secret. TTL/token-lifetime
+ * keys (e.g. {@code auth.token.passwordResetTtlMinutes}) are not secrets and are not masked by
+ * the heuristic (they contain none of those markers as a credential).
+ */
+final class ConfigurationCatalog {
+
+  private ConfigurationCatalog() {}
+
+  static final String SOURCE_SERVER_PROPERTIES = "server.properties";
+  static final String SOURCE_CONFIG_XML = "config.xml";
+  static final String VISIBILITY_ADMIN = "ADMIN";
+  static final String VISIBILITY_DEVELOPER = "DEVELOPER";
+
+  private static final Pattern SECRET_KEY_MARKER =
+      Pattern.compile("(?i)(password|passwd|secret|private[-_]?key)");
+
+  /**
+   * Non-credential keys that merely mention passwords (policy/lifetime knobs). Checked before
+   * the secret marker so {@code auth.password.minLength=12} stays readable while {@code
+   * auth.mail.password} is masked via its explicit catalog flag.
+   */
+  private static final Pattern NON_SECRET_KEY_MARKER =
+      Pattern.compile(
+          "(?i)(minlength|maxlength|ttl|expire|expiry|policy|history|complexity|age|attempts)");
+
+  /** Catalog definition row. {@code defaultValue} is the shipped default (may be null). */
+  record Definition(
+      String key,
+      String displayName,
+      String description,
+      String category,
+      String sourceFile,
+      String dataType,
+      String defaultValue,
+      boolean secret,
+      boolean restartRequired,
+      String visibility) {}
+
+  private static Definition def(
+      String key,
+      String displayName,
+      String description,
+      String category,
+      String sourceFile,
+      String dataType,
+      String defaultValue,
+      boolean secret,
+      boolean restartRequired,
+      String visibility) {
+    return new Definition(
+        key, displayName, description, category, sourceFile, dataType, defaultValue, secret,
+        restartRequired, visibility);
+  }
+
+  /** Server/JVM domain definitions (server.properties first, then config.xml). */
+  static final List<Definition> DEFINITIONS =
+      List.of(
+          // --- server.properties: network / listener ---
+          def("bindPort", "Bind port",
+              "Local port number all incoming requests bind to (9992 default).",
+              "Server", SOURCE_SERVER_PROPERTIES, "integer", "9992", false, true, VISIBILITY_ADMIN),
+          def("bindAddress", "Bind address",
+              "Semicolon-separated local IP addresses to bind to; empty binds the default addresses.",
+              "Server", SOURCE_SERVER_PROPERTIES, "string", "", false, true, VISIBILITY_ADMIN),
+          def("caseSensitiveUrl", "Case-sensitive URLs",
+              "True makes server/application root URLs case-sensitive.",
+              "Server", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, true, VISIBILITY_ADMIN),
+          def("ServerType", "Server type",
+              "Installed server type (e.g. System Master).",
+              "Server", SOURCE_SERVER_PROPERTIES, "string", "System Master", false, true,
+              VISIBILITY_ADMIN),
+          // --- server.properties: thread pool / request handling ---
+          def("userThreadMin", "Minimum user threads",
+              "Minimum number of user threads kept active.",
+              "Threading", SOURCE_SERVER_PROPERTIES, "integer", "5", false, true, VISIBILITY_ADMIN),
+          def("userThreadMax", "Maximum user threads",
+              "Maximum user threads; 0 means unlimited.",
+              "Threading", SOURCE_SERVER_PROPERTIES, "integer", "0", false, true, VISIBILITY_ADMIN),
+          def("userThreadTimeout", "User thread timeout (minutes)",
+              "Minutes a user thread may idle before shutdown; 0 means no timeout.",
+              "Threading", SOURCE_SERVER_PROPERTIES, "integer", "1", false, true, VISIBILITY_ADMIN),
+          def("requestQueueDepthMax", "Request queue depth",
+              "Maximum queued requests; 0 disables the queue, -1 is unlimited.",
+              "Threading", SOURCE_SERVER_PROPERTIES, "integer", "50", false, true, VISIBILITY_ADMIN),
+          def("requestTimeMax", "Request time max (seconds)",
+              "Maximum seconds to service a request before it times out.",
+              "Threading", SOURCE_SERVER_PROPERTIES, "integer", "60", false, true, VISIBILITY_ADMIN),
+          def("responseCloseDelay", "Response close delay (ms)",
+              "Delay in milliseconds before closing a response (10 minimum).",
+              "Threading", SOURCE_SERVER_PROPERTIES, "integer", "10", false, false, VISIBILITY_ADMIN),
+          def("consoleColumns", "Console columns",
+              "Default server console line width.",
+              "Server", SOURCE_SERVER_PROPERTIES, "integer", "110", false, false, VISIBILITY_DEVELOPER),
+          // --- server.properties: logging / object store ---
+          def("logTo", "Log destination",
+              "Where the server logs (FILE or DBMS).",
+              "Logging", SOURCE_SERVER_PROPERTIES, "string", "DBMS", false, true, VISIBILITY_ADMIN),
+          def("logUrl", "Log URL",
+              "URL to log to when logTo is FILE (e.g. file:log.xml).",
+              "Logging", SOURCE_SERVER_PROPERTIES, "string", "file:log.xml", false, true, VISIBILITY_ADMIN),
+          def("objectStoreProperties", "Object store properties",
+              "Path to the object-store properties file.",
+              "Server", SOURCE_SERVER_PROPERTIES, "path", "rxconfig/Server/objectstore.properties",
+              false, true, VISIBILITY_DEVELOPER),
+          // --- server.properties: behavior switches ---
+          def("communities_enabled", "Communities enabled",
+              "yes enables communities by default at install.",
+              "Server", SOURCE_SERVER_PROPERTIES, "boolean", "no", false, true, VISIBILITY_ADMIN),
+          def("requireUniqueFieldNames", "Require unique field names",
+              "Require all field/fieldset names in a content editor to be unique.",
+              "Server", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, true, VISIBILITY_ADMIN),
+          def("forceSockets", "Force sockets",
+              "Disable IIS-plugin shared-memory classes (multi-server safety).",
+              "Server", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, true, VISIBILITY_ADMIN),
+          def("allowXslEncodingMods", "Allow XSL encoding mods",
+              "Allow character encodings to be modified in XSL stylesheets.",
+              "Server", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, false, VISIBILITY_DEVELOPER),
+          def("fileCopyBufferSize", "File copy buffer size (bytes)",
+              "Default buffer size in bytes when copying files during publishing.",
+              "Publishing", SOURCE_SERVER_PROPERTIES, "integer", "10448576", false, false,
+              VISIBILITY_DEVELOPER),
+          // --- server.properties: security / proxy / TLS ---
+          def("requireHTTPS", "Require HTTPS",
+              "Require HTTPS for CMS access.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, true, VISIBILITY_ADMIN),
+          def("disableCrossSiteRequestForgeryCheck", "Disable CSRF check",
+              "Disables the cross-site request forgery check when true (not recommended).",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, true, VISIBILITY_ADMIN),
+          def("enabledCiphers", "Enabled TLS ciphers",
+              "Comma-separated TLS cipher suites enabled on the connector.",
+              "Security", SOURCE_SERVER_PROPERTIES, "list", null, false, true, VISIBILITY_ADMIN),
+          def("requestBehindProxy", "Request behind proxy",
+              "True when the CMS sits behind a reverse proxy.",
+              "Server", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, true, VISIBILITY_ADMIN),
+          def("proxyScheme", "Proxy scheme",
+              "URL scheme of the fronting proxy (http/https).",
+              "Server", SOURCE_SERVER_PROPERTIES, "string", "http", false, true, VISIBILITY_ADMIN),
+          def("proxyPort", "Proxy port",
+              "Port of the fronting proxy.",
+              "Server", SOURCE_SERVER_PROPERTIES, "integer", "9992", false, true, VISIBILITY_ADMIN),
+          // --- server.properties: auth mail (secret-bearing) ---
+          def("auth.mail.password", "Auth mail password",
+              "SMTP password for transactional auth mail. Always masked; never returned raw.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "", true, true, VISIBILITY_ADMIN),
+          def("auth.mail.host", "Auth mail host",
+              "SMTP host for transactional auth mail.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "", false, true, VISIBILITY_ADMIN),
+          def("auth.mail.port", "Auth mail port",
+              "SMTP port for transactional auth mail.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "587", false, true, VISIBILITY_ADMIN),
+          def("auth.password.minLength", "Password minimum length",
+              "Minimum length enforced for account passwords.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "12", false, false, VISIBILITY_ADMIN),
+          // --- config.xml ---
+          def("requestRoot", "Request root",
+              "Web application context / request root from config.xml (e.g. Rhythmyx).",
+              "Server", SOURCE_CONFIG_XML, "string", "Rhythmyx", false, true, VISIBILITY_DEVELOPER),
+          def("defaultAppName", "Default application",
+              "Default XML application served at the root.",
+              "Server", SOURCE_CONFIG_XML, "string", "sys_welcome", false, true, VISIBILITY_DEVELOPER),
+          def("serverType", "Server type (config.xml)",
+              "serverType attribute of PSXServerConfiguration in config.xml.",
+              "Server", SOURCE_CONFIG_XML, "string", "Both", false, true, VISIBILITY_DEVELOPER),
+          def("installType", "Install type (config.xml)",
+              "installType attribute of PSXServerConfiguration in config.xml.",
+              "Server", SOURCE_CONFIG_XML, "string", "master", false, true, VISIBILITY_DEVELOPER),
+          def("userSessionTimeout", "User session timeout (seconds)",
+              "Idle user-session timeout from config.xml Performance settings.",
+              "Session", SOURCE_CONFIG_XML, "integer", "1800", false, false, VISIBILITY_ADMIN),
+          def("userSessionEnabled", "User sessions enabled",
+              "Whether user sessions are enabled in config.xml Performance settings.",
+              "Session", SOURCE_CONFIG_XML, "boolean", "yes", false, true, VISIBILITY_ADMIN),
+          def("fullTextSearchEnabled", "Full-text search enabled",
+              "fullTextSearchEnabled attribute of PSXSearchConfig in config.xml.",
+              "Search", SOURCE_CONFIG_XML, "boolean", "yes", false, true, VISIBILITY_DEVELOPER),
+          def("maxSearchResult", "Max search results",
+              "maxSearchResult attribute of PSXSearchConfig in config.xml; -1 is unlimited.",
+              "Search", SOURCE_CONFIG_XML, "integer", "-1", false, false, VISIBILITY_DEVELOPER));
+
+  static boolean isSecret(Definition definition) {
+    if (definition.secret()) {
+      return true;
+    }
+    // Policy/lifetime knobs mention "password" without being credentials.
+    if (NON_SECRET_KEY_MARKER.matcher(definition.key()).find()) {
+      return false;
+    }
+    return SECRET_KEY_MARKER.matcher(definition.key()).find();
+  }
+
+  /** Mask a value for transport: secrets become {@code ********} when present, else null. */
+  static String maskValue(String rawValue, boolean secret) {
+    if (!secret) {
+      return rawValue;
+    }
+    return StringUtils.isBlank(rawValue) ? null : ConfigurationCatalogEntry.MASKED_VALUE;
+  }
+
+  /**
+   * Build a wire entry from a definition and its raw live value. Masking happens here — the only
+   * place a raw value is touched — so no caller can leak a secret into a DTO.
+   */
+  static ConfigurationCatalogEntry toEntry(Definition definition, String rawCurrentValue) {
+    boolean secret = isSecret(definition);
+    ConfigurationCatalogEntry entry = new ConfigurationCatalogEntry();
+    entry.setKey(definition.key());
+    entry.setDisplayName(definition.displayName());
+    entry.setDescription(definition.description());
+    entry.setCategory(definition.category());
+    entry.setSourceFile(definition.sourceFile());
+    entry.setDataType(definition.dataType());
+    entry.setDefaultValue(maskValue(definition.defaultValue(), secret));
+    entry.setCurrentValue(maskValue(rawCurrentValue, secret));
+    entry.setSecret(secret);
+    entry.setSecretConfigured(secret ? !StringUtils.isBlank(rawCurrentValue) : null);
+    entry.setRestartRequired(definition.restartRequired());
+    entry.setVisibility(definition.visibility());
+    // Compare raw values internally only; the boolean result cannot leak a secret.
+    String effective = rawCurrentValue != null ? rawCurrentValue : definition.defaultValue();
+    entry.setModifiedFromDefault(!Objects.equals(effective, definition.defaultValue()));
+    return entry;
+  }
+
+  /**
+   * Filter definitions by free text + exact category/source file (all case-insensitive).
+   * Catalog order is preserved.
+   */
+  static List<Definition> filter(String query, String category, String sourceFile) {
+    String q = StringUtils.trimToEmpty(query).toLowerCase(Locale.ROOT);
+    String cat = StringUtils.trimToEmpty(category);
+    String src = StringUtils.trimToEmpty(sourceFile);
+    List<Definition> out = new ArrayList<>();
+    for (Definition d : DEFINITIONS) {
+      if (!cat.isEmpty() && !d.category().equalsIgnoreCase(cat)) {
+        continue;
+      }
+      if (!src.isEmpty() && !d.sourceFile().equalsIgnoreCase(src)) {
+        continue;
+      }
+      if (!q.isEmpty() && !matchesQuery(d, q)) {
+        continue;
+      }
+      out.add(d);
+    }
+    return out;
+  }
+
+  private static boolean matchesQuery(Definition d, String lowerQuery) {
+    return containsLower(d.key(), lowerQuery)
+        || containsLower(d.displayName(), lowerQuery)
+        || containsLower(d.description(), lowerQuery)
+        || containsLower(d.category(), lowerQuery)
+        || containsLower(d.sourceFile(), lowerQuery);
+  }
+
+  private static boolean containsLower(String value, String lowerQuery) {
+    return value != null && value.toLowerCase(Locale.ROOT).contains(lowerQuery);
+  }
+
+  static Definition findByKey(String key) {
+    if (key == null) {
+      return null;
+    }
+    for (Definition d : DEFINITIONS) {
+      if (d.key().equals(key)) {
+        return d;
+      }
+    }
+    return null;
+  }
+
+  static List<ConfigurationCatalogEntry> toEntries(
+      List<Definition> definitions, Function<String, String> rawValueLookup) {
+    List<ConfigurationCatalogEntry> out = new ArrayList<>(definitions.size());
+    for (Definition d : definitions) {
+      out.add(toEntry(d, rawValueLookup.apply(d.key())));
+    }
+    return out;
+  }
+}

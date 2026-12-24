@@ -124,6 +124,7 @@ title is **Admin tools**, with tabs for:
 | Roles | Role membership |
 | Users | User accounts and default landing |
 | Categories | Category tree administration |
+| Configuration | Searchable read-only catalog of Server/JVM configuration with masked secrets ([Configuration Catalog](id:admin-configuration-catalog)) |
 
 Legacy bookmarks and deep links under `/workflow` and `/workflow/:tab` redirect into the
 matching Admin tab (for example `/admin/workflow`, `/admin/roles`). There is no separate

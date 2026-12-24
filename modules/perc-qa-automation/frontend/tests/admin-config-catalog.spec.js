@@ -1,0 +1,202 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Admin Configuration Catalog (read-only Server/JVM browser, #9029 Slice 1).
+ *
+ * Surface-filtered only — not full suite:
+ *   npm run test:surface -- --path tests/admin-config-catalog.spec.js
+ *   npm run test:surface -- --tag config-catalog
+ *
+ * QA mode: perc-devctl qa-up → TEST_CMS_URL + ADMIN_* → test:surface.
+ *
+ * @tag config-catalog
+ * @tag admin
+ */
+
+const path = require("path");
+const { test, expect } = require("@playwright/test");
+const { loginAsAdmin, loginAsEditor, BASE_URL } = require("./helpers/auth");
+
+function adminConfigurationUrl() {
+  return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=configuration&_=${Date.now()}`;
+}
+
+/**
+ * @param {import('@playwright/test').Page} page
+ */
+async function openConfigurationCatalog(page) {
+  await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+  await expect(page.getByTestId("perc-spa-app")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId("perc-admin-shell")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId("perc-configuration-section")).toBeVisible({
+    timeout: 20_000,
+  });
+}
+
+const SECRET_ENTRY = {
+  key: "auth.mail.password",
+  displayName: "Auth mail password",
+  description: "SMTP password for transactional auth mail.",
+  category: "Security",
+  sourceFile: "server.properties",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: true,
+};
+
+const PORT_ENTRY = {
+  key: "bindPort",
+  displayName: "Bind port",
+  category: "Server",
+  sourceFile: "server.properties",
+  dataType: "integer",
+  defaultValue: "9992",
+  currentValue: "9992",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+};
+
+test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
+  test("Admin can search the live catalog and inspect the restart flag", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    await expect(page.getByTestId("config-search-input")).toBeVisible();
+    await page.getByTestId("config-search-input").fill("bindPort");
+    await page.getByTestId("config-refresh").click();
+
+    await expect(page.getByTestId("config-row-bindPort")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-current-bindPort")).toContainText(
+      "9992",
+    );
+
+    await page.getByTestId("config-inspect-bindPort").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-detail")).toContainText(
+      "Restart required",
+    );
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+  });
+
+  test("secret values render masked only, even if a payload carried a raw value", async ({
+    page,
+  }) => {
+    // Deterministic intercept: feed a raw secret on the wire — the client
+    // must re-mask it (defense in depth) so it can never render.
+    const rawSecret = "raw-secret-must-never-render-9029";
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const url = route.request().url();
+      const payload = url.includes("/configcatalog/auth.mail.password")
+        ? { ...SECRET_ENTRY, currentValue: rawSecret }
+        : [{ ...PORT_ENTRY }, { ...SECRET_ENTRY, currentValue: rawSecret }];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    await expect(
+      page.getByTestId("config-current-auth.mail.password"),
+    ).toContainText("********", { timeout: 20_000 });
+    await expect(page.getByTestId("perc-configuration-section")).not.toContainText(
+      rawSecret,
+    );
+
+    await page.getByTestId("config-inspect-auth.mail.password").click();
+    await expect(page.getByTestId("config-detail-current")).toContainText(
+      "********",
+      { timeout: 20_000 },
+    );
+    await expect(page.getByTestId("perc-configuration-section")).not.toContainText(
+      rawSecret,
+    );
+    await expect(page.getByTestId("config-detail-secret")).toContainText(
+      "Configured (masked)",
+    );
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9029-config-catalog.png",
+      ),
+    });
+  });
+
+  test("403 from the API surfaces the forbidden message, not a table", async ({
+    page,
+  }) => {
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 403,
+        contentType: "application/json",
+        body: JSON.stringify({
+          message: "Admin or Designer role required",
+        }),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    await expect(page.getByTestId("config-catalog-forbidden")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-catalog-table")).toHaveCount(0);
+  });
+
+  test("non-Admin never mounts the configuration tab", async ({ page }) => {
+    await loginAsEditor(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
+      timeout: 30_000,
+    });
+    // RequireRole gate → navigate home; Admin shell must not mount.
+    await expect(page.getByTestId("perc-configuration-section")).toHaveCount(0, {
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId("perc-admin-shell")).toHaveCount(0);
+  });
+});

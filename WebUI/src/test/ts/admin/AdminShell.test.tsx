@@ -74,6 +74,15 @@ vi.mock("../../../main/ts/admin/sso/SsoIdpSection", () => ({
   ),
 }));
 
+vi.mock(
+  "../../../main/ts/admin/configuration/ConfigurationCatalogSection",
+  () => ({
+    ConfigurationCatalogSection: () => (
+      <div data-testid="perc-configuration-section">Configuration Content</div>
+    ),
+  }),
+);
+
 function renderShell(ui: React.ReactElement) {
   return render(
     <MemoryRouter basename="/cm/app" initialEntries={["/cm/app/admin"]}>
@@ -116,6 +125,7 @@ describe("AdminShell", () => {
     expect(screen.getByTestId("tab-users")).toBeDefined();
     expect(screen.getByTestId("tab-categories")).toBeDefined();
     expect(screen.getByTestId("tab-sso")).toBeDefined();
+    expect(screen.getByTestId("tab-configuration")).toBeDefined();
   });
 
   it("switches tabs when nav buttons are clicked", () => {
@@ -171,5 +181,10 @@ describe("AdminShell", () => {
     fireEvent.click(screen.getByTestId("tab-sso"));
     expect(screen.getByTestId("perc-sso-idp-section")).toBeDefined();
     expect(screen.queryByTestId("perc-categories-section")).toBeNull();
+
+    // Configuration catalog tab (#9029 Slice 1).
+    fireEvent.click(screen.getByTestId("tab-configuration"));
+    expect(screen.getByTestId("perc-configuration-section")).toBeDefined();
+    expect(screen.queryByTestId("perc-sso-idp-section")).toBeNull();
   });
 });

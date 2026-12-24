@@ -1,0 +1,434 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  CONFIG_CATALOG_MASKED_VALUE,
+  ConfigurationCatalogForbiddenError,
+  getConfigurationCatalogEntry,
+  listConfigurationCatalog,
+  type ConfigurationCatalogEntry,
+} from "../../api/configcatalog";
+import { formatApiError, isSessionRedirectError } from "../../api/client";
+import { message } from "../../i18n/message";
+import { ADMIN_MSG } from "../messages";
+
+/** Catalog categories shipped in the Server/JVM domain (#9029 Slice 1). */
+const CATEGORIES = [
+  "Server",
+  "Threading",
+  "Logging",
+  "Security",
+  "Publishing",
+  "Session",
+  "Search",
+] as const;
+
+const SOURCE_FILES = ["server.properties", "config.xml"] as const;
+
+const inputStyle: React.CSSProperties = {
+  padding: "6px 10px",
+  border: "1px solid #cbd5e1",
+  borderRadius: 6,
+  fontSize: 13,
+};
+
+const buttonStyle: React.CSSProperties = {
+  padding: "6px 14px",
+  border: "1px solid #cbd5e1",
+  borderRadius: 6,
+  background: "#f8fafc",
+  cursor: "pointer",
+  fontSize: 13,
+};
+
+const thStyle: React.CSSProperties = {
+  textAlign: "left",
+  padding: "6px 8px",
+  borderBottom: "2px solid #e2e8f0",
+  fontSize: 12,
+  color: "#475569",
+};
+
+const tdStyle: React.CSSProperties = {
+  padding: "6px 8px",
+  borderBottom: "1px solid #f1f5f9",
+  fontSize: 13,
+  verticalAlign: "top",
+};
+
+/** Display value for a cell/detail field: secrets only ever show the mask or "Not set". */
+function displayValue(entry: ConfigurationCatalogEntry, value: string | undefined): string {
+  if (entry.secret) {
+    return value ? CONFIG_CATALOG_MASKED_VALUE : message(ADMIN_MSG.CONFIG_NOT_SET);
+  }
+  return value ?? message(ADMIN_MSG.CONFIG_NOT_SET);
+}
+
+function yesNo(value: boolean | undefined): string {
+  return value ? message(ADMIN_MSG.CONFIG_YES) : message(ADMIN_MSG.CONFIG_NO);
+}
+
+/**
+ * Read-only Admin/Developer Configuration browser (#9029 Slice 1, Server/JVM domain).
+ * Search/filter server-side (`q`/`category`/`sourceFile`), inspect via the detail endpoint,
+ * modified-from-default applied client-side over the returned rows. Editing ships in Slice 2.
+ */
+export const ConfigurationCatalogSection: React.FC = () => {
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const [sourceFile, setSourceFile] = useState("");
+  const [modifiedOnly, setModifiedOnly] = useState(false);
+  const [entries, setEntries] = useState<ConfigurationCatalogEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [selected, setSelected] = useState<ConfigurationCatalogEntry | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setForbidden(false);
+    try {
+      const result = await listConfigurationCatalog({
+        query,
+        category: category || undefined,
+        sourceFile: sourceFile || undefined,
+      });
+      setEntries(result);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof ConfigurationCatalogForbiddenError) {
+        setForbidden(true);
+        setEntries([]);
+      } else {
+        setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [query, category, sourceFile]);
+
+  useEffect(() => {
+    void load();
+    // Load once on mount with the initial (blank) filters; later loads are
+    // driven by the Refresh/Search controls so typing does not refetch per keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const visibleEntries = useMemo(
+    () =>
+      modifiedOnly
+        ? entries.filter((e) => e.modifiedFromDefault === true)
+        : entries,
+    [entries, modifiedOnly],
+  );
+
+  const inspect = useCallback(async (key: string) => {
+    setDetailLoading(true);
+    setDetailError(null);
+    try {
+      const detail = await getConfigurationCatalogEntry(key);
+      setSelected(detail);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof ConfigurationCatalogForbiddenError) {
+        setForbidden(true);
+      } else {
+        setDetailError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setDetailLoading(false);
+    }
+  }, []);
+
+  if (forbidden) {
+    return (
+      <div
+        className="perc-configuration-catalog"
+        data-testid="perc-configuration-section"
+        style={{ padding: "4px 0" }}
+      >
+        <h2 data-testid="config-catalog-title">{message(ADMIN_MSG.CONFIG_TITLE)}</h2>
+        <p role="alert" data-testid="config-catalog-forbidden" style={{ color: "#b91c1c" }}>
+          {message(ADMIN_MSG.CONFIG_FORBIDDEN)}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="perc-configuration-catalog"
+      data-testid="perc-configuration-section"
+      style={{ padding: "4px 0" }}
+    >
+      <h2 data-testid="config-catalog-title">{message(ADMIN_MSG.CONFIG_TITLE)}</h2>
+      <p style={{ color: "#475569", margin: "0 0 12px" }}>
+        {message(ADMIN_MSG.CONFIG_DESCRIPTION)}
+      </p>
+
+      <form
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 8,
+          alignItems: "end",
+          marginBottom: 12,
+        }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void load();
+        }}
+      >
+        <div>
+          <label htmlFor="perc-config-search" style={{ display: "block", fontSize: 12 }}>
+            {message(ADMIN_MSG.CONFIG_SEARCH_LABEL)}
+          </label>
+          <input
+            id="perc-config-search"
+            data-testid="config-search-input"
+            style={{ ...inputStyle, minWidth: 260 }}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={message(ADMIN_MSG.CONFIG_SEARCH_PLACEHOLDER)}
+            autoComplete="off"
+          />
+        </div>
+        <div>
+          <label htmlFor="perc-config-category" style={{ display: "block", fontSize: 12 }}>
+            {message(ADMIN_MSG.CONFIG_CATEGORY_LABEL)}
+          </label>
+          <select
+            id="perc-config-category"
+            data-testid="config-category-filter"
+            style={inputStyle}
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+          >
+            <option value="">{message(ADMIN_MSG.CONFIG_CATEGORY_ALL)}</option>
+            {CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="perc-config-source" style={{ display: "block", fontSize: 12 }}>
+            {message(ADMIN_MSG.CONFIG_SOURCE_LABEL)}
+          </label>
+          <select
+            id="perc-config-source"
+            data-testid="config-source-filter"
+            style={inputStyle}
+            value={sourceFile}
+            onChange={(e) => setSourceFile(e.target.value)}
+          >
+            <option value="">{message(ADMIN_MSG.CONFIG_SOURCE_ALL)}</option>
+            {SOURCE_FILES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </div>
+        <label
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            fontSize: 13,
+            color: "#475569",
+            paddingBottom: 6,
+          }}
+        >
+          <input
+            type="checkbox"
+            data-testid="config-modified-only"
+            checked={modifiedOnly}
+            onChange={(e) => setModifiedOnly(e.target.checked)}
+          />
+          {message(ADMIN_MSG.CONFIG_MODIFIED_ONLY)}
+        </label>
+        <button
+          type="submit"
+          data-testid="config-refresh"
+          style={buttonStyle}
+          disabled={loading}
+        >
+          {message(ADMIN_MSG.CONFIG_REFRESH)}
+        </button>
+      </form>
+
+      {error && (
+        <p role="alert" data-testid="config-catalog-error" style={{ color: "#b91c1c" }}>
+          {error}
+        </p>
+      )}
+      {detailError && (
+        <p role="alert" data-testid="config-detail-error" style={{ color: "#b91c1c" }}>
+          {detailError}
+        </p>
+      )}
+
+      {loading ? (
+        <p data-testid="config-catalog-loading">{message(ADMIN_MSG.CONFIG_LOADING)}</p>
+      ) : visibleEntries.length === 0 ? (
+        <p data-testid="config-catalog-empty">{message(ADMIN_MSG.CONFIG_EMPTY)}</p>
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table data-testid="config-catalog-table" style={{ borderCollapse: "collapse", width: "100%" }}>
+            <thead>
+              <tr>
+                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_KEY)}</th>
+                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_CURRENT)}</th>
+                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_CATEGORY2)}</th>
+                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_SOURCE)}</th>
+                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_TYPE)}</th>
+                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_RESTART)}</th>
+                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_MODIFIED)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleEntries.map((entry) => {
+                const key = entry.key ?? "";
+                return (
+                  <tr key={key} data-testid={`config-row-${key}`}>
+                    <td style={tdStyle}>
+                      <button
+                        type="button"
+                        data-testid={`config-inspect-${key}`}
+                        aria-label={message(ADMIN_MSG.CONFIG_INSPECT, [key])}
+                        style={{
+                          background: "none",
+                          border: "none",
+                          padding: 0,
+                          color: "#0284c7",
+                          cursor: "pointer",
+                          fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                          fontSize: 13,
+                          textAlign: "left",
+                        }}
+                        onClick={() => void inspect(key)}
+                        disabled={detailLoading}
+                      >
+                        {key}
+                      </button>
+                      {entry.displayName && (
+                        <div style={{ color: "#64748b", fontSize: 12 }}>{entry.displayName}</div>
+                      )}
+                    </td>
+                    <td
+                      style={tdStyle}
+                      data-testid={`config-current-${key}`}
+                    >
+                      {displayValue(entry, entry.currentValue ?? entry.defaultValue)}
+                    </td>
+                    <td style={tdStyle}>{entry.category ?? ""}</td>
+                    <td style={tdStyle}>{entry.sourceFile ?? ""}</td>
+                    <td style={tdStyle}>{entry.dataType ?? ""}</td>
+                    <td style={tdStyle}>
+                      <span data-testid={`config-restart-${key}`}>
+                        {entry.restartRequired
+                          ? message(ADMIN_MSG.CONFIG_RESTART_REQUIRED)
+                          : message(ADMIN_MSG.CONFIG_RESTART_NOT_REQUIRED)}
+                      </span>
+                    </td>
+                    <td style={tdStyle}>{yesNo(entry.modifiedFromDefault)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {selected && (
+        <section
+          aria-labelledby="config-detail-heading"
+          data-testid="config-detail"
+          style={{
+            marginTop: 16,
+            border: "1px solid #e2e8f0",
+            borderRadius: 8,
+            padding: 12,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <h3 id="config-detail-heading" style={{ margin: 0 }}>
+              {message(ADMIN_MSG.CONFIG_DETAIL_TITLE)}: {selected.key}
+            </h3>
+            <button
+              type="button"
+              data-testid="config-detail-close"
+              style={buttonStyle}
+              onClick={() => setSelected(null)}
+            >
+              {message(ADMIN_MSG.CONFIG_DETAIL_CLOSE)}
+            </button>
+          </div>
+          {selected.description && <p style={{ color: "#475569" }}>{selected.description}</p>}
+          <dl style={{ display: "grid", gridTemplateColumns: "180px 1fr", gap: "4px 12px" }}>
+            <dt>{message(ADMIN_MSG.CONFIG_FIELD_CURRENT)}</dt>
+            <dd data-testid="config-detail-current" style={{ margin: 0 }}>
+              {displayValue(selected, selected.currentValue)}
+            </dd>
+            <dt>{message(ADMIN_MSG.CONFIG_FIELD_DEFAULT)}</dt>
+            <dd style={{ margin: 0 }}>{displayValue(selected, selected.defaultValue)}</dd>
+            <dt>{message(ADMIN_MSG.CONFIG_FIELD_DATATYPE)}</dt>
+            <dd style={{ margin: 0 }}>{selected.dataType ?? ""}</dd>
+            <dt>{message(ADMIN_MSG.CONFIG_COL_CATEGORY2)}</dt>
+            <dd style={{ margin: 0 }}>{selected.category ?? ""}</dd>
+            <dt>{message(ADMIN_MSG.CONFIG_COL_SOURCE)}</dt>
+            <dd style={{ margin: 0 }}>{selected.sourceFile ?? ""}</dd>
+            <dt>{message(ADMIN_MSG.CONFIG_FIELD_VISIBILITY)}</dt>
+            <dd style={{ margin: 0 }}>{selected.visibility ?? ""}</dd>
+            <dt>{message(ADMIN_MSG.CONFIG_FIELD_SECRET)}</dt>
+            <dd data-testid="config-detail-secret" style={{ margin: 0 }}>
+              {selected.secret
+                ? selected.secretConfigured
+                  ? message(ADMIN_MSG.CONFIG_SECRET_CONFIGURED)
+                  : message(ADMIN_MSG.CONFIG_SECRET_NOT_CONFIGURED)
+                : yesNo(selected.secret)}
+            </dd>
+            <dt>{message(ADMIN_MSG.CONFIG_COL_RESTART)}</dt>
+            <dd style={{ margin: 0 }}>
+              {selected.restartRequired
+                ? message(ADMIN_MSG.CONFIG_RESTART_REQUIRED)
+                : message(ADMIN_MSG.CONFIG_RESTART_NOT_REQUIRED)}
+            </dd>
+            <dt>{message(ADMIN_MSG.CONFIG_COL_MODIFIED)}</dt>
+            <dd style={{ margin: 0 }}>{yesNo(selected.modifiedFromDefault)}</dd>
+          </dl>
+        </section>
+      )}
+    </div>
+  );
+};

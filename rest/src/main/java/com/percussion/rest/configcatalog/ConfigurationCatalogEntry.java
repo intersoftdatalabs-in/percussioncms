@@ -1,0 +1,164 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.rest.configcatalog;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.xml.bind.annotation.XmlRootElement;
+
+/**
+ * One typed entry in the centralized configuration catalog (#9029 Slice 1, Server/JVM domain:
+ * {@code server.properties} + {@code config.xml} only).
+ *
+ * <p>Secret entries never carry a raw value: {@code currentValue} and {@code defaultValue} are
+ * the literal mask {@code ********} when a value is present, and {@code secretConfigured} tells
+ * the UI whether a secret is set without revealing it.
+ */
+@XmlRootElement(name = "ConfigurationCatalogEntry")
+@JsonInclude(JsonInclude.Include.NON_NULL)
+@Schema(description = "Typed configuration catalog entry (Server/JVM domain, secrets masked)")
+public class ConfigurationCatalogEntry {
+
+  /** Mask emitted instead of any secret value. Mirrors the sitemanage adaptor mask. */
+  public static final String MASKED_VALUE = "********";
+
+  private String key;
+  private String displayName;
+  private String description;
+  private String category;
+  private String sourceFile;
+  private String dataType;
+  private String defaultValue;
+  private String currentValue;
+  private Boolean secret;
+  private Boolean secretConfigured;
+  private Boolean restartRequired;
+  private String visibility;
+  private Boolean modifiedFromDefault;
+
+  public ConfigurationCatalogEntry() {}
+
+  public String getKey() {
+    return key;
+  }
+
+  public void setKey(String key) {
+    this.key = key;
+  }
+
+  public String getDisplayName() {
+    return displayName;
+  }
+
+  public void setDisplayName(String displayName) {
+    this.displayName = displayName;
+  }
+
+  public String getDescription() {
+    return description;
+  }
+
+  public void setDescription(String description) {
+    this.description = description;
+  }
+
+  public String getCategory() {
+    return category;
+  }
+
+  public void setCategory(String category) {
+    this.category = category;
+  }
+
+  public String getSourceFile() {
+    return sourceFile;
+  }
+
+  public void setSourceFile(String sourceFile) {
+    this.sourceFile = sourceFile;
+  }
+
+  public String getDataType() {
+    return dataType;
+  }
+
+  public void setDataType(String dataType) {
+    this.dataType = dataType;
+  }
+
+  @Schema(description = "Catalog default; masked (********) for secret entries with a default")
+  public String getDefaultValue() {
+    return defaultValue;
+  }
+
+  public void setDefaultValue(String defaultValue) {
+    this.defaultValue = defaultValue;
+  }
+
+  @Schema(
+      description =
+          "Live configured value; secret entries always return ******** (never the raw value)")
+  public String getCurrentValue() {
+    return currentValue;
+  }
+
+  public void setCurrentValue(String currentValue) {
+    this.currentValue = currentValue;
+  }
+
+  public Boolean getSecret() {
+    return secret;
+  }
+
+  public void setSecret(Boolean secret) {
+    this.secret = secret;
+  }
+
+  public Boolean getSecretConfigured() {
+    return secretConfigured;
+  }
+
+  public void setSecretConfigured(Boolean secretConfigured) {
+    this.secretConfigured = secretConfigured;
+  }
+
+  public Boolean getRestartRequired() {
+    return restartRequired;
+  }
+
+  public void setRestartRequired(Boolean restartRequired) {
+    this.restartRequired = restartRequired;
+  }
+
+  /** Primary audience for the key ({@code ADMIN} or {@code DEVELOPER}); read is Admin-or-Designer. */
+  public String getVisibility() {
+    return visibility;
+  }
+
+  public void setVisibility(String visibility) {
+    this.visibility = visibility;
+  }
+
+  public Boolean getModifiedFromDefault() {
+    return modifiedFromDefault;
+  }
+
+  public void setModifiedFromDefault(Boolean modifiedFromDefault) {
+    this.modifiedFromDefault = modifiedFromDefault;
+  }
+}

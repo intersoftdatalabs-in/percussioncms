@@ -1,0 +1,75 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.rest.test.apibridge;
+
+import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
+import com.percussion.rest.configcatalog.IConfigurationCatalogAdaptor;
+import java.util.List;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Component;
+
+/**
+ * Test adaptor for the configuration catalog API bridge (MainTest Spring context, #9029 Slice 1).
+ * Returns masked sample entries only — never a raw secret.
+ */
+@Component
+@Lazy
+public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor {
+
+  @Override
+  public List<ConfigurationCatalogEntry> listEntries(
+      String query, String category, String sourceFile) {
+    ConfigurationCatalogEntry port = new ConfigurationCatalogEntry();
+    port.setKey("bindPort");
+    port.setDisplayName("Bind port");
+    port.setCategory("Server");
+    port.setSourceFile("server.properties");
+    port.setDataType("integer");
+    port.setDefaultValue("9992");
+    port.setCurrentValue("9992");
+    port.setSecret(false);
+    port.setRestartRequired(true);
+    port.setVisibility("ADMIN");
+    port.setModifiedFromDefault(false);
+
+    ConfigurationCatalogEntry mailPassword = new ConfigurationCatalogEntry();
+    mailPassword.setKey("auth.mail.password");
+    mailPassword.setDisplayName("Auth mail password");
+    mailPassword.setCategory("Server");
+    mailPassword.setSourceFile("server.properties");
+    mailPassword.setDataType("string");
+    mailPassword.setSecret(true);
+    mailPassword.setSecretConfigured(true);
+    mailPassword.setCurrentValue(ConfigurationCatalogEntry.MASKED_VALUE);
+    mailPassword.setRestartRequired(true);
+    mailPassword.setVisibility("ADMIN");
+    mailPassword.setModifiedFromDefault(true);
+    return List.of(port, mailPassword);
+  }
+
+  @Override
+  public ConfigurationCatalogEntry findEntryByKey(String key) {
+    if (key == null) {
+      return null;
+    }
+    return listEntries(null, null, null).stream()
+        .filter(e -> e.getKey().equals(key))
+        .findFirst()
+        .orElse(null);
+  }
+}
