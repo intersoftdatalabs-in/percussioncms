@@ -389,7 +389,8 @@ export function LayoutCanvas({
                 {widgets.map((widget, widgetIndex) => {
                   const label =
                     widget.name || widget.definitionId || `widget ${widgetIndex + 1}`;
-                  const widgetSelected = selectedWidgetId === widget.id;
+                  const widgetSelected =
+                    selectedWidgetId !== "" && selectedWidgetId === widget.id;
                   const widgetHovered =
                     hoveredWidgetId !== "" && hoveredWidgetId === widget.id;
                   return (

@@ -848,6 +848,20 @@ test.describe("Design page template layout editor (#8395)", () => {
       await expect(page.locator('[data-testid="design-layout-canvas"]')).toBeVisible({
         timeout: 20_000,
       });
+      // Erlang-fix r5 (#8964): on open nothing is selected, so no canvas
+      // widget may render selected/pressed. (The empty-id-widget case is
+      // covered directly by LayoutCanvas.test.tsx; live fixture widgets
+      // carry server ids.)
+      await expect(
+        page.locator(
+          '[data-testid^="design-layout-canvas-widget-"][data-selected="true"]',
+        ),
+      ).toHaveCount(0);
+      await expect(
+        page.locator(
+          '[data-testid^="design-layout-canvas-widget-"][aria-pressed="true"]',
+        ),
+      ).toHaveCount(0);
 
       // Searchable palette: filter narrows the list, then add to selected region.
       const firstPaletteItem = page.locator(
