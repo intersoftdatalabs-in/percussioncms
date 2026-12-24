@@ -1,0 +1,230 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { del, get, isApiError, post, put } from "../client";
+import { PATHS } from "../paths";
+import type { SsoIdpConfig, SsoIdpConfigTestResult } from "./types";
+
+export class SsoIdpForbiddenError extends Error {
+  readonly status = 403;
+  constructor(message = "Admin role required to manage SSO identity providers") {
+    super(message);
+    this.name = "SsoIdpForbiddenError";
+  }
+}
+
+/** True when the error is the typed SSO Admin 403 (safe to show in the panel). */
+export function isSsoIdpForbiddenError(err: unknown): boolean {
+  return err instanceof SsoIdpForbiddenError;
+}
+
+function rethrowIfForbidden(err: unknown): never {
+  if (isApiError(err) && err.status === 403) {
+    throw new SsoIdpForbiddenError();
+  }
+  throw err;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value != null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function unwrapList(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) {
+    return raw;
+  }
+  const rec = asRecord(raw);
+  if (!rec) {
+    return [];
+  }
+  // CXF/Jackson may wrap list roots depending on providers: the production mapper
+  // serializes the adaptor's ArrayList as {"ArrayList":[...]} (WRAP_ROOT_VALUE uses the
+  // runtime class name), while a typed root yields {"SsoIdpConfig":[...]}.
+  for (const key of ["ArrayList", "SsoIdpConfig", "ssoIdpConfig", "items", "configs"]) {
+    const wrapped = rec[key];
+    if (Array.isArray(wrapped)) {
+      return wrapped;
+    }
+    if (wrapped != null && wrapped !== raw) {
+      const nested = unwrapList(wrapped);
+      if (nested.length > 0) {
+        return nested;
+      }
+    }
+  }
+  return [raw];
+}
+
+function unwrapOne(raw: unknown): Record<string, unknown> | null {
+  const rec = asRecord(raw);
+  if (!rec) {
+    return null;
+  }
+  for (const key of ["SsoIdpConfig", "ssoIdpConfig", "SsoIdpConfigTestResult"]) {
+    const inner = asRecord(rec[key]);
+    if (inner) {
+      return inner;
+    }
+  }
+  return rec;
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function asBoolean(value: unknown): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined;
+}
+
+function asStringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === "string")
+    : [];
+}
+
+function mapMapping(value: unknown): SsoIdpConfig["claimRoleMappings"] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const out: NonNullable<SsoIdpConfig["claimRoleMappings"]> = [];
+  for (const item of value) {
+    const rec = asRecord(item) ?? asRecord(asRecord(item)?.ClaimRoleMapping);
+    if (!rec) {
+      continue;
+    }
+    const sourceClaim = asString(rec.sourceClaim);
+    const roleName = asString(rec.roleName);
+    if (!sourceClaim || !roleName) {
+      continue;
+    }
+    out.push({
+      sourceClaim,
+      externalValue: asString(rec.externalValue),
+      roleName,
+    });
+  }
+  return out;
+}
+
+function mapConfig(raw: unknown): SsoIdpConfig | null {
+  const rec = unwrapOne(raw);
+  if (!rec || typeof rec.id !== "string") {
+    return null;
+  }
+  const type = rec.type === "SAML" ? "SAML" : "OIDC";
+  return {
+    id: rec.id,
+    displayName: asString(rec.displayName),
+    type,
+    enabled: asBoolean(rec.enabled),
+    policy: rec.policy === "SSO_ONLY" ? "SSO_ONLY" : "HYBRID",
+    breakGlassLocalAdminEnabled: asBoolean(rec.breakGlassLocalAdminEnabled),
+    jitProvisioningEnabled: asBoolean(rec.jitProvisioningEnabled),
+    issuer: asString(rec.issuer),
+    clientId: asString(rec.clientId),
+    // Secrets are write-only on the wire; never trust/map a returned secret value.
+    clientSecretConfigured: asBoolean(rec.clientSecretConfigured),
+    authorizationEndpoint: asString(rec.authorizationEndpoint),
+    tokenEndpoint: asString(rec.tokenEndpoint),
+    jwksUri: asString(rec.jwksUri),
+    userInfoEndpoint: asString(rec.userInfoEndpoint),
+    endSessionEndpoint: asString(rec.endSessionEndpoint),
+    redirectUri: asString(rec.redirectUri),
+    scopes: asStringArray(rec.scopes),
+    entityId: asString(rec.entityId),
+    ssoServiceUrl: asString(rec.ssoServiceUrl),
+    sloServiceUrl: asString(rec.sloServiceUrl),
+    idpCertificate: asString(rec.idpCertificate),
+    signingCertificate: asString(rec.signingCertificate),
+    signingPrivateKeyConfigured: asBoolean(rec.signingPrivateKeyConfigured),
+    claimRoleMappings: mapMapping(rec.claimRoleMappings),
+  };
+}
+
+function mapTestResult(raw: unknown): SsoIdpConfigTestResult {
+  const rec = unwrapOne(raw) ?? {};
+  return {
+    id: typeof rec.id === "string" ? rec.id : "",
+    type: rec.type === "SAML" ? "SAML" : rec.type === "OIDC" ? "OIDC" : undefined,
+    valid: asBoolean(rec.valid),
+    messages: asStringArray(rec.messages),
+  };
+}
+
+/** GET /sso/idp-configs — Admin only; secrets redacted. */
+export async function fetchSsoIdpConfigs(): Promise<SsoIdpConfig[]> {
+  try {
+    const raw = await get<unknown>(PATHS.SSO_IDP_CONFIGS);
+    return unwrapList(raw)
+      .map(mapConfig)
+      .filter((c): c is SsoIdpConfig => c != null);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/** Jackson/JAXB root for SsoIdpConfig (UNWRAP_ROOT_VALUE on PUT, WRAP_ROOT_VALUE on reads). */
+export const SSO_IDP_CONFIG_ROOT = "SsoIdpConfig";
+
+/** Wire JSON for PUT — a flat body fails JAXB root unwrap on the production mapper. */
+export function wrapSsoIdpConfigForWire(
+  config: SsoIdpConfig,
+): Record<string, SsoIdpConfig> {
+  return { [SSO_IDP_CONFIG_ROOT]: config };
+}
+
+/** PUT /sso/idp-configs/{id} — create or replace (Admin). Secrets are sent once, never read back. */
+export async function saveSsoIdpConfig(
+  config: SsoIdpConfig,
+): Promise<SsoIdpConfig> {
+  try {
+    const raw = await put<unknown>(
+      PATHS.ssoIdpConfig(config.id),
+      wrapSsoIdpConfigForWire(config),
+    );
+    const mapped = mapConfig(raw);
+    if (!mapped) {
+      throw new Error("SSO identity provider save returned no configuration");
+    }
+    return mapped;
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/** DELETE /sso/idp-configs/{id} — Admin only. */
+export async function deleteSsoIdpConfig(id: string): Promise<void> {
+  try {
+    await del<unknown>(PATHS.ssoIdpConfig(id));
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/** POST /sso/idp-configs/{id}/test — local configuration test (Admin, no IdP network call). */
+export async function testSsoIdpConfig(
+  id: string,
+): Promise<SsoIdpConfigTestResult> {
+  try {
+    const raw = await post<unknown>(`${PATHS.ssoIdpConfig(id)}/test`, {});
+    return mapTestResult(raw);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}

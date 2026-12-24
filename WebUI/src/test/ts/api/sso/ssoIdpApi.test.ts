@@ -1,0 +1,99 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as client from "../../../../main/ts/api/client";
+import {
+  fetchSsoIdpConfigs,
+  saveSsoIdpConfig,
+  SSO_IDP_CONFIG_ROOT,
+  wrapSsoIdpConfigForWire,
+} from "../../../../main/ts/api/sso/ssoIdpApi";
+import type { SsoIdpConfig } from "../../../../main/ts/api/sso/types";
+
+vi.mock("../../../../main/ts/api/client", () => ({
+  del: vi.fn(),
+  get: vi.fn(),
+  post: vi.fn(),
+  put: vi.fn(),
+  isApiError: (err: unknown): boolean =>
+    !!err &&
+    typeof err === "object" &&
+    typeof (err as { status?: unknown }).status === "number",
+}));
+
+const SAMPLE: SsoIdpConfig = {
+  id: "okta",
+  displayName: "Okta",
+  type: "OIDC",
+  enabled: true,
+  policy: "HYBRID",
+  issuer: "https://idp.example.com",
+  clientId: "cms",
+  clientSecretConfigured: true,
+};
+
+describe("wrapSsoIdpConfigForWire (#8978 Codex P1 wire contract)", () => {
+  it("wraps the PUT body in the SsoIdpConfig root the production mapper unwraps", () => {
+    expect(wrapSsoIdpConfigForWire(SAMPLE)).toEqual({
+      [SSO_IDP_CONFIG_ROOT]: SAMPLE,
+    });
+    expect(SSO_IDP_CONFIG_ROOT).toBe("SsoIdpConfig");
+  });
+});
+
+describe("saveSsoIdpConfig", () => {
+  beforeEach(() => {
+    vi.mocked(client.put).mockResolvedValue({
+      SsoIdpConfig: { ...SAMPLE, clientSecretConfigured: true },
+    });
+  });
+
+  it("PUTs the wrapped body and maps the wrapped response without secrets", async () => {
+    const out = await saveSsoIdpConfig({ ...SAMPLE, clientSecret: "wire-secret" });
+
+    expect(client.put).toHaveBeenCalledTimes(1);
+    const [url, body] = vi.mocked(client.put).mock.calls[0] as unknown as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(url).toContain("/sso/idp-configs/okta");
+    expect(body).toEqual({ SsoIdpConfig: { ...SAMPLE, clientSecret: "wire-secret" } });
+    expect(out.clientSecret).toBeUndefined();
+    expect(out.clientSecretConfigured).toBe(true);
+  });
+});
+
+describe("fetchSsoIdpConfigs", () => {
+  it("unwraps the Jackson root list and never surfaces a secret", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      SsoIdpConfig: [SAMPLE],
+    });
+    const out = await fetchSsoIdpConfigs();
+    expect(out).toHaveLength(1);
+    expect(out[0]?.id).toBe("okta");
+    expect(out[0]?.clientSecret).toBeUndefined();
+  });
+
+  it("unwraps the production ArrayList envelope (Codex P1 round 2)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      ArrayList: [SAMPLE],
+    });
+    const out = await fetchSsoIdpConfigs();
+    expect(out).toHaveLength(1);
+    expect(out[0]?.id).toBe("okta");
+  });
+});

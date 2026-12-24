@@ -1,0 +1,630 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.apibridge;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.percussion.rest.sso.ClaimRoleMapping;
+import com.percussion.rest.sso.SsoIdpConfig;
+import com.percussion.rest.sso.SsoIdpConfigTestResult;
+import com.percussion.rest.sso.SsoLoginPolicy;
+import com.percussion.rest.sso.SsoProviderType;
+import jakarta.ws.rs.WebApplicationException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * JSON-registry SSO IdP configurations: Admin gate, per-type validation, encrypted-at-rest
+ * secrets, write-only read DTOs, and corrupt-registry tolerance (#8978).
+ */
+@Tag("UnitTest")
+class SsoIdpConfigAdaptorTest {
+
+  @TempDir Path tempDir;
+
+  private AtomicReference<Path> registryFile;
+  private SsoIdpConfigAdaptor adaptor;
+
+  /** Reversible fake cipher: ciphertext is visibly distinct from plaintext. */
+  private static final SsoIdpConfigAdaptor.SecretCipher FAKE_CIPHER =
+      new SsoIdpConfigAdaptor.SecretCipher() {
+        @Override
+        public String encrypt(String plaintext) {
+          return "ENCFAKE:" + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+        }
+
+        @Override
+        public String decrypt(String ciphertext) {
+          if (ciphertext == null || !ciphertext.startsWith("ENCFAKE:")) {
+            return null;
+          }
+          return new String(
+              Base64.getDecoder().decode(ciphertext.substring("ENCFAKE:".length())),
+              StandardCharsets.UTF_8);
+        }
+      };
+
+  @BeforeEach
+  void setUp() {
+    registryFile = new AtomicReference<>(tempDir.resolve("idp-configs.json"));
+    adaptor = new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER);
+  }
+
+  private static SsoIdpConfig oidcBody() {
+    SsoIdpConfig body = new SsoIdpConfig();
+    body.setType(SsoProviderType.OIDC);
+    body.setIssuer("https://idp.example.com");
+    body.setClientId("percussion-cms");
+    body.setClientSecret("plain-secret-value");
+    body.setClaimRoleMappings(List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    return body;
+  }
+
+  private static SsoIdpConfig samlBody() {
+    SsoIdpConfig body = new SsoIdpConfig();
+    body.setType(SsoProviderType.SAML);
+    body.setEntityId("https://idp.example.com/saml");
+    body.setSsoServiceUrl("https://idp.example.com/saml/sso");
+    body.setIdpCertificate("MIICertIdp");
+    return body;
+  }
+
+  @Test
+  void emptyRegistryListsNoProviders() {
+    assertTrue(adaptor.listConfigs().isEmpty());
+    assertNull(adaptor.getConfig("missing"));
+    assertNull(adaptor.testConfig("missing"));
+  }
+
+  @Test
+  void oidcSaveRoundTripPersistsAndRedactsSecret() throws Exception {
+    SsoIdpConfig stored = adaptor.saveConfig("okta", oidcBody());
+
+    assertEquals("okta", stored.getId());
+    assertEquals("okta", stored.getDisplayName());
+    assertEquals(SsoProviderType.OIDC, stored.getType());
+    assertEquals(SsoLoginPolicy.HYBRID, stored.getPolicy());
+    assertEquals(Boolean.TRUE, stored.getBreakGlassLocalAdminEnabled());
+    assertEquals(Boolean.TRUE, stored.getClientSecretConfigured());
+    assertNull(stored.getClientSecret(), "read DTO must never carry the secret");
+    assertEquals("Editor", stored.getClaimRoleMappings().get(0).getRoleName());
+
+    // Encrypted at rest: the registry file must not contain the plaintext secret.
+    String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertFalse(fileText.contains("plain-secret-value"), "plaintext secret leaked to disk");
+    assertTrue(fileText.contains("ENCFAKE:"), "expected fake-cipher ciphertext in registry");
+
+    // Internal decrypt round-trip (login flows #8979/#8980 use this, never REST).
+    assertEquals("plain-secret-value", adaptor.decryptSecrets("okta").orElseThrow().clientSecret());
+
+    SsoIdpConfigAdaptor reloaded =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER);
+    assertEquals(1, reloaded.listConfigs().size());
+    assertEquals("https://idp.example.com", reloaded.getConfig("okta").getIssuer());
+  }
+
+  @Test
+  void secretWhitespaceIsPreservedExactly() throws Exception {
+    // Client secrets are opaque: significant leading/trailing whitespace is part of
+    // the credential and must round-trip byte-for-byte (Codex round-3 P2, #8978).
+    SsoIdpConfig body = oidcBody();
+    body.setClientSecret("  spaced-secret-value  ");
+    adaptor.saveConfig("okta", body);
+
+    assertEquals(
+        "  spaced-secret-value  ", adaptor.decryptSecrets("okta").orElseThrow().clientSecret());
+    String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertFalse(fileText.contains("spaced-secret-value"), "plaintext secret leaked to disk");
+  }
+
+  @Test
+  void oidcUpdateWithBlankSecretKeepsStoredSecret() {
+    adaptor.saveConfig("okta", oidcBody());
+
+    SsoIdpConfig update = oidcBody();
+    update.setClientSecret(null);
+    update.setDisplayName("Okta Prod");
+    SsoIdpConfig stored = adaptor.saveConfig("okta", update);
+
+    assertEquals(Boolean.TRUE, stored.getClientSecretConfigured());
+    assertEquals("plain-secret-value", adaptor.decryptSecrets("okta").orElseThrow().clientSecret());
+    assertEquals("Okta Prod", stored.getDisplayName());
+  }
+
+  @Test
+  void oidcCreateWithoutSecretRejected() {
+    SsoIdpConfig body = oidcBody();
+    body.setClientSecret(" ");
+
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("okta", body));
+    assertTrue(ex.getMessage().contains("clientSecret"));
+    assertTrue(adaptor.listConfigs().isEmpty(), "rejected save must not persist");
+  }
+
+  @Test
+  void oidcMissingIssuerAndClientIdRejected() {
+    SsoIdpConfig noIssuer = oidcBody();
+    noIssuer.setIssuer(null);
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("a", noIssuer));
+
+    SsoIdpConfig noClient = oidcBody();
+    noClient.setClientId("");
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("a", noClient));
+  }
+
+  @Test
+  void nonHttpsNonLocalhostUrlRejectedLocalhostAllowed() {
+    SsoIdpConfig insecure = oidcBody();
+    insecure.setIssuer("http://idp.example.com");
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("okta", insecure));
+
+    SsoIdpConfig userinfo = oidcBody();
+    userinfo.setIssuer("https://user:pass@idp.example.com");
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("okta", userinfo));
+
+    SsoIdpConfig localMock = oidcBody();
+    localMock.setIssuer("http://localhost:8180");
+    assertEquals("http://localhost:8180", adaptor.saveConfig("mock", localMock).getIssuer());
+  }
+
+  @Test
+  void staleOtherProtocolFieldsIgnoredForSelectedProtocol() {
+    // Erlang P2 (#8978): stale hidden fields for the other protocol (e.g. an OIDC issuer
+    // typed before switching the create form to SAML) must not reject a valid
+    // single-protocol save, and must not be stored.
+    SsoIdpConfig saml = samlBody();
+    saml.setIssuer("http://idp.example.com");
+    saml.setAuthorizationEndpoint("not a url");
+    saml.setClientId("stale-client");
+    saml.setClientSecret("stale-secret");
+    SsoIdpConfig storedSaml = adaptor.saveConfig("adfs", saml);
+
+    assertEquals(SsoProviderType.SAML, storedSaml.getType());
+    assertNull(storedSaml.getIssuer());
+    assertNull(storedSaml.getClientId());
+    assertNull(storedSaml.getAuthorizationEndpoint());
+    assertEquals(Boolean.FALSE, storedSaml.getClientSecretConfigured());
+    assertEquals(Boolean.TRUE, adaptor.testConfig("adfs").getValid());
+
+    // Symmetric: a valid OIDC save carrying stale invalid SAML fields also succeeds.
+    SsoIdpConfig oidc = oidcBody();
+    oidc.setEntityId("stale-entity");
+    oidc.setSsoServiceUrl("http://idp.example.com/sso");
+    oidc.setSloServiceUrl("not-a-url");
+    oidc.setSigningCertificate("stale-cert");
+    oidc.setSigningPrivateKey("stale-key");
+    SsoIdpConfig storedOidc = adaptor.saveConfig("okta", oidc);
+
+    assertEquals(SsoProviderType.OIDC, storedOidc.getType());
+    assertNull(storedOidc.getEntityId());
+    assertNull(storedOidc.getSsoServiceUrl());
+    assertNull(storedOidc.getSloServiceUrl());
+    assertNull(storedOidc.getSigningCertificate());
+    assertEquals(Boolean.TRUE, storedOidc.getClientSecretConfigured());
+    assertEquals(Boolean.FALSE, storedOidc.getSigningPrivateKeyConfigured());
+    assertEquals(Boolean.TRUE, adaptor.testConfig("okta").getValid());
+  }
+
+  @Test
+  void samlSaveRequiresEntitySsoUrlAndCertificate() {
+    SsoIdpConfig stored = adaptor.saveConfig("adfs", samlBody());
+    assertEquals(SsoProviderType.SAML, stored.getType());
+    assertEquals(Boolean.FALSE, stored.getSigningPrivateKeyConfigured());
+
+    SsoIdpConfig noCert = samlBody();
+    noCert.setIdpCertificate(null);
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("other", noCert));
+    assertTrue(ex.getMessage().contains("idpCertificate"));
+  }
+
+  @Test
+  void samlSigningPairMustBeSuppliedTogetherAndKeyIsEncrypted() throws Exception {
+    SsoIdpConfig halfPair = samlBody();
+    halfPair.setSigningCertificate("MIICertSp");
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", halfPair));
+
+    SsoIdpConfig full = samlBody();
+    full.setSigningCertificate("MIICertSp");
+    // mkd-code-review[secrets.heuristic]: adjudicated false positive (#8978) — fake
+    // fixture PEM proving the stored file never contains plaintext key material.
+    full.setSigningPrivateKey("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----");
+    SsoIdpConfig stored = adaptor.saveConfig("adfs", full);
+    assertEquals(Boolean.TRUE, stored.getSigningPrivateKeyConfigured());
+    assertNull(stored.getSigningPrivateKey());
+
+    String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertFalse(fileText.contains("BEGIN PRIVATE KEY"), "private key leaked to disk");
+    // mkd-code-review[secrets.heuristic]: adjudicated false positive (#8978) — expected
+    // value of the same fake fixture key asserted above.
+    String expectedKey = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----";
+    assertEquals(
+        expectedKey, adaptor.decryptSecrets("adfs").orElseThrow().signingPrivateKey());
+  }
+
+  @Test
+  void typeChangeOnExistingIdRejected() {
+    adaptor.saveConfig("provider", oidcBody());
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("provider", samlBody()));
+  }
+
+  @Test
+  void blankOrUnsafeIdAndIdMismatchRejected() {
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("  ", oidcBody()));
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("../evil", oidcBody()));
+
+    SsoIdpConfig mismatched = oidcBody();
+    mismatched.setId("other");
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("okta", mismatched));
+  }
+
+  @Test
+  void duplicateAndIncompleteClaimMappingsRejected() {
+    SsoIdpConfig dup = oidcBody();
+    dup.setClaimRoleMappings(
+        List.of(
+            new ClaimRoleMapping("groups", "editors", "Editor"),
+            new ClaimRoleMapping("groups", "editors", "Admin")));
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("okta", dup));
+
+    SsoIdpConfig incomplete = oidcBody();
+    incomplete.setClaimRoleMappings(List.of(new ClaimRoleMapping("groups", null, " ")));
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("okta", incomplete));
+  }
+
+  @Test
+  void deleteRemovesOnlyNamedProviderAndUnknownIs404Untouched() {
+    adaptor.saveConfig("alpha", oidcBody());
+    adaptor.saveConfig("beta", oidcBody());
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> adaptor.deleteConfig("missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+    assertEquals(2, adaptor.listConfigs().size());
+
+    adaptor.deleteConfig("alpha");
+    assertNull(adaptor.getConfig("alpha"));
+    assertEquals(1, adaptor.listConfigs().size());
+  }
+
+  @Test
+  void testConfigReportsCompleteStoredConfig() {
+    adaptor.saveConfig("okta", oidcBody());
+    SsoIdpConfigTestResult ok = adaptor.testConfig("okta");
+    assertEquals(Boolean.TRUE, ok.getValid());
+    assertEquals("okta", ok.getId());
+    assertTrue(ok.getMessages().stream().anyMatch(m -> m.contains("complete")));
+  }
+
+  @Test
+  void seededInvalidRegistryIsFlaggedByTestWithoutThrowing() throws Exception {
+    Files.createDirectories(registryFile.get().getParent());
+    Files.writeString(
+        registryFile.get(),
+        "{\"providers\":{\"broken\":{\"type\":\"OIDC\",\"enabled\":true}}}",
+        StandardCharsets.UTF_8);
+
+    SsoIdpConfigTestResult result = adaptor.testConfig("broken");
+    assertEquals(Boolean.FALSE, result.getValid());
+    assertTrue(result.getMessages().stream().anyMatch(m -> m.contains("issuer")));
+    assertTrue(result.getMessages().stream().anyMatch(m -> m.contains("clientSecret")));
+  }
+
+  @Test
+  void corruptRegistryReadsAsEmpty() throws Exception {
+    Files.writeString(registryFile.get(), "not-json{{{", StandardCharsets.UTF_8);
+    assertTrue(adaptor.listConfigs().isEmpty());
+  }
+
+  @Test
+  void corruptRegistryRefusesMutationsWithoutOverwriting() throws Exception {
+    // Codex round-4 P2 (#8978): a malformed existing registry must never be replaced
+    // from an empty snapshot — that would destroy all providers and secrets.
+    String corrupt = "not-json{{{";
+    Files.writeString(registryFile.get(), corrupt, StandardCharsets.UTF_8);
+
+    WebApplicationException saveEx =
+        assertThrows(WebApplicationException.class, () -> adaptor.saveConfig("okta", oidcBody()));
+    assertEquals(500, saveEx.getResponse().getStatus());
+
+    WebApplicationException deleteEx =
+        assertThrows(WebApplicationException.class, () -> adaptor.deleteConfig("okta"));
+    assertEquals(500, deleteEx.getResponse().getStatus());
+
+    assertEquals(corrupt, Files.readString(registryFile.get(), StandardCharsets.UTF_8));
+  }
+
+  @Test
+  void ipv6LoopbackHttpIssuerAccepted() {
+    // Codex round-4 P2 (#8978): URI.getHost() retains IPv6 brackets ("[::1]").
+    SsoIdpConfig body = oidcBody();
+    body.setIssuer("http://[::1]:8180");
+    assertEquals("http://[::1]:8180", adaptor.saveConfig("mock6", body).getIssuer());
+  }
+
+  @Test
+  void concurrentSavesDoNotLoseUpdates() throws Exception {
+    // Codex P2 (#8978): without transaction locking, concurrent saves read independent
+    // snapshots and the last writer silently drops the others' providers.
+    int threads = 4;
+    int perThread = 15;
+    java.util.concurrent.ExecutorService pool =
+        java.util.concurrent.Executors.newFixedThreadPool(threads);
+    java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+    java.util.List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+    try {
+      for (int t = 0; t < threads; t++) {
+        final int threadIndex = t;
+        futures.add(
+            pool.submit(
+                () -> {
+                  start.await();
+                  for (int i = 0; i < perThread; i++) {
+                    adaptor.saveConfig("p" + threadIndex + "-" + i, oidcBody());
+                  }
+                  return null;
+                }));
+      }
+      start.countDown();
+      for (java.util.concurrent.Future<?> f : futures) {
+        f.get();
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+    assertEquals(threads * perThread, adaptor.listConfigs().size());
+  }
+
+  @Test
+  void nonAdminRejectedOnEveryMethod() {
+    SsoIdpConfigAdaptor denied =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> false, FAKE_CIPHER);
+
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, denied::listConfigs)
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, () -> denied.getConfig("okta"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, () -> denied.saveConfig("okta", oidcBody()))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, () -> denied.deleteConfig("okta"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, () -> denied.testConfig("okta"))
+            .getResponse()
+            .getStatus());
+    assertTrue(adaptor.listConfigs().isEmpty(), "denied writes must not persist");
+  }
+
+  @Test
+  void rotationReencryptsSecretsUnderNewKey() throws Exception {
+    // Two-generation fake cipher (Codex round-5 P2, #8978): V1 encrypts with ENC1:,
+    // V2 encrypts with ENC2: but still decrypts ENC1: (PSEncryptor old-key fallback).
+    java.util.function.Function<String, String> decode =
+        ct -> {
+          int colon = ct.indexOf(':');
+          return new String(
+              Base64.getDecoder().decode(ct.substring(colon + 1)), StandardCharsets.UTF_8);
+        };
+    SsoIdpConfigAdaptor.SecretCipher cipherV1 =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            return "ENC1:"
+                + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return ciphertext == null ? null : decode.apply(ciphertext);
+          }
+        };
+    SsoIdpConfigAdaptor.SecretCipher cipherV2 =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            return "ENC2:"
+                + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return ciphertext == null ? null : decode.apply(ciphertext);
+          }
+        };
+
+    SsoIdpConfigAdaptor before =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, cipherV1);
+    before.saveConfig("okta", oidcBody());
+    assertTrue(
+        Files.readString(registryFile.get(), StandardCharsets.UTF_8).contains("ENC1:"));
+
+    SsoIdpConfigAdaptor after =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, cipherV2);
+    after.rotateSecrets();
+
+    String rotated = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertTrue(rotated.contains("ENC2:"), "secrets must be re-encrypted under the new key");
+    assertFalse(rotated.contains("ENC1:"), "old-key ciphertext must not survive rotation");
+    assertEquals(
+        "plain-secret-value", after.decryptSecrets("okta").orElseThrow().clientSecret());
+  }
+
+  @Test
+  void rotationListenerReencryptsAsynchronously() throws Exception {
+    // Codex round-6 P1 (#8978): the listener runs on the PSEncryptor rotation thread,
+    // which holds the PSEncryptor class monitor. It must return promptly (async
+    // hand-off) instead of blocking on registryLock (lock-order inversion/deadlock),
+    // while still re-encrypting shortly after.
+    java.util.function.Function<String, String> decode =
+        ct -> {
+          int colon = ct.indexOf(':');
+          return new String(
+              Base64.getDecoder().decode(ct.substring(colon + 1)), StandardCharsets.UTF_8);
+        };
+    SsoIdpConfigAdaptor.SecretCipher cipherV1 =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            return "ENC1:"
+                + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return ciphertext == null ? null : decode.apply(ciphertext);
+          }
+        };
+    SsoIdpConfigAdaptor.SecretCipher cipherV2 =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            return "ENC2:"
+                + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return ciphertext == null ? null : decode.apply(ciphertext);
+          }
+        };
+
+    new SsoIdpConfigAdaptor(registryFile::get, () -> true, cipherV1).saveConfig("okta", oidcBody());
+    SsoIdpConfigAdaptor after =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, cipherV2);
+
+    long started = System.nanoTime();
+    after.onSecureKeyRotation(null);
+    long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+    assertTrue(elapsedMs < 2000, "rotation listener must not block, took " + elapsedMs + "ms");
+
+    long deadline = System.currentTimeMillis() + 10_000;
+    String text = "";
+    while (System.currentTimeMillis() < deadline) {
+      text = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+      if (text.contains("ENC2:")) {
+        break;
+      }
+      Thread.sleep(50);
+    }
+    assertTrue(text.contains("ENC2:"), "async rotation must re-encrypt stored secrets");
+    assertFalse(text.contains("ENC1:"));
+  }
+
+  @Test
+  void startupReconciliationMigratesOldKeySecrets() throws Exception {
+    // Codex round-7 P2 (#8978): a rotation flag consumed during PSEncryptor.loadKey at
+    // startup notifies before this listener registers. The post-registration reconcile
+    // must migrate V1 ciphertexts under V2 before the old key is discarded.
+    java.util.function.Function<String, String> decode =
+        ct -> {
+          int colon = ct.indexOf(':');
+          return new String(
+              Base64.getDecoder().decode(ct.substring(colon + 1)), StandardCharsets.UTF_8);
+        };
+    SsoIdpConfigAdaptor.SecretCipher cipherV1 =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            return "ENC1:"
+                + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return ciphertext == null ? null : decode.apply(ciphertext);
+          }
+        };
+    SsoIdpConfigAdaptor.SecretCipher cipherV2 =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            return "ENC2:"
+                + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return ciphertext == null ? null : decode.apply(ciphertext);
+          }
+        };
+
+    new SsoIdpConfigAdaptor(registryFile::get, () -> true, cipherV1).saveConfig("okta", oidcBody());
+    SsoIdpConfigAdaptor restarted =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, cipherV2);
+    restarted.reconcileAfterRegistration();
+
+    String text = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertTrue(text.contains("ENC2:"));
+    assertFalse(text.contains("ENC1:"));
+    assertEquals(
+        "plain-secret-value", restarted.decryptSecrets("okta").orElseThrow().clientSecret());
+  }
+
+  @Test
+  void encryptionFailureFailsClosedWithoutPersistingPlaintext() throws Exception {
+    SsoIdpConfigAdaptor.SecretCipher broken =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            throw new IllegalStateException("no key");
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return null;
+          }
+        };
+    SsoIdpConfigAdaptor failing =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, broken);
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> failing.saveConfig("okta", oidcBody()));
+    assertEquals(500, ex.getResponse().getStatus());
+    assertTrue(adaptor.listConfigs().isEmpty());
+    if (Files.isRegularFile(registryFile.get())) {
+      assertFalse(
+          Files.readString(registryFile.get(), StandardCharsets.UTF_8)
+              .contains("plain-secret-value"));
+    }
+  }
+}

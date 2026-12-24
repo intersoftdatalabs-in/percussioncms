@@ -1,0 +1,194 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.rest.sso;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.percussion.rest.JacksonContextResolver;
+import tools.jackson.databind.ObjectMapper;
+import jakarta.ws.rs.WebApplicationException;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+@Tag("UnitTest")
+public class SsoIdpConfigsResourceTest {
+
+  private ISsoIdpConfigAdaptor adaptor;
+  private SsoIdpConfigsResource resource;
+
+  @BeforeEach
+  public void setUp() {
+    adaptor = mock(ISsoIdpConfigAdaptor.class);
+    resource = new SsoIdpConfigsResource(adaptor);
+  }
+
+  private static SsoIdpConfig config(String id) {
+    SsoIdpConfig cfg = new SsoIdpConfig();
+    cfg.setId(id);
+    cfg.setType(SsoProviderType.OIDC);
+    cfg.setIssuer("https://idp.example.com");
+    cfg.setClientId("cms");
+    cfg.setClientSecretConfigured(true);
+    return cfg;
+  }
+
+  @Test
+  public void listConfigsDelegatesToAdaptor() {
+    when(adaptor.listConfigs()).thenReturn(List.of(config("okta")));
+
+    List<SsoIdpConfig> out = resource.listConfigs();
+
+    assertEquals(1, out.size());
+    assertEquals("okta", out.get(0).getId());
+    // Secrets are write-only: the read DTO must never carry the secret value.
+    assertNull(out.get(0).getClientSecret());
+    verify(adaptor).listConfigs();
+  }
+
+  @Test
+  public void listConfigsForbiddenPreserved() {
+    when(adaptor.listConfigs())
+        .thenThrow(new WebApplicationException("Admin required", 403));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.listConfigs());
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void listConfigsWithoutInjectionIs503() {
+    SsoIdpConfigsResource bare = new SsoIdpConfigsResource();
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, bare::listConfigs);
+    assertEquals(503, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void getConfigMissingIs404() {
+    when(adaptor.getConfig(eq("missing"))).thenReturn(null);
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getConfig("missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void getConfigInvalidIdIs400() {
+    when(adaptor.getConfig(eq("../evil")))
+        .thenThrow(new IllegalArgumentException("Invalid identity provider id"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getConfig("../evil"));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void saveConfigDelegatesAndReturnsStored() {
+    SsoIdpConfig body = config("okta");
+    body.setClientSecret("s3cr3t-value");
+    when(adaptor.saveConfig(eq("okta"), any())).thenReturn(config("okta"));
+
+    SsoIdpConfig out = resource.saveConfig("okta", body);
+
+    assertEquals("okta", out.getId());
+    assertNull(out.getClientSecret());
+    verify(adaptor).saveConfig(eq("okta"), any());
+  }
+
+  @Test
+  public void saveConfigValidationIs400() {
+    when(adaptor.saveConfig(eq("okta"), any()))
+        .thenThrow(new IllegalArgumentException("OIDC issuer is required"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.saveConfig("okta", config("okta")));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void saveConfigNullBodyIs400() {
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.saveConfig("okta", null));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void deleteConfigReturns204() {
+    assertEquals(204, resource.deleteConfig("okta").getStatus());
+    verify(adaptor).deleteConfig("okta");
+  }
+
+  @Test
+  public void deleteConfigUnknownIs404() {
+    doThrow(new WebApplicationException("not found", 404)).when(adaptor).deleteConfig("missing");
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.deleteConfig("missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  /**
+   * Production wire contract (#8978 Codex P1): the CXF {@link JacksonContextResolver} mapper
+   * unwraps the {@code SsoIdpConfig} root on PUT and wraps it on reads, and the write-only
+   * secret must never serialize. A flat PUT body (or a leaked secret) fails here.
+   */
+  @Test
+  public void wireContractWrappedPutAndSecretNeverSerialized() throws Exception {
+    ObjectMapper mapper = new JacksonContextResolver().getContext(SsoIdpConfig.class);
+
+    String putJson =
+        "{\"SsoIdpConfig\":{\"id\":\"okta\",\"type\":\"OIDC\","
+            + "\"issuer\":\"https://idp.example.com\",\"clientId\":\"cms\","
+            + "\"clientSecret\":\"wire-secret-value\"}}";
+    SsoIdpConfig decoded = mapper.readValue(putJson, SsoIdpConfig.class);
+    assertEquals("okta", decoded.getId());
+    assertEquals("wire-secret-value", decoded.getClientSecret());
+
+    SsoIdpConfig readBack = config("okta");
+    readBack.setClientSecret("wire-secret-value");
+    String readJson = mapper.writeValueAsString(readBack);
+    assertEquals(true, readJson.contains("\"SsoIdpConfig\""), readJson);
+    assertEquals(false, readJson.contains("wire-secret-value"), readJson);
+    assertEquals(false, readJson.contains("\"clientSecret\":"), readJson);
+    assertEquals(true, readJson.contains("\"clientSecretConfigured\":true"), readJson);
+  }
+
+  @Test
+  public void testConfigDelegatesAndMissingIs404() {
+    SsoIdpConfigTestResult expected = new SsoIdpConfigTestResult();
+    expected.setId("okta");
+    expected.setType(SsoProviderType.OIDC);
+    expected.setValid(true);
+    when(adaptor.testConfig(eq("okta"))).thenReturn(expected);
+    when(adaptor.testConfig(eq("missing"))).thenReturn(null);
+
+    assertEquals(true, resource.testConfig("okta").getValid());
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.testConfig("missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+}

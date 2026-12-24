@@ -1188,6 +1188,16 @@ export const PATHS = {
   get AUTH_ADMIN_RECOVERY() {
     return `${SERVICES_ROOT}/auth/admin/recovery`;
   },
+  /**
+   * SSO identity-provider configurations (#8978, parent #8977 Track A).
+   * {@code /services/sso/idp-configs} — Admin only; secrets write-only/encrypted at rest.
+   */
+  get SSO_IDP_CONFIGS() {
+    return `${SERVICES_ROOT}/sso/idp-configs`;
+  },
+  ssoIdpConfig(id: string) {
+    return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}`;
+  },
   /** Package Manager CXF JAX-RS endpoints (deployer PSPackageService, #8046 / #8052). */
   get PKGMGT_PACKAGES() {
     return `${SERVICES_ROOT}/pkgmgt/packages.json`;

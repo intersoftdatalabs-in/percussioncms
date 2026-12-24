@@ -149,6 +149,8 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <ref bean="restExplorerItemIdentityResource" />
             <!-- #8175 Admin server console command execution (missing → CXF 404) -->
             <ref bean="restServerConsoleResource" />
+            <!-- #8978 SSO identity provider configuration (missing → CXF 404) -->
+            <ref bean="restSsoIdpConfigsResource" />
         </jaxrs:serviceBeans>
         <jaxrs:extensionMappings>
             <entry key="json" value="application/json" />

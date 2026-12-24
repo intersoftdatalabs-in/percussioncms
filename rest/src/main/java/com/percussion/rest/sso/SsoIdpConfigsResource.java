@@ -1,0 +1,244 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.rest.sso;
+
+import com.percussion.system.utils.PSSiteManageBean;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.xml.bind.annotation.XmlRootElement;
+import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
+
+/**
+ * SSO identity-provider configuration (#8978, parent #8977 Track A).
+ *
+ * <p>Admin-only CRUD + local configuration test for OIDC and SAML 2.0 providers. There is no
+ * Workbench twin for IdP configuration, so the sitemanage adaptor ({@code SsoIdpConfigAdaptor})
+ * is the documented system owner: configurations persist in a JSON registry with secrets
+ * encrypted at rest ({@code PSEncryptor}) and are never returned on read.
+ */
+@PSSiteManageBean(value = "restSsoIdpConfigsResource")
+@Path("/sso/idp-configs")
+@XmlRootElement
+@Tag(
+    name = "SSO identity providers",
+    description = "OIDC and SAML 2.0 identity provider configurations (Admin; secrets write-only)")
+public class SsoIdpConfigsResource {
+
+  private final ISsoIdpConfigAdaptor adaptor;
+
+  /**
+   * No-arg constructor for bean-discovery edge cases. Production uses {@link
+   * #SsoIdpConfigsResource(ISsoIdpConfigAdaptor)}; endpoint methods call {@link
+   * #requireAdaptor()}.
+   */
+  public SsoIdpConfigsResource() {
+    this.adaptor = null;
+  }
+
+  @Autowired
+  public SsoIdpConfigsResource(ISsoIdpConfigAdaptor adaptor) {
+    this.adaptor = adaptor;
+  }
+
+  @GET
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List SSO identity provider configurations",
+      description = "Admin. Secrets are redacted; only *Configured flags indicate stored secrets.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    array = @ArraySchema(schema = @Schema(implementation = SsoIdpConfig.class)))),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public List<SsoIdpConfig> listConfigs() {
+    try {
+      List<SsoIdpConfig> list = requireAdaptor().listConfigs();
+      return list != null ? list : List.of();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @GET
+  @Path("/{id}")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Get one SSO identity provider configuration",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = SsoIdpConfig.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid provider id"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SsoIdpConfig getConfig(@PathParam("id") String id) {
+    try {
+      SsoIdpConfig config = requireAdaptor().getConfig(id);
+      if (config == null) {
+        throw new WebApplicationException("Identity provider not found", 404);
+      }
+      return config;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @PUT
+  @Path("/{id}")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Create or replace one SSO identity provider configuration",
+      description =
+          "Admin. PUT creates or replaces the named provider. Secret fields (clientSecret,"
+              + " signingPrivateKey) are write-only and encrypted at rest; a blank secret on"
+              + " update keeps the stored value. A body id, when present, must match the path id."
+              + " The provider type cannot change on an existing id (delete and recreate).",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Stored (secrets redacted)",
+            content = @Content(schema = @Schema(implementation = SsoIdpConfig.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid id or configuration"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SsoIdpConfig saveConfig(@PathParam("id") String id, SsoIdpConfig body) {
+    try {
+      if (body == null) {
+        throw new IllegalArgumentException("body is required");
+      }
+      return requireAdaptor().saveConfig(id, body);
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
+  @DELETE
+  @Path("/{id}")
+  @Operation(
+      summary = "Delete one SSO identity provider configuration",
+      description =
+          "Admin. Atomically removes the named provider. Unknown ids are 404 and leave the"
+              + " registry unchanged; the response has no body.",
+      responses = {
+        @ApiResponse(responseCode = "204", description = "Deleted"),
+        @ApiResponse(responseCode = "400", description = "Invalid provider id"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public Response deleteConfig(@PathParam("id") String id) {
+    try {
+      requireAdaptor().deleteConfig(id);
+      return Response.noContent().build();
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  @POST
+  @Path("/{id}/test")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Test one stored SSO identity provider configuration",
+      description =
+          "Admin. Local configuration test: required fields, URL shape, secret presence, and"
+              + " claim-mapping sanity. No IdP network call is made; live OIDC/SAML sign-in"
+              + " handshakes are covered by the follow-on login slices.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Test outcome",
+            content =
+                @Content(schema = @Schema(implementation = SsoIdpConfigTestResult.class))),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SsoIdpConfigTestResult testConfig(@PathParam("id") String id) {
+    try {
+      SsoIdpConfigTestResult result = requireAdaptor().testConfig(id);
+      if (result == null) {
+        throw new WebApplicationException("Identity provider not found", 404);
+      }
+      return result;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
+  /**
+   * Map adaptor write failures to HTTP status. Admin 403 and not-found 404 are already {@link
+   * WebApplicationException}s from the adaptor when applicable.
+   */
+  static WebApplicationException mapWriteFailure(RuntimeException e) {
+    if (e instanceof WebApplicationException wae) {
+      return wae;
+    }
+    if (e instanceof IllegalArgumentException) {
+      return new WebApplicationException(e.getMessage(), 400);
+    }
+    return new WebApplicationException(e, 500);
+  }
+
+  private ISsoIdpConfigAdaptor requireAdaptor() {
+    if (adaptor == null) {
+      throw new WebApplicationException(
+          "SSO identity provider adaptor not configured",
+          jakarta.ws.rs.core.Response.Status.SERVICE_UNAVAILABLE);
+    }
+    return adaptor;
+  }
+}

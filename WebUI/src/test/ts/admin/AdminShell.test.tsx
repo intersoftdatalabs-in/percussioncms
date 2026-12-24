@@ -68,6 +68,12 @@ vi.mock("../../../main/ts/workflowAdmin/category/CategoriesSection", () => ({
   ),
 }));
 
+vi.mock("../../../main/ts/admin/sso/SsoIdpSection", () => ({
+  SsoIdpSection: () => (
+    <div data-testid="perc-sso-idp-section">SSO Providers Content</div>
+  ),
+}));
+
 function renderShell(ui: React.ReactElement) {
   return render(
     <MemoryRouter basename="/cm/app" initialEntries={["/cm/app/admin"]}>
@@ -109,6 +115,7 @@ describe("AdminShell", () => {
     expect(screen.getByTestId("tab-roles")).toBeDefined();
     expect(screen.getByTestId("tab-users")).toBeDefined();
     expect(screen.getByTestId("tab-categories")).toBeDefined();
+    expect(screen.getByTestId("tab-sso")).toBeDefined();
   });
 
   it("switches tabs when nav buttons are clicked", () => {
@@ -160,5 +167,9 @@ describe("AdminShell", () => {
 
     fireEvent.click(screen.getByTestId("tab-categories"));
     expect(screen.getByTestId("perc-categories-section")).toBeDefined();
+
+    fireEvent.click(screen.getByTestId("tab-sso"));
+    expect(screen.getByTestId("perc-sso-idp-section")).toBeDefined();
+    expect(screen.queryByTestId("perc-categories-section")).toBeNull();
   });
 });

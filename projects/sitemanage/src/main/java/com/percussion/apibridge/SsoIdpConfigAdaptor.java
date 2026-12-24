@@ -1,0 +1,1158 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.apibridge;
+
+import com.percussion.rest.sso.ClaimRoleMapping;
+import com.percussion.rest.sso.ISsoIdpConfigAdaptor;
+import com.percussion.rest.sso.SsoIdpConfig;
+import com.percussion.rest.sso.SsoIdpConfigTestResult;
+import com.percussion.rest.sso.SsoLoginPolicy;
+import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.security.PSEncryptor;
+import com.percussion.security.PSEncryptionException;
+import com.percussion.server.PSServer;
+import com.percussion.share.service.exception.PSDataServiceException;
+import com.percussion.system.utils.PSSiteManageBean;
+import com.percussion.user.data.PSCurrentUser;
+import com.percussion.user.service.IPSUserService;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response;
+import java.beans.PropertyChangeEvent;
+import java.io.File;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * SSO identity-provider configuration registry (#8978, parent #8977 Track A).
+ *
+ * <p>There is no Workbench twin for IdP configuration (no {@code IPS*DesignWs} owns it), so this
+ * adaptor is the documented ALT system owner: provider configurations persist in a JSON registry
+ * under the install tree ({@code rxconfig/SsoIdp/idp-configs.json} below the Rx dir), resolved
+ * with portable NIO {@link Path} APIs — the same pattern as {@link ApiKeyScopeAdaptor}.
+ *
+ * <p>Secret handling is fail-closed: client secrets and SAML signing private keys are encrypted
+ * with {@link PSEncryptor} (AES, key under {@code rxconfig/secure}) before they reach the
+ * registry file, are never returned by the REST DTOs, and a failure to encrypt aborts the save
+ * instead of falling back to plaintext. Writes are atomic (temp file + move); corrupted registries
+ * read as empty (logged); every method requires the Admin role (403 otherwise).
+ */
+@PSSiteManageBean
+@Lazy
+public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
+
+  private static final Logger log = LogManager.getLogger(SsoIdpConfigAdaptor.class);
+
+  static final String ADMIN_REQUIRED_LIST = "Admin role required to browse SSO identity providers";
+  static final String ADMIN_REQUIRED_WRITE = "Admin role required to update SSO identity providers";
+  static final String ADMIN_REQUIRED_DELETE = "Admin role required to delete SSO identity providers";
+  static final String ADMIN_REQUIRED_TEST = "Admin role required to test SSO identity providers";
+  static final String INVALID_ID = "Invalid identity provider id";
+  static final String ID_MISMATCH = "Body id must match the path identity provider id";
+  static final String PROVIDER_NOT_FOUND = "Identity provider not found";
+  static final String TYPE_CHANGE_FORBIDDEN =
+      "Identity provider type cannot be changed; delete and recreate the provider";
+
+  /** Provider ids are registry keys: start with a letter, then letters/digits/dash/dot. */
+  private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z][A-Za-z0-9_.-]{0,63}");
+
+  static final String REGISTRY_DIR_NAME = "SsoIdp";
+  static final String REGISTRY_FILE_NAME = "idp-configs.json";
+
+  private static final int MAX_TEXT_LENGTH = 1024;
+  private static final int MAX_CERT_LENGTH = 16384;
+  private static final int MAX_SECRET_LENGTH = 4096;
+  private static final int MAX_MAPPINGS = 100;
+  private static final int MAX_URL_LENGTH = 2048;
+
+  private static final ObjectMapper MAPPER = JsonMapper.builder().build();
+
+  private final Supplier<Path> registryFile;
+  private final BooleanSupplier adminChecker;
+  private final SecretCipher cipher;
+
+  /**
+   * Serializes registry read-modify-write transactions (save/delete). Atomic file replacement
+   * alone loses concurrent updates: two saves can read independent snapshots and the last writer
+   * wins, silently dropping the other's provider (Codex P2, #8978).
+   */
+  private final Object registryLock = new Object();
+
+  /** Injected by Spring in production; unused when {@link #adminChecker} is overridden in tests. */
+  @Autowired(required = false)
+  private IPSUserService userService;
+
+  private static final AtomicBoolean ROTATION_LISTENER_REGISTERED = new AtomicBoolean(false);
+
+  public SsoIdpConfigAdaptor() {
+    this(SsoIdpConfigAdaptor::defaultRegistryFile, null, new PsEncryptorCipher());
+    registerRotationListenerOnce();
+  }
+
+  /**
+   * Registers the secure-key rotation listener exactly once (peer pattern: {@code
+   * PSPubServerService} / {@code PSItemService}). {@link PSEncryptor#encryptString} does not
+   * re-encrypt on rotation by itself — after two rotations neither key could decrypt this
+   * registry — so the listener re-encrypts stored secrets when the key changes (#8978).
+   */
+  private void registerRotationListenerOnce() {
+    if (!ROTATION_LISTENER_REGISTERED.compareAndSet(false, true)) {
+      return;
+    }
+    try {
+      PSEncryptor encryptor = PSEncryptor.getInstance("AES", PsEncryptorCipher.secureDir());
+      encryptor.addPropertyChangeListener(this::onSecureKeyRotation);
+      // Startup rotation fires inside loadKey during getInstance(), before this listener
+      // existed, stranding registry secrets under the previous key (discarded at the next
+      // rotation). Reconcile once after registration (Codex round-7 P2, #8978).
+      reconcileAfterRegistration();
+    } catch (RuntimeException e) {
+      ROTATION_LISTENER_REGISTERED.set(false);
+      log.error("Failed to register SSO secure-key rotation listener", e);
+    }
+  }
+
+  /**
+   * One-time post-registration migration: decrypt (current key, previous-key fallback) and
+   * re-encrypt under the current key, exactly like a rotation notification. Idempotent when no
+   * startup rotation occurred (ciphertexts churn once; file contents unchanged in meaning).
+   */
+  void reconcileAfterRegistration() {
+    try {
+      rotateSecrets();
+    } catch (RuntimeException e) {
+      log.error("SSO startup secret reconciliation failed", e);
+    }
+  }
+
+  /**
+   * Single daemon thread for rotation re-encryption. The listener must never block the rotating
+   * {@code PSEncryptor} thread on {@link #registryLock}: a concurrent save holds {@code
+   * registryLock} while encryption acquires the {@code PSEncryptor} class monitor, so a
+   * synchronous listener waiting on {@code registryLock} inverts the lock order and deadlocks
+   * (Codex round-6 P1, #8978). Submitting asynchronously breaks the cycle — the encryptor thread
+   * returns immediately, and old-key decryption remains available until re-encryption lands.
+   */
+  private static final java.util.concurrent.ExecutorService ROTATION_EXECUTOR =
+      java.util.concurrent.Executors.newSingleThreadExecutor(
+          runnable -> {
+            Thread thread = new Thread(runnable, "sso-idp-key-rotation");
+            thread.setDaemon(true);
+            return thread;
+          });
+
+  void onSecureKeyRotation(PropertyChangeEvent event) {
+    ROTATION_EXECUTOR.submit(
+        () -> {
+          try {
+            rotateSecrets();
+          } catch (RuntimeException e) {
+            log.error("SSO secure-key rotation re-encryption failed", e);
+          }
+        });
+  }
+
+  /**
+   * Re-encrypts every stored secret under the current key. During rotation notification {@code
+   * PSEncryptor.decryptString} still resolves the previous key, so decrypt-then-encrypt migrates
+   * ciphertexts atomically (single registry write under {@link #registryLock}). Providers whose
+   * secrets fail to decrypt are left untouched and logged; others still rotate.
+   */
+  void rotateSecrets() {
+    synchronized (registryLock) {
+      Map<String, StoredIdp> registry = readRegistryStrict();
+      Map<String, StoredIdp> rotated = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      boolean changed = false;
+      for (Map.Entry<String, StoredIdp> e : registry.entrySet()) {
+        StoredIdp stored = e.getValue();
+        try {
+          String clientSecret = decryptSecret(stored.encryptedClientSecret(), "client secret");
+          String signingKey =
+              decryptSecret(stored.encryptedSigningPrivateKey(), "signing private key");
+          String encryptedClientSecret =
+              clientSecret == null ? stored.encryptedClientSecret() : cipher.encrypt(clientSecret);
+          String encryptedSigningKey =
+              signingKey == null
+                  ? stored.encryptedSigningPrivateKey()
+                  : cipher.encrypt(signingKey);
+          if (!java.util.Objects.equals(encryptedClientSecret, stored.encryptedClientSecret())
+              || !java.util.Objects.equals(encryptedSigningKey, stored.encryptedSigningPrivateKey())) {
+            changed = true;
+          }
+          rotated.put(
+              e.getKey(), stored.withSecrets(encryptedClientSecret, encryptedSigningKey));
+        } catch (RuntimeException ex) {
+          log.error(
+              "SSO secure-key rotation: failed to re-encrypt provider {}, leaving stored secrets untouched",
+              e.getKey(),
+              ex);
+          rotated.put(e.getKey(), stored);
+        }
+      }
+      if (changed) {
+        writeRegistry(rotated);
+      }
+    }
+  }
+
+  /** Package-visible for tests. */
+  SsoIdpConfigAdaptor(Supplier<Path> registryFile, BooleanSupplier adminChecker) {
+    this(registryFile, adminChecker, new PsEncryptorCipher());
+  }
+
+  /** Package-visible for tests with an explicit cipher (fake/round-trip). */
+  SsoIdpConfigAdaptor(Supplier<Path> registryFile, BooleanSupplier adminChecker, SecretCipher cipher) {
+    this.registryFile =
+        registryFile != null ? registryFile : SsoIdpConfigAdaptor::defaultRegistryFile;
+    this.adminChecker = adminChecker != null ? adminChecker : this::isCurrentUserAdmin;
+    this.cipher = cipher != null ? cipher : new PsEncryptorCipher();
+  }
+
+  @Override
+  public List<SsoIdpConfig> listConfigs() {
+    requireAdmin(ADMIN_REQUIRED_LIST);
+    List<SsoIdpConfig> out = new ArrayList<>();
+    for (Map.Entry<String, StoredIdp> e : readRegistry().entrySet()) {
+      out.add(toWire(e.getKey(), e.getValue()));
+    }
+    out.sort(Comparator.comparing(SsoIdpConfig::getId, String.CASE_INSENSITIVE_ORDER));
+    return out;
+  }
+
+  @Override
+  public SsoIdpConfig getConfig(String id) {
+    requireAdmin(ADMIN_REQUIRED_LIST);
+    String key = normalizeId(id);
+    StoredIdp stored = readRegistry().get(key);
+    return stored == null ? null : toWire(key, stored);
+  }
+
+  @Override
+  public SsoIdpConfig saveConfig(String id, SsoIdpConfig body) {
+    requireAdmin(ADMIN_REQUIRED_WRITE);
+    String key = normalizeId(id);
+    if (body == null) {
+      throw new IllegalArgumentException("body is required");
+    }
+    String bodyId = body.getId();
+    if (bodyId != null && !bodyId.isBlank() && !bodyId.trim().equalsIgnoreCase(key)) {
+      throw new IllegalArgumentException(ID_MISMATCH);
+    }
+    if (body.getType() == null) {
+      throw new IllegalArgumentException("type is required (OIDC or SAML)");
+    }
+
+    synchronized (registryLock) {
+      return saveConfigLocked(key, body);
+    }
+  }
+
+  private SsoIdpConfig saveConfigLocked(String key, SsoIdpConfig body) {
+    Map<String, StoredIdp> registry = readRegistryStrict();
+    StoredIdp existing = registry.get(key);
+    if (existing != null && existing.type() != body.getType()) {
+      throw new IllegalArgumentException(TYPE_CHANGE_FORBIDDEN);
+    }
+
+    boolean oidc = body.getType() == SsoProviderType.OIDC;
+
+    // Effective secrets: a newly supplied secret wins; blank keeps the stored ciphertext.
+    // Only the selected protocol's secret is kept — a stale secret supplied for the other
+    // protocol is dropped, never encrypted or stored (Erlang P2, #8978).
+    String newClientSecret = blankToNull(body.getClientSecret());
+    String newSigningKey = blankToNull(body.getSigningPrivateKey());
+    String encryptedClientSecret =
+        !oidc
+            ? null
+            : newClientSecret != null
+                ? encryptSecret(newClientSecret, "client secret")
+                : (existing != null ? existing.encryptedClientSecret() : null);
+    String encryptedSigningKey =
+        oidc
+            ? null
+            : newSigningKey != null
+                ? encryptSecret(newSigningKey, "signing private key")
+                : (existing != null ? existing.encryptedSigningPrivateKey() : null);
+
+    // Inactive-protocol fields are dropped without validation or storage: a stale hidden
+    // value typed for the other protocol (e.g. an OIDC issuer before switching to SAML)
+    // must not reject an otherwise valid single-protocol save (Erlang P2, #8978).
+    StoredIdp candidate =
+        new StoredIdp(
+            cleanText(body.getDisplayName(), "displayName", MAX_TEXT_LENGTH, key),
+            body.getType(),
+            Boolean.TRUE.equals(body.getEnabled()),
+            body.getPolicy() != null ? body.getPolicy() : SsoLoginPolicy.HYBRID,
+            body.getBreakGlassLocalAdminEnabled() == null
+                ? true
+                : body.getBreakGlassLocalAdminEnabled(),
+            Boolean.TRUE.equals(body.getJitProvisioningEnabled()),
+            cleanText(oidc ? body.getIssuer() : null, "issuer", MAX_URL_LENGTH, null),
+            cleanText(oidc ? body.getClientId() : null, "clientId", MAX_TEXT_LENGTH, null),
+            encryptedClientSecret,
+            cleanUrl(oidc ? body.getAuthorizationEndpoint() : null, "authorizationEndpoint"),
+            cleanUrl(oidc ? body.getTokenEndpoint() : null, "tokenEndpoint"),
+            cleanUrl(oidc ? body.getJwksUri() : null, "jwksUri"),
+            cleanUrl(oidc ? body.getUserInfoEndpoint() : null, "userInfoEndpoint"),
+            cleanUrl(oidc ? body.getEndSessionEndpoint() : null, "endSessionEndpoint"),
+            cleanUrl(oidc ? body.getRedirectUri() : null, "redirectUri"),
+            cleanScopes(oidc ? body.getScopes() : null),
+            cleanText(oidc ? null : body.getEntityId(), "entityId", MAX_TEXT_LENGTH, null),
+            cleanUrl(oidc ? null : body.getSsoServiceUrl(), "ssoServiceUrl"),
+            cleanUrl(oidc ? null : body.getSloServiceUrl(), "sloServiceUrl"),
+            cleanText(oidc ? null : body.getIdpCertificate(), "idpCertificate", MAX_CERT_LENGTH, null),
+            cleanText(
+                oidc ? null : body.getSigningCertificate(),
+                "signingCertificate",
+                MAX_CERT_LENGTH,
+                null),
+            encryptedSigningKey,
+            cleanMappings(body.getClaimRoleMappings()));
+
+    validateForSave(candidate);
+
+    registry.put(key, candidate);
+    writeRegistry(registry);
+    return toWire(key, candidate);
+  }
+
+  @Override
+  public void deleteConfig(String id) {
+    requireAdmin(ADMIN_REQUIRED_DELETE);
+    String key = normalizeId(id);
+    synchronized (registryLock) {
+      Map<String, StoredIdp> registry = readRegistryStrict();
+      // Remove before writing: an unknown id leaves the registry file untouched (404, fail
+      // closed) instead of rewriting it. Inside registryLock so a concurrent save cannot be
+      // undone by a stale snapshot (Codex P2, #8978).
+      if (registry.remove(key) == null) {
+        throw new WebApplicationException(PROVIDER_NOT_FOUND, Response.Status.NOT_FOUND);
+      }
+      writeRegistry(registry);
+    }
+  }
+
+  @Override
+  public SsoIdpConfigTestResult testConfig(String id) {
+    requireAdmin(ADMIN_REQUIRED_TEST);
+    String key = normalizeId(id);
+    StoredIdp stored = readRegistry().get(key);
+    if (stored == null) {
+      return null;
+    }
+    List<String> problems = collectProblems(stored);
+    SsoIdpConfigTestResult result = new SsoIdpConfigTestResult();
+    result.setId(key);
+    result.setType(stored.type());
+    result.setValid(problems.isEmpty());
+    List<String> messages = new ArrayList<>(problems);
+    if (problems.isEmpty()) {
+      messages.add("Configuration is complete. Live sign-in handshake is not attempted here.");
+    }
+    if (!Boolean.TRUE.equals(stored.enabled())) {
+      messages.add("Provider is disabled and will not be offered at sign-in.");
+    }
+    result.setMessages(messages);
+    return result;
+  }
+
+  /**
+   * Decrypt the stored secrets for one provider. Internal use only — the forthcoming OIDC (#8979)
+   * and SAML (#8980) login flows call this from sitemanage; secrets must never leave via REST.
+   *
+   * @param id provider id
+   * @return decrypted secrets, or {@link Optional#empty()} when the provider is not stored
+   */
+  public Optional<SsoSecrets> decryptSecrets(String id) {
+    String key = normalizeId(id);
+    StoredIdp stored = readRegistry().get(key);
+    if (stored == null) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        new SsoSecrets(
+            decryptSecret(stored.encryptedClientSecret(), "client secret"),
+            decryptSecret(stored.encryptedSigningPrivateKey(), "signing private key")));
+  }
+
+  /** Decrypted secret pair for internal login flows. Never serialize. */
+  public record SsoSecrets(String clientSecret, String signingPrivateKey) {}
+
+  /** Trim + validate a provider id. Blank or unsafe ids are 400 (fail closed). */
+  static String normalizeId(String id) {
+    String trimmed = id == null ? "" : id.trim();
+    if (trimmed.isEmpty() || !SAFE_ID.matcher(trimmed).matches()) {
+      throw new IllegalArgumentException(INVALID_ID);
+    }
+    return trimmed;
+  }
+
+  /**
+   * Per-type required-field validation for a save candidate. Effective secrets are already merged
+   * (new plaintext encrypted, or stored ciphertext kept), so presence means "a secret is stored".
+   */
+  static void validateForSave(StoredIdp candidate) {
+    List<String> problems = collectProblems(candidate);
+    if (!problems.isEmpty()) {
+      throw new IllegalArgumentException(problems.get(0));
+    }
+  }
+
+  /** All configuration problems for a stored/candidate provider; empty means test-valid. */
+  static List<String> collectProblems(StoredIdp stored) {
+    List<String> problems = new ArrayList<>();
+    if (stored.type() == SsoProviderType.OIDC) {
+      collectOidcProblems(stored, problems);
+    } else if (stored.type() == SsoProviderType.SAML) {
+      collectSamlProblems(stored, problems);
+    }
+    collectUrlProblems(stored, problems);
+    collectMappingProblems(stored, problems);
+    return problems;
+  }
+
+  private static void collectOidcProblems(StoredIdp stored, List<String> problems) {
+    if (StringUtils.isBlank(stored.issuer())) {
+      problems.add("OIDC issuer is required");
+    }
+    if (StringUtils.isBlank(stored.clientId())) {
+      problems.add("OIDC clientId is required");
+    }
+    if (StringUtils.isBlank(stored.encryptedClientSecret())) {
+      problems.add("OIDC clientSecret is required");
+    }
+  }
+
+  private static void collectSamlProblems(StoredIdp stored, List<String> problems) {
+    if (StringUtils.isBlank(stored.entityId())) {
+      problems.add("SAML entityId (IdP entityID) is required");
+    }
+    if (StringUtils.isBlank(stored.ssoServiceUrl())) {
+      problems.add("SAML ssoServiceUrl (IdP SingleSignOnService) is required");
+    }
+    if (StringUtils.isBlank(stored.idpCertificate())) {
+      problems.add("SAML idpCertificate is required");
+    }
+    boolean hasCert = StringUtils.isNotBlank(stored.signingCertificate());
+    boolean hasKey = StringUtils.isNotBlank(stored.encryptedSigningPrivateKey());
+    if (hasCert != hasKey) {
+      problems.add("SAML signingCertificate and signingPrivateKey must be supplied together");
+    }
+  }
+
+  private static void collectUrlProblems(StoredIdp stored, List<String> problems) {
+    // URL shape for the URL fields of the selected protocol only (already validated on
+    // save; re-checked for test). A stale invalid URL stored for the other protocol must
+    // not flag an otherwise valid provider (Erlang P2, #8978).
+    // (ArrayList, not List.of: optional fields may be null.)
+    List<String> urls = new ArrayList<>();
+    if (stored.type() == SsoProviderType.OIDC) {
+      urls.add(stored.issuer());
+      urls.add(stored.authorizationEndpoint());
+      urls.add(stored.tokenEndpoint());
+      urls.add(stored.jwksUri());
+      urls.add(stored.userInfoEndpoint());
+      urls.add(stored.endSessionEndpoint());
+      urls.add(stored.redirectUri());
+    } else if (stored.type() == SsoProviderType.SAML) {
+      urls.add(stored.ssoServiceUrl());
+      urls.add(stored.sloServiceUrl());
+    } else {
+      // Unknown type (e.g. a hand-seeded registry entry): fall back to every URL field.
+      urls.add(stored.issuer());
+      urls.add(stored.authorizationEndpoint());
+      urls.add(stored.tokenEndpoint());
+      urls.add(stored.jwksUri());
+      urls.add(stored.userInfoEndpoint());
+      urls.add(stored.endSessionEndpoint());
+      urls.add(stored.redirectUri());
+      urls.add(stored.ssoServiceUrl());
+      urls.add(stored.sloServiceUrl());
+    }
+    for (String url : urls) {
+      if (StringUtils.isNotBlank(url) && !isSafeServiceUrl(url)) {
+        problems.add("Invalid service URL: " + urlLabel(url));
+        break;
+      }
+    }
+  }
+
+  private static void collectMappingProblems(StoredIdp stored, List<String> problems) {
+    for (ClaimRoleMapping m : stored.claimRoleMappings()) {
+      if (StringUtils.isBlank(m.getSourceClaim()) || StringUtils.isBlank(m.getRoleName())) {
+        problems.add("Every claim role mapping needs a sourceClaim and a roleName");
+        break;
+      }
+    }
+  }
+
+  private static String urlLabel(String url) {
+    // Never echo credentials: strip any userinfo before labelling.
+    int at = url.indexOf('@');
+    int scheme = url.indexOf("://");
+    if (at > scheme && scheme >= 0) {
+      return url.substring(0, scheme + 3) + "***" + url.substring(at);
+    }
+    return url.length() > 80 ? url.substring(0, 80) + "..." : url;
+  }
+
+  /**
+   * Service URLs must be absolute https URLs — except plain http to a loopback host (local mock
+   * IdPs in dev/QA). Userinfo (embedded credentials) is rejected.
+   */
+  static boolean isSafeServiceUrl(String value) {
+    if (value == null || value.isBlank() || value.length() > MAX_URL_LENGTH) {
+      return false;
+    }
+    try {
+      URI uri = new URI(value.trim());
+      if (uri.getUserInfo() != null || uri.getHost() == null) {
+        return false;
+      }
+      String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+      if ("https".equals(scheme)) {
+        return true;
+      }
+      if ("http".equals(scheme)) {
+        // URI.getHost() may retain IPv6 brackets ("[::1]"); normalize before comparing.
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        if (host.startsWith("[") && host.endsWith("]")) {
+          host = host.substring(1, host.length() - 1);
+        }
+        return host.equals("localhost") || host.equals("127.0.0.1") || host.equals("::1");
+      }
+      return false;
+    } catch (URISyntaxException e) {
+      return false;
+    }
+  }
+
+  private static String cleanUrl(String value, String field) {
+    String cleaned = cleanText(value, field, MAX_URL_LENGTH, null);
+    if (cleaned != null && !isSafeServiceUrl(cleaned)) {
+      throw new IllegalArgumentException(
+          field + " must be an absolute https URL (http is allowed only for localhost)");
+    }
+    return cleaned;
+  }
+
+  private static String cleanText(String value, String field, int maxLength, String fallback) {
+    if (value == null || value.isBlank()) {
+      return fallback;
+    }
+    String trimmed = value.trim();
+    if (trimmed.length() > maxLength) {
+      throw new IllegalArgumentException(field + " exceeds maximum length " + maxLength);
+    }
+    return trimmed;
+  }
+
+  private static List<String> cleanScopes(List<String> scopes) {
+    List<String> out = new ArrayList<>();
+    if (scopes != null) {
+      for (String s : scopes) {
+        if (s == null || s.isBlank()) {
+          continue;
+        }
+        String scope = s.trim();
+        if (scope.length() > 128 || scope.chars().anyMatch(Character::isWhitespace)) {
+          throw new IllegalArgumentException("Invalid OIDC scope: " + scope);
+        }
+        if (!out.contains(scope)) {
+          out.add(scope);
+        }
+      }
+    }
+    return out;
+  }
+
+  private static List<ClaimRoleMapping> cleanMappings(List<ClaimRoleMapping> mappings) {
+    List<ClaimRoleMapping> out = new ArrayList<>();
+    if (mappings == null) {
+      return out;
+    }
+    if (mappings.size() > MAX_MAPPINGS) {
+      throw new IllegalArgumentException(
+          "claimRoleMappings exceeds maximum of " + MAX_MAPPINGS + " entries");
+    }
+    Set<String> seen = new HashSet<>();
+    for (ClaimRoleMapping m : mappings) {
+      if (m == null) {
+        throw new IllegalArgumentException("claimRoleMappings must not contain null entries");
+      }
+      String claim = cleanText(m.getSourceClaim(), "sourceClaim", MAX_TEXT_LENGTH, null);
+      String role = cleanText(m.getRoleName(), "roleName", MAX_TEXT_LENGTH, null);
+      if (claim == null || role == null) {
+        throw new IllegalArgumentException(
+            "Every claim role mapping needs a sourceClaim and a roleName");
+      }
+      String externalValue =
+          cleanText(m.getExternalValue(), "externalValue", MAX_TEXT_LENGTH, null);
+      String dedupeKey = claim + "\n" + (externalValue == null ? "" : externalValue);
+      if (!seen.add(dedupeKey)) {
+        throw new IllegalArgumentException(
+            "Duplicate claim role mapping for claim: " + claim);
+      }
+      out.add(new ClaimRoleMapping(claim, externalValue, role));
+    }
+    return out;
+  }
+
+  /**
+   * Secrets are opaque credentials: a nonblank value is preserved exactly (significant leading/
+   * trailing whitespace included, Codex round-3 P2 #8978); only all-whitespace counts as blank
+   * (keep-stored semantics on update).
+   */
+  private static String blankToNull(String value) {
+    if (value == null || value.isBlank()) {
+      return null;
+    }
+    if (value.length() > MAX_SECRET_LENGTH) {
+      throw new IllegalArgumentException(
+          "Secret exceeds maximum length " + MAX_SECRET_LENGTH);
+    }
+    return value;
+  }
+
+  private String encryptSecret(String plaintext, String label) {
+    try {
+      String encrypted = cipher.encrypt(plaintext);
+      if (StringUtils.isBlank(encrypted)) {
+        throw new IllegalStateException("Encryption produced no output for " + label);
+      }
+      return encrypted;
+    } catch (RuntimeException e) {
+      // Fail closed: never persist plaintext when encryption is unavailable.
+      log.error("Failed to encrypt SSO {}: {}", label, e.getMessage());
+      throw new WebApplicationException(
+          "Unable to encrypt SSO secret; configuration was not saved",
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  private String decryptSecret(String ciphertext, String label) {
+    if (StringUtils.isBlank(ciphertext)) {
+      return null;
+    }
+    try {
+      return cipher.decrypt(ciphertext);
+    } catch (RuntimeException e) {
+      log.error("Failed to decrypt SSO {}: {}", label, e.getMessage());
+      throw new IllegalStateException("Unable to decrypt stored SSO secret", e);
+    }
+  }
+
+  private SsoIdpConfig toWire(String id, StoredIdp stored) {
+    SsoIdpConfig out = new SsoIdpConfig();
+    out.setId(id);
+    out.setDisplayName(stored.displayName());
+    out.setType(stored.type());
+    out.setEnabled(stored.enabled());
+    out.setPolicy(stored.policy());
+    out.setBreakGlassLocalAdminEnabled(stored.breakGlassLocalAdminEnabled());
+    out.setJitProvisioningEnabled(stored.jitProvisioningEnabled());
+    out.setIssuer(stored.issuer());
+    out.setClientId(stored.clientId());
+    out.setClientSecret(null);
+    out.setClientSecretConfigured(StringUtils.isNotBlank(stored.encryptedClientSecret()));
+    out.setAuthorizationEndpoint(stored.authorizationEndpoint());
+    out.setTokenEndpoint(stored.tokenEndpoint());
+    out.setJwksUri(stored.jwksUri());
+    out.setUserInfoEndpoint(stored.userInfoEndpoint());
+    out.setEndSessionEndpoint(stored.endSessionEndpoint());
+    out.setRedirectUri(stored.redirectUri());
+    out.setScopes(new ArrayList<>(stored.scopes()));
+    out.setEntityId(stored.entityId());
+    out.setSsoServiceUrl(stored.ssoServiceUrl());
+    out.setSloServiceUrl(stored.sloServiceUrl());
+    out.setIdpCertificate(stored.idpCertificate());
+    out.setSigningCertificate(stored.signingCertificate());
+    out.setSigningPrivateKey(null);
+    out.setSigningPrivateKeyConfigured(StringUtils.isNotBlank(stored.encryptedSigningPrivateKey()));
+    out.setClaimRoleMappings(new ArrayList<>(stored.claimRoleMappings()));
+    return out;
+  }
+
+  /** Registry read. Corrupt or unreadable files read as empty (logged, fail closed). */
+  Map<String, StoredIdp> readRegistry() {
+    Path file = registryFileOrWarn();
+    if (file == null || !Files.isRegularFile(file)) {
+      return new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    }
+    try {
+      return parseRegistryText(Files.readString(file, StandardCharsets.UTF_8));
+    } catch (IOException | RuntimeException e) {
+      log.error("SSO IdP registry unreadable, treating as empty", e);
+      return new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    }
+  }
+
+  /**
+   * Registry read for mutations. Unlike {@link #readRegistry()}, an existing-but-unreadable or
+   * malformed file is a hard failure (500): overwriting it from an empty snapshot would silently
+   * destroy every previously configured provider and secret (Codex round-4 P2, #8978). An absent
+   * file is still an empty registry.
+   */
+  Map<String, StoredIdp> readRegistryStrict() {
+    Path file = registryFile.get();
+    if (file == null) {
+      throw new WebApplicationException(
+          "SSO identity provider registry location unavailable",
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+    if (!Files.isRegularFile(file)) {
+      return new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    }
+    try {
+      return parseRegistryTextStrict(Files.readString(file, StandardCharsets.UTF_8));
+    } catch (IOException | RuntimeException e) {
+      log.error("SSO IdP registry unreadable; refusing mutation", e);
+      throw new WebApplicationException(
+          "SSO identity provider registry is unreadable; refusing to overwrite it",
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  static Map<String, StoredIdp> parseRegistryTextStrict(String text) {
+    Map<String, StoredIdp> out = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    if (text == null || text.isBlank()) {
+      return out;
+    }
+    JsonNode providers = MAPPER.readTree(text).get("providers");
+    if (providers == null || !providers.isObject()) {
+      throw new IllegalStateException("SSO IdP registry has no providers object");
+    }
+    providers.properties().forEach(e -> parseStoredEntry(e.getKey(), e.getValue()).ifPresent(
+        entry -> out.put(entry.getKey(), entry.getValue())));
+    return out;
+  }
+
+  private Path registryFileOrWarn() {
+    try {
+      return registryFile.get();
+    } catch (RuntimeException e) {
+      log.error("SSO IdP registry location unavailable", e);
+      return null;
+    }
+  }
+
+  /** Parse registry JSON text; unknown/unsafe entries are skipped, never thrown. */
+  static Map<String, StoredIdp> parseRegistryText(String text) {
+    Map<String, StoredIdp> out = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    if (text == null || text.isBlank()) {
+      return out;
+    }
+    try {
+      JsonNode providers = MAPPER.readTree(text).get("providers");
+      if (providers == null || !providers.isObject()) {
+        return out;
+      }
+      providers.properties().forEach(e -> parseStoredEntry(e.getKey(), e.getValue()).ifPresent(
+          entry -> out.put(entry.getKey(), entry.getValue())));
+    } catch (RuntimeException e) {
+      log.error("SSO IdP registry unreadable, treating as empty", e);
+      return new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    }
+    return out;
+  }
+
+  /** Parse one registry entry; empty when the id is unsafe or the node is unusable. */
+  static Optional<Map.Entry<String, StoredIdp>> parseStoredEntry(String id, JsonNode node) {
+    String candidate = id == null ? "" : id.trim();
+    if (!SAFE_ID.matcher(candidate).matches()) {
+      log.warn("Skipping unsafe SSO provider id in registry: {}", id);
+      return Optional.empty();
+    }
+    try {
+      return Optional.of(Map.entry(candidate, storedFromNode(candidate, node)));
+    } catch (RuntimeException ex) {
+      log.warn("Skipping unreadable SSO provider entry in registry: {}", id, ex);
+      return Optional.empty();
+    }
+  }
+
+  private static StoredIdp storedFromNode(String id, JsonNode node) {
+    SsoProviderType type = parseEnum(node, "type", SsoProviderType.class, SsoProviderType.OIDC);
+    List<ClaimRoleMapping> mappings = new ArrayList<>();
+    JsonNode rawMappings = node == null ? null : node.get("claimRoleMappings");
+    if (rawMappings != null && rawMappings.isArray()) {
+      for (JsonNode m : rawMappings) {
+        mappings.add(
+            new ClaimRoleMapping(
+                textOrNull(m, "sourceClaim"), textOrNull(m, "externalValue"), textOrNull(m, "roleName")));
+      }
+    }
+    return new StoredIdp(
+        firstNonBlank(textOrNull(node, "displayName"), id),
+        type,
+        booleanOrFalse(node, "enabled"),
+        parseEnum(node, "policy", SsoLoginPolicy.class, SsoLoginPolicy.HYBRID),
+        booleanOrTrue(node, "breakGlassLocalAdminEnabled"),
+        booleanOrFalse(node, "jitProvisioningEnabled"),
+        textOrNull(node, "issuer"),
+        textOrNull(node, "clientId"),
+        textOrNull(node, "encryptedClientSecret"),
+        textOrNull(node, "authorizationEndpoint"),
+        textOrNull(node, "tokenEndpoint"),
+        textOrNull(node, "jwksUri"),
+        textOrNull(node, "userInfoEndpoint"),
+        textOrNull(node, "endSessionEndpoint"),
+        textOrNull(node, "redirectUri"),
+        stringListOrEmpty(node, "scopes"),
+        textOrNull(node, "entityId"),
+        textOrNull(node, "ssoServiceUrl"),
+        textOrNull(node, "sloServiceUrl"),
+        textOrNull(node, "idpCertificate"),
+        textOrNull(node, "signingCertificate"),
+        textOrNull(node, "encryptedSigningPrivateKey"),
+        mappings);
+  }
+
+  private static String textOrNull(JsonNode node, String field) {
+    if (node == null || !node.has(field) || !node.get(field).isString()) {
+      return null;
+    }
+    String value = node.get(field).stringValue();
+    return value == null || value.isBlank() ? null : value;
+  }
+
+  private static String firstNonBlank(String value, String fallback) {
+    return value != null && !value.isBlank() ? value : fallback;
+  }
+
+  private static boolean booleanOrFalse(JsonNode node, String field) {
+    return node != null && node.has(field) && node.get(field).isBoolean() && node.get(field).booleanValue();
+  }
+
+  private static boolean booleanOrTrue(JsonNode node, String field) {
+    if (node == null || !node.has(field) || !node.get(field).isBoolean()) {
+      return true;
+    }
+    return node.get(field).booleanValue();
+  }
+
+  private static <E extends Enum<E>> E parseEnum(JsonNode node, String field, Class<E> type, E fallback) {
+    String raw = textOrNull(node, field);
+    if (raw == null) {
+      return fallback;
+    }
+    try {
+      return Enum.valueOf(type, raw.trim().toUpperCase(Locale.ROOT));
+    } catch (IllegalArgumentException e) {
+      return fallback;
+    }
+  }
+
+  private static List<String> stringListOrEmpty(JsonNode node, String field) {
+    List<String> out = new ArrayList<>();
+    JsonNode raw = node == null ? null : node.get(field);
+    if (raw != null && raw.isArray()) {
+      for (JsonNode item : raw) {
+        if (item.isString() && !item.stringValue().isBlank()) {
+          out.add(item.stringValue().trim());
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Atomic registry write (temp file + move). Parent dirs are created on first write. */
+  void writeRegistry(Map<String, StoredIdp> registry) {
+    Path file = registryFile.get();
+    if (file == null) {
+      throw new IllegalStateException("SSO IdP registry location unavailable");
+    }
+    try {
+      Path parent = file.toAbsolutePath().normalize().getParent();
+      if (parent != null) {
+        Files.createDirectories(parent);
+      }
+      ObjectNode root = MAPPER.createObjectNode();
+      ObjectNode providers = root.putObject("providers");
+      for (Map.Entry<String, StoredIdp> e : registry.entrySet()) {
+        StoredIdp s = e.getValue();
+        ObjectNode node = providers.putObject(e.getKey());
+        putText(node, "displayName", s.displayName());
+        node.put("type", s.type().name());
+        node.put("enabled", s.enabled());
+        node.put("policy", s.policy().name());
+        node.put("breakGlassLocalAdminEnabled", s.breakGlassLocalAdminEnabled());
+        node.put("jitProvisioningEnabled", s.jitProvisioningEnabled());
+        putText(node, "issuer", s.issuer());
+        putText(node, "clientId", s.clientId());
+        putText(node, "encryptedClientSecret", s.encryptedClientSecret());
+        putText(node, "authorizationEndpoint", s.authorizationEndpoint());
+        putText(node, "tokenEndpoint", s.tokenEndpoint());
+        putText(node, "jwksUri", s.jwksUri());
+        putText(node, "userInfoEndpoint", s.userInfoEndpoint());
+        putText(node, "endSessionEndpoint", s.endSessionEndpoint());
+        putText(node, "redirectUri", s.redirectUri());
+        for (String scope : s.scopes()) {
+          node.withArrayProperty("scopes").add(scope);
+        }
+        putText(node, "entityId", s.entityId());
+        putText(node, "ssoServiceUrl", s.ssoServiceUrl());
+        putText(node, "sloServiceUrl", s.sloServiceUrl());
+        putText(node, "idpCertificate", s.idpCertificate());
+        putText(node, "signingCertificate", s.signingCertificate());
+        putText(node, "encryptedSigningPrivateKey", s.encryptedSigningPrivateKey());
+        for (ClaimRoleMapping m : s.claimRoleMappings()) {
+          ObjectNode mapping = node.withArrayProperty("claimRoleMappings").addObject();
+          putText(mapping, "sourceClaim", m.getSourceClaim());
+          putText(mapping, "externalValue", m.getExternalValue());
+          putText(mapping, "roleName", m.getRoleName());
+        }
+      }
+      Path tmp =
+          Files.createTempFile(
+              parent != null ? parent : Path.of(System.getProperty("java.io.tmpdir")),
+              "idp-configs",
+              ".tmp");
+      try {
+        Files.writeString(
+            tmp, MAPPER.writeValueAsString(root), StandardCharsets.UTF_8,
+            StandardOpenOption.TRUNCATE_EXISTING);
+        try {
+          Files.move(
+              tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException amnse) {
+          Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+        }
+      } finally {
+        Files.deleteIfExists(tmp);
+      }
+    } catch (IOException e) {
+      throw new IllegalStateException("Unable to persist SSO identity providers", e);
+    }
+  }
+
+  private static void putText(ObjectNode node, String field, String value) {
+    if (value != null && !value.isBlank()) {
+      node.put(field, value);
+    }
+  }
+
+  static Path defaultRegistryFile() {
+    Path base = rxDirFromServer();
+    if (base == null) {
+      return null;
+    }
+    return base.resolve("rxconfig").resolve(REGISTRY_DIR_NAME).resolve(REGISTRY_FILE_NAME);
+  }
+
+  static Path rxDirFromServer() {
+    try {
+      File rx = PSServer.getRxDir();
+      return rx == null ? null : rx.toPath();
+    } catch (RuntimeException e) {
+      log.debug("Unable to resolve Rx dir for SSO IdP registry: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  private void requireAdmin(String message) {
+    boolean allowed;
+    try {
+      allowed = adminChecker.getAsBoolean();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      log.error("Admin check failed unexpectedly", e);
+      throw new WebApplicationException(e, Response.Status.INTERNAL_SERVER_ERROR);
+    }
+    if (!allowed) {
+      throw new WebApplicationException(message, Response.Status.FORBIDDEN);
+    }
+  }
+
+  boolean isCurrentUserAdmin() {
+    if (userService == null) {
+      return false;
+    }
+    try {
+      PSCurrentUser current = userService.getCurrentUser();
+      if (current == null || StringUtils.isBlank(current.getName())) {
+        return false;
+      }
+      return userService.isAdminUser(current.getName());
+    } catch (PSDataServiceException e) {
+      log.debug("Unable to resolve current user for Admin check: {}", e.getMessage());
+      return false;
+    }
+  }
+
+  /** Stored registry entry. Secret fields hold ciphertext only. */
+  record StoredIdp(
+      String displayName,
+      SsoProviderType type,
+      boolean enabled,
+      SsoLoginPolicy policy,
+      boolean breakGlassLocalAdminEnabled,
+      boolean jitProvisioningEnabled,
+      String issuer,
+      String clientId,
+      String encryptedClientSecret,
+      String authorizationEndpoint,
+      String tokenEndpoint,
+      String jwksUri,
+      String userInfoEndpoint,
+      String endSessionEndpoint,
+      String redirectUri,
+      List<String> scopes,
+      String entityId,
+      String ssoServiceUrl,
+      String sloServiceUrl,
+      String idpCertificate,
+      String signingCertificate,
+      String encryptedSigningPrivateKey,
+      List<ClaimRoleMapping> claimRoleMappings) {
+    StoredIdp(String displayName, SsoProviderType type, boolean enabled, SsoLoginPolicy policy,
+        boolean breakGlassLocalAdminEnabled, boolean jitProvisioningEnabled, String issuer, String clientId, String encryptedClientSecret,
+        String authorizationEndpoint, String tokenEndpoint, String jwksUri, String userInfoEndpoint,
+        String endSessionEndpoint, String redirectUri, List<String> scopes, String entityId,
+        String ssoServiceUrl, String sloServiceUrl, String idpCertificate, String signingCertificate,
+        String encryptedSigningPrivateKey, List<ClaimRoleMapping> claimRoleMappings) {
+      this.displayName = displayName;
+      this.type = type;
+      this.enabled = enabled;
+      this.policy = policy != null ? policy : SsoLoginPolicy.HYBRID;
+      this.breakGlassLocalAdminEnabled = breakGlassLocalAdminEnabled;
+      this.jitProvisioningEnabled = jitProvisioningEnabled;
+      this.issuer = issuer;
+      this.clientId = clientId;
+      this.encryptedClientSecret = encryptedClientSecret;
+      this.authorizationEndpoint = authorizationEndpoint;
+      this.tokenEndpoint = tokenEndpoint;
+      this.jwksUri = jwksUri;
+      this.userInfoEndpoint = userInfoEndpoint;
+      this.endSessionEndpoint = endSessionEndpoint;
+      this.redirectUri = redirectUri;
+      this.scopes = scopes != null ? List.copyOf(scopes) : List.of();
+      this.entityId = entityId;
+      this.ssoServiceUrl = ssoServiceUrl;
+      this.sloServiceUrl = sloServiceUrl;
+      this.idpCertificate = idpCertificate;
+      this.signingCertificate = signingCertificate;
+      this.encryptedSigningPrivateKey = encryptedSigningPrivateKey;
+      this.claimRoleMappings = claimRoleMappings != null ? List.copyOf(claimRoleMappings) : List.of();
+    }
+
+    /** Copy with rotated secret ciphertexts (key-rotation re-encryption). */
+    StoredIdp withSecrets(String newEncryptedClientSecret, String newEncryptedSigningKey) {
+      return new StoredIdp(
+          displayName,
+          type,
+          enabled,
+          policy,
+          breakGlassLocalAdminEnabled,
+          jitProvisioningEnabled,
+          issuer,
+          clientId,
+          newEncryptedClientSecret,
+          authorizationEndpoint,
+          tokenEndpoint,
+          jwksUri,
+          userInfoEndpoint,
+          endSessionEndpoint,
+          redirectUri,
+          scopes,
+          entityId,
+          ssoServiceUrl,
+          sloServiceUrl,
+          idpCertificate,
+          signingCertificate,
+          newEncryptedSigningKey,
+          claimRoleMappings);
+    }
+  }
+
+  /** Secret cipher seam: production {@link PSEncryptor}; tests inject a reversible fake. */
+  interface SecretCipher {
+    String encrypt(String plaintext);
+
+    String decrypt(String ciphertext);
+  }
+
+  /** Production cipher over {@link PSEncryptor} with the Rx secure directory. Fail-closed. */
+  static final class PsEncryptorCipher implements SecretCipher {
+    @Override
+    public String encrypt(String plaintext) {
+      try {
+        return PSEncryptor.encryptString(secureDir(), plaintext);
+      } catch (PSEncryptionException e) {
+        throw new IllegalStateException("SSO secret encryption unavailable", e);
+      }
+    }
+
+    @Override
+    public String decrypt(String ciphertext) {
+      try {
+        return PSEncryptor.decryptString(secureDir(), ciphertext);
+      } catch (PSEncryptionException e) {
+        throw new IllegalStateException("SSO secret decryption unavailable", e);
+      }
+    }
+
+    /**
+     * Secure directory in the exact form {@link PSEncryptor} expects: the Rx dir plus {@link
+     * PSEncryptor#SECURE_DIR}, whose trailing separator {@code loadKey} relies on when it
+     * concatenates the key file name (peer pattern in {@code PSPubServerService}; missing
+     * separator would silently use {@code rxconfig/secure.key} instead of the cluster key
+     * at {@code rxconfig/secure/.key} — Codex round-5 P2, #8978).
+     */
+    static String secureDir() {
+      Path rx = rxDirFromServer();
+      if (rx == null) {
+        throw new IllegalStateException("Rx dir unavailable for SSO secret encryption");
+      }
+      return rx.toString() + PSEncryptor.SECURE_DIR;
+    }
+  }
+
+  /** Visible for tests: file the adaptor persists to. */
+  Path registryPathForTest() {
+    return registryFile.get();
+  }
+}

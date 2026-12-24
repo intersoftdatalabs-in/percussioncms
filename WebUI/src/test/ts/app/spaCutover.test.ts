@@ -649,6 +649,8 @@ describe("PR-5 aggressive index.jsp SPA cutover (retained)", () => {
     expect(text).toContain("PUBLISH_SECTIONS");
     expect(text).toContain("WORKFLOW_TABS");
     expect(text).toContain("ADMIN_TABS");
+    // #8978: server ADMIN_TABS stays in lockstep with the client allowlist (sso tab).
+    expect(extractStringArray(text, "ADMIN_TABS")).toContain("sso");
     expect(text).toContain('"widget-builder"');
     expect(text).toContain('"developer"');
     expect(text).toContain("DEVELOPER_SECTIONS");
