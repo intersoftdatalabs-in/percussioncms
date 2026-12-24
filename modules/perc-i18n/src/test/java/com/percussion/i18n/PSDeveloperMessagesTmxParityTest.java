@@ -4780,4 +4780,527 @@ public class PSDeveloperMessagesTmxParityTest {
     }
     return byTuid;
   }
+
+  /** 21 ship-matrix locales back-filled by issue #8935 (Batch 5 T-Z, parent #1690). */
+  private static final List<String> BATCH_TZ_SHIP_LOCALES =
+      List.of(
+          "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
+          "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
+
+  /**
+   * Issue #8935 (Batch 5 T-Z, parent #1690): T-Z technical identity segments that stay
+   * byte-identical to {@code en-us} in all 21 ship-matrix locales: the SQL/expression labels
+   * {@code TYPE == locale} and {@code TYPE, NAME}, the access-constant names
+   * {@code useMaximumAccess} and {@code useMinimumAccess}, and the acronym-only labels {@code
+   * UDFs}, {@code UI}, and {@code YAML}.
+   */
+  private static final Map<String, String> BATCH_TZ_IDENTITY_EN = new LinkedHashMap<>();
+
+  static {
+    BATCH_TZ_IDENTITY_EN.put(PREFIX + "TYPE == locale", "TYPE == locale");
+    BATCH_TZ_IDENTITY_EN.put(PREFIX + "TYPE, NAME", "TYPE, NAME");
+    BATCH_TZ_IDENTITY_EN.put(PREFIX + "useMaximumAccess", "useMaximumAccess");
+    BATCH_TZ_IDENTITY_EN.put(PREFIX + "useMinimumAccess", "useMinimumAccess");
+    BATCH_TZ_IDENTITY_EN.put(PREFIX + "UDFs", "UDFs");
+    BATCH_TZ_IDENTITY_EN.put(PREFIX + "UI", "UI");
+    BATCH_TZ_IDENTITY_EN.put(PREFIX + "YAML", "YAML");
+  }
+
+  /**
+   * Issue #8935 technical-syntax guard beyond {@link #BATCH2_EMBEDDED_LITERAL}: pins product terms
+   * and syntax tokens the general extractor does not cover (the template-name rule characters
+   * {@code '.'}/{@code '_'}/{@code '-'}, transform argument names {@code default}/{@code prefix}/
+   * {@code suffix}/{@code replace}, SQL/param tokens {@code :param}/{@code :sku}/{@code
+   * SELECT/WITH}/{@code PSXPARAM}/{@code ${...}}/{@code DML/DDL}, handler/stylesheets paths and
+   * {@code href}, conditional tokens {@code ref:}/{@code GET}/{@code applyWhen}/{@code
+   * readOnlyRules}, the exit example {@code sys_communityid}/{@code 1001}, {@code idOrName}, the
+   * visibility context {@code 1–11}/{@code community}/{@code contentType}, the label range {@code
+   * 1–50}, {@code RXLOCALEFORMAT}, {@code UTF-8}, the {@code X-Pipe-Test: yes} header, the choice
+   * literal {@code none}, {@code className}/{@code version}/{@code PUT}, {@code HTML}/{@code
+   * JSON}/{@code XML}/{@code XSL}/{@code OpenAPI}/{@code UDF}/{@code API}, and the TLS/HTTP status
+   * literals {@code TLS}/{@code 403}/{@code 400}).
+   */
+  private static final Map<String, List<String>> BATCH_TZ_TECHNICAL_SYNTAX_LITERALS =
+      new LinkedHashMap<>();
+
+  static {
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "Template name is required, must start with a letter, and use only letters, digits, '.', '_' or '-'.",
+        List.of("'.'", "'_'", "'-'"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Transform arguments do not match the selected transform. default, prefix, and suffix"
+            + " need one argument; replace needs a search and a replacement argument; other"
+            + " transforms take none.",
+        List.of("default", "prefix", "suffix", "replace"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Use named :param tokens only (for example :sku). One SELECT/WITH statement;"
+            + " PSXPARAM tokens, ${...} interpolation, positional ? placeholders, and DML/DDL are"
+            + " rejected.",
+        List.of(":param", ":sku", "SELECT/WITH", "PSXPARAM", "${...}", "DML/DDL"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Use a letter-start handler name and a ../sys_* or ../rx_* path ending in .html,"
+            + " .xml, or .jsp (or leave href empty).",
+        List.of("../sys_*", "../rx_*", ".html", ".xml", ".jsp", "href"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Use a letter-start handler name and a file:../sys_resources or"
+            + " rx_resources/stylesheets/*.xsl href.",
+        List.of("file:../sys_resources", "rx_resources/stylesheets/*.xsl", "href"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "When field validation runs. Same conditional lines as visibility (no ref:). Empty"
+            + " clears. Save round-trips GET applyWhen.",
+        List.of("ref:", "GET", "applyWhen"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "When the field is read-only. Same conditional/extension lines as visibility (no"
+            + " ref:). Empty clears. Save round-trips GET readOnlyRules.",
+        List.of("ref:", "GET", "readOnlyRules"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "When this exit runs. Conditional lines such as sys_communityid = 1001. Empty always"
+            + " runs.",
+        List.of("sys_communityid", "1001"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "Workflow name on the update body does not match the path idOrName.",
+        List.of("idOrName"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Workbench Visibility. Context name is 1–11 or an alias such as community or contentType.",
+        List.of("1–11", "community", "contentType"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Transition label must be 1–50 characters: letters, digits, space, hyphen, or"
+            + " underscore.",
+        List.of("1–50"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "Uncheck and save to remove the RXLOCALEFORMAT row for this language.",
+        List.of("RXLOCALEFORMAT"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "UTF-8 text body. Empty content is allowed. Binary and non-UTF-8 files switch to"
+            + " download and replace instead of the text editor.",
+        List.of("UTF-8"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "X-Pipe-Test: yes (one per line)", List.of("X-Pipe-Test: yes"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "View and save control parameter name/value pairs and optional choices for the"
+            + " selected shared field. Omit choices on save to leave the catalog unchanged; set"
+            + " type none to clear. The request lock is acquired and released on save.",
+        List.of("none"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Workbench-parity init parameters (name/value). className and version stay on the"
+            + " main form. Open the dialog to add, edit, or remove extra keys. Save writes the map;"
+            + " removed keys are deleted on PUT.",
+        List.of("className", "version", "PUT"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(PREFIX + "Test HTML", List.of("HTML"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(PREFIX + "Testing HTML…", List.of("HTML"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(PREFIX + "Test JSON", List.of("JSON"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(PREFIX + "Testing JSON…", List.of("JSON"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(PREFIX + "Test XML", List.of("XML"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(PREFIX + "Testing XML…", List.of("XML"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(PREFIX + "View OpenAPI", List.of("OpenAPI"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(PREFIX + "XML result", List.of("XML"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(PREFIX + "XSL source", List.of("XSL"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "XSL source is invalid (must be a stylesheet with one matching control).",
+        List.of("XSL"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "UDF params (comma-separated)", List.of("UDF"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "You need the Admin role to revoke an API key.", List.of("API"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "When required, execute rejects non-TLS requests or keys below the minimum strength"
+            + " (403).",
+        List.of("TLS", "403"));
+    BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Test invoke is read-only by default. Update-kind resources and resources with"
+            + " webhook hooks need this checked or the server answers 400 and nothing executes.",
+        List.of("400"));
+  }
+
+  /**
+   * Issue #8935 (Batch 5 T-Z, parent #1690): all T-Z Developer keys have non-blank segments in all
+   * 21 ship-matrix locales; exactly 416 were back-filled and 42 were already complete.
+   */
+  @Test
+  public void batchTzDeveloperTranslations_haveAll21ShipLocales() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> scope = resolveBatchTzScope8935(segsByTuid.keySet());
+    assertTrue(
+        scope.size() >= 458,
+        "Expected at least 458 T-Z Developer keys (416 missing-all + 42 already complete), got "
+            + scope.size());
+    assertEquals(
+        416,
+        resolveBatchTzBackfilledScope8935(segsByTuid.keySet()).size(),
+        "Expected exactly 416 Batch 5 T-Z backfilled keys");
+
+    List<String> gaps = new ArrayList<>();
+    for (String tuid : scope) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      for (String lang : BATCH_TZ_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null || seg.isBlank()) {
+          gaps.add(tuid + " [" + lang + "]");
+        }
+      }
+    }
+    assertTrue(
+        gaps.isEmpty(), "DeveloperUi.tmx T-Z keys missing 21-locale ship-matrix TUVs: " + gaps);
+  }
+
+  /**
+   * Issue #8935 embedded-literal guard: every executable literal, path/FQN, URL, identifier, code
+   * literal, generic acronym, and placeholder in a T-Z en-us segment stays byte-identical in all
+   * 21 locales.
+   */
+  @Test
+  public void batchTzDeveloperTranslations_preserveEmbeddedLiterals() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    int checkedKeys = 0;
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatchTzBackfilledScope8935(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> literals = extractBatch2EmbeddedLiterals(en);
+      if (literals.isEmpty()) {
+        continue;
+      }
+      checkedKeys++;
+      for (String lang : BATCH_TZ_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          offenders.add(tuid + " [" + lang + "] missing");
+          continue;
+        }
+        for (String literal : literals) {
+          if (!containsAsToken(seg, literal)) {
+            offenders.add(tuid + " [" + lang + "] dropped embedded literal '" + literal + "'");
+          }
+        }
+      }
+    }
+    assertTrue(
+        checkedKeys >= 41,
+        "Expected at least 41 backfilled T-Z Developer keys with embedded literals, got "
+            + checkedKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx T-Z translations altered embedded literals: " + offenders);
+  }
+
+  /** Issue #8935: MessageFormat placeholders in T-Z translations match the en-us source. */
+  @Test
+  public void batchTzDeveloperTranslations_preserveMessageFormatPlaceholders() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    int checkedKeys = 0;
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatchTzBackfilledScope8935(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> expected = extractBatch2Placeholders(en);
+      if (expected.isEmpty()) {
+        continue;
+      }
+      checkedKeys++;
+      for (String lang : BATCH_TZ_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          continue;
+        }
+        List<String> actual = extractBatch2Placeholders(seg);
+        if (!expected.equals(actual)) {
+          offenders.add(tuid + " [" + lang + "] expected=" + expected + " actual=" + actual);
+        }
+      }
+    }
+    assertTrue(
+        checkedKeys >= 2,
+        "Expected at least 2 T-Z Developer keys with MessageFormat placeholders, got "
+            + checkedKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx T-Z translations altered MessageFormat placeholders: " + offenders);
+  }
+
+  /**
+   * Issue #8935: T-Z technical identity segments ({@link #BATCH_TZ_IDENTITY_EN}) stay
+   * byte-identical to en-us in all 21 ship-matrix locales.
+   */
+  @Test
+  public void batchTzDeveloperTranslations_keepTechnicalExamplesVerbatim() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, String> entry : BATCH_TZ_IDENTITY_EN.entrySet()) {
+      Map<String, String> byLang = segsByTuid.get(entry.getKey());
+      if (byLang == null) {
+        offenders.add(entry.getKey() + " [missing TU]");
+        continue;
+      }
+      for (String lang : BATCH_TZ_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (!entry.getValue().equals(seg)) {
+          offenders.add(
+              entry.getKey()
+                  + " ["
+                  + lang
+                  + "] expected="
+                  + entry.getValue()
+                  + " actual="
+                  + seg);
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx T-Z technical examples were translated: " + offenders);
+  }
+
+  /** Issue #8935: closed-vocabulary and technical syntax literals stay verbatim in all 21 locales. */
+  @Test
+  public void batchTzDeveloperTranslations_preserveTechnicalSyntax() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, List<String>> entry : BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.entrySet()) {
+      String tuid = entry.getKey();
+      Map<String, String> byLang = segsByTuid.get(tuid);
+      if (byLang == null) {
+        offenders.add(tuid + " [missing TU]");
+        continue;
+      }
+      String en = byLang.get("en-us");
+      for (String literal : entry.getValue()) {
+        if (en == null || !containsAsToken(en, literal)) {
+          offenders.add(tuid + " [en-us] source segment no longer carries literal: " + literal);
+        }
+      }
+      for (String lang : BATCH_TZ_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        for (String literal : entry.getValue()) {
+          if (seg == null || !containsAsToken(seg, literal)) {
+            offenders.add(tuid + " [" + lang + "] missing literal " + literal);
+          }
+        }
+      }
+    }
+    assertTrue(
+        BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.size() >= 28,
+        "Expected at least 28 T-Z technical syntax keys, got "
+            + BATCH_TZ_TECHNICAL_SYNTAX_LITERALS.size());
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx T-Z translations altered technical syntax: " + offenders);
+  }
+
+  /**
+   * Issue #8935 cache/TMX agreement: every non-{@code lou} ship-matrix segment of the 416
+   * back-filled T-Z keys has an identical checked-in {@code i18n_translate.json} entry, so a
+   * pipeline re-run cannot overwrite the shipped translations. The single exception is {@code
+   * perc.ui.developer@View}: its English text collides with the shipped CmsUi/SystemResources
+   * verb sense ({@code perc.ui.editor@View}, {@code perc.ui.page.menu@View}, {@code
+   * perc.ui.explorer@View} = "display/view" verb), so the shared cache entry stays aligned with
+   * those CmsUi peers while DeveloperUi ships the catalog-noun term (same shared-cache divergence
+   * precedent as #8898/#8932/#8934). The sense pin below covers it.
+   */
+  @Test
+  public void batchTzDeveloperTranslations_cacheAgreesWithShippedTmx() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+
+    List<String> offenders = new ArrayList<>();
+    int verified = 0;
+    for (String tuid : resolveBatchTzBackfilledScope8935(segsByTuid.keySet())) {
+      if ((PREFIX + "View").equals(tuid)) {
+        continue; // shared-cache divergence documented above
+      }
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        offenders.add(tuid + " [missing en-us]");
+        continue;
+      }
+      for (String lang : BATCH_TZ_SHIP_LOCALES) {
+        if ("lou".equals(lang)) {
+          continue;
+        }
+        String cachedValue = cacheValueFor(cache, translateCacheKey(en, lang));
+        String tmxValue = byLang.get(lang);
+        if (cachedValue == null) {
+          offenders.add(tuid + " [" + lang + "] missing cache entry");
+        } else if (!cachedValue.equals(tmxValue)) {
+          offenders.add(tuid + " [" + lang + "] cache=" + cachedValue + " tmx=" + tmxValue);
+        } else {
+          verified++;
+        }
+      }
+    }
+    assertTrue(
+        verified >= 8300,
+        "Expected 8300 T-Z non-lou cache entries to be verified (416 keys x 20 locales minus View),"
+            + " got "
+            + verified);
+    assertTrue(
+        offenders.isEmpty(),
+        "i18n_translate.json cache disagrees with DeveloperUi.tmx T-Z back-fill: " + offenders);
+  }
+
+  /**
+   * Issue #8935 sense-pin guard: the T-Z catalog-noun {@code View} label ships as the entity noun
+   * in DeveloperUi.tmx (matching the shipped {@code Views} peer term) while the shared cache entry
+   * stays aligned with the CmsUi verb sense, so a re-run cannot swap the noun back and the CmsUi
+   * readers keep their verb sense.
+   */
+  @Test
+  public void batchTzDeveloperTranslations_matchCorrectedViewSense() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsByTuid(parse(developerTmx));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    Map<String, String> byLang = segments.get(PREFIX + "View");
+    assertNotNull(byLang, "DeveloperUi.tmx missing perc.ui.developer@View");
+    String[][] cases = {
+      {"ar", "عرض", "عرض"},
+      {"bn", "ভিউ", "দেখুন"},
+      {"de", "Ansicht", "Anzeigen"},
+      {"es", "Vista", "Ver"},
+      {"fr", "Vue", "Voir"},
+      {"he", "תצוגה", "הצג"},
+      {"hi", "दृश्य", "देखना"},
+      {"it", "Vista", "Visualizza"},
+      {"ja-jp", "ビュー", "ビュー"},
+      {"nb", "Visning", "Vis"},
+      {"nl", "Weergave", "Weergeven"},
+      {"pl", "Widok", "Wyświetl"},
+      {"pt", "Visualização", "Visualizar"},
+      {"ru", "Представление", "Просмотр"},
+      {"sv", "Vy", "Visa"},
+      {"te", "వీక్షణ", "చూడండి"},
+      {"tr", "Görünüm", "Görünüm"},
+      {"uk", "Перегляд", "Перегляд"},
+      {"zh-cn", "视图", "查看"},
+      {"zh-tw", "檢視", "查看"},
+    };
+    for (String[] c : cases) {
+      String lang = c[0];
+      String seg = byLang.get(lang);
+      assertEquals(c[1], seg, "DeveloperUi.tmx View must ship the catalog noun for " + lang);
+      String cached = cacheValueFor(cache, translateCacheKey("View", lang));
+      assertNotNull(cached, "i18n_translate.json missing shared View cache entry for " + lang);
+      assertEquals(c[2], cached, "i18n_translate.json View must stay aligned with CmsUi for " + lang);
+    }
+  }
+
+  /**
+   * T-Z Developer keys that were already complete in all 21 ship-matrix locales on
+   * {@code origin/main} before issue #8935 (42 keys). Excluded from the Batch 5 backfill guards,
+   * which cover exactly the 416 missing-all-21 keys this PR back-filled.
+   */
+  private static final Set<String> BATCH_TZ_PREEXISTING_COMPLETE_TZ_KEYS =
+      Set.of(
+          PREFIX + "Template GUID",
+          PREFIX + "Template GUID (e.g. 0-10-1)",
+          PREFIX + "Template name or GUID (0-10-347)",
+          PREFIX + "Template saved.",
+          PREFIX + "Template source",
+          PREFIX + "Template type",
+          PREFIX + "Templates",
+          PREFIX + "Text",
+          PREFIX + "Text direction",
+          PREFIX + "This community has no role memberships.",
+          PREFIX + "Time pattern",
+          PREFIX + "Toggle searchable / required for local fields. Save acquires a design lock, writes, and releases.",
+          PREFIX + "Type",
+          PREFIX + "URL",
+          PREFIX + "URL parameters for this menu action. Parameter editing is not exposed yet.",
+          PREFIX + "Unknown search in the default set.",
+          PREFIX + "Unsaved new-search default changes.",
+          PREFIX + "Usable for content",
+          PREFIX + "Usage",
+          PREFIX + "Usage flags",
+          PREFIX + "User",
+          PREFIX + "User control create / edit / delete not supported via this API",
+          PREFIX + "User or role that owns the ACL",
+          PREFIX + "User properties",
+          PREFIX + "Value",
+          PREFIX + "Variable",
+          PREFIX + "Version",
+          PREFIX + "View create / update / delete not supported via this API",
+          PREFIX + "View field conditions. Criterion editing is not exposed yet.",
+          PREFIX + "Views",
+          PREFIX + "Views & searches",
+          PREFIX + "Views are a separate catalog (Developer Views / UI-07)",
+          PREFIX + "Width",
+          PREFIX + "Workflow association is browsed under the Workflows catalog",
+          PREFIX + "Workflow create / update / delete is not supported from this Developer surface",
+          PREFIX + "Workflow definitions for association and step browse (SY-04). Full graph design stays on the workflow management surface.",
+          PREFIX + "Workflow name",
+          PREFIX + "Workflows",
+          PREFIX + "Yes",
+          PREFIX + "validation",
+          PREFIX + "value is required when source is not none",
+          PREFIX + "visibility");
+
+  private static List<String> resolveBatchTzScope8935(Set<String> developerTuids) {
+    return developerTuids.stream()
+        .filter(tuid -> tuid.startsWith(PREFIX))
+        .filter(
+            tuid -> {
+              String name = tuid.substring(PREFIX.length());
+              if (name.isEmpty()) {
+                return false;
+              }
+              char first = name.charAt(0);
+              return Character.isLetter(first)
+                  && "TUVWXYZ".indexOf(Character.toUpperCase(first)) >= 0;
+            })
+        .sorted()
+        .toList();
+  }
+
+  private static List<String> resolveBatchTzBackfilledScope8935(Set<String> developerTuids) {
+    return resolveBatchTzScope8935(developerTuids).stream()
+        .filter(tuid -> !BATCH_TZ_PREEXISTING_COMPLETE_TZ_KEYS.contains(tuid))
+        .toList();
+  }
+
 }

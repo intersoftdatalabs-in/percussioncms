@@ -85,12 +85,14 @@ public class PSCrossNamespaceVariantTmxParityTest {
   /**
    * Exact number of TUs carrying each adjudicated (en, lang) pair across the three TMX files.
    * Counts include the Publish sub-namespace backfill TUs added by PR #8995 (#8891), the
-   * admin backfill TUs added by PR #8997 (#8892), and the Architecture & Profile backfill
-   * TUs added by PR #9000 (#8893) after #8941 landed (Remove es/te/zh-tw via
+   * admin backfill TUs added by PR #8997 (#8892), the Architecture & Profile backfill
+   * TUs added by PR #9000 (#8893), and the DeveloperUi Batch 5 T-Z backfill TU added by
+   * issue #8935 (DeveloperUi Template es/hi) after #8941 landed (Remove es/te/zh-tw via
    * profile.modern@Remove, Template es/hi, Cancel hi via profile.modern@Cancel, Close
    * bn/hi/pl/ru via architecture.modern@Close, Preview lou); canonical segments are
    * unchanged. Counts are the recount-verified union actuals after the #8997 rebase onto
-   * #9000 (Cancel hi=22, Close=13, Remove es/te/zh-tw=10/9/9).
+   * #9000 and the #8935 T-Z backfill (Cancel hi=22, Close=13, Remove es/te/zh-tw=10/9/9,
+   * Template es/hi=7/7).
    */
   private static final Map<String, Map<String, Integer>> EXPECTED_COUNTS =
       Map.ofEntries(
@@ -108,7 +110,7 @@ public class PSCrossNamespaceVariantTmxParityTest {
       Map.entry("Remove", Map.ofEntries(Map.entry("es", 10), Map.entry("te", 9), Map.entry("zh-tw", 9))),
       Map.entry("Removed", Map.ofEntries(Map.entry("hi", 2))),
       Map.entry("Slots", Map.ofEntries(Map.entry("te", 3))),
-      Map.entry("Template", Map.ofEntries(Map.entry("es", 6), Map.entry("hi", 6))),
+      Map.entry("Template", Map.ofEntries(Map.entry("es", 7), Map.entry("hi", 7))),
       Map.entry("This field is required.", Map.ofEntries(Map.entry("bn", 3), Map.entry("es", 3))),
       Map.entry("Yes", Map.ofEntries(Map.entry("es", 7))));
   @Test
