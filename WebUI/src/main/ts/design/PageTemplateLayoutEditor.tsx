@@ -38,6 +38,8 @@ import type {
 } from "../api/design/types";
 import { catalogColors } from "../developer/catalogStyles";
 import { DESIGN_MSG } from "./messages";
+import { PageTemplateStylePreviewPanel } from "./PageTemplateStylePreviewPanel";
+import type { TemplatePreviewViewportId } from "./pageTemplateStylePreview";
 import {
   addChildRegion,
   addWidget,
@@ -186,6 +188,10 @@ export function PageTemplateLayoutEditor({
     useState<LayoutCanvasSelection | null>(null);
   const [hoveredCanvas, setHoveredCanvas] =
     useState<LayoutCanvasSelection | null>(null);
+  const [previewViewport, setPreviewViewport] =
+    useState<TemplatePreviewViewportId>("desktop");
+  const [previewCustomWidth, setPreviewCustomWidth] = useState("1024");
+  const [themePreviewEnabled, setThemePreviewEnabled] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
@@ -202,6 +208,9 @@ export function PageTemplateLayoutEditor({
     setHistory(null);
     setSelectedCanvas(null);
     setHoveredCanvas(null);
+    setPreviewViewport("desktop");
+    setPreviewCustomWidth("1024");
+    setThemePreviewEnabled(true);
 
     const themesPromise = listLayoutThemes().catch(() => [] as LayoutThemeOption[]);
     const widgetsPromise = listLayoutWidgets().catch(() => [] as LayoutWidgetOption[]);
@@ -827,6 +836,25 @@ export function PageTemplateLayoutEditor({
                   cssOverride: e.target.value,
                 }))
               }
+            />
+            <PageTemplateStylePreviewPanel
+              theme={layout.theme}
+              themeCssFilePath={
+                themes.find((option) => option.name === layout.theme)
+                  ?.cssFilePath
+              }
+              cssOverride={layout.cssOverride}
+              regions={flatRegions.map((row) => ({
+                regionId: row.region.regionId,
+                cssClass: row.region.cssClass,
+                depth: row.depth,
+              }))}
+              viewport={previewViewport}
+              onViewportChange={setPreviewViewport}
+              customWidth={previewCustomWidth}
+              onCustomWidthChange={setPreviewCustomWidth}
+              themePreviewEnabled={themePreviewEnabled}
+              onThemePreviewToggle={setThemePreviewEnabled}
             />
           </section>
 

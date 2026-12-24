@@ -263,6 +263,21 @@ const KEYS = {
   LAYOUT_CSS_OVERRIDE: "perc.ui.design.modern@CSS override",
   LAYOUT_CSS_OVERRIDE_HINT:
     "perc.ui.design.modern@CSS rules applied to this page template.",
+  LAYOUT_STYLE_PREVIEW_TITLE: "perc.ui.design.modern@Style and theme preview",
+  LAYOUT_STYLE_PREVIEW_HINT:
+    "perc.ui.design.modern@Preview the selected theme, CSS override, and region classes at desktop, tablet, and mobile widths.",
+  LAYOUT_STYLE_PREVIEW_EMPTY: "perc.ui.design.modern@No regions to preview yet.",
+  LAYOUT_STYLE_PREVIEW_CSS_BLOCKED:
+    "perc.ui.design.modern@CSS preview blocked: {0}",
+  LAYOUT_VIEWPORT: "perc.ui.design.modern@Preview viewport",
+  LAYOUT_VIEWPORT_DESKTOP: "perc.ui.design.modern@Desktop",
+  LAYOUT_VIEWPORT_TABLET: "perc.ui.design.modern@Tablet",
+  LAYOUT_VIEWPORT_MOBILE: "perc.ui.design.modern@Mobile",
+  LAYOUT_VIEWPORT_CUSTOM: "perc.ui.design.modern@Custom",
+  LAYOUT_VIEWPORT_CUSTOM_WIDTH: "perc.ui.design.modern@Custom width (px)",
+  LAYOUT_VIEWPORT_CUSTOM_WIDTH_INVALID:
+    "perc.ui.design.modern@Custom width must be a whole number between 320 and 3840.",
+  LAYOUT_THEME_PREVIEW: "perc.ui.design.modern@Theme preview",
   LAYOUT_REGIONS: "perc.ui.design.modern@Regions",
   LAYOUT_REGIONS_HINT:
     "perc.ui.design.modern@Edit region CSS classes, add or remove regions, then place and configure widgets in each region.",

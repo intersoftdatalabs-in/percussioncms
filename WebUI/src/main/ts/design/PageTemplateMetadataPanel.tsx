@@ -28,6 +28,11 @@ import {
 import type { PageTemplateHtmlMetadata } from "../api/design/types";
 import { catalogColors } from "../developer/catalogStyles";
 import { DESIGN_MSG } from "./messages";
+import { PageTemplateStylePreviewPanel } from "./PageTemplateStylePreviewPanel";
+import {
+  extractStyleBlocksFromHeadContent,
+  type TemplatePreviewViewportId,
+} from "./pageTemplateStylePreview";
 
 function metadataErrMsg(err: unknown, fallback: string): string {
   if (isSessionRedirectError(err)) return DESIGN_MSG.SESSION_REDIRECT;
@@ -137,6 +142,10 @@ export function PageTemplateMetadataPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [previewViewport, setPreviewViewport] =
+    useState<TemplatePreviewViewportId>("desktop");
+  const [previewCustomWidth, setPreviewCustomWidth] = useState("1024");
+  const [themePreviewEnabled, setThemePreviewEnabled] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
@@ -418,12 +427,37 @@ export function PageTemplateMetadataPanel({
               />
             </div>
           ) : null}
+          <PageTemplateStylePreviewPanel
+            testIdPrefix="design-layout-metadata-style-preview"
+            theme=""
+            cssOverride={extractStyleBlocksFromHeadContent(
+              metadata.additionalHeadContent,
+            )}
+            regions={
+              metadata.protectedRegion.trim()
+                ? [
+                    {
+                      regionId: metadata.protectedRegion.trim(),
+                      cssClass: "",
+                      depth: 0,
+                    },
+                  ]
+                : []
+            }
+            viewport={previewViewport}
+            onViewportChange={setPreviewViewport}
+            customWidth={previewCustomWidth}
+            onCustomWidthChange={setPreviewCustomWidth}
+            themePreviewEnabled={themePreviewEnabled}
+            onThemePreviewToggle={setThemePreviewEnabled}
+          />
           <button
             type="button"
             data-testid="design-layout-metadata-save"
             disabled={disabled}
             onClick={() => void handleSave()}
             style={{
+              marginTop: "12px",
               padding: "8px 16px",
               background: disabled
                 ? catalogColors.disabled
