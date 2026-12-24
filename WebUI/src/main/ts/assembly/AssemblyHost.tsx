@@ -96,7 +96,6 @@ import {
   browserAutosaveStorage,
   clearAutosavedEditorDraft,
   readAutosavedEditorDraft,
-  shouldOfferAutosaveRestore,
   writeAutosavedEditorDraft,
   type AutosaveStorage,
   type AutosavedEditorDraft,
@@ -135,6 +134,7 @@ import {
   assemblySaveErrorReason,
   overlayDraftFromEdits,
   shouldGuardAssemblyUnload,
+  shouldOfferAssemblyAutosaveRestore,
   type AssemblyEditorMode,
 } from "./assemblyEditorSession";
 import { parsePositiveInt, withCmsContextPrefix } from "./assemblyHostUrl";
@@ -1004,6 +1004,35 @@ export function AssemblyHost({
   const overlayFieldsRef = useRef(overlayFields);
   overlayFieldsRef.current = overlayFields;
   fieldPayloadRef.current = fieldPayload;
+  const choiceCatalogsRef = useRef(choiceCatalogs);
+  choiceCatalogsRef.current = choiceCatalogs;
+
+  /**
+   * True when every choice field named by the pending restore draft has
+   * its catalog loaded. Restoring earlier is harmless visually, but the
+   * select remounts when the catalog lands and would reset the restored
+   * selection to the server value, so the draft stays armed (and is
+   * reapplied by the catalog-ready effect) until catalogs are ready.
+   */
+  const choiceCatalogsReadyForPendingDraft = (): boolean => {
+    const pending = pendingRestoreDraftRef.current;
+    if (pending == null) {
+      return true;
+    }
+    const ownerPrefix = contentId == null ? "" : `${String(contentId)}\n`;
+    const wanted = overlayFieldsRef.current.filter(
+      (field) =>
+        (field.kind === "singlechoice" || field.kind === "multichoice") &&
+        (Object.prototype.hasOwnProperty.call(pending, `${ownerPrefix}${field.name}`) ||
+          Object.prototype.hasOwnProperty.call(pending, field.name)),
+    );
+    return wanted.every((field) =>
+      Object.prototype.hasOwnProperty.call(
+        choiceCatalogsRef.current,
+        field.name,
+      ),
+    );
+  };
 
   /**
    * Unified-session draft sync (spec 998 T011): recompute dirty names from
@@ -1087,11 +1116,16 @@ export function AssemblyHost({
         return;
       }
       const next: Record<string, ChoiceOption[]> = {};
-      for (const result of results) {
-        if (result.status === "fulfilled") {
-          next[result.value.name] = result.value.options;
+      results.forEach((result, index) => {
+        const name = choiceNames[index] ?? "";
+        if (!name) {
+          return;
         }
-      }
+        // A rejected load still records an (empty) catalog so the field is
+        // "ready" — pending draft restore must not wait forever on it.
+        next[name] =
+          result.status === "fulfilled" ? result.value.options : [];
+      });
       setChoiceCatalogs(next);
     });
     return () => {
@@ -1110,11 +1144,35 @@ export function AssemblyHost({
     }
     autosaveOfferCheckedForRef.current = ownerId;
     const stored = readAutosavedEditorDraft(autosaveStore, ownerId);
-    if (shouldOfferAutosaveRestore(stored, overlayFields)) {
+    if (shouldOfferAssemblyAutosaveRestore(stored, ownerId, overlayFields)) {
       setAutosaveNotice(stored);
       setAutosaveDiscarded(false);
     }
   }, [contentId, schemaReady, overlayFields, autosaveStore]);
+
+  /**
+   * Reapply an armed restore draft once choice catalogs land: the select
+   * remount that reapplies server defaults on catalog arrival would
+   * otherwise discard a choice the author restored moments earlier.
+   */
+  useEffect(() => {
+    const pending = pendingRestoreDraftRef.current;
+    if (
+      pending == null ||
+      contentId == null ||
+      !choiceCatalogsReadyForPendingDraft()
+    ) {
+      return;
+    }
+    const applied = applyOverlayDraft(
+      [getPreviewDocument(frameRef.current), fieldBarNode()],
+      pending,
+    );
+    if (applied.length > 0) {
+      pendingRestoreDraftRef.current = null;
+      syncSessionDraft();
+    }
+  }, [choiceCatalogs, contentId, getPreviewDocument, syncSessionDraft]);
 
   /** Browser-close guard for unsaved unified-session work (T011). */
   useEffect(() => {
@@ -1288,11 +1346,13 @@ export function AssemblyHost({
       }
     }
     // A chosen autosave restore lands after the baseline snapshot so the
-    // restored values read as dirty, never as the saved baseline.
+    // restored values read as dirty, never as the saved baseline. The
+    // draft is consumed here only once choice catalogs are ready;
+    // otherwise it stays armed for the catalog-ready effect.
     const pendingDraft = pendingRestoreDraftRef.current;
     if (pendingDraft != null) {
       const applied = applyOverlayDraft([doc, fieldBarNode()], pendingDraft);
-      if (applied.length > 0) {
+      if (applied.length > 0 && choiceCatalogsReadyForPendingDraft()) {
         pendingRestoreDraftRef.current = null;
         syncSessionDraftRef.current();
       }
@@ -1996,10 +2056,12 @@ export function AssemblyHost({
       [getPreviewDocument(frameRef.current), fieldBarNode()],
       pendingRestoreDraftRef.current,
     );
-    // Consume the pending draft once it lands on painted controls; keeping
-    // it armed would let a later repaint resurrect values the author has
-    // since discarded or saved over.
-    if (applied.length > 0) {
+    // Consume the pending draft once it lands on painted controls and any
+    // restored choice catalogs are ready; keeping it armed past that
+    // would let a later repaint resurrect values the author has since
+    // discarded or saved over, while consuming early would let the
+    // catalog-arrival remount discard the restored selection.
+    if (applied.length > 0 && choiceCatalogsReadyForPendingDraft()) {
       pendingRestoreDraftRef.current = null;
     }
     setAutosaveNotice(null);

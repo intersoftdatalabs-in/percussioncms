@@ -2265,12 +2265,16 @@ export function restoreOverlayValues(
 }
 
 /**
- * Write a stored autosave draft (name → value, spec 998 T011) into painted
- * overlay nodes across the given roots. Names with no painted node are
- * skipped silently — the field bar may hold a draft value whose preview
- * node has not painted yet. Returns the names actually applied, in root
- * scan order with duplicates removed. Restoring only fills local nodes;
- * it never issues a fields PUT.
+ * Write a stored autosave draft into painted overlay nodes across the
+ * given roots (spec 998 T011). Draft keys carry content-id identity
+ * ({@code contentId\nname}, see {@code overlayDraftFromEdits}): a node
+ * only takes the value recorded for its own content id, so restoring a
+ * page draft cannot overwrite a same-named snippet field (or vice versa).
+ * Legacy bare-name keys still match any node with that field name. Names
+ * with no painted node are skipped silently — the field bar may hold a
+ * draft value whose preview node has not painted yet. Returns the field
+ * names actually applied, in root scan order with duplicates removed.
+ * Restoring only fills local nodes; it never issues a fields PUT.
  */
 export function applyOverlayDraft(
   roots: ReadonlyArray<ParentNode | null>,
@@ -2284,10 +2288,23 @@ export function applyOverlayDraft(
     }
     root.querySelectorAll("[data-assembly-field]").forEach((el) => {
       const name = el.getAttribute("data-assembly-field")?.trim() ?? "";
-      if (!name || !Object.prototype.hasOwnProperty.call(draft, name)) {
+      if (!name) {
         return;
       }
-      writeNodeValue(el, draft[name] ?? "");
+      const nodeOwnerId =
+        el.getAttribute("data-assembly-content-id")?.trim() ?? "";
+      const keyedKey = nodeOwnerId ? `${nodeOwnerId}\n${name}` : null;
+      const value =
+        keyedKey != null &&
+        Object.prototype.hasOwnProperty.call(draft, keyedKey)
+          ? draft[keyedKey]
+          : Object.prototype.hasOwnProperty.call(draft, name)
+            ? draft[name]
+            : undefined;
+      if (value === undefined) {
+        return;
+      }
+      writeNodeValue(el, value ?? "");
       if (!seen.has(name)) {
         seen.add(name);
         applied.push(name);

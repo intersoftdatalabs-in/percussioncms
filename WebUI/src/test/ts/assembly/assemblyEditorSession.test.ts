@@ -29,6 +29,7 @@ import {
   overlayDraftFromEdits,
   overlayEditsFromDraft,
   shouldGuardAssemblyUnload,
+  shouldOfferAssemblyAutosaveRestore,
 } from "../../../main/ts/assembly/assemblyEditorSession";
 import { overlayEditKey, type OverlayFieldEdit } from "../../../main/ts/assembly/overlayFields";
 
@@ -101,20 +102,82 @@ describe("assemblyDirtyFieldNames", () => {
 });
 
 describe("autosave draft conversion", () => {
-  it("round-trips visible edits through a draft record", () => {
+  it("round-trips visible edits through a content-id keyed draft record", () => {
     const visible = [edit("displaytitle", "First"), edit("displaytitle", "Final")];
     const draft = overlayDraftFromEdits(visible);
-    expect(draft).toEqual({ displaytitle: "Final" });
+    expect(draft).toEqual({ "42\ndisplaytitle": "Final" });
     expect(overlayEditsFromDraft("42", draft)).toEqual([
       { contentId: "42", name: "displaytitle", value: "Final" },
     ]);
   });
 
+  it("keeps same-named fields of different items apart (Codex P1)", () => {
+    const draft = overlayDraftFromEdits([
+      edit("title", "Page title", "42"),
+      edit("title", "Snippet title", "7"),
+    ]);
+    expect(draft).toEqual({
+      "42\ntitle": "Page title",
+      "7\ntitle": "Snippet title",
+    });
+    expect(overlayEditsFromDraft("42", draft)).toEqual([
+      { contentId: "42", name: "title", value: "Page title" },
+      { contentId: "7", name: "title", value: "Snippet title" },
+    ]);
+  });
+
+  it("reads legacy bare-name keys back as owner fields", () => {
+    expect(overlayEditsFromDraft("42", { displaytitle: "Legacy" })).toEqual([
+      { contentId: "42", name: "displaytitle", value: "Legacy" },
+    ]);
+  });
+
   it("skips blank field names and agrees on edit keys with overlayFields", () => {
     expect(overlayDraftFromEdits([edit("  ", "x"), edit("a", "1")])).toEqual({
-      a: "1",
+      "42\na": "1",
     });
     expect(draftEditKeys([edit("a", "1")])).toEqual([overlayEditKey(edit("a", "1"))]);
+  });
+
+  it("offers restore only when owner draft values differ from loaded fields", () => {
+    const stored = (draft: Record<string, string>) => ({
+      version: 1,
+      contentId: "42",
+      savedAt: "2026-12-24T00:00:00.000Z",
+      draft,
+    });
+    const loaded = [{ name: "displaytitle", value: "Welcome" }];
+    expect(
+      shouldOfferAssemblyAutosaveRestore(
+        stored({ "42\ndisplaytitle": "Draft" }),
+        "42",
+        loaded,
+      ),
+    ).toBe(true);
+    expect(
+      shouldOfferAssemblyAutosaveRestore(
+        stored({ "42\ndisplaytitle": "Welcome" }),
+        "42",
+        loaded,
+      ),
+    ).toBe(false);
+    // Snippet-owned entries alone do not trigger the owner banner.
+    expect(
+      shouldOfferAssemblyAutosaveRestore(
+        stored({ "7\ndisplaytitle": "Snippet draft" }),
+        "42",
+        loaded,
+      ),
+    ).toBe(false);
+    // Legacy bare-name drafts still offer.
+    expect(
+      shouldOfferAssemblyAutosaveRestore(
+        stored({ displaytitle: "Legacy draft" }),
+        "42",
+        loaded,
+      ),
+    ).toBe(true);
+    expect(shouldOfferAssemblyAutosaveRestore(null, "42", loaded)).toBe(false);
   });
 });
 

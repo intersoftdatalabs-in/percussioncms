@@ -35,6 +35,7 @@
  * survives a trip to Layout or Style and back.</p>
  */
 
+import type { AutosavedEditorDraft } from "../editor/editorAutosave";
 import {
   editorLockErrorReason,
   type EditorLockErrorReason,
@@ -134,37 +135,77 @@ export function assemblySessionIsDirty(
 }
 
 /**
- * Autosave draft record for one item from the visible overlay edits. Later
- * edits for the same name win (field-bar value over a stale preview paint),
- * matching {@code collectVisibleFieldEdits} ordering in the host.
+ * Autosave draft record from the visible overlay edits, keyed by
+ * {@code contentId\nname} (the same identity {@code overlayEditKey} uses
+ * for baselines). An assembled page can carry same-named fields owned by
+ * different items (page vs snippet), so the content id is part of the
+ * draft identity — a bare field name would restore one item's value onto
+ * every same-named node. Later edits for the same identity win
+ * (field-bar value over a stale preview paint), matching
+ * {@code collectVisibleFieldEdits} ordering in the host.
  */
 export function overlayDraftFromEdits(
   visibleEdits: readonly OverlayFieldEdit[],
 ): Record<string, string> {
   const draft: Record<string, string> = {};
   for (const edit of visibleEdits) {
-    const name = edit.name.trim();
-    if (name) {
-      draft[name] = edit.value;
+    if (edit.name.trim()) {
+      draft[overlayEditKey(edit)] = edit.value;
     }
   }
   return draft;
 }
 
 /**
- * Overlay edits that recreate a stored autosave draft. Only names present
- * in the draft are emitted; values are applied to the painted overlay by
- * {@code applyOverlayDraft} in {@code overlayFields.ts}.
+ * Overlay edits that recreate a stored autosave draft. Keyed entries keep
+ * their recorded content id; legacy bare-name entries (drafts written
+ * before keyed identities, or by the Content Editor for the same item)
+ * fall back to {@code ownerId}. Values are applied to the painted overlay
+ * by {@code applyOverlayDraft} in {@code overlayFields.ts}, which matches
+ * nodes by the same identity.
  */
 export function overlayEditsFromDraft(
   ownerId: string,
   draft: Readonly<Record<string, string>>,
 ): OverlayFieldEdit[] {
-  return Object.entries(draft).map(([name, value]) => ({
-    contentId: ownerId,
-    name,
-    value,
-  }));
+  return Object.entries(draft).map(([key, value]) => {
+    const separator = key.indexOf("\n");
+    if (separator > 0) {
+      return {
+        contentId: key.slice(0, separator),
+        name: key.slice(separator + 1),
+        value,
+      };
+    }
+    return { contentId: ownerId, name: key, value };
+  });
+}
+
+/**
+ * Assembly counterpart of the editor autosave offer gate, aware of keyed
+ * draft identities: offer restore when the draft's owner-item values
+ * differ from the freshly loaded owner fields. Snippet-owned draft
+ * entries do not by themselves trigger the offer (the recovery banner is
+ * about this item's fields); legacy bare-name entries still count.
+ */
+export function shouldOfferAssemblyAutosaveRestore(
+  stored: AutosavedEditorDraft | null,
+  ownerId: string,
+  loadedFields: ReadonlyArray<{ name: string; value?: unknown }> | undefined,
+): boolean {
+  if (!stored || !loadedFields) {
+    return false;
+  }
+  for (const field of loadedFields) {
+    const loaded = field.value == null ? "" : String(field.value);
+    const keyed = stored.draft[`${ownerId}\n${field.name}`];
+    const plain = stored.draft[field.name];
+    const current = keyed ?? plain ?? loaded;
+    if (current !== loaded) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

@@ -226,7 +226,7 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
       expect(storage.map.has("perc-editor-autosave-42")).toBe(true);
     });
     const stored = JSON.parse(storage.map.get("perc-editor-autosave-42") ?? "{}");
-    expect(stored.draft.displaytitle).toBe("Draft title");
+    expect(stored.draft["42\ndisplaytitle"]).toBe("Draft title");
     first.unmount();
 
     renderHost(
@@ -257,7 +257,7 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
         contentId: "42",
         savedAt: "2026-12-24T00:00:00.000Z",
         revision: 3,
-        draft: { displaytitle: "Stale draft" },
+        draft: { "42\ndisplaytitle": "Stale draft" },
       }),
     );
     renderHost(
@@ -387,7 +387,7 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
         contentId: "42",
         savedAt: "2026-12-24T00:00:00.000Z",
         revision: 3,
-        draft: { displaytitle: "Draft title" },
+        draft: { "42\ndisplaytitle": "Draft title" },
       }),
     );
     renderHost(
@@ -456,6 +456,64 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
       ).toBe("Welcome");
     });
     expect(screen.getByTestId("assembly-session-clean")).toBeTruthy();
+  });
+
+  it("keeps a restored choice when its catalog arrives later (Codex round-2 P2)", async () => {
+    const storage = fakeStorage();
+    storage.map.set(
+      "perc-editor-autosave-42",
+      JSON.stringify({
+        version: 1,
+        contentId: "42",
+        savedAt: "2026-12-24T00:00:00.000Z",
+        revision: 3,
+        draft: { "42\nlayoutKind": "wide" },
+      }),
+    );
+    const payload: ItemEditorFields = {
+      ...pageFields,
+      fields: [
+        { name: "displaytitle", value: "Welcome" },
+        { name: "layoutKind", value: "narrow" },
+      ],
+    };
+    const schema: ContentTypeFieldSummary[] = [
+      { name: "displaytitle", label: "Title", control: "sys_EditBox" },
+      { name: "layoutKind", label: "Layout", control: "sys_DropDownSingle" },
+    ];
+    let resolveChoices: (options: { value: string; label: string }[]) => void =
+      () => {};
+    const loadChoices = vi.fn(
+      () =>
+        new Promise<{ value: string; label: string }[]>((resolve) => {
+          resolveChoices = resolve;
+        }),
+    );
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        autosaveStorage: storage,
+        loadFields: vi.fn().mockResolvedValue(payload),
+        loadType: vi.fn().mockResolvedValue({ fields: schema }),
+        loadChoices,
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-overlay-field-layoutKind")).toBeTruthy();
+      expect(screen.getByTestId("assembly-autosave-banner")).toBeTruthy();
+    });
+    // Restore while the catalog is still in flight.
+    fireEvent.click(screen.getByTestId("assembly-autosave-restore"));
+    resolveChoices([
+      { value: "narrow", label: "Narrow" },
+      { value: "wide", label: "Wide" },
+    ]);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
+          .value,
+      ).toBe("wide");
+    });
   });
 
   it("edits image alt text and choice fields inline with validation (T013)", async () => {

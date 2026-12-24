@@ -230,6 +230,19 @@ describe("applyOverlayDraft", () => {
     );
   });
 
+  it("matches draft values to nodes by content id, not field name alone", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `
+      <input data-assembly-field="title" data-assembly-content-id="42" data-assembly-value="text" value="Page">
+      <input data-assembly-field="title" data-assembly-content-id="7" data-assembly-value="text" value="Snippet">
+    `;
+    const applied = applyOverlayDraft([root], { "42\ntitle": "Restored page" });
+    expect(applied).toEqual(["title"]);
+    const inputs = root.querySelectorAll("input");
+    expect((inputs[0] as HTMLInputElement).value).toBe("Restored page");
+    expect((inputs[1] as HTMLInputElement).value).toBe("Snippet");
+  });
+
   it("tolerates null roots and empty drafts", () => {
     expect(applyOverlayDraft([null], { a: "1" })).toEqual([]);
     const root = document.createElement("div");
