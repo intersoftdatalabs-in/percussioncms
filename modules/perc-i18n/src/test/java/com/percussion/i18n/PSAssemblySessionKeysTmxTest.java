@@ -86,7 +86,10 @@ public class PSAssemblySessionKeysTmxTest {
 
   /**
    * Reviewed sense pins keyed by {@code tuid|lang}: segments where raw machine translation
-   * rendered check-out/check-in in a wrong sense (verify/inspect, log in, checking an item).
+   * rendered check-out/check-in in a wrong sense (verify/inspect, log in, checking an item),
+   * or rendered "character" (a text/NUL character that cannot be saved) as zh 角色
+   * (role/persona) instead of the text-character sense (zh-cn 字符, zh-tw 字元; #9022 Erlang
+   * review, same source string as the {@code perc.ui.editor@} twin sharing the cache key).
    * Corrections swap only the verb phrase to the same locale's shipped assembly phrasing
    * (for example fr extraire, ru извлечь, uk вилучити/здати, zh-cn 签出, bn চেক আউট, te చెక్
    * అవుట్) and re-derive zh-tw from the corrected zh-cn via OpenCC s2tw.
@@ -123,7 +126,9 @@ public class PSAssemblySessionKeysTmxTest {
           Map.entry("perc.ui.assembly@You do not have permission to check out this item.|tr", "Bu öğeyi teslim alma izniniz yok."),
           Map.entry("perc.ui.assembly@You do not have permission to check out this item.|uk", "Ви не маєте дозволу вилучити цей елемент."),
           Map.entry("perc.ui.assembly@You do not have permission to check out this item.|zh-cn", "您没有权限签出该内容项。"),
-          Map.entry("perc.ui.assembly@You do not have permission to check out this item.|zh-tw", "您沒有權限簽出該內容項。"));
+          Map.entry("perc.ui.assembly@You do not have permission to check out this item.|zh-tw", "您沒有權限簽出該內容項。"),
+          Map.entry("perc.ui.assembly@That choice contains a character that cannot be saved.|zh-cn", "该选择包含无法保存的字符。"),
+          Map.entry("perc.ui.assembly@That choice contains a character that cannot be saved.|zh-tw", "該選擇包含無法保存的字元。"));
 
   @Test
   public void sessionKeys_areRegisteredExactlyOnceWithEnglish() throws Exception {
