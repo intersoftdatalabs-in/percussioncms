@@ -1996,3 +1996,24 @@ def test_invoke_with_quota_retry_no_trip_single_run(tmp_path, monkeypatch):
     )
     assert rc == 7
     assert len(calls) == 1
+
+
+def test_verify_worktree_uc_seal(tmp_path, monkeypatch):
+    mod = _load_module()
+    wt = tmp_path / "wt"
+    wt.mkdir()
+
+    class _FakeHelper:
+        def __init__(self, ok: bool, msg: str) -> None:
+            self._ok = ok
+            self._msg = msg
+
+        def verify_uc_seal(self, path):
+            assert path == wt
+            return self._ok, self._msg
+
+    monkeypatch.setattr(mod, "_load_seed_helper", lambda: _FakeHelper(True, "ok"))
+    assert mod.verify_worktree_uc_seal(wt) is True
+
+    monkeypatch.setattr(mod, "_load_seed_helper", lambda: _FakeHelper(False, "bad sig"))
+    assert mod.verify_worktree_uc_seal(wt) is False

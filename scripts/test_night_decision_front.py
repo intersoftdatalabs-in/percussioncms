@@ -460,3 +460,13 @@ def test_verified_no_change_hard_excluded_within_window(tmp_path):
     cli_data = json.loads(out_file.read_text(encoding="utf-8"))
     assert 7931 in [q["issue_number"] for q in cli_data["queue"]]
     assert cli_data["verified_no_change_excluded"] == []
+
+
+def test_compute_low_slots_uses_ceil() -> None:
+    assert df.compute_low_slots(12, 20) == 3
+    assert df.compute_low_slots(3, 20) == 1
+    assert df.compute_low_slots(10, 20) == 2
+    assert df.compute_low_slots(12, 0) == 0
+    assert df.compute_low_slots(12, 0, min_debt_slots=2) == 2
+    assert df.compute_low_slots(12, 20, min_debt_slots=5) == 5
+    assert df.compute_low_slots(0, 20) == 0
