@@ -67,6 +67,7 @@ import {
 import {
   SAMPLE_TEMPLATE_WITH_COALESCED_DOCKER_XML,
   SAMPLE_TEMPLATE_WITH_DOCKER_XML,
+  SAMPLE_TEMPLATE_WITH_WRAPPED_DOCKER_XML,
   SAMPLE_TEMPLATE_XML,
 } from "./pageTemplateLayoutFixture";
 
@@ -725,6 +726,41 @@ describe("pageTemplateLayoutModel drag-and-drop region mutations (#8964)", () =>
 
     const savedXml = serializePageTemplateXml(withChild);
     const reparsed = parsePageTemplateXml(savedXml);
+    const reparsedContainer = flattenRegions(reparsed.rootRegion)[0]?.region;
+    expect(reparsedContainer?.children.map((child) => child.kind)).toEqual([
+      "code",
+      "region",
+      "code",
+    ]);
+    expect(reparsedContainer?.children[2]).toEqual({
+      kind: "code",
+      templateCode: "</div>",
+    });
+  });
+
+  it("balances wrapper and self-closing divs when locating the docker close", () => {
+    const layout = parsePageTemplateXml(
+      SAMPLE_TEMPLATE_WITH_WRAPPED_DOCKER_XML,
+    );
+    const withChild = addChildRegion(layout, [1]);
+    const container = flattenRegions(withChild.rootRegion)[0]?.region;
+    expect(container?.children).toEqual([
+      {
+        kind: "code",
+        templateCode:
+          '<div class="perc-vertical"><div class="wrapper"><span>lead</span></div><div class="spacer"/><span>tail</span>',
+      },
+      container?.children[1],
+      { kind: "code", templateCode: "</div>" },
+    ]);
+    expect(container?.children[1]?.kind).toBe("region");
+    expect(
+      container?.children[1]?.kind === "region"
+        ? container.children[1].region.regionId
+        : "",
+    ).toBe("region1");
+
+    const reparsed = parsePageTemplateXml(serializePageTemplateXml(withChild));
     const reparsedContainer = flattenRegions(reparsed.rootRegion)[0]?.region;
     expect(reparsedContainer?.children.map((child) => child.kind)).toEqual([
       "code",
