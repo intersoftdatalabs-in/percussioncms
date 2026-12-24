@@ -43,8 +43,9 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockServletContext;
 
 /**
- * Behavioral tests for {@link PSRxResourcesServlet} (#8129): RxDir-backed static serving of
- * {@code rx_resources} / {@code sys_resources} with traversal guards.
+ * Behavioral tests for {@link PSRxResourcesServlet} (#8129, #9012): RxDir-backed static
+ * serving of {@code rx_resources} / {@code sys_resources} / {@code web_resources} with
+ * traversal guards.
  */
 public class PSRxResourcesServletTest {
 
@@ -180,6 +181,53 @@ public class PSRxResourcesServletTest {
     assertEquals(HttpServletResponse.SC_OK, response.getStatus());
     assertEquals("text/css", response.getContentType());
     assertArrayEquals(css, response.getContentAsByteArray());
+  }
+
+  @Test
+  public void getWebResourcesThemeCssServesTextCssAndBody() throws Exception {
+    byte[] css = ".perc-theme { color: #123456; }".getBytes(StandardCharsets.UTF_8);
+    stage("web_resources", "themes/percussion/theme.css", css);
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath())
+        .doGet(get("/web_resources", "/themes/percussion/theme.css"), response);
+    assertEquals(HttpServletResponse.SC_OK, response.getStatus());
+    assertEquals("text/css", response.getContentType());
+    assertArrayEquals(css, response.getContentAsByteArray());
+    assertTrue(response.getHeader("Last-Modified") != null);
+  }
+
+  @Test
+  public void getPrefixedRhythmyxWebResourcesThemeCssServes() throws Exception {
+    byte[] css = "body { margin: 0; }".getBytes(StandardCharsets.UTF_8);
+    stage("web_resources", "themes/percussion/theme.css", css);
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath())
+        .doGet(get("/Rhythmyx/web_resources", "/themes/percussion/theme.css"), response);
+    assertEquals(HttpServletResponse.SC_OK, response.getStatus());
+    assertEquals("text/css", response.getContentType());
+    assertArrayEquals(css, response.getContentAsByteArray());
+  }
+
+  @Test
+  public void webResourcesThemeTraversalOutsideTreeReturns404() throws Exception {
+    Path secret = rxDir.getRoot().toPath().resolve("secret.txt");
+    Files.write(secret, "top-secret".getBytes(StandardCharsets.UTF_8));
+    stage("web_resources", "themes/percussion/theme.css",
+        "body {}".getBytes(StandardCharsets.UTF_8));
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath())
+        .doGet(get("/web_resources", "/themes/../../secret.txt"), response);
+    assertEquals(HttpServletResponse.SC_NOT_FOUND, response.getStatus());
+  }
+
+  @Test
+  public void webResourcesThemeCssMissingReturns404() throws Exception {
+    stage("web_resources", "themes/percussion/theme.css",
+        "body {}".getBytes(StandardCharsets.UTF_8));
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath())
+        .doGet(get("/web_resources", "/themes/missing/theme.css"), response);
+    assertEquals(HttpServletResponse.SC_NOT_FOUND, response.getStatus());
   }
 
   @Test

@@ -59,6 +59,21 @@ const VIEWPORT_LABEL_KEYS: Record<TemplatePreviewViewportId, string> = {
   custom: DESIGN_MSG.LAYOUT_VIEWPORT_CUSTOM,
 };
 
+/** Resolve the preview base href to an absolute URL when the origin is known. */
+function absolutePreviewBaseHref(href: string): string {
+  if (!href) return "";
+  try {
+    const origin =
+      typeof window !== "undefined" ? window.location?.origin : undefined;
+    if (origin && origin !== "null") {
+      return new URL(href, origin).href;
+    }
+  } catch {
+    // Fall back to the already validated root-relative href.
+  }
+  return href;
+}
+
 /**
  * CSS class/style override panel with live theme preview toggle and
  * responsive viewport switcher (Spec 998 T009, issue #8965).
@@ -105,12 +120,20 @@ export function PageTemplateStylePreviewPanel({
   const themeStylesheetHref = model.themeStylesheetHref
     ? withCmsContextPrefix(model.themeStylesheetHref)
     : "";
+  // Absolute base URL: Chromium's srcdoc parser resolves the theme CSS
+  // @import/url references against the raw base value as well as the
+  // document base, so a root-relative base href produced a second request
+  // against the editor page path. Resolving to the page origin keeps
+  // every relative reference under the fetched stylesheet URL.
+  const themeBaseHref = absolutePreviewBaseHref(themeStylesheetHref);
 
   // Load the selected theme's stylesheet text for the preview document.
-  // Fetched (not <link>ed) so installs that do not serve theme files
-  // over HTTP degrade silently: a non-CSS response (login/error HTML)
-  // or a failed request simply yields no theme layer, with no console
-  // MIME errors. The builder sanitizes whatever is applied.
+  // Fetched (not <link>ed) so the same-origin content-type check and
+  // the builder's sanitizer always apply: a non-CSS response
+  // (login/error HTML) or a failed request simply yields no theme
+  // layer, with no console MIME errors. The builder anchors the
+  // document base href at this fetched URL so relative @import and
+  // url(...) rules resolve under the installed web_resources tree.
   const [themeCssState, setThemeCssState] = useState<{ href: string; css: string }>({
     href: "",
     css: "",
@@ -150,6 +173,7 @@ export function PageTemplateStylePreviewPanel({
   const previewDocument = buildTemplatePreviewDocument({
     model,
     themeCss: fetchedThemeCss,
+    themeBaseHref,
     testIdPrefix,
     emptyText: DESIGN_MSG.LAYOUT_STYLE_PREVIEW_EMPTY,
   });

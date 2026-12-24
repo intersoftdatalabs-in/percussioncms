@@ -412,12 +412,10 @@ Choose **Edit layout** to open the editor:
   evaluate against the selected width, and global rules (for example
   `button { display: none; }`) apply only inside the preview — they
   cannot hide editor controls. When the **Theme preview** toggle is on,
-  the selected theme's stylesheet from the theme catalog is fetched and
-  applied in the preview, and the CSS override is applied after it, so
-  it wins at equal specificity. (If a server install does not yet serve
-  theme files over HTTP, the fetch returns no stylesheet and the
-  preview shows the layout without theme styles; the toggle still
-  controls the theme preview.) Regions appear in tree order with their CSS
+  the selected theme's stylesheet from the theme catalog is fetched from
+  the installed `web_resources/themes` tree (served to the logged-in CMS
+  session) and applied in the preview, and the CSS override is applied
+  after it, so it wins at equal specificity. Regions appear in tree order with their CSS
   classes, and the CSS override is applied as you type, so theme, style,
   and region-class edits can be checked before saving. Turn **Theme
   preview** off to see the same layout without the theme stylesheet.

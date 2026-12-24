@@ -16,6 +16,7 @@
  */
 package com.percussion.webui.servlet;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -30,7 +31,8 @@ import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
 /**
- * Guards the {@code PSRxResourcesServlet} mappings in {@code WEB-INF/web.xml} (#8129).
+ * Guards the {@code PSRxResourcesServlet} mappings in {@code WEB-INF/web.xml} and their
+ * authentication entry in {@code system-security-conf.xml} (#8129, #9012).
  *
  * <p>{@code PSDispatcherFilter} strips the {@code /Rhythmyx} prefix before forwarding into
  * this webapp, so the unprefixed mappings do the serving; the prefixed twins keep direct
@@ -43,7 +45,7 @@ public class PSRxResourcesWebXmlTest {
       "com.percussion.webui.servlet.PSRxResourcesServlet";
 
   @Test
-  public void rxResourcesServletIsMappedForBothTreesAndPrefixes() throws Exception {
+  public void rxResourcesServletIsMappedForAllTreesAndPrefixes() throws Exception {
     Path webXml =
         Paths.get(
             System.getProperty("user.dir"), "src", "main", "webapp", "WEB-INF", "web.xml");
@@ -83,13 +85,61 @@ public class PSRxResourcesWebXmlTest {
     }
     for (String expected :
         new String[] {
-          "/rx_resources/*", "/sys_resources/*",
-          "/Rhythmyx/rx_resources/*", "/Rhythmyx/sys_resources/*"
+          "/rx_resources/*", "/sys_resources/*", "/web_resources/*",
+          "/Rhythmyx/rx_resources/*", "/Rhythmyx/sys_resources/*",
+          "/Rhythmyx/web_resources/*"
         }) {
       assertTrue(
           SERVLET_NAME + " must map " + expected + " (found mappings: " + patterns + ")",
           patterns.contains(expected));
     }
+  }
+
+  @Test
+  public void webResourcesThemeServingRequiresFormAuthentication() throws Exception {
+    Path securityConf =
+        Paths.get(
+            System.getProperty("user.dir"),
+            "src",
+            "main",
+            "webapp",
+            "WEB-INF",
+            "config",
+            "security",
+            "system-security-conf.xml");
+    if (!Files.isRegularFile(securityConf)) {
+      fail("system-security-conf.xml not found at " + securityConf);
+    }
+    DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+    factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+    factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+    factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+    Element root =
+        factory.newDocumentBuilder().parse(securityConf.toFile()).getDocumentElement();
+
+    Set<String> formPatterns = new HashSet<>();
+    Set<String> anonymousPatterns = new HashSet<>();
+    NodeList paths = root.getElementsByTagName("path");
+    for (int i = 0; i < paths.getLength(); i++) {
+      Element path = (Element) paths.item(i);
+      String authType = path.getAttribute("authType");
+      String value = path.getTextContent().trim();
+      if ("form".equalsIgnoreCase(authType)) {
+        formPatterns.add(value);
+      } else if ("anonymous".equalsIgnoreCase(authType)) {
+        anonymousPatterns.add(value);
+      }
+    }
+    assertTrue(
+        "/web_resources/* must require form authentication (found form entries: "
+            + formPatterns
+            + ")",
+        formPatterns.contains("/web_resources/*"));
+    assertFalse(
+        "/web_resources/* must not be anonymous (found anonymous entries: "
+            + anonymousPatterns
+            + ")",
+        anonymousPatterns.contains("/web_resources/*"));
   }
 
   private static String textOf(Element parent, String tag) {

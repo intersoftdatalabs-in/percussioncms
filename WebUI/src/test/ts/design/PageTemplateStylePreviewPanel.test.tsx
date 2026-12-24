@@ -157,6 +157,12 @@ describe("PageTemplateStylePreviewPanel (#8965)", () => {
     expect(doc.indexOf("data-perc-preview-theme")).toBeLessThan(
       doc.indexOf('data-testid="design-layout-style-preview-css"'),
     );
+    expect(doc).toContain(
+      `<base href="${new URL(
+        "/web_resources/themes/perc-alt/alt-theme.css",
+        window.location.origin,
+      ).href}">`,
+    );
   });
 
   it("ignores a non-CSS theme response (login/error HTML) without applying it", async () => {
@@ -177,6 +183,7 @@ describe("PageTemplateStylePreviewPanel (#8965)", () => {
       );
     });
     expect(previewIframe().getAttribute("srcdoc") ?? "").not.toContain("<html>login</html>");
+    expect(previewIframe().getAttribute("srcdoc") ?? "").not.toContain("<base");
   });
 
   it("loads no theme stylesheet when the catalog has no cssFilePath for the theme", () => {

@@ -232,6 +232,10 @@ describe("pageTemplateStylePreview (#8965)", () => {
     expect(sketchAt).toBeGreaterThan(-1);
     expect(themeAt).toBeGreaterThan(sketchAt);
     expect(overrideAt).toBeGreaterThan(themeAt);
+    expect(doc).toContain(
+      '<base href="/web_resources/themes/perc-alt/alt.css">',
+    );
+    expect(doc.indexOf("<base href=")).toBeLessThan(sketchAt);
     expect(doc).toContain("<style data-perc-preview-theme>.hero{background:#def}");
     expect(doc).toContain(".hero{padding:32px}");
     expect(doc).toContain("@media (max-width:600px)");
@@ -263,12 +267,14 @@ describe("pageTemplateStylePreview (#8965)", () => {
     expect(doc).not.toContain("</style><script>");
     expect(doc).not.toContain("<b>x</b>");
     expect(doc).toContain("&lt;b&gt;x&lt;/b&gt;");
+    expect(doc).not.toContain("<base");
     expect(doc).not.toContain("preview-css");
   });
 
   it("preview document drops a theme stylesheet that fails sanitization", () => {
     const model = buildTemplatePreviewModel({
       theme: "perc-alt",
+      themeCssFilePath: "perc-alt/alt.css",
       cssOverride: ".a{color:red}",
       viewportId: "desktop",
       themePreviewEnabled: true,
@@ -280,8 +286,34 @@ describe("pageTemplateStylePreview (#8965)", () => {
       emptyText: "Nothing here",
     });
     expect(doc).not.toContain("data-perc-preview-theme");
+    expect(doc).not.toContain("<base");
     expect(doc).not.toContain("alert(1)");
     expect(doc).toContain(".a{color:red}");
+  });
+
+  it("anchors relative theme CSS imports at the context-prefixed stylesheet URL", () => {
+    const model = buildTemplatePreviewModel({
+      theme: "perc-alt",
+      themeCssFilePath: "perc-alt/alt.css",
+      cssOverride: "",
+      viewportId: "desktop",
+      themePreviewEnabled: true,
+    });
+    const doc = buildTemplatePreviewDocument({
+      model,
+      themeCss:
+        '@import "../../widgets/navBar/css/superfish.css"; .hero{color:red}',
+      themeBaseHref: "/Rhythmyx/web_resources/themes/perc-alt/alt.css",
+      testIdPrefix: "preview",
+      emptyText: "Nothing here",
+    });
+    expect(doc).toContain(
+      '<base href="/Rhythmyx/web_resources/themes/perc-alt/alt.css">',
+    );
+    expect(doc.indexOf("<base href=")).toBeLessThan(
+      doc.indexOf("<style data-perc-preview-sketch>"),
+    );
+    expect(doc).toContain('@import "../../widgets/navBar/css/superfish.css"');
   });
 
   it("preview document shows the empty state inside the frame when there are no regions", () => {
