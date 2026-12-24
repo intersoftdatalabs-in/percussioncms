@@ -195,7 +195,8 @@ function PasskeyRow({
                 message(PROFILE_MSG.PASSKEYS_CREATED_AT, [
                   formatPasskeyDate(item.createdAt),
                 ])}
-              {item.createdAt && item.lastUsedAt ? " · " : ""}
+              {/* Separator whenever a Created segment precedes a Last-used segment (always rendered when createdAt is set). */}
+              {item.createdAt ? " · " : ""}
               {item.lastUsedAt
                 ? message(PROFILE_MSG.PASSKEYS_LAST_USED_AT, [
                     formatPasskeyDate(item.lastUsedAt),

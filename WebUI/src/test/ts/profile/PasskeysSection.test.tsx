@@ -136,6 +136,10 @@ describe("PasskeysSection", () => {
       expect(screen.getByTestId("perc-profile-passkey-meta-pk-1").textContent).toContain(
         "Last used: Never",
       );
+      // Segments must be separated, not run together.
+      expect(screen.getByTestId("perc-profile-passkey-meta-pk-1").textContent).toMatch(
+        /Created .* · Last used: Never/,
+      );
     });
   });
 
