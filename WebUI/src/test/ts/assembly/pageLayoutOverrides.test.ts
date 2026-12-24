@@ -204,6 +204,23 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
     ]);
   });
 
+  it("drops stale assets removed server-side and working-only regions (Codex P2)", () => {
+    const working = regions();
+    working[1]!.widgets[0] = {
+      ...working[1]!.widgets[0]!,
+      asset: { id: "old-asset" },
+      scope: "shared",
+    };
+    working.push({ name: "GoneRegion", editable: true, widgets: [] });
+    const fresh = regions();
+    const merged = mergeWorkingPageRegions(fresh, working);
+    const hero = merged[1]!.widgets.find((w) => w.name === "Hero")!;
+    expect(hero).not.toHaveProperty("asset");
+    expect(hero).not.toHaveProperty("scope");
+    // The working-only region never reaches the PUT body.
+    expect(merged.map((r) => r.name)).toEqual(["Header", "Main"]);
+  });
+
   it("detects dirty state against the saved baseline only", () => {
     const base = regions();
     expect(pageRegionsDirty(base, regions())).toBe(false);

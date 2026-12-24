@@ -2484,6 +2484,16 @@ export function AssemblyHost({
         setLayoutOverrideNotice(message(ASSEMBLY_MSG.LAYOUT_OVERRIDE_FAILED));
         return;
       }
+      // Content may have become dirty during the fresh load; the PUT
+      // still must not check in underneath it (Codex P1 round 3).
+      if (
+        overrideSaveBlockedByContentDirty(
+          setLayoutOverrideNoticeRole,
+          setLayoutOverrideNotice,
+        )
+      ) {
+        return;
+      }
       const page: PageWire = {
         ...base.page,
         body: mergeWorkingPageRegions(base.page.body ?? [], pageRegions),
@@ -2507,6 +2517,15 @@ export function AssemblyHost({
       await refreshPageState();
       void refreshCanvas();
       setPreviewReloadTick((tick) => tick + 1);
+      // An inline Content edit made during the PUT window (preview
+      // nodes stay editable in Layout mode) survives in the autosave
+      // draft; say so loudly instead of silently repainting over it.
+      if (syncSessionDraft().length > 0) {
+        setLayoutOverrideNoticeRole("alert");
+        setLayoutOverrideNotice(
+          message(ASSEMBLY_MSG.OVERRIDE_SAVE_CONTENT_DIRTY),
+        );
+      }
     } catch {
       setLayoutOverrideNoticeRole("alert");
       setLayoutOverrideNotice(message(ASSEMBLY_MSG.LAYOUT_OVERRIDE_FAILED));
@@ -2558,6 +2577,14 @@ export function AssemblyHost({
         setStyleOverrideNotice(message(ASSEMBLY_MSG.STYLE_OVERRIDE_FAILED));
         return;
       }
+      if (
+        overrideSaveBlockedByContentDirty(
+          setStyleOverrideNoticeRole,
+          setStyleOverrideNotice,
+        )
+      ) {
+        return;
+      }
       const page: PageWire = {
         ...base.page,
         code: {
@@ -2587,6 +2614,12 @@ export function AssemblyHost({
       setStyleOverrideNotice(message(ASSEMBLY_MSG.STYLE_OVERRIDE_SAVED));
       await refreshPageState();
       setPreviewReloadTick((tick) => tick + 1);
+      if (syncSessionDraft().length > 0) {
+        setStyleOverrideNoticeRole("alert");
+        setStyleOverrideNotice(
+          message(ASSEMBLY_MSG.OVERRIDE_SAVE_CONTENT_DIRTY),
+        );
+      }
     } catch {
       setStyleOverrideNoticeRole("alert");
       setStyleOverrideNotice(message(ASSEMBLY_MSG.STYLE_OVERRIDE_FAILED));
@@ -2867,6 +2900,7 @@ export function AssemblyHost({
           disabled={
             previewOnly ||
             savingFields ||
+            savingPageOverrides ||
             fieldPayload == null ||
             overlayFields.length === 0
           }
@@ -2883,6 +2917,7 @@ export function AssemblyHost({
           disabled={
             previewOnly ||
             savingFields ||
+            savingPageOverrides ||
             fieldPayload == null ||
             overlayFields.length === 0
           }
@@ -2945,6 +2980,7 @@ export function AssemblyHost({
             className={styles.modeTab}
             data-testid={`assembly-mode-tab-${mode}`}
             data-mode={mode}
+            disabled={savingPageOverrides}
             onClick={() => setEditorMode(mode)}
             onKeyDown={(event) => handleModeTabKeyDown(event, mode)}
           >

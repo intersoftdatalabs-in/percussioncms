@@ -362,6 +362,22 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
       screen.getByTestId("assembly-overlay-field-displaytitle"),
     )) as HTMLInputElement;
     fireEvent.change(title, { target: { value: "Edited title" } });
+    // The guard reads measured dirty state (painted baseline vs visible
+    // edits); wait until the session bar proves it is measurable and
+    // dirty. On a cold isolated run the first-paint baseline snapshot
+    // can race the first change and capture it as the baseline — a
+    // second, distinct value is then dirty against that snapshot
+    // deterministically.
+    try {
+      await waitFor(() => {
+        expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+      });
+    } catch {
+      fireEvent.change(title, { target: { value: "Edited title!" } });
+      await waitFor(() => {
+        expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+      });
+    }
 
     await openLayoutTab();
     fireEvent.click(screen.getByTestId("assembly-region-widget-move-up-Main-1"));

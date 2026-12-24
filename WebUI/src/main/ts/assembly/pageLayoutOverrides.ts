@@ -197,11 +197,12 @@ export function addPageRegionWidget(
 
 /**
  * Merge the author's working regions onto a freshly re-fetched page
- * document before the full-page PUT (Codex P1): fresh locked regions
+ * document before the full-page PUT (Codex P1/P2): fresh locked regions
  * always win (template content is server-owned), unlocked regions take
- * the working copy, fresh-only regions are preserved, and working-only
- * regions (deleted server-side meanwhile) are appended — the server
- * ignores unknown regions and its saved echo drops them.
+ * the working copy with fresh widget assets/scopes spliced back in,
+ * fresh-only regions are preserved, and working-only regions (deleted
+ * server-side meanwhile) are dropped — submitting one breaks the
+ * server asset pass after the page itself has saved.
  */
 export function mergeWorkingPageRegions(
   freshRegions: readonly PageRegionWire[],
@@ -229,20 +230,29 @@ export function mergeWorkingPageRegions(
       if (match == null) {
         return widget;
       }
-      return {
-        ...widget,
-        ...(match.asset !== undefined ? { asset: match.asset } : {}),
-        ...(match.scope !== undefined ? { scope: match.scope } : {}),
-      };
+      // Fresh asset/scope are authoritative for existing widgets: when
+      // the fresh widget carries none (asset removed server-side since
+      // load), the stale working asset must be dropped, not retained.
+      const mergedWidget: PageWidgetWire = { ...widget };
+      if (match.asset === undefined) {
+        delete mergedWidget.asset;
+      } else {
+        mergedWidget.asset = match.asset;
+      }
+      if (match.scope === undefined) {
+        delete mergedWidget.scope;
+      } else {
+        mergedWidget.scope = match.scope;
+      }
+      return mergedWidget;
     });
     return { ...working, widgets };
   });
-  const freshNames = new Set(freshRegions.map((row) => row.name));
-  for (const working of workingRegions) {
-    if (!freshNames.has(working.name)) {
-      merged.push(working);
-    }
-  }
+  // Working-only regions (removed server-side while the editor was
+  // open) are DROPPED, never submitted: PageAdaptor.updateAssetInfo
+  // dereferences every submitted region in the merged tree and would
+  // fail the save after page persistence if an unknown region rode
+  // along (Codex P2).
   return merged;
 }
 
