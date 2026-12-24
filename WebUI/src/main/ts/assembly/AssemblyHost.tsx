@@ -820,6 +820,8 @@ export function AssemblyHost({
   const [templates, setTemplates] = useState<AssemblyTemplateOption[]>([]);
   const [templateId, setTemplateId] = useState<number | null>(null);
   const [previewHref, setPreviewHref] = useState<string | null>(null);
+  /** Bumped after override saves so the assembled iframe remounts and re-renders (Codex P2). */
+  const [previewReloadTick, setPreviewReloadTick] = useState(0);
   const [errorKey, setErrorKey] = useState<string | null>(
     contentId == null ? ASSEMBLY_MSG.MISSING_ITEM : null,
   );
@@ -2414,22 +2416,19 @@ export function AssemblyHost({
    * Freshest page context for an override PUT (Codex P1): re-loads the
    * document so a full-page save never resubmits the stale copy from
    * when the editor opened (which would undo Content saves made through
-   * itemmanagement meanwhile). Falls back to the loaded context when the
-   * re-load is unavailable.
+   * itemmanagement meanwhile). A failed or empty re-load aborts the
+   * save — falling back to the stale loaded copy would risk exactly
+   * that overwrite, so callers refuse the PUT instead.
    */
   async function freshOverrideContextForSave(): Promise<PageOverrideContext | null> {
     if (contentId == null) {
       return null;
     }
     try {
-      const fresh = await loadPageOverrides(contentId);
-      if (fresh != null) {
-        return fresh;
-      }
+      return await loadPageOverrides(contentId);
     } catch {
-      // Fall through to the loaded context.
+      return null;
     }
-    return pageOverrideContext;
   }
 
   /**
@@ -2479,8 +2478,12 @@ export function AssemblyHost({
     setSavingPageOverrides(true);
     setLayoutOverrideNotice(null);
     try {
-      const fresh = await freshOverrideContextForSave();
-      const base = fresh ?? pageOverrideContext;
+      const base = await freshOverrideContextForSave();
+      if (base == null) {
+        setLayoutOverrideNoticeRole("alert");
+        setLayoutOverrideNotice(message(ASSEMBLY_MSG.LAYOUT_OVERRIDE_FAILED));
+        return;
+      }
       const page: PageWire = {
         ...base.page,
         body: mergeWorkingPageRegions(base.page.body ?? [], pageRegions),
@@ -2491,11 +2494,19 @@ export function AssemblyHost({
       setPageRegions(regions ?? []);
       setPageRegionsBaseline(regions ?? []);
       if (saved.code != null) {
-        setPageCssOverrideBaseline(extractPageCssOverride(saved.code.head));
+        const savedCss = extractPageCssOverride(saved.code.head);
+        setPageCssOverrideBaseline(savedCss);
+        // Clean Style work adopts the saved baseline too; unsaved CSS
+        // edits keep their working text (Codex P2).
+        if (!styleOverridesDirty) {
+          setPageCssOverride(savedCss);
+        }
       }
       setLayoutOverrideNoticeRole("status");
       setLayoutOverrideNotice(message(ASSEMBLY_MSG.LAYOUT_OVERRIDE_SAVED));
       await refreshPageState();
+      void refreshCanvas();
+      setPreviewReloadTick((tick) => tick + 1);
     } catch {
       setLayoutOverrideNoticeRole("alert");
       setLayoutOverrideNotice(message(ASSEMBLY_MSG.LAYOUT_OVERRIDE_FAILED));
@@ -2541,8 +2552,12 @@ export function AssemblyHost({
     setSavingPageOverrides(true);
     setStyleOverrideNotice(null);
     try {
-      const fresh = await freshOverrideContextForSave();
-      const base = fresh ?? pageOverrideContext;
+      const base = await freshOverrideContextForSave();
+      if (base == null) {
+        setStyleOverrideNoticeRole("alert");
+        setStyleOverrideNotice(message(ASSEMBLY_MSG.STYLE_OVERRIDE_FAILED));
+        return;
+      }
       const page: PageWire = {
         ...base.page,
         code: {
@@ -2557,6 +2572,11 @@ export function AssemblyHost({
       setPageOverrideContext({ ...base, page: saved });
       if (Array.isArray(saved.body)) {
         setPageRegionsBaseline(saved.body);
+        // Clean Layout work adopts the saved regions; unsaved region
+        // edits keep their working copy (Codex P2).
+        if (!layoutOverridesDirty) {
+          setPageRegions(saved.body);
+        }
       }
       setPageCssOverrideBaseline(
         saved.code != null
@@ -2566,6 +2586,7 @@ export function AssemblyHost({
       setStyleOverrideNoticeRole("status");
       setStyleOverrideNotice(message(ASSEMBLY_MSG.STYLE_OVERRIDE_SAVED));
       await refreshPageState();
+      setPreviewReloadTick((tick) => tick + 1);
     } catch {
       setStyleOverrideNoticeRole("alert");
       setStyleOverrideNotice(message(ASSEMBLY_MSG.STYLE_OVERRIDE_FAILED));
@@ -3653,6 +3674,7 @@ export function AssemblyHost({
           </div>
         ) : previewHref ? (
           <iframe
+            key={previewReloadTick}
             ref={frameRef}
             className={styles.iframe}
             data-testid="assembly-preview-frame"

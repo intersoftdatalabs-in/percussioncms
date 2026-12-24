@@ -166,11 +166,42 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
     const merged = mergeWorkingPageRegions(fresh, working);
     // Locked template region always takes the fresh server copy.
     expect(merged[0]).toBe(fresh[0]);
-    // Unlocked region takes the author's working copy.
-    expect(merged[1]).toBe(working[1]);
+    // Unlocked region takes the author's working copy (order/content),
+    // as a new object carrying fresh widget assets (see below).
+    expect(merged[1]?.name).toBe("Main");
+    expect(merged[1]?.widgets.map((w) => w.name)).toEqual([
+      "Hero",
+      "Text",
+      "Promo",
+    ]);
     // Fresh-only region preserved (another editor's server state).
     expect(merged[2]).toBe(fresh[2]);
     expect(merged.map((r) => r.name)).toEqual(["Header", "Main", "Sidebar"]);
+  });
+
+  it("keeps fresh widget assets when merging reordered working regions (Codex P1)", () => {
+    const working = regions();
+    // Author reordered Hero/Text in the working copy...
+    const reordered = movePageRegionWidget(working, "Main", 1, "up");
+    // ...while the server copy gained new asset field values meanwhile.
+    const fresh = regions();
+    const freshHero = fresh[1]!.widgets[0]!;
+    freshHero.asset = { id: "asset-1", fields: [{ name: "title", value: "New" }] };
+    freshHero.scope = "local";
+
+    const merged = mergeWorkingPageRegions(fresh, reordered);
+    const hero = merged[1]!.widgets.find((w) => w.name === "Hero")!;
+    expect(hero.asset).toEqual({
+      id: "asset-1",
+      fields: [{ name: "title", value: "New" }],
+    });
+    expect(hero.scope).toBe("local");
+    // Worker's reorder still applied.
+    expect(merged[1]!.widgets.map((w) => w.name)).toEqual([
+      "Text",
+      "Hero",
+      "Promo",
+    ]);
   });
 
   it("detects dirty state against the saved baseline only", () => {

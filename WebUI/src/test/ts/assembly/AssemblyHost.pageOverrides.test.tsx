@@ -374,6 +374,31 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
     expect(savePageOverrides).not.toHaveBeenCalled();
   });
 
+  it("aborts the override save when the fresh page cannot be re-loaded", async () => {
+    const savePageOverrides = vi
+      .fn()
+      .mockImplementation(async (page: PageWire) => page);
+    const loadPageOverrides = vi
+      .fn()
+      .mockResolvedValueOnce(context())
+      .mockResolvedValueOnce(null);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides, loadPageOverrides }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+    fireEvent.click(screen.getByTestId("assembly-region-widget-move-up-Main-1"));
+    fireEvent.click(screen.getByTestId("assembly-layout-override-save"));
+    await waitFor(() => {
+      const notice = screen.getByTestId("assembly-layout-override-notice");
+      expect(notice.getAttribute("role")).toBe("alert");
+      expect(notice.textContent).toMatch(/Could not save layout overrides/);
+    });
+    // No stale-document PUT left the host.
+    expect(savePageOverrides).not.toHaveBeenCalled();
+  });
+
   it("merges working regions onto a freshly re-fetched page before saving", async () => {
     const savePageOverrides = vi
       .fn()

@@ -212,7 +212,30 @@ export function mergeWorkingPageRegions(
     if (isPageRegionLocked(fresh)) {
       return fresh;
     }
-    return workingByName.get(fresh.name) ?? fresh;
+    const working = workingByName.get(fresh.name);
+    if (working == null) {
+      return fresh;
+    }
+    // Untouched-by-layout-edit state stays fresh: widget assets (and
+    // their server-derived scope) of widgets that already exist on the
+    // server come from the fresh document, so a reorder-only save
+    // cannot resubmit stale asset fields for the server to write back
+    // (Codex P1). Identity matching mirrors the server: id when the
+    // working widget carries one, else name.
+    const widgets = working.widgets.map((widget) => {
+      const match = fresh.widgets.find((row) =>
+        widget.id ? row.id === widget.id : (row.name ?? "") === (widget.name ?? ""),
+      );
+      if (match == null) {
+        return widget;
+      }
+      return {
+        ...widget,
+        ...(match.asset !== undefined ? { asset: match.asset } : {}),
+        ...(match.scope !== undefined ? { scope: match.scope } : {}),
+      };
+    });
+    return { ...working, widgets };
   });
   const freshNames = new Set(freshRegions.map((row) => row.name));
   for (const working of workingRegions) {
