@@ -27,13 +27,10 @@ _No issues._
 
 codex review unavailable (usage limit); fell back to agy plan-mode review.
 
-**no actionable regressions**
+Reviewing `git diff origin/main...HEAD` (3 commits, 22 files changed):
 
-I reviewed `git diff origin/main...HEAD` (21 files, 1859 insertions, 18 deletions) for commit `77ddabe85b`.
+No `[BLOCK]` issues found.
 
-- **[NON-BLOCKING]** [PSAuthServlet.java](system/src/main/java/com/percussion/servlets/PSAuthServlet.java#L568): `body.put("discoverable", username == null)` reflects only whether the request omitted `username`, not whether `PSPasskeyService.startLoginAuthentication` fell back to discoverable options (which is intentional to avoid account enumeration, though the field name can be slightly misleading to callers).
+- `[NON-BLOCKING]` `WebUI/src/main/ts/login/LoginPage.tsx`: When `bootstrap.autocomplete === "off"`, the username input sets `autoComplete="off"` rather than `"username webauthn"`, but the conditional-mediation `useEffect` still runs on mount and calls `POST /auth/login/passkey/options` plus `authRunner(options, { useBrowserAutofill: true })`. Gating that effect on `bootstrap.autocomplete !== "off"` would avoid an unused challenge transaction / background request when autocomplete is disabled.
 
-Summary checks passed:
-- WebAuthn login options/verify enforce CSRF, atomic single-use `TYPE_WEBAUTHN_AUTH` transaction consumption, IP/user rate limits, lockout accounting, role membership (exact case-insensitive match), session finalization, step-up assurance, and safe redirect handling.
-- Error responses and UI alerts avoid leaking raw server/authenticator details; password and SSO sign-in remain usable when passkeys are unavailable, cancelled, or rejected.
-- Change-class companions are present: unit tests (`LoginPage.test.tsx`, `PSMfaServiceTest.java`, `PSPasskeyServiceTest.java`, `PSAuthServletTest.java`), Playwright spec (`login-passkey.spec.js`), i18n (`i18n.ts`, `CmsUi.tmx`), and product docs (`authentication-mfa.md`, `users-roles.md`).
+No other actionable regressions in the diff.
