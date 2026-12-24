@@ -6119,7 +6119,7 @@ nära följande text {2}</seg></tuv></tu>
       <tuv xml:lang="bn"><seg>RetrievalWare কনফিগারেশন ফাইল ''{0}'' পড়ার সময় একটি সিনট্যাক্স ত্রুটি ঘটেছে।  ত্রুটি ছিল: ''{1}''। নিম্নলিখিত পাঠ্যের কাছাকাছি ত্রুটির সম্মুখীন হয়েছে: {2}</seg></tuv>
       <tuv xml:lang="de"><seg>Beim Lesen der RetrievalWare-Konfigurationsdatei „{0}“ ist ein Syntaxfehler aufgetreten.  Der Fehler war: ''{1}''. Der Fehler ist in der Nähe des folgenden Textes aufgetreten: {2}</seg></tuv>
       <tuv xml:lang="es"><seg>Ocurrió un error de sintaxis al leer el archivo de configuración RetrievalWare ''{0}''. El error fue: ''{1}''. El error se encontró cerca del siguiente texto: {2}</seg></tuv>
-      <tuv xml:lang="fr"><seg>A syntax error occurred while reading the RetrievalWare configuration file ''{0}''.  L'erreur était : "{1}". The error was encountered near the following text: {2}</seg></tuv>
+      <tuv xml:lang="fr"><seg>Une erreur de syntaxe s'est produite lors de la lecture du fichier de configuration RetrievalWare ''{0}''.  L'erreur était : "{1}". L'erreur s'est produite à proximité du texte suivant : {2}</seg></tuv>
       <tuv xml:lang="hi"><seg>रिट्रीवलवेयर कॉन्फ़िगरेशन फ़ाइल ''{0}'' को पढ़ते समय एक सिंटैक्स त्रुटि उत्पन्न हुई।  त्रुटि यह थी: ''{1}''. निम्न पाठ के पास त्रुटि आई: {2}</seg></tuv>
       <tuv xml:lang="it"><seg>Si è verificato un errore di sintassi durante la lettura del file di configurazione RetrievalWare ''{0}''.  L'errore era: ''{1}''. L'errore è stato riscontrato vicino al seguente testo: {2}</seg></tuv>
       <tuv xml:lang="nl"><seg>Er is een syntaxisfout opgetreden tijdens het lezen van het RetrievalWare-configuratiebestand ''{0}''.  De fout was: ''{1}''. De fout is aangetroffen in de buurt van de volgende tekst: {2}</seg></tuv>
