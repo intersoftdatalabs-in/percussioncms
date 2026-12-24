@@ -136,6 +136,13 @@ describe("focusManagement — focusable discovery", () => {
     container.appendChild(openDetails);
     const openDetailsButton = appendButton("open-details", openDetails);
 
+    const visibilityWrapper = document.createElement("div");
+    visibilityWrapper.style.visibility = "hidden";
+    container.appendChild(visibilityWrapper);
+    appendButton("visibility-hidden", visibilityWrapper);
+    const visibilityOverride = appendButton("visibility-visible", visibilityWrapper);
+    visibilityOverride.style.visibility = "visible";
+
     expect(getFocusableElements(container)).toEqual([
       first,
       link,
@@ -147,6 +154,7 @@ describe("focusManagement — focusable discovery", () => {
       fieldsetCustom,
       summary,
       openDetailsButton,
+      visibilityOverride,
     ]);
     expect(getFocusableElements(null)).toEqual([]);
   });
@@ -572,5 +580,19 @@ describe("focusManagement — roving tabindex navigation", () => {
     const home = keyEvent("Home");
     expect(handleRovingKeyDown(home, items, 2)).toBe(0);
     expect(document.activeElement).toBe(items[0]);
+
+    const disconnected = document.createElement("button");
+    const mixed = [items[0], disconnected, items[2]];
+    applyRovingTabIndex(mixed, 0);
+    focusElement(mixed[0]);
+    const blocked = keyEvent("ArrowRight");
+    expect(handleRovingKeyDown(blocked, mixed, 0)).toBeNull();
+    expect(blocked.preventDefault).not.toHaveBeenCalled();
+    expect(mixed.map((item) => item.getAttribute("tabindex"))).toEqual([
+      "0",
+      "-1",
+      "-1",
+    ]);
+    expect(document.activeElement).toBe(mixed[0]);
   });
 });

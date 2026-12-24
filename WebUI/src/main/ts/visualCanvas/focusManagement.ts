@@ -132,14 +132,13 @@ function isElementHidden(element: HTMLElement): boolean {
   }
   const view = element.ownerDocument?.defaultView;
   if (view != null) {
+    const visibility = view.getComputedStyle(element).visibility;
+    if (visibility === "hidden" || visibility === "collapse") {
+      return true;
+    }
     let current: Element | null = element;
     while (current != null) {
-      const style = view.getComputedStyle(current);
-      if (
-        style.display === "none" ||
-        style.visibility === "hidden" ||
-        style.visibility === "collapse"
-      ) {
+      if (view.getComputedStyle(current).display === "none") {
         return true;
       }
       current = current.parentElement;
@@ -524,8 +523,10 @@ export function handleRovingKeyDown(
   if (target == null) {
     return null;
   }
+  if (!focusElement(target)) {
+    return null;
+  }
   event.preventDefault();
   applyRovingTabIndex(elements, next);
-  focusElement(target);
   return next;
 }
