@@ -602,7 +602,11 @@ export function PageTemplateLayoutEditor({
           }}
         >
           {widgets.map((widget, widgetIndex) => {
-            const widgetSel = widgetCanvasSelection(region.regionId, widgetIndex);
+            const widgetSel = widgetCanvasSelection(
+              region.regionId,
+              widgetIndex,
+              widget.id ? widget.id : undefined,
+            );
             const widgetSelected = canvasSelectionsEqual(selectedCanvas, widgetSel);
             const widgetHovered = canvasSelectionsEqual(hoveredCanvas, widgetSel);
             return (
@@ -1025,6 +1029,7 @@ export function PageTemplateLayoutEditor({
                       const widgetSel = widgetCanvasSelection(
                         region.regionId,
                         widgetIndex,
+                        widget.id ? widget.id : undefined,
                       );
                       const widgetSelected = canvasSelectionsEqual(
                         selectedCanvas,
@@ -1040,10 +1045,24 @@ export function PageTemplateLayoutEditor({
                           data-testid={`design-layout-widget-${regionIndex}-${widgetIndex}`}
                           data-selected={widgetSelected || undefined}
                           data-hovered={widgetHovered || undefined}
-                          style={widgetCardStyle}
+                          style={{
+                            ...widgetCardStyle,
+                            background: widgetSelected ? "#ebf4ff" : "#fff",
+                            outline: widgetSelected
+                              ? `2px solid ${catalogColors.accent}`
+                              : widgetHovered
+                                ? `2px dashed ${catalogColors.accent}`
+                                : "none",
+                            outlineOffset: "1px",
+                          }}
                           onMouseEnter={() => hoverCanvas(widgetSel)}
                           onMouseLeave={() => hoverCanvas(regionSel)}
-                          onFocus={() => hoverCanvas(widgetSel)}
+                          onFocus={(e) => {
+                            // Keep the containing region card from
+                            // overwriting widget focus hover (focus bubbles).
+                            e.stopPropagation();
+                            hoverCanvas(widgetSel);
+                          }}
                         >
                           <div
                             style={{

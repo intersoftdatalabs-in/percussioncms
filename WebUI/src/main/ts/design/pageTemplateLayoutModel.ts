@@ -809,13 +809,19 @@ export function redoLayoutHistory(history: LayoutHistory): LayoutHistory {
   };
 }
 
-/** Identity of a region or widget targeted from the visual canvas or tree. */
+/**
+ * Identity of a region or widget targeted from the visual canvas or tree.
+ * Widget selections carry the widget's stable {@code id} when known so the
+ * selection follows the widget across reorder/remove instead of silently
+ * transferring to whichever widget lands at the same array index.
+ */
 export type LayoutCanvasSelection =
   | { readonly kind: "region"; readonly regionId: string }
   | {
       readonly kind: "widget";
       readonly regionId: string;
       readonly widgetIndex: number;
+      readonly widgetId?: string;
     };
 
 export function regionCanvasSelection(
@@ -827,8 +833,11 @@ export function regionCanvasSelection(
 export function widgetCanvasSelection(
   regionId: string,
   widgetIndex: number,
+  widgetId?: string,
 ): LayoutCanvasSelection {
-  return { kind: "widget", regionId, widgetIndex };
+  return widgetId
+    ? { kind: "widget", regionId, widgetIndex, widgetId }
+    : { kind: "widget", regionId, widgetIndex };
 }
 
 export function canvasSelectionsEqual(
@@ -838,6 +847,9 @@ export function canvasSelectionsEqual(
   if (a == null || b == null) return a == null && b == null;
   if (a.kind !== b.kind || a.regionId !== b.regionId) return false;
   if (a.kind === "widget" && b.kind === "widget") {
+    if (a.widgetId !== undefined || b.widgetId !== undefined) {
+      return a.widgetId === b.widgetId;
+    }
     return a.widgetIndex === b.widgetIndex;
   }
   return a.kind === "region" && b.kind === "region";
@@ -879,6 +891,12 @@ export function resolveCanvasSelection(
     return { path };
   }
   const widgets = widgetsForRegion(layout, selection.regionId);
+  if (selection.widgetId !== undefined) {
+    const foundIndex = widgets.findIndex(
+      (widget) => widget.id === selection.widgetId,
+    );
+    return foundIndex >= 0 ? { path, widgetIndex: foundIndex } : null;
+  }
   if (
     selection.widgetIndex < 0 ||
     selection.widgetIndex >= widgets.length

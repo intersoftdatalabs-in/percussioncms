@@ -340,6 +340,19 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
         .getAttribute("data-selected"),
     ).toBe("true");
 
+    // Keyboard focus in a tree widget hovers the widget, not its region.
+    fireEvent.focus(screen.getByTestId("design-layout-widget-select-1-0"));
+    expect(
+      screen
+        .getByTestId("design-layout-canvas-widget-1-0")
+        .getAttribute("data-hovered"),
+    ).toBe("true");
+    expect(
+      screen
+        .getByTestId("design-layout-canvas-region-1")
+        .getAttribute("data-hovered"),
+    ).toBeNull();
+
     // Tree -> canvas: selecting a tree widget highlights its canvas chip.
     fireEvent.click(screen.getByTestId("design-layout-widget-select-1-1"));
     expect(

@@ -426,4 +426,27 @@ describe("pageTemplateLayoutModel canvas selection sync (#8963 T005)", () => {
       resolveCanvasSelection(withoutContent, regionCanvasSelection("content")),
     ).toBeNull();
   });
+
+  it("follows a widget selection by stable id across reorder and clears on removal", () => {
+    const layout = sample();
+    const hero = widgetsForRegion(layout, "content")[0];
+    expect(hero?.id).toBeTruthy();
+    const selection = widgetCanvasSelection("content", 0, hero?.id);
+
+    // Reordering moves Hero down; the selection follows it to index 1.
+    const reordered = moveWidget(layout, "content", 0, 1);
+    expect(resolveCanvasSelection(reordered, selection)).toEqual({
+      path: [1, 0],
+      widgetIndex: 1,
+    });
+
+    // Removing Hero clears the selection instead of landing on Sidebar.
+    const removed = removeWidget(layout, "content", 0);
+    expect(resolveCanvasSelection(removed, selection)).toBeNull();
+
+    // Id-bearing and index-only selections are not interchangeable.
+    expect(
+      canvasSelectionsEqual(selection, widgetCanvasSelection("content", 0)),
+    ).toBe(false);
+  });
 });
