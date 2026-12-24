@@ -394,7 +394,9 @@ public class PSAdminMessagesTmxParityTest {
    * acronym, break-glass recovery, Doctor product name, Auth & MFA Readiness, and the
    * cache-hit label corrections), plus the Erlang-review repairs on PR #8997 (apply-changes
    * vs. application for Confirm & Apply / Applying..., task execution for Run Now, package
-   * creation for Building package..., and design-object identifier for Filter by name or ID...).
+   * creation for Building package..., and design-object identifier for Filter by name or ID...),
+   * plus the round-2 repairs on PR #8997 (Server Console command execution for Run / Running…,
+   * scheduler Cron for Cron Expression, and package access visibility for Visibility).
    */
   private static final Map<String, Map<String, String>> SENSE_PINS =
       Map.ofEntries(
@@ -628,6 +630,13 @@ public class PSAdminMessagesTmxParityTest {
           Map.ofEntries(
             Map.entry("zh-cn", "正在将软件包转换为源..."),
             Map.entry("zh-tw", "正在將軟件包轉換為源...")
+          )
+      ),
+      Map.entry(
+      "Cron Expression",
+          Map.ofEntries(
+            Map.entry("zh-cn", "Cron 表达式"),
+            Map.entry("zh-tw", "Cron 表達式")
           )
       ),
       Map.entry(
@@ -1070,6 +1079,20 @@ public class PSAdminMessagesTmxParityTest {
           )
       ),
       Map.entry(
+      "Run",
+          Map.ofEntries(
+            Map.entry("ar", "تشغيل"),
+            Map.entry("he", "הרץ"),
+            Map.entry("hi", "चलाएँ"),
+            Map.entry("ja-jp", "実行"),
+            Map.entry("ru", "Выполнить"),
+            Map.entry("te", "అమలు చేయండి"),
+            Map.entry("uk", "Виконати"),
+            Map.entry("zh-cn", "运行"),
+            Map.entry("zh-tw", "運行")
+          )
+      ),
+      Map.entry(
       "Run Edition",
           Map.ofEntries(
             Map.entry("ar", "تشغيل الإصدار"),
@@ -1090,6 +1113,24 @@ public class PSAdminMessagesTmxParityTest {
             Map.entry("pt", "Executar agora"),
             Map.entry("ru", "Выполнить сейчас"),
             Map.entry("uk", "Виконати зараз")
+          )
+      ),
+      Map.entry(
+      "Running…",
+          Map.ofEntries(
+            Map.entry("ar", "قيد التشغيل…"),
+            Map.entry("es", "En ejecución…"),
+            Map.entry("he", "פועל…"),
+            Map.entry("hi", "चल रहा है…"),
+            Map.entry("it", "In esecuzione…"),
+            Map.entry("nl", "Uitvoeren…"),
+            Map.entry("pt", "Em execução…"),
+            Map.entry("ru", "Выполняется…"),
+            Map.entry("sv", "Kör…"),
+            Map.entry("te", "అమలవుతోంది…"),
+            Map.entry("tr", "Çalıştırılıyor…"),
+            Map.entry("zh-cn", "正在运行…"),
+            Map.entry("zh-tw", "正在運行…")
           )
       ),
       Map.entry(
@@ -1183,6 +1224,14 @@ public class PSAdminMessagesTmxParityTest {
       "Verifying package...",
           Map.ofEntries(
             Map.entry("fr", "Vérification du package...")
+          )
+      ),
+      Map.entry(
+      "Visibility",
+          Map.ofEntries(
+            Map.entry("de", "Sichtbarkeit"),
+            Map.entry("zh-cn", "可见性"),
+            Map.entry("zh-tw", "可見性")
           )
       ),
       Map.entry(
