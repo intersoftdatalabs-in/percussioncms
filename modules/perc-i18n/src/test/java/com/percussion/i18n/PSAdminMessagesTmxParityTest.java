@@ -392,10 +392,31 @@ public class PSAdminMessagesTmxParityTest {
    * Reviewed product-sense pins (source en-us -> locale -> expected segment). Pins the
    * wrong-sense repairs applied during the #8892 review (email Body, plain Command, MFA
    * acronym, break-glass recovery, Doctor product name, Auth & MFA Readiness, and the
-   * cache-hit label corrections).
+   * cache-hit label corrections), plus the Erlang-review repairs on PR #8997 (apply-changes
+   * vs. application for Confirm & Apply / Applying..., task execution for Run Now, package
+   * creation for Building package..., and design-object identifier for Filter by name or ID...).
    */
   private static final Map<String, Map<String, String>> SENSE_PINS =
       Map.ofEntries(
+      Map.entry(
+      "Applying...",
+          Map.ofEntries(
+            Map.entry("ar", "جارٍ التطبيق..."),
+            Map.entry("bn", "প্রয়োগ করা হচ্ছে..."),
+            Map.entry("de", "Anwenden..."),
+            Map.entry("fr", "Application des modifications..."),
+            Map.entry("he", "מחיל..."),
+            Map.entry("hi", "लागू किया जा रहा है..."),
+            Map.entry("it", "Applicazione in corso..."),
+            Map.entry("ja-jp", "適用中..."),
+            Map.entry("nb", "Bruker..."),
+            Map.entry("sv", "Verkställer..."),
+            Map.entry("te", "వర్తింపజేస్తోంది..."),
+            Map.entry("tr", "Uygulanıyor..."),
+            Map.entry("zh-cn", "正在应用..."),
+            Map.entry("zh-tw", "正在應用...")
+          )
+      ),
       Map.entry(
       "Assigned packages",
           Map.ofEntries(
@@ -501,7 +522,22 @@ public class PSAdminMessagesTmxParityTest {
       Map.entry(
       "Building package...",
           Map.ofEntries(
-            Map.entry("fr", "Construction du package..."),
+            Map.entry("ar", "جارٍ إنشاء الحزمة..."),
+            Map.entry("bn", "প্যাকেজ তৈরি করা হচ্ছে..."),
+            Map.entry("de", "Paket wird erstellt..."),
+            Map.entry("es", "Creando paquete..."),
+            Map.entry("fr", "Création du package..."),
+            Map.entry("he", "יוצר חבילה..."),
+            Map.entry("hi", "पैकेज बनाया जा रहा है..."),
+            Map.entry("it", "Creazione del pacchetto..."),
+            Map.entry("nb", "Oppretter pakke..."),
+            Map.entry("nl", "Pakket wordt aangemaakt..."),
+            Map.entry("pl", "Tworzenie pakietu..."),
+            Map.entry("pt", "Criando pacote..."),
+            Map.entry("ru", "Создание пакета..."),
+            Map.entry("sv", "Skapar paket..."),
+            Map.entry("te", "ప్యాకేజీని సృష్టిస్తోంది..."),
+            Map.entry("tr", "Paket oluşturuluyor..."),
             Map.entry("zh-cn", "正在构建软件包..."),
             Map.entry("zh-tw", "正在建置軟件包...")
           )
@@ -564,6 +600,20 @@ public class PSAdminMessagesTmxParityTest {
           Map.ofEntries(
             Map.entry("zh-cn", "软件包的社区：{0}"),
             Map.entry("zh-tw", "軟件包的社區：{0}")
+          )
+      ),
+      Map.entry(
+      "Confirm & Apply",
+          Map.ofEntries(
+            Map.entry("bn", "নিশ্চিত করুন এবং প্রয়োগ করুন"),
+            Map.entry("fr", "Confirmer et appliquer"),
+            Map.entry("hi", "पुष्टि करें और लागू करें"),
+            Map.entry("ja-jp", "確認して適用する"),
+            Map.entry("pt", "Confirmar e aplicar"),
+            Map.entry("sv", "Bekräfta och verkställ"),
+            Map.entry("te", "నిర్ధారించండి & వర్తింపజేయండి"),
+            Map.entry("zh-cn", "确认并应用"),
+            Map.entry("zh-tw", "確認並應用")
           )
       ),
       Map.entry(
@@ -641,6 +691,13 @@ public class PSAdminMessagesTmxParityTest {
       "Filter packages...",
           Map.ofEntries(
             Map.entry("fr", "Filtrer les packages...")
+          )
+      ),
+      Map.entry(
+      "Filter by name or ID...",
+          Map.ofEntries(
+            Map.entry("ar", "التصفية حسب الاسم أو المعرّف..."),
+            Map.entry("es", "Filtrar por nombre o ID...")
           )
       ),
       Map.entry(
@@ -1021,6 +1078,18 @@ public class PSAdminMessagesTmxParityTest {
             Map.entry("ru", "Запустить выпуск"),
             Map.entry("zh-cn", "运行发行版"),
             Map.entry("zh-tw", "執行發行版")
+          )
+      ),
+      Map.entry(
+      "Run Now",
+          Map.ofEntries(
+            Map.entry("fr", "Exécuter maintenant"),
+            Map.entry("hi", "अभी चलाएँ"),
+            Map.entry("it", "Esegui ora"),
+            Map.entry("nl", "Nu uitvoeren"),
+            Map.entry("pt", "Executar agora"),
+            Map.entry("ru", "Выполнить сейчас"),
+            Map.entry("uk", "Виконати зараз")
           )
       ),
       Map.entry(

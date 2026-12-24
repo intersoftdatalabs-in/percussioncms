@@ -84,14 +84,12 @@ public class PSCrossNamespaceVariantTmxParityTest {
       Map.entry("Yes", Map.ofEntries(Map.entry("es", "S\u00ed"))));
   /**
    * Exact number of TUs carrying each adjudicated (en, lang) pair across the three TMX files.
-   * Counts include the Publish sub-namespace backfill TUs added by PR #8995 (#8891) after #8941
-   * landed (Remove es/te/zh-tw, Template es/hi — publish TUs now ship the canonical segments) and
-   * correct the stale Cancel/Preview pins to the counts already actual on main after #9004
-   * (Cancel hi, Preview lou); canonical segments are unchanged. Counts also include the
-   * Architecture & Profile backfill TUs added by PR #9000 (#8893) on that pin base
-   * (architecture.modern@Close bn/hi/pl/ru, profile.modern@Cancel hi, profile.modern@Remove
-   * es/te/zh-tw — each now ships the canonical segment, +1 per listed locale); Preview and
-   * Template counts are unchanged by #9000.
+   * Counts include the Publish sub-namespace backfill TUs added by PR #8995 (#8891), the
+   * admin backfill TUs added by PR #8997 (#8892), and the Architecture & Profile backfill
+   * TUs added by PR #9000 (#8893) after #8941 landed (Remove es/te/zh-tw, Template es/hi,
+   * Cancel hi, Close bn/hi/pl/ru, Preview lou); canonical segments are unchanged. Counts
+   * are the union actuals after the #8997 rebase onto #9000 — recount-verified at the tip
+   * (intermediate rebase steps may still carry pre-#9000 pins).
    */
   private static final Map<String, Map<String, Integer>> EXPECTED_COUNTS =
       Map.ofEntries(
