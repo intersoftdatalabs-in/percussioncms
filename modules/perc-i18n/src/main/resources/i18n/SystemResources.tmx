@@ -3135,7 +3135,7 @@
       <tuv xml:lang="pt"><seg>Sistema</seg></tuv>
       <tuv xml:lang="te"><seg>వ్యవస్థ</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>系統</seg></tuv>
-    <tuv xml:lang="ru"><seg>Система</seg></tuv><tuv xml:lang="he"><seg>מַעֲרֶכֶת</seg></tuv><tuv xml:lang="uk"><seg>система</seg></tuv><tuv xml:lang="lou"><seg>System</seg></tuv><tuv xml:lang="pl"><seg>System</seg></tuv><tuv xml:lang="tr"><seg>Sistem</seg></tuv><tuv xml:lang="zh-cn"><seg>系统</seg></tuv><tuv xml:lang="ja-jp"><seg>システム</seg></tuv><tuv xml:lang="nb"><seg>System</seg></tuv><tuv xml:lang="sv"><seg>System</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Система</seg></tuv><tuv xml:lang="he"><seg>מַעֲרֶכֶת</seg></tuv><tuv xml:lang="uk"><seg>Система</seg></tuv><tuv xml:lang="lou"><seg>System</seg></tuv><tuv xml:lang="pl"><seg>System</seg></tuv><tuv xml:lang="tr"><seg>Sistem</seg></tuv><tuv xml:lang="zh-cn"><seg>系统</seg></tuv><tuv xml:lang="ja-jp"><seg>システム</seg></tuv><tuv xml:lang="nb"><seg>System</seg></tuv><tuv xml:lang="sv"><seg>System</seg></tuv></tu>
     <tu tuid="com.percussion.search.ui.PSFieldSelectionEditorDialog@Shared">
       <tuv xml:lang="en-us"><seg>Shared</seg></tuv>
       <tuv xml:lang="ar"><seg>مشترك</seg></tuv>
@@ -8561,7 +8561,7 @@ To have chwazi a kopi la source Sit Subfolder épi la following opsyon-yé:
     <tuv xml:lang="ru"><seg>Путь</seg></tuv><tuv xml:lang="he"><seg>נָתִיב</seg></tuv><tuv xml:lang="uk"><seg>шлях</seg></tuv><tuv xml:lang="lou"><seg>Chimen</seg></tuv><tuv xml:lang="pl"><seg>Ścieżka</seg></tuv><tuv xml:lang="tr"><seg>Yol</seg></tuv><tuv xml:lang="zh-cn"><seg>小路</seg></tuv><tuv xml:lang="ja-jp"><seg>パス</seg></tuv><tuv xml:lang="nb"><seg>Sti</seg></tuv><tuv xml:lang="sv"><seg>Väg</seg></tuv></tu>
     <tu tuid="jsp_addressbarpanel@refresh">
       <tuv xml:lang="en-us"><seg>Refresh</seg></tuv>
-      <tuv xml:lang="ar"><seg>ينعش</seg></tuv>
+      <tuv xml:lang="ar"><seg>تحديث</seg></tuv>
       <tuv xml:lang="bn"><seg>রিফ্রেশ</seg></tuv>
       <tuv xml:lang="de"><seg>Aktualisieren</seg></tuv>
       <tuv xml:lang="es"><seg>Refrescar</seg></tuv>
@@ -8572,7 +8572,7 @@ To have chwazi a kopi la source Sit Subfolder épi la following opsyon-yé:
       <tuv xml:lang="pt"><seg>Atualizar</seg></tuv>
       <tuv xml:lang="te"><seg>రిఫ్రెష్ చేయండి</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>重新整理</seg></tuv>
-    <tuv xml:lang="ru"><seg>Обновить</seg></tuv><tuv xml:lang="he"><seg>לְרַעֲנֵן</seg></tuv><tuv xml:lang="uk"><seg>Оновити</seg></tuv><tuv xml:lang="lou"><seg>Rafraîchi</seg></tuv><tuv xml:lang="pl"><seg>Odświeżać</seg></tuv><tuv xml:lang="tr"><seg>Yenile</seg></tuv><tuv xml:lang="zh-cn"><seg>刷新</seg></tuv><tuv xml:lang="ja-jp"><seg>リフレッシュ</seg></tuv><tuv xml:lang="nb"><seg>Forfriske</seg></tuv><tuv xml:lang="sv"><seg>Uppdatera</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Обновить</seg></tuv><tuv xml:lang="he"><seg>לְרַעֲנֵן</seg></tuv><tuv xml:lang="uk"><seg>Оновити</seg></tuv><tuv xml:lang="lou"><seg>Rafraîchi</seg></tuv><tuv xml:lang="pl"><seg>Odświeżać</seg></tuv><tuv xml:lang="tr"><seg>Yenile</seg></tuv><tuv xml:lang="zh-cn"><seg>刷新</seg></tuv><tuv xml:lang="ja-jp"><seg>リフレッシュ</seg></tuv><tuv xml:lang="nb"><seg>Oppdater</seg></tuv><tuv xml:lang="sv"><seg>Uppdatera</seg></tuv></tu>
     <tu tuid="jsp_addressbarpanel@back">
       <tuv xml:lang="en-us"><seg>Back</seg></tuv>
       <tuv xml:lang="ar"><seg>خلف</seg></tuv>
