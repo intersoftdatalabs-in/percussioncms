@@ -27,6 +27,7 @@ export {
 export type {
   LoginBootstrap,
   LoginLocaleOption,
+  LoginSsoProvider,
   LocaleFormatBootstrap,
   SpaLandingBootstrap,
 } from "./types";

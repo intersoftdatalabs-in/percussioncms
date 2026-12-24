@@ -25,8 +25,54 @@ import { withCmsContextPrefix } from "../api/paths";
 import { LOGIN_KEYS, t } from "./i18n";
 import { LocaleSelect } from "./LocaleSelect";
 import { ensureTmxLoaded } from "./tmxLoader";
-import type { LocaleFormatBootstrap, LoginBootstrap } from "./types";
+import type {
+  LocaleFormatBootstrap,
+  LoginBootstrap,
+  LoginSsoProvider,
+} from "./types";
 import styles from "./LoginPage.module.css";
+
+/** Parse the providers payload defensively; ignore malformed rows or ids. */
+export function sanitizeSsoProviders(payload: unknown): LoginSsoProvider[] {
+  if (!payload || typeof payload !== "object") {
+    return [];
+  }
+  const raw = (payload as { providers?: unknown }).providers;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: LoginSsoProvider[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === "string" ? rec.id.trim() : "";
+    const displayName =
+      typeof rec.displayName === "string" ? rec.displayName.trim() : "";
+    if (!id || !displayName || !/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(id)) {
+      continue;
+    }
+    out.push({ id, displayName });
+  }
+  return out;
+}
+
+/** Build the OIDC login-start URL (GET /auth/sso/{id}/login) preserving locale + redirect. */
+export function buildSsoLoginHref(
+  providerId: string,
+  bootstrap: LoginBootstrap,
+  locale: string,
+): string {
+  const params = new URLSearchParams();
+  params.set("sys_redirect", bootstrap.defaultRedirect);
+  if (locale) {
+    params.set("j_locale", locale);
+  }
+  return withCmsContextPrefix(
+    `/auth/sso/${encodeURIComponent(providerId)}/login?${params.toString()}`,
+  );
+}
 
 /** Well-known RTL primary language subtags (bootstrap may refine for selected locale). */
 const RTL_PRIMARY = new Set(["ar", "he", "fa", "ur"]);
@@ -65,6 +111,37 @@ function LoginForm({ bootstrap }: LoginPageProps): React.ReactElement {
     bootstrap.selectedLocale || bootstrap.locales[0]?.name || "en-us",
   );
   const [tmxReady, setTmxReady] = useState(0);
+  const [ssoProviders, setSsoProviders] = useState<LoginSsoProvider[]>([]);
+
+  // Public enabled OIDC providers (GET /auth/sso/providers). Fail soft: the local
+  // password form must stay usable when the endpoint is absent or returns an error.
+  useEffect(() => {
+    let cancelled = false;
+    if (typeof fetch !== "function") {
+      return undefined;
+    }
+    const load = async (): Promise<void> => {
+      try {
+        const res = await fetch(withCmsContextPrefix("/auth/sso/providers"), {
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+        });
+        if (!res.ok) {
+          return;
+        }
+        const payload: unknown = await res.json();
+        if (!cancelled) {
+          setSsoProviders(sanitizeSsoProviders(payload));
+        }
+      } catch {
+        // SSO unavailable / aborted; keep local sign-in only.
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const el = document.getElementById("perc-login-username");
@@ -249,6 +326,22 @@ function LoginForm({ bootstrap }: LoginPageProps): React.ReactElement {
               {t(LOGIN_KEYS.SUBMIT)}
             </button>
           </form>
+
+          {ssoProviders.length > 0 ? (
+            <div className={styles.ssoSection} data-testid="perc-login-sso">
+              {ssoProviders.map((provider) => (
+                <a
+                  key={provider.id}
+                  className={styles.ssoButton}
+                  href={buildSsoLoginHref(provider.id, bootstrap, locale)}
+                  data-testid={`perc-login-sso-${provider.id}`}
+                  {...i18nKeyAttr(LOGIN_KEYS.SSO_SIGN_IN_WITH)}
+                >
+                  {t(LOGIN_KEYS.SSO_SIGN_IN_WITH)} {provider.displayName}
+                </a>
+              ))}
+            </div>
+          ) : null}
 
           <div className={styles.recoveryRow}>
             <a

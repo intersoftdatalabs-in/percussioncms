@@ -1,0 +1,874 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.apibridge;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jose.util.Base64URL;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import com.percussion.rest.sso.ClaimRoleMapping;
+import com.percussion.rest.sso.SsoIdpConfig;
+import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.services.auth.sso.PSSsoLoginException;
+import com.percussion.services.auth.sso.PSSsoLoginException.ErrorCode;
+import com.percussion.services.auth.sso.PSSsoLoginResult;
+import com.percussion.services.auth.sso.PSSsoLoginStart;
+import com.percussion.services.auth.sso.PSSsoLoginState;
+import com.percussion.services.auth.sso.PSSsoProviderSummary;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * OIDC authorization-code + PKCE (S256) login service against a local mock IdP: discovery,
+ * PKCE/state/nonce, token exchange, ID token signature/claim validation (iss, aud, exp, nbf,
+ * nonce), SSRF endpoint allowlist, and claim-to-role mapping / JIT provisioning (#8979).
+ */
+@Tag("UnitTest")
+class SsoOidcLoginServiceTest {
+
+  private static final String CLIENT_ID = "percussion-qa";
+  private static final String CLIENT_SECRET = "client-secret";
+  private static final String REDIRECT_URI =
+      "http://127.0.0.1:9993/Rhythmyx/auth/sso/corp/callback";
+
+  private static final SsoIdpConfigAdaptor.SecretCipher FAKE_CIPHER =
+      new SsoIdpConfigAdaptor.SecretCipher() {
+        @Override
+        public String encrypt(String plaintext) {
+          return "ENCFAKE:"
+              + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+        }
+
+        @Override
+        public String decrypt(String ciphertext) {
+          if (ciphertext == null || !ciphertext.startsWith("ENCFAKE:")) {
+            return null;
+          }
+          return new String(
+              Base64.getDecoder().decode(ciphertext.substring("ENCFAKE:".length())),
+              StandardCharsets.UTF_8);
+        }
+      };
+
+  @TempDir Path tempDir;
+
+  private AtomicReference<Path> registryFile;
+  private SsoIdpConfigAdaptor configAdaptor;
+  private FakeRoleDirectory directory;
+  private MockIdp idp;
+  private SsoOidcLoginService service;
+
+  @BeforeEach
+  void setUp() throws Exception {
+    registryFile = new AtomicReference<>(tempDir.resolve("idp-configs.json"));
+    configAdaptor = new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER);
+    directory = new FakeRoleDirectory();
+    idp = new MockIdp();
+    service = new SsoOidcLoginService(configAdaptor, directory, SsoOidcLoginService.defaultHttpClient());
+  }
+
+  @AfterEach
+  void tearDown() {
+    if (idp != null) {
+      idp.close();
+    }
+  }
+
+  // ------------------------------------------------------------------ helpers
+
+  private SsoIdpConfig oidcBody(boolean jit, ClaimRoleMapping... mappings) {
+    SsoIdpConfig body = new SsoIdpConfig();
+    body.setType(SsoProviderType.OIDC);
+    body.setDisplayName("Corp OIDC");
+    body.setEnabled(true);
+    body.setJitProvisioningEnabled(jit);
+    body.setIssuer(idp.issuer);
+    body.setClientId(CLIENT_ID);
+    body.setClientSecret(CLIENT_SECRET);
+    body.setClaimRoleMappings(Arrays.asList(mappings));
+    return body;
+  }
+
+  private void saveProvider(String id, SsoIdpConfig body) {
+    configAdaptor.saveConfig(id, body);
+  }
+
+  private PSSsoLoginStart start() throws PSSsoLoginException {
+    return service.startLogin("corp", REDIRECT_URI, "/cm/app/", "en-us");
+  }
+
+  private PSSsoLoginStart startWithMatchingNonce() throws Exception {
+    PSSsoLoginStart start = start();
+    idp.expectedNonce = start.state().nonce();
+    return start;
+  }
+
+  private static String queryParam(String url, String name) {
+    String query = URI.create(url).getRawQuery();
+    assertNotNull(query, "URL has no query: " + url);
+    for (String pair : query.split("&")) {
+      int eq = pair.indexOf('=');
+      if (eq > 0 && name.equals(URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8))) {
+        return URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
+      }
+    }
+    return null;
+  }
+
+  private static String s256(String verifier) throws Exception {
+    return Base64URL.encode(
+            MessageDigest.getInstance("SHA-256")
+                .digest(verifier.getBytes(StandardCharsets.US_ASCII)))
+        .toString();
+  }
+
+
+
+  // ------------------------------------------------------------------ discovery + start
+
+  @Test
+  void startLoginBuildsPkceS256AuthorizationUrlFromDiscovery() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+
+    PSSsoLoginStart start =
+        service.startLogin("corp", REDIRECT_URI, "/cm/app/spa.jsp?entry=home", "fr-fr");
+
+    String url = start.authorizationUrl();
+    assertTrue(url.startsWith(idp.issuer + "/authorize?"), url);
+    assertEquals("code", queryParam(url, "response_type"));
+    assertEquals(CLIENT_ID, queryParam(url, "client_id"));
+    assertEquals(REDIRECT_URI, queryParam(url, "redirect_uri"));
+    assertEquals("openid profile email", queryParam(url, "scope"));
+    assertEquals("S256", queryParam(url, "code_challenge_method"));
+    assertEquals(start.state().state(), queryParam(url, "state"));
+    assertEquals(start.state().nonce(), queryParam(url, "nonce"));
+    assertEquals(s256(start.state().codeVerifier()), queryParam(url, "code_challenge"));
+    assertTrue(start.state().codeVerifier().length() >= 43);
+    assertEquals("corp", start.state().providerId());
+    assertEquals(REDIRECT_URI, start.state().redirectUri());
+    assertEquals("/cm/app/spa.jsp?entry=home", start.state().postLoginRedirect());
+    assertEquals("fr-fr", start.state().locale());
+  }
+
+  @Test
+  void startLoginUsesConfiguredRedirectUriAndScopes() throws Exception {
+    SsoIdpConfig body = oidcBody(true);
+    body.setRedirectUri("https://cms.example.com/Rhythmyx/auth/sso/corp/callback");
+    body.setScopes(List.of("profile", "groups"));
+    saveProvider("corp", body);
+
+    PSSsoLoginStart start = start();
+
+    assertEquals(
+        "https://cms.example.com/Rhythmyx/auth/sso/corp/callback",
+        queryParam(start.authorizationUrl(), "redirect_uri"));
+    assertEquals("openid profile groups", queryParam(start.authorizationUrl(), "scope"));
+  }
+
+  @Test
+  void discoveryRejectsIssuerMismatch() throws Exception {
+    saveProvider("corp", oidcBody(true));
+    idp.discoveryIssuerMismatch = true;
+
+    PSSsoLoginException ex = assertThrows(PSSsoLoginException.class, this::start);
+    assertEquals(ErrorCode.DISCOVERY_FAILED, ex.getErrorCode());
+  }
+
+  @Test
+  void discoveryRejectsCrossOriginEndpointForSsrfAllowlist() throws Exception {
+    saveProvider("corp", oidcBody(true));
+    idp.crossOriginAuthorizationEndpoint = true;
+
+    PSSsoLoginException ex = assertThrows(PSSsoLoginException.class, this::start);
+    assertEquals(ErrorCode.DISCOVERY_FAILED, ex.getErrorCode());
+  }
+
+  @Test
+  void explicitEndpointOverridesSkipDiscovery() throws Exception {
+    idp.discoveryFails = true;
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setAuthorizationEndpoint(idp.issuer + "/authorize");
+    body.setTokenEndpoint(idp.issuer + "/token");
+    body.setJwksUri(idp.issuer + "/jwks");
+    saveProvider("corp", body);
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+  }
+
+  // ------------------------------------------------------------------ happy paths
+
+  @Test
+  void completeLoginValidatesTokenAndProvisionsJitUser() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertTrue(idp.sawPkceVerifier);
+    assertEquals(start.state().codeVerifier(), idp.lastCodeVerifier);
+    assertEquals(CLIENT_SECRET, idp.lastClientSecret);
+    assertEquals(REDIRECT_URI, idp.lastRedirectUri);
+    assertEquals("oidc-editor", directory.roles.keySet().iterator().next());
+    assertEquals(Set.of("Editor"), directory.roles.get("oidc-editor"));
+    assertEquals("oidc-editor@example.com", directory.emails.get("oidc-editor"));
+    assertTrue(directory.setRolesCalls > 0);
+  }
+
+  @Test
+  void preProvisionedUserKeepsExistingRolesAndGainsMappedRoles() throws Exception {
+    directory.roles.put("oidc-admin", new LinkedHashSet<>(List.of("Admin")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "oidc-admin");
+    saveProvider("corp", oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-admin", result.userName());
+    assertEquals(List.of("Admin", "Editor"), result.roles());
+    assertEquals(Set.of("Admin", "Editor"), directory.roles.get("oidc-admin"));
+  }
+
+  @Test
+  void existingUserWithoutMappedRolesKeepsExistingRoles() throws Exception {
+    directory.roles.put("oidc-admin", new LinkedHashSet<>(List.of("Admin")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "oidc-admin");
+    saveProvider("corp", oidcBody(false));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals(List.of("Admin"), result.roles());
+    assertEquals(0, directory.setRolesCalls);
+  }
+
+  @Test
+  void mapsRolesClaimArrayAndIgnoresUnknownCmsRoles() throws Exception {
+    saveProvider(
+        "corp",
+        oidcBody(
+            true,
+            new ClaimRoleMapping("groups", "", "Editor"),
+            new ClaimRoleMapping("roles", "writer", "Contributor"),
+            new ClaimRoleMapping("groups", "qa-editors", "GhostRole")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("groups", List.of("qa-editors"));
+    idp.extraClaims.put("roles", List.of("writer"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals(List.of("Editor", "Contributor"), result.roles());
+  }
+
+  @Test
+  void userNameFallsBackToVerifiedEmailThenSub() throws Exception {
+    directory.roles.put("oidc-user@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "bad name with spaces");
+    idp.extraClaims.put("email", "oidc-user@example.com");
+    idp.extraClaims.put("email_verified", Boolean.TRUE);
+    saveProvider("corp", oidcBody(false));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-user@example.com", result.userName());
+    assertEquals(List.of("Contributor"), result.roles());
+  }
+
+  @Test
+  void unverifiedEmailClaimDoesNotMatchExistingAccountAndFallsThroughToSub() throws Exception {
+    // Regression (#8979 Erlang P1): an unverified email naming a pre-provisioned account must not
+    // authenticate as that account (even with JIT off); the login falls through to sub.
+    directory.roles.put("victim@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    directory.roles.put("subuser", new LinkedHashSet<>(List.of("Editor")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "bad name with spaces");
+    idp.extraClaims.put("email", "victim@example.com");
+    idp.extraClaims.put("email_verified", Boolean.FALSE);
+    idp.extraClaims.put("sub", "subuser");
+    saveProvider("corp", oidcBody(false));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("subuser", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(Set.of("Contributor"), directory.roles.get("victim@example.com"));
+  }
+
+  @Test
+  void missingEmailVerifiedClaimDoesNotMatchExistingAccount() throws Exception {
+    directory.roles.put("victim@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "bad name with spaces");
+    idp.extraClaims.put("email", "victim@example.com");
+    idp.extraClaims.put("email_verified", null);
+    idp.extraClaims.put("sub", "unknown-subject");
+    saveProvider("corp", oidcBody(false));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+    // Falls through to the unknown sub, which has no account and JIT is off.
+    assertEquals(ErrorCode.PROVISIONING_DENIED, ex.getErrorCode());
+    assertEquals(0, directory.setRolesCalls);
+    assertEquals(Set.of("Contributor"), directory.roles.get("victim@example.com"));
+  }
+
+  @Test
+  void jitUserDoesNotStoreUnverifiedEmail() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "jit-user");
+    idp.extraClaims.put("email", "jit-user@example.com");
+    idp.extraClaims.put("email_verified", Boolean.FALSE);
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("jit-user", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertFalse(directory.emails.containsKey("jit-user"));
+  }
+
+  @Test
+  void stalledDiscoveryBodyReadTimesOut() throws Exception {
+    // Regression (#8979 Erlang P2): response headers followed by a stalled body must fail at the
+    // body-read deadline instead of pinning the caller thread (short test deadline injected).
+    service =
+        new SsoOidcLoginService(
+            configAdaptor, directory, SsoOidcLoginService.defaultHttpClient(), Duration.ofMillis(500));
+    saveProvider("corp", oidcBody(true));
+    idp.stallDiscoveryBody = true;
+
+    long startNanos = System.nanoTime();
+    PSSsoLoginException ex = assertThrows(PSSsoLoginException.class, this::start);
+    long elapsedMillis = (System.nanoTime() - startNanos) / 1_000_000L;
+
+    assertEquals(ErrorCode.DISCOVERY_FAILED, ex.getErrorCode());
+    assertTrue(elapsedMillis < 5_000L, "stalled discovery read took too long: " + elapsedMillis + "ms");
+  }
+
+  @Test
+  void oversizedDiscoveryBodyIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true));
+    idp.oversizedDiscoveryBody = true;
+
+    PSSsoLoginException ex = assertThrows(PSSsoLoginException.class, this::start);
+    assertEquals(ErrorCode.DISCOVERY_FAILED, ex.getErrorCode());
+  }
+
+  // ------------------------------------------------------------------ rejections
+
+  @Test
+  void expiredPendingStateIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true));
+    PSSsoLoginStart start = start();
+    PSSsoLoginState state = start.state();
+    PSSsoLoginState stale =
+        new PSSsoLoginState(
+            state.providerId(),
+            state.state(),
+            state.nonce(),
+            state.codeVerifier(),
+            state.redirectUri(),
+            state.postLoginRedirect(),
+            state.locale(),
+            System.currentTimeMillis() - 11L * 60L * 1000L);
+
+    PSSsoLoginException ex =
+        assertThrows(PSSsoLoginException.class, () -> service.completeLogin("corp", "good-code-1", stale));
+    assertEquals(ErrorCode.INVALID_STATE, ex.getErrorCode());
+  }
+
+  @Test
+  void providerMismatchStateIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true));
+    PSSsoLoginStart start = start();
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class, () -> service.completeLogin("other", "good-code-1", start.state()));
+    assertEquals(ErrorCode.INVALID_STATE, ex.getErrorCode());
+  }
+
+  @Test
+  void invalidNonceIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = start();
+    idp.expectedNonce = "differentNonce0123456789ABCDEFGHIJ";
+
+    PSSsoLoginException ex =
+        assertThrows(PSSsoLoginException.class, () -> service.completeLogin("corp", "good-code-1", start.state()));
+    assertEquals(ErrorCode.INVALID_NONCE, ex.getErrorCode());
+    assertFalse(directory.roles.containsKey("oidc-editor"));
+  }
+
+  @Test
+  void invalidSignatureFromDifferentKeyWithSameKidIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = startWithMatchingNonce();
+    idp.signWith = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+
+    PSSsoLoginException ex =
+        assertThrows(PSSsoLoginException.class, () -> service.completeLogin("corp", "good-code-1", start.state()));
+    assertEquals(ErrorCode.INVALID_SIGNATURE, ex.getErrorCode());
+    assertTrue(directory.roles.isEmpty());
+  }
+
+  @Test
+  void unknownSigningKidIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = startWithMatchingNonce();
+    idp.signWith = new RSAKeyGenerator(2048).keyID("other-kid").generate();
+
+    PSSsoLoginException ex =
+        assertThrows(PSSsoLoginException.class, () -> service.completeLogin("corp", "good-code-1", start.state()));
+    assertEquals(ErrorCode.INVALID_SIGNATURE, ex.getErrorCode());
+  }
+
+  @Test
+  void invalidIssuerIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = startWithMatchingNonce();
+    idp.issuerClaimOverride = "http://127.0.0.1:9/evil";
+
+    PSSsoLoginException ex =
+        assertThrows(PSSsoLoginException.class, () -> service.completeLogin("corp", "good-code-1", start.state()));
+    assertEquals(ErrorCode.INVALID_ISSUER, ex.getErrorCode());
+  }
+
+  @Test
+  void invalidAudienceIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = startWithMatchingNonce();
+    idp.audienceClaim = "another-client";
+
+    PSSsoLoginException ex =
+        assertThrows(PSSsoLoginException.class, () -> service.completeLogin("corp", "good-code-1", start.state()));
+    assertEquals(ErrorCode.INVALID_AUDIENCE, ex.getErrorCode());
+  }
+
+  @Test
+  void expiredIdTokenIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = startWithMatchingNonce();
+    idp.expOffsetMillis = -10L * 60L * 1000L;
+
+    PSSsoLoginException ex =
+        assertThrows(PSSsoLoginException.class, () -> service.completeLogin("corp", "good-code-1", start.state()));
+    assertEquals(ErrorCode.EXPIRED_TOKEN, ex.getErrorCode());
+  }
+
+  @Test
+  void futureNotBeforeIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = startWithMatchingNonce();
+    idp.nbfOffsetMillis = 10L * 60L * 1000L;
+
+    PSSsoLoginException ex =
+        assertThrows(PSSsoLoginException.class, () -> service.completeLogin("corp", "good-code-1", start.state()));
+    assertEquals(ErrorCode.TOKEN_NOT_YET_VALID, ex.getErrorCode());
+  }
+
+  @Test
+  void missingExpClaimIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = startWithMatchingNonce();
+    idp.omitExpiration = true;
+
+    PSSsoLoginException ex =
+        assertThrows(PSSsoLoginException.class, () -> service.completeLogin("corp", "good-code-1", start.state()));
+    assertEquals(ErrorCode.INVALID_TOKEN, ex.getErrorCode());
+  }
+
+  @Test
+  void tokenEndpointRejectionMapsToInvalidCode() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginException ex =
+        assertThrows(PSSsoLoginException.class, () -> service.completeLogin("corp", "bad-code", start.state()));
+    assertEquals(ErrorCode.INVALID_CODE, ex.getErrorCode());
+  }
+
+  @Test
+  void nonceFromAnotherLoginIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart first = start();
+    PSSsoLoginStart second = start();
+    // IdP issues the second callback token carrying the first login's nonce.
+    idp.expectedNonce = first.state().nonce();
+
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-2", second.state()));
+    assertEquals(ErrorCode.INVALID_NONCE, ex.getErrorCode());
+  }
+
+  @Test
+  void unknownUserWithoutJitIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginException ex =
+        assertThrows(PSSsoLoginException.class, () -> service.completeLogin("corp", "good-code-1", start.state()));
+    assertEquals(ErrorCode.PROVISIONING_DENIED, ex.getErrorCode());
+    assertTrue(directory.roles.isEmpty());
+  }
+
+  @Test
+  void jitWithoutMappedRolesIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginException ex =
+        assertThrows(PSSsoLoginException.class, () -> service.completeLogin("corp", "good-code-1", start.state()));
+    assertEquals(ErrorCode.NO_ROLES, ex.getErrorCode());
+    assertTrue(directory.roles.isEmpty());
+  }
+
+  @Test
+  void unusableClaimUserNameIsRejected() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = startWithMatchingNonce();
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "bad name");
+    idp.extraClaims.put("email", "not-an-email");
+    idp.extraClaims.put("sub", "bad/sub");
+
+    PSSsoLoginException ex =
+        assertThrows(PSSsoLoginException.class, () -> service.completeLogin("corp", "good-code-1", start.state()));
+    assertEquals(ErrorCode.PROVISIONING_DENIED, ex.getErrorCode());
+  }
+
+  @Test
+  void disabledMissingAndSamlProvidersAreRejected() throws Exception {
+    SsoIdpConfig disabled = oidcBody(true);
+    disabled.setEnabled(false);
+    saveProvider("corp", disabled);
+    assertEquals(ErrorCode.PROVIDER_DISABLED, assertThrows(PSSsoLoginException.class, this::start).getErrorCode());
+
+    assertEquals(
+        ErrorCode.PROVIDER_NOT_FOUND,
+        assertThrows(PSSsoLoginException.class,
+            () -> service.startLogin("missing", REDIRECT_URI, null, null)).getErrorCode());
+
+    SsoIdpConfig saml = new SsoIdpConfig();
+    saml.setType(SsoProviderType.SAML);
+    saml.setEnabled(true);
+    saml.setEntityId("https://idp.example.com/saml");
+    saml.setSsoServiceUrl("https://idp.example.com/saml/sso");
+    saml.setIdpCertificate("MIIBcert");
+    saveProvider("saml-idp", saml);
+    assertEquals(
+        ErrorCode.PROVIDER_UNSUPPORTED,
+        assertThrows(PSSsoLoginException.class,
+            () -> service.startLogin("saml-idp", REDIRECT_URI, null, null)).getErrorCode());
+  }
+
+  @Test
+  void listsOnlyEnabledOidcProviders() {
+    saveProvider("corp", oidcBody(true));
+    SsoIdpConfig disabled = oidcBody(true);
+    disabled.setDisplayName("Disabled OIDC");
+    disabled.setEnabled(false);
+    saveProvider("off", disabled);
+    SsoIdpConfig saml = new SsoIdpConfig();
+    saml.setType(SsoProviderType.SAML);
+    saml.setEnabled(true);
+    saml.setEntityId("https://idp.example.com/saml");
+    saml.setSsoServiceUrl("https://idp.example.com/saml/sso");
+    saml.setIdpCertificate("MIIBcert");
+    saveProvider("saml-idp", saml);
+
+    List<PSSsoProviderSummary> providers = service.listEnabledOidcProviders();
+
+    assertEquals(List.of(new PSSsoProviderSummary("corp", "Corp OIDC")), providers);
+  }
+
+  // ------------------------------------------------------------------ fakes
+
+  private static final class FakeRoleDirectory implements SsoRoleDirectory {
+    final List<String> allRoles = List.of("Admin", "Editor", "Contributor", "Default", "System");
+    final Map<String, Set<String>> roles = new LinkedHashMap<>();
+    final Map<String, String> emails = new LinkedHashMap<>();
+    int setRolesCalls;
+
+    @Override
+    public List<String> allRoles() {
+      return allRoles;
+    }
+
+    @Override
+    public List<String> rolesForUser(String userName) {
+      Set<String> found = roles.get(userName);
+      return found == null ? List.of() : new ArrayList<>(found);
+    }
+
+    @Override
+    public void setUserRoles(String userName, Collection<String> newRoles) {
+      setRolesCalls++;
+      roles.put(userName, new LinkedHashSet<>(newRoles == null ? List.of() : newRoles));
+    }
+
+    @Override
+    public void setUserEmail(String userName, String email) {
+      emails.put(userName, email);
+    }
+  }
+
+  /** Minimal RFC-compliant-enough OIDC IdP for service tests (HTTP on 127.0.0.1). */
+  private static final class MockIdp implements AutoCloseable {
+    private static final Map<String, Object> DEFAULT_CLAIMS =
+        Map.of(
+            "preferred_username", "oidc-editor",
+            "email", "oidc-editor@example.com",
+            "email_verified", Boolean.TRUE,
+            "groups", List.of("qa-editors"));
+
+    private final HttpServer server;
+    final RSAKey signingKey;
+    final String issuer;
+
+    volatile String expectedNonce = "";
+    volatile RSAKey signWith;
+    volatile String issuerClaimOverride;
+    volatile String audienceClaim = CLIENT_ID;
+    volatile long expOffsetMillis = 300_000L;
+    volatile Long nbfOffsetMillis;
+    volatile boolean omitExpiration;
+    volatile Map<String, Object> extraClaims = new LinkedHashMap<>();
+    volatile boolean discoveryIssuerMismatch;
+    volatile boolean crossOriginAuthorizationEndpoint;
+    volatile boolean discoveryFails;
+    volatile boolean stallDiscoveryBody;
+    volatile boolean oversizedDiscoveryBody;
+    final CountDownLatch releaseStalledBody = new CountDownLatch(1);
+
+    volatile boolean sawPkceVerifier;
+    volatile String lastCodeVerifier;
+    volatile String lastClientSecret;
+    volatile String lastRedirectUri;
+
+    MockIdp() throws Exception {
+      signingKey = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+      signWith = signingKey;
+      server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+      issuer = "http://127.0.0.1:" + server.getAddress().getPort();
+      server.createContext("/.well-known/openid-configuration", this::handleDiscovery);
+      server.createContext("/jwks", exchange -> respond(exchange, 200, jwksJson()));
+      server.createContext("/token", this::handleToken);
+      server.createContext("/authorize", exchange -> respond(exchange, 200, "{}"));
+      server.start();
+    }
+
+    private String jwksJson() {
+      return new JWKSet(signingKey.toPublicJWK()).toString();
+    }
+
+    private void handleDiscovery(HttpExchange exchange) throws IOException {
+      if (stallDiscoveryBody) {
+        byte[] partial = "{\"issuer\":".getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(200, 1024);
+        try (OutputStream out = exchange.getResponseBody()) {
+          out.write(partial);
+          out.flush();
+          try {
+            releaseStalledBody.await(10, TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        }
+        return;
+      }
+      if (oversizedDiscoveryBody) {
+        respond(exchange, 200, "x".repeat(300 * 1024));
+        return;
+      }
+      if (discoveryFails) {
+        respond(exchange, 500, "{}");
+        return;
+      }
+      String declaredIssuer = discoveryIssuerMismatch ? issuer + "/other" : issuer;
+      String authEndpoint =
+          (crossOriginAuthorizationEndpoint
+                  ? "http://localhost:" + server.getAddress().getPort()
+                  : issuer)
+              + "/authorize";
+      String json =
+          "{\"issuer\":\""
+              + declaredIssuer
+              + "\",\"authorization_endpoint\":\""
+              + authEndpoint
+              + "\",\"token_endpoint\":\""
+              + issuer
+              + "/token\",\"jwks_uri\":\""
+              + issuer
+              + "/jwks\"}";
+      respond(exchange, 200, json);
+    }
+
+    private void handleToken(HttpExchange exchange) throws IOException {
+      String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      Map<String, String> params = parseForm(body);
+      lastCodeVerifier = params.get("code_verifier");
+      lastClientSecret = params.get("client_secret");
+      lastRedirectUri = params.get("redirect_uri");
+      String code = params.get("code");
+      boolean valid =
+          "authorization_code".equals(params.get("grant_type"))
+              && code != null
+              && code.startsWith("good-code")
+              && CLIENT_ID.equals(params.get("client_id"))
+              && CLIENT_SECRET.equals(params.get("client_secret"))
+              && lastCodeVerifier != null
+              && lastCodeVerifier.length() >= 43
+              && lastRedirectUri != null
+              && !lastRedirectUri.isBlank();
+      if (!valid) {
+        respond(exchange, 400, "{\"error\":\"invalid_grant\"}");
+        return;
+      }
+      sawPkceVerifier = true;
+      try {
+        Map<String, Object> merged = new LinkedHashMap<>(DEFAULT_CLAIMS);
+        if (extraClaims != null) {
+          merged.putAll(extraClaims);
+        }
+        Object subOverride = merged.remove("sub");
+        String subject = subOverride instanceof String s ? s : "sub-123";
+        JWTClaimsSet.Builder claims =
+            new JWTClaimsSet.Builder()
+                .issuer(issuerClaimOverride != null ? issuerClaimOverride : issuer)
+                .audience(audienceClaim)
+                .subject(subject)
+                .claim("nonce", expectedNonce)
+                .issueTime(new java.util.Date());
+        if (!omitExpiration) {
+          claims.expirationTime(new java.util.Date(System.currentTimeMillis() + expOffsetMillis));
+        }
+        if (nbfOffsetMillis != null) {
+          claims.notBeforeTime(new java.util.Date(System.currentTimeMillis() + nbfOffsetMillis));
+        }
+        for (Map.Entry<String, Object> e : merged.entrySet()) {
+          // A null claim value in a test override means "claim absent" (e.g. no email_verified).
+          if (e.getValue() != null) {
+            claims.claim(e.getKey(), e.getValue());
+          }
+        }
+        SignedJWT jwt =
+            new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(signWith.getKeyID()).build(),
+                claims.build());
+        jwt.sign(new RSASSASigner(signWith));
+        String idToken = jwt.serialize();
+        respond(
+            exchange,
+            200,
+            "{\"access_token\":\"access-token\",\"token_type\":\"Bearer\",\"expires_in\":300,"
+                + "\"id_token\":\""
+                + idToken
+                + "\"}");
+      } catch (Exception e) {
+        respond(exchange, 500, "{\"error\":\"server_error\"}");
+      }
+    }
+
+    private static Map<String, String> parseForm(String body) {
+      Map<String, String> out = new LinkedHashMap<>();
+      if (body == null || body.isEmpty()) {
+        return out;
+      }
+      for (String pair : body.split("&")) {
+        int eq = pair.indexOf('=');
+        if (eq <= 0) {
+          continue;
+        }
+        out.put(
+            URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8),
+            URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8));
+      }
+      return out;
+    }
+
+    private static void respond(HttpExchange exchange, int status, String body) throws IOException {
+      byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+      exchange.getResponseHeaders().set("Content-Type", "application/json");
+      exchange.sendResponseHeaders(status, bytes.length);
+      try (OutputStream out = exchange.getResponseBody()) {
+        out.write(bytes);
+      }
+    }
+
+    @Override
+    public void close() {
+      releaseStalledBody.countDown();
+      server.stop(0);
+    }
+  }
+}
