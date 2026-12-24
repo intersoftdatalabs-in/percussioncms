@@ -546,6 +546,14 @@ export const PATHS = {
   get FOLDERS_MOVE_ITEM() {
     return `${REST_ROOT}/folders/move/item`;
   },
+  /**
+   * Public Pages REST ({@code PagesResource}): {@code GET /pages/{id}} and
+   * {@code PUT /pages/by-path/{pagepath}} (spec 998 G3 — the full-page PUT
+   * is the page-level layout-override save contract).
+   */
+  get PAGES() {
+    return `${REST_ROOT}/pages`;
+  },
   /** Public REST item link ({@code FoldersResource#linkFolderItem}, #8205). */
   get FOLDERS_LINK_ITEM() {
     return `${REST_ROOT}/folders/link/item`;

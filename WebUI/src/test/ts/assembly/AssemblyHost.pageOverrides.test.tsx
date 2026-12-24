@@ -1,0 +1,457 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AssemblyHost, type PageOverrideContext } from "../../../main/ts/assembly/AssemblyHost";
+import type { PageWire } from "../../../main/ts/api/pages/pagesApi";
+import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
+import type { ContentTypeFieldSummary } from "../../../main/ts/api/developer/types";
+
+const pageFields: ItemEditorFields = {
+  contentId: "42",
+  contentType: "percPage",
+  name: "Home",
+  checkoutUser: "Admin",
+  revision: 3,
+  fields: [{ name: "displaytitle", value: "Welcome" }],
+};
+
+const pageSchema: ContentTypeFieldSummary[] = [
+  { name: "displaytitle", label: "Title", control: "sys_EditBox" },
+];
+
+function pageDocument(): PageWire {
+  return {
+    id: "42",
+    name: "Home",
+    siteName: "SiteA",
+    folderPath: "/About/",
+    templateName: "Generic",
+    code: {
+      head: '<meta name="generator" content="perc">',
+      afterStart: "",
+      beforeClose: "",
+    },
+    body: [
+      {
+        name: "Header",
+        type: "TEMPLATE",
+        editable: false,
+        widgets: [{ id: "w1", name: "Nav", type: "nav", editable: false }],
+      },
+      {
+        name: "Main",
+        type: "PAGE",
+        editable: true,
+        widgets: [
+          { id: "w2", name: "Hero", type: "hero", editable: true },
+          { id: "w3", name: "Text", type: "text", editable: true },
+          { id: "w4", name: "LockedPromo", type: "promo", editable: false },
+        ],
+      },
+    ],
+  };
+}
+
+function context(): PageOverrideContext {
+  return { page: pageDocument(), theme: "perc-default" };
+}
+
+function baseProps(
+  overrides: React.ComponentProps<typeof AssemblyHost> = {},
+): React.ComponentProps<typeof AssemblyHost> {
+  return {
+    fetchPreview: vi.fn().mockResolvedValue({
+      previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+      contentId: 42,
+      templateId: 7,
+      revision: 1,
+    }),
+    loadTemplates: vi.fn().mockResolvedValue([
+      {
+        name: "rffPgGeneric",
+        label: "Generic Page",
+        url: "../assembler/render?sys_template=7",
+        sortRank: 0,
+        menuType: "MENUITEM",
+      },
+    ]),
+    checkout: vi.fn().mockResolvedValue(undefined),
+    loadFields: vi.fn().mockResolvedValue(pageFields),
+    loadType: vi.fn().mockResolvedValue({ fields: pageSchema }),
+    loadCanvas: vi.fn().mockResolvedValue({ ownerId: 42, templateId: 7, slots: [] }),
+    loadTransitions: vi.fn().mockResolvedValue({
+      stateName: "Draft",
+      transitionTriggers: [],
+    }),
+    loadPageOverrides: vi.fn().mockResolvedValue(context()),
+    savePageOverrides: vi.fn().mockImplementation(async (page: PageWire) => page),
+    loadLayoutWidgets: vi.fn().mockResolvedValue([
+      // Catalog classification ("system") is NOT the definition id; the
+      // wire type must be option.id (Codex P1).
+      { id: "quote-def", name: "Quote", type: "system" },
+    ]),
+    ...overrides,
+  };
+}
+
+function renderHost(
+  search: string,
+  props: React.ComponentProps<typeof AssemblyHost>,
+): { unmount: () => void } {
+  return render(
+    <MemoryRouter initialEntries={[`/assembly${search}`]}>
+      <Routes>
+        <Route path="/assembly" element={<AssemblyHost {...props} />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+async function awaitTitleField(): Promise<void> {
+  await waitFor(() => {
+    expect(screen.getByTestId("assembly-overlay-field-displaytitle")).toBeTruthy();
+  });
+}
+
+async function openLayoutTab(): Promise<void> {
+  fireEvent.click(screen.getByTestId("assembly-mode-tab-layout"));
+  await waitFor(() => {
+    expect(screen.getByTestId("assembly-page-regions")).toBeTruthy();
+  });
+}
+
+describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("protects locked regions and saves unlocked widget reorders only", async () => {
+    const savePageOverrides = vi
+      .fn()
+      .mockImplementation(async (page: PageWire) => page);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    // Locked template region: badge + hint, widgets listed, no edit controls.
+    const header = screen.getByTestId("assembly-region-Header");
+    expect(header.getAttribute("data-locked")).toBe("true");
+    expect(screen.getByTestId("assembly-region-Header-locked")).toBeTruthy();
+    expect(header.textContent).toMatch(/Locked by the page template/);
+    expect(
+      screen.queryByTestId("assembly-region-widget-remove-Header-0"),
+    ).toBeNull();
+    expect(
+      screen.queryByTestId("assembly-region-widget-move-up-Header-0"),
+    ).toBeNull();
+    expect(screen.queryByTestId("assembly-region-add-type-Header")).toBeNull();
+
+    // Unlocked region with one widget-level lock (index 2: no buttons).
+    expect(screen.getByTestId("assembly-region-Main-unlocked")).toBeTruthy();
+    expect(
+      screen.getByTestId("assembly-region-widget-move-up-Main-1"),
+    ).toBeTruthy();
+    expect(
+      screen.queryByTestId("assembly-region-widget-remove-Main-2"),
+    ).toBeNull();
+
+    // Reorder Text above Hero, then save: locked region round-trips untouched.
+    fireEvent.click(screen.getByTestId("assembly-region-widget-move-up-Main-1"));
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-region-widget-Main-0")
+          .textContent,
+      ).toContain("Text");
+    });
+    const saveButton = screen.getByTestId(
+      "assembly-layout-override-save",
+    ) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(false);
+    fireEvent.click(saveButton);
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-layout-override-notice").textContent).toMatch(
+        /Layout overrides saved/,
+      );
+    });
+    expect(savePageOverrides).toHaveBeenCalledTimes(1);
+    const savedPage = savePageOverrides.mock.calls[0]?.[0] as PageWire;
+    const main = savedPage.body?.find((region) => region.name === "Main");
+    const headerSaved = savedPage.body?.find((region) => region.name === "Header");
+    expect(main?.widgets.map((w) => w.name)).toEqual([
+      "Text",
+      "Hero",
+      "LockedPromo",
+    ]);
+    expect(headerSaved?.widgets.map((w) => w.name)).toEqual(["Nav"]);
+    // Baseline adopted: save is clean again.
+    expect(
+      (screen.getByTestId("assembly-layout-override-save") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("adds and removes widgets in unlocked regions; discard restores baseline", async () => {
+    const savePageOverrides = vi
+      .fn()
+      .mockImplementation(async (page: PageWire) => page);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    const picker = screen.getByTestId(
+      "assembly-region-add-type-Main",
+    ) as HTMLSelectElement;
+    fireEvent.change(picker, { target: { value: "quote-def" } });
+    fireEvent.click(screen.getByTestId("assembly-region-add-Main"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Main-3").textContent,
+      ).toContain("Quote");
+    });
+
+    // Saved widget carries the catalog definition id as its wire type.
+    fireEvent.click(screen.getByTestId("assembly-layout-override-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-layout-override-notice").textContent).toMatch(
+        /Layout overrides saved/,
+      );
+    });
+    const savedPage = savePageOverrides.mock.calls[0]?.[0] as PageWire;
+    const added = savedPage.body
+      ?.find((region) => region.name === "Main")
+      ?.widgets.find((widget) => widget.name === "Quote");
+    expect(added).toMatchObject({ name: "Quote", type: "quote-def" });
+
+    fireEvent.click(screen.getByTestId("assembly-region-widget-remove-Main-3"));
+    expect(screen.queryByTestId("assembly-region-widget-Main-3")).toBeNull();
+
+    // Move Hero down, then discard: baseline order returns and save disables.
+    fireEvent.click(screen.getByTestId("assembly-region-widget-move-down-Main-0"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Main-0").textContent,
+      ).toContain("Text");
+    });
+    fireEvent.click(screen.getByTestId("assembly-layout-override-discard"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Main-0").textContent,
+      ).toContain("Hero");
+    });
+    expect(
+      (screen.getByTestId("assembly-layout-override-save") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("saves style CSS into the marked head block and previews the theme", async () => {
+    const savePageOverrides = vi
+      .fn()
+      .mockImplementation(async (page: PageWire) => page);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides }),
+    );
+    await awaitTitleField();
+    fireEvent.click(screen.getByTestId("assembly-mode-tab-style"));
+
+    const css = (await waitFor(() =>
+      screen.getByTestId("assembly-style-css"),
+    )) as HTMLTextAreaElement;
+    // Shared preview panel renders with the template theme.
+    expect(screen.getByTestId("assembly-style-preview-frame")).toBeTruthy();
+
+    fireEvent.change(css, { target: { value: ".hero { color: red; }" } });
+    const saveButton = screen.getByTestId(
+      "assembly-style-save",
+    ) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(false);
+    fireEvent.click(saveButton);
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-style-notice").textContent).toMatch(
+        /Style overrides saved/,
+      );
+    });
+    const savedPage = savePageOverrides.mock.calls[0]?.[0] as PageWire;
+    expect(savedPage.code?.head).toContain("data-perc-page-css-override");
+    expect(savedPage.code?.head).toContain(".hero { color: red; }");
+    // Pre-existing head content survives the write.
+    expect(savedPage.code?.head).toContain('name="generator"');
+    expect(saveButton.disabled).toBe(true);
+  });
+
+  it("refuses sanitizer-blocked CSS before saving", async () => {
+    const savePageOverrides = vi
+      .fn()
+      .mockImplementation(async (page: PageWire) => page);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides }),
+    );
+    await awaitTitleField();
+    fireEvent.click(screen.getByTestId("assembly-mode-tab-style"));
+    const css = (await waitFor(() =>
+      screen.getByTestId("assembly-style-css"),
+    )) as HTMLTextAreaElement;
+    fireEvent.change(css, {
+      target: { value: "</style><script>alert(1)</script>" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-style-save"));
+    await waitFor(() => {
+      const notice = screen.getByTestId("assembly-style-notice");
+      expect(notice.getAttribute("role")).toBe("alert");
+      expect(notice.textContent).toMatch(/cannot be saved/);
+    });
+    expect(savePageOverrides).not.toHaveBeenCalled();
+  });
+
+  it("shows unavailable states without breaking the slot bar when no page loads", async () => {
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadPageOverrides: vi.fn().mockResolvedValue(null),
+      }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+    expect(screen.getByTestId("assembly-slot-bar")).toBeTruthy();
+    expect(
+      screen.getByTestId("assembly-page-regions-unavailable"),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("assembly-mode-tab-style"));
+    expect(screen.getByTestId("assembly-style-unavailable")).toBeTruthy();
+    expect(screen.queryByTestId("assembly-style-css")).toBeNull();
+    expect(screen.queryByTestId("assembly-style-save")).toBeNull();
+  });
+
+  it("refuses override saves while Content edits are unsaved (PUT checks in server-side)", async () => {
+    const savePageOverrides = vi
+      .fn()
+      .mockImplementation(async (page: PageWire) => page);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides }),
+    );
+    const title = (await waitFor(() =>
+      screen.getByTestId("assembly-overlay-field-displaytitle"),
+    )) as HTMLInputElement;
+    fireEvent.change(title, { target: { value: "Edited title" } });
+    // The guard reads measured dirty state (painted baseline vs visible
+    // edits); wait until the session bar proves it is measurable and
+    // dirty. On a cold isolated run the first-paint baseline snapshot
+    // can race the first change and capture it as the baseline — a
+    // second, distinct value is then dirty against that snapshot
+    // deterministically.
+    try {
+      await waitFor(() => {
+        expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+      });
+    } catch {
+      fireEvent.change(title, { target: { value: "Edited title!" } });
+      await waitFor(() => {
+        expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+      });
+    }
+
+    await openLayoutTab();
+    fireEvent.click(screen.getByTestId("assembly-region-widget-move-up-Main-1"));
+    fireEvent.click(screen.getByTestId("assembly-layout-override-save"));
+    await waitFor(() => {
+      const notice = screen.getByTestId("assembly-layout-override-notice");
+      expect(notice.getAttribute("role")).toBe("alert");
+      expect(notice.textContent).toMatch(/Content edits/);
+    });
+    expect(savePageOverrides).not.toHaveBeenCalled();
+  });
+
+  it("aborts the override save when the fresh page cannot be re-loaded", async () => {
+    const savePageOverrides = vi
+      .fn()
+      .mockImplementation(async (page: PageWire) => page);
+    const loadPageOverrides = vi
+      .fn()
+      .mockResolvedValueOnce(context())
+      .mockResolvedValueOnce(null);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides, loadPageOverrides }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+    fireEvent.click(screen.getByTestId("assembly-region-widget-move-up-Main-1"));
+    fireEvent.click(screen.getByTestId("assembly-layout-override-save"));
+    await waitFor(() => {
+      const notice = screen.getByTestId("assembly-layout-override-notice");
+      expect(notice.getAttribute("role")).toBe("alert");
+      expect(notice.textContent).toMatch(/Could not save layout overrides/);
+    });
+    // No stale-document PUT left the host.
+    expect(savePageOverrides).not.toHaveBeenCalled();
+  });
+
+  it("merges working regions onto a freshly re-fetched page before saving", async () => {
+    const savePageOverrides = vi
+      .fn()
+      .mockImplementation(async (page: PageWire) => page);
+    const freshPage = pageDocument();
+    freshPage.seo = { browserTitle: "Fresh title" };
+    freshPage.body = [
+      ...(freshPage.body ?? []),
+      { name: "Sidebar", type: "PAGE", editable: true, widgets: [] },
+    ];
+    const loadPageOverrides = vi
+      .fn()
+      .mockResolvedValueOnce(context())
+      .mockResolvedValueOnce({ page: freshPage, theme: "perc-default" });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides, loadPageOverrides }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+    fireEvent.click(screen.getByTestId("assembly-region-widget-move-up-Main-1"));
+    fireEvent.click(screen.getByTestId("assembly-layout-override-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-layout-override-notice").textContent).toMatch(
+        /Layout overrides saved/,
+      );
+    });
+    expect(loadPageOverrides).toHaveBeenCalledTimes(2);
+    const savedPage = savePageOverrides.mock.calls[0]?.[0] as PageWire;
+    // Fresh server fields survive (no stale-document overwrite)...
+    expect(savedPage.seo).toEqual({ browserTitle: "Fresh title" });
+    // ...fresh-only regions are preserved, working reorder applied.
+    expect(savedPage.body?.map((region) => region.name)).toContain("Sidebar");
+    expect(
+      savedPage.body
+        ?.find((region) => region.name === "Main")
+        ?.widgets.map((widget) => widget.name),
+    ).toEqual(["Text", "Hero", "LockedPromo"]);
+  });
+});

@@ -1,0 +1,367 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Pure page-level Layout/Style override model for the Page Visual Editor
+ * (spec 998 Phase 3, T014–T015 / #8967, FR-008).
+ *
+ * <p>Layout mode edits widgets only inside <em>unlocked</em> page regions:
+ * {@code PageAdaptor.getRegionInfo} marks a region {@code editable} when
+ * the page owns it or the template region carries no widgets
+ * (template-empty), and locks template-owned regions with content. The
+ * helpers here fail closed — a region (or widget) whose {@code editable}
+ * flag is not explicitly {@code true} is locked — and every mutation
+ * returns the input unchanged for locked regions, so a locked region can
+ * never be altered client-side; the server re-enforces the same gate on
+ * save ({@code PageAdaptor.updateRegionInfo}). Locked regions round-trip
+ * in the saved page document untouched: page overrides never mutate the
+ * parent Page Template.</p>
+ *
+ * <p>Style mode stores the page CSS override in one marked
+ * {@code <style data-perc-page-css-override>} block inside
+ * {@code Page.code.head} (the public head-content contract, gap G3), so
+ * save stays a lossless full-page PUT and all other head content is
+ * preserved byte-for-byte outside the marked block. CSS safety checks
+ * stay with the shared design sanitizer
+ * ({@code sanitizeCssOverrideForPreview}); callers must refuse blocked
+ * CSS before applying it here.</p>
+ */
+
+import type {
+  PageRegionWire,
+  PageWidgetWire,
+} from "../api/pages/pagesApi";
+import type { TemplatePreviewRegionInput } from "../design/pageTemplateStylePreview";
+
+/** Attribute marking the page-level CSS override block in {@code code.head}. */
+export const PAGE_CSS_OVERRIDE_MARKER = "data-perc-page-css-override";
+
+/**
+ * True when {@code region} is a locked template region: anything but an
+ * explicit {@code editable === true} (page-owned or template-empty) is
+ * read-only. Fail-closed matches the server gate, which only writes
+ * regions it can prove editable.
+ */
+export function isPageRegionLocked(region: PageRegionWire): boolean {
+  return region.editable !== true;
+}
+
+/**
+ * True when {@code widget} inside {@code region} cannot be edited: the
+ * region is locked, or the widget itself is flagged non-editable
+ * (template widgets with content stay read-only even in an otherwise
+ * editable region; the server mirrors this per-widget flag).
+ */
+export function isPageWidgetLocked(
+  region: PageRegionWire,
+  widget: PageWidgetWire,
+): boolean {
+  return isPageRegionLocked(region) || widget.editable === false;
+}
+
+/** Region names in document order (stable identity for panel keys/tests). */
+export function pageRegionNames(regions: readonly PageRegionWire[]): string[] {
+  return regions.map((region) => region.name);
+}
+
+function withRegionWidgets(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  widgets: PageWidgetWire[],
+): PageRegionWire[] {
+  return regions.map((region) =>
+    region.name === regionName ? { ...region, widgets } : region,
+  );
+}
+
+/**
+ * Move one widget up/down inside its region. Locked regions, locked
+ * widgets, unknown regions, and boundary moves return the input array
+ * unchanged (same reference).
+ */
+export function movePageRegionWidget(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  widgetIndex: number,
+  direction: "up" | "down",
+): PageRegionWire[] {
+  const region = regions.find((row) => row.name === regionName);
+  if (region == null || isPageRegionLocked(region)) {
+    return regions as PageRegionWire[];
+  }
+  const widget = region.widgets[widgetIndex];
+  if (widget == null || isPageWidgetLocked(region, widget)) {
+    return regions as PageRegionWire[];
+  }
+  const target = direction === "up" ? widgetIndex - 1 : widgetIndex + 1;
+  if (target < 0 || target >= region.widgets.length) {
+    return regions as PageRegionWire[];
+  }
+  const widgets = region.widgets.slice();
+  widgets.splice(widgetIndex, 1);
+  widgets.splice(target, 0, widget);
+  return withRegionWidgets(regions, regionName, widgets);
+}
+
+/**
+ * Remove one widget from an unlocked region. Locked input (region,
+ * widget, unknown region, bad index) returns the input unchanged.
+ */
+export function removePageRegionWidget(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  widgetIndex: number,
+): PageRegionWire[] {
+  const region = regions.find((row) => row.name === regionName);
+  if (region == null || isPageRegionLocked(region)) {
+    return regions as PageRegionWire[];
+  }
+  const widget = region.widgets[widgetIndex];
+  if (widget == null || isPageWidgetLocked(region, widget)) {
+    return regions as PageRegionWire[];
+  }
+  return withRegionWidgets(
+    regions,
+    regionName,
+    region.widgets.filter((_row, index) => index !== widgetIndex),
+  );
+}
+
+/**
+ * First unused instance name for {@code base} inside {@code region}:
+ * {@code base}, {@code base 2}, {@code base 3}, ... The server matches
+ * id-less widgets by name already present in the region
+ * ({@code PageAdaptor.findWidget}), so a repeated catalog name would
+ * silently reuse the existing widget instead of creating a new one.
+ */
+export function uniquePageWidgetName(
+  region: PageRegionWire,
+  base: string,
+): string {
+  const taken = new Set(
+    region.widgets.map((widget) => (widget.name ?? "").trim()).filter(Boolean),
+  );
+  if (!taken.has(base)) {
+    return base;
+  }
+  let suffix = 2;
+  while (taken.has(`${base} ${suffix}`)) {
+    suffix += 1;
+  }
+  return `${base} ${suffix}`;
+}
+
+/**
+ * Append a newly placed widget to an unlocked region. {@code type} is
+ * the widget <em>definition id</em> (the server passes it to
+ * {@code setDefinitionId}); the new widget carries no server id
+ * ({@code PageAdaptor.updateRegionInfo} creates it from name/type on
+ * save), is editable, and gets a region-unique instance name. Locked
+ * input returns the input unchanged; a blank type is refused.
+ */
+export function addPageRegionWidget(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  widget: Pick<PageWidgetWire, "name" | "type">,
+): PageRegionWire[] {
+  const region = regions.find((row) => row.name === regionName);
+  if (region == null || isPageRegionLocked(region)) {
+    return regions as PageRegionWire[];
+  }
+  const type = (widget.type ?? "").trim();
+  const name = (widget.name ?? "").trim() || type;
+  if (!type || !name) {
+    return regions as PageRegionWire[];
+  }
+  const next: PageWidgetWire = {
+    name: uniquePageWidgetName(region, name),
+    type,
+    editable: true,
+  };
+  return withRegionWidgets(regions, regionName, [...region.widgets, next]);
+}
+
+/**
+ * Merge the author's working regions onto a freshly re-fetched page
+ * document before the full-page PUT (Codex P1/P2): fresh locked regions
+ * always win (template content is server-owned), unlocked regions take
+ * the working copy with fresh widget assets/scopes spliced back in,
+ * fresh-only regions are preserved, and working-only regions (deleted
+ * server-side meanwhile) are dropped — submitting one breaks the
+ * server asset pass after the page itself has saved.
+ */
+export function mergeWorkingPageRegions(
+  freshRegions: readonly PageRegionWire[],
+  workingRegions: readonly PageRegionWire[],
+): PageRegionWire[] {
+  const workingByName = new Map(workingRegions.map((row) => [row.name, row]));
+  const merged = freshRegions.map((fresh) => {
+    if (isPageRegionLocked(fresh)) {
+      return fresh;
+    }
+    const working = workingByName.get(fresh.name);
+    if (working == null) {
+      return fresh;
+    }
+    // Untouched-by-layout-edit state stays fresh: widget assets (and
+    // their server-derived scope) of widgets that already exist on the
+    // server come from the fresh document, so a reorder-only save
+    // cannot resubmit stale asset fields for the server to write back
+    // (Codex P1). Identity matching mirrors the server: id when the
+    // working widget carries one, else name.
+    const widgets = working.widgets.map((widget) => {
+      const match = fresh.widgets.find((row) =>
+        widget.id ? row.id === widget.id : (row.name ?? "") === (widget.name ?? ""),
+      );
+      if (match == null) {
+        return widget;
+      }
+      // Fresh asset/scope are authoritative for existing widgets: when
+      // the fresh widget carries none (asset removed server-side since
+      // load), the stale working asset must be dropped, not retained.
+      const mergedWidget: PageWidgetWire = { ...widget };
+      if (match.asset === undefined) {
+        delete mergedWidget.asset;
+      } else {
+        mergedWidget.asset = match.asset;
+      }
+      if (match.scope === undefined) {
+        delete mergedWidget.scope;
+      } else {
+        mergedWidget.scope = match.scope;
+      }
+      return mergedWidget;
+    });
+    return { ...working, widgets };
+  });
+  // Working-only regions (removed server-side while the editor was
+  // open) are DROPPED, never submitted: PageAdaptor.updateAssetInfo
+  // dereferences every submitted region in the merged tree and would
+  // fail the save after page persistence if an unknown region rode
+  // along (Codex P2).
+  return merged;
+}
+
+/**
+ * Stable fingerprint of the editable override state (region widget
+ * identity/order only; assets and other preserved fields do not affect
+ * dirty state). Mirrors the design layout snapshot peer.
+ */
+export function pageRegionsSnapshot(regions: readonly PageRegionWire[]): string {
+  return JSON.stringify(
+    regions.map((region) => ({
+      name: region.name,
+      widgets: region.widgets.map((widget) => ({
+        id: widget.id ?? "",
+        name: widget.name ?? "",
+        type: widget.type ?? "",
+      })),
+    })),
+  );
+}
+
+/** True when working regions differ from the saved baseline. */
+export function pageRegionsDirty(
+  baseline: readonly PageRegionWire[],
+  working: readonly PageRegionWire[],
+): boolean {
+  return pageRegionsSnapshot(baseline) !== pageRegionsSnapshot(working);
+}
+
+const PAGE_STYLE_BLOCK_RE =
+  /<style\b[^>]*\bdata-perc-page-css-override\b[^>]*>([\s\S]*?)<\/style\s*>/i;
+
+/** CSS text of the marked page override block in {@code head}, or "" when absent. */
+export function extractPageCssOverride(head: string | null | undefined): string {
+  if (!head) {
+    return "";
+  }
+  const match = PAGE_STYLE_BLOCK_RE.exec(head);
+  return match?.[1]?.trim() ?? "";
+}
+
+const CSS_BREAKOUT_TAG_RE = /<\s*\/?\s*(?:style|script)\b[^>]*>|<!--/gi;
+
+/**
+ * Remove markup that could terminate the surrounding {@code <style>}
+ * element (or open a script/comment context) from operator-supplied CSS.
+ * Runs until stable so nested spellings (e.g. {@code <</style>style>})
+ * cannot reassemble a breakout sequence after one pass. Defense in depth:
+ * callers still gate CSS through the design CSS sanitizer and refuse
+ * blocked payloads before calling {@link applyPageCssOverrideToHead}.
+ */
+function neutralizeCssBreakoutTags(css: string): string {
+  let neutralized = css;
+  let previous: string;
+  do {
+    previous = neutralized;
+    neutralized = neutralized.replace(CSS_BREAKOUT_TAG_RE, "");
+  } while (neutralized !== previous);
+  return neutralized;
+}
+
+/**
+ * Write {@code css} into the marked override block of {@code head}:
+ * replaces the existing marked block, appends one when absent, and
+ * removes the block entirely for blank CSS. All other head content is
+ * preserved. Callers gate {@code css} through the design CSS sanitizer
+ * first and must not call this with blocked payloads; as defense in depth
+ * this writer also neutralizes style/script breakout tags in {@code css}.
+ */
+export function applyPageCssOverrideToHead(
+  head: string | null | undefined,
+  css: string,
+): string {
+  const current = head ?? "";
+  const safeCss = neutralizeCssBreakoutTags(css);
+  const block = safeCss.trim()
+    ? `<style ${PAGE_CSS_OVERRIDE_MARKER}>${safeCss}</style>`
+    : "";
+  const existing = PAGE_STYLE_BLOCK_RE.exec(current);
+  if (existing) {
+    return (
+      current.slice(0, existing.index) +
+      block +
+      current.slice(existing.index + existing[0].length)
+    );
+  }
+  if (!block) {
+    return current;
+  }
+  return current ? `${current}\n${block}` : block;
+}
+
+/** True when {@code css} differs from the saved baseline override. */
+export function pageStyleDirty(baselineCss: string, workingCss: string): boolean {
+  return baselineCss.trim() !== workingCss.trim();
+}
+
+/**
+ * Sketch regions for the shared style-preview panel: every page region
+ * in document order, locked ones included (the preview shows the page
+ * shape; only Layout mode edits it). Region CSS classes are a template
+ * concern and stay empty here.
+ */
+export function pageRegionsForStylePreview(
+  regions: readonly PageRegionWire[],
+): TemplatePreviewRegionInput[] {
+  return regions.map((region) => ({
+    regionId: region.name,
+    cssClass: "",
+    depth: 0,
+  }));
+}

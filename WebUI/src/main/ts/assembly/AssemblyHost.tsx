@@ -30,7 +30,11 @@
  * a NUL is not saved, and the previous long text keeps its line breaks; an HTML
  * value that contains a NUL is not saved, and the previous markup stays; a
  * required HTML field cannot be saved blank or whitespace, and the previous
- * markup stays (the HTML NUL gate is unchanged); a link
+ * markup stays (the HTML NUL gate is unchanged); Layout mode adds page
+ * region/widget overrides in unlocked regions only (locked template
+ * regions render read-only) and Style mode edits page CSS overrides with
+ * theme preview — both persist via the full-page Pages PUT and never
+ * mutate the parent template; a link
  * value that contains a NUL is not saved, and the previous link stays. A content
  * id, GUID, or folder path still saves. The HTML NUL gate is unchanged) and
  * persist through itemmanagement — not leftover Content Editor HTML. A required
@@ -138,9 +142,36 @@ import {
   shouldOfferAssemblyAutosaveRestore,
   type AssemblyEditorMode,
 } from "./assemblyEditorSession";
+import {
+  listLayoutThemes,
+  listLayoutWidgets,
+  listPageTemplates,
+  loadPageTemplateLayout,
+} from "../api/design/pageTemplateLayoutApi";
+import type { LayoutWidgetOption } from "../api/design/types";
+import {
+  fetchPageById,
+  savePageByPath,
+  type PageRegionWire,
+  type PageWire,
+} from "../api/pages/pagesApi";
+import { sanitizeCssOverrideForPreview } from "../design/pageTemplateStylePreview";
 import { parsePositiveInt, withCmsContextPrefix } from "./assemblyHostUrl";
 import styles from "./AssemblyHost.module.css";
 import { ASSEMBLY_MSG } from "./messages";
+import {
+  addPageRegionWidget,
+  applyPageCssOverrideToHead,
+  extractPageCssOverride,
+  mergeWorkingPageRegions,
+  movePageRegionWidget,
+  pageRegionsDirty,
+  pageRegionsForStylePreview,
+  pageStyleDirty,
+  removePageRegionWidget,
+} from "./pageLayoutOverrides";
+import { PageRegionOverridesPanel } from "./PageRegionOverridesPanel";
+import { PageStyleOverridesPanel } from "./PageStyleOverridesPanel";
 import { RichTextToolbar } from "./RichTextToolbar";
 import {
   applyFieldOverlay,
@@ -270,6 +301,75 @@ export interface AssemblyHostProps {
    * browser {@code localStorage}; null disables draft mirroring.
    */
   autosaveStorage?: AutosaveStorage | null;
+  /**
+   * Page layout/style override loader (spec 998 T014–T015). Undefined
+   * resolves the public Pages REST document plus best-effort template
+   * theme; null means overrides are unavailable for this item.
+   */
+  loadPageOverrides?: (contentId: number) => Promise<PageOverrideContext | null>;
+  /** Full-page PUT seam for layout/style override saves (gap G3 contract). */
+  savePageOverrides?: (page: PageWire) => Promise<PageWire>;
+  /** Widget catalog seam for the Layout add-widget pickers. */
+  loadLayoutWidgets?: () => Promise<LayoutWidgetOption[]>;
+}
+
+/** Loaded page document plus template theme context for Layout/Style modes. */
+export interface PageOverrideContext {
+  page: PageWire;
+  theme: string;
+  themeCssFilePath?: string;
+}
+
+/**
+ * Default override loader: the full public {@code Page} document (region
+ * editability flags + head code), then the page template's theme for the
+ * Style preview. Any failure yields {@code null} (panels show their
+ * unavailable state; slot arrangement keeps working) — theme resolution
+ * is best-effort and never blocks region/style editing.
+ */
+export async function defaultLoadPageOverrides(
+  contentId: number,
+): Promise<PageOverrideContext | null> {
+  let page: PageWire;
+  try {
+    page = await fetchPageById(contentId);
+  } catch {
+    return null;
+  }
+  let theme = "";
+  let themeCssFilePath: string | undefined;
+  const templateName = page.templateName?.trim();
+  if (templateName) {
+    try {
+      // The template load endpoint resolves ids (PSTemplateDao.find via
+      // idMapper.getGuid), not names — resolve the page's template name
+      // to its summary id first (Codex P2).
+      const summaries = await listPageTemplates();
+      const summary =
+        summaries.find((row) => row.name === templateName) ??
+        summaries.find(
+          (row) => row.name.trim().toLowerCase() === templateName.toLowerCase(),
+        );
+      const layout = await loadPageTemplateLayout(summary?.id ?? templateName);
+      theme = layout.theme?.trim() ?? "";
+      if (theme) {
+        try {
+          const themes = await listLayoutThemes();
+          themeCssFilePath = themes.find((option) => option.name === theme)
+            ?.cssFilePath;
+        } catch {
+          themeCssFilePath = undefined;
+        }
+      }
+    } catch {
+      theme = "";
+    }
+  }
+  return {
+    page,
+    theme,
+    ...(themeCssFilePath ? { themeCssFilePath } : {}),
+  };
 }
 
 export function templateOptionsFromMenus(
@@ -674,6 +774,9 @@ export function AssemblyHost({
   runWorkflowTransition = transitionItem,
   loadChoices = fetchFieldChoiceCatalog,
   autosaveStorage,
+  loadPageOverrides = defaultLoadPageOverrides,
+  savePageOverrides = savePageByPath,
+  loadLayoutWidgets = listLayoutWidgets,
 }: AssemblyHostProps = {}): React.ReactElement {
   const [params] = useSearchParams();
   const contentId = parsePositiveInt(params.get("contentId"));
@@ -717,6 +820,8 @@ export function AssemblyHost({
   const [templates, setTemplates] = useState<AssemblyTemplateOption[]>([]);
   const [templateId, setTemplateId] = useState<number | null>(null);
   const [previewHref, setPreviewHref] = useState<string | null>(null);
+  /** Bumped after override saves so the assembled iframe remounts and re-renders (Codex P2). */
+  const [previewReloadTick, setPreviewReloadTick] = useState(0);
   const [errorKey, setErrorKey] = useState<string | null>(
     contentId == null ? ASSEMBLY_MSG.MISSING_ITEM : null,
   );
@@ -763,6 +868,29 @@ export function AssemblyHost({
   const [fieldNoticeRole, setFieldNoticeRole] = useState<"status" | "alert">("status");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [savingFields, setSavingFields] = useState(false);
+  /**
+   * Page layout/style override working state (spec 998 T014–T015).
+   * Regions/CSS start at the saved baseline from the loaded Page
+   * document; edits stay local until the explicit panel save (full-page
+   * PUT), and survive mode switches because panels stay mounted.
+   */
+  const [pageOverrideContext, setPageOverrideContext] =
+    useState<PageOverrideContext | null>(null);
+  const [pageRegions, setPageRegions] = useState<PageRegionWire[]>([]);
+  const [pageRegionsBaseline, setPageRegionsBaseline] = useState<PageRegionWire[]>([]);
+  const [pageCssOverride, setPageCssOverride] = useState("");
+  const [pageCssOverrideBaseline, setPageCssOverrideBaseline] = useState("");
+  const [layoutWidgetOptions, setLayoutWidgetOptions] = useState<LayoutWidgetOption[]>([]);
+  const [layoutOverrideNotice, setLayoutOverrideNotice] = useState<string | null>(null);
+  const [layoutOverrideNoticeRole, setLayoutOverrideNoticeRole] = useState<
+    "status" | "alert"
+  >("status");
+  const [styleOverrideNotice, setStyleOverrideNotice] = useState<string | null>(null);
+  const [styleOverrideNoticeRole, setStyleOverrideNoticeRole] = useState<
+    "status" | "alert"
+  >("status");
+  /** Shared Layout/Style save lock: both panels PUT the same full page, so saves serialize (Codex P2). */
+  const [savingPageOverrides, setSavingPageOverrides] = useState(false);
   /** Inline HTML region the rich-text toolbar currently edits (R15 / #8118). */
   const [richField, setRichField] = useState<{
     name: string;
@@ -1236,6 +1364,14 @@ export function AssemblyHost({
     checkoutEstablished,
   );
 
+  /** Unsaved Layout/Style override state (T014–T015), guarding unload + check-in. */
+  const layoutOverridesDirty =
+    pageOverrideContext != null &&
+    pageRegionsDirty(pageRegionsBaseline, pageRegions);
+  const styleOverridesDirty =
+    pageOverrideContext != null &&
+    pageStyleDirty(pageCssOverrideBaseline, pageCssOverride);
+
   /** Choice catalogs for single/multi-choice custom widget fields. */
   useEffect(() => {
     const contentType = fieldPayload?.contentType ?? "";
@@ -1315,12 +1451,14 @@ export function AssemblyHost({
     }
   }, [choiceCatalogs, contentId, getPreviewDocument, syncSessionDraft]);
 
-  /** Browser-close guard for unsaved unified-session work (T011). */
+  /** Browser-close guard for unsaved unified-session work (T011 + T014–T015 overrides). */
   useEffect(() => {
     if (
       !shouldGuardAssemblyUnload(
-        dirtyFieldNames.length > 0,
-        savingFields,
+        dirtyFieldNames.length > 0 ||
+          layoutOverridesDirty ||
+          styleOverridesDirty,
+        savingFields || savingPageOverrides,
       )
     ) {
       return;
@@ -1331,7 +1469,13 @@ export function AssemblyHost({
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [dirtyFieldNames, savingFields]);
+  }, [
+    dirtyFieldNames,
+    savingFields,
+    layoutOverridesDirty,
+    styleOverridesDirty,
+    savingPageOverrides,
+  ]);
 
   /**
    * Show the rich-text toolbar (R15 / #8118) when an inline HTML region
@@ -1543,6 +1687,77 @@ export function AssemblyHost({
   useEffect(() => {
     void refreshCanvas();
   }, [refreshCanvas]);
+
+  /**
+   * Load the full {@code Page} document for Layout/Style overrides
+   * (T014–T015). Failure (or a non-page item) leaves the context null:
+   * the panels render their unavailable state and the slot bar — which
+   * needs no page document — keeps working.
+   */
+  useEffect(() => {
+    if (contentId == null) {
+      setPageOverrideContext(null);
+      setPageRegions([]);
+      setPageRegionsBaseline([]);
+      setPageCssOverride("");
+      setPageCssOverrideBaseline("");
+      setLayoutOverrideNotice(null);
+      setStyleOverrideNotice(null);
+      return;
+    }
+    let cancelled = false;
+    setPageOverrideContext(null);
+    setPageRegions([]);
+    setPageRegionsBaseline([]);
+    setPageCssOverride("");
+    setPageCssOverrideBaseline("");
+    setLayoutOverrideNotice(null);
+    setStyleOverrideNotice(null);
+    void (async () => {
+      try {
+        const context = await loadPageOverrides(contentId);
+        if (cancelled) {
+          return;
+        }
+        setPageOverrideContext(context);
+        const regions = context?.page.body ?? [];
+        setPageRegions(regions);
+        setPageRegionsBaseline(regions);
+        const css = extractPageCssOverride(context?.page.code?.head);
+        setPageCssOverride(css);
+        setPageCssOverrideBaseline(css);
+      } catch {
+        if (!cancelled) {
+          setPageOverrideContext(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [contentId, loadPageOverrides]);
+
+  /** Widget catalog for Layout add pickers; loaded only when a page context exists. */
+  useEffect(() => {
+    if (contentId == null || pageOverrideContext == null) {
+      return;
+    }
+    let cancelled = false;
+    void loadLayoutWidgets()
+      .then((options) => {
+        if (!cancelled) {
+          setLayoutWidgetOptions(options ?? []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLayoutWidgetOptions([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [contentId, pageOverrideContext, loadLayoutWidgets]);
 
   useEffect(() => {
     setWorkflowState(null);
@@ -1948,7 +2163,14 @@ export function AssemblyHost({
     }
     // Unified lifecycle (T011): unsaved Content edits must be saved or
     // discarded first, or the refresh after check-in would lose them.
-    if (syncSessionDraft().length > 0) {
+    // Unsaved Layout/Style overrides (T014–T015) are part of the same
+    // lifecycle: their panel saves are separate full-page PUTs, so they
+    // must be saved or discarded before check-in refreshes the item.
+    if (
+      syncSessionDraft().length > 0 ||
+      layoutOverridesDirty ||
+      styleOverridesDirty
+    ) {
       setWorkflowNoticeRole("alert");
       setWorkflowNotice(message(ASSEMBLY_MSG.CHECKIN_DIRTY));
       return;
@@ -2190,6 +2412,219 @@ export function AssemblyHost({
    * baseline, drop the autosave draft, and close the rich toolbar. Shared
    * by the session bar Discard button in every mode.
    */
+  /**
+   * Freshest page context for an override PUT (Codex P1): re-loads the
+   * document so a full-page save never resubmits the stale copy from
+   * when the editor opened (which would undo Content saves made through
+   * itemmanagement meanwhile). A failed or empty re-load aborts the
+   * save — falling back to the stale loaded copy would risk exactly
+   * that overwrite, so callers refuse the PUT instead.
+   */
+  async function freshOverrideContextForSave(): Promise<PageOverrideContext | null> {
+    if (contentId == null) {
+      return null;
+    }
+    try {
+      return await loadPageOverrides(contentId);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The Pages PUT checks the page in server-side
+   * ({@code PageAdaptor.createNewPage}), so an override save while
+   * Content edits are unsaved would release the checkout under them
+   * (Codex P1). Refuse with the panel notice, mirroring the check-in
+   * dirty guard; the author saves or discards Content work first.
+   */
+  function overrideSaveBlockedByContentDirty(
+    setNoticeRole: (role: "status" | "alert") => void,
+    setNotice: (notice: string | null) => void,
+  ): boolean {
+    if (syncSessionDraft().length === 0) {
+      return false;
+    }
+    setNoticeRole("alert");
+    setNotice(message(ASSEMBLY_MSG.OVERRIDE_SAVE_CONTENT_DIRTY));
+    return true;
+  }
+
+  /**
+   * Persist Layout region overrides (T014): re-fetch the current page,
+   * merge the working regions onto it (fresh locked regions win), and
+   * PUT the full document. The server re-enforces the locked-region
+   * gate and returns the saved document, which becomes the new
+   * baseline; unsaved Style work is untouched. The PUT's server-side
+   * check-in is then reflected by refreshing the page lock state.
+   */
+  async function handleSaveLayoutOverrides(): Promise<void> {
+    if (
+      contentId == null ||
+      pageOverrideContext == null ||
+      savingPageOverrides ||
+      !layoutOverridesDirty
+    ) {
+      return;
+    }
+    if (
+      overrideSaveBlockedByContentDirty(
+        setLayoutOverrideNoticeRole,
+        setLayoutOverrideNotice,
+      )
+    ) {
+      return;
+    }
+    setSavingPageOverrides(true);
+    setLayoutOverrideNotice(null);
+    try {
+      const base = await freshOverrideContextForSave();
+      if (base == null) {
+        setLayoutOverrideNoticeRole("alert");
+        setLayoutOverrideNotice(message(ASSEMBLY_MSG.LAYOUT_OVERRIDE_FAILED));
+        return;
+      }
+      // Content may have become dirty during the fresh load; the PUT
+      // still must not check in underneath it (Codex P1 round 3).
+      if (
+        overrideSaveBlockedByContentDirty(
+          setLayoutOverrideNoticeRole,
+          setLayoutOverrideNotice,
+        )
+      ) {
+        return;
+      }
+      const page: PageWire = {
+        ...base.page,
+        body: mergeWorkingPageRegions(base.page.body ?? [], pageRegions),
+      };
+      const saved = await savePageOverrides(page);
+      const regions = Array.isArray(saved.body) ? saved.body : page.body;
+      setPageOverrideContext({ ...base, page: saved });
+      setPageRegions(regions ?? []);
+      setPageRegionsBaseline(regions ?? []);
+      if (saved.code != null) {
+        const savedCss = extractPageCssOverride(saved.code.head);
+        setPageCssOverrideBaseline(savedCss);
+        // Clean Style work adopts the saved baseline too; unsaved CSS
+        // edits keep their working text (Codex P2).
+        if (!styleOverridesDirty) {
+          setPageCssOverride(savedCss);
+        }
+      }
+      setLayoutOverrideNoticeRole("status");
+      setLayoutOverrideNotice(message(ASSEMBLY_MSG.LAYOUT_OVERRIDE_SAVED));
+      await refreshPageState();
+      void refreshCanvas();
+      setPreviewReloadTick((tick) => tick + 1);
+      // An inline Content edit made during the PUT window (preview
+      // nodes stay editable in Layout mode) survives in the autosave
+      // draft; say so loudly instead of silently repainting over it.
+      if (syncSessionDraft().length > 0) {
+        setLayoutOverrideNoticeRole("alert");
+        setLayoutOverrideNotice(
+          message(ASSEMBLY_MSG.OVERRIDE_SAVE_CONTENT_DIRTY),
+        );
+      }
+    } catch {
+      setLayoutOverrideNoticeRole("alert");
+      setLayoutOverrideNotice(message(ASSEMBLY_MSG.LAYOUT_OVERRIDE_FAILED));
+    } finally {
+      setSavingPageOverrides(false);
+    }
+  }
+
+  /**
+   * Persist Style CSS overrides (T015): sanitizer-blocked CSS is refused
+   * before any PUT; otherwise the current page is re-fetched, its
+   * marked style block replaced, and the full page saved. Unsaved
+   * Layout work keeps its working copy (the region baseline adopts the
+   * saved document, so discard returns to server-current regions).
+   */
+  async function handleSaveStyleOverrides(): Promise<void> {
+    if (
+      contentId == null ||
+      pageOverrideContext == null ||
+      savingPageOverrides ||
+      !styleOverridesDirty
+    ) {
+      return;
+    }
+    if (
+      overrideSaveBlockedByContentDirty(
+        setStyleOverrideNoticeRole,
+        setStyleOverrideNotice,
+      )
+    ) {
+      return;
+    }
+    const sanitized = sanitizeCssOverrideForPreview(pageCssOverride);
+    if (sanitized.blocked) {
+      setStyleOverrideNoticeRole("alert");
+      setStyleOverrideNotice(
+        message(ASSEMBLY_MSG.STYLE_CSS_BLOCKED, [
+          sanitized.reasons.join(", "),
+        ]),
+      );
+      return;
+    }
+    setSavingPageOverrides(true);
+    setStyleOverrideNotice(null);
+    try {
+      const base = await freshOverrideContextForSave();
+      if (base == null) {
+        setStyleOverrideNoticeRole("alert");
+        setStyleOverrideNotice(message(ASSEMBLY_MSG.STYLE_OVERRIDE_FAILED));
+        return;
+      }
+      if (
+        overrideSaveBlockedByContentDirty(
+          setStyleOverrideNoticeRole,
+          setStyleOverrideNotice,
+        )
+      ) {
+        return;
+      }
+      const page: PageWire = {
+        ...base.page,
+        code: {
+          ...base.page.code,
+          head: applyPageCssOverrideToHead(base.page.code?.head, sanitized.css),
+        },
+      };
+      const saved = await savePageOverrides(page);
+      setPageOverrideContext({ ...base, page: saved });
+      if (Array.isArray(saved.body)) {
+        setPageRegionsBaseline(saved.body);
+        // Clean Layout work adopts the saved regions; unsaved region
+        // edits keep their working copy (Codex P2).
+        if (!layoutOverridesDirty) {
+          setPageRegions(saved.body);
+        }
+      }
+      setPageCssOverrideBaseline(
+        saved.code != null
+          ? extractPageCssOverride(saved.code.head)
+          : pageCssOverride,
+      );
+      setStyleOverrideNoticeRole("status");
+      setStyleOverrideNotice(message(ASSEMBLY_MSG.STYLE_OVERRIDE_SAVED));
+      await refreshPageState();
+      setPreviewReloadTick((tick) => tick + 1);
+      if (syncSessionDraft().length > 0) {
+        setStyleOverrideNoticeRole("alert");
+        setStyleOverrideNotice(
+          message(ASSEMBLY_MSG.OVERRIDE_SAVE_CONTENT_DIRTY),
+        );
+      }
+    } catch {
+      setStyleOverrideNoticeRole("alert");
+      setStyleOverrideNotice(message(ASSEMBLY_MSG.STYLE_OVERRIDE_FAILED));
+    } finally {
+      setSavingPageOverrides(false);
+    }
+  }
+
   function handleCancelFields(): void {
     if (contentId == null) {
       return;
@@ -2462,6 +2897,7 @@ export function AssemblyHost({
           disabled={
             previewOnly ||
             savingFields ||
+            savingPageOverrides ||
             fieldPayload == null ||
             overlayFields.length === 0
           }
@@ -2478,6 +2914,7 @@ export function AssemblyHost({
           disabled={
             previewOnly ||
             savingFields ||
+            savingPageOverrides ||
             fieldPayload == null ||
             overlayFields.length === 0
           }
@@ -2540,6 +2977,7 @@ export function AssemblyHost({
             className={styles.modeTab}
             data-testid={`assembly-mode-tab-${mode}`}
             data-mode={mode}
+            disabled={savingPageOverrides}
             onClick={() => setEditorMode(mode)}
             onKeyDown={(event) => handleModeTabKeyDown(event, mode)}
           >
@@ -2762,6 +3200,40 @@ export function AssemblyHost({
           </span>
         ) : null}
       </div>
+      <PageRegionOverridesPanel
+        regions={pageOverrideContext ? pageRegions : null}
+        widgetOptions={layoutWidgetOptions}
+        saving={savingPageOverrides}
+        dirty={layoutOverridesDirty}
+        notice={layoutOverrideNotice}
+        noticeRole={layoutOverrideNoticeRole}
+        onMove={(regionName, widgetIndex, direction) =>
+          setPageRegions((prev) =>
+            movePageRegionWidget(prev, regionName, widgetIndex, direction),
+          )
+        }
+        onRemove={(regionName, widgetIndex) =>
+          setPageRegions((prev) =>
+            removePageRegionWidget(prev, regionName, widgetIndex),
+          )
+        }
+        onAdd={(regionName, option) =>
+          setPageRegions((prev) =>
+            addPageRegionWidget(prev, regionName, {
+              // Wire type is the widget definition id (server passes it
+              // to setDefinitionId); the catalog classification in
+              // option.type is not a definition id (Codex P1).
+              name: option.name,
+              type: option.id,
+            }),
+          )
+        }
+        onSave={() => void handleSaveLayoutOverrides()}
+        onDiscard={() => {
+          setPageRegions(pageRegionsBaseline);
+          setLayoutOverrideNotice(null);
+        }}
+      />
       </div>
       <div
         role="tabpanel"
@@ -2770,7 +3242,23 @@ export function AssemblyHost({
         data-testid="assembly-style-panel"
         hidden={editorMode !== "style"}
       >
-        <p className={styles.styleNote}>{message(ASSEMBLY_MSG.MODE_STYLE_NOTE)}</p>
+        <PageStyleOverridesPanel
+          available={pageOverrideContext != null}
+          cssOverride={pageCssOverride}
+          onCssChange={setPageCssOverride}
+          theme={pageOverrideContext?.theme ?? ""}
+          themeCssFilePath={pageOverrideContext?.themeCssFilePath}
+          regions={pageRegionsForStylePreview(pageRegions)}
+          saving={savingPageOverrides}
+          dirty={styleOverridesDirty}
+          notice={styleOverrideNotice}
+          noticeRole={styleOverrideNoticeRole}
+          onSave={() => void handleSaveStyleOverrides()}
+          onDiscard={() => {
+            setPageCssOverride(pageCssOverrideBaseline);
+            setStyleOverrideNotice(null);
+          }}
+        />
       </div>
       <div
         role="tabpanel"
@@ -3219,6 +3707,7 @@ export function AssemblyHost({
           </div>
         ) : previewHref ? (
           <iframe
+            key={previewReloadTick}
             ref={frameRef}
             className={styles.iframe}
             data-testid="assembly-preview-frame"
