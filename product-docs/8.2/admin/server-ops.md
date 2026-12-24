@@ -54,6 +54,13 @@ When filing bugs, attach relevant log excerpts (not secrets) and note CMS versio
 
 Prefer change control: edit → restart if required → smoke test → document.
 
+To find and inspect a Server/JVM setting before hand-editing its file, open
+**Admin → Configuration** — the read-only
+[Configuration Catalog](id:admin-configuration-catalog) searches
+`server.properties` and `config.xml` keys, shows values that differ from
+their shipped defaults, flags restart-required keys, and always masks
+secret values.
+
 ## JVM security defaults (CVE-2026-114938)
 
 **CVE-2026-114938** ("Java4Shell") is an out-of-bounds heap write in the HotSpot JVM's

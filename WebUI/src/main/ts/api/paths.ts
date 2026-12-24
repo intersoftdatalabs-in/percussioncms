@@ -1141,6 +1141,13 @@ export const PATHS = {
     return `${SERVICES_ROOT}/admin/console/execute`;
   },
   /**
+   * Centralized configuration catalog, read-only Server/JVM domain (#9029 Slice 1).
+   * {@code GET /services/configcatalog} (+ {@code /{key}} detail). Secrets always masked.
+   */
+  get CONFIG_CATALOG() {
+    return `${SERVICES_ROOT}/configcatalog`;
+  },
+  /**
    * Self-service email verification and staged email change REST API (Milestone 2).
    */
   get AUTH_PROFILE_EMAIL() {
