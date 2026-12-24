@@ -57518,26 +57518,26 @@
     </tu>
     <tu tuid="perc.ui.developer@Test invoke is read-only by default. Update-kind resources and resources with webhook hooks need this checked or the server answers 400 and nothing executes.">
       <tuv xml:lang="en-us"><seg>Test invoke is read-only by default. Update-kind resources and resources with webhook hooks need this checked or the server answers 400 and nothing executes.</seg></tuv>
-      <tuv xml:lang="ar"><seg>استدعاء الاختبار للقراءة فقط بشكل افتراضي. الموارد من نوع التحديث والموارد التي تحتوي على خطافات webhook تحتاج إلى فحص هذا أو يجيب الخادم 400 ولا يتم تنفيذ أي شيء.</seg></tuv>
-      <tuv xml:lang="bn"><seg>টেস্ট ইনভোক ডিফল্টভাবে শুধুমাত্র পড়া যায়। আপডেট-ধরনের রিসোর্স এবং ওয়েবহুক হুকযুক্ত রিসোর্সগুলো পরীক্ষা করতে হয়, না হলে সার্ভার 400 উত্তর দেয় কিন্তু কিছুই কার্যকর হয় না।</seg></tuv>
-      <tuv xml:lang="de"><seg>Testaufruf ist standardmäßig schreibgeschützt. Update-artige Ressourcen und Ressourcen mit Webhook-Hooks müssen dies überprüft werden, sonst antwortet der Server 400 und es wird nichts ausgeführt.</seg></tuv>
-      <tuv xml:lang="es"><seg>Test Invoke es de solo lectura por defecto. Los recursos de tipo actualización y los recursos con hooks web necesitan comprobar esto o el servidor responde 400 y nada se ejecuta.</seg></tuv>
-      <tuv xml:lang="fr"><seg>Test invoke est en lecture seule par défaut. Les ressources de type mise à jour et les ressources avec webhooks doivent vérifier ce problème ou le serveur répond 400 et rien ne s’exécute.</seg></tuv>
-      <tuv xml:lang="he"><seg>קריאת בדיקה היא ברירת מחדל לקריאה בלבד. משאבים מסוג עדכון ומשאבים עם webhook hooks צריכים לבדוק את זה או שהשרת יענה 400 ושום דבר לא מתבצע.</seg></tuv>
-      <tuv xml:lang="hi"><seg>टेस्ट इनवोक डिफ़ॉल्ट रूप से केवल पढ़ने योग्य होता है। अपडेट-प्रकार के संसाधन और वेबहुक हुक वाले संसाधन इसे जांचने की जरूरत होती है या सर्वर 400 जवाब देता है और कुछ भी निष्पादित नहीं होता।</seg></tuv>
-      <tuv xml:lang="it"><seg>Test Invoke è di sola lettura di default. Le risorse tipo aggiornamento e le risorse con hook webhook devono verificare questa oppure il server risponde 400 e nulla viene eseguito.</seg></tuv>
-      <tuv xml:lang="ja-jp"><seg>テスト呼び出しはデフォルトで読み取り専用です。更新型リソースやウェブフック付きのリソースは、このチェックをしないとサーバーが応答400、何も実行されません。</seg></tuv>
-      <tuv xml:lang="nb"><seg>Testanrop er skrivebeskyttet som standard. Oppdateringsressurser og ressurser med webhook-hooks må sjekkes, ellers svarer serveren 400 og ingenting kjører.</seg></tuv>
-      <tuv xml:lang="nl"><seg>Test-aanroep is standaard alleen-lezen. Update-type resources en resources met webhook-hooks moeten dit gecontroleerd worden, anders antwoordt de server 400 en wordt er niets uitgevoerd.</seg></tuv>
-      <tuv xml:lang="pl"><seg>Test wywołania jest domyślnie tylko do odczytu. Zasoby typu update-kind oraz zasoby z webhook hook wymagają tego sprawdzania, inaczej serwer odpowiada 400 i nic się nie uruchamia.</seg></tuv>
-      <tuv xml:lang="pt"><seg>O Test Invoke é somente de leitura por padrão. Recursos tipo atualização e recursos com hooks webhook precisam verificar isso ou o servidor responde 400 e nada é executado.</seg></tuv>
-      <tuv xml:lang="ru"><seg>Вызов теста по умолчанию доступна только для чтения. Ресурсы и ресурсы типа обновления с webhook-хуками должны проверять это или сервер отвечает 400 и ничего не выполняется.</seg></tuv>
-      <tuv xml:lang="sv"><seg>Testanrop är skrivskyddat som standard. Uppdateringsresurser och resurser med webhook-hooks behöver detta kontrollerat annars svarar servern 400 och inget körs.</seg></tuv>
-      <tuv xml:lang="te"><seg>టెస్ట్ ఇన్వోక్ డిఫాల్ట్ గా రీడ్-ఓన్లీ. వెబ్ హుక్ హుక్స్ ఉన్న అప్ డేట్-రకమైన వనరులు మరియు వనరులు దీన్ని తనిఖీ చేయాలి లేదా సర్వర్ 400 సమాధానం ఇచ్చి ఏమీ అమలు చేయదు.</seg></tuv>
-      <tuv xml:lang="tr"><seg>Test çağrısı varsayılan olarak salt okunurdur. Güncelleme türü kaynaklar ve webhook hook'lu kaynaklar bunu kontrol etmeli ya da sunucu 400 yanıt veriyor ve hiçbir şey çalışmaz.</seg></tuv>
-      <tuv xml:lang="uk"><seg>Тестовий виклик за замовчуванням доступний лише для читання. Ресурси та ресурси оновлення з webhook-hooks потребують перевірки або сервер відповідає 400 і нічого не виконується.</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>测试调用默认为只读。更新类资源和带有 webhook 钩子的资源需要勾选，否则服务器会响应400但什么都无法执行。</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>測試調用默認為只讀。更新類資源和帶有 webhook 鉤子的資源需要勾選，否則服務器會響應400但什麼都無法執行。</seg></tuv>
+      <tuv xml:lang="ar"><seg>استدعاء الاختبار للقراءة فقط بشكل افتراضي. الموارد من نوع التحديث والموارد التي تحتوي على خطافات webhook تحتاج إلى تحديد مربع الاختيار هذا، وإلا أجاب الخادم 400 ولم ينفذ أي شيء.</seg></tuv>
+      <tuv xml:lang="bn"><seg>টেস্ট ইনভোক ডিফল্টভাবে শুধুমাত্র পড়া যায়। আপডেট-ধরনের রিসোর্স এবং ওয়েবহুক হুকযুক্ত রিসোর্সগুলোতে এই চেকবক্সটি চেক করা প্রয়োজন, না হলে সার্ভার 400 উত্তর দেয় কিন্তু কিছুই কার্যকর হয় না।</seg></tuv>
+      <tuv xml:lang="de"><seg>Testaufruf ist standardmäßig schreibgeschützt. Update-artige Ressourcen und Ressourcen mit Webhook-Hooks müssen dieses Kontrollkästchen aktiviert haben, sonst antwortet der Server 400 und es wird nichts ausgeführt.</seg></tuv>
+      <tuv xml:lang="es"><seg>Test Invoke es de solo lectura por defecto. Los recursos de tipo actualización y los recursos con hooks web necesitan que esta casilla esté marcada o el servidor responde 400 y nada se ejecuta.</seg></tuv>
+      <tuv xml:lang="fr"><seg>Test invoke est en lecture seule par défaut. Les ressources de type mise à jour et les ressources avec webhooks doivent avoir cette case cochée, sinon le serveur répond 400 et rien ne s’exécute.</seg></tuv>
+      <tuv xml:lang="he"><seg>קריאת בדיקה היא ברירת מחדל לקריאה בלבד. משאבים מסוג עדכון ומשאבים עם webhook hooks צריכים את תיבת הסימון הזו מסומנת או שהשרת יענה 400 ושום דבר לא מתבצע.</seg></tuv>
+      <tuv xml:lang="hi"><seg>टेस्ट इनवोक डिफ़ॉल्ट रूप से केवल पढ़ने योग्य होता है। अपडेट-प्रकार के संसाधन और वेबहुक हुक वाले संसाधनों में यह चेकबॉक्स चेक होना चाहिए, अन्यथा सर्वर 400 जवाब देता है और कुछ भी निष्पादित नहीं होता।</seg></tuv>
+      <tuv xml:lang="it"><seg>Test Invoke è di sola lettura di default. Le risorse tipo aggiornamento e le risorse con hook webhook devono avere questa casella selezionata, altrimenti il server risponde 400 e nulla viene eseguito.</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>テスト呼び出しはデフォルトで読み取り専用です。更新型リソースやウェブフック付きのリソースは、このチェックボックスをオンにしないとサーバーが応答400、何も実行されません。</seg></tuv>
+      <tuv xml:lang="nb"><seg>Testanrop er skrivebeskyttet som standard. Oppdateringsressurser og ressurser med webhook-hooks må ha denne avmerkingsboksen merket, ellers svarer serveren 400 og ingenting kjører.</seg></tuv>
+      <tuv xml:lang="nl"><seg>Test-aanroep is standaard alleen-lezen. Update-type resources en resources met webhook-hooks moeten dit selectievakje aangevinkt hebben, anders antwoordt de server 400 en wordt er niets uitgevoerd.</seg></tuv>
+      <tuv xml:lang="pl"><seg>Test wywołania jest domyślnie tylko do odczytu. Zasoby typu update-kind oraz zasoby z webhook hook wymagają zaznaczenia tego pola wyboru, inaczej serwer odpowiada 400 i nic się nie uruchamia.</seg></tuv>
+      <tuv xml:lang="pt"><seg>O Test Invoke é somente de leitura por padrão. Recursos tipo atualização e recursos com hooks webhook precisam desta caixa de seleção marcada ou o servidor responde 400 e nada é executado.</seg></tuv>
+      <tuv xml:lang="ru"><seg>Вызов теста по умолчанию доступен только для чтения. Ресурсы и ресурсы типа обновления с webhook-хуками должны иметь этот флажок установленным, иначе сервер отвечает 400 и ничего не выполняется.</seg></tuv>
+      <tuv xml:lang="sv"><seg>Testanrop är skrivskyddat som standard. Uppdateringsresurser och resurser med webhook-hooks behöver den här kryssrutan markerad, annars svarar servern 400 och inget körs.</seg></tuv>
+      <tuv xml:lang="te"><seg>టెస్ట్ ఇన్వోక్ డిఫాల్ట్‌గా రీడ్-ఓన్లీ. వెబ్ హుక్ హుక్స్ ఉన్న అప్‌డేట్-రకమైన వనరులు మరియు వనరులు ఈ చెక్‌బాక్స్‌ను ఎంచుకోవాలి, లేకపోతే సర్వర్ 400 సమాధానం ఇచ్చి ఏమీ అమలు చేయదు.</seg></tuv>
+      <tuv xml:lang="tr"><seg>Test çağrısı varsayılan olarak salt okunurdur. Güncelleme türü kaynaklar ve webhook hook'lu kaynaklar bu onay kutusunun işaretli olmasına ihtiyaç duyar, yoksa sunucu 400 yanıt verir ve hiçbir şey çalışmaz.</seg></tuv>
+      <tuv xml:lang="uk"><seg>Тестовий виклик за замовчуванням доступний лише для читання. Ресурси та ресурси оновлення з webhook-hooks потребують установленого прапорця, інакше сервер відповідає 400 і нічого не виконується.</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>测试调用默认为只读。更新类资源和带有 webhook 钩子的资源需要勾选此复选框，否则服务器会响应400但什么都无法执行。</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>測試調用默認為只讀。更新類資源和帶有 webhook 鉤子的資源需要勾選此核取方塊，否則服務器會響應400但什麼都無法執行。</seg></tuv>
       <tuv xml:lang="lou"><seg>Test invoke sé read-only pa default. Update-kind resources épi resources épi webhook hooks need sa-a checked oswa la sèrvé answers 400 épi nothing executes.</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Test-invoking…">
@@ -62294,7 +62294,7 @@
     </tu>
     <tu tuid="perc.ui.developer@Uncheck and save to remove the RXLOCALEFORMAT row for this language.">
       <tuv xml:lang="en-us"><seg>Uncheck and save to remove the RXLOCALEFORMAT row for this language.</seg></tuv>
-      <tuv xml:lang="ar"><seg>قم بإلغاء تحديد الصف RXLOCALEFORMAT لهذه اللغة.</seg></tuv>
+      <tuv xml:lang="ar"><seg>ألغِ تحديد الصف RXLOCALEFORMAT لهذه اللغة واحفظ لإزالته.</seg></tuv>
       <tuv xml:lang="bn"><seg>এই ভাষার RXLOCALEFORMAT সারি সরাতে আনচেক এবং সংরক্ষণ করুন।</seg></tuv>
       <tuv xml:lang="de"><seg>Deaktivieren und speichern, um die RXLOCALEFORMAT-Zeile für diese Sprache zu entfernen.</seg></tuv>
       <tuv xml:lang="es"><seg>Desmarca y guarda para eliminar la fila RXLOCALEFORMAT de este idioma.</seg></tuv>
@@ -62304,7 +62304,7 @@
       <tuv xml:lang="it"><seg>Deseleziona e salva per rimuovere la riga RXLOCALEFORMAT per questa lingua.</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>この言語のRXLOCALEFORMAT行を削除するには、チェックを外して保存します。</seg></tuv>
       <tuv xml:lang="nb"><seg>Fjern avmerkingen og lagre for å fjerne RXLOCALEFORMAT-raden for dette språket.</seg></tuv>
-      <tuv xml:lang="nl"><seg>Ontvink en opslaan om de RXLOCALEFORMAT rij voor deze taal te verwijderen.</seg></tuv>
+      <tuv xml:lang="nl"><seg>Vink uit en sla op om de RXLOCALEFORMAT-rij voor deze taal te verwijderen.</seg></tuv>
       <tuv xml:lang="pl"><seg>Odznacz i zapisz, aby usunąć wiersz RXLOCALEFORMAT dla tego języka.</seg></tuv>
       <tuv xml:lang="pt"><seg>Desmarque e salve para remover a linha RXLOCALEFORMAT deste idioma.</seg></tuv>
       <tuv xml:lang="ru"><seg>Снимите галочку и сохраните, чтобы удалить RXLOCALEFORMAT строку для этого языка.</seg></tuv>
