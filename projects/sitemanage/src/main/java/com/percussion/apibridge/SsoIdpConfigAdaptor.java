@@ -331,65 +331,141 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
 
     boolean oidc = body.getType() == SsoProviderType.OIDC;
-
-    // Effective secrets: a newly supplied secret wins; blank keeps the stored ciphertext.
-    // Only the selected protocol's secret is kept — a stale secret supplied for the other
-    // protocol is dropped, never encrypted or stored (Erlang P2, #8978).
-    String newClientSecret = blankToNull(body.getClientSecret());
-    String newSigningKey = blankToNull(body.getSigningPrivateKey());
-    String encryptedClientSecret =
-        !oidc
-            ? null
-            : newClientSecret != null
-                ? encryptSecret(newClientSecret, "client secret")
-                : (existing != null ? existing.encryptedClientSecret() : null);
-    String encryptedSigningKey =
-        oidc
-            ? null
-            : newSigningKey != null
-                ? encryptSecret(newSigningKey, "signing private key")
-                : (existing != null ? existing.encryptedSigningPrivateKey() : null);
-
-    // Inactive-protocol fields are dropped without validation or storage: a stale hidden
-    // value typed for the other protocol (e.g. an OIDC issuer before switching to SAML)
-    // must not reject an otherwise valid single-protocol save (Erlang P2, #8978).
-    StoredIdp candidate =
-        new StoredIdp(
-            cleanText(body.getDisplayName(), "displayName", MAX_TEXT_LENGTH, key),
-            body.getType(),
-            Boolean.TRUE.equals(body.getEnabled()),
-            body.getPolicy() != null ? body.getPolicy() : SsoLoginPolicy.HYBRID,
-            body.getBreakGlassLocalAdminEnabled() == null
-                ? true
-                : body.getBreakGlassLocalAdminEnabled(),
-            Boolean.TRUE.equals(body.getJitProvisioningEnabled()),
-            cleanText(oidc ? body.getIssuer() : null, "issuer", MAX_URL_LENGTH, null),
-            cleanText(oidc ? body.getClientId() : null, "clientId", MAX_TEXT_LENGTH, null),
-            encryptedClientSecret,
-            cleanUrl(oidc ? body.getAuthorizationEndpoint() : null, "authorizationEndpoint"),
-            cleanUrl(oidc ? body.getTokenEndpoint() : null, "tokenEndpoint"),
-            cleanUrl(oidc ? body.getJwksUri() : null, "jwksUri"),
-            cleanUrl(oidc ? body.getUserInfoEndpoint() : null, "userInfoEndpoint"),
-            cleanUrl(oidc ? body.getEndSessionEndpoint() : null, "endSessionEndpoint"),
-            cleanUrl(oidc ? body.getRedirectUri() : null, "redirectUri"),
-            cleanScopes(oidc ? body.getScopes() : null),
-            cleanText(oidc ? null : body.getEntityId(), "entityId", MAX_TEXT_LENGTH, null),
-            cleanUrl(oidc ? null : body.getSsoServiceUrl(), "ssoServiceUrl"),
-            cleanUrl(oidc ? null : body.getSloServiceUrl(), "sloServiceUrl"),
-            cleanText(oidc ? null : body.getIdpCertificate(), "idpCertificate", MAX_CERT_LENGTH, null),
-            cleanText(
-                oidc ? null : body.getSigningCertificate(),
-                "signingCertificate",
-                MAX_CERT_LENGTH,
-                null),
-            encryptedSigningKey,
-            cleanMappings(body.getClaimRoleMappings()));
+    EffectiveSecrets secrets = resolveEffectiveSecrets(body, oidc, existing);
+    StoredIdp candidate = buildCandidate(key, body, oidc, secrets);
 
     validateForSave(candidate);
 
     registry.put(key, candidate);
     writeRegistry(registry);
     return toWire(key, candidate);
+  }
+
+  /** Effective secret ciphertexts for a save: the selected protocol's secret, the other's null. */
+  private record EffectiveSecrets(String encryptedClientSecret, String encryptedSigningKey) {}
+
+  /**
+   * Resolves the effective secrets for a save before any candidate field is cleaned, matching
+   * the pre-refactor order (an encryption failure still surfaces ahead of field validation).
+   * Both supplied secrets pass through {@link #blankToNull(String)} first, so blank keeps the
+   * stored ciphertext and an over-long value is rejected even for the inactive protocol.
+   */
+  private EffectiveSecrets resolveEffectiveSecrets(
+      SsoIdpConfig body, boolean oidc, StoredIdp existing) {
+    String newClientSecret = blankToNull(body.getClientSecret());
+    String newSigningKey = blankToNull(body.getSigningPrivateKey());
+    return new EffectiveSecrets(
+        effectiveEncryptedSecret(
+            oidc, newClientSecret, storedClientSecret(existing), "client secret"),
+        effectiveEncryptedSecret(
+            !oidc, newSigningKey, storedSigningKey(existing), "signing private key"));
+  }
+
+  /**
+   * Effective ciphertext for one protocol secret: a newly supplied secret wins (encrypted); a
+   * blank keeps the stored ciphertext. Only the selected protocol's secret is kept — a stale
+   * secret supplied for the other protocol is dropped, never encrypted or stored (Erlang P2,
+   * #8978).
+   */
+  private String effectiveEncryptedSecret(
+      boolean selectedProtocol, String newSecret, String storedCiphertext, String label) {
+    if (!selectedProtocol) {
+      return null;
+    }
+    if (newSecret != null) {
+      return encryptSecret(newSecret, label);
+    }
+    return storedCiphertext;
+  }
+
+  private static String storedClientSecret(StoredIdp existing) {
+    return existing == null ? null : existing.encryptedClientSecret();
+  }
+
+  private static String storedSigningKey(StoredIdp existing) {
+    return existing == null ? null : existing.encryptedSigningPrivateKey();
+  }
+
+  /**
+   * Builds the save candidate for the selected protocol. Inactive-protocol fields are dropped
+   * without validation or storage: a stale hidden value typed for the other protocol (e.g. an
+   * OIDC issuer before switching to SAML) must not reject an otherwise valid single-protocol
+   * save (Erlang P2, #8978). Each per-protocol builder cleans only its own fields, in the same
+   * order the previous inline constructor arguments were evaluated.
+   */
+  private StoredIdp buildCandidate(
+      String key, SsoIdpConfig body, boolean oidc, EffectiveSecrets secrets) {
+    if (oidc) {
+      return oidcCandidate(key, body, secrets);
+    }
+    return samlCandidate(key, body, secrets);
+  }
+
+  private StoredIdp oidcCandidate(String key, SsoIdpConfig body, EffectiveSecrets secrets) {
+    return new StoredIdp(
+        cleanDisplayName(body, key),
+        body.getType(),
+        Boolean.TRUE.equals(body.getEnabled()),
+        policyOrDefault(body),
+        breakGlassOrDefault(body),
+        Boolean.TRUE.equals(body.getJitProvisioningEnabled()),
+        cleanText(body.getIssuer(), "issuer", MAX_URL_LENGTH, null),
+        cleanText(body.getClientId(), "clientId", MAX_TEXT_LENGTH, null),
+        secrets.encryptedClientSecret(),
+        cleanUrl(body.getAuthorizationEndpoint(), "authorizationEndpoint"),
+        cleanUrl(body.getTokenEndpoint(), "tokenEndpoint"),
+        cleanUrl(body.getJwksUri(), "jwksUri"),
+        cleanUrl(body.getUserInfoEndpoint(), "userInfoEndpoint"),
+        cleanUrl(body.getEndSessionEndpoint(), "endSessionEndpoint"),
+        cleanUrl(body.getRedirectUri(), "redirectUri"),
+        cleanScopes(body.getScopes()),
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        cleanMappings(body.getClaimRoleMappings()));
+  }
+
+  private StoredIdp samlCandidate(String key, SsoIdpConfig body, EffectiveSecrets secrets) {
+    return new StoredIdp(
+        cleanDisplayName(body, key),
+        body.getType(),
+        Boolean.TRUE.equals(body.getEnabled()),
+        policyOrDefault(body),
+        breakGlassOrDefault(body),
+        Boolean.TRUE.equals(body.getJitProvisioningEnabled()),
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        cleanText(body.getEntityId(), "entityId", MAX_TEXT_LENGTH, null),
+        cleanUrl(body.getSsoServiceUrl(), "ssoServiceUrl"),
+        cleanUrl(body.getSloServiceUrl(), "sloServiceUrl"),
+        cleanText(body.getIdpCertificate(), "idpCertificate", MAX_CERT_LENGTH, null),
+        cleanText(body.getSigningCertificate(), "signingCertificate", MAX_CERT_LENGTH, null),
+        secrets.encryptedSigningKey(),
+        cleanMappings(body.getClaimRoleMappings()));
+  }
+
+  private static String cleanDisplayName(SsoIdpConfig body, String key) {
+    return cleanText(body.getDisplayName(), "displayName", MAX_TEXT_LENGTH, key);
+  }
+
+  private static SsoLoginPolicy policyOrDefault(SsoIdpConfig body) {
+    return body.getPolicy() != null ? body.getPolicy() : SsoLoginPolicy.HYBRID;
+  }
+
+  private static boolean breakGlassOrDefault(SsoIdpConfig body) {
+    return body.getBreakGlassLocalAdminEnabled() == null
+        || body.getBreakGlassLocalAdminEnabled();
   }
 
   @Override

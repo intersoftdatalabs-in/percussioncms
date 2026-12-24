@@ -158,6 +158,45 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void oidcUpdateWithNewSecretReplacesStoredSecretAndHonoursExplicitSettings() {
+    adaptor.saveConfig("okta", oidcBody());
+
+    SsoIdpConfig update = oidcBody();
+    update.setClientSecret("rotated-secret-value");
+    update.setPolicy(SsoLoginPolicy.SSO_ONLY);
+    update.setBreakGlassLocalAdminEnabled(false);
+    update.setJitProvisioningEnabled(true);
+    SsoIdpConfig stored = adaptor.saveConfig("okta", update);
+
+    assertEquals("rotated-secret-value", adaptor.decryptSecrets("okta").orElseThrow().clientSecret());
+    assertEquals(SsoLoginPolicy.SSO_ONLY, stored.getPolicy());
+    assertEquals(Boolean.FALSE, stored.getBreakGlassLocalAdminEnabled());
+    assertEquals(Boolean.TRUE, stored.getJitProvisioningEnabled());
+    assertEquals(Boolean.TRUE, stored.getClientSecretConfigured());
+  }
+
+  @Test
+  void samlUpdateWithBlankSigningKeyKeepsStoredKeyAndNewKeyReplacesIt() {
+    SsoIdpConfig create = samlBody();
+    create.setSigningCertificate("MIICertSp");
+    create.setSigningPrivateKey("signing-key-v1");
+    adaptor.saveConfig("adfs", create);
+
+    SsoIdpConfig blankKeyUpdate = samlBody();
+    blankKeyUpdate.setSigningCertificate("MIICertSp");
+    blankKeyUpdate.setSigningPrivateKey(" ");
+    SsoIdpConfig kept = adaptor.saveConfig("adfs", blankKeyUpdate);
+    assertEquals(Boolean.TRUE, kept.getSigningPrivateKeyConfigured());
+    assertEquals("signing-key-v1", adaptor.decryptSecrets("adfs").orElseThrow().signingPrivateKey());
+
+    SsoIdpConfig newKeyUpdate = samlBody();
+    newKeyUpdate.setSigningCertificate("MIICertSp");
+    newKeyUpdate.setSigningPrivateKey("signing-key-v2");
+    adaptor.saveConfig("adfs", newKeyUpdate);
+    assertEquals("signing-key-v2", adaptor.decryptSecrets("adfs").orElseThrow().signingPrivateKey());
+  }
+
+  @Test
   void oidcCreateWithoutSecretRejected() {
     SsoIdpConfig body = oidcBody();
     body.setClientSecret(" ");
