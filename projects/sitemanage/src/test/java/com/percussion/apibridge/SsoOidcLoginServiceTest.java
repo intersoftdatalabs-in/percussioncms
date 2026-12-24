@@ -20,6 +20,7 @@ package com.percussion.apibridge;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -270,6 +271,71 @@ class SsoOidcLoginServiceTest {
     assertEquals(Set.of("Editor"), directory.roles.get("oidc-editor"));
     assertEquals("oidc-editor@example.com", directory.emails.get("oidc-editor"));
     assertTrue(directory.setRolesCalls > 0);
+  }
+
+  @Test
+  void completeLoginUsesClientSecretBasicWhenTokenEndpointRejectsBodyCredentials() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    idp.discoveryTokenAuthMethods = List.of("client_secret_basic");
+    idp.acceptedTokenAuthMethod = "client_secret_basic";
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertNotNull(idp.lastAuthorizationHeader);
+    assertTrue(idp.lastAuthorizationHeader.startsWith("Basic "));
+    assertEquals(CLIENT_SECRET, idp.lastClientSecret);
+  }
+
+  @Test
+  void clientSecretBasicFormEncodesCredentials() throws Exception {
+    String secret = "s3cr3t+/= value";
+    idp.expectedClientSecret = secret;
+    idp.discoveryTokenAuthMethods = List.of("client_secret_basic");
+    idp.acceptedTokenAuthMethod = "client_secret_basic";
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setClientSecret(secret);
+    saveProvider("corp", body);
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals(secret, idp.lastClientSecret);
+  }
+
+  @Test
+  void clientSecretPostStaysPreferredWhenDiscoveryAdvertisesBoth() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    idp.discoveryTokenAuthMethods = List.of("client_secret_basic", "client_secret_post");
+    idp.acceptedTokenAuthMethod = "client_secret_post";
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals(CLIENT_SECRET, idp.lastClientSecret);
+    assertNull(idp.lastAuthorizationHeader);
+  }
+
+  @Test
+  void unsupportedDiscoveryTokenAuthMethodFailsClosed() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    idp.discoveryTokenAuthMethods = List.of("private_key_jwt");
+
+    PSSsoLoginException ex = assertThrows(PSSsoLoginException.class, this::start);
+    assertEquals(ErrorCode.CONFIG_ERROR, ex.getErrorCode());
+  }
+
+  @Test
+  void malformedDiscoveryTokenAuthMethodsFailsClosed() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    idp.malformedDiscoveryTokenAuthMethods = true;
+
+    PSSsoLoginException ex = assertThrows(PSSsoLoginException.class, this::start);
+    assertEquals(ErrorCode.DISCOVERY_FAILED, ex.getErrorCode());
   }
 
   @Test
@@ -707,11 +773,16 @@ class SsoOidcLoginServiceTest {
     volatile boolean discoveryFails;
     volatile boolean stallDiscoveryBody;
     volatile boolean oversizedDiscoveryBody;
+    volatile List<String> discoveryTokenAuthMethods;
+    volatile boolean malformedDiscoveryTokenAuthMethods;
+    volatile String acceptedTokenAuthMethod = "client_secret_post";
+    volatile String expectedClientSecret = CLIENT_SECRET;
     final CountDownLatch releaseStalledBody = new CountDownLatch(1);
 
     volatile boolean sawPkceVerifier;
     volatile String lastCodeVerifier;
     volatile String lastClientSecret;
+    volatile String lastAuthorizationHeader;
     volatile String lastRedirectUri;
 
     MockIdp() throws Exception {
@@ -760,32 +831,71 @@ class SsoOidcLoginServiceTest {
                   ? "http://localhost:" + server.getAddress().getPort()
                   : issuer)
               + "/authorize";
-      String json =
-          "{\"issuer\":\""
-              + declaredIssuer
-              + "\",\"authorization_endpoint\":\""
-              + authEndpoint
-              + "\",\"token_endpoint\":\""
-              + issuer
-              + "/token\",\"jwks_uri\":\""
-              + issuer
-              + "/jwks\"}";
-      respond(exchange, 200, json);
+      StringBuilder json =
+          new StringBuilder("{\"issuer\":\"")
+              .append(declaredIssuer)
+              .append("\",\"authorization_endpoint\":\"")
+              .append(authEndpoint)
+              .append("\",\"token_endpoint\":\"")
+              .append(issuer)
+              .append("/token\",\"jwks_uri\":\"")
+              .append(issuer)
+              .append("/jwks\"");
+      if (malformedDiscoveryTokenAuthMethods) {
+        json.append(",\"token_endpoint_auth_methods_supported\":\"client_secret_basic\"");
+      } else if (discoveryTokenAuthMethods != null) {
+        json.append(",\"token_endpoint_auth_methods_supported\":[");
+        for (int i = 0; i < discoveryTokenAuthMethods.size(); i++) {
+          if (i > 0) {
+            json.append(',');
+          }
+          json.append('"').append(discoveryTokenAuthMethods.get(i)).append('"');
+        }
+        json.append(']');
+      }
+      json.append('}');
+      respond(exchange, 200, json.toString());
     }
 
     private void handleToken(HttpExchange exchange) throws IOException {
       String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
       Map<String, String> params = parseForm(body);
       lastCodeVerifier = params.get("code_verifier");
-      lastClientSecret = params.get("client_secret");
       lastRedirectUri = params.get("redirect_uri");
+      String authorization = exchange.getRequestHeaders().getFirst("Authorization");
+      lastAuthorizationHeader = authorization;
+      boolean clientAuthenticated;
+      if ("client_secret_basic".equals(acceptedTokenAuthMethod)) {
+        // Strict basic-only endpoint: body client credentials are rejected.
+        boolean hasBodyCredentials =
+            params.containsKey("client_secret") || params.containsKey("client_id");
+        clientAuthenticated = false;
+        lastClientSecret = null;
+        if (!hasBodyCredentials && authorization != null && authorization.startsWith("Basic ")) {
+          String[] credentials = parseBasicCredentials(authorization.substring(6).trim());
+          if (credentials != null
+              && CLIENT_ID.equals(credentials[0])
+              && expectedClientSecret.equals(credentials[1])) {
+            clientAuthenticated = true;
+            lastClientSecret = credentials[1];
+          }
+        }
+      } else {
+        lastClientSecret = params.get("client_secret");
+        clientAuthenticated =
+            authorization == null
+                && CLIENT_ID.equals(params.get("client_id"))
+                && expectedClientSecret.equals(params.get("client_secret"));
+      }
+      if (!clientAuthenticated) {
+        respond(exchange, 401, "{\"error\":\"invalid_client\"}");
+        return;
+      }
       String code = params.get("code");
       boolean valid =
           "authorization_code".equals(params.get("grant_type"))
               && code != null
               && code.startsWith("good-code")
-              && CLIENT_ID.equals(params.get("client_id"))
-              && CLIENT_SECRET.equals(params.get("client_secret"))
               && lastCodeVerifier != null
               && lastCodeVerifier.length() >= 43
               && lastRedirectUri != null
@@ -836,6 +946,22 @@ class SsoOidcLoginServiceTest {
                 + "\"}");
       } catch (Exception e) {
         respond(exchange, 500, "{\"error\":\"server_error\"}");
+      }
+    }
+
+    private static String[] parseBasicCredentials(String encoded) {
+      try {
+        String decoded = new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8);
+        int colon = decoded.indexOf(':');
+        if (colon < 0) {
+          return null;
+        }
+        return new String[] {
+          URLDecoder.decode(decoded.substring(0, colon), StandardCharsets.UTF_8),
+          URLDecoder.decode(decoded.substring(colon + 1), StandardCharsets.UTF_8)
+        };
+      } catch (IllegalArgumentException e) {
+        return null;
       }
     }
 
