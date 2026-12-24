@@ -92,13 +92,14 @@ public class PSCrossNamespaceVariantTmxParityTest {
    * bn/hi/pl/ru via architecture.modern@Close, Preview lou); canonical segments are
    * unchanged. Counts are the recount-verified union actuals after the #8997 rebase onto
    * #9000 and the #8935 T-Z backfill (Cancel hi=22, Close=13, Remove es/te/zh-tw=10/9/9,
-   * Template es/hi=7/7).
+   * Template es/hi=7/7), plus the #8895 residual backfill (Cancel hi=23 via
+   * contentBrowser@Cancel, canonical segment unchanged).
    */
   private static final Map<String, Map<String, Integer>> EXPECTED_COUNTS =
       Map.ofEntries(
       Map.entry("Apply", Map.ofEntries(Map.entry("ar", 6), Map.entry("bn", 6), Map.entry("he", 6), Map.entry("hi", 6), Map.entry("it", 6), Map.entry("nb", 6), Map.entry("pl", 6), Map.entry("ru", 6), Map.entry("sv", 6), Map.entry("te", 6), Map.entry("zh-cn", 6), Map.entry("zh-tw", 6))),
       Map.entry("Bold", Map.ofEntries(Map.entry("uk", 4))),
-      Map.entry("Cancel", Map.ofEntries(Map.entry("hi", 22))),
+      Map.entry("Cancel", Map.ofEntries(Map.entry("hi", 23))),
       Map.entry("Close", Map.ofEntries(Map.entry("bn", 13), Map.entry("hi", 13), Map.entry("pl", 13), Map.entry("ru", 13))),
       Map.entry("Content", Map.ofEntries(Map.entry("hi", 8))),
       Map.entry("Enter a valid email address.", Map.ofEntries(Map.entry("lou", 2))),
