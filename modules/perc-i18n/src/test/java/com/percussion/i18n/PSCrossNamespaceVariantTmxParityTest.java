@@ -93,7 +93,9 @@ public class PSCrossNamespaceVariantTmxParityTest {
    * unchanged. Counts are the recount-verified union actuals after the #8997 rebase onto
    * #9000 and the #8935 T-Z backfill (Cancel hi=22, Close=13, Remove es/te/zh-tw=10/9/9,
    * Template es/hi=7/7), plus the #8895 residual backfill (Cancel hi=23 via
-   * contentBrowser@Cancel, canonical segment unchanged).
+   * contentBrowser@Cancel, canonical segment unchanged), plus the #9013 SSO
+   * backfill (Remove es/te/zh-tw=11/10/10 and Yes es=8 via the new
+   * perc.ui.admin.sso@Remove / @Yes segments, canonical segments unchanged).
    */
   private static final Map<String, Map<String, Integer>> EXPECTED_COUNTS =
       Map.ofEntries(
@@ -108,12 +110,12 @@ public class PSCrossNamespaceVariantTmxParityTest {
       Map.entry("Loading workflow\u2026", Map.ofEntries(Map.entry("bn", 2))),
       Map.entry("New folder", Map.ofEntries(Map.entry("zh-tw", 3))),
       Map.entry("Preview", Map.ofEntries(Map.entry("lou", 11))),
-      Map.entry("Remove", Map.ofEntries(Map.entry("es", 10), Map.entry("te", 9), Map.entry("zh-tw", 9))),
+      Map.entry("Remove", Map.ofEntries(Map.entry("es", 11), Map.entry("te", 10), Map.entry("zh-tw", 10))),
       Map.entry("Removed", Map.ofEntries(Map.entry("hi", 2))),
       Map.entry("Slots", Map.ofEntries(Map.entry("te", 3))),
       Map.entry("Template", Map.ofEntries(Map.entry("es", 7), Map.entry("hi", 7))),
       Map.entry("This field is required.", Map.ofEntries(Map.entry("bn", 3), Map.entry("es", 3))),
-      Map.entry("Yes", Map.ofEntries(Map.entry("es", 7))));
+      Map.entry("Yes", Map.ofEntries(Map.entry("es", 8))));
   @Test
   public void adjudicatedGroups_shipCanonicalSegmentInEveryNamespace() throws Exception {
     Map<String, List<String>> offendersByGroup = collectOffenders();
