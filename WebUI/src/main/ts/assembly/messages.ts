@@ -161,7 +161,34 @@ export const ASSEMBLY_MSG = {
   MODE_LAYOUT: "perc.ui.assembly@Layout",
   MODE_STYLE: "perc.ui.assembly@Style",
   MODE_STYLE_NOTE:
-    "perc.ui.assembly@Style overrides for this page will appear here. Content edits and slot arrangement keep working from the Content and Layout tabs.",
+    "perc.ui.assembly@Page-level CSS overrides save to this page only; the page template is not changed. Preview with the theme and viewport controls, then save the style overrides.",
+  MODE_STYLE_TITLE: "perc.ui.assembly@Style overrides",
+  STYLE_CSS_LABEL: "perc.ui.assembly@Page CSS override",
+  STYLE_CSS_PLACEHOLDER: "perc.ui.assembly@.hero { color: #b91c1c; }",
+  STYLE_OVERRIDE_SAVE: "perc.ui.assembly@Save style overrides",
+  STYLE_OVERRIDE_SAVED: "perc.ui.assembly@Style overrides saved",
+  STYLE_OVERRIDE_FAILED: "perc.ui.assembly@Could not save style overrides",
+  STYLE_CSS_BLOCKED:
+    "perc.ui.assembly@That CSS cannot be saved ({0}). Remove the blocked construct and try again.",
+  STYLE_UNAVAILABLE:
+    "perc.ui.assembly@Style overrides are not available for this item.",
+  PAGE_REGIONS_TITLE: "perc.ui.assembly@Page regions",
+  PAGE_REGIONS_EMPTY: "perc.ui.assembly@No page regions are available for this item.",
+  PAGE_REGIONS_UNAVAILABLE:
+    "perc.ui.assembly@Page region overrides are not available for this item. Slot arrangement above still works.",
+  REGION_LOCKED: "perc.ui.assembly@Locked",
+  REGION_UNLOCKED: "perc.ui.assembly@Unlocked",
+  REGION_LOCKED_HINT:
+    "perc.ui.assembly@Locked by the page template — read-only on this page",
+  REGION_WIDGET: "perc.ui.assembly@Widget",
+  REGION_WIDGET_TYPE_LABEL: "perc.ui.assembly@Widget to add",
+  REGION_WIDGET_ADD: "perc.ui.assembly@Add widget",
+  REGION_WIDGET_REMOVE_LABEL: "perc.ui.assembly@Remove {0}",
+  REGION_WIDGET_MOVE_UP_LABEL: "perc.ui.assembly@Move {0} up",
+  REGION_WIDGET_MOVE_DOWN_LABEL: "perc.ui.assembly@Move {0} down",
+  LAYOUT_OVERRIDE_SAVE: "perc.ui.assembly@Save layout overrides",
+  LAYOUT_OVERRIDE_SAVED: "perc.ui.assembly@Layout overrides saved",
+  LAYOUT_OVERRIDE_FAILED: "perc.ui.assembly@Could not save layout overrides",
   SESSION_DIRTY: "perc.ui.assembly@Unsaved changes",
   SESSION_CLEAN: "perc.ui.assembly@No unsaved changes",
   AUTOSAVE_RESTORE_PROMPT:

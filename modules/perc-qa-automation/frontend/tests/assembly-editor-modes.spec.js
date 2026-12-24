@@ -19,8 +19,9 @@
  * Assembly host — unified Page Visual Editor session (spec 998 Phase 3,
  * T011–T013 / #8966): Content/Layout/Style mode tabs over one
  * checkout/dirty/autosave/save/discard lifecycle, inline image alt-text and
- * choice-field editing in Content mode, and autosave draft restore after
- * reload.
+ * choice-field editing in Content mode, autosave draft restore after
+ * reload, and page region/style overrides (#8967, T014–T015) with
+ * locked-template-region protection.
  *
  * <p>Tags: {@code @assembly-editor-modes} {@code @explorer-active-assembly}</p>
  *
@@ -70,10 +71,11 @@ function previewHtml() {
 
 /**
  * @param {import("@playwright/test").Page} page
- * @returns {Promise<string[]>} captured fields-PUT bodies
+ * @returns {Promise<{fieldPuts: string[], pagePuts: string[]}>} captured PUT bodies
  */
 async function installAssemblyRoutes(page) {
   const puts = [];
+  const pagePuts = [];
   await page.route("**/services/actions/find/templates/**", async (route) => {
     await route.fulfill({
       status: 200,
@@ -177,7 +179,60 @@ async function installAssemblyRoutes(page) {
   await page.route("**/assembler/render**", async (route) => {
     await route.fulfill({ status: 200, contentType: "text/html", body: previewHtml() });
   });
-  return puts;
+  // Spec 998 T014–T015 (#8967): public Pages REST for page region
+  // overrides + style head. GET returns one locked template region
+  // (Header) and one unlocked page region (Main); PUT echoes the saved
+  // document so the host adopts it as the new baseline.
+  await page.route("**/rest/pages/42", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        id: "42",
+        name: "Home",
+        siteName: "SiteA",
+        folderPath: "/About/",
+        templateName: "Generic",
+        code: {
+          head: '<meta name="generator" content="perc">',
+          afterStart: "",
+          beforeClose: "",
+        },
+        body: [
+          {
+            name: "Header",
+            type: "TEMPLATE",
+            editable: false,
+            widgets: [{ id: "w1", name: "Nav", type: "nav", editable: false }],
+          },
+          {
+            name: "Main",
+            type: "PAGE",
+            editable: true,
+            widgets: [
+              { id: "w2", name: "Hero", type: "hero", editable: true },
+              { id: "w3", name: "Text", type: "text", editable: true },
+            ],
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/rest/pages/by-path/**", async (route) => {
+    const body = route.request().postData() || "";
+    pagePuts.push(body);
+    await route.fulfill({ status: 200, contentType: "application/json", body });
+  });
+  // Template theme + widget catalog chains are best-effort in the host;
+  // 404s keep the preview CSS-only and the add pickers empty here
+  // (Vitest covers the catalog flows).
+  await page.route("**/pagemanagement/template/Generic**", async (route) => {
+    await route.fulfill({ status: 404, body: "{}" });
+  });
+  await page.route("**/pagemanagement/widget**", async (route) => {
+    await route.fulfill({ status: 404, body: "{}" });
+  });
+  return { fieldPuts: puts, pagePuts };
 }
 
 function watchConsole(page) {
@@ -213,7 +268,7 @@ test.describe("assembly host editor modes and unified session", () => {
     { tag: ["@assembly-editor-modes", "@explorer-active-assembly", "@explorer"] },
     async ({ page }) => {
       const consoleErrors = watchConsole(page);
-      const puts = await installAssemblyRoutes(page);
+      const { fieldPuts: puts } = await installAssemblyRoutes(page);
       await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
       await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
         timeout: 20_000,
@@ -287,7 +342,7 @@ test.describe("assembly host editor modes and unified session", () => {
     { tag: ["@assembly-editor-modes", "@explorer"] },
     async ({ page }) => {
       const consoleErrors = watchConsole(page);
-      const puts = await installAssemblyRoutes(page);
+      const { fieldPuts: puts } = await installAssemblyRoutes(page);
       await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
       await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
         timeout: 20_000,
@@ -328,6 +383,91 @@ test.describe("assembly host editor modes and unified session", () => {
       ).toHaveValue("Draft after reload", { timeout: 10_000 });
       await expect(page.locator('[data-testid="assembly-session-dirty"]')).toBeVisible();
 
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "Layout mode protects locked regions and saves unlocked overrides; Style mode saves CSS overrides (#8967)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      const { pagePuts } = await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-overlay-field-displaytitle"]'),
+      ).toBeVisible({ timeout: 15_000 });
+
+      // Layout: locked template region is visibly protected (badge, no
+      // edit controls); the unlocked page region exposes move/remove.
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-region-Header"]'),
+      ).toHaveAttribute("data-locked", "true");
+      await expect(
+        page.locator('[data-testid="assembly-region-Header-locked"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-remove-Header-0"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="assembly-region-Main-unlocked"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Hero");
+
+      // Reorder Text above Hero in the unlocked region and save: the
+      // full-page PUT carries the new order and the untouched locked region.
+      await page
+        .locator('[data-testid="assembly-region-widget-move-up-Main-1"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Text");
+      await page.locator('[data-testid="assembly-layout-override-save"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText(/saved/i, { timeout: 10_000 });
+      expect(pagePuts).toHaveLength(1);
+      const layoutPut = JSON.parse(pagePuts[0]);
+      const mainRegion = layoutPut.body.find((r) => r.name === "Main");
+      const headerRegion = layoutPut.body.find((r) => r.name === "Header");
+      expect(mainRegion.widgets.map((w) => w.name)).toEqual(["Text", "Hero"]);
+      expect(headerRegion.widgets.map((w) => w.name)).toEqual(["Nav"]);
+
+      // Style: CSS override previews live and persists into the marked
+      // head block on save, preserving other head content.
+      await page.locator('[data-testid="assembly-mode-tab-style"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-style-preview-frame"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await page
+        .locator('[data-testid="assembly-style-css"]')
+        .fill(".hero { color: red; }");
+      await page.locator('[data-testid="assembly-style-save"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-style-notice"]'),
+      ).toContainText(/saved/i, { timeout: 10_000 });
+      expect(pagePuts).toHaveLength(2);
+      const stylePut = JSON.parse(pagePuts[1]);
+      expect(stylePut.code.head).toContain("data-perc-page-css-override");
+      expect(stylePut.code.head).toContain(".hero { color: red; }");
+      expect(stylePut.code.head).toContain('name="generator"');
+
+      // C5 Live Proof (#8967): committed copy under
+      // docs/ai-generated/proofs/issue-8967-page-overrides.png
+      await page.screenshot({
+        path: "test-results/live-proof-8967-page-overrides.png",
+        fullPage: true,
+      });
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-mode-tabs"]',
+      });
       assertQuietConsole(consoleErrors);
     },
   );

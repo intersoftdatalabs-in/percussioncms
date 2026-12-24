@@ -93,10 +93,23 @@ switching tabs never loses an unsaved edit):
 - **Content** shows the field bar: inline field editing (below) over the
   assembled preview.
 - **Layout** shows the slot bar: select, add, create, arrange, and remove
-  slot items (see [Slots](#slots-select-add-arrange) above).
-- **Style** is reserved for page style overrides, which are expanding in
-  a follow-up; the tab explains this in place while Content and Layout
-  keep working.
+  slot items (see [Slots](#slots-select-add-arrange) above). Below the
+  slot bar, **Page regions** lists the page's regions from its Page
+  Template: **unlocked** regions (page-owned, or template regions with no
+  template widgets) let you add a widget from the catalog, move widgets
+  up/down, and remove widgets; **Save layout overrides** persists those
+  page-level changes on the page itself. **Locked** regions — template
+  regions with content — show a **Locked** badge and the read-only hint,
+  list their widgets without edit controls, and are never changed by a
+  page save: page overrides never mutate the parent Page Template.
+- **Style** edits the page-level CSS override: type CSS, preview it live
+  over the page template's theme at Desktop/Tablet/Mobile/Custom
+  viewport widths (the override applies last, over the theme), then
+  **Save style overrides**. The CSS is stored in a marked style block in
+  the page's head content (`Page.code.head`), so it saves with the page
+  only — the template is untouched. CSS carrying script-breakout
+  constructs is refused with an explanation before anything is saved.
+  Clearing the CSS and saving removes the override block.
 
 The session strip above the tabs shows **Unsaved changes** (with a count)
 or **No unsaved changes**, and keeps **Save fields** and **Cancel**
@@ -110,7 +123,11 @@ refused while edits are unsaved (**Save or discard your edits before
 checking in**) so a check-in refresh cannot lose them. A save that meets
 HTTP **409** says the item changed since you opened it and asks you to
 reload before saving again. The mode can be deep-linked with
-`&mode=content|layout|style` on the assembly URL.
+`&mode=content|layout|style` on the assembly URL. Layout region and
+Style CSS edits persist through their own **Save layout overrides** /
+**Save style overrides** panel buttons (full-page save); they also count
+as unsaved changes for the close-tab prompt and the check-in guard until
+saved or discarded.
 
 ## Inline field editing
 
