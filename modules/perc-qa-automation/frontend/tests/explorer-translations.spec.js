@@ -868,12 +868,35 @@ test.describe("modern React Content Explorer — translations (P-Trans #2430)", 
       await expect(
         page.locator('[data-testid="explorer-open-variant-confirm"]'),
       ).toBeVisible();
+      // Body names the variant locale and initial focus lands on OK (#8956).
+      await expect(
+        page.locator('[data-testid="explorer-open-variant-confirm-body"]'),
+      ).toContainText("fr-fr");
+      await expect(
+        page.locator('[data-testid="explorer-open-variant-ok"]'),
+      ).toBeFocused();
       await page.locator('[data-testid="explorer-open-variant-cancel"]').click();
       await expect(
         page.locator('[data-testid="explorer-open-variant-confirm"]'),
       ).toHaveCount(0);
       await expect(
         page.locator('[data-testid="explorer-open-variant-status"]'),
+      ).toHaveCount(0);
+
+      // Escape also cancels the confirm without opening anything (#8956).
+      await openBtn.first().click();
+      await expect(
+        page.locator('[data-testid="explorer-open-variant-confirm"]'),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(
+        page.locator('[data-testid="explorer-open-variant-confirm"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="explorer-open-variant-status"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="explorer-open-variant-error"]'),
       ).toHaveCount(0);
 
       await page.route("**/itemmanagement/item/fields/**", async (route) => {
