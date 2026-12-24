@@ -1987,65 +1987,70 @@ export function applyFieldOverlay(
   );
   const hits = mapAssembledFieldElements(root, paintable, ownerId);
   for (const hit of hits) {
-    const html = hit.element as HTMLElement;
-    const field = paintable.find((row) => row.name === hit.name);
-    if (field?.kind === "link") {
-      mountLinkInput(html, hit, field);
-      continue;
-    }
-    if (field?.kind === "date") {
-      mountDateInput(html, hit, field);
-      continue;
-    }
-    if (field?.kind === "datetime") {
-      mountDatetimeInput(html, hit, field);
-      continue;
-    }
-    if (field?.kind === "keyword") {
-      mountKeywordSelect(html, hit, field);
-      continue;
-    }
-    if (field?.kind === "yesno") {
-      mountYesNoSelect(html, hit, field);
-      continue;
-    }
-    html.contentEditable = "true";
-    html.setAttribute("data-assembly-field", hit.name);
-    html.setAttribute("data-assembly-content-id", hit.contentId);
-    html.setAttribute("data-testid", `assembly-inline-field-${hit.name}`);
-    html.setAttribute("spellcheck", "false");
-    if (field?.kind === "html") {
-      html.setAttribute("data-assembly-value", ASSEMBLY_VALUE_HTML);
-      if (field.required) {
-        // A heading or other assembled node is contenteditable. aria-required
-        // is not allowed on that role; the field chip and overlay textarea carry it.
-        html.setAttribute("data-assembly-required", "true");
-      }
-    } else if (field?.kind === "text") {
-      html.setAttribute("data-assembly-value", ASSEMBLY_VALUE_TEXT);
-      if (field.required) {
-        // A heading or other assembled node is contenteditable. aria-required
-        // is not allowed on that role; the overlay input carries it instead.
-        html.setAttribute("data-assembly-required", "true");
-      }
-      bindSingleLineGuard(html);
-    } else if (field?.kind === "longtext") {
-      html.setAttribute("data-assembly-value", ASSEMBLY_VALUE_LONGTEXT);
-      html.style.whiteSpace = "pre-wrap";
-    } else if (field?.kind === "number") {
-      html.setAttribute("data-assembly-value", ASSEMBLY_VALUE_NUMBER);
-      if (field.numericFloat) {
-        html.setAttribute("data-assembly-number", ASSEMBLY_NUMBER_FLOAT);
-      }
-      if (field.required) {
-        // A heading or other assembled node is contenteditable. aria-required
-        // is not allowed on that role; the overlay input carries it instead.
-        html.setAttribute("data-assembly-required", "true");
-      }
-      bindSingleLineGuard(html);
-    }
+    mountFieldOverlayHit(hit, paintable.find((row) => row.name === hit.name));
   }
   return hits;
+}
+
+/**
+ * Mark a contenteditable overlay node required. aria-required is not
+ * allowed on that role; the field chip and overlay input carry it instead.
+ */
+function markOverlayRequired(html: HTMLElement, required: boolean): void {
+  if (required) {
+    html.setAttribute("data-assembly-required", "true");
+  }
+}
+
+/** Mount the inline control for one matched preview node. */
+function mountFieldOverlayHit(
+  hit: OverlayFieldHit,
+  field: OverlayField | undefined,
+): void {
+  const html = hit.element as HTMLElement;
+  if (field?.kind === "link") {
+    mountLinkInput(html, hit, field);
+    return;
+  }
+  if (field?.kind === "date") {
+    mountDateInput(html, hit, field);
+    return;
+  }
+  if (field?.kind === "datetime") {
+    mountDatetimeInput(html, hit, field);
+    return;
+  }
+  if (field?.kind === "keyword") {
+    mountKeywordSelect(html, hit, field);
+    return;
+  }
+  if (field?.kind === "yesno") {
+    mountYesNoSelect(html, hit, field);
+    return;
+  }
+  html.contentEditable = "true";
+  html.setAttribute("data-assembly-field", hit.name);
+  html.setAttribute("data-assembly-content-id", hit.contentId);
+  html.setAttribute("data-testid", `assembly-inline-field-${hit.name}`);
+  html.setAttribute("spellcheck", "false");
+  if (field?.kind === "html") {
+    html.setAttribute("data-assembly-value", ASSEMBLY_VALUE_HTML);
+    markOverlayRequired(html, field.required);
+  } else if (field?.kind === "text") {
+    html.setAttribute("data-assembly-value", ASSEMBLY_VALUE_TEXT);
+    markOverlayRequired(html, field.required);
+    bindSingleLineGuard(html);
+  } else if (field?.kind === "longtext") {
+    html.setAttribute("data-assembly-value", ASSEMBLY_VALUE_LONGTEXT);
+    html.style.whiteSpace = "pre-wrap";
+  } else if (field?.kind === "number") {
+    html.setAttribute("data-assembly-value", ASSEMBLY_VALUE_NUMBER);
+    if (field.numericFloat) {
+      html.setAttribute("data-assembly-number", ASSEMBLY_NUMBER_FLOAT);
+    }
+    markOverlayRequired(html, field.required);
+    bindSingleLineGuard(html);
+  }
 }
 
 const TEXT_GUARD_ATTR = "data-assembly-text-guard";

@@ -6,7 +6,7 @@ Machine analysis found **1** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 10 analyzed
+- Files: 11 analyzed
 - In-diff: 0 finding(s); preexisting: 1
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
@@ -24,7 +24,7 @@ approve
 
 ### Issue 1 -- Severity: suggestion
 
-- File: WebUI/src/main/ts/assembly/overlayFields.ts:2076 (preexisting)
+- File: WebUI/src/main/ts/assembly/overlayFields.ts:2102 (preexisting)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
 - Description: Function `readNodeValue` cognitive=34 (max 20), cyclomatic=21 (max 20)
