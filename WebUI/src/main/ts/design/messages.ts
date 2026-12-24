@@ -305,6 +305,20 @@ const KEYS = {
   LAYOUT_WIDGET_CURRENT: "perc.ui.design.modern@Current (custom)",
   LAYOUT_WIDGET_CATALOG_EMPTY:
     "perc.ui.design.modern@Widget catalog unavailable — existing widgets can still be edited.",
+  LAYOUT_CANVAS: "perc.ui.design.modern@Visual preview",
+  LAYOUT_CANVAS_HINT:
+    "perc.ui.design.modern@Select or hover a region or widget here or in the region list below to highlight it in both views.",
+  LAYOUT_CANVAS_REGION_ARIA:
+    "perc.ui.design.modern@Select region {0} in visual preview",
+  LAYOUT_CANVAS_WIDGET_ARIA:
+    "perc.ui.design.modern@Select widget {0} in region {1} in visual preview",
+  LAYOUT_UNDO: "perc.ui.design.modern@Undo",
+  LAYOUT_REDO: "perc.ui.design.modern@Redo",
+  LAYOUT_UNDO_ARIA: "perc.ui.design.modern@Undo last layout change",
+  LAYOUT_REDO_ARIA: "perc.ui.design.modern@Redo layout change",
+  LAYOUT_DIRTY: "perc.ui.design.modern@Unsaved changes",
+  LAYOUT_DIRTY_CONFIRM:
+    "perc.ui.design.modern@You have unsaved layout changes. Leave without saving?",
   PT_CREATE: "perc.ui.design.modern@Create / clone page template",
   PT_CREATE_ARIA: "perc.ui.design.modern@Create a new CM1 page template from a source template",
   PT_CLONE: "perc.ui.design.modern@Clone",

@@ -21,17 +21,29 @@ import {
   addChildRegion,
   addWidget,
   addWidgetProperty,
+  canRedoLayoutHistory,
+  canUndoLayoutHistory,
+  canvasSelectionsEqual,
+  createLayoutHistory,
+  findRegionPathById,
   flattenRegions,
+  isLayoutDirty,
   layoutsEqual,
   moveWidget,
   nextRegionId,
+  pushLayoutHistory,
+  redoLayoutHistory,
+  regionCanvasSelection,
   removeRegion,
   removeWidget,
   removeWidgetProperty,
+  resolveCanvasSelection,
+  undoLayoutHistory,
   updateRegionCssClass,
   updateWidget,
   updateWidgetProperty,
   validatePageTemplateLayout,
+  widgetCanvasSelection,
   widgetsForRegion,
 } from "../../../main/ts/design/pageTemplateLayoutModel";
 import { SAMPLE_TEMPLATE_XML } from "./pageTemplateLayoutFixture";
@@ -280,5 +292,161 @@ describe("pageTemplateLayoutModel validation (#8395)", () => {
     expect(result.message).toContain(
       "Widget associations reference unknown region 'ghost'.",
     );
+  });
+});
+
+describe("pageTemplateLayoutModel undo/redo history (#8963 T006)", () => {
+  it("starts empty and cannot undo or redo", () => {
+    const history = createLayoutHistory(sample());
+    expect(canUndoLayoutHistory(history)).toBe(false);
+    expect(canRedoLayoutHistory(history)).toBe(false);
+    expect(undoLayoutHistory(history)).toBe(history);
+    expect(redoLayoutHistory(history)).toBe(history);
+  });
+
+  it("pushes edits, undoes and redoes through layout states", () => {
+    const base = sample();
+    const themed = { ...base, theme: "perc-alt" };
+    const cssChanged = updateRegionCssClass(themed, [1, 0], "changed");
+    let history = createLayoutHistory(base);
+    history = pushLayoutHistory(history, themed);
+    history = pushLayoutHistory(history, cssChanged);
+    expect(history.present.theme).toBe("perc-alt");
+    expect(canUndoLayoutHistory(history)).toBe(true);
+
+    history = undoLayoutHistory(history);
+    expect(history.present.theme).toBe("perc-alt");
+    expect(flattenRegions(history.present.rootRegion)[1]?.region.cssClass).not.toBe("changed");
+    expect(canRedoLayoutHistory(history)).toBe(true);
+
+    history = undoLayoutHistory(history);
+    expect(history.present.theme).toBe("perc-default");
+    expect(canUndoLayoutHistory(history)).toBe(false);
+
+    history = redoLayoutHistory(history);
+    expect(history.present.theme).toBe("perc-alt");
+    history = redoLayoutHistory(history);
+    expect(flattenRegions(history.present.rootRegion)[1]?.region.cssClass).toBe("changed");
+    expect(canRedoLayoutHistory(history)).toBe(false);
+  });
+
+  it("ignores snapshot-equal pushes and clears redo on a fresh edit", () => {
+    const base = sample();
+    let history = createLayoutHistory(base);
+    expect(pushLayoutHistory(history, parsePageTemplateXml(SAMPLE_TEMPLATE_XML))).toBe(history);
+
+    history = pushLayoutHistory(history, { ...base, theme: "perc-alt" });
+    history = undoLayoutHistory(history);
+    expect(canRedoLayoutHistory(history)).toBe(true);
+    history = pushLayoutHistory(history, updateRegionCssClass(base, [1, 0], "fresh"));
+    expect(canRedoLayoutHistory(history)).toBe(false);
+    expect(history.future).toEqual([]);
+  });
+
+  it("caps retained undo steps at the history limit", () => {
+    let history = createLayoutHistory(sample());
+    for (let i = 0; i < 5; i += 1) {
+      history = pushLayoutHistory(
+        history,
+        { ...history.present, theme: `theme-${i}` },
+        3,
+      );
+    }
+    expect(history.past).toHaveLength(3);
+    expect(history.present.theme).toBe("theme-4");
+  });
+
+  it("tracks dirty state against the baseline, null-safe", () => {
+    const base = sample();
+    expect(isLayoutDirty(base, parsePageTemplateXml(SAMPLE_TEMPLATE_XML))).toBe(false);
+    expect(isLayoutDirty({ ...base, theme: "changed" }, base)).toBe(true);
+    expect(isLayoutDirty(null, base)).toBe(false);
+    expect(isLayoutDirty(base, null)).toBe(false);
+    expect(isLayoutDirty(undefined, undefined)).toBe(false);
+  });
+});
+
+describe("pageTemplateLayoutModel canvas selection sync (#8963 T005)", () => {
+  it("compares region and widget selections (null-safe)", () => {
+    expect(canvasSelectionsEqual(null, null)).toBe(true);
+    expect(canvasSelectionsEqual(regionCanvasSelection("content"), null)).toBe(false);
+    expect(
+      canvasSelectionsEqual(
+        regionCanvasSelection("content"),
+        regionCanvasSelection("content"),
+      ),
+    ).toBe(true);
+    expect(
+      canvasSelectionsEqual(
+        widgetCanvasSelection("content", 1),
+        widgetCanvasSelection("content", 1),
+      ),
+    ).toBe(true);
+    expect(
+      canvasSelectionsEqual(
+        widgetCanvasSelection("content", 0),
+        widgetCanvasSelection("content", 1),
+      ),
+    ).toBe(false);
+    expect(
+      canvasSelectionsEqual(
+        regionCanvasSelection("content"),
+        widgetCanvasSelection("content", 0),
+      ),
+    ).toBe(false);
+  });
+
+  it("finds region paths by id, including the root and missing ids", () => {
+    const layout = sample();
+    expect(findRegionPathById(layout.rootRegion, "percRoot")).toEqual([]);
+    expect(findRegionPathById(layout.rootRegion, "container")).toEqual([1]);
+    expect(findRegionPathById(layout.rootRegion, "content")).toEqual([1, 0]);
+    expect(findRegionPathById(layout.rootRegion, "ghost")).toBeNull();
+    expect(findRegionPathById(layout.rootRegion, "")).toBeNull();
+  });
+
+  it("resolves region/widget selections and rejects stale targets", () => {
+    const layout = sample();
+    expect(resolveCanvasSelection(layout, regionCanvasSelection("content"))).toEqual({
+      path: [1, 0],
+    });
+    expect(
+      resolveCanvasSelection(layout, widgetCanvasSelection("content", 1)),
+    ).toEqual({ path: [1, 0], widgetIndex: 1 });
+    expect(
+      resolveCanvasSelection(layout, widgetCanvasSelection("content", 9)),
+    ).toBeNull();
+    expect(
+      resolveCanvasSelection(layout, regionCanvasSelection("ghost")),
+    ).toBeNull();
+
+    // After removing the region, its selection no longer resolves.
+    const withoutContent = removeRegion(layout, [1, 0]);
+    expect(
+      resolveCanvasSelection(withoutContent, regionCanvasSelection("content")),
+    ).toBeNull();
+  });
+
+  it("follows a widget selection by stable id across reorder and clears on removal", () => {
+    const layout = sample();
+    const hero = widgetsForRegion(layout, "content")[0];
+    expect(hero?.id).toBeTruthy();
+    const selection = widgetCanvasSelection("content", 0, hero?.id);
+
+    // Reordering moves Hero down; the selection follows it to index 1.
+    const reordered = moveWidget(layout, "content", 0, 1);
+    expect(resolveCanvasSelection(reordered, selection)).toEqual({
+      path: [1, 0],
+      widgetIndex: 1,
+    });
+
+    // Removing Hero clears the selection instead of landing on Sidebar.
+    const removed = removeWidget(layout, "content", 0);
+    expect(resolveCanvasSelection(removed, selection)).toBeNull();
+
+    // Id-bearing and index-only selections are not interchangeable.
+    expect(
+      canvasSelectionsEqual(selection, widgetCanvasSelection("content", 0)),
+    ).toBe(false);
   });
 });

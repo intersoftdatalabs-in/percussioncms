@@ -177,6 +177,42 @@ async function deleteTemplate(page, templateId) {
   }
 }
 
+async function openCreatedTemplateEditor(page, templateName) {
+  await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+  await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+    timeout: 20_000,
+  });
+  const tab = page.locator('[data-testid="tab-design-page-templates"]');
+  await expect(tab).toBeVisible({ timeout: 15_000 });
+  await tab.click();
+  await expect(page.locator('[data-testid="design-layout-panel"]')).toBeVisible({
+    timeout: 30_000,
+  });
+  if (await page.locator('[data-testid="design-layout-empty"]').isVisible()) {
+    return { skip: true, reason: "No CM1 page templates installed on this QA cell" };
+  }
+  const fixture = await createWritableLayoutTemplate(page, templateName);
+  if (fixture.skip) {
+    return { skip: true, reason: fixture.skip };
+  }
+  await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+  await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+    timeout: 20_000,
+  });
+  const row = page
+    .locator('tr[data-testid^="design-layout-row-"]')
+    .filter({ hasText: templateName });
+  await expect(row).toHaveCount(1, { timeout: 20_000 });
+  await row.locator('[data-testid^="design-layout-open-"]').click();
+  await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.locator('[data-testid="design-layout-region-0"]')).toBeVisible({
+    timeout: 20_000,
+  });
+  return { templateId: fixture.templateId };
+}
+
 test.describe("Design page template layout editor (#8395)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(180_000);
@@ -346,6 +382,92 @@ test.describe("Design page template layout editor (#8395)", () => {
       await expect(
         page.locator(`[data-testid="design-layout-widget-def-label-${newRegionRow}-0"]`),
       ).toContainText(widgetDefId);
+
+      expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+    } finally {
+      if (templateId) {
+        await deleteTemplate(page, templateId);
+      }
+    }
+  });
+
+  test("syncs visual canvas with tree, undoes/redoes, and guards dirty Back (#8963) @ui", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const marker = String(Date.now());
+    const templateName = `qa.canvas.${marker}`;
+    let templateId = null;
+    try {
+      const opened = await openCreatedTemplateEditor(page, templateName);
+      if (opened.skip) {
+        test.skip(true, opened.reason || "No CM1 page templates on this QA cell");
+        return;
+      }
+      templateId = opened.templateId;
+
+      // Visual canvas is rendered alongside the region tree.
+      await expect(page.locator('[data-testid="design-layout-canvas"]')).toBeVisible({
+        timeout: 15_000,
+      });
+
+      // Canvas -> tree: selecting a canvas region highlights its tree card.
+      await page.locator('[data-testid="design-layout-canvas-region-select-0"]').click();
+      await expect(page.locator('[data-testid="design-layout-region-0"]')).toHaveAttribute(
+        "data-selected",
+        "true",
+      );
+      await expect(
+        page.locator('[data-testid="design-layout-canvas-region-0"]'),
+      ).toHaveAttribute("data-selected", "true");
+
+      // Tree -> canvas: hovering a tree region highlights its canvas box.
+      await page.locator('[data-testid="design-layout-region-0"]').hover();
+      await expect(
+        page.locator('[data-testid="design-layout-canvas-region-0"]'),
+      ).toHaveAttribute("data-hovered", "true");
+
+      // Undo/redo restore prior layout states (theme change round-trip).
+      // Include the "None" ("") option: a QA cell with a single installed
+      // theme still offers a distinct selectable theme value.
+      const themeSelect = page.locator('[data-testid="design-layout-theme"]');
+      const themeOptions = await themeSelect
+        .locator("option")
+        .evaluateAll((opts) => opts.map((o) => o.value));
+      const currentTheme = await themeSelect.inputValue();
+      const altTheme = themeOptions.find((value) => value !== currentTheme);
+      if (altTheme === undefined) {
+        test.skip(true, "QA cell offers only one layout theme; cannot exercise undo");
+        return;
+      }
+      await themeSelect.selectOption(altTheme);
+      await expect(page.locator('[data-testid="design-layout-dirty"]')).toBeVisible();
+      await expect(page.locator('[data-testid="design-layout-undo"]')).toBeEnabled();
+      await page.locator('[data-testid="design-layout-undo"]').click();
+      await expect(themeSelect).toHaveValue(currentTheme);
+      await page.locator('[data-testid="design-layout-redo"]').click();
+      await expect(themeSelect).toHaveValue(altTheme);
+
+      // Dirty-state guard: dismissing the confirm keeps edits in place.
+      page.once("dialog", async (dialog) => {
+        await dialog.dismiss();
+      });
+      await page.locator('[data-testid="design-layout-back"]').click();
+      await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible();
+
+      // Accepting the confirm discards edits and returns to the list.
+      page.once("dialog", async (dialog) => {
+        await dialog.accept();
+      });
+      await page.locator('[data-testid="design-layout-back"]').click();
+      await expect(page.locator('[data-testid="design-layout-panel"]')).toBeVisible({
+        timeout: 15_000,
+      });
 
       expect(filterConsoleNoise(consoleErrors)).toEqual([]);
     } finally {

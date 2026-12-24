@@ -729,3 +729,179 @@ export function issuesForWidget(
     )
     .map((issue) => issue.message);
 }
+
+/**
+ * Visual-canvas selection + undo/redo history + dirty checks (Spec 998
+ * T005–T006 / #8963). Pure immutable helpers over {@link PageTemplateLayout}:
+ * every model updater already returns new objects without mutating its input,
+ * so history entries can safely hold layout references.
+ */
+
+/** True when {@code layout} differs from the last loaded/saved baseline. */
+export function isLayoutDirty(
+  layout: PageTemplateLayout | null | undefined,
+  baseline: PageTemplateLayout | null | undefined,
+): boolean {
+  if (!layout || !baseline) return false;
+  return !layoutsEqual(layout, baseline);
+}
+
+export interface LayoutHistory {
+  readonly past: readonly PageTemplateLayout[];
+  readonly present: PageTemplateLayout;
+  readonly future: readonly PageTemplateLayout[];
+}
+
+/** Maximum retained undo steps; oldest entries are dropped beyond this cap. */
+export const MAX_LAYOUT_HISTORY = 100;
+
+export function createLayoutHistory(
+  initial: PageTemplateLayout,
+): LayoutHistory {
+  return { past: [], present: initial, future: [] };
+}
+
+export function canUndoLayoutHistory(history: LayoutHistory): boolean {
+  return history.past.length > 0;
+}
+
+export function canRedoLayoutHistory(history: LayoutHistory): boolean {
+  return history.future.length > 0;
+}
+
+/**
+ * Record {@code next} as the new present. No-op edits (snapshot-equal to the
+ * current present) return the same history reference so callers can skip
+ * re-renders; a fresh edit always clears the redo future.
+ */
+export function pushLayoutHistory(
+  history: LayoutHistory,
+  next: PageTemplateLayout,
+  maxPast: number = MAX_LAYOUT_HISTORY,
+): LayoutHistory {
+  if (layoutsEqual(history.present, next)) {
+    return history;
+  }
+  const past = [...history.past, history.present];
+  while (past.length > maxPast) {
+    past.shift();
+  }
+  return { past, present: next, future: [] };
+}
+
+export function undoLayoutHistory(history: LayoutHistory): LayoutHistory {
+  const previous = history.past[history.past.length - 1];
+  if (!previous) return history;
+  return {
+    past: history.past.slice(0, -1),
+    present: previous,
+    future: [history.present, ...history.future],
+  };
+}
+
+export function redoLayoutHistory(history: LayoutHistory): LayoutHistory {
+  const next = history.future[0];
+  if (!next) return history;
+  return {
+    past: [...history.past, history.present],
+    present: next,
+    future: history.future.slice(1),
+  };
+}
+
+/**
+ * Identity of a region or widget targeted from the visual canvas or tree.
+ * Widget selections carry the widget's stable {@code id} when known so the
+ * selection follows the widget across reorder/remove instead of silently
+ * transferring to whichever widget lands at the same array index.
+ */
+export type LayoutCanvasSelection =
+  | { readonly kind: "region"; readonly regionId: string }
+  | {
+      readonly kind: "widget";
+      readonly regionId: string;
+      readonly widgetIndex: number;
+      readonly widgetId?: string;
+    };
+
+export function regionCanvasSelection(
+  regionId: string,
+): LayoutCanvasSelection {
+  return { kind: "region", regionId };
+}
+
+export function widgetCanvasSelection(
+  regionId: string,
+  widgetIndex: number,
+  widgetId?: string,
+): LayoutCanvasSelection {
+  return widgetId
+    ? { kind: "widget", regionId, widgetIndex, widgetId }
+    : { kind: "widget", regionId, widgetIndex };
+}
+
+export function canvasSelectionsEqual(
+  a: LayoutCanvasSelection | null | undefined,
+  b: LayoutCanvasSelection | null | undefined,
+): boolean {
+  if (a == null || b == null) return a == null && b == null;
+  if (a.kind !== b.kind || a.regionId !== b.regionId) return false;
+  if (a.kind === "widget" && b.kind === "widget") {
+    if (a.widgetId !== undefined || b.widgetId !== undefined) {
+      return a.widgetId === b.widgetId;
+    }
+    return a.widgetIndex === b.widgetIndex;
+  }
+  return a.kind === "region" && b.kind === "region";
+}
+
+/**
+ * Path of the region with {@code regionId} ({@code []} for the root region
+ * itself), or {@code null} when no region carries that id.
+ */
+export function findRegionPathById(
+  root: LayoutRegion,
+  regionId: string,
+): number[] | null {
+  if (!regionId) return null;
+  if (root.regionId === regionId) return [];
+  const row = flattenRegions(root).find(
+    (candidate) => candidate.region.regionId === regionId,
+  );
+  return row ? [...row.path] : null;
+}
+
+export interface ResolvedCanvasSelection {
+  readonly path: number[];
+  readonly widgetIndex?: number;
+}
+
+/**
+ * Resolve a canvas selection against a concrete layout. Returns {@code null}
+ * when the region (or widget index) no longer exists — e.g. after undo or
+ * region removal — so views can drop stale highlights.
+ */
+export function resolveCanvasSelection(
+  layout: PageTemplateLayout,
+  selection: LayoutCanvasSelection,
+): ResolvedCanvasSelection | null {
+  const path = findRegionPathById(layout.rootRegion, selection.regionId);
+  if (!path) return null;
+  if (selection.kind === "region") {
+    return { path };
+  }
+  const widgets = widgetsForRegion(layout, selection.regionId);
+  if (selection.widgetId !== undefined) {
+    const foundIndex = widgets.findIndex(
+      (widget) => widget.id === selection.widgetId,
+    );
+    return foundIndex >= 0 ? { path, widgetIndex: foundIndex } : null;
+  }
+  if (
+    selection.widgetIndex < 0 ||
+    selection.widgetIndex >= widgets.length
+  ) {
+    return null;
+  }
+  return { path, widgetIndex: selection.widgetIndex };
+}
