@@ -278,6 +278,14 @@ describe("authMfaApi", () => {
             createdAt: 1795046400500,
             lastUsedAt: "2026-11-21T00:00:00Z",
           },
+          {
+            // Out-of-range epochs normalize to null instead of throwing.
+            passkeyId: "pk-bad",
+            label: "Bad Epoch",
+            backupState: false,
+            createdAt: 1e20,
+            lastUsedAt: [1e20, 0],
+          },
         ],
         canDeleteLastPasskey: true,
       },
@@ -288,5 +296,7 @@ describe("authMfaApi", () => {
     expect(list.passkeys[0].lastUsedAt).toBe("2026-11-21T00:00:00.000Z");
     expect(list.passkeys[1].createdAt).toBe("2026-11-19T00:00:00.500Z");
     expect(list.passkeys[1].lastUsedAt).toBe("2026-11-21T00:00:00Z");
+    expect(list.passkeys[2].createdAt).toBeNull();
+    expect(list.passkeys[2].lastUsedAt).toBeNull();
   });
 });
