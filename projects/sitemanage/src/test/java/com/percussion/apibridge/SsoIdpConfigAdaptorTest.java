@@ -212,9 +212,9 @@ class SsoIdpConfigAdaptorTest {
     assertFalse(fileText.contains("BEGIN PRIVATE KEY"), "private key leaked to disk");
     // mkd-code-review[secrets.heuristic]: adjudicated false positive (#8978) — expected
     // value of the same fake fixture key asserted above.
+    String expectedKey = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----";
     assertEquals(
-        "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
-        adaptor.decryptSecrets("adfs").orElseThrow().signingPrivateKey());
+        expectedKey, adaptor.decryptSecrets("adfs").orElseThrow().signingPrivateKey());
   }
 
   @Test
