@@ -2572,7 +2572,7 @@
       <tuv xml:lang="pt"><seg>itálico</seg></tuv>
       <tuv xml:lang="te"><seg>ఇటాలిక్</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>斜體</seg></tuv>
-    <tuv xml:lang="ru"><seg>Курсив</seg></tuv><tuv xml:lang="he"><seg>נטוי</seg></tuv><tuv xml:lang="uk"><seg>Курсив</seg></tuv><tuv xml:lang="lou"><seg>Italic</seg></tuv><tuv xml:lang="pl"><seg>italski</seg></tuv><tuv xml:lang="tr"><seg>İtalik</seg></tuv><tuv xml:lang="zh-cn"><seg>斜体</seg></tuv><tuv xml:lang="ja-jp"><seg>イタリック</seg></tuv><tuv xml:lang="nb"><seg>Kursiv</seg></tuv><tuv xml:lang="sv"><seg>Kursiv</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Курсив</seg></tuv><tuv xml:lang="he"><seg>נטוי</seg></tuv><tuv xml:lang="uk"><seg>Курсив</seg></tuv><tuv xml:lang="lou"><seg>Italic</seg></tuv><tuv xml:lang="pl"><seg>Kursywa</seg></tuv><tuv xml:lang="tr"><seg>İtalik</seg></tuv><tuv xml:lang="zh-cn"><seg>斜体</seg></tuv><tuv xml:lang="ja-jp"><seg>イタリック</seg></tuv><tuv xml:lang="nb"><seg>Kursiv</seg></tuv><tuv xml:lang="sv"><seg>Kursiv</seg></tuv></tu>
     <tu tuid="com.percussion.cx.PSDisplayOptionsDialog$OptionsPanel@Main_Display_Options.Text color:">
       <tuv xml:lang="en-us"><seg>Text color:</seg></tuv>
       <tuv xml:lang="ar"><seg>لون النص:</seg></tuv>
@@ -2642,7 +2642,7 @@
       <tuv xml:lang="pt"><seg>itálico</seg></tuv>
       <tuv xml:lang="te"><seg>ఇటాలిక్</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>斜體</seg></tuv>
-    <tuv xml:lang="ru"><seg>Курсив</seg></tuv><tuv xml:lang="he"><seg>נטוי</seg></tuv><tuv xml:lang="uk"><seg>Курсив</seg></tuv><tuv xml:lang="lou"><seg>Italic</seg></tuv><tuv xml:lang="pl"><seg>italski</seg></tuv><tuv xml:lang="tr"><seg>İtalik</seg></tuv><tuv xml:lang="zh-cn"><seg>斜体</seg></tuv><tuv xml:lang="ja-jp"><seg>イタリック</seg></tuv><tuv xml:lang="nb"><seg>Kursiv</seg></tuv><tuv xml:lang="sv"><seg>Kursiv</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Курсив</seg></tuv><tuv xml:lang="he"><seg>נטוי</seg></tuv><tuv xml:lang="uk"><seg>Курсив</seg></tuv><tuv xml:lang="lou"><seg>Italic</seg></tuv><tuv xml:lang="pl"><seg>Kursywa</seg></tuv><tuv xml:lang="tr"><seg>İtalik</seg></tuv><tuv xml:lang="zh-cn"><seg>斜体</seg></tuv><tuv xml:lang="ja-jp"><seg>イタリック</seg></tuv><tuv xml:lang="nb"><seg>Kursiv</seg></tuv><tuv xml:lang="sv"><seg>Kursiv</seg></tuv></tu>
     <tu tuid="com.percussion.cx.PSDisplayOptionsDialog$OptionsPanel@Menu_Options.Text color:">
       <tuv xml:lang="en-us"><seg>Text color:</seg></tuv>
       <tuv xml:lang="ar"><seg>لون النص:</seg></tuv>
@@ -2919,18 +2919,18 @@
     <tuv xml:lang="ru"><seg>Редактор выбора полей</seg></tuv><tuv xml:lang="he"><seg>עורך בחירת שדות</seg></tuv><tuv xml:lang="uk"><seg>Редактор вибору полів</seg></tuv><tuv xml:lang="lou"><seg>Field Selection Editor</seg></tuv><tuv xml:lang="pl"><seg>Edytor wyboru pola</seg></tuv><tuv xml:lang="tr"><seg>Alan Seçimi Düzenleyicisi</seg></tuv><tuv xml:lang="zh-cn"><seg>字段选择编辑器</seg></tuv><tuv xml:lang="ja-jp"><seg>フィールド選択エディター</seg></tuv><tuv xml:lang="nb"><seg>Feltvalgsredigerer</seg></tuv><tuv xml:lang="sv"><seg>Fältvalsredigerare</seg></tuv></tu>
     <tu tuid="com.percussion.search.ui.PSFieldSelectionEditorDialog@Apply">
       <tuv xml:lang="en-us"><seg>Apply</seg></tuv>
-      <tuv xml:lang="ar"><seg>يتقدم</seg></tuv>
-      <tuv xml:lang="bn"><seg>আবেদন করুন</seg></tuv>
+      <tuv xml:lang="ar"><seg>تطبيق</seg></tuv>
+      <tuv xml:lang="bn"><seg>প্রয়োগ করুন</seg></tuv>
       <tuv xml:lang="de"><seg>Anwenden</seg></tuv>
       <tuv xml:lang="es"><seg>Aplicar</seg></tuv>
       <tuv xml:lang="fr"><seg>Appliquer</seg></tuv>
-      <tuv xml:lang="hi"><seg>आवेदन करना</seg></tuv>
-      <tuv xml:lang="it"><seg>Fare domanda a</seg></tuv>
+      <tuv xml:lang="hi"><seg>लागू करना</seg></tuv>
+      <tuv xml:lang="it"><seg>Applica</seg></tuv>
       <tuv xml:lang="nl"><seg>Toepassen</seg></tuv>
       <tuv xml:lang="pt"><seg>Aplicar</seg></tuv>
-      <tuv xml:lang="te"><seg>దరఖాస్తు చేసుకోండి</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>申請</seg></tuv>
-    <tuv xml:lang="ru"><seg>Применять</seg></tuv><tuv xml:lang="he"><seg>לִפְנוֹת</seg></tuv><tuv xml:lang="uk"><seg>Застосувати</seg></tuv><tuv xml:lang="lou"><seg>Aplike</seg></tuv><tuv xml:lang="pl"><seg>Stosować</seg></tuv><tuv xml:lang="tr"><seg>Uygula</seg></tuv><tuv xml:lang="zh-cn"><seg>申请</seg></tuv><tuv xml:lang="ja-jp"><seg>適用する</seg></tuv><tuv xml:lang="nb"><seg>Søke</seg></tuv><tuv xml:lang="sv"><seg>Tillämpas</seg></tuv></tu>
+      <tuv xml:lang="te"><seg>వర్తింపజేయండి</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>應用</seg></tuv>
+    <tuv xml:lang="ru"><seg>Применять</seg></tuv><tuv xml:lang="he"><seg>החל</seg></tuv><tuv xml:lang="uk"><seg>Застосувати</seg></tuv><tuv xml:lang="lou"><seg>Aplike</seg></tuv><tuv xml:lang="pl"><seg>Stosować</seg></tuv><tuv xml:lang="tr"><seg>Uygula</seg></tuv><tuv xml:lang="zh-cn"><seg>应用</seg></tuv><tuv xml:lang="ja-jp"><seg>適用する</seg></tuv><tuv xml:lang="nb"><seg>Bruk</seg></tuv><tuv xml:lang="sv"><seg>Verkställ</seg></tuv></tu>
     <tu tuid="com.percussion.search.ui.PSFieldSelectionEditorDialog@Category">
       <tuv xml:lang="en-us"><seg>Category</seg></tuv>
       <tuv xml:lang="ar"><seg>فئة</seg></tuv>
@@ -3085,14 +3085,14 @@
       <tuv xml:lang="ar"><seg>إزالة</seg></tuv>
       <tuv xml:lang="bn"><seg>সরান</seg></tuv>
       <tuv xml:lang="de"><seg>Entfernen</seg></tuv>
-      <tuv xml:lang="es"><seg>Remover</seg></tuv>
+      <tuv xml:lang="es"><seg>Eliminar</seg></tuv>
       <tuv xml:lang="fr"><seg>Retirer</seg></tuv>
       <tuv xml:lang="hi"><seg>निकालना</seg></tuv>
       <tuv xml:lang="it"><seg>Rimuovere</seg></tuv>
       <tuv xml:lang="nl"><seg>Verwijderen</seg></tuv>
       <tuv xml:lang="pt"><seg>Remover</seg></tuv>
-      <tuv xml:lang="te"><seg>తొలగించు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>消除</seg></tuv>
+      <tuv xml:lang="te"><seg>తీసివేయండి</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>移除</seg></tuv>
     <tuv xml:lang="ru"><seg>Удалять</seg></tuv><tuv xml:lang="he"><seg>לְהַסִיר</seg></tuv><tuv xml:lang="uk"><seg>видалити</seg></tuv><tuv xml:lang="lou"><seg>Wété</seg></tuv><tuv xml:lang="pl"><seg>Usunąć</seg></tuv><tuv xml:lang="tr"><seg>Kaldırmak</seg></tuv><tuv xml:lang="zh-cn"><seg>移除</seg></tuv><tuv xml:lang="ja-jp"><seg>取り除く</seg></tuv><tuv xml:lang="nb"><seg>Fjerne</seg></tuv><tuv xml:lang="sv"><seg>Ta bort</seg></tuv></tu>
     <tu tuid="com.percussion.search.ui.PSFieldSelectionEditorDialog@Ascending">
       <tuv xml:lang="en-us"><seg>Ascending</seg></tuv>
@@ -4016,14 +4016,14 @@
       <tuv xml:lang="ar"><seg>إزالة</seg></tuv>
       <tuv xml:lang="bn"><seg>সরান</seg></tuv>
       <tuv xml:lang="de"><seg>Entfernen</seg></tuv>
-      <tuv xml:lang="es"><seg>Remover</seg></tuv>
+      <tuv xml:lang="es"><seg>Eliminar</seg></tuv>
       <tuv xml:lang="fr"><seg>Retirer</seg></tuv>
       <tuv xml:lang="hi"><seg>निकालना</seg></tuv>
       <tuv xml:lang="it"><seg>Rimuovere</seg></tuv>
       <tuv xml:lang="nl"><seg>Verwijderen</seg></tuv>
       <tuv xml:lang="pt"><seg>Remover</seg></tuv>
-      <tuv xml:lang="te"><seg>తొలగించు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>消除</seg></tuv>
+      <tuv xml:lang="te"><seg>తీసివేయండి</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>移除</seg></tuv>
     <tuv xml:lang="ru"><seg>Удалять</seg></tuv><tuv xml:lang="he"><seg>לְהַסִיר</seg></tuv><tuv xml:lang="uk"><seg>видалити</seg></tuv><tuv xml:lang="lou"><seg>Wété</seg></tuv><tuv xml:lang="pl"><seg>Usunąć</seg></tuv><tuv xml:lang="tr"><seg>Kaldırmak</seg></tuv><tuv xml:lang="zh-cn"><seg>移除</seg></tuv><tuv xml:lang="ja-jp"><seg>取り除く</seg></tuv><tuv xml:lang="nb"><seg>Fjerne</seg></tuv><tuv xml:lang="sv"><seg>Ta bort</seg></tuv></tu>
     <tu tuid="com.percussion.cx.PSFolderAclEditorDialog@Folder ACL List Entry Editor">
       <tuv xml:lang="en-us"><seg>Folder ACL List Entry Editor</seg></tuv>
@@ -4928,18 +4928,18 @@ Vill du se felloggen nu?</seg></tuv></tu>
     <tuv xml:lang="ru"><seg>ХОРОШО</seg></tuv><tuv xml:lang="he"><seg>בְּסֵדֶר</seg></tuv><tuv xml:lang="uk"><seg>добре</seg></tuv><tuv xml:lang="lou"><seg>OK</seg></tuv><tuv xml:lang="pl"><seg>OK</seg></tuv><tuv xml:lang="tr"><seg>TAMAM</seg></tuv><tuv xml:lang="zh-cn"><seg>好的</seg></tuv><tuv xml:lang="ja-jp"><seg>わかりました</seg></tuv><tuv xml:lang="nb"><seg>OK</seg></tuv><tuv xml:lang="sv"><seg>OK</seg></tuv></tu>
     <tu tuid="com.percussion.guitools.UTStandardCommandPanel@Apply">
       <tuv xml:lang="en-us"><seg>Apply</seg></tuv>
-      <tuv xml:lang="ar"><seg>يتقدم</seg></tuv>
-      <tuv xml:lang="bn"><seg>আবেদন করুন</seg></tuv>
+      <tuv xml:lang="ar"><seg>تطبيق</seg></tuv>
+      <tuv xml:lang="bn"><seg>প্রয়োগ করুন</seg></tuv>
       <tuv xml:lang="de"><seg>Anwenden</seg></tuv>
       <tuv xml:lang="es"><seg>Aplicar</seg></tuv>
       <tuv xml:lang="fr"><seg>Appliquer</seg></tuv>
-      <tuv xml:lang="hi"><seg>आवेदन करना</seg></tuv>
-      <tuv xml:lang="it"><seg>Fare domanda a</seg></tuv>
+      <tuv xml:lang="hi"><seg>लागू करना</seg></tuv>
+      <tuv xml:lang="it"><seg>Applica</seg></tuv>
       <tuv xml:lang="nl"><seg>Toepassen</seg></tuv>
       <tuv xml:lang="pt"><seg>Aplicar</seg></tuv>
-      <tuv xml:lang="te"><seg>దరఖాస్తు చేసుకోండి</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>申請</seg></tuv>
-    <tuv xml:lang="ru"><seg>Применять</seg></tuv><tuv xml:lang="he"><seg>לִפְנוֹת</seg></tuv><tuv xml:lang="uk"><seg>Застосувати</seg></tuv><tuv xml:lang="lou"><seg>Aplike</seg></tuv><tuv xml:lang="pl"><seg>Stosować</seg></tuv><tuv xml:lang="tr"><seg>Uygula</seg></tuv><tuv xml:lang="zh-cn"><seg>申请</seg></tuv><tuv xml:lang="ja-jp"><seg>適用する</seg></tuv><tuv xml:lang="nb"><seg>Søke</seg></tuv><tuv xml:lang="sv"><seg>Tillämpas</seg></tuv></tu>
+      <tuv xml:lang="te"><seg>వర్తింపజేయండి</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>應用</seg></tuv>
+    <tuv xml:lang="ru"><seg>Применять</seg></tuv><tuv xml:lang="he"><seg>החל</seg></tuv><tuv xml:lang="uk"><seg>Застосувати</seg></tuv><tuv xml:lang="lou"><seg>Aplike</seg></tuv><tuv xml:lang="pl"><seg>Stosować</seg></tuv><tuv xml:lang="tr"><seg>Uygula</seg></tuv><tuv xml:lang="zh-cn"><seg>应用</seg></tuv><tuv xml:lang="ja-jp"><seg>適用する</seg></tuv><tuv xml:lang="nb"><seg>Bruk</seg></tuv><tuv xml:lang="sv"><seg>Verkställ</seg></tuv></tu>
     <tu tuid="com.percussion.guitools.UTStandardCommandPanel@Cancel">
       <tuv xml:lang="en-us"><seg>Cancel</seg></tuv>
       <tuv xml:lang="ar"><seg>إلغاء</seg></tuv>
