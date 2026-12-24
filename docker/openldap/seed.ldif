@@ -1,0 +1,65 @@
+# Deterministic OpenLDAP seed fixtures for the QA automation Docker stack
+# (issue #9026).
+#
+# Bootstrap: the osixia/openldap image creates the base entry
+#   dc=percussion,dc=local
+# and the manager account
+#   cn=admin,dc=percussion,dc=local
+# from LDAP_DOMAIN / LDAP_ADMIN_PASSWORD before applying this custom LDIF
+# (mounted under /container/service/slapd/assets/config/bootstrap/ldif/custom).
+#
+# Test-only fixture credentials (never reuse outside the QA stack):
+#   cn=admin,dc=percussion,dc=local   / qa-ldap-admin-pass  (LDAP_ADMIN_PASSWORD)
+#   uid=qa.ldap.user,ou=users,...     / qa-ldap-user-pass
+#   uid=qa.ldap.editor,ou=users,...   / qa-ldap-editor-pass
+
+dn: ou=users,dc=percussion,dc=local
+objectClass: top
+objectClass: organizationalUnit
+ou: users
+
+dn: ou=groups,dc=percussion,dc=local
+objectClass: top
+objectClass: organizationalUnit
+ou: groups
+
+dn: uid=qa.ldap.user,ou=users,dc=percussion,dc=local
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+uid: qa.ldap.user
+givenName: QA
+sn: LdapUser
+cn: QA LdapUser
+displayName: QA LDAP User
+mail: qa.ldap.user@percussion.local
+userPassword: qa-ldap-user-pass
+
+dn: uid=qa.ldap.editor,ou=users,dc=percussion,dc=local
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+uid: qa.ldap.editor
+givenName: QA
+sn: LdapEditor
+cn: QA LdapEditor
+displayName: QA LDAP Editor
+mail: qa.ldap.editor@percussion.local
+userPassword: qa-ldap-editor-pass
+
+dn: cn=qa-ldap-users,ou=groups,dc=percussion,dc=local
+objectClass: top
+objectClass: groupOfNames
+cn: qa-ldap-users
+description: QA LDAP lookup group for directory import tests
+member: uid=qa.ldap.user,ou=users,dc=percussion,dc=local
+member: uid=qa.ldap.editor,ou=users,dc=percussion,dc=local
+
+dn: cn=qa-ldap-admins,ou=groups,dc=percussion,dc=local
+objectClass: top
+objectClass: groupOfNames
+cn: qa-ldap-admins
+description: QA LDAP admin role mapping group
+member: uid=qa.ldap.user,ou=users,dc=percussion,dc=local

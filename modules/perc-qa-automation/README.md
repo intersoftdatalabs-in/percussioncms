@@ -834,6 +834,53 @@ https://127.0.0.1:<https-port>/`. For hostname-URL access
 `127.0.0.1` in the host `/etc/hosts`; the IP-based banner URLs need no
 host edits (IP SANs on the cert).
 
+### OpenLDAP directory fixture (#9026)
+
+`qa-up --with-openldap` adds a stock `osixia/openldap:1.5.0` sidecar on
+`perc-matrix-net` seeded from `docker/openldap/seed.ldif` (deterministic
+base DN, manager, users, and groups) so LDAP configuration, bind/search,
+user lookup, and auth flows can be verified against a real directory
+server. The container is unprivileged (no `--privileged`, host
+namespaces, devices, or `/dev` / `/sys/fs/cgroup` mounts). Compose
+profile alternative: `docker compose --profile openldap up -d openldap`
+(service `openldap`, container `percussion-openldap`, host port
+`QA_LDAP_HOST_PORT` default `1389`).
+
+| Item | Value |
+|------|-------|
+| Sidecar | `perc-matrix-openldap-h2[-suffix]` on `perc-matrix-net` (stock image, no image build); compose service `openldap` (`container_name: percussion-openldap`, profile `openldap`) |
+| Seed LDIF | `docker/openldap/seed.ldif` (bind-mounted read-only under bootstrap `custom/`; `--copy-service`) |
+| Base / manager | `dc=percussion,dc=local` / `cn=admin,dc=percussion,dc=local` / `qa-ldap-admin-pass` (test-only fixture; `QA_LDAP_ADMIN_PASSWORD` overrides the sidecar manager password) |
+| Seed users / groups | `uid=qa.ldap.user` (`qa-ldap-user-pass`) and `uid=qa.ldap.editor` (`qa-ldap-editor-pass`) under `ou=users`; `cn=qa-ldap-users` (both users) and `cn=qa-ldap-admins` (`qa.ldap.user`) under `ou=groups` |
+| Port | container 389 → host freeport (preferred 1389 when free; `QA_LDAP_HOST_PORT` pins) |
+| Banner | `QA_LDAP_HOST_PORT=`, `LDAP_URL=`, `LDAP_CONTAINER_URL=ldap://<container>:389`, `LDAP_CONTAINER:`, `LDAP_BASE_DN=`, `LDAP_ADMIN_DN=`, `LDAP_SEED_USER_DN=`, `LDAP_SEED_LDIF=` |
+| Playwright spec | `frontend/tests/ldap-openldap-integration.spec.js` (tags `@ldap` `@openldap` `@ldap-integration`) |
+
+```bash
+# Sidecar with the QA cell:
+python docker/scripts/perc-devctl.py qa-up --with-openldap
+# → QA_LDAP_HOST_PORT=<port> LDAP_URL=ldap://127.0.0.1:<port>
+# → LDAP_CONTAINER:perc-matrix-openldap-h2
+
+# Compose profile alternative (no QA cell):
+docker compose --profile openldap up -d openldap
+# Then set QA_LDAP_CONTAINER=percussion-openldap QA_LDAP_HOST_PORT=1389
+
+cd modules/perc-qa-automation/frontend
+QA_LDAP_HOST_PORT=<port> \
+  npm run test:surface -- --path tests/ldap-openldap-integration.spec.js
+python ../../docker/scripts/perc-devctl.py qa-down
+```
+
+The spec runs real `ldapsearch` / `ldapwhoami` bind/search/auth probes
+inside the sidecar and a peer-container network probe, with no route
+stubs (complementing the mocked dialog contract in
+`admin-ldap-import.spec.js`, #8679). It skips cleanly by name when no
+`QA_LDAP_HOST_PORT` / `LDAP_URL` / `QA_LDAP_CONTAINER` env is present or
+the sidecar container is not running, so CMS-only QA cells and non-LDAP
+suites are unaffected. `qa-health --with-openldap` gates the sidecar
+(health + bind/search), and `qa-down` removes it best-effort.
+
 ### DTS dynamic interaction matrix (#6241 / parent #6238)
 
 US3 operator proof that every DTS-backed service answers its round-trip:
