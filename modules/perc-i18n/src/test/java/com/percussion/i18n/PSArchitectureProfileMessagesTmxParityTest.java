@@ -405,9 +405,6 @@ public class PSArchitectureProfileMessagesTmxParityTest {
 
   private static void assertPinnedSense(
       Map<String, Map<String, String>> segsByTuid, String tuid, String lang, String expected) {
-    if (expected == null) {
-      return;
-    }
     Map<String, String> segs = segsByTuid.get(tuid);
     assertNotNull(segs, "Pinned TU missing from CmsUi.tmx: " + tuid);
     assertEquals(
