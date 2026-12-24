@@ -510,9 +510,9 @@
       <tuv xml:lang="hi"><seg>सक्रिय</seg></tuv>
       <tuv xml:lang="it"><seg>Abilitato</seg></tuv>
       <tuv xml:lang="nl"><seg>Ingeschakeld</seg></tuv>
-      <tuv xml:lang="te"><seg>ప్రారంభించబడింది</seg></tuv>
+      <tuv xml:lang="te"><seg>ఎనేబుల్ చేయబడింది</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>啟用</seg></tuv>
-    <tuv xml:lang="ru"><seg>Включено</seg></tuv><tuv xml:lang="he"><seg>מופעל</seg></tuv><tuv xml:lang="uk"><seg>Увімкнено</seg></tuv><tuv xml:lang="lou"><seg>Aktivé</seg></tuv><tuv xml:lang="pl"><seg>Włączony</seg></tuv><tuv xml:lang="tr"><seg>Etkinleştirilmiş</seg></tuv><tuv xml:lang="de"><seg>Ermöglicht</seg></tuv><tuv xml:lang="zh-cn"><seg>启用</seg></tuv><tuv xml:lang="ja-jp"><seg>有効</seg></tuv><tuv xml:lang="nb"><seg>Aktivert</seg></tuv><tuv xml:lang="pt"><seg>Habilitado</seg></tuv><tuv xml:lang="sv"><seg>Aktiverad</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Включено</seg></tuv><tuv xml:lang="he"><seg>מופעל</seg></tuv><tuv xml:lang="uk"><seg>Увімкнено</seg></tuv><tuv xml:lang="lou"><seg>Aktivé</seg></tuv><tuv xml:lang="pl"><seg>Włączony</seg></tuv><tuv xml:lang="tr"><seg>Etkinleştirilmiş</seg></tuv><tuv xml:lang="de"><seg>Aktiviert</seg></tuv><tuv xml:lang="zh-cn"><seg>启用</seg></tuv><tuv xml:lang="ja-jp"><seg>有効</seg></tuv><tuv xml:lang="nb"><seg>Aktivert</seg></tuv><tuv xml:lang="pt"><seg>Habilitado</seg></tuv><tuv xml:lang="sv"><seg>Aktiverad</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Save content type">
       <tuv xml:lang="en-us"><seg>Save content type</seg></tuv>
       <tuv xml:lang="ar"><seg>حفظ نوع المحتوى</seg></tuv>
@@ -4156,7 +4156,7 @@
       <tuv xml:lang="nl"><seg>Systeem</seg></tuv>
       <tuv xml:lang="te"><seg>వ్యవస్థ</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>系統</seg></tuv>
-    <tuv xml:lang="ru"><seg>Система</seg></tuv><tuv xml:lang="he"><seg>מַעֲרֶכֶת</seg></tuv><tuv xml:lang="uk"><seg>система</seg></tuv><tuv xml:lang="lou"><seg>System</seg></tuv><tuv xml:lang="pl"><seg>System</seg></tuv><tuv xml:lang="tr"><seg>Sistem</seg></tuv><tuv xml:lang="de"><seg>System</seg></tuv><tuv xml:lang="zh-cn"><seg>系统</seg></tuv><tuv xml:lang="ja-jp"><seg>システム</seg></tuv><tuv xml:lang="nb"><seg>System</seg></tuv><tuv xml:lang="pt"><seg>Sistema</seg></tuv><tuv xml:lang="sv"><seg>System</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Система</seg></tuv><tuv xml:lang="he"><seg>מַעֲרֶכֶת</seg></tuv><tuv xml:lang="uk"><seg>Система</seg></tuv><tuv xml:lang="lou"><seg>System</seg></tuv><tuv xml:lang="pl"><seg>System</seg></tuv><tuv xml:lang="tr"><seg>Sistem</seg></tuv><tuv xml:lang="de"><seg>System</seg></tuv><tuv xml:lang="zh-cn"><seg>系统</seg></tuv><tuv xml:lang="ja-jp"><seg>システム</seg></tuv><tuv xml:lang="nb"><seg>System</seg></tuv><tuv xml:lang="pt"><seg>Sistema</seg></tuv><tuv xml:lang="sv"><seg>System</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Loading relationship type…">
       <tuv xml:lang="en-us"><seg>Loading relationship type…</seg></tuv>
       <tuv xml:lang="ar"><seg>جارٍ تحميل نوع العلاقة…</seg></tuv>
@@ -12624,7 +12624,7 @@
     <tuv xml:lang="ar"><seg>تم إنشاء تطبيق خط أنابيب فارغ.</seg></tuv><tuv xml:lang="bn"><seg>খালি পাইপলাইন অ্যাপ্লিকেশন তৈরি করা হয়েছে.</seg></tuv><tuv xml:lang="de"><seg>Leere Pipeline-Anwendung erstellt.</seg></tuv><tuv xml:lang="es"><seg>Se creó una aplicación de canalización en blanco.</seg></tuv><tuv xml:lang="fr"><seg>Application de pipeline vide créée.</seg></tuv><tuv xml:lang="he"><seg>יישום צינור ריק נוצר.</seg></tuv><tuv xml:lang="hi"><seg>रिक्त पाइपलाइन अनुप्रयोग बनाया गया.</seg></tuv><tuv xml:lang="it"><seg>Applicazione pipeline vuota creata.</seg></tuv><tuv xml:lang="ja-jp"><seg>空のパイプライン アプリケーションが作成されました。</seg></tuv><tuv xml:lang="lou"><seg>Blank pipeline application created.</seg></tuv><tuv xml:lang="nb"><seg>Tom pipeline-applikasjon opprettet.</seg></tuv><tuv xml:lang="nl"><seg>Lege pijplijntoepassing gemaakt.</seg></tuv><tuv xml:lang="pl"><seg>Utworzono pustą aplikację potokową.</seg></tuv><tuv xml:lang="pt"><seg>Aplicativo de pipeline em branco criado.</seg></tuv><tuv xml:lang="ru"><seg>Создано пустое приложение конвейера.</seg></tuv><tuv xml:lang="sv"><seg>Tom pipeline-applikation skapad.</seg></tuv><tuv xml:lang="te"><seg>ఖాళీ పైప్‌లైన్ అప్లికేషన్ సృష్టించబడింది.</seg></tuv><tuv xml:lang="tr"><seg>Boş ardışık düzen uygulaması oluşturuldu.</seg></tuv><tuv xml:lang="uk"><seg>Створено пусту конвеєрну програму.</seg></tuv><tuv xml:lang="zh-cn"><seg>创建空白管道应用程序。</seg></tuv><tuv xml:lang="zh-tw"><seg>創建空白管道應用程序。</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Body">
       <tuv xml:lang="en-us"><seg>Body</seg></tuv>
-    <tuv xml:lang="ar"><seg>جسم</seg></tuv><tuv xml:lang="bn"><seg>শরীর</seg></tuv><tuv xml:lang="de"><seg>Körper</seg></tuv><tuv xml:lang="es"><seg>Cuerpo</seg></tuv><tuv xml:lang="fr"><seg>Corps</seg></tuv><tuv xml:lang="he"><seg>גוּף</seg></tuv><tuv xml:lang="hi"><seg>शरीर</seg></tuv><tuv xml:lang="it"><seg>Corpo</seg></tuv><tuv xml:lang="ja-jp"><seg>体</seg></tuv><tuv xml:lang="lou"><seg>Body</seg></tuv><tuv xml:lang="nb"><seg>Kropp</seg></tuv><tuv xml:lang="nl"><seg>Lichaam</seg></tuv><tuv xml:lang="pl"><seg>Ciało</seg></tuv><tuv xml:lang="pt"><seg>Corpo</seg></tuv><tuv xml:lang="ru"><seg>Тело</seg></tuv><tuv xml:lang="sv"><seg>Kropp</seg></tuv><tuv xml:lang="te"><seg>శరీరం</seg></tuv><tuv xml:lang="tr"><seg>Vücut</seg></tuv><tuv xml:lang="uk"><seg>Тіло</seg></tuv><tuv xml:lang="zh-cn"><seg>身体</seg></tuv><tuv xml:lang="zh-tw"><seg>身體</seg></tuv></tu>
+    <tuv xml:lang="ar"><seg>نص الرسالة</seg></tuv><tuv xml:lang="bn"><seg>বার্তার মূল অংশ</seg></tuv><tuv xml:lang="de"><seg>Inhalt</seg></tuv><tuv xml:lang="es"><seg>Cuerpo del mensaje</seg></tuv><tuv xml:lang="fr"><seg>Corps du message</seg></tuv><tuv xml:lang="he"><seg>גוף ההודעה</seg></tuv><tuv xml:lang="hi"><seg>संदेश का मुख्य भाग</seg></tuv><tuv xml:lang="it"><seg>Corpo del messaggio</seg></tuv><tuv xml:lang="ja-jp"><seg>本文</seg></tuv><tuv xml:lang="lou"><seg>Body</seg></tuv><tuv xml:lang="nb"><seg>Brødtekst</seg></tuv><tuv xml:lang="nl"><seg>Berichttekst</seg></tuv><tuv xml:lang="pl"><seg>Treść</seg></tuv><tuv xml:lang="pt"><seg>Corpo da mensagem</seg></tuv><tuv xml:lang="ru"><seg>Текст сообщения</seg></tuv><tuv xml:lang="sv"><seg>Brödtext</seg></tuv><tuv xml:lang="te"><seg>సందేశం ముఖ్యభాగం</seg></tuv><tuv xml:lang="tr"><seg>İleti gövdesi</seg></tuv><tuv xml:lang="uk"><seg>Тіло повідомлення</seg></tuv><tuv xml:lang="zh-cn"><seg>正文</seg></tuv><tuv xml:lang="zh-tw"><seg>內文</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Branch">
       <tuv xml:lang="en-us"><seg>Branch</seg></tuv>
     <tuv xml:lang="ar"><seg>فرع</seg></tuv><tuv xml:lang="bn"><seg>শাখা</seg></tuv><tuv xml:lang="de"><seg>Zweig</seg></tuv><tuv xml:lang="es"><seg>Rama</seg></tuv><tuv xml:lang="fr"><seg>Bifurquer</seg></tuv><tuv xml:lang="he"><seg>עָנָף</seg></tuv><tuv xml:lang="hi"><seg>शाखा</seg></tuv><tuv xml:lang="it"><seg>Ramo</seg></tuv><tuv xml:lang="ja-jp"><seg>支店</seg></tuv><tuv xml:lang="lou"><seg>Branch</seg></tuv><tuv xml:lang="nb"><seg>gren</seg></tuv><tuv xml:lang="nl"><seg>Tak</seg></tuv><tuv xml:lang="pl"><seg>Oddział</seg></tuv><tuv xml:lang="pt"><seg>Filial</seg></tuv><tuv xml:lang="ru"><seg>Ветвь</seg></tuv><tuv xml:lang="sv"><seg>Gren</seg></tuv><tuv xml:lang="te"><seg>శాఖ</seg></tuv><tuv xml:lang="tr"><seg>Dal</seg></tuv><tuv xml:lang="uk"><seg>Відділення</seg></tuv><tuv xml:lang="zh-cn"><seg>分支</seg></tuv><tuv xml:lang="zh-tw"><seg>分支</seg></tuv></tu>
@@ -14898,27 +14898,27 @@
     </tu>
     <tu tuid="perc.ui.developer@Command">
       <tuv xml:lang="en-us"><seg>Command</seg></tuv>
-      <tuv xml:lang="ar"><seg>أمر القائمة</seg></tuv>
-      <tuv xml:lang="bn"><seg>মেনু কমান্ড</seg></tuv>
-      <tuv xml:lang="de"><seg>Menübefehl</seg></tuv>
-      <tuv xml:lang="es"><seg>Comando de menú</seg></tuv>
-      <tuv xml:lang="fr"><seg>Commande de menu</seg></tuv>
-      <tuv xml:lang="he"><seg>פקודת תפריט</seg></tuv>
-      <tuv xml:lang="hi"><seg>मेनू आदेश</seg></tuv>
-      <tuv xml:lang="it"><seg>Comando del menu</seg></tuv>
-      <tuv xml:lang="ja-jp"><seg>メニューコマンド</seg></tuv>
+      <tuv xml:lang="ar"><seg>الأمر</seg></tuv>
+      <tuv xml:lang="bn"><seg>কমান্ড</seg></tuv>
+      <tuv xml:lang="de"><seg>Befehl</seg></tuv>
+      <tuv xml:lang="es"><seg>Comando</seg></tuv>
+      <tuv xml:lang="fr"><seg>Commande</seg></tuv>
+      <tuv xml:lang="he"><seg>פקודה</seg></tuv>
+      <tuv xml:lang="hi"><seg>कमांड</seg></tuv>
+      <tuv xml:lang="it"><seg>Comando</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>コマンド</seg></tuv>
       <tuv xml:lang="lou"><seg>Menu command</seg></tuv>
-      <tuv xml:lang="nb"><seg>Menykommando</seg></tuv>
-      <tuv xml:lang="nl"><seg>Menuopdracht</seg></tuv>
-      <tuv xml:lang="pl"><seg>Polecenie menu</seg></tuv>
-      <tuv xml:lang="pt"><seg>Comando de menu</seg></tuv>
-      <tuv xml:lang="ru"><seg>Команда меню</seg></tuv>
-      <tuv xml:lang="sv"><seg>Menykommando</seg></tuv>
-      <tuv xml:lang="te"><seg>మెను కమాండ్</seg></tuv>
-      <tuv xml:lang="tr"><seg>Menü komutu</seg></tuv>
-      <tuv xml:lang="uk"><seg>Команда меню</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>菜单命令</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>菜單命令</seg></tuv>
+      <tuv xml:lang="nb"><seg>Kommando</seg></tuv>
+      <tuv xml:lang="nl"><seg>Opdracht</seg></tuv>
+      <tuv xml:lang="pl"><seg>Polecenie</seg></tuv>
+      <tuv xml:lang="pt"><seg>Comando</seg></tuv>
+      <tuv xml:lang="ru"><seg>Команда</seg></tuv>
+      <tuv xml:lang="sv"><seg>Kommando</seg></tuv>
+      <tuv xml:lang="te"><seg>కమాండ్</seg></tuv>
+      <tuv xml:lang="tr"><seg>Komut</seg></tuv>
+      <tuv xml:lang="uk"><seg>Команда</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>命令</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>命令</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Command handler">
       <tuv xml:lang="en-us"><seg>Command handler</seg></tuv>
@@ -29590,7 +29590,7 @@
       <tuv xml:lang="ar"><seg>جارٍ التصدير…</seg></tuv>
       <tuv xml:lang="bn"><seg>রপ্তানি হচ্ছে...</seg></tuv>
       <tuv xml:lang="de"><seg>Exportieren…</seg></tuv>
-      <tuv xml:lang="es"><seg>Exportador…</seg></tuv>
+      <tuv xml:lang="es"><seg>Exportando…</seg></tuv>
       <tuv xml:lang="fr"><seg>Exporter…</seg></tuv>
       <tuv xml:lang="he"><seg>מייצא...</seg></tuv>
       <tuv xml:lang="hi"><seg>निर्यात हो रहा है...</seg></tuv>
@@ -29599,15 +29599,15 @@
       <tuv xml:lang="lou"><seg>Exporting…</seg></tuv>
       <tuv xml:lang="nb"><seg>Eksporterer …</seg></tuv>
       <tuv xml:lang="nl"><seg>Exporteren…</seg></tuv>
-      <tuv xml:lang="pl"><seg>Eksportuję…</seg></tuv>
-      <tuv xml:lang="pt"><seg>Exportador…</seg></tuv>
+      <tuv xml:lang="pl"><seg>Eksportowanie…</seg></tuv>
+      <tuv xml:lang="pt"><seg>Exportando…</seg></tuv>
       <tuv xml:lang="ru"><seg>Экспорт…</seg></tuv>
       <tuv xml:lang="sv"><seg>Exporterar...</seg></tuv>
       <tuv xml:lang="te"><seg>ఎగుమతి చేస్తోంది...</seg></tuv>
       <tuv xml:lang="tr"><seg>Dışa aktarılıyor…</seg></tuv>
-      <tuv xml:lang="uk"><seg>Експорт…</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>出口…</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>出口…</seg></tuv>
+      <tuv xml:lang="uk"><seg>Експортування…</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>正在导出…</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>正在匯出…</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Extension">
       <tuv xml:lang="en-us"><seg>Extension</seg></tuv>
@@ -38342,8 +38342,8 @@
       <tuv xml:lang="sv"><seg>Meddelande</seg></tuv>
       <tuv xml:lang="te"><seg>సందేశం</seg></tuv>
       <tuv xml:lang="tr"><seg>Mesaj</seg></tuv>
-      <tuv xml:lang="uk"><seg>повідомлення</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>信息</seg></tuv>
+      <tuv xml:lang="uk"><seg>Повідомлення</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>消息</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>訊息</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Method">
@@ -47039,7 +47039,7 @@
       <tuv xml:lang="ar"><seg>إعادة ضبط</seg></tuv>
       <tuv xml:lang="bn"><seg>রিসেট করুন</seg></tuv>
       <tuv xml:lang="de"><seg>Zurücksetzen</seg></tuv>
-      <tuv xml:lang="es"><seg>Reiniciar</seg></tuv>
+      <tuv xml:lang="es"><seg>Restablecer</seg></tuv>
       <tuv xml:lang="fr"><seg>Réinitialiser</seg></tuv>
       <tuv xml:lang="he"><seg>אִתחוּל</seg></tuv>
       <tuv xml:lang="hi"><seg>रीसेट करें</seg></tuv>
@@ -47048,9 +47048,9 @@
       <tuv xml:lang="lou"><seg>Réinitialisé</seg></tuv>
       <tuv xml:lang="nb"><seg>Tilbakestill</seg></tuv>
       <tuv xml:lang="nl"><seg>Opnieuw instellen</seg></tuv>
-      <tuv xml:lang="pl"><seg>Nastawić</seg></tuv>
-      <tuv xml:lang="pt"><seg>Reiniciar</seg></tuv>
-      <tuv xml:lang="ru"><seg>Перезагрузить</seg></tuv>
+      <tuv xml:lang="pl"><seg>Resetuj</seg></tuv>
+      <tuv xml:lang="pt"><seg>Redefinir</seg></tuv>
+      <tuv xml:lang="ru"><seg>Сбросить</seg></tuv>
       <tuv xml:lang="sv"><seg>Återställa</seg></tuv>
       <tuv xml:lang="te"><seg>రీసెట్ చేయండి</seg></tuv>
       <tuv xml:lang="tr"><seg>Sıfırla</seg></tuv>
@@ -47119,8 +47119,8 @@
       <tuv xml:lang="ja-jp"><seg>リソース</seg></tuv>
       <tuv xml:lang="lou"><seg>Resource</seg></tuv>
       <tuv xml:lang="nb"><seg>Ressurs</seg></tuv>
-      <tuv xml:lang="nl"><seg>Bron</seg></tuv>
-      <tuv xml:lang="pl"><seg>Ratunek</seg></tuv>
+      <tuv xml:lang="nl"><seg>Resource</seg></tuv>
+      <tuv xml:lang="pl"><seg>Zasób</seg></tuv>
       <tuv xml:lang="pt"><seg>Recurso</seg></tuv>
       <tuv xml:lang="ru"><seg>Ресурс</seg></tuv>
       <tuv xml:lang="sv"><seg>Resurs</seg></tuv>
@@ -51601,14 +51601,14 @@
       <tuv xml:lang="bn"><seg>নির্বাচিত</seg></tuv>
       <tuv xml:lang="de"><seg>Ausgewählt</seg></tuv>
       <tuv xml:lang="es"><seg>Seleccionado</seg></tuv>
-      <tuv xml:lang="fr"><seg>Choisi</seg></tuv>
+      <tuv xml:lang="fr"><seg>Sélectionné</seg></tuv>
       <tuv xml:lang="he"><seg>נִבחָר</seg></tuv>
       <tuv xml:lang="hi"><seg>चयनित</seg></tuv>
       <tuv xml:lang="it"><seg>Selezionato</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>選択済み</seg></tuv>
       <tuv xml:lang="lou"><seg>Chwazi</seg></tuv>
       <tuv xml:lang="nb"><seg>Valgt</seg></tuv>
-      <tuv xml:lang="nl"><seg>Gekozen</seg></tuv>
+      <tuv xml:lang="nl"><seg>Geselecteerd</seg></tuv>
       <tuv xml:lang="pl"><seg>Wybrany</seg></tuv>
       <tuv xml:lang="pt"><seg>Selecionado</seg></tuv>
       <tuv xml:lang="ru"><seg>Выбрано</seg></tuv>
