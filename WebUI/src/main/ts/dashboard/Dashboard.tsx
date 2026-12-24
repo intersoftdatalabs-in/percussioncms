@@ -344,7 +344,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("legacyDashboard") === "true") {
-      console.log("Legacy dashboard flag detected, redirecting...");
       window.location.href = legacyDashboardUrl;
     }
   }, [legacyDashboardUrl]);
