@@ -100,7 +100,7 @@ If verdict is `lgtm`:
 gh pr review <N> --repo <repo> --approve --body "Peer + Erlang sub-agent LGTM"
 ```
 
-If GitHub rejects APPROVE (same login as author): expected. COMMENT:
+If GitHub rejects APPROVE (same login as author): expected. COMMENT with the reviewed head SHA and reviewer model/seat identity so shared-login provenance is auditable:
 
 ```
 peer-agent LGTM after Erlang sub-agent; GitHub cannot record APPROVE on

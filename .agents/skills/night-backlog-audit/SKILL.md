@@ -118,6 +118,27 @@ gh pr list --repo intersoftdatalabs-in/percussioncms --label "operator:opencode"
 Look for 1-screen/1-panel splits, single-file `paths.hardcoded_sep` / complexity
 micro-PRs, and `3-slice` drift in `.opencode/agents/` or `.grok/workflows/`.
 
+## 7. Filing Epics, Manual Refill & Cycle-Yield Diagnostics
+
+- **Parent epics**: Label parent epic issues with `epic` **and** include
+  `Epic:` in the title (`night-backlog-refill.py` and `night-decision-front.py`
+  match both the `epic` label and `EPIC_TITLE_RE`). Label child slices with
+  `backlog-refill`, prefix titles with `[<EPIC>] `, and include
+  `Parent: #<EPIC>` in the body.
+- **Manual refill semantics**: `scripts/night-backlog-refill.py --force`
+  bypasses **cooldown only**, not the low-water mark (`above_low_water` exit).
+  Pass `--low-water` above `actionable_count` (plus `--target`) to force a run.
+  Note that refill audits all `specs/*/tasks.md` gaps — to guarantee 100%
+  coverage of a new spec, file its parent epic and child issues explicitly.
+- **Low cycle-yield diagnostics**: When OpenCode cycles pick up fewer issues
+  than expected, check:
+  1. `NIGHT_LOOP_MAX_ISSUES` default in `scripts/night-loop-iteration.sh`
+     (expected `12`).
+  2. `--max-per-parent` in `scripts/night-decision-front.py` (diversity-first
+     round-robin, default `4`; `1` starves cycles when open slices cluster under
+     a few parent epics).
+  3. Recent cycle log summaries in `~/.cache/night-issue-prs/night-loop.log`.
+
 ## 7. Diagnosing Stalled Nightly Cycles
 
 When no PRs have merged for several hours, inspect the host loop state and

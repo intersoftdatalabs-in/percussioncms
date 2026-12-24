@@ -350,8 +350,28 @@ def test_debt_seated_cooldown_yields_to_unseated_across_tiers():
     assert [c["issue"]["number"] for c in ordered] == [5793, 5660, 1820]
 
 
+def test_round_robin_fills_siblings_up_to_max_per_parent():
+    issues = [
+        issue(4530, "issue 4530 slice 1: a1"),
+        issue(4531, "issue 4530 slice 2: a2"),
+        issue(4532, "issue 4530 slice 3: a3"),
+        issue(4533, "issue 4530 slice 4: a4"),
+        issue(4540, "issue 1690 slice 1: b1"),
+        issue(4541, "issue 1690 slice 2: b2"),
+        issue(4542, "issue 1690 slice 3: b3"),
+        issue(4543, "issue 1690 slice 4: b4"),
+    ]
+    res = df.run(issues, [], 6, 0, "model:grok-4.6", 3, max_per_parent=4)
+    nums = [q["issue_number"] for q in res["queue"]]
+    assert nums == [4530, 4540, 4531, 4541, 4532, 4542]
+
+    strict = df.run(issues, [], 6, 0, "model:grok-4.6", 3, max_per_parent=1)
+    assert [q["issue_number"] for q in strict["queue"]] == [4530, 4540]
+
+
 if __name__ == "__main__":
     test_one_per_parent_and_skip_epic()
+    test_round_robin_fills_siblings_up_to_max_per_parent()
     test_covering_pr_skips_issue_and_siblings()
     test_no_model_skips_without_prescreen()
     test_merged_pr_fix_skips_issue_deterministically()
@@ -440,3 +460,13 @@ def test_verified_no_change_hard_excluded_within_window(tmp_path):
     cli_data = json.loads(out_file.read_text(encoding="utf-8"))
     assert 7931 in [q["issue_number"] for q in cli_data["queue"]]
     assert cli_data["verified_no_change_excluded"] == []
+
+
+def test_compute_low_slots_uses_ceil() -> None:
+    assert df.compute_low_slots(12, 20) == 3
+    assert df.compute_low_slots(3, 20) == 1
+    assert df.compute_low_slots(10, 20) == 2
+    assert df.compute_low_slots(12, 0) == 0
+    assert df.compute_low_slots(12, 0, min_debt_slots=2) == 2
+    assert df.compute_low_slots(12, 20, min_debt_slots=5) == 5
+    assert df.compute_low_slots(0, 20) == 0

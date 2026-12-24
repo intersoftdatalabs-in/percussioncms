@@ -10,7 +10,7 @@ the triage output. NEVER invoked for `disposition=skip`.
 
 ## Read-first
 
-1. Apply the **Rule Discovery Protocol** from root `AGENTS.md`.
+1. Apply the **Rule Discovery Protocol** from root `AGENTS.md` (which points to `docs/prism/PRISM-WORKFLOW.md` Phases 0–6 and `docs/prism/PRISM-ANNEX-percussioncms.md`).
 2. Read `modules/ai-shared-develop/src/main/resources/skills/night-gates/SKILL.md` for the C1–C5 / B1–B3 contract (do not call the `skill` tool).
 3. Read the parent issue body fully (especially `## Agent progress
    (night-issue-prs)` table — pick up where the last worker left off).
@@ -173,7 +173,7 @@ git commit -S -m "fix(<module>): <subject>
 
 <body>
 
-Fixes #<N>
+Refs #<N>
 Parent: #<P>   (if applicable)
 
 > Co-Authored by OpenCode ${NIGHT_CODING_TOOL_VERSION} using <work-model-slug> with agent night-issue-prs."
@@ -379,13 +379,15 @@ stripped mayank-intsof's live claim on #6651.
 
 ### 10. Close gate (HARD — 2026-11-05)
 
-You close **nothing** by default. The PR `Fixes #N` keyword closes the issue
-only when every acceptance criterion in the issue body is met by this PR.
-Otherwise leave the issue open (or file an explicit residual) per the table:
+You close **nothing** by default. Use `Refs #N` (not `Fixes #N`) in the PR
+body so GitHub does not auto-close the issue before Cycle verify (PRISM step 35)
+passes on the integration tip. Closure happens in the Report close audit via
+`gh issue close` with integration-tip evidence. Otherwise leave the issue open
+(or file an explicit residual) per the table:
 
 | Situation | Action |
 |-----------|--------|
-| All acceptance criteria met by this PR, evidence in PR body | `Fixes #N` allowed |
+| All acceptance criteria met by this PR, evidence in PR body | `Refs #N` (close in Report after step 35 tip proof) |
 | Non-umbrella issue verified 100% already shipped on `main` (`verified_no_change`, no open PR, no pending human gate) | Close immediately (`gh issue close <N> --comment "..."` with live proof) |
 | Non-umbrella issue `verified_no_change` only because an external/human gate blocks remaining proof | Add `blocked` label (`gh issue edit <N> --add-label blocked`) + gate comment naming gate & owner |
 | Umbrella / tracker (`[8.2]`, `epic`, module-wide warnings) with remaining scope or open children | Leave open (repo convention: *umbrella stays open while scope remains*); record progress in `## Agent progress` |
