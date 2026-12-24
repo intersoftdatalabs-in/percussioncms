@@ -286,6 +286,35 @@ Move deployments from optional mode to universal enforcement in controlled stage
    - Setting `auth.mfa.mode=disabled` (or `off`) suspends interactive MFA challenges and re-allows non-interactive Basic/SOAP channels temporarily during an emergency **without deleting** `PSX_MFA_TOTP`, `PSX_MFA_PASSKEY`, or `PSX_MFA_RECOVERY_CODE` rows.
    - Restart `PercussionServer` after changing `server.properties`, review `PSX_SYSTEM_AUDIT_LOG` (`AuthenticationErrorCodes` `1005`–`1016`) to investigate any incident, and restore `cohort` or `required` once remediated.
 
+## SSO identity providers (OIDC & SAML 2.0 configuration)
+
+Administrators configure external identity providers under **Admin → SSO Providers**. Each
+provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the server
+(`rxconfig/SsoIdp/idp-configs.json`); the **Admin** role is required for every read and write.
+
+| Field | Applies to | Purpose |
+|---|---|---|
+| Provider ID | both | Stable key (letters, digits, dash, underscore, dot). Cannot change type afterwards — delete and recreate to switch protocol. |
+| Enabled for sign-in | both | Disabled providers are saved but not offered at sign-in. New providers start disabled. |
+| Login Policy | both | `Hybrid` keeps local password sign-in; `SSO only` hides local passwords for the SSO population. |
+| Allow break-glass local admin sign-in | both | When on (default), local admin sign-in always remains available so an IdP outage or misconfiguration cannot lock administrators out. |
+| Provision new users on first SSO sign-in (JIT) | both | Create CMS accounts automatically on first successful SSO sign-in. |
+| Issuer URL, Client ID, Client Secret, Scopes | OIDC | Issuer and client ID are required; the client secret is required when creating a provider and is **write-only** — it is encrypted at rest with the cluster encryption key, never returned by the API or shown in the UI, and blank-on-edit keeps the stored secret. |
+| IdP Entity ID, IdP SSO URL, IdP SLO URL, IdP Signing Certificate | SAML | Entity ID, SSO URL, and the IdP signing certificate are required. The SP signing certificate and private key must be supplied together; the private key is likewise write-only and encrypted at rest. |
+| Claim Role Mappings | both | External claim/attribute → CMS role rules (for example IdP `groups` value `cms-editors` → CMS role `Editor`). An empty external value matches any value for that claim. |
+
+Service URLs must use `https` (plain `http` is accepted only for `localhost` loopback mock
+IdPs in development/QA), and URLs with embedded credentials are rejected. Use **Test** on a
+provider row to run a local configuration check (required fields, URL shape, secret presence,
+mapping sanity); the test does not contact the IdP. Live sign-in handshakes are provided by the
+OIDC and SAML login capabilities built on this configuration model.
+
+### REST API (`/services/sso/idp-configs`)
+
+Admin-only JSON endpoints: `GET` list/get one (secrets redacted, `…Configured` flags only),
+`PUT /{id}` create or replace (secrets accepted once and encrypted at rest), `DELETE /{id}`,
+and `POST /{id}/test` for the local configuration test.
+
 ## Related
 
 - [Users, roles & security](id:admin-users-roles)

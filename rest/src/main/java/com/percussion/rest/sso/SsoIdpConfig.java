@@ -1,0 +1,319 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.rest.sso;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.xml.bind.annotation.XmlRootElement;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Persistent identity-provider configuration (#8978, parent #8977 Track A).
+ *
+ * <p>One record configures one OIDC or SAML 2.0 provider. Secret fields ({@code clientSecret},
+ * {@code signingPrivateKey}) are <strong>write-only</strong>: accepted on PUT, encrypted at rest
+ * by the sitemanage adaptor, and never serialized on read — responses carry only the {@code
+ * *Configured} flags. On update, an absent/blank secret keeps the stored value.
+ */
+@XmlRootElement(name = "SsoIdpConfig")
+@JsonInclude(JsonInclude.Include.NON_NULL)
+@Schema(description = "SSO identity provider configuration (secrets are write-only)")
+public class SsoIdpConfig {
+
+  private String id;
+  private String displayName;
+  private SsoProviderType type;
+  private Boolean enabled;
+  private SsoLoginPolicy policy;
+  private Boolean breakGlassLocalAdminEnabled;
+  private Boolean jitProvisioningEnabled;
+
+  // OIDC fields
+  private String issuer;
+  private String clientId;
+
+  @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+  private String clientSecret;
+
+  private Boolean clientSecretConfigured;
+  private String authorizationEndpoint;
+  private String tokenEndpoint;
+  private String jwksUri;
+  private String userInfoEndpoint;
+  private String endSessionEndpoint;
+  private String redirectUri;
+  private List<String> scopes = new ArrayList<>();
+
+  // SAML 2.0 fields
+  private String entityId;
+  private String ssoServiceUrl;
+  private String sloServiceUrl;
+  private String idpCertificate;
+  private String signingCertificate;
+
+  @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+  private String signingPrivateKey;
+
+  private Boolean signingPrivateKeyConfigured;
+
+  private List<ClaimRoleMapping> claimRoleMappings = new ArrayList<>();
+
+  public SsoIdpConfig() {}
+
+  @Schema(description = "Stable provider id (letters, digits, dash, underscore, dot)")
+  public String getId() {
+    return id;
+  }
+
+  public void setId(String id) {
+    this.id = id;
+  }
+
+  @Schema(description = "Human label shown in Admin; defaults to the provider id")
+  public String getDisplayName() {
+    return displayName;
+  }
+
+  public void setDisplayName(String displayName) {
+    this.displayName = displayName;
+  }
+
+  @Schema(description = "OIDC or SAML")
+  public SsoProviderType getType() {
+    return type;
+  }
+
+  public void setType(SsoProviderType type) {
+    this.type = type;
+  }
+
+  @Schema(description = "Whether this provider is active for sign-in (default false)")
+  public Boolean getEnabled() {
+    return enabled;
+  }
+
+  public void setEnabled(Boolean enabled) {
+    this.enabled = enabled;
+  }
+
+  @Schema(description = "HYBRID (default) keeps local passwords; SSO_ONLY hides them")
+  public SsoLoginPolicy getPolicy() {
+    return policy;
+  }
+
+  public void setPolicy(SsoLoginPolicy policy) {
+    this.policy = policy;
+  }
+
+  @Schema(
+      description =
+          "Allow break-glass local admin sign-in even when SSO is misconfigured (default true)")
+  public Boolean getBreakGlassLocalAdminEnabled() {
+    return breakGlassLocalAdminEnabled;
+  }
+
+  public void setBreakGlassLocalAdminEnabled(Boolean breakGlassLocalAdminEnabled) {
+    this.breakGlassLocalAdminEnabled = breakGlassLocalAdminEnabled;
+  }
+
+  @Schema(description = "Just-in-time provisioning of first-time SSO users (default false)")
+  public Boolean getJitProvisioningEnabled() {
+    return jitProvisioningEnabled;
+  }
+
+  public void setJitProvisioningEnabled(Boolean jitProvisioningEnabled) {
+    this.jitProvisioningEnabled = jitProvisioningEnabled;
+  }
+
+  @Schema(description = "OIDC issuer URL, or SAML IdP entityId mirror when type=SAML")
+  public String getIssuer() {
+    return issuer;
+  }
+
+  public void setIssuer(String issuer) {
+    this.issuer = issuer;
+  }
+
+  @Schema(description = "OIDC client_id")
+  public String getClientId() {
+    return clientId;
+  }
+
+  public void setClientId(String clientId) {
+    this.clientId = clientId;
+  }
+
+  @Schema(
+      description =
+          "OIDC client secret. Write-only: encrypted at rest, never returned. Blank on update keeps the stored secret.")
+  public String getClientSecret() {
+    return clientSecret;
+  }
+
+  public void setClientSecret(String clientSecret) {
+    this.clientSecret = clientSecret;
+  }
+
+  @Schema(description = "True when a client secret is stored (read-only flag)")
+  public Boolean getClientSecretConfigured() {
+    return clientSecretConfigured;
+  }
+
+  public void setClientSecretConfigured(Boolean clientSecretConfigured) {
+    this.clientSecretConfigured = clientSecretConfigured;
+  }
+
+  @Schema(description = "Optional OIDC authorization endpoint override (discovery otherwise)")
+  public String getAuthorizationEndpoint() {
+    return authorizationEndpoint;
+  }
+
+  public void setAuthorizationEndpoint(String authorizationEndpoint) {
+    this.authorizationEndpoint = authorizationEndpoint;
+  }
+
+  @Schema(description = "Optional OIDC token endpoint override")
+  public String getTokenEndpoint() {
+    return tokenEndpoint;
+  }
+
+  public void setTokenEndpoint(String tokenEndpoint) {
+    this.tokenEndpoint = tokenEndpoint;
+  }
+
+  @Schema(description = "Optional OIDC JWKS URI override")
+  public String getJwksUri() {
+    return jwksUri;
+  }
+
+  public void setJwksUri(String jwksUri) {
+    this.jwksUri = jwksUri;
+  }
+
+  @Schema(description = "Optional OIDC userinfo endpoint override")
+  public String getUserInfoEndpoint() {
+    return userInfoEndpoint;
+  }
+
+  public void setUserInfoEndpoint(String userInfoEndpoint) {
+    this.userInfoEndpoint = userInfoEndpoint;
+  }
+
+  @Schema(description = "Optional OIDC end-session (logout) endpoint override")
+  public String getEndSessionEndpoint() {
+    return endSessionEndpoint;
+  }
+
+  public void setEndSessionEndpoint(String endSessionEndpoint) {
+    this.endSessionEndpoint = endSessionEndpoint;
+  }
+
+  @Schema(description = "Optional explicit redirect URI registered with the IdP")
+  public String getRedirectUri() {
+    return redirectUri;
+  }
+
+  public void setRedirectUri(String redirectUri) {
+    this.redirectUri = redirectUri;
+  }
+
+  @Schema(description = "OIDC scopes requested at sign-in")
+  public List<String> getScopes() {
+    return scopes;
+  }
+
+  public void setScopes(List<String> scopes) {
+    this.scopes = scopes != null ? new ArrayList<>(scopes) : new ArrayList<>();
+  }
+
+  @Schema(description = "SAML IdP entityID")
+  public String getEntityId() {
+    return entityId;
+  }
+
+  public void setEntityId(String entityId) {
+    this.entityId = entityId;
+  }
+
+  @Schema(description = "SAML IdP SingleSignOnService URL")
+  public String getSsoServiceUrl() {
+    return ssoServiceUrl;
+  }
+
+  public void setSsoServiceUrl(String ssoServiceUrl) {
+    this.ssoServiceUrl = ssoServiceUrl;
+  }
+
+  @Schema(description = "SAML IdP SingleLogoutService URL, when SLO is offered")
+  public String getSloServiceUrl() {
+    return sloServiceUrl;
+  }
+
+  public void setSloServiceUrl(String sloServiceUrl) {
+    this.sloServiceUrl = sloServiceUrl;
+  }
+
+  @Schema(description = "SAML IdP signing certificate (PEM or base64; public, returned on read)")
+  public String getIdpCertificate() {
+    return idpCertificate;
+  }
+
+  public void setIdpCertificate(String idpCertificate) {
+    this.idpCertificate = idpCertificate;
+  }
+
+  @Schema(description = "SP signing certificate presented to the IdP (public)")
+  public String getSigningCertificate() {
+    return signingCertificate;
+  }
+
+  public void setSigningCertificate(String signingCertificate) {
+    this.signingCertificate = signingCertificate;
+  }
+
+  @Schema(
+      description =
+          "SP signing private key. Write-only: encrypted at rest, never returned. Blank on update keeps the stored key.")
+  public String getSigningPrivateKey() {
+    return signingPrivateKey;
+  }
+
+  public void setSigningPrivateKey(String signingPrivateKey) {
+    this.signingPrivateKey = signingPrivateKey;
+  }
+
+  @Schema(description = "True when a signing private key is stored (read-only flag)")
+  public Boolean getSigningPrivateKeyConfigured() {
+    return signingPrivateKeyConfigured;
+  }
+
+  public void setSigningPrivateKeyConfigured(Boolean signingPrivateKeyConfigured) {
+    this.signingPrivateKeyConfigured = signingPrivateKeyConfigured;
+  }
+
+  @Schema(description = "Claim/attribute-to-CMS-role mappings evaluated at SSO sign-in")
+  public List<ClaimRoleMapping> getClaimRoleMappings() {
+    return claimRoleMappings;
+  }
+
+  public void setClaimRoleMappings(List<ClaimRoleMapping> claimRoleMappings) {
+    this.claimRoleMappings =
+        claimRoleMappings != null ? new ArrayList<>(claimRoleMappings) : new ArrayList<>();
+  }
+}

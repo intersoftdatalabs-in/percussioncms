@@ -1,0 +1,124 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Admin SSO Providers tab (#8978, parent #8977 Track A): create an OIDC provider,
+ * verify the secret is never rendered back, run the configuration test, edit with a
+ * blank secret, and delete the provider again (self-cleaning).
+ *
+ * Surface-filtered only:
+ *   npm run test:surface -- --path tests/admin-sso-idp.spec.js
+ *   npm run test:surface -- --tag sso-idp
+ *
+ * @tag sso-idp
+ * @tag admin
+ */
+
+const { test, expect } = require("@playwright/test");
+const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+
+const PROVIDER_ID = `qa-sso-${Date.now()}`;
+const CLIENT_SECRET = "qa-sso-secret-must-not-render";
+
+function ssoTabUrl() {
+  return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=sso&_=${Date.now()}`;
+}
+
+async function openSsoTab(page) {
+  await page.goto(ssoTabUrl(), { waitUntil: "domcontentloaded" });
+  await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("perc-admin-shell")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId("perc-sso-idp-section")).toBeVisible({
+    timeout: 30_000,
+  });
+}
+
+test.describe("Admin SSO Providers (#8978)", () => {
+  test.beforeEach(async ({ page }) => {
+    await loginAsAdmin(page);
+  });
+
+  test.afterEach(async ({ page }) => {
+    // Self-clean if a failed assertion left the QA provider behind.
+    await page.goto(ssoTabUrl(), { waitUntil: "domcontentloaded" }).catch(() => {});
+    const row = page.getByTestId(`sso-idp-row-${PROVIDER_ID}`);
+    if (await row.isVisible().catch(() => false)) {
+      await page.getByTestId(`sso-idp-delete-${PROVIDER_ID}`).click();
+      await page.getByTestId(`sso-idp-delete-confirm-${PROVIDER_ID}`).click();
+      await expect(row).toHaveCount(0, { timeout: 15_000 }).catch(() => {});
+    }
+  });
+
+  test("creates, tests, edits and deletes an OIDC provider without leaking the secret", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+
+    // Create (disabled; config-only slice, no live IdP handshake).
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-id").fill(PROVIDER_ID);
+    await page.getByTestId("sso-idp-display-name").fill("QA SSO Provider");
+    await page.getByTestId("sso-idp-issuer").fill("https://idp.example.com");
+    await page.getByTestId("sso-idp-client-id").fill("percussion-qa");
+    await page.getByTestId("sso-idp-client-secret").fill(CLIENT_SECRET);
+    await page.getByTestId("sso-idp-mapping-claim-0").fill("groups");
+    await page.getByTestId("sso-idp-mapping-value-0").fill("qa-editors");
+    await page.getByTestId("sso-idp-mapping-role-0").fill("Editor");
+    await page.getByTestId("sso-idp-save").click();
+
+    const row = page.getByTestId(`sso-idp-row-${PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await expect(row).toContainText("QA SSO Provider");
+    await expect(row).toContainText("OIDC");
+    // The write-only secret must never come back to the browser.
+    await expect(page.getByTestId("perc-sso-idp-section")).not.toContainText(
+      CLIENT_SECRET,
+    );
+
+    // Local configuration test reports the stored provider as valid.
+    await page.getByTestId(`sso-idp-test-${PROVIDER_ID}`).click();
+    const result = page.getByTestId("sso-idp-test-result");
+    await expect(result).toBeVisible({ timeout: 20_000 });
+    await expect(result).toContainText(/valid|complete/i);
+
+    // Edit: secret field stays blank (keep-stored semantics).
+    await page.getByTestId(`sso-idp-edit-${PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-client-secret")).toHaveValue("");
+    await expect(page.getByTestId("sso-idp-client-secret-keep")).toBeVisible();
+    await page.getByTestId("sso-idp-cancel").click();
+
+    // Delete with inline confirmation.
+    await page.getByTestId(`sso-idp-delete-${PROVIDER_ID}`).click();
+    await expect(
+      page.getByTestId(`sso-idp-delete-prompt-${PROVIDER_ID}`),
+    ).toBeVisible();
+    await page.getByTestId(`sso-idp-delete-confirm-${PROVIDER_ID}`).click();
+    await expect(row).toHaveCount(0, { timeout: 20_000 });
+  });
+
+  test("shows the SAML field set when SAML is selected", async ({ page }) => {
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await page.getByTestId("sso-idp-type").selectOption("SAML");
+    await expect(page.getByTestId("sso-idp-entity-id")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-idp-cert")).toBeVisible();
+    await page.getByTestId("sso-idp-cancel").click();
+    await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
+  });
+});

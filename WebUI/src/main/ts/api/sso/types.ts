@@ -1,0 +1,67 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/** SSO identity-provider configuration wire types (#8978). Secrets are write-only. */
+
+export type SsoProviderType = "OIDC" | "SAML";
+
+export type SsoLoginPolicy = "HYBRID" | "SSO_ONLY";
+
+export interface ClaimRoleMapping {
+  sourceClaim: string;
+  externalValue?: string;
+  roleName: string;
+}
+
+export interface SsoIdpConfig {
+  id: string;
+  displayName?: string;
+  type: SsoProviderType;
+  enabled?: boolean;
+  policy?: SsoLoginPolicy;
+  breakGlassLocalAdminEnabled?: boolean;
+  jitProvisioningEnabled?: boolean;
+  // OIDC
+  issuer?: string;
+  clientId?: string;
+  /** Write-only: sent on PUT, never returned by reads. */
+  clientSecret?: string;
+  clientSecretConfigured?: boolean;
+  authorizationEndpoint?: string;
+  tokenEndpoint?: string;
+  jwksUri?: string;
+  userInfoEndpoint?: string;
+  endSessionEndpoint?: string;
+  redirectUri?: string;
+  scopes?: string[];
+  // SAML
+  entityId?: string;
+  ssoServiceUrl?: string;
+  sloServiceUrl?: string;
+  idpCertificate?: string;
+  signingCertificate?: string;
+  /** Write-only: sent on PUT, never returned by reads. */
+  signingPrivateKey?: string;
+  signingPrivateKeyConfigured?: boolean;
+  claimRoleMappings?: ClaimRoleMapping[];
+}
+
+export interface SsoIdpConfigTestResult {
+  id: string;
+  type?: SsoProviderType;
+  valid?: boolean;
+  messages?: string[];
+}

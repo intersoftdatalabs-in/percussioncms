@@ -1,0 +1,715 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import React, { useCallback, useEffect, useState } from "react";
+import { formatApiError, isSessionRedirectError } from "../../api/client";
+import {
+  deleteSsoIdpConfig,
+  fetchSsoIdpConfigs,
+  isSsoIdpForbiddenError,
+  saveSsoIdpConfig,
+  testSsoIdpConfig,
+} from "../../api/sso/ssoIdpApi";
+import type {
+  ClaimRoleMapping,
+  SsoIdpConfig,
+  SsoIdpConfigTestResult,
+  SsoProviderType,
+} from "../../api/sso/types";
+import { message } from "../../i18n/message";
+import { ADMIN_MSG } from "../messages";
+
+const ID_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+
+/** Mirror of the server URL rule: https, or http only to a loopback host (mock IdPs). */
+function isSafeServiceUrl(value: string): boolean {
+  try {
+    const url = new URL(value.trim());
+    if (url.username || url.password) {
+      return false;
+    }
+    if (url.protocol === "https:") {
+      return true;
+    }
+    return (
+      url.protocol === "http:" &&
+      (url.hostname === "localhost" ||
+        url.hostname === "127.0.0.1" ||
+        url.hostname === "::1")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function blankForm(type: SsoProviderType = "OIDC"): SsoIdpConfig {
+  return {
+    id: "",
+    displayName: "",
+    type,
+    enabled: false,
+    policy: "HYBRID",
+    breakGlassLocalAdminEnabled: true,
+    jitProvisioningEnabled: false,
+    scopes: [],
+    claimRoleMappings: [{ sourceClaim: "", externalValue: "", roleName: "" }],
+  };
+}
+
+function cleanOptional(value: string | undefined): string | undefined {
+  const trimmed = value?.trim() ?? "";
+  return trimmed ? trimmed : undefined;
+}
+
+/**
+ * Admin → SSO Providers tab (#8978, parent #8977 Track A).
+ *
+ * <p>Creates/edits OIDC and SAML 2.0 IdP configurations via {@code /services/sso/idp-configs}.
+ * Secret inputs are write-only: the form never renders a stored secret, and blank secret fields
+ * on edit keep the server-side value.
+ */
+export const SsoIdpSection: React.FC = () => {
+  const [configs, setConfigs] = useState<SsoIdpConfig[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState<boolean>(false);
+
+  const [formOpen, setFormOpen] = useState<boolean>(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState<SsoIdpConfig>(() => blankForm());
+  const [scopesText, setScopesText] = useState<string>("");
+  const [formErrors, setFormErrors] = useState<string[]>([]);
+  const [saving, setSaving] = useState<boolean>(false);
+
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<SsoIdpConfigTestResult | null>(null);
+  const [testingId, setTestingId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setForbidden(false);
+    try {
+      setConfigs(await fetchSsoIdpConfigs());
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const openCreate = (): void => {
+    setEditingId(null);
+    setForm(blankForm());
+    setScopesText("");
+    setFormErrors([]);
+    setTestResult(null);
+    setFormOpen(true);
+  };
+
+  const openEdit = (config: SsoIdpConfig): void => {
+    setEditingId(config.id);
+    setForm({
+      ...config,
+      // Secrets are never prefilled: blank keeps the stored value on save.
+      clientSecret: undefined,
+      signingPrivateKey: undefined,
+      claimRoleMappings:
+        config.claimRoleMappings && config.claimRoleMappings.length > 0
+          ? config.claimRoleMappings.map((m) => ({ ...m }))
+          : [{ sourceClaim: "", externalValue: "", roleName: "" }],
+    });
+    setScopesText((config.scopes ?? []).join(" "));
+    setFormErrors([]);
+    setFormOpen(true);
+  };
+
+  const validate = (): string[] => {
+    const errors: string[] = [];
+    const isCreate = editingId == null;
+    if (isCreate && !ID_RE.test(form.id.trim())) {
+      errors.push(message(ADMIN_MSG.SSO_ERR_ID_REQUIRED));
+    }
+    if (form.type === "OIDC") {
+      if (!cleanOptional(form.issuer)) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_ISSUER_REQUIRED));
+      } else if (!isSafeServiceUrl(form.issuer ?? "")) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_URL_HTTPS));
+      }
+      if (!cleanOptional(form.clientId)) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_CLIENT_ID_REQUIRED));
+      }
+      if (!cleanOptional(form.clientSecret) && (isCreate || !form.clientSecretConfigured)) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_CLIENT_SECRET_REQUIRED));
+      }
+    } else {
+      if (!cleanOptional(form.entityId)) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_ENTITY_REQUIRED));
+      }
+      if (!cleanOptional(form.ssoServiceUrl)) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_SSO_URL_REQUIRED));
+      } else if (!isSafeServiceUrl(form.ssoServiceUrl ?? "")) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_URL_HTTPS));
+      }
+      if (!cleanOptional(form.idpCertificate)) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_IDP_CERT_REQUIRED));
+      }
+      const certPresent = Boolean(cleanOptional(form.signingCertificate));
+      const keyPresent =
+        Boolean(cleanOptional(form.signingPrivateKey)) ||
+        Boolean(form.signingPrivateKeyConfigured);
+      if (certPresent !== keyPresent) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_SIGNING_PAIR));
+      }
+    }
+    for (const url of [form.sloServiceUrl]) {
+      if (cleanOptional(url) && !isSafeServiceUrl(url ?? "")) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_URL_HTTPS));
+      }
+    }
+    for (const mapping of form.claimRoleMappings ?? []) {
+      const anyFilled =
+        cleanOptional(mapping.sourceClaim) || cleanOptional(mapping.roleName);
+      if (anyFilled && (!cleanOptional(mapping.sourceClaim) || !cleanOptional(mapping.roleName))) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_MAPPING_INCOMPLETE));
+        break;
+      }
+    }
+    return errors;
+  };
+
+  const onSave = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    const errors = validate();
+    setFormErrors(errors);
+    if (errors.length > 0) {
+      return;
+    }
+    const mappings: ClaimRoleMapping[] = (form.claimRoleMappings ?? [])
+      .map((m) => ({
+        sourceClaim: m.sourceClaim.trim(),
+        externalValue: cleanOptional(m.externalValue),
+        roleName: m.roleName.trim(),
+      }))
+      .filter((m) => m.sourceClaim && m.roleName);
+    const payload: SsoIdpConfig = {
+      ...form,
+      id: (editingId ?? form.id).trim(),
+      displayName: cleanOptional(form.displayName),
+      issuer: cleanOptional(form.issuer),
+      clientId: cleanOptional(form.clientId),
+      clientSecret: cleanOptional(form.clientSecret),
+      authorizationEndpoint: cleanOptional(form.authorizationEndpoint),
+      tokenEndpoint: cleanOptional(form.tokenEndpoint),
+      jwksUri: cleanOptional(form.jwksUri),
+      userInfoEndpoint: cleanOptional(form.userInfoEndpoint),
+      endSessionEndpoint: cleanOptional(form.endSessionEndpoint),
+      redirectUri: cleanOptional(form.redirectUri),
+      scopes: scopesText.trim() ? scopesText.trim().split(/\s+/) : [],
+      entityId: cleanOptional(form.entityId),
+      ssoServiceUrl: cleanOptional(form.ssoServiceUrl),
+      sloServiceUrl: cleanOptional(form.sloServiceUrl),
+      idpCertificate: cleanOptional(form.idpCertificate),
+      signingCertificate: cleanOptional(form.signingCertificate),
+      signingPrivateKey: cleanOptional(form.signingPrivateKey),
+      claimRoleMappings: mappings,
+    };
+    setSaving(true);
+    setError(null);
+    try {
+      await saveSsoIdpConfig(payload);
+      setFormOpen(false);
+      setNotice(message(ADMIN_MSG.SSO_SAVED));
+      await load();
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onDelete = async (id: string): Promise<void> => {
+    setError(null);
+    try {
+      await deleteSsoIdpConfig(id);
+      setPendingDeleteId(null);
+      setNotice(message(ADMIN_MSG.SSO_DELETED));
+      await load();
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    }
+  };
+
+  const onTest = async (id: string): Promise<void> => {
+    setTestingId(id);
+    setError(null);
+    setTestResult(null);
+    try {
+      setTestResult(await testSsoIdpConfig(id));
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setTestingId(null);
+    }
+  };
+
+  const updateMapping = (index: number, patch: Partial<ClaimRoleMapping>): void => {
+    setForm((prev) => ({
+      ...prev,
+      claimRoleMappings: (prev.claimRoleMappings ?? []).map((m, i) =>
+        i === index ? { ...m, ...patch } : m,
+      ),
+    }));
+  };
+
+  const text = (value: string | undefined): string => value ?? "";
+
+  if (forbidden) {
+    return (
+      <section data-testid="perc-sso-idp-section" aria-label={message(ADMIN_MSG.SSO_TITLE)}>
+        <p role="alert" data-testid="sso-idp-forbidden">
+          {message(ADMIN_MSG.SSO_FORBIDDEN)}
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <section data-testid="perc-sso-idp-section" aria-label={message(ADMIN_MSG.SSO_TITLE)}>
+      <h2>{message(ADMIN_MSG.SSO_TITLE)}</h2>
+      <p>{message(ADMIN_MSG.SSO_DESCRIPTION)}</p>
+
+      {notice && (
+        <p role="status" data-testid="sso-idp-notice">
+          {notice}
+        </p>
+      )}
+      {error && (
+        <p role="alert" data-testid="sso-idp-error">
+          {error}
+        </p>
+      )}
+
+      <button type="button" data-testid="sso-idp-add" onClick={openCreate}>
+        {message(ADMIN_MSG.SSO_ADD)}
+      </button>
+
+      {loading ? (
+        <p data-testid="sso-idp-loading">{message(ADMIN_MSG.LOADING)}</p>
+      ) : configs.length === 0 ? (
+        <p data-testid="sso-idp-empty">{message(ADMIN_MSG.SSO_EMPTY)}</p>
+      ) : (
+        <table data-testid="sso-idp-list">
+          <thead>
+            <tr>
+              <th>{message(ADMIN_MSG.SSO_COL_NAME)}</th>
+              <th>{message(ADMIN_MSG.SSO_COL_TYPE)}</th>
+              <th>{message(ADMIN_MSG.SSO_COL_POLICY)}</th>
+              <th>{message(ADMIN_MSG.SSO_COL_ENABLED)}</th>
+              <th>{message(ADMIN_MSG.SSO_COL_SECRET)}</th>
+              <th aria-label={message(ADMIN_MSG.SSO_MAPPING_REMOVE)} />
+            </tr>
+          </thead>
+          <tbody>
+            {configs.map((config) => (
+              <tr key={config.id} data-testid={`sso-idp-row-${config.id}`}>
+                <td>{config.displayName || config.id}</td>
+                <td>{config.type}</td>
+                <td>{config.policy === "SSO_ONLY" ? message(ADMIN_MSG.SSO_POLICY_SSO_ONLY) : message(ADMIN_MSG.SSO_POLICY_HYBRID)}</td>
+                <td>
+                  {config.enabled
+                    ? message(ADMIN_MSG.SSO_ENABLED_YES)
+                    : message(ADMIN_MSG.SSO_ENABLED_NO)}
+                </td>
+                <td>
+                  {config.type === "OIDC"
+                    ? config.clientSecretConfigured
+                      ? message(ADMIN_MSG.SSO_SECRET_CONFIGURED)
+                      : message(ADMIN_MSG.SSO_SECRET_MISSING)
+                    : config.signingPrivateKeyConfigured
+                      ? message(ADMIN_MSG.SSO_SECRET_CONFIGURED)
+                      : message(ADMIN_MSG.SSO_SECRET_MISSING)}
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    data-testid={`sso-idp-edit-${config.id}`}
+                    onClick={() => openEdit(config)}
+                  >
+                    {message(ADMIN_MSG.SSO_EDIT)}
+                  </button>{" "}
+                  <button
+                    type="button"
+                    data-testid={`sso-idp-test-${config.id}`}
+                    disabled={testingId === config.id}
+                    onClick={() => void onTest(config.id)}
+                  >
+                    {message(ADMIN_MSG.SSO_TEST)}
+                  </button>{" "}
+                  {pendingDeleteId === config.id ? (
+                    <>
+                      <span data-testid={`sso-idp-delete-prompt-${config.id}`}>
+                        {message(ADMIN_MSG.SSO_DELETE_PROMPT).replace("{0}", config.id)}
+                      </span>{" "}
+                      <button
+                        type="button"
+                        data-testid={`sso-idp-delete-confirm-${config.id}`}
+                        onClick={() => void onDelete(config.id)}
+                      >
+                        {message(ADMIN_MSG.SSO_CONFIRM_DELETE)}
+                      </button>{" "}
+                      <button
+                        type="button"
+                        data-testid={`sso-idp-delete-cancel-${config.id}`}
+                        onClick={() => setPendingDeleteId(null)}
+                      >
+                        {message(ADMIN_MSG.CANCEL)}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid={`sso-idp-delete-${config.id}`}
+                      onClick={() => setPendingDeleteId(config.id)}
+                    >
+                      {message(ADMIN_MSG.SSO_DELETE)}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {testResult && (
+        <div role="status" data-testid="sso-idp-test-result">
+          <h3>{message(ADMIN_MSG.SSO_TEST_TITLE)}</h3>
+          {testResult.valid ? (
+            <p>{message(ADMIN_MSG.SSO_TEST_VALID)}</p>
+          ) : (
+            <p>{message(ADMIN_MSG.SSO_TEST_INVALID)}</p>
+          )}
+          <ul>
+            {(testResult.messages ?? []).map((msg, i) => (
+              <li key={i}>{msg}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {formOpen && (
+        <form data-testid="sso-idp-form" onSubmit={(e) => void onSave(e)}>
+          <h3>{editingId ? message(ADMIN_MSG.SSO_EDIT) : message(ADMIN_MSG.SSO_ADD)}</h3>
+          {formErrors.length > 0 && (
+            <ul role="alert" data-testid="sso-idp-form-errors">
+              {formErrors.map((err, i) => (
+                <li key={i}>{err}</li>
+              ))}
+            </ul>
+          )}
+
+          <label htmlFor="sso-idp-id">{message(ADMIN_MSG.SSO_FORM_ID)}</label>
+          <input
+            id="sso-idp-id"
+            data-testid="sso-idp-id"
+            value={form.id}
+            disabled={editingId != null}
+            onChange={(e) => setForm({ ...form, id: e.target.value })}
+          />
+
+          <label htmlFor="sso-idp-display-name">{message(ADMIN_MSG.SSO_FORM_DISPLAY_NAME)}</label>
+          <input
+            id="sso-idp-display-name"
+            data-testid="sso-idp-display-name"
+            value={text(form.displayName)}
+            onChange={(e) => setForm({ ...form, displayName: e.target.value })}
+          />
+
+          <label htmlFor="sso-idp-type">{message(ADMIN_MSG.SSO_FORM_TYPE)}</label>
+          <select
+            id="sso-idp-type"
+            data-testid="sso-idp-type"
+            value={form.type}
+            disabled={editingId != null}
+            onChange={(e) =>
+              setForm({ ...form, type: e.target.value as SsoProviderType })
+            }
+          >
+            <option value="OIDC">OIDC</option>
+            <option value="SAML">SAML</option>
+          </select>
+
+          <label htmlFor="sso-idp-policy">{message(ADMIN_MSG.SSO_FORM_POLICY)}</label>
+          <select
+            id="sso-idp-policy"
+            data-testid="sso-idp-policy"
+            value={form.policy ?? "HYBRID"}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                policy: e.target.value === "SSO_ONLY" ? "SSO_ONLY" : "HYBRID",
+              })
+            }
+          >
+            <option value="HYBRID">{message(ADMIN_MSG.SSO_POLICY_HYBRID)}</option>
+            <option value="SSO_ONLY">{message(ADMIN_MSG.SSO_POLICY_SSO_ONLY)}</option>
+          </select>
+
+          <label>
+            <input
+              type="checkbox"
+              data-testid="sso-idp-enabled"
+              checked={Boolean(form.enabled)}
+              onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
+            />{" "}
+            {message(ADMIN_MSG.SSO_FORM_ENABLED)}
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              data-testid="sso-idp-break-glass"
+              checked={form.breakGlassLocalAdminEnabled !== false}
+              onChange={(e) =>
+                setForm({ ...form, breakGlassLocalAdminEnabled: e.target.checked })
+              }
+            />{" "}
+            {message(ADMIN_MSG.SSO_FORM_BREAK_GLASS)}
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              data-testid="sso-idp-jit"
+              checked={Boolean(form.jitProvisioningEnabled)}
+              onChange={(e) =>
+                setForm({ ...form, jitProvisioningEnabled: e.target.checked })
+              }
+            />{" "}
+            {message(ADMIN_MSG.SSO_FORM_JIT)}
+          </label>
+
+          {form.type === "OIDC" ? (
+            <>
+              <label htmlFor="sso-idp-issuer">{message(ADMIN_MSG.SSO_FORM_ISSUER)}</label>
+              <input
+                id="sso-idp-issuer"
+                data-testid="sso-idp-issuer"
+                value={text(form.issuer)}
+                onChange={(e) => setForm({ ...form, issuer: e.target.value })}
+              />
+              <label htmlFor="sso-idp-client-id">{message(ADMIN_MSG.SSO_FORM_CLIENT_ID)}</label>
+              <input
+                id="sso-idp-client-id"
+                data-testid="sso-idp-client-id"
+                value={text(form.clientId)}
+                onChange={(e) => setForm({ ...form, clientId: e.target.value })}
+              />
+              <label htmlFor="sso-idp-client-secret">
+                {message(ADMIN_MSG.SSO_FORM_CLIENT_SECRET)}
+              </label>
+              <input
+                id="sso-idp-client-secret"
+                type="password"
+                autoComplete="new-password"
+                data-testid="sso-idp-client-secret"
+                value={text(form.clientSecret)}
+                onChange={(e) => setForm({ ...form, clientSecret: e.target.value })}
+              />
+              {editingId != null && form.clientSecretConfigured && (
+                <p data-testid="sso-idp-client-secret-keep">
+                  {message(ADMIN_MSG.SSO_FORM_CLIENT_SECRET_KEEP)}
+                </p>
+              )}
+              <label htmlFor="sso-idp-scopes">{message(ADMIN_MSG.SSO_FORM_SCOPES)}</label>
+              <input
+                id="sso-idp-scopes"
+                data-testid="sso-idp-scopes"
+                value={scopesText}
+                onChange={(e) => setScopesText(e.target.value)}
+              />
+            </>
+          ) : (
+            <>
+              <label htmlFor="sso-idp-entity-id">{message(ADMIN_MSG.SSO_FORM_ENTITY_ID)}</label>
+              <input
+                id="sso-idp-entity-id"
+                data-testid="sso-idp-entity-id"
+                value={text(form.entityId)}
+                onChange={(e) => setForm({ ...form, entityId: e.target.value })}
+              />
+              <label htmlFor="sso-idp-sso-url">{message(ADMIN_MSG.SSO_FORM_SSO_URL)}</label>
+              <input
+                id="sso-idp-sso-url"
+                data-testid="sso-idp-sso-url"
+                value={text(form.ssoServiceUrl)}
+                onChange={(e) => setForm({ ...form, ssoServiceUrl: e.target.value })}
+              />
+              <label htmlFor="sso-idp-slo-url">{message(ADMIN_MSG.SSO_FORM_SLO_URL)}</label>
+              <input
+                id="sso-idp-slo-url"
+                data-testid="sso-idp-slo-url"
+                value={text(form.sloServiceUrl)}
+                onChange={(e) => setForm({ ...form, sloServiceUrl: e.target.value })}
+              />
+              <label htmlFor="sso-idp-idp-cert">{message(ADMIN_MSG.SSO_FORM_IDP_CERT)}</label>
+              <textarea
+                id="sso-idp-idp-cert"
+                data-testid="sso-idp-idp-cert"
+                value={text(form.idpCertificate)}
+                onChange={(e) => setForm({ ...form, idpCertificate: e.target.value })}
+              />
+              <label htmlFor="sso-idp-signing-cert">
+                {message(ADMIN_MSG.SSO_FORM_SIGNING_CERT)}
+              </label>
+              <textarea
+                id="sso-idp-signing-cert"
+                data-testid="sso-idp-signing-cert"
+                value={text(form.signingCertificate)}
+                onChange={(e) => setForm({ ...form, signingCertificate: e.target.value })}
+              />
+              <label htmlFor="sso-idp-signing-key">
+                {message(ADMIN_MSG.SSO_FORM_SIGNING_KEY)}
+              </label>
+              <textarea
+                id="sso-idp-signing-key"
+                data-testid="sso-idp-signing-key"
+                autoComplete="off"
+                value={text(form.signingPrivateKey)}
+                onChange={(e) => setForm({ ...form, signingPrivateKey: e.target.value })}
+              />
+              {editingId != null && form.signingPrivateKeyConfigured && (
+                <p data-testid="sso-idp-signing-key-keep">
+                  {message(ADMIN_MSG.SSO_FORM_SIGNING_KEY_KEEP)}
+                </p>
+              )}
+            </>
+          )}
+
+          <fieldset>
+            <legend>{message(ADMIN_MSG.SSO_MAPPINGS_TITLE)}</legend>
+            {(form.claimRoleMappings ?? []).map((mapping, index) => (
+              <div key={index} data-testid={`sso-idp-mapping-${index}`}>
+                <label htmlFor={`sso-idp-mapping-claim-${index}`}>
+                  {message(ADMIN_MSG.SSO_MAPPING_CLAIM)}
+                </label>
+                <input
+                  id={`sso-idp-mapping-claim-${index}`}
+                  data-testid={`sso-idp-mapping-claim-${index}`}
+                  value={mapping.sourceClaim}
+                  onChange={(e) => updateMapping(index, { sourceClaim: e.target.value })}
+                />
+                <label htmlFor={`sso-idp-mapping-value-${index}`}>
+                  {message(ADMIN_MSG.SSO_MAPPING_VALUE)}
+                </label>
+                <input
+                  id={`sso-idp-mapping-value-${index}`}
+                  data-testid={`sso-idp-mapping-value-${index}`}
+                  value={mapping.externalValue ?? ""}
+                  onChange={(e) => updateMapping(index, { externalValue: e.target.value })}
+                />
+                <label htmlFor={`sso-idp-mapping-role-${index}`}>
+                  {message(ADMIN_MSG.SSO_MAPPING_ROLE)}
+                </label>
+                <input
+                  id={`sso-idp-mapping-role-${index}`}
+                  data-testid={`sso-idp-mapping-role-${index}`}
+                  value={mapping.roleName}
+                  onChange={(e) => updateMapping(index, { roleName: e.target.value })}
+                />
+                <button
+                  type="button"
+                  data-testid={`sso-idp-mapping-remove-${index}`}
+                  onClick={() =>
+                    setForm((prev) => ({
+                      ...prev,
+                      claimRoleMappings: (prev.claimRoleMappings ?? []).filter(
+                        (_, i) => i !== index,
+                      ),
+                    }))
+                  }
+                >
+                  {message(ADMIN_MSG.SSO_MAPPING_REMOVE)}
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              data-testid="sso-idp-mapping-add"
+              onClick={() =>
+                setForm((prev) => ({
+                  ...prev,
+                  claimRoleMappings: [
+                    ...(prev.claimRoleMappings ?? []),
+                    { sourceClaim: "", externalValue: "", roleName: "" },
+                  ],
+                }))
+              }
+            >
+              {message(ADMIN_MSG.SSO_MAPPING_ADD)}
+            </button>
+          </fieldset>
+
+          <button type="submit" data-testid="sso-idp-save" disabled={saving}>
+            {message(ADMIN_MSG.SAVE)}
+          </button>{" "}
+          <button
+            type="button"
+            data-testid="sso-idp-cancel"
+            onClick={() => {
+              setFormOpen(false);
+              setFormErrors([]);
+            }}
+          >
+            {message(ADMIN_MSG.CANCEL)}
+          </button>
+        </form>
+      )}
+    </section>
+  );
+};

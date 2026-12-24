@@ -67,6 +67,7 @@ const TABS: readonly { tab: AdminTab; sectionTestId: string }[] = [
   { tab: "roles", sectionTestId: "perc-roles-section" },
   { tab: "users", sectionTestId: "perc-users-section" },
   { tab: "categories", sectionTestId: "perc-categories-section" },
+  { tab: "sso", sectionTestId: "perc-sso-idp-section" },
 ];
 
 function renderTab(tab: AdminTab) {

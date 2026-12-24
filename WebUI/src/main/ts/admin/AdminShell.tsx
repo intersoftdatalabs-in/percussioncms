@@ -28,6 +28,7 @@ import { WorkflowSection } from "../workflowAdmin/workflow/WorkflowSection";
 import { RolesSection } from "../workflowAdmin/role/RolesSection";
 import { UsersSection } from "../workflowAdmin/user/UsersSection";
 import { CategoriesSection } from "../workflowAdmin/category/CategoriesSection";
+import { SsoIdpSection } from "./sso/SsoIdpSection";
 import styles from "./AdminChrome.module.css";
 
 export { AdminSectionErrorBoundary };
@@ -46,7 +47,8 @@ export type AdminTab =
   | "workflow"
   | "roles"
   | "users"
-  | "categories";
+  | "categories"
+  | "sso";
 
 const ADMIN_TABS: readonly AdminTab[] = [
   "tasks",
@@ -58,6 +60,7 @@ const ADMIN_TABS: readonly AdminTab[] = [
   "roles",
   "users",
   "categories",
+  "sso",
 ];
 
 export function normalizeAdminShellTab(
@@ -234,6 +237,19 @@ export const AdminShell: React.FC<AdminShellProps> = ({
         >
           {message(WF_ADMIN_MSG.TAB_CATEGORIES)}
         </button>
+
+        <button
+          type="button"
+          role="tab"
+          id="tab-sso"
+          aria-selected={activeTab === "sso"}
+          aria-controls="panel-sso"
+          onClick={() => setActiveTab("sso")}
+          className={tabClass("sso")}
+          data-testid="tab-sso"
+        >
+          {message(ADMIN_MSG.TAB_SSO)}
+        </button>
       </nav>
 
       <main
@@ -254,6 +270,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
         {activeTab === "users" && tabPanel("users", <UsersSection />)}
         {activeTab === "categories" &&
           tabPanel("categories", <CategoriesSection />)}
+        {activeTab === "sso" && tabPanel("sso", <SsoIdpSection />)}
       </main>
     </div>
   );
