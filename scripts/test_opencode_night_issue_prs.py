@@ -1996,3 +1996,53 @@ def test_invoke_with_quota_retry_no_trip_single_run(tmp_path, monkeypatch):
     )
     assert rc == 7
     assert len(calls) == 1
+
+
+def test_verify_worktree_uc_seal(tmp_path, monkeypatch):
+    mod = _load_module()
+    wt = tmp_path / "wt"
+    wt.mkdir()
+
+    class _FakeHelper:
+        def __init__(self, ok: bool, msg: str) -> None:
+            self._ok = ok
+            self._msg = msg
+
+        def verify_uc_seal(self, path):
+            assert path == wt
+            return self._ok, self._msg
+
+    monkeypatch.setattr(mod, "_load_seed_helper", lambda: _FakeHelper(True, "ok"))
+    assert mod.verify_worktree_uc_seal(wt) is True
+
+    monkeypatch.setattr(mod, "_load_seed_helper", lambda: _FakeHelper(False, "bad sig"))
+    assert mod.verify_worktree_uc_seal(wt) is False
+
+
+def test_main_aborts_on_failed_uc_seal_preflight(tmp_path, monkeypatch):
+    mod = _load_module()
+    wt = tmp_path / "wt"
+    signers = wt / ".hashseal" / "allowed_signers"
+    signers.parent.mkdir(parents=True)
+    signers.write_text("signer ssh-ed25519 AAAA\n", encoding="utf-8")
+
+    monkeypatch.setattr(mod, "resolve_worktree", lambda args: wt)
+    monkeypatch.setattr(mod, "resolve_base_branch", lambda args: "main")
+    monkeypatch.setattr(mod, "resolve_report_path", lambda args, w: w / "report.md")
+    monkeypatch.setattr(mod, "build_opencode_command", lambda args, repo: ["opencode"])
+    monkeypatch.setattr(mod, "ensure_gh_account", lambda *a, **kw: True)
+    monkeypatch.setattr(mod, "_prepare_worktree", lambda *a, **kw: True)
+    monkeypatch.setattr(mod, "verify_worktree_uc_seal", lambda w: False)
+
+    invoked = False
+
+    def _fail_if_called(*a, **kw):
+        nonlocal invoked
+        invoked = True
+        return 0
+
+    monkeypatch.setattr(mod, "_invoke_with_quota_retry", _fail_if_called)
+
+    rc = mod.main([])
+    assert rc == 2
+    assert invoked is False

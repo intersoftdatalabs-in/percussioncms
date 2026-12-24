@@ -110,11 +110,10 @@ Within DEBT: lowest priority number first, tie-break by `updatedAt` ascending.
 
 Per rhai README "Product-first queue":
 
-- `low_slots = floor(max_issues * low_priority_quota_pct / 100)` with min 1 when quota>0, floored by
-  `min_debt_slots` (the explicit tech-debt count). Floor division truncated
-  small-max reservations to 0 (max=3, quota=20 → 0); floor-plus-one guarantees quota>0
-  yields ≥1 seat. Prefer `min_debt_slots: 1` over tuning percentages on
-  small `max_issues` runs.
+- `low_slots = ceil(max_issues * low_priority_quota_pct / 100)` with min 1 when quota>0, floored by
+  `min_debt_slots` (the explicit tech-debt count). Matches `.grok/workflows/README.md` and
+  `scripts/night-decision-front.py` `compute_low_slots()` (e.g., `max=12, quota=20 → 3`; `max=3, quota=20 → 1`).
+  Prefer `min_debt_slots: 1` over tuning percentages on small `max_issues` runs.
 - **Phase A** fills `priority_slots = max_issues - low_slots` from PRODUCT
   only — product overflow must never eat a reserved debt seat.
 - **Phase B** fills `low_slots` from DEBT only (lowest pN first, oldest

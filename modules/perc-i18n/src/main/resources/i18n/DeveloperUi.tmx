@@ -34372,7 +34372,7 @@
       <tuv xml:lang="tr"><seg>Siteyi yeniden adlandır</seg></tuv>
       <tuv xml:lang="uk"><seg>Перейменувати сайт</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>重命名站点</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>重命名站點</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>重新命名站點</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Rename this custom search. The catalog and title show the new name only after the server accepts it. Label, description, type, display format, and field criteria stay as they are.">
       <tuv xml:lang="en-us"><seg>Rename this custom search. The catalog and title show the new name only after the server accepts it. Label, description, type, display format, and field criteria stay as they are.</seg></tuv>
