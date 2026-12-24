@@ -210,7 +210,8 @@ export async function regenerateMyRecoveryCodes(): Promise<RecoveryCodesRegenera
 /**
  * Passkey timestamps arrive as ISO strings on some endpoints and as numeric
  * epoch values (Jackson Instant timestamps / {@code [epochSeconds, nano]}
- * arrays) on others; normalize all shapes to an ISO string (or null).
+ * arrays / bean-shaped {@code {epochSecond, nano}} objects) on others;
+ * normalize all shapes to an ISO string (or null).
  */
 function asInstantString(value: unknown): string | null {
   if (typeof value === "string") {
@@ -231,6 +232,20 @@ function asInstantString(value: unknown): string | null {
     Number.isFinite(value[0])
   ) {
     return toIsoOrNull(value[0] * 1000);
+  }
+  if (typeof value === "object" && value !== null) {
+    // Bean-shaped Instant ({"epochSecond":123,"nano":456}) from mappers
+    // without java-time support, or an epochMilli holder.
+    const rec = value as Record<string, unknown>;
+    if (typeof rec.epochMilli === "number" && Number.isFinite(rec.epochMilli)) {
+      return toIsoOrNull(rec.epochMilli);
+    }
+    if (
+      typeof rec.epochSecond === "number" &&
+      Number.isFinite(rec.epochSecond)
+    ) {
+      return toIsoOrNull(rec.epochSecond * 1000);
+    }
   }
   return null;
 }

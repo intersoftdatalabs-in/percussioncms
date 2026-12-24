@@ -279,6 +279,14 @@ describe("authMfaApi", () => {
             lastUsedAt: "2026-11-21T00:00:00Z",
           },
           {
+            passkeyId: "pk-obj",
+            label: "Bean Instant",
+            backupState: false,
+            // Bean-shaped Instant objects from mappers without java-time.
+            createdAt: { epochSecond: 1795046400, nano: 123000000 },
+            lastUsedAt: { epochMilli: 1795219200250 },
+          },
+          {
             // Out-of-range epochs normalize to null instead of throwing.
             passkeyId: "pk-bad",
             label: "Bad Epoch",
@@ -296,7 +304,9 @@ describe("authMfaApi", () => {
     expect(list.passkeys[0].lastUsedAt).toBe("2026-11-21T00:00:00.000Z");
     expect(list.passkeys[1].createdAt).toBe("2026-11-19T00:00:00.500Z");
     expect(list.passkeys[1].lastUsedAt).toBe("2026-11-21T00:00:00Z");
-    expect(list.passkeys[2].createdAt).toBeNull();
-    expect(list.passkeys[2].lastUsedAt).toBeNull();
+    expect(list.passkeys[2].createdAt).toBe("2026-11-19T00:00:00.000Z");
+    expect(list.passkeys[2].lastUsedAt).toBe("2026-11-21T00:00:00.250Z");
+    expect(list.passkeys[3].createdAt).toBeNull();
+    expect(list.passkeys[3].lastUsedAt).toBeNull();
   });
 });
