@@ -141,6 +141,15 @@ prompt. Record the seat→model mapping in the report. If you create any other
 worktree during the cycle, run the same seeder right after
 `git worktree add`.
 
+**i18n / TMX backfill serialization:** Treat `CmsUi.tmx`,
+`SystemResources.tmx`, and
+`modules/perc-i18n/scripts/cache/i18n_translate.json` as a shared hot-path.
+Dispatch at most **one** i18n/TMX backfill issue concurrently across lanes
+(never two in parallel) to avoid TMX/cache merge conflicts and `trans`
+rate-limit contention. Work seats running TMX backfills must use
+`i18n_translate_direct.py` with `--tuid-prefix <namespace>` and default
+chunked batching (`--batch-size 25`) rather than unbatched whole-file runs.
+
 ## Phases (in order)
 
 Track phases in the report's status table (V2 todos are off by default, so do

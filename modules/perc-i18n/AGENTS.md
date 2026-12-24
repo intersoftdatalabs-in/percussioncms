@@ -139,6 +139,10 @@ python3 modules/perc-i18n/scripts/i18n_translate.py --target ja-jp --dry-run
 
 # Re-translate Turkish, ignoring the cache, only CmsUi.tmx, max 50 keys.
 python3 modules/perc-i18n/scripts/i18n_translate.py --target tr-tr --force --file CmsUi.tmx --limit 50
+
+# Direct mode uses newline-chunked batching (--batch-size, default 25; 1 disables)
+# and supports repeatable --tuid-prefix filtering for scoped namespace backfills.
+python3 modules/perc-i18n/scripts/i18n_translate_direct.py --target de --file CmsUi.tmx --tuid-prefix perc.ui.assembly@
 ```
 
 The script is a developer tool, not a Maven build gate. See
