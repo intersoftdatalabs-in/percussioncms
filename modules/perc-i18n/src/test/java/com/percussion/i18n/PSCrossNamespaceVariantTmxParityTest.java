@@ -82,12 +82,18 @@ public class PSCrossNamespaceVariantTmxParityTest {
       Map.entry("Template", Map.ofEntries(Map.entry("es", "Plantilla"), Map.entry("hi", "\u0916\u093e\u0915\u093e"))),
       Map.entry("This field is required.", Map.ofEntries(Map.entry("bn", "\u098f\u0987 \u0995\u09cd\u09b7\u09c7\u09a4\u09cd\u09b0\u099f\u09bf \u09aa\u09cd\u09b0\u09af\u09bc\u09cb\u099c\u09a8\u0964"), Map.entry("es", "Este campo es obligatorio."))),
       Map.entry("Yes", Map.ofEntries(Map.entry("es", "S\u00ed"))));
-  /** Exact number of TUs carrying each adjudicated (en, lang) pair across the three TMX files. */
+  /**
+   * Exact number of TUs carrying each adjudicated (en, lang) pair across the three TMX files.
+   * Counts include the Publish sub-namespace backfill TUs added by PR #8995 (#8891) after #8941
+   * landed (Remove es/te/zh-tw, Template es/hi — publish TUs now ship the canonical segments) and
+   * correct the stale Cancel/Preview pins to the counts already actual on main after #9004
+   * (Cancel hi, Preview lou); canonical segments are unchanged.
+   */
   private static final Map<String, Map<String, Integer>> EXPECTED_COUNTS =
       Map.ofEntries(
       Map.entry("Apply", Map.ofEntries(Map.entry("ar", 6), Map.entry("bn", 6), Map.entry("he", 6), Map.entry("hi", 6), Map.entry("it", 6), Map.entry("nb", 6), Map.entry("pl", 6), Map.entry("ru", 6), Map.entry("sv", 6), Map.entry("te", 6), Map.entry("zh-cn", 6), Map.entry("zh-tw", 6))),
       Map.entry("Bold", Map.ofEntries(Map.entry("uk", 4))),
-      Map.entry("Cancel", Map.ofEntries(Map.entry("hi", 18))),
+      Map.entry("Cancel", Map.ofEntries(Map.entry("hi", 20))),
       Map.entry("Close", Map.ofEntries(Map.entry("bn", 11), Map.entry("hi", 11), Map.entry("pl", 11), Map.entry("ru", 11))),
       Map.entry("Content", Map.ofEntries(Map.entry("hi", 8))),
       Map.entry("Enter a valid email address.", Map.ofEntries(Map.entry("lou", 2))),
@@ -95,11 +101,11 @@ public class PSCrossNamespaceVariantTmxParityTest {
       Map.entry("Italic", Map.ofEntries(Map.entry("es", 4), Map.entry("pl", 4))),
       Map.entry("Loading workflow\u2026", Map.ofEntries(Map.entry("bn", 2))),
       Map.entry("New folder", Map.ofEntries(Map.entry("zh-tw", 3))),
-      Map.entry("Preview", Map.ofEntries(Map.entry("lou", 10))),
-      Map.entry("Remove", Map.ofEntries(Map.entry("es", 7), Map.entry("te", 6), Map.entry("zh-tw", 6))),
+      Map.entry("Preview", Map.ofEntries(Map.entry("lou", 11))),
+      Map.entry("Remove", Map.ofEntries(Map.entry("es", 8), Map.entry("te", 7), Map.entry("zh-tw", 7))),
       Map.entry("Removed", Map.ofEntries(Map.entry("hi", 2))),
       Map.entry("Slots", Map.ofEntries(Map.entry("te", 3))),
-      Map.entry("Template", Map.ofEntries(Map.entry("es", 5), Map.entry("hi", 5))),
+      Map.entry("Template", Map.ofEntries(Map.entry("es", 6), Map.entry("hi", 6))),
       Map.entry("This field is required.", Map.ofEntries(Map.entry("bn", 3), Map.entry("es", 3))),
       Map.entry("Yes", Map.ofEntries(Map.entry("es", 7))));
   @Test
