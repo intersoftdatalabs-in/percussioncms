@@ -31,6 +31,7 @@ import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
+import java.beans.PropertyChangeEvent;
 import java.io.File;
 import java.io.IOException;
 import java.net.URI;
@@ -52,6 +53,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
@@ -122,8 +124,81 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   @Autowired(required = false)
   private IPSUserService userService;
 
+  private static final AtomicBoolean ROTATION_LISTENER_REGISTERED = new AtomicBoolean(false);
+
   public SsoIdpConfigAdaptor() {
     this(SsoIdpConfigAdaptor::defaultRegistryFile, null, new PsEncryptorCipher());
+    registerRotationListenerOnce();
+  }
+
+  /**
+   * Registers the secure-key rotation listener exactly once (peer pattern: {@code
+   * PSPubServerService} / {@code PSItemService}). {@link PSEncryptor#encryptString} does not
+   * re-encrypt on rotation by itself — after two rotations neither key could decrypt this
+   * registry — so the listener re-encrypts stored secrets when the key changes (#8978).
+   */
+  private void registerRotationListenerOnce() {
+    if (!ROTATION_LISTENER_REGISTERED.compareAndSet(false, true)) {
+      return;
+    }
+    try {
+      PSEncryptor encryptor = PSEncryptor.getInstance("AES", PsEncryptorCipher.secureDir());
+      encryptor.addPropertyChangeListener(this::onSecureKeyRotation);
+    } catch (RuntimeException e) {
+      ROTATION_LISTENER_REGISTERED.set(false);
+      log.error("Failed to register SSO secure-key rotation listener", e);
+    }
+  }
+
+  private void onSecureKeyRotation(PropertyChangeEvent event) {
+    try {
+      rotateSecrets();
+    } catch (RuntimeException e) {
+      log.error("SSO secure-key rotation re-encryption failed", e);
+    }
+  }
+
+  /**
+   * Re-encrypts every stored secret under the current key. During rotation notification {@code
+   * PSEncryptor.decryptString} still resolves the previous key, so decrypt-then-encrypt migrates
+   * ciphertexts atomically (single registry write under {@link #registryLock}). Providers whose
+   * secrets fail to decrypt are left untouched and logged; others still rotate.
+   */
+  void rotateSecrets() {
+    synchronized (registryLock) {
+      Map<String, StoredIdp> registry = readRegistryStrict();
+      Map<String, StoredIdp> rotated = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      boolean changed = false;
+      for (Map.Entry<String, StoredIdp> e : registry.entrySet()) {
+        StoredIdp stored = e.getValue();
+        try {
+          String clientSecret = decryptSecret(stored.encryptedClientSecret(), "client secret");
+          String signingKey =
+              decryptSecret(stored.encryptedSigningPrivateKey(), "signing private key");
+          String encryptedClientSecret =
+              clientSecret == null ? stored.encryptedClientSecret() : cipher.encrypt(clientSecret);
+          String encryptedSigningKey =
+              signingKey == null
+                  ? stored.encryptedSigningPrivateKey()
+                  : cipher.encrypt(signingKey);
+          if (!java.util.Objects.equals(encryptedClientSecret, stored.encryptedClientSecret())
+              || !java.util.Objects.equals(encryptedSigningKey, stored.encryptedSigningPrivateKey())) {
+            changed = true;
+          }
+          rotated.put(
+              e.getKey(), stored.withSecrets(encryptedClientSecret, encryptedSigningKey));
+        } catch (RuntimeException ex) {
+          log.error(
+              "SSO secure-key rotation: failed to re-encrypt provider {}, leaving stored secrets untouched",
+              e.getKey(),
+              ex);
+          rotated.put(e.getKey(), stored);
+        }
+      }
+      if (changed) {
+        writeRegistry(rotated);
+      }
+    }
   }
 
   /** Package-visible for tests. */
@@ -936,6 +1011,34 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       this.encryptedSigningPrivateKey = encryptedSigningPrivateKey;
       this.claimRoleMappings = claimRoleMappings != null ? List.copyOf(claimRoleMappings) : List.of();
     }
+
+    /** Copy with rotated secret ciphertexts (key-rotation re-encryption). */
+    StoredIdp withSecrets(String newEncryptedClientSecret, String newEncryptedSigningKey) {
+      return new StoredIdp(
+          displayName,
+          type,
+          enabled,
+          policy,
+          breakGlassLocalAdminEnabled,
+          jitProvisioningEnabled,
+          issuer,
+          clientId,
+          newEncryptedClientSecret,
+          authorizationEndpoint,
+          tokenEndpoint,
+          jwksUri,
+          userInfoEndpoint,
+          endSessionEndpoint,
+          redirectUri,
+          scopes,
+          entityId,
+          ssoServiceUrl,
+          sloServiceUrl,
+          idpCertificate,
+          signingCertificate,
+          newEncryptedSigningKey,
+          claimRoleMappings);
+    }
   }
 
   /** Secret cipher seam: production {@link PSEncryptor}; tests inject a reversible fake. */
@@ -965,12 +1068,19 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       }
     }
 
-    private static String secureDir() {
+    /**
+     * Secure directory in the exact form {@link PSEncryptor} expects: the Rx dir plus {@link
+     * PSEncryptor#SECURE_DIR}, whose trailing separator {@code loadKey} relies on when it
+     * concatenates the key file name (peer pattern in {@code PSPubServerService}; missing
+     * separator would silently use {@code rxconfig/secure.key} instead of the cluster key
+     * at {@code rxconfig/secure/.key} — Codex round-5 P2, #8978).
+     */
+    static String secureDir() {
       Path rx = rxDirFromServer();
       if (rx == null) {
         throw new IllegalStateException("Rx dir unavailable for SSO secret encryption");
       }
-      return rx.resolve("rxconfig").resolve("secure").toString();
+      return rx.toString() + PSEncryptor.SECURE_DIR;
     }
   }
 

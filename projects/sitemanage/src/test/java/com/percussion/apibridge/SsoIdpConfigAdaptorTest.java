@@ -398,6 +398,60 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void rotationReencryptsSecretsUnderNewKey() throws Exception {
+    // Two-generation fake cipher (Codex round-5 P2, #8978): V1 encrypts with ENC1:,
+    // V2 encrypts with ENC2: but still decrypts ENC1: (PSEncryptor old-key fallback).
+    java.util.function.Function<String, String> decode =
+        ct -> {
+          int colon = ct.indexOf(':');
+          return new String(
+              Base64.getDecoder().decode(ct.substring(colon + 1)), StandardCharsets.UTF_8);
+        };
+    SsoIdpConfigAdaptor.SecretCipher cipherV1 =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            return "ENC1:"
+                + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return ciphertext == null ? null : decode.apply(ciphertext);
+          }
+        };
+    SsoIdpConfigAdaptor.SecretCipher cipherV2 =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            return "ENC2:"
+                + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return ciphertext == null ? null : decode.apply(ciphertext);
+          }
+        };
+
+    SsoIdpConfigAdaptor before =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, cipherV1);
+    before.saveConfig("okta", oidcBody());
+    assertTrue(
+        Files.readString(registryFile.get(), StandardCharsets.UTF_8).contains("ENC1:"));
+
+    SsoIdpConfigAdaptor after =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, cipherV2);
+    after.rotateSecrets();
+
+    String rotated = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertTrue(rotated.contains("ENC2:"), "secrets must be re-encrypted under the new key");
+    assertFalse(rotated.contains("ENC1:"), "old-key ciphertext must not survive rotation");
+    assertEquals(
+        "plain-secret-value", after.decryptSecrets("okta").orElseThrow().clientSecret());
+  }
+
+  @Test
   void encryptionFailureFailsClosedWithoutPersistingPlaintext() throws Exception {
     SsoIdpConfigAdaptor.SecretCipher broken =
         new SsoIdpConfigAdaptor.SecretCipher() {
