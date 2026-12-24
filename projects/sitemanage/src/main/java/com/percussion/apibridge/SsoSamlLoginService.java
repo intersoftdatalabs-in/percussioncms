@@ -703,53 +703,77 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         subjects.isEmpty()
             ? List.of()
             : childElements(subjects.get(0), NS_SAML_ASSERTION, "SubjectConfirmation");
-    boolean foundBearer = false;
+    boolean sawBearer = false;
+    boolean foundValid = false;
     long latestExpiryMs = 0;
+    ErrorCode lastError = ErrorCode.INVALID_CONDITIONS;
+    String lastMessage = "Bearer SubjectConfirmation is missing";
     for (Element confirmation : confirmations) {
       if (!CONFIRMATION_BEARER.equals(
           StringUtils.trimToEmpty(confirmation.getAttribute("Method")))) {
         continue;
       }
-      foundBearer = true;
+      sawBearer = true;
       List<Element> dataList =
           childElements(confirmation, NS_SAML_ASSERTION, "SubjectConfirmationData");
       if (dataList.isEmpty()) {
-        throw new PSSsoSamlException(
-            ErrorCode.INVALID_CONDITIONS, "Bearer SubjectConfirmationData is missing");
+        lastError = ErrorCode.INVALID_CONDITIONS;
+        lastMessage = "Bearer SubjectConfirmationData is missing";
+        continue;
       }
-      Element data = dataList.get(0);
-      String recipient = StringUtils.trimToEmpty(data.getAttribute("Recipient"));
-      if (!endpoints.acsUrl().equals(recipient)) {
-        throw new PSSsoSamlException(
-            ErrorCode.INVALID_RECIPIENT, "SAML SubjectConfirmation Recipient mismatch");
-      }
-      String inResponseTo = StringUtils.trimToEmpty(data.getAttribute("InResponseTo"));
-      if (!constantTimeEquals(inResponseTo, pendingState.requestId())) {
-        throw new PSSsoSamlException(
-            ErrorCode.INVALID_IN_RESPONSE_TO, "SAML InResponseTo does not match AuthnRequest");
-      }
-      Instant notOnOrAfter =
-          parseInstant(data.getAttribute("NotOnOrAfter"), "SubjectConfirmationData NotOnOrAfter");
-      if (!now.isBefore(notOnOrAfter.plusMillis(IPSSsoSamlLoginService.CLOCK_SKEW_MILLIS))) {
-        throw new PSSsoSamlException(
-            ErrorCode.EXPIRED_ASSERTION, "SAML SubjectConfirmation has expired");
-      }
-      long expiryMs = notOnOrAfter.toEpochMilli() + IPSSsoSamlLoginService.CLOCK_SKEW_MILLIS;
-      latestExpiryMs = Math.max(latestExpiryMs, expiryMs);
-      String notBeforeRaw = StringUtils.trimToNull(data.getAttribute("NotBefore"));
-      if (notBeforeRaw != null) {
-        Instant notBefore = parseInstant(notBeforeRaw, "SubjectConfirmationData NotBefore");
-        if (now.isBefore(notBefore.minusMillis(IPSSsoSamlLoginService.CLOCK_SKEW_MILLIS))) {
-          throw new PSSsoSamlException(
-              ErrorCode.NOT_YET_VALID, "SAML SubjectConfirmation is not yet valid");
-        }
+      try {
+        Instant notOnOrAfter = validateBearerConfirmation(dataList.get(0), endpoints, pendingState, now);
+        foundValid = true;
+        latestExpiryMs =
+            Math.max(
+                latestExpiryMs,
+                notOnOrAfter.toEpochMilli() + IPSSsoSamlLoginService.CLOCK_SKEW_MILLIS);
+      } catch (PSSsoSamlException e) {
+        // Multiple bearer SubjectConfirmation alternatives are allowed; accept only when at
+        // least one alternative satisfies every check (SAML WebSSO profile).
+        lastError = e.getErrorCode();
+        lastMessage = e.getMessage();
       }
     }
-    if (!foundBearer) {
+    if (!foundValid) {
       throw new PSSsoSamlException(
-          ErrorCode.INVALID_CONDITIONS, "Bearer SubjectConfirmation is missing");
+          sawBearer ? lastError : ErrorCode.INVALID_CONDITIONS,
+          sawBearer ? lastMessage : "Bearer SubjectConfirmation is missing");
     }
     return latestExpiryMs;
+  }
+
+  private static Instant validateBearerConfirmation(
+      Element data,
+      PSSsoSamlSpEndpoints endpoints,
+      PSSsoSamlLoginState pendingState,
+      Instant now)
+      throws PSSsoSamlException {
+    String recipient = StringUtils.trimToEmpty(data.getAttribute("Recipient"));
+    if (!endpoints.acsUrl().equals(recipient)) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_RECIPIENT, "SAML SubjectConfirmation Recipient mismatch");
+    }
+    String inResponseTo = StringUtils.trimToEmpty(data.getAttribute("InResponseTo"));
+    if (!constantTimeEquals(inResponseTo, pendingState.requestId())) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_IN_RESPONSE_TO, "SAML InResponseTo does not match AuthnRequest");
+    }
+    Instant notOnOrAfter =
+        parseInstant(data.getAttribute("NotOnOrAfter"), "SubjectConfirmationData NotOnOrAfter");
+    if (!now.isBefore(notOnOrAfter.plusMillis(IPSSsoSamlLoginService.CLOCK_SKEW_MILLIS))) {
+      throw new PSSsoSamlException(
+          ErrorCode.EXPIRED_ASSERTION, "SAML SubjectConfirmation has expired");
+    }
+    String notBeforeRaw = StringUtils.trimToNull(data.getAttribute("NotBefore"));
+    if (notBeforeRaw != null) {
+      Instant notBefore = parseInstant(notBeforeRaw, "SubjectConfirmationData NotBefore");
+      if (now.isBefore(notBefore.minusMillis(IPSSsoSamlLoginService.CLOCK_SKEW_MILLIS))) {
+        throw new PSSsoSamlException(
+            ErrorCode.NOT_YET_VALID, "SAML SubjectConfirmation is not yet valid");
+      }
+    }
+    return notOnOrAfter;
   }
 
   private static long validateConditions(
@@ -774,17 +798,26 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     if (!now.isBefore(notOnOrAfter.plusMillis(IPSSsoSamlLoginService.CLOCK_SKEW_MILLIS))) {
       throw new PSSsoSamlException(ErrorCode.EXPIRED_ASSERTION, "SAML Assertion has expired");
     }
-    boolean audienceMatched = false;
-    for (Element restriction : childElements(conditions, NS_SAML_ASSERTION, "AudienceRestriction")) {
-      for (Element audience : childElements(restriction, NS_SAML_ASSERTION, "Audience")) {
-        if (endpoints.entityId().equals(textOf(audience))) {
-          audienceMatched = true;
-        }
-      }
-    }
-    if (!audienceMatched) {
+    List<Element> restrictions =
+        childElements(conditions, NS_SAML_ASSERTION, "AudienceRestriction");
+    if (restrictions.isEmpty()) {
       throw new PSSsoSamlException(
           ErrorCode.INVALID_AUDIENCE, "SAML AudienceRestriction does not include this SP");
+    }
+    // SAML combines separate AudienceRestriction elements with AND; within one restriction the
+    // Audience values are alternatives. Every restriction must include this SP.
+    for (Element restriction : restrictions) {
+      boolean matched = false;
+      for (Element audience : childElements(restriction, NS_SAML_ASSERTION, "Audience")) {
+        if (endpoints.entityId().equals(textOf(audience))) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        throw new PSSsoSamlException(
+            ErrorCode.INVALID_AUDIENCE, "SAML AudienceRestriction does not include this SP");
+      }
     }
     return notOnOrAfter.toEpochMilli() + IPSSsoSamlLoginService.CLOCK_SKEW_MILLIS;
   }

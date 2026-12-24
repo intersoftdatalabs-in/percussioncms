@@ -45,6 +45,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import jakarta.servlet.http.Cookie;
 import javax.security.auth.Subject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -68,6 +69,7 @@ class PSSsoSamlAuthServletTest {
   private List<String> mfaRedirects;
   private PSLoginPolicyDecision policyDecision;
   private long createdAt;
+  private String correlationToken;
   private PSSsoSamlAuthServlet servlet;
 
   @BeforeEach
@@ -116,6 +118,30 @@ class PSSsoSamlAuthServletTest {
     servlet.doGet(req, res);
     assertEquals(302, res.getStatus());
     assertEquals(1, servlet.pendingLoginCount());
+    String setCookie = res.getHeader("Set-Cookie");
+    assertNotNull(setCookie);
+    assertTrue(setCookie.contains("HttpOnly"));
+    assertTrue(setCookie.contains("SameSite=None"));
+    assertTrue(setCookie.contains("Secure"));
+    assertTrue(setCookie.startsWith(PSSsoSamlAuthServlet.CORRELATION_COOKIE + "="));
+    int valueStart = setCookie.indexOf('=') + 1;
+    int valueEnd = setCookie.indexOf(';', valueStart);
+    correlationToken = setCookie.substring(valueStart, valueEnd);
+  }
+
+  private MockHttpServletRequest acsRequest(String path, String relayState, String samlResponse) {
+    MockHttpServletRequest req = request("POST", path);
+    if (relayState != null) {
+      req.setParameter("RelayState", relayState);
+    }
+    if (samlResponse != null) {
+      req.setParameter("SAMLResponse", samlResponse);
+    }
+    if (correlationToken != null) {
+      req.setCookies(
+          new Cookie(PSSsoSamlAuthServlet.CORRELATION_COOKIE, correlationToken));
+    }
+    return req;
   }
 
   @Test
@@ -201,9 +227,7 @@ class PSSsoSamlAuthServletTest {
     startLogin();
     when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(state()), anyString()))
         .thenReturn(new PSSsoSamlLoginResult("alice", List.of("Editor")));
-    MockHttpServletRequest req = request("POST", "/saml/corp/acs");
-    req.setParameter("RelayState", RELAY_STATE);
-    req.setParameter("SAMLResponse", "SAML-RESPONSE");
+    MockHttpServletRequest req = acsRequest("/saml/corp/acs", RELAY_STATE, "SAML-RESPONSE");
     MockHttpServletResponse res = new MockHttpServletResponse();
 
     servlet.doPost(req, res);
@@ -222,9 +246,7 @@ class PSSsoSamlAuthServletTest {
     policyDecision = PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE;
     when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(state()), anyString()))
         .thenReturn(new PSSsoSamlLoginResult("alice", List.of("Editor")));
-    MockHttpServletRequest req = request("POST", "/saml/corp/acs");
-    req.setParameter("RelayState", RELAY_STATE);
-    req.setParameter("SAMLResponse", "SAML-RESPONSE");
+    MockHttpServletRequest req = acsRequest("/saml/corp/acs", RELAY_STATE, "SAML-RESPONSE");
     MockHttpServletResponse res = new MockHttpServletResponse();
 
     servlet.doPost(req, res);
@@ -251,25 +273,48 @@ class PSSsoSamlAuthServletTest {
     startLogin();
     when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(state()), anyString()))
         .thenReturn(new PSSsoSamlLoginResult("alice", List.of("Editor")));
-    MockHttpServletRequest first = request("POST", "/saml/corp/acs");
-    first.setParameter("RelayState", RELAY_STATE);
-    first.setParameter("SAMLResponse", "SAML-RESPONSE");
+    MockHttpServletRequest first = acsRequest("/saml/corp/acs", RELAY_STATE, "SAML-RESPONSE");
     servlet.doPost(first, new MockHttpServletResponse());
 
-    MockHttpServletRequest replay = request("POST", "/saml/corp/acs");
-    replay.setParameter("RelayState", RELAY_STATE);
-    replay.setParameter("SAMLResponse", "SAML-RESPONSE");
+    MockHttpServletRequest replay = acsRequest("/saml/corp/acs", RELAY_STATE, "SAML-RESPONSE");
     MockHttpServletResponse replayRes = new MockHttpServletResponse();
     servlet.doPost(replay, replayRes);
     assertTrue(replayRes.getRedirectedUrl().startsWith("/login?j_error="));
   }
 
   @Test
+  void acsCallbackRejectsMissingOrMismatchedBrowserCorrelationCookie() throws Exception {
+    startLogin();
+    when(service.completeLogin(eq("corp"), anyString(), eq(state()), anyString()))
+        .thenReturn(new PSSsoSamlLoginResult("alice", List.of("Editor")));
+    MockHttpServletRequest missingCookie = request("POST", "/saml/corp/acs");
+    missingCookie.setParameter("RelayState", RELAY_STATE);
+    missingCookie.setParameter("SAMLResponse", "SAML-RESPONSE");
+    MockHttpServletResponse missingRes = new MockHttpServletResponse();
+
+    servlet.doPost(missingCookie, missingRes);
+
+    assertEquals(302, missingRes.getStatus());
+    assertTrue(missingRes.getRedirectedUrl().startsWith("/login?j_error="));
+    assertNull(finalizedSubject.get());
+    verify(service, never()).completeLogin(any(), any(), any(), any());
+
+    startLogin();
+    MockHttpServletRequest wrongCookie = acsRequest("/saml/corp/acs", RELAY_STATE, "SAML-RESPONSE");
+    wrongCookie.setCookies(
+        new Cookie(PSSsoSamlAuthServlet.CORRELATION_COOKIE, "wrong-correlation-token"));
+    MockHttpServletResponse wrongRes = new MockHttpServletResponse();
+    servlet.doPost(wrongCookie, wrongRes);
+    assertEquals(302, wrongRes.getStatus());
+    assertTrue(wrongRes.getRedirectedUrl().startsWith("/login?j_error="));
+    assertNull(finalizedSubject.get());
+    verify(service, never()).completeLogin(any(), any(), any(), any());
+  }
+
+  @Test
   void acsCallbackRejectsProviderMismatch() throws Exception {
     startLogin();
-    MockHttpServletRequest req = request("POST", "/saml/other/acs");
-    req.setParameter("RelayState", RELAY_STATE);
-    req.setParameter("SAMLResponse", "SAML-RESPONSE");
+    MockHttpServletRequest req = acsRequest("/saml/other/acs", RELAY_STATE, "SAML-RESPONSE");
     MockHttpServletResponse res = new MockHttpServletResponse();
 
     servlet.doPost(req, res);
@@ -286,9 +331,7 @@ class PSSsoSamlAuthServletTest {
         .thenThrow(
             new PSSsoSamlException(
                 ErrorCode.INVALID_SIGNATURE, "signature mismatch for secret-assertion-id"));
-    MockHttpServletRequest req = request("POST", "/saml/corp/acs");
-    req.setParameter("RelayState", RELAY_STATE);
-    req.setParameter("SAMLResponse", "SAML-RESPONSE");
+    MockHttpServletRequest req = acsRequest("/saml/corp/acs", RELAY_STATE, "SAML-RESPONSE");
     MockHttpServletResponse res = new MockHttpServletResponse();
 
     servlet.doPost(req, res);

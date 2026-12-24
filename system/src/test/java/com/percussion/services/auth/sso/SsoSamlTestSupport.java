@@ -131,10 +131,46 @@ public final class SsoSamlTestSupport {
     public String status = "urn:oasis:names:tc:SAML:2.0:status:Success";
     public String nameId = "alice";
     public Map<String, List<String>> attributes = new LinkedHashMap<>();
+    public List<List<String>> audienceRestrictionGroups = new ArrayList<>();
+    public List<ConfirmationSpec> confirmations = new ArrayList<>();
 
     public ResponseSpec attribute(String name, String... values) {
       attributes.computeIfAbsent(name, k -> new ArrayList<>()).addAll(List.of(values));
       return this;
+    }
+
+    public ResponseSpec addBearerConfirmation(
+        String recipient, String inResponseTo, String notOnOrAfter) {
+      confirmations.add(
+          new ConfirmationSpec(
+              "urn:oasis:names:tc:SAML:2.0:cm:bearer",
+              recipient,
+              inResponseTo,
+              null,
+              notOnOrAfter));
+      return this;
+    }
+  }
+
+  /** One SubjectConfirmation alternative in the fixture. */
+  public static final class ConfirmationSpec {
+    public final String method;
+    public final String recipient;
+    public final String inResponseTo;
+    public final String notBefore;
+    public final String notOnOrAfter;
+
+    public ConfirmationSpec(
+        String method,
+        String recipient,
+        String inResponseTo,
+        String notBefore,
+        String notOnOrAfter) {
+      this.method = method;
+      this.recipient = recipient;
+      this.inResponseTo = inResponseTo;
+      this.notBefore = notBefore;
+      this.notOnOrAfter = notOnOrAfter;
     }
   }
 
@@ -237,18 +273,27 @@ public final class SsoSamlTestSupport {
     Element nameId = doc.createElementNS(NS_SAML_ASSERTION, "saml:NameID");
     nameId.setTextContent(spec.nameId);
     subject.appendChild(nameId);
-    Element confirmation = doc.createElementNS(NS_SAML_ASSERTION, "saml:SubjectConfirmation");
-    confirmation.setAttribute("Method", "urn:oasis:names:tc:SAML:2.0:cm:bearer");
-    Element confirmationData =
-        doc.createElementNS(NS_SAML_ASSERTION, "saml:SubjectConfirmationData");
-    confirmationData.setAttribute("Recipient", spec.recipient);
-    confirmationData.setAttribute("InResponseTo", spec.inResponseTo);
-    confirmationData.setAttribute("NotOnOrAfter", spec.confirmationNotOnOrAfter);
-    if (spec.confirmationNotBefore != null) {
-      confirmationData.setAttribute("NotBefore", spec.confirmationNotBefore);
+    if (spec.confirmations.isEmpty()) {
+      appendConfirmation(
+          doc,
+          subject,
+          "urn:oasis:names:tc:SAML:2.0:cm:bearer",
+          spec.recipient,
+          spec.inResponseTo,
+          spec.confirmationNotBefore,
+          spec.confirmationNotOnOrAfter);
+    } else {
+      for (ConfirmationSpec confirmation : spec.confirmations) {
+        appendConfirmation(
+            doc,
+            subject,
+            confirmation.method,
+            confirmation.recipient,
+            confirmation.inResponseTo,
+            confirmation.notBefore,
+            confirmation.notOnOrAfter);
+      }
     }
-    confirmation.appendChild(confirmationData);
-    subject.appendChild(confirmation);
     assertion.appendChild(subject);
 
     Element conditions = doc.createElementNS(NS_SAML_ASSERTION, "saml:Conditions");
@@ -258,12 +303,13 @@ public final class SsoSamlTestSupport {
     if (spec.conditionsNotOnOrAfter != null) {
       conditions.setAttribute("NotOnOrAfter", spec.conditionsNotOnOrAfter);
     }
-    Element audienceRestriction =
-        doc.createElementNS(NS_SAML_ASSERTION, "saml:AudienceRestriction");
-    Element audience = doc.createElementNS(NS_SAML_ASSERTION, "saml:Audience");
-    audience.setTextContent(spec.audience);
-    audienceRestriction.appendChild(audience);
-    conditions.appendChild(audienceRestriction);
+    if (spec.audienceRestrictionGroups.isEmpty()) {
+      appendAudienceRestriction(doc, conditions, List.of(spec.audience));
+    } else {
+      for (List<String> group : spec.audienceRestrictionGroups) {
+        appendAudienceRestriction(doc, conditions, group);
+      }
+    }
     assertion.appendChild(conditions);
 
     if (!spec.attributes.isEmpty()) {
@@ -281,6 +327,46 @@ public final class SsoSamlTestSupport {
       assertion.appendChild(statement);
     }
     return doc;
+  }
+
+  private static void appendConfirmation(
+      Document doc,
+      Element subject,
+      String method,
+      String recipient,
+      String inResponseTo,
+      String notBefore,
+      String notOnOrAfter) {
+    Element confirmation = doc.createElementNS(NS_SAML_ASSERTION, "saml:SubjectConfirmation");
+    confirmation.setAttribute("Method", method);
+    Element confirmationData =
+        doc.createElementNS(NS_SAML_ASSERTION, "saml:SubjectConfirmationData");
+    if (recipient != null) {
+      confirmationData.setAttribute("Recipient", recipient);
+    }
+    if (inResponseTo != null) {
+      confirmationData.setAttribute("InResponseTo", inResponseTo);
+    }
+    if (notOnOrAfter != null) {
+      confirmationData.setAttribute("NotOnOrAfter", notOnOrAfter);
+    }
+    if (notBefore != null) {
+      confirmationData.setAttribute("NotBefore", notBefore);
+    }
+    confirmation.appendChild(confirmationData);
+    subject.appendChild(confirmation);
+  }
+
+  private static void appendAudienceRestriction(
+      Document doc, Element conditions, List<String> audiences) {
+    Element audienceRestriction =
+        doc.createElementNS(NS_SAML_ASSERTION, "saml:AudienceRestriction");
+    for (String value : audiences) {
+      Element audience = doc.createElementNS(NS_SAML_ASSERTION, "saml:Audience");
+      audience.setTextContent(value);
+      audienceRestriction.appendChild(audience);
+    }
+    conditions.appendChild(audienceRestriction);
   }
 
   /** Re-serialize a modified XML string to Base64 SAMLResponse. */

@@ -35,11 +35,14 @@ import com.percussion.system.utils.IPSHtmlParameters;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -76,6 +79,9 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
   static final int MAX_PENDING_LOGINS = 1024;
   private static final int MAX_PATH_LENGTH = 256;
   private static final long MAX_ACS_BODY_BYTES = 1024L * 1024L;
+  static final String CORRELATION_COOKIE = "PERC_SAML_CORRELATION";
+  private static final int CORRELATION_TOKEN_BYTES = 32;
+  private static final SecureRandom RANDOM = new SecureRandom();
 
   private static final String PATH_PREFIX = "/saml/";
   private static final String SUFFIX_METADATA = "/metadata";
@@ -131,8 +137,18 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
   private final transient SessionFinalizer sessionFinalizer;
   private final transient PolicyEvaluator policyEvaluator;
   private final transient MfaChallengeStarter mfaChallengeStarter;
-  private final transient Map<String, PSSsoSamlLoginState> pendingLogins =
-      new ConcurrentHashMap<>();
+  private final transient Map<String, PendingLogin> pendingLogins = new ConcurrentHashMap<>();
+
+  /** Browser-bound pending login: state plus the correlation cookie token minted at login start. */
+  private static final class PendingLogin {
+    private final PSSsoSamlLoginState state;
+    private final String correlationToken;
+
+    private PendingLogin(PSSsoSamlLoginState state, String correlationToken) {
+      this.state = state;
+      this.correlationToken = correlationToken;
+    }
+  }
 
   /** Production constructor: resolves the service bean lazily from the Spring context. */
   public PSSsoSamlAuthServlet() {
@@ -309,7 +325,7 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         redirectLoginError(request, response, MSG_LOGIN_FAILED);
         return;
       }
-      storePendingLogin(start.state());
+      storePendingLogin(start.state(), request, response);
       if (start.isPostBinding()) {
         response.setStatus(HttpServletResponse.SC_OK);
         response.setContentType("text/html;charset=UTF-8");
@@ -339,9 +355,19 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
       return;
     }
     String relayState = request.getParameter("RelayState");
-    PSSsoSamlLoginState pending = takePendingLogin(relayState);
-    if (pending == null) {
+    PendingLogin pendingLogin = takePendingLogin(relayState);
+    if (pendingLogin == null) {
       log.debug("SAML ACS callback rejected: missing, replayed, or unknown RelayState");
+      redirectLoginError(request, response, MSG_INVALID_STATE);
+      return;
+    }
+    PSSsoSamlLoginState pending = pendingLogin.state;
+    String correlationCookie = readCorrelationCookie(request);
+    if (!constantTimeEquals(correlationCookie, pendingLogin.correlationToken)) {
+      // Login CSRF protection: the ACS POST must originate from the browser that started
+      // this pending login, proven by the dedicated SameSite=None correlation cookie. This
+      // works even when a cross-site IdP POST omits the normal session cookie.
+      log.debug("SAML ACS callback rejected: missing or mismatched browser correlation cookie");
       redirectLoginError(request, response, MSG_INVALID_STATE);
       return;
     }
@@ -455,7 +481,8 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
     return safeRedirect;
   }
 
-  private void storePendingLogin(PSSsoSamlLoginState state) {
+  private void storePendingLogin(
+      PSSsoSamlLoginState state, HttpServletRequest request, HttpServletResponse response) {
     if (state == null
         || StringUtils.isBlank(state.relayState())
         || !RELAY_STATE_PATTERN.matcher(state.relayState()).matches()) {
@@ -469,25 +496,61 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         pendingLogins.remove(it.next());
       }
     }
-    pendingLogins.put(state.relayState(), state);
+    byte[] tokenBytes = new byte[CORRELATION_TOKEN_BYTES];
+    RANDOM.nextBytes(tokenBytes);
+    String correlationToken = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
+    pendingLogins.put(state.relayState(), new PendingLogin(state, correlationToken));
+    setCorrelationCookie(request, response, correlationToken);
   }
 
-  private PSSsoSamlLoginState takePendingLogin(String relayState) {
+  private PendingLogin takePendingLogin(String relayState) {
     if (relayState == null || !RELAY_STATE_PATTERN.matcher(relayState).matches()) {
       return null;
     }
-    PSSsoSamlLoginState stored = pendingLogins.remove(relayState);
-    if (stored == null) {
+    PendingLogin stored = pendingLogins.remove(relayState);
+    if (stored == null || stored.state == null) {
       return null;
     }
-    if (!constantTimeEquals(relayState, stored.relayState())) {
+    if (!constantTimeEquals(relayState, stored.state.relayState())) {
       return null;
     }
     long now = System.currentTimeMillis();
-    if (now - stored.createdAtEpochMs() > IPSSsoSamlLoginService.LOGIN_STATE_TTL_MILLIS) {
+    if (now - stored.state.createdAtEpochMs()
+        > IPSSsoSamlLoginService.LOGIN_STATE_TTL_MILLIS) {
       return null;
     }
     return stored;
+  }
+
+  private static void setCorrelationCookie(
+      HttpServletRequest request, HttpServletResponse response, String token) {
+    String path = StringUtils.trimToEmpty(request.getContextPath());
+    if (path.isEmpty()) {
+      path = "/";
+    }
+    response.addHeader(
+        "Set-Cookie",
+        CORRELATION_COOKIE
+            + "="
+            + token
+            + ";Path="
+            + path
+            + ";Max-Age="
+            + (IPSSsoSamlLoginService.LOGIN_STATE_TTL_MILLIS / 1000L)
+            + ";HttpOnly;SameSite=None;Secure");
+  }
+
+  private static String readCorrelationCookie(HttpServletRequest request) {
+    Cookie[] cookies = request.getCookies();
+    if (cookies == null) {
+      return null;
+    }
+    for (Cookie cookie : cookies) {
+      if (cookie != null && CORRELATION_COOKIE.equals(cookie.getName())) {
+        return cookie.getValue();
+      }
+    }
+    return null;
   }
 
   private void pruneExpired(long now) {
@@ -497,7 +560,8 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         .removeIf(
             entry ->
                 entry.getValue() == null
-                    || now - entry.getValue().createdAtEpochMs() > ttl);
+                    || entry.getValue().state == null
+                    || now - entry.getValue().state.createdAtEpochMs() > ttl);
   }
 
   int pendingLoginCount() {

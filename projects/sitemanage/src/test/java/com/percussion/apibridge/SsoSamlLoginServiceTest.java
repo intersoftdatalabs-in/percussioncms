@@ -525,6 +525,39 @@ class SsoSamlLoginServiceTest {
   }
 
   @Test
+  void multipleAudienceRestrictionsRequireEveryRestrictionToMatch() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    ResponseSpec conflicting = validSpec(REQUEST_ID);
+    conflicting.audienceRestrictionGroups =
+        List.of(List.of(SP_ENTITY), List.of("https://other.example.com/sp"));
+    assertEquals(ErrorCode.INVALID_AUDIENCE, rejection(sign(conflicting)));
+
+    ResponseSpec allMatch = validSpec(REQUEST_ID);
+    allMatch.audienceRestrictionGroups =
+        List.of(List.of("https://other.example.com/sp", SP_ENTITY), List.of(SP_ENTITY));
+    assertEquals("alice", complete(sign(allMatch)).userName());
+  }
+
+  @Test
+  void multipleBearerConfirmationsAcceptWhenOneAlternativeIsValid() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.addBearerConfirmation(
+        "https://cms.example.com/Rhythmyx/auth/saml/corp/other",
+        REQUEST_ID,
+        NOW.plusSeconds(300).toString());
+    spec.addBearerConfirmation(ACS, REQUEST_ID, NOW.plusSeconds(300).toString());
+    assertEquals("alice", complete(sign(spec)).userName());
+
+    ResponseSpec noneValid = validSpec(REQUEST_ID);
+    noneValid.addBearerConfirmation(
+        "https://cms.example.com/Rhythmyx/auth/saml/corp/other",
+        REQUEST_ID,
+        NOW.plusSeconds(300).toString());
+    assertEquals(ErrorCode.INVALID_RECIPIENT, rejection(sign(noneValid)));
+  }
+
+  @Test
   void claimMappingRequiresMatchingExternalValueWhenConfigured() throws Exception {
     configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
     ResponseSpec noMatch = validSpec(REQUEST_ID);
