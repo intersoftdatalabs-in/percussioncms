@@ -63,6 +63,7 @@ I18N_DIR = REPO_ROOT / 'modules' / 'perc-i18n' / 'src' / 'main' / 'resources' / 
 CACHE_FILE = _i18n_cache.CACHE_FILE
 
 DEFAULT_FILES = ('CmsUi.tmx', 'SystemResources.tmx', 'DeveloperUi.tmx')
+DEFAULT_BATCH_SIZE = 25
 
 PLACEHOLDER_RE = re.compile(r'^\s*\{[0-9]+(,[0-9]+)*\}\s*$')
 
@@ -164,6 +165,22 @@ def _default_docker_cmd(text: str, target: str) -> list[str]:
     ]
 
 
+def _default_trans_batch_cmd(target: str) -> list[str]:
+    """Local ``trans`` argv for newline-delimited stdin batch translation."""
+    return ['trans', '--brief', '-no-bidi', f':{target}']
+
+
+def _default_docker_batch_cmd(target: str) -> list[str]:
+    """Docker ``soimort/translate-shell`` argv for stdin batch translation."""
+    return [
+        'docker', 'run', '--rm', '-i',
+        '-e', 'LANG=C.UTF-8',
+        '-e', 'LC_ALL=C.UTF-8',
+        DOCKER_IMAGE,
+        DOCKER_BRIEF_FLAG, '-no-bidi', f':{target}',
+    ]
+
+
 def _normalize_engine_output(stdout: str, stderr: str) -> str:
     """Return the brief translation from subprocess streams.
 
@@ -223,16 +240,18 @@ def _note_trans_fallback(message: str) -> None:
         _warned_trans_fallback = True
 
 
-def _run_engine(cmd: list[str]):
+def _run_engine(cmd: list[str], *, input_text: str | None = None):
     """Run one translate-shell invocation (thin wrapper for test seams)."""
-    return subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        check=False,
-        encoding='utf-8',
-        errors='replace',
-    )
+    kwargs: dict[str, object] = {
+        'capture_output': True,
+        'text': True,
+        'check': False,
+        'encoding': 'utf-8',
+        'errors': 'replace',
+    }
+    if input_text is not None:
+        kwargs['input'] = input_text
+    return subprocess.run(cmd, **kwargs)
 
 
 def _engine_unavailable_error(cause: Exception) -> RuntimeError:
@@ -350,6 +369,124 @@ def invoke_translate(text: str, target: str, *,
             )
         sleep_s, delay = _retry_after_failure(result, attempt, delay)
         time.sleep(sleep_s)
+
+
+def _resolve_initial_batch_cmd(target: str,
+                               trans_cmd: list[str] | None) -> list[str]:
+    """Pick local ``trans`` or Docker argv for stdin batch translation."""
+    if trans_cmd is not None:
+        return trans_cmd
+    if _force_docker:
+        if shutil.which('docker') is None:
+            raise RuntimeError(
+                '--docker was set but docker is not on PATH. '
+                'Install Docker Desktop and ensure `docker` works in this shell.',
+            )
+        return _default_docker_batch_cmd(target)
+    if shutil.which('trans') is not None:
+        return _default_trans_batch_cmd(target)
+    if shutil.which('docker') is not None:
+        _note_trans_fallback(
+            'trans not found on PATH; using Docker translate-shell '
+            '(pass --docker to force this path)',
+        )
+        return _default_docker_batch_cmd(target)
+    raise RuntimeError(
+        'trans (translate-shell) is not on PATH and Docker is unavailable. '
+        'Install translate-shell (https://github.com/soimort/translate-shell) '
+        'or install Docker and pull the soimort/translate-shell image.',
+    )
+
+
+def _maybe_switch_batch_to_docker(cmd: list[str], target: str,
+                                  trans_cmd: list[str] | None) -> list[str] | None:
+    """Docker fallback argv when ``trans`` vanishes mid-batch."""
+    if (trans_cmd is None and not _force_docker
+            and cmd and cmd[0] == 'trans'
+            and shutil.which('docker') is not None):
+        _note_trans_fallback(
+            'trans not found on PATH; falling back to Docker translate-shell',
+        )
+        return _default_docker_batch_cmd(target)
+    return None
+
+
+def invoke_translate_batch(texts: list[str], target: str, *,
+                           trans_cmd: list[str] | None = None) -> list[str]:
+    """Translate multiple single-line strings in one newline-delimited stdin call.
+
+    Falls back to per-item :func:`invoke_translate` when any item contains a
+    newline or when ``len(texts) == 1``. If translate-shell returns a different
+    number of lines or a blank line, splits the batch in half recursively.
+    """
+    if not texts:
+        return []
+    if len(texts) == 1 or any('\n' in t or '\r' in t for t in texts):
+        if trans_cmd is None:
+            return [invoke_translate(t, target) for t in texts]
+        return [invoke_translate(t, target, trans_cmd=trans_cmd) for t in texts]
+
+    cmd = _resolve_initial_batch_cmd(target, trans_cmd)
+    payload = '\n'.join(texts) + '\n'
+    delay = BACKOFF_START_SEC
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            result = _run_engine(cmd, input_text=payload)
+        except FileNotFoundError as e:
+            switched = _maybe_switch_batch_to_docker(cmd, target, trans_cmd)
+            if switched is None:
+                raise _engine_unavailable_error(e) from e
+            cmd = switched
+            attempt = 0
+            delay = BACKOFF_START_SEC
+            continue
+        if result.returncode == 0:
+            raw_out = _normalize_engine_output(result.stdout, result.stderr)
+            if raw_out:
+                lines = raw_out.replace('\r\n', '\n').split('\n')
+                if len(lines) == len(texts) and all(line.strip() for line in lines):
+                    return [line.strip() for line in lines]
+                mid = len(texts) // 2
+                print(
+                    f'  [batch] line-count mismatch ({len(lines)} vs {len(texts)}) '
+                    f'for {target}; splitting {len(texts)} -> {mid}+{len(texts) - mid}',
+                    file=sys.stderr,
+                    flush=True,
+                )
+                left = invoke_translate_batch(texts[:mid], target, trans_cmd=trans_cmd)
+                right = invoke_translate_batch(texts[mid:], target, trans_cmd=trans_cmd)
+                return left + right
+            if _is_rate_limit_text(result.stdout, result.stderr):
+                sleep_s, delay = _retry_after_failure(result, attempt, delay)
+                time.sleep(sleep_s)
+                continue
+            raise RuntimeError(
+                f'translate-shell returned empty batch translation '
+                f'(rc={result.returncode}): stdout={result.stdout!r} '
+                f'stderr={result.stderr!r}',
+            )
+        sleep_s, delay = _retry_after_failure(result, attempt, delay)
+        time.sleep(sleep_s)
+
+
+def _resolve_cached_or_pinned(en_seg: str, target: str,
+                              cache: dict[str, str], force: bool) -> str | None:
+    """Return identity, glossary-pinned, or cached translation, else None."""
+    if is_identity_segment(en_seg):
+        return en_seg
+    pinned = _i18n_glossary.lookup(en_seg, target)
+    if pinned is not None:
+        key = cache_key(en_seg, target)
+        if cache.get(key) != pinned:
+            cache[key] = pinned
+        return pinned
+    if not force:
+        key = cache_key(en_seg, target)
+        if key in cache:
+            return cache[key]
+    return None
 
 
 def _preview(s: str, n: int = 50) -> str:
@@ -591,27 +728,63 @@ def _translate_batch(
     force: bool,
     limit: int,
     label: str,
+    batch_size: int = 1,
 ) -> dict[str, str] | None:
     """Translate ``(tuid, en_seg)`` pairs. Returns None on hard failure."""
+    if batch_size <= 1:
+        translations: dict[str, str] = {}
+        processed = 0
+        total = len(pairs)
+        for tuid, en_seg in pairs:
+            if limit and processed >= limit:
+                print(f'  --limit={limit} reached for {label}', flush=True)
+                break
+            try:
+                translations[tuid] = translate(
+                    en_seg, target, cache=cache, force=force,
+                )
+            except Exception as e:
+                print(f'  ERROR on tuid={tuid!r}: {e}', file=sys.stderr, flush=True)
+                save_cache(cache)
+                return None
+            processed += 1
+            if processed % 10 == 0:
+                print(f'  ... {processed}/{total} ({label})', flush=True)
+                save_cache(cache)
+        save_cache(cache)
+        return translations
+
+    selected = pairs[:limit] if limit else pairs
+    if limit and len(pairs) > limit:
+        print(f'  --limit={limit} reached for {label}', flush=True)
     translations: dict[str, str] = {}
-    processed = 0
-    total = len(pairs)
-    for tuid, en_seg in pairs:
-        if limit and processed >= limit:
-            print(f'  --limit={limit} reached for {label}', flush=True)
-            break
+    pending_by_src: dict[str, list[str]] = {}
+    for tuid, en_seg in selected:
+        resolved = _resolve_cached_or_pinned(en_seg, target, cache, force)
+        if resolved is not None:
+            translations[tuid] = resolved
+        else:
+            pending_by_src.setdefault(en_seg, []).append(tuid)
+
+    unique_srcs = list(pending_by_src.keys())
+    chunks = [unique_srcs[i:i + batch_size] for i in range(0, len(unique_srcs), batch_size)]
+    for idx, chunk in enumerate(chunks):
+        print(f'  [batch] {len(chunk)} strings -> {target} ({label})', flush=True)
         try:
-            translations[tuid] = translate(
-                en_seg, target, cache=cache, force=force,
-            )
+            translated_list = invoke_translate_batch(chunk, target)
         except Exception as e:
-            print(f'  ERROR on tuid={tuid!r}: {e}', file=sys.stderr, flush=True)
+            print(f'  ERROR in batch ({label}): {e}', file=sys.stderr, flush=True)
             save_cache(cache)
             return None
-        processed += 1
-        if processed % 10 == 0:
-            print(f'  ... {processed}/{total} ({label})', flush=True)
-            save_cache(cache)
+        for src, translated in zip(chunk, translated_list):
+            cache[cache_key(src, target)] = translated
+            for tuid in pending_by_src[src]:
+                translations[tuid] = translated
+        save_cache(cache)
+        if idx + 1 < len(chunks):
+            throttle_s = random.uniform(THROTTLE_MIN_SEC, THROTTLE_MAX_SEC)
+            print(f'  sleeping {throttle_s:.1f}s', file=sys.stderr, flush=True)
+            time.sleep(throttle_s)
     save_cache(cache)
     return translations
 
@@ -623,6 +796,8 @@ class _RunOptions:
     base_lang: str | None = None
     force: bool = False
     limit: int = 0
+    batch_size: int = DEFAULT_BATCH_SIZE
+    tuid_prefixes: tuple[str, ...] = ()
     dry_run: bool = False
     replace_existing: bool = False
     fix_matching_en: bool = False
@@ -663,6 +838,18 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--fix-matching-en', action='store_true', help='Fix translations matching English')
     parser.add_argument('--variant-base', help='Base locale for variant (e.g., hi for hi-in)')
     parser.add_argument('--limit', type=int, default=0, help='Max translations per phase (0=unlimited)')
+    parser.add_argument(
+        '--batch-size',
+        type=int,
+        default=DEFAULT_BATCH_SIZE,
+        help='Strings per translate-shell batch call (1 disables batching)',
+    )
+    parser.add_argument(
+        '--tuid-prefix',
+        action='append',
+        dest='tuid_prefixes',
+        help='Restrict processing to tuids matching this prefix (repeatable)',
+    )
     return parser
 
 
@@ -691,8 +878,16 @@ def _maybe_filter_variant(translations: dict[str, str], tmx: TmxFile,
     return filtered
 
 
+def _filter_by_prefix(rows: list, prefixes: tuple[str, ...]) -> list:
+    """Filter ``(tuid, ...)`` tuples by optional tuid prefix allow-list."""
+    if not prefixes:
+        return rows
+    return [row for row in rows if row[0].startswith(prefixes)]
+
+
 def _translate_missing_lenient(pairs: list[tuple[str, str]], *, target: str,
                                cache: dict[str, str], force: bool, limit: int,
+                               batch_size: int = 1,
                                ) -> tuple[dict[str, str], int]:
     """Translate ``(tuid, en_seg)`` pairs, skipping per-key failures.
 
@@ -700,24 +895,70 @@ def _translate_missing_lenient(pairs: list[tuple[str, str]], *, target: str,
     aborts the run with None on a hard failure), one bad key must not kill
     a multi-hour run.
     """
+    if batch_size <= 1:
+        translations: dict[str, str] = {}
+        skipped = 0
+        processed = 0
+        total = len(pairs)
+        for tuid, en_seg in pairs:
+            if limit and processed >= limit:
+                break
+            try:
+                translations[tuid] = translate(en_seg, target, cache=cache, force=force)
+            except Exception as e:
+                print(f'  SKIP {tuid}: {e}', file=sys.stderr)
+                save_cache(cache)
+                skipped += 1
+                continue
+            processed += 1
+            if processed % 10 == 0:
+                print(f'  ... {processed}/{total}')
+                save_cache(cache)
+        save_cache(cache)
+        return translations, skipped
+
+    selected = pairs[:limit] if limit else pairs
     translations: dict[str, str] = {}
     skipped = 0
-    processed = 0
-    total = len(pairs)
-    for tuid, en_seg in pairs:
-        if limit and processed >= limit:
-            break
+    pending_by_src: dict[str, list[str]] = {}
+    for tuid, en_seg in selected:
+        resolved = _resolve_cached_or_pinned(en_seg, target, cache, force)
+        if resolved is not None:
+            translations[tuid] = resolved
+        else:
+            pending_by_src.setdefault(en_seg, []).append(tuid)
+
+    unique_srcs = list(pending_by_src.keys())
+    chunks = [unique_srcs[i:i + batch_size] for i in range(0, len(unique_srcs), batch_size)]
+    for idx, chunk in enumerate(chunks):
+        print(f'  [batch] {len(chunk)} strings -> {target}', flush=True)
         try:
-            translations[tuid] = translate(en_seg, target, cache=cache, force=force)
+            translated_list = invoke_translate_batch(chunk, target)
         except Exception as e:
-            print(f'  SKIP {tuid}: {e}', file=sys.stderr)
+            print(
+                f'  [batch] failed ({e}); falling back to per-item translation',
+                file=sys.stderr,
+                flush=True,
+            )
+            for src in chunk:
+                for tuid in pending_by_src[src]:
+                    try:
+                        translations[tuid] = translate(src, target, cache=cache, force=force)
+                    except Exception as item_err:
+                        print(f'  SKIP {tuid}: {item_err}', file=sys.stderr)
+                        save_cache(cache)
+                        skipped += 1
             save_cache(cache)
-            skipped += 1
             continue
-        processed += 1
-        if processed % 10 == 0:
-            print(f'  ... {processed}/{total}')
-            save_cache(cache)
+        for src, translated in zip(chunk, translated_list):
+            cache[cache_key(src, target)] = translated
+            for tuid in pending_by_src[src]:
+                translations[tuid] = translated
+        save_cache(cache)
+        if idx + 1 < len(chunks):
+            throttle_s = random.uniform(THROTTLE_MIN_SEC, THROTTLE_MAX_SEC)
+            print(f'  sleeping {throttle_s:.1f}s', file=sys.stderr, flush=True)
+            time.sleep(throttle_s)
     save_cache(cache)
     return translations, skipped
 
@@ -725,7 +966,7 @@ def _translate_missing_lenient(pairs: list[tuple[str, str]], *, target: str,
 def _process_missing(tmx: TmxFile, options: _RunOptions,
                      totals: _RunTotals, cache: dict[str, str]) -> None:
     """Step 1: translate every <tu> missing the target TUV."""
-    missing = tmx.list_missing(options.target)
+    missing = _filter_by_prefix(tmx.list_missing(options.target), options.tuid_prefixes)
     totals.missing += len(missing)
     print(f'{tmx.path.name}: {len(missing)} missing <tuv xml:lang="{options.target}">', flush=True)
     if options.dry_run or not missing:
@@ -733,6 +974,7 @@ def _process_missing(tmx: TmxFile, options: _RunOptions,
     translations, skipped = _translate_missing_lenient(
         missing, target=options.target, cache=cache,
         force=options.force, limit=options.limit,
+        batch_size=options.batch_size,
     )
     totals.skipped += skipped
     if not translations:
@@ -753,7 +995,7 @@ def _process_replace_existing(tmx: TmxFile, options: _RunOptions,
     # Re-read after a possible inject so we see freshly written rows too;
     # inject already wrote fresh text, so list_existing on current tmx is
     # correct for pre-existing polluted rows.
-    existing = tmx.list_existing(options.target)
+    existing = _filter_by_prefix(tmx.list_existing(options.target), options.tuid_prefixes)
     print(
         f'{tmx.path.name}: {len(existing)} existing <tuv xml:lang="{options.target}"> '
         f'to re-translate',
@@ -770,6 +1012,7 @@ def _process_replace_existing(tmx: TmxFile, options: _RunOptions,
         force=True,
         limit=options.limit,
         label='replace-existing',
+        batch_size=options.batch_size,
     )
     if translations is None:
         return False
@@ -789,7 +1032,7 @@ def _process_fix_matching_en(tmx: TmxFile, options: _RunOptions,
     """Step 3: re-translate target segs identical to English (base locales)."""
     if not options.fix_matching_en or options.base_lang:
         return
-    matching = tmx.list_matching_en(options.target)
+    matching = _filter_by_prefix(tmx.list_matching_en(options.target), options.tuid_prefixes)
     totals.fixed += len(matching)
     print(f'{tmx.path.name}: {len(matching)} match English, fixing...', flush=True)
     if options.dry_run or not matching:
@@ -798,6 +1041,7 @@ def _process_fix_matching_en(tmx: TmxFile, options: _RunOptions,
     translations, skipped = _translate_missing_lenient(
         pairs, target=options.target, cache=cache,
         force=options.force, limit=options.limit,
+        batch_size=options.batch_size,
     )
     totals.skipped += skipped
     if not translations:
@@ -820,6 +1064,8 @@ def main(argv: list[str] | None = None) -> int:
         base_lang=args.variant_base or VARIANT_BASES.get(args.target),
         force=args.force,
         limit=args.limit,
+        batch_size=args.batch_size,
+        tuid_prefixes=tuple(args.tuid_prefixes or ()),
         dry_run=args.dry_run,
         replace_existing=args.replace_existing,
         fix_matching_en=args.fix_matching_en,

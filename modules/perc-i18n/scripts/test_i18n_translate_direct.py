@@ -575,7 +575,12 @@ class MainSkipOnErrorTest(unittest.TestCase):
             return "[te] " + text
 
         itd.invoke_translate = fake_invoke
-        sys.argv = ["i18n_translate_direct.py", "--target", "te", "--file", str(self.tmx_path)]
+        sys.argv = [
+            "i18n_translate_direct.py",
+            "--target", "te",
+            "--file", str(self.tmx_path),
+            "--batch-size", "1",
+        ]
 
         rc = itd.main()
 
@@ -629,7 +634,7 @@ class MainReplaceExistingTest(unittest.TestCase):
     def test_replace_existing_retranslates(self):
         itd.invoke_translate = lambda text, target: "[te] " + text
         rc = itd.main(["--target", "te", "--file", str(self.tmx_path),
-                       "--replace-existing"])
+                       "--replace-existing", "--batch-size", "1"])
         self.assertEqual(rc, 0)
         body = self.tmx_path.read_text(encoding="utf-8")
         self.assertIn("<seg>[te] Hello</seg>", body)
@@ -640,7 +645,7 @@ class MainReplaceExistingTest(unittest.TestCase):
 
         itd.invoke_translate = boom
         rc = itd.main(["--target", "te", "--file", str(self.tmx_path),
-                       "--replace-existing"])
+                       "--replace-existing", "--batch-size", "1"])
         self.assertEqual(rc, 1)
 
 
@@ -886,6 +891,141 @@ class RunFilesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             abs_p = str(Path(d) / "x.tmx")
             self.assertEqual(itd._resolve_run_files([abs_p]), [Path(abs_p)])
+
+
+class BatchTranslationTest(unittest.TestCase):
+    """invoke_translate_batch and chunked _translate_missing_lenient."""
+
+    class _FakeResult:
+        def __init__(self, stdout="", stderr="", returncode=0):
+            self.stdout = stdout
+            self.stderr = stderr
+            self.returncode = returncode
+
+    def setUp(self):
+        self._orig_run_engine = itd._run_engine
+        self._orig_invoke = itd.invoke_translate
+        self._orig_batch = itd.invoke_translate_batch
+        self._orig_save_cache = itd.save_cache
+        self._orig_sleep = itd.time.sleep
+        self._orig_lookup = itd._i18n_glossary.lookup
+        itd.save_cache = lambda _cache: None
+        itd.time.sleep = lambda _s: None
+
+    def tearDown(self):
+        itd._run_engine = self._orig_run_engine
+        itd.invoke_translate = self._orig_invoke
+        itd.invoke_translate_batch = self._orig_batch
+        itd.save_cache = self._orig_save_cache
+        itd.time.sleep = self._orig_sleep
+        itd._i18n_glossary.lookup = self._orig_lookup
+
+    def test_happy_path_newline_stdin_batch(self):
+        seen = []
+
+        def fake_run(cmd, *, input_text=None):
+            seen.append((list(cmd), input_text))
+            return self._FakeResult("Hallo\nWelt\n")
+
+        itd._run_engine = fake_run
+        out = itd.invoke_translate_batch(
+            ["Hello", "World"], "de", trans_cmd=["trans", "--brief", "-no-bidi", ":de"]
+        )
+        self.assertEqual(out, ["Hallo", "Welt"])
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0][1], "Hello\nWorld\n")
+
+    def test_line_count_mismatch_splits_recursively(self):
+        calls = []
+
+        def fake_run(cmd, *, input_text=None):
+            calls.append(input_text)
+            if input_text == "a\nb\nc\nd\n":
+                return self._FakeResult("one-line-only\n")
+            if input_text == "a\nb\n":
+                return self._FakeResult("A\nB\n")
+            if input_text == "c\nd\n":
+                return self._FakeResult("C\nD\n")
+            raise AssertionError(f"unexpected batch: {input_text!r}")
+
+        itd._run_engine = fake_run
+        out = itd.invoke_translate_batch(
+            ["a", "b", "c", "d"], "de", trans_cmd=["trans", "--brief", "-no-bidi", ":de"]
+        )
+        self.assertEqual(out, ["A", "B", "C", "D"])
+        self.assertEqual(calls, ["a\nb\nc\nd\n", "a\nb\n", "c\nd\n"])
+
+    def test_newline_in_input_falls_back_to_per_item(self):
+        seen = []
+        itd.invoke_translate = lambda text, target, trans_cmd=None: (
+            seen.append(text) or f"[{text}]"
+        )
+        out = itd.invoke_translate_batch(["line1\nline2", "plain"], "de")
+        self.assertEqual(out, ["[line1\nline2]", "[plain]"])
+        self.assertEqual(seen, ["line1\nline2", "plain"])
+
+    def test_lenient_batch_uses_cache_glossary_and_deduplicates(self):
+        cache = {itd.cache_key("Cached", "de"): "Gespeichert"}
+        itd._i18n_glossary.lookup = lambda text, target: (
+            "Festgelegt" if text == "Pinned" else None
+        )
+        batch_calls = []
+
+        def fake_batch(texts, target):
+            batch_calls.append((list(texts), target))
+            return [f"{t}-de" for t in texts]
+
+        itd.invoke_translate_batch = fake_batch
+        pairs = [
+            ("k1", "Cached"),
+            ("k2", "Pinned"),
+            ("k3", "NewOne"),
+            ("k4", "NewOne"),
+            ("k5", "NewTwo"),
+            ("k6", "NewThree"),
+            ("k7", "NewFour"),
+        ]
+        translations, skipped = itd._translate_missing_lenient(
+            pairs, target="de", cache=cache, force=False, limit=0, batch_size=3
+        )
+        self.assertEqual(skipped, 0)
+        self.assertEqual(translations["k1"], "Gespeichert")
+        self.assertEqual(translations["k2"], "Festgelegt")
+        self.assertEqual(translations["k3"], "NewOne-de")
+        self.assertEqual(translations["k4"], "NewOne-de")
+        self.assertEqual(translations["k7"], "NewFour-de")
+        self.assertEqual(
+            batch_calls,
+            [(["NewOne", "NewTwo", "NewThree"], "de"), (["NewFour"], "de")],
+        )
+        self.assertEqual(cache[itd.cache_key("NewOne", "de")], "NewOne-de")
+        self.assertEqual(cache[itd.cache_key("Pinned", "de")], "Festgelegt")
+
+    def test_tuid_prefix_filters_process_missing(self):
+        sample_tmx = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<tmx version="1.4"><header/><body>\n'
+            '<tu tuid="perc.ui.assembly@Save"><tuv xml:lang="en-us"><seg>Save</seg></tuv></tu>\n'
+            '<tu tuid="perc.ui.other@Cancel"><tuv xml:lang="en-us"><seg>Cancel</seg></tuv></tu>\n'
+            '</body></tmx>\n'
+        )
+        with tempfile.TemporaryDirectory() as d:
+            tmx_path = Path(d) / "sample.tmx"
+            tmx_path.write_text(sample_tmx, encoding="utf-8")
+            itd.invoke_translate_batch = lambda texts, target: [f"{t}-de" for t in texts]
+            tmx = itd.TmxFile(tmx_path)
+            totals = itd._RunTotals()
+            options = itd._RunOptions(
+                target="de",
+                batch_size=25,
+                tuid_prefixes=("perc.ui.assembly@",),
+            )
+            itd._process_missing(tmx, options, totals, cache={})
+            self.assertEqual(totals.missing, 1)
+            self.assertEqual(totals.inserted, 1)
+            updated = tmx_path.read_text(encoding="utf-8")
+            self.assertIn("Save-de", updated)
+            self.assertNotIn("Cancel-de", updated)
 
 
 if __name__ == "__main__":
