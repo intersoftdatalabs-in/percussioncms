@@ -258,4 +258,55 @@ describe("authMfaApi", () => {
     const suVerify = await verifyMyPasskeyStepUp("tx-s", "{\"id\":\"a\"}");
     expect(suVerify.verified).toBe(true);
   });
+
+  it("normalizes numeric and array Instant timestamps on passkey summaries", async () => {
+    vi.mocked(get).mockResolvedValueOnce({
+      PasskeyListResponse: {
+        passkeys: [
+          {
+            passkeyId: "pk-num",
+            label: "Numeric Epoch",
+            backupState: false,
+            // Jackson Instant as epoch seconds (float) and [seconds, nanos].
+            createdAt: 1795046400.5,
+            lastUsedAt: [1795219200, 250000000],
+          },
+          {
+            passkeyId: "pk-ms",
+            label: "Millis",
+            backupState: true,
+            createdAt: 1795046400500,
+            lastUsedAt: "2026-11-21T00:00:00Z",
+          },
+          {
+            passkeyId: "pk-obj",
+            label: "Bean Instant",
+            backupState: false,
+            // Bean-shaped Instant objects from mappers without java-time.
+            createdAt: { epochSecond: 1795046400, nano: 123000000 },
+            lastUsedAt: { epochMilli: 1795219200250 },
+          },
+          {
+            // Out-of-range epochs normalize to null instead of throwing.
+            passkeyId: "pk-bad",
+            label: "Bad Epoch",
+            backupState: false,
+            createdAt: 1e20,
+            lastUsedAt: [1e20, 0],
+          },
+        ],
+        canDeleteLastPasskey: true,
+      },
+    });
+
+    const list = await listMyPasskeys();
+    expect(list.passkeys[0].createdAt).toBe("2026-11-19T00:00:00.500Z");
+    expect(list.passkeys[0].lastUsedAt).toBe("2026-11-21T00:00:00.000Z");
+    expect(list.passkeys[1].createdAt).toBe("2026-11-19T00:00:00.500Z");
+    expect(list.passkeys[1].lastUsedAt).toBe("2026-11-21T00:00:00Z");
+    expect(list.passkeys[2].createdAt).toBe("2026-11-19T00:00:00.000Z");
+    expect(list.passkeys[2].lastUsedAt).toBe("2026-11-21T00:00:00.250Z");
+    expect(list.passkeys[3].createdAt).toBeNull();
+    expect(list.passkeys[3].lastUsedAt).toBeNull();
+  });
 });

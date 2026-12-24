@@ -223,8 +223,14 @@ authenticator apps:
   inline `otpauth://` QR code (or copy the manual Base32 setup key) into an
   authenticator app and enter a 6-digit verification code to activate it.
 - **Passkeys (WebAuthn / FIDO2):** Register one or more platform biometrics, synced
-  passkeys, or hardware security keys with custom labels; rename or remove passkeys
-  at any time.
+  passkeys, or hardware security keys with custom labels; rename them at any time.
+  Each passkey row shows when it was created, when it was last used (or **Never**),
+  and whether it is **Synced** to your account's passkey provider or **Not synced**
+  (device-bound). Removing a passkey always asks for confirmation first. Browsers
+  without WebAuthn show an "unsupported" notice instead of the add controls, while
+  existing passkeys stay listed. When two-step verification is required and the
+  passkey is your last factor, **Remove** is disabled until you add an authenticator
+  app or another passkey.
 - **One-time recovery codes:** Initial enrollment generates 10 single-use recovery
   codes (`XXXXX-XXXXX`) displayed **once** to copy or download as a `.txt` file. Store
   them securely offline; regenerating a fresh batch invalidates all unused codes from

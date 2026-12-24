@@ -142,6 +142,9 @@ class AuthMfaAdaptorTest {
     PasskeyListResponse listed = adaptor.listPasskeys();
     assertEquals(1, listed.getPasskeys().size());
     assertEquals("MacBook", listed.getPasskeys().get(0).getLabel());
+    // DTO timestamps are ISO-8601 strings (Instant serializes as "" on the CXF wire).
+    assertEquals(summary.createdAt().toString(), listed.getPasskeys().get(0).getCreatedAt());
+    assertEquals(null, listed.getPasskeys().get(0).getLastUsedAt());
     org.junit.jupiter.api.Assertions.assertFalse(listed.isCanDeleteLastPasskey());
 
     when(mfaService.startProfilePasskeyRegistration(

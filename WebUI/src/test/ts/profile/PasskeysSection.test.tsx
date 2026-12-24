@@ -129,6 +129,17 @@ describe("PasskeysSection", () => {
       expect(screen.getByTestId("perc-profile-passkeys-list").textContent).toContain(
         "MacBook Pro",
       );
+      // Created/last-used inventory line is rendered for the new passkey.
+      expect(screen.getByTestId("perc-profile-passkey-meta-pk-1").textContent).toContain(
+        "Created",
+      );
+      expect(screen.getByTestId("perc-profile-passkey-meta-pk-1").textContent).toContain(
+        "Last used: Never",
+      );
+      // Segments must be separated, not run together.
+      expect(screen.getByTestId("perc-profile-passkey-meta-pk-1").textContent).toMatch(
+        /Created .* · Last used: Never/,
+      );
     });
   });
 
@@ -273,6 +284,15 @@ describe("PasskeysSection", () => {
 
     fireEvent.click(screen.getByTestId("perc-profile-passkey-delete-pk-1"));
 
+    // Deletion requires explicit inline confirmation before any API call.
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("perc-profile-passkey-delete-confirm"),
+      ).toBeTruthy();
+    });
+    expect(deletePasskey).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("perc-profile-passkey-delete-confirm-pk-1"));
+
     await waitFor(() => {
       expect(screen.getByTestId("perc-profile-passkeys-stepup-passkey")).toBeTruthy();
     });
@@ -286,5 +306,203 @@ describe("PasskeysSection", () => {
       );
       expect(deletePasskey).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it("renders created/last-used timestamps and backup badges, and cancels delete confirmation", async () => {
+    const listPasskeys = vi.fn().mockResolvedValue({
+      passkeys: [
+        {
+          passkeyId: "pk-synced",
+          label: "Synced Phone",
+          aaguid: null,
+          transports: ["internal"],
+          backupEligible: true,
+          backupState: true,
+          createdAt: "2026-11-19T12:00:00Z",
+          lastUsedAt: "2026-12-01T09:30:00Z",
+        },
+        {
+          passkeyId: "pk-local",
+          label: "Local Key",
+          aaguid: null,
+          transports: ["usb"],
+          backupEligible: false,
+          backupState: false,
+          createdAt: "2026-11-20T12:00:00Z",
+          lastUsedAt: null,
+        },
+      ],
+      canDeleteLastPasskey: true,
+    });
+    const deletePasskey = vi.fn().mockResolvedValue({ success: true, message: "Removed" });
+
+    render(
+      <PasskeysSection
+        listPasskeys={listPasskeys}
+        deletePasskey={deletePasskey}
+        supportsWebAuthn={true}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-profile-passkey-meta-pk-synced")).toBeTruthy();
+    });
+    const syncedMeta = screen.getByTestId("perc-profile-passkey-meta-pk-synced").textContent;
+    expect(syncedMeta).toContain("Created");
+    expect(syncedMeta).toContain("Last used");
+    expect(syncedMeta).toContain("2026");
+    expect(
+      screen.getByTestId("perc-profile-passkey-item-pk-synced").textContent,
+    ).toContain("Synced");
+    expect(
+      screen.getByTestId("perc-profile-passkey-item-pk-local").textContent,
+    ).toContain("Not synced");
+    expect(screen.getByTestId("perc-profile-passkey-meta-pk-local").textContent).toContain(
+      "Last used: Never",
+    );
+
+    // Cancelling the inline confirmation must not call the delete API.
+    fireEvent.click(screen.getByTestId("perc-profile-passkey-delete-pk-local"));
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-profile-passkey-delete-confirm")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("perc-profile-passkey-delete-cancel-pk-local"));
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-profile-passkey-delete-pk-local")).toBeTruthy();
+    });
+    expect(deletePasskey).not.toHaveBeenCalled();
+  });
+
+  it("shows the unsupported notice and no add controls when WebAuthn is unavailable", async () => {
+    const listPasskeys = vi.fn().mockResolvedValue({
+      passkeys: [
+        {
+          passkeyId: "pk-1",
+          label: "Existing Key",
+          aaguid: null,
+          transports: ["internal"],
+          backupEligible: true,
+          backupState: true,
+          createdAt: null,
+          lastUsedAt: null,
+        },
+      ],
+      canDeleteLastPasskey: true,
+    });
+
+    render(
+      <PasskeysSection listPasskeys={listPasskeys} supportsWebAuthn={false} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-profile-passkeys-unsupported")).toBeTruthy();
+      // Existing passkeys remain listed/managed when creation is unavailable.
+      expect(screen.getByTestId("perc-profile-passkey-item-pk-1").textContent).toContain(
+        "Existing Key",
+      );
+    });
+    expect(screen.queryByTestId("perc-profile-passkey-label-input")).toBeNull();
+    expect(screen.queryByTestId("perc-profile-passkey-add")).toBeNull();
+  });
+
+  it("surfaces an error and keeps the list when the registration ceremony fails", async () => {
+    const listPasskeys = vi.fn().mockResolvedValue({
+      passkeys: [],
+      canDeleteLastPasskey: true,
+    });
+    const startPasskeyRegistration = vi.fn().mockResolvedValue({
+      challengeTxId: "reg-tx-err",
+      optionsJson: JSON.stringify({ challenge: "abc" }),
+    });
+    const runPasskeyRegister = vi
+      .fn()
+      .mockRejectedValue(new Error("NotAllowedError: user cancelled"));
+    const finishPasskeyRegistration = vi.fn();
+    const onMutated = vi.fn();
+
+    render(
+      <PasskeysSection
+        listPasskeys={listPasskeys}
+        startPasskeyRegistration={startPasskeyRegistration}
+        finishPasskeyRegistration={finishPasskeyRegistration}
+        runPasskeyRegister={runPasskeyRegister}
+        supportsWebAuthn={true}
+        onMutated={onMutated}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-profile-passkeys-empty")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("perc-profile-passkey-add"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-profile-passkeys-error")).toBeTruthy();
+    });
+    // formatApiError surfaces the ceremony error's own message to the user.
+    expect(screen.getByTestId("perc-profile-passkeys-error").textContent).toContain(
+      "user cancelled",
+    );
+    expect(screen.queryByTestId("perc-profile-passkeys-success")).toBeNull();
+    expect(finishPasskeyRegistration).not.toHaveBeenCalled();
+    expect(onMutated).not.toHaveBeenCalled();
+    expect(screen.getByTestId("perc-profile-passkeys-empty")).toBeTruthy();
+  });
+
+  it("keeps the rename editor and draft when rename fails, and blocks blank labels", async () => {
+    const listPasskeys = vi.fn().mockResolvedValue({
+      passkeys: [
+        {
+          passkeyId: "pk-1",
+          label: "YubiKey",
+          aaguid: null,
+          transports: ["usb"],
+          backupEligible: false,
+          backupState: false,
+          createdAt: null,
+          lastUsedAt: null,
+        },
+      ],
+      canDeleteLastPasskey: true,
+    });
+    const renamePasskey = vi.fn().mockRejectedValue(new Error("server rejected"));
+
+    render(
+      <PasskeysSection
+        listPasskeys={listPasskeys}
+        renamePasskey={renamePasskey}
+        supportsWebAuthn={true}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-profile-passkey-rename-pk-1")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("perc-profile-passkey-rename-pk-1"));
+
+    // Blank labels cannot be saved.
+    fireEvent.change(screen.getByTestId("perc-profile-passkey-rename-input"), {
+      target: { value: "   " },
+    });
+    expect(screen.getByTestId("perc-profile-passkey-rename-save")).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId("perc-profile-passkey-rename-input"), {
+      target: { value: "New Name" },
+    });
+    fireEvent.click(screen.getByTestId("perc-profile-passkey-rename-save"));
+
+    await waitFor(() => {
+      expect(renamePasskey).toHaveBeenCalledWith("pk-1", "New Name");
+      expect(screen.getByTestId("perc-profile-passkeys-error")).toBeTruthy();
+      // Editor stays open with the draft preserved for retry/cancel.
+      expect(screen.getByTestId("perc-profile-passkey-rename-input")).toBeTruthy();
+    });
+    expect(
+      (
+        screen.getByTestId(
+          "perc-profile-passkey-rename-input",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("New Name");
   });
 });

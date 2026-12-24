@@ -207,6 +207,49 @@ export async function regenerateMyRecoveryCodes(): Promise<RecoveryCodesRegenera
   return unwrapRecoveryCodesRegenerateResponse(payload);
 }
 
+/**
+ * Passkey timestamps arrive as ISO strings on some endpoints and as numeric
+ * epoch values (Jackson Instant timestamps / {@code [epochSeconds, nano]}
+ * arrays / bean-shaped {@code {epochSecond, nano}} objects) on others;
+ * normalize all shapes to an ISO string (or null).
+ */
+function asInstantString(value: unknown): string | null {
+  if (typeof value === "string") {
+    return value.trim() ? value : null;
+  }
+  const toIsoOrNull = (epochMs: number): string | null => {
+    const date = new Date(epochMs);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  };
+  if (typeof value === "number" && Number.isFinite(value)) {
+    // Seconds vs milliseconds: current epoch seconds are ~1.7e9 (10 digits),
+    // milliseconds ~1.7e12 (13 digits); 1e11 cleanly separates the two.
+    return toIsoOrNull(value > 1e11 ? value : value * 1000);
+  }
+  if (
+    Array.isArray(value) &&
+    typeof value[0] === "number" &&
+    Number.isFinite(value[0])
+  ) {
+    return toIsoOrNull(value[0] * 1000);
+  }
+  if (typeof value === "object" && value !== null) {
+    // Bean-shaped Instant ({"epochSecond":123,"nano":456}) from mappers
+    // without java-time support, or an epochMilli holder.
+    const rec = value as Record<string, unknown>;
+    if (typeof rec.epochMilli === "number" && Number.isFinite(rec.epochMilli)) {
+      return toIsoOrNull(rec.epochMilli);
+    }
+    if (
+      typeof rec.epochSecond === "number" &&
+      Number.isFinite(rec.epochSecond)
+    ) {
+      return toIsoOrNull(rec.epochSecond * 1000);
+    }
+  }
+  return null;
+}
+
 function normalizePasskeySummary(raw: unknown): PasskeySummary | null {
   const rec = asRecord(raw);
   if (!rec) {
@@ -225,8 +268,8 @@ function normalizePasskeySummary(raw: unknown): PasskeySummary | null {
     transports,
     backupEligible: Boolean(rec.backupEligible),
     backupState: Boolean(rec.backupState),
-    createdAt: typeof rec.createdAt === "string" ? rec.createdAt : null,
-    lastUsedAt: typeof rec.lastUsedAt === "string" ? rec.lastUsedAt : null,
+    createdAt: asInstantString(rec.createdAt),
+    lastUsedAt: asInstantString(rec.lastUsedAt),
   };
 }
 

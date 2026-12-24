@@ -19,11 +19,17 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonRootName;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Public-facing summary of an enrolled WebAuthn passkey. */
+/**
+ * Public-facing summary of an enrolled WebAuthn passkey.
+ *
+ * <p>{@code createdAt}/{@code lastUsedAt} are ISO-8601 UTC strings (or null), not
+ * {@code Instant}: the CXF Jackson provider's default mapper serializes {@code Instant}
+ * as an empty string on the live wire (observed on the QA cell, #8983), which silently
+ * dropped passkey timestamps from every client. Strings are mapper-proof.
+ */
 @XmlRootElement(name = "PasskeySummary")
 @JsonRootName("PasskeySummary")
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -36,8 +42,12 @@ public class PasskeySummary {
   private List<String> transports = new ArrayList<>();
   private boolean backupEligible;
   private boolean backupState;
-  private Instant createdAt;
-  private Instant lastUsedAt;
+
+  @Schema(description = "ISO-8601 UTC creation timestamp, or null")
+  private String createdAt;
+
+  @Schema(description = "ISO-8601 UTC last-used timestamp, or null when never used")
+  private String lastUsedAt;
 
   public PasskeySummary() {}
 
@@ -48,8 +58,8 @@ public class PasskeySummary {
       List<String> transports,
       boolean backupEligible,
       boolean backupState,
-      Instant createdAt,
-      Instant lastUsedAt) {
+      String createdAt,
+      String lastUsedAt) {
     this.passkeyId = passkeyId;
     this.label = label;
     this.aaguid = aaguid;
@@ -108,19 +118,19 @@ public class PasskeySummary {
     this.backupState = backupState;
   }
 
-  public Instant getCreatedAt() {
+  public String getCreatedAt() {
     return createdAt;
   }
 
-  public void setCreatedAt(Instant createdAt) {
+  public void setCreatedAt(String createdAt) {
     this.createdAt = createdAt;
   }
 
-  public Instant getLastUsedAt() {
+  public String getLastUsedAt() {
     return lastUsedAt;
   }
 
-  public void setLastUsedAt(Instant lastUsedAt) {
+  public void setLastUsedAt(String lastUsedAt) {
     this.lastUsedAt = lastUsedAt;
   }
 }

@@ -291,8 +291,9 @@ public class AuthMfaAdaptor implements IAuthMfaAdaptor {
         src.transports(),
         src.backupEligible(),
         src.backupState(),
-        src.createdAt(),
-        src.lastUsedAt());
+        // ISO-8601 strings: the CXF Jackson provider serializes Instant as "".
+        src.createdAt() == null ? null : src.createdAt().toString(),
+        src.lastUsedAt() == null ? null : src.lastUsedAt().toString());
   }
 
   private PSCurrentUser loadCurrentUser() {

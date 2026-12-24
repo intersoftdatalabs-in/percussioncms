@@ -241,6 +241,12 @@ export const PROFILE_MSG = {
   PASSKEYS_SAVE_NAME: "perc.ui.profile.modern@Save",
   PASSKEYS_CANCEL: "perc.ui.profile.modern@Cancel",
   PASSKEYS_DELETE: "perc.ui.profile.modern@Remove",
+  PASSKEYS_DELETE_CONFIRM:
+    "perc.ui.profile.modern@Remove this passkey? This cannot be undone.",
+  PASSKEYS_CREATED_AT: "perc.ui.profile.modern@Created {0}",
+  PASSKEYS_LAST_USED_AT: "perc.ui.profile.modern@Last used {0}",
+  PASSKEYS_LAST_USED_NEVER: "perc.ui.profile.modern@Last used: Never",
+  PASSKEYS_NOT_SYNCED_BADGE: "perc.ui.profile.modern@Not synced",
   PASSKEYS_ADDED_SUCCESS: "perc.ui.profile.modern@Passkey registered.",
   PASSKEYS_RENAMED_SUCCESS: "perc.ui.profile.modern@Passkey renamed.",
   PASSKEYS_DELETED_SUCCESS: "perc.ui.profile.modern@Passkey removed.",
