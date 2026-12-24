@@ -2826,6 +2826,26 @@ public class PSDeveloperMessagesTmxParityTest {
       {"Save required", "uk", "Зберегти статус обов'язкового поля", "Необхідно зберегти"},
       {"Save required", "zh-cn", "保存必填状态", "保存必填"},
       {"Save required", "zh-tw", "儲存必填狀態", "保存必填"},
+      {"Shared and system fields have no required editor.", "ar", "لا تحتوي الحقول المشتركة وحقول النظام على محرر لعلامة مطلوب.", "لا تحتوي الحقول المشتركة وحقول النظام على محرر مطلوب."},
+      {"Shared and system fields have no required editor.", "bn", "ভাগ করা এবং সিস্টেম ক্ষেত্রের জন্য প্রয়োজনীয় ফ্ল্যাগের কোনো সম্পাদক নেই।", "ভাগ করা এবং সিস্টেম ক্ষেত্রের কোনো প্রয়োজনীয় সম্পাদক নেই।"},
+      {"Shared and system fields have no required editor.", "de", "Für freigegebene und Systemfelder gibt es keinen Editor für das Erforderlich-Flag.", "Für freigegebene Felder und Systemfelder ist kein Editor erforderlich."},
+      {"Shared and system fields have no required editor.", "es", "Los campos compartidos y del sistema no tienen editor para el indicador obligatorio.", "Los campos compartidos y del sistema no tienen ningún editor obligatorio."},
+      {"Shared and system fields have no required editor.", "fr", "Les champs partagés et système n'ont pas d'éditeur pour l'indicateur obligatoire.", "Les champs partagés et système n’ont pas d’éditeur requis."},
+      {"Shared and system fields have no required editor.", "he", "לשדות משותפים ולשדות מערכת אין עורך עבור דגל חובה.", "לשדות משותפים ושדות מערכת אין עורך נדרש."},
+      {"Shared and system fields have no required editor.", "hi", "साझा और सिस्टम फ़ील्ड में आवश्यक फ़्लैग के लिए कोई संपादक नहीं है।", "साझा और सिस्टम फ़ील्ड में कोई आवश्यक संपादक नहीं है।"},
+      {"Shared and system fields have no required editor.", "it", "I campi condivisi e di sistema non hanno un editor per il flag obbligatorio.", "I campi condivisi e di sistema non hanno un editor richiesto."},
+      {"Shared and system fields have no required editor.", "ja-jp", "共有フィールドとシステム フィールドには、必須フラグのエディターがありません。", "共有フィールドとシステム フィールドには必須のエディターはありません。"},
+      {"Shared and system fields have no required editor.", "nb", "Felt i delt og system har ingen editor for påkrevd-flagget.", "Felt i delt og system har ingen påkrevd editor."},
+      {"Shared and system fields have no required editor.", "nl", "Gedeelde en systeemvelden hebben geen editor voor de vereiste-vlag.", "Gedeelde en systeemvelden hebben geen vereiste editor."},
+      {"Shared and system fields have no required editor.", "pl", "Pola współdzielone i systemowe nie mają edytora flagi wymagany.", "Pola współdzielone i systemowe nie posiadają wymaganego edytora."},
+      {"Shared and system fields have no required editor.", "pt", "Os campos compartilhados e do sistema não têm editor para o sinalizador obrigatório.", "Os campos compartilhados e do sistema não possuem editor obrigatório."},
+      {"Shared and system fields have no required editor.", "ru", "У общих и системных полей нет редактора флага обязательности.", "Общие и системные поля не имеют обязательного редактора."},
+      {"Shared and system fields have no required editor.", "sv", "Delade fält och systemfält har ingen redigerare för obligatorisk-flaggan.", "Delade fält och systemfält har ingen nödvändig redigerare."},
+      {"Shared and system fields have no required editor.", "te", "షేర్డ్ మరియు సిస్టమ్ ఫీల్డ్‌లకు అవసరమైన ఫ్లాగ్ కోసం ఎడిటర్ లేదు.", "షేర్డ్ మరియు సిస్టమ్ ఫీల్డ్‌లకు అవసరమైన ఎడిటర్ లేదు."},
+      {"Shared and system fields have no required editor.", "tr", "Paylaşılan ve sistem alanlarında zorunlu bayrağı için düzenleyici yoktur.", "Paylaşılan ve sistem alanlarında gerekli düzenleyici yoktur."},
+      {"Shared and system fields have no required editor.", "uk", "Спільні та системні поля не мають редактора прапорця обов'язковості.", "Спільні та системні поля не мають обов’язкового редактора."},
+      {"Shared and system fields have no required editor.", "zh-cn", "共享字段和系统字段没有必填标志的编辑器。", "共享字段和系统字段不需要编辑器。"},
+      {"Shared and system fields have no required editor.", "zh-tw", "共享欄位和系統欄位沒有必填旗標的編輯器。", "共享字段和系統字段不需要編輯器。"},
     };
     String[][] phraseCases = {
       {BATCH_RS_REQUEST_PAGES_EN, "de", "Anforderungsseiten", "Fordern Sie"},
@@ -2919,6 +2939,36 @@ public class PSDeveloperMessagesTmxParityTest {
       {BATCH_RS_SERVER_CONFIG_EN, "es", "Velocity", "velocidad"},
       {BATCH_RS_SERVER_CONFIG_EN, "zh-cn", "Velocity", "速度宏"},
       {BATCH_RS_SERVER_CONFIG_EN, "zh-tw", "Velocity", "速度宏"},
+      {PREFIX
+              + "Read-only listing. Directories open; files open a read-only preview with"
+              + " download. Drag into CMS and upload are not supported on this surface.",
+          "fr",
+          "téléversement ne sont pas pris en charge",
+          "téléchargement ne sont pas pris en charge"},
+      {PREFIX
+              + "Read-only listing. Directories open; files open a read-only preview with"
+              + " download. Drag into CMS and upload are not supported on this surface.",
+          "ar",
+          "والرفع غير مدعومين",
+          "والتحميل غير مدعوم"},
+      {PREFIX
+              + "Read-only listing. Directories open; files open a read-only preview with"
+              + " download. Drag into CMS and upload are not supported on this surface.",
+          "ru",
+          "Перетаскивание в CMS и загрузка",
+          "Перетащите на CMS"},
+      {PREFIX
+              + "Read-only listing. Directories open; files open a read-only preview with"
+              + " download. Drag into CMS and upload are not supported on this surface.",
+          "uk",
+          "вивантаження не підтримуються",
+          "завантаження не підтримуються"},
+      {PREFIX
+              + "Read-only listing. Directories open; files open a read-only preview with"
+              + " download. Drag into CMS and upload are not supported on this surface.",
+          "de",
+          "Vorschau mit Download",
+          "beim Herunterladen"},
     };
     for (String[] c : exactCases) {
       String en = c[0];

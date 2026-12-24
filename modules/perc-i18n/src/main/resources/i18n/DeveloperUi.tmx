@@ -33224,11 +33224,11 @@
     </tu>
     <tu tuid="perc.ui.developer@Read-only listing. Directories open; files open a read-only preview with download. Drag into CMS and upload are not supported on this surface.">
       <tuv xml:lang="en-us"><seg>Read-only listing. Directories open; files open a read-only preview with download. Drag into CMS and upload are not supported on this surface.</seg></tuv>
-      <tuv xml:lang="ar"><seg>قائمة للقراءة فقط. الدلائل مفتوحة. تفتح الملفات معاينة للقراءة فقط مع التنزيل. اسحب إلى CMS والتحميل غير مدعوم على هذا السطح.</seg></tuv>
+      <tuv xml:lang="ar"><seg>قائمة للقراءة فقط. الدلائل مفتوحة. تفتح الملفات معاينة للقراءة فقط مع التنزيل. سحب إلى CMS والرفع غير مدعومين على هذه الواجهة.</seg></tuv>
       <tuv xml:lang="bn"><seg>শুধুমাত্র পঠন তালিকা. ডিরেক্টরি খোলা; ফাইলগুলি ডাউনলোডের সাথে শুধুমাত্র পঠনযোগ্য পূর্বরূপ খোলে। CMS এ টেনে আনুন এবং আপলোড এই পৃষ্ঠে সমর্থিত নয়৷</seg></tuv>
-      <tuv xml:lang="de"><seg>Schreibgeschützte Auflistung. Verzeichnisse geöffnet; Dateien öffnen beim Herunterladen eine schreibgeschützte Vorschau. Ziehen in CMS und Hochladen werden auf dieser Oberfläche nicht unterstützt.</seg></tuv>
+      <tuv xml:lang="de"><seg>Schreibgeschützte Auflistung. Verzeichnisse geöffnet; Dateien öffnen eine schreibgeschützte Vorschau mit Download. Ziehen in CMS und Hochladen werden auf dieser Oberfläche nicht unterstützt.</seg></tuv>
       <tuv xml:lang="es"><seg>Listado de solo lectura. Directorios abiertos; Los archivos abren una vista previa de solo lectura con la descarga. Arrastrar a CMS y cargar no se admite en esta superficie.</seg></tuv>
-      <tuv xml:lang="fr"><seg>Liste en lecture seule. Répertoires ouverts ; les fichiers ouvrent un aperçu en lecture seule avec téléchargement. Faire glisser vers CMS et le téléchargement ne sont pas pris en charge sur cette surface.</seg></tuv>
+      <tuv xml:lang="fr"><seg>Liste en lecture seule. Répertoires ouverts ; les fichiers ouvrent un aperçu en lecture seule avec téléchargement. Faire glisser vers CMS et le téléversement ne sont pas pris en charge sur cette surface.</seg></tuv>
       <tuv xml:lang="he"><seg>רישום לקריאה בלבד. ספריות נפתחות; קבצים פותחים תצוגה מקדימה לקריאה בלבד עם הורדה. גרור אל CMS והעלאה אינה נתמכת על משטח זה.</seg></tuv>
       <tuv xml:lang="hi"><seg>केवल पढ़ने योग्य सूची। निर्देशिकाएँ खुलीं; फ़ाइलें डाउनलोड के साथ केवल पढ़ने योग्य पूर्वावलोकन खोलती हैं। CMS में खींचें और अपलोड करें इस सतह पर समर्थित नहीं हैं।</seg></tuv>
       <tuv xml:lang="it"><seg>Elenco di sola lettura. Le directory si aprono; i file aprono un'anteprima di sola lettura con il download. Il trascinamento in CMS e il caricamento non sono supportati su questa superficie.</seg></tuv>
@@ -33238,11 +33238,11 @@
       <tuv xml:lang="nl"><seg>Alleen-lezen vermelding. Mappen geopend; bestanden openen een alleen-lezen voorbeeld met download. Sleep naar CMS en upload wordt niet ondersteund op dit oppervlak.</seg></tuv>
       <tuv xml:lang="pl"><seg>Lista tylko do odczytu. Katalogi otwarte; pliki otwierają podgląd tylko do odczytu po pobraniu. Przeciągnij do CMS, a przesyłanie nie jest obsługiwane na tej powierzchni.</seg></tuv>
       <tuv xml:lang="pt"><seg>Listagem somente leitura. Diretórios abertos; os arquivos abrem uma visualização somente leitura com download. Arrastar para CMS e fazer upload não são suportados nesta superfície.</seg></tuv>
-      <tuv xml:lang="ru"><seg>Список только для чтения. Каталоги открыты; файлы открывают предварительный просмотр только для чтения при загрузке. Перетащите на CMS и загрузка на этой поверхности не поддерживается.</seg></tuv>
+      <tuv xml:lang="ru"><seg>Список только для чтения. Каталоги открыты; файлы открывают предварительный просмотр только для чтения со скачиванием. Перетаскивание в CMS и загрузка на этой поверхности не поддерживаются.</seg></tuv>
       <tuv xml:lang="sv"><seg>Skrivskyddad lista. Kataloger öppna; filer öppnar en skrivskyddad förhandsvisning med nedladdning. Dra till CMS och uppladdning stöds inte på den här ytan.</seg></tuv>
       <tuv xml:lang="te"><seg>చదవడానికి-మాత్రమే జాబితా. డైరెక్టరీలు తెరవబడతాయి; ఫైల్లు డౌన్లోడ్తో చదవడానికి మాత్రమే ప్రివ్యూని తెరుస్తాయి. ఈ ఉపరితలంపై CMSకి లాగండి మరియు అప్లోడ్కు మద్దతు లేదు.</seg></tuv>
       <tuv xml:lang="tr"><seg>Salt okunur listeleme. Dizinler açık; dosyalar indirmeyle birlikte salt okunur bir önizleme açar. CMS içine sürükleyin ve yükleme bu yüzeyde desteklenmez.</seg></tuv>
-      <tuv xml:lang="uk"><seg>Список лише для читання. відкриті каталоги; файли відкриваються лише для перегляду із завантаженням. Перетягніть у CMS та завантаження не підтримуються на цій поверхні.</seg></tuv>
+      <tuv xml:lang="uk"><seg>Список лише для читання. відкриті каталоги; файли відкриваються лише для перегляду із завантаженням. Перетягування до CMS і вивантаження не підтримуються на цій поверхні.</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>只读列表。目录打开；文件通过下载打开只读预览。此界面不支持拖入CMS上传。</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>只讀列表。目錄打開；文件通過下載打開只讀預覽。此界面不支持拖入CMS上傳。</seg></tuv>
     </tu>
@@ -41481,27 +41481,27 @@
     </tu>
     <tu tuid="perc.ui.developer@Shared and system fields have no required editor.">
       <tuv xml:lang="en-us"><seg>Shared and system fields have no required editor.</seg></tuv>
-      <tuv xml:lang="ar"><seg>لا تحتوي الحقول المشتركة وحقول النظام على محرر مطلوب.</seg></tuv>
-      <tuv xml:lang="bn"><seg>ভাগ করা এবং সিস্টেম ক্ষেত্রের কোনো প্রয়োজনীয় সম্পাদক নেই।</seg></tuv>
-      <tuv xml:lang="de"><seg>Für freigegebene Felder und Systemfelder ist kein Editor erforderlich.</seg></tuv>
-      <tuv xml:lang="es"><seg>Los campos compartidos y del sistema no tienen ningún editor obligatorio.</seg></tuv>
-      <tuv xml:lang="fr"><seg>Les champs partagés et système n’ont pas d’éditeur requis.</seg></tuv>
-      <tuv xml:lang="he"><seg>לשדות משותפים ושדות מערכת אין עורך נדרש.</seg></tuv>
-      <tuv xml:lang="hi"><seg>साझा और सिस्टम फ़ील्ड में कोई आवश्यक संपादक नहीं है।</seg></tuv>
-      <tuv xml:lang="it"><seg>I campi condivisi e di sistema non hanno un editor richiesto.</seg></tuv>
-      <tuv xml:lang="ja-jp"><seg>共有フィールドとシステム フィールドには必須のエディターはありません。</seg></tuv>
+      <tuv xml:lang="ar"><seg>لا تحتوي الحقول المشتركة وحقول النظام على محرر لعلامة مطلوب.</seg></tuv>
+      <tuv xml:lang="bn"><seg>ভাগ করা এবং সিস্টেম ক্ষেত্রের জন্য প্রয়োজনীয় ফ্ল্যাগের কোনো সম্পাদক নেই।</seg></tuv>
+      <tuv xml:lang="de"><seg>Für freigegebene und Systemfelder gibt es keinen Editor für das Erforderlich-Flag.</seg></tuv>
+      <tuv xml:lang="es"><seg>Los campos compartidos y del sistema no tienen editor para el indicador obligatorio.</seg></tuv>
+      <tuv xml:lang="fr"><seg>Les champs partagés et système n'ont pas d'éditeur pour l'indicateur obligatoire.</seg></tuv>
+      <tuv xml:lang="he"><seg>לשדות משותפים ולשדות מערכת אין עורך עבור דגל חובה.</seg></tuv>
+      <tuv xml:lang="hi"><seg>साझा और सिस्टम फ़ील्ड में आवश्यक फ़्लैग के लिए कोई संपादक नहीं है।</seg></tuv>
+      <tuv xml:lang="it"><seg>I campi condivisi e di sistema non hanno un editor per il flag obbligatorio.</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>共有フィールドとシステム フィールドには、必須フラグのエディターがありません。</seg></tuv>
       <tuv xml:lang="lou"><seg>Shared épi system fields have no obligatwa editor.</seg></tuv>
-      <tuv xml:lang="nb"><seg>Felt i delt og system har ingen påkrevd editor.</seg></tuv>
-      <tuv xml:lang="nl"><seg>Gedeelde en systeemvelden hebben geen vereiste editor.</seg></tuv>
-      <tuv xml:lang="pl"><seg>Pola współdzielone i systemowe nie posiadają wymaganego edytora.</seg></tuv>
-      <tuv xml:lang="pt"><seg>Os campos compartilhados e do sistema não possuem editor obrigatório.</seg></tuv>
-      <tuv xml:lang="ru"><seg>Общие и системные поля не имеют обязательного редактора.</seg></tuv>
-      <tuv xml:lang="sv"><seg>Delade fält och systemfält har ingen nödvändig redigerare.</seg></tuv>
-      <tuv xml:lang="te"><seg>షేర్డ్ మరియు సిస్టమ్ ఫీల్డ్లకు అవసరమైన ఎడిటర్ లేదు.</seg></tuv>
-      <tuv xml:lang="tr"><seg>Paylaşılan ve sistem alanlarında gerekli düzenleyici yoktur.</seg></tuv>
-      <tuv xml:lang="uk"><seg>Спільні та системні поля не мають обов’язкового редактора.</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>共享字段和系统字段不需要编辑器。</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>共享字段和系統字段不需要編輯器。</seg></tuv>
+      <tuv xml:lang="nb"><seg>Felt i delt og system har ingen editor for påkrevd-flagget.</seg></tuv>
+      <tuv xml:lang="nl"><seg>Gedeelde en systeemvelden hebben geen editor voor de vereiste-vlag.</seg></tuv>
+      <tuv xml:lang="pl"><seg>Pola współdzielone i systemowe nie mają edytora flagi wymagany.</seg></tuv>
+      <tuv xml:lang="pt"><seg>Os campos compartilhados e do sistema não têm editor para o sinalizador obrigatório.</seg></tuv>
+      <tuv xml:lang="ru"><seg>У общих и системных полей нет редактора флага обязательности.</seg></tuv>
+      <tuv xml:lang="sv"><seg>Delade fält och systemfält har ingen redigerare för obligatorisk-flaggan.</seg></tuv>
+      <tuv xml:lang="te"><seg>షేర్డ్ మరియు సిస్టమ్ ఫీల్డ్‌లకు అవసరమైన ఫ్లాగ్ కోసం ఎడిటర్ లేదు.</seg></tuv>
+      <tuv xml:lang="tr"><seg>Paylaşılan ve sistem alanlarında zorunlu bayrağı için düzenleyici yoktur.</seg></tuv>
+      <tuv xml:lang="uk"><seg>Спільні та системні поля не мають редактора прапорця обов'язковості.</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>共享字段和系统字段没有必填标志的编辑器。</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>共享欄位和系統欄位沒有必填旗標的編輯器。</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Shared field added.">
       <tuv xml:lang="en-us"><seg>Shared field added.</seg></tuv>
