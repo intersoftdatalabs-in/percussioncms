@@ -758,6 +758,965 @@ public class PSDeveloperMessagesTmxParityTest {
     }
   }
 
+  /**
+   * #8932 (Erlang re-review round 3): the {@code Content may not be well-formed XML. Save
+   * anyway?} confirmation originally shipped save-money verbs in de/es/it/nl ( {@code sparen}/
+   * {@code Ahorrar}/{@code Risparmiare}) and a non-file-save verb in hi ({@code बचाएं}) instead of
+   * persisting the document to file. The corrected segments use the file-save word forms
+   * matching the canonical {@code Save} TU (Speichern/Guardar/Salva/Opslaan/सहेजें), fitted as
+   * infinitives/imperatives to the existing question structure, and the checked-in translate
+   * cache agrees so a re-translate cannot resurrect the wrong sense. Mirrors {@link
+   * #slotsFrTranslation_matchesTemplateSenseAndCache()}.
+   */
+  @Test
+  public void wellFormedXmlSaveAnywayTranslation_matchesFileSaveSenseAndCache() throws Exception {
+    String en = "Content may not be well-formed XML. Save anyway?";
+    Map<String, String> expected = new LinkedHashMap<>();
+    expected.put(
+        "de", "Der Inhalt ist möglicherweise nicht wohlgeformt XML. Trotzdem speichern?");
+    expected.put(
+        "es", "Es posible que el contenido no esté bien formado XML. ¿Guardar de todos modos?");
+    expected.put("hi", "सामग्री अच्छी तरह से तैयार नहीं हो सकती XML. फिर भी सहेजें?");
+    expected.put(
+        "it", "Il contenuto potrebbe non essere ben formato XML. Salvare comunque?");
+    expected.put("nl", "Inhoud is mogelijk niet goed opgemaakt XML. Toch opslaan?");
+    Map<String, String> wrongSense = new LinkedHashMap<>();
+    wrongSense.put(
+        "de", "Der Inhalt ist möglicherweise nicht wohlgeformt XML. Trotzdem sparen?");
+    wrongSense.put(
+        "es", "Es posible que el contenido no esté bien formado XML. ¿Ahorrar de todos modos?");
+    wrongSense.put("hi", "सामग्री अच्छी तरह से तैयार नहीं हो सकती XML. फिर भी बचाएं?");
+    wrongSense.put(
+        "it", "Il contenuto potrebbe non essere ben formato XML. Risparmiare comunque?");
+    wrongSense.put("nl", "Inhoud is mogelijk niet goed opgemaakt XML. Toch sparen?");
+
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Map<String, String> tu = segments.get(PREFIX + en);
+    assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+    assertEquals(en, tu.get("en-us"));
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu.get(entry.getKey()), "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      String key = translateCacheKey(en, entry.getKey());
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + entry.getValue() + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry must be the file-save segment: "
+              + entry.getValue());
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongSense.get(entry.getKey()) + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry resurrected wrong-sense save verb: "
+              + wrongSense.get(entry.getKey()));
+    }
+  }
+
+  /**
+   * #8932 (Erlang re-review round 4): the {@code Configure result-pager settings}:
+   * {@code page caps} denotes pagination limits (the Max pages / Max page links
+   * settings in PipelineDetailPanel), not capital letters. fr/nl rendered capital
+   * letters ({@code majuscules de page}/{@code paginahoofdletters}); ar/de/he/nb/pl/sv/tr/uk
+   * rendered lids, roofs, headings/titles, capsules, or the top of the page; bn/hi/ja-jp/te/lou
+   * kept transliterated English caps. All fifteen now use the limit word attested for
+   * that locale elsewhere in DeveloperUi.tmx (e.g. bn সীমা, hi सीमाएँ, te పరిమితులు, uk обмеження)
+   * and the checked-in translate cache agrees (lou has no cache entry, as before), so a
+   * re-translate cannot resurrect the wrong sense. Mirrors {@link
+   * #wellFormedXmlSaveAnywayTranslation_matchesFileSaveSenseAndCache()}.
+   */
+  @Test
+  public void pagerHintPageCapsTranslation_matchesPageLimitSenseAndCache() throws Exception {
+    String en =
+        "Configure result-pager settings for the selected resource: page size, page caps, and order"
+            + "ed sort columns. Paging is a query-path concern — -1 means all rows or all pages.";
+    Map<String, String> expected = new LinkedHashMap<>();
+    expected.put("ar", "قم بتكوين إعدادات ترقيم صفحات النتائج للمورد المحدد: حجم الصفحة، وحدود الصفحات، وأعمدة "
+        + "الفرز المرتبة. يعد ترقيم الصفحات أحد اهتمامات مسار الاستعلام - -1 يعني جميع الصفوف أو جميع الص"
+        + "فحات.");
+    expected.put("bn", "নির্বাচিত সংস্থানগুলির জন্য ফলাফল-পেজার সেটিংস কনফিগার করুন: পৃষ্ঠার আকার, পৃষ্ঠার সীমা,"
+        + " এবং সাজানো কলামগুলি। পেজিং একটি কোয়েরি-পাথ উদ্বেগ — -1 মানে সমস্ত সারি বা সমস্ত পৃষ্ঠা"
+        + "৷");
+    expected.put("de", "Konfigurieren Sie die Ergebnissepager-Einstellungen für die ausgewählte Ressource: Seite"
+        + "ngröße, Seitengrenzen und geordnete Sortierspalten. Paging ist ein Problem des Abfragepf"
+        + "ads – -1 bedeutet alle Zeilen oder alle Seiten.");
+    expected.put("fr", "Configurez les paramètres du pager de résultats pour la ressource sélectionnée : taille "
+        + "de page, limites de page et colonnes de tri ordonnées. La pagination est un problème de "
+        + "chemin de requête — -1 signifie toutes les lignes ou toutes les pages.");
+    expected.put("he", "הגדר הגדרות של דף תוצאות עבור המשאב הנבחר: גודל עמוד, מגבלות עמוד ועמודות מיון מסודרות. "
+        + "ההחלפה היא עניין של נתיב שאילתה - -1 פירושו כל השורות או כל הדפים.");
+    expected.put("hi", "चयनित संसाधन के लिए परिणाम-पेजर सेटिंग्स कॉन्फ़िगर करें: पृष्ठ आकार, पृष्ठ सीमाएँ, और क्"
+        + "रमबद्ध सॉर्ट कॉलम। पेजिंग एक क्वेरी-पथ चिंता का विषय है - -1 का अर्थ है सभी पंक्तियाँ या"
+        + " सभी पृष्ठ।");
+    expected.put("ja-jp", "選択したリソースの結果ページャー設定 (ページ サイズ、ページ上限、順序付けされた並べ替え列) を構成します。ページングは​​クエリ パスの問題です。-1 はすべての行またはす"
+        + "べてのページを意味します。");
+    expected.put("lou", "Configure result-pager réglaj pou la chwazi resource: paj size, paj limit, épi ordered s"
+        + "ort columns. Paging sé yon query-path concern — -1 means tout rows oswa tout pages.");
+    expected.put("nb", "Konfigurer innstillinger for resultatpaginering for den valgte ressursen: sidestørrelse, side"
+        + "grenser og sorteringskolonner. Paginering er et problem med søkebane — -1 betyr alle r"
+        + "ader eller alle sider.");
+    expected.put("nl", "Configureer de resultatenpagerinstellingen voor de geselecteerde bron: paginagrootte, pa"
+        + "ginalimieten en geordende sorteerkolommen. Paging is een probleem met het zoekpad — -1 b"
+        + "etekent alle rijen of alle pagina's.");
+    expected.put("pl", "Skonfiguruj ustawienia pagera wyników dla wybranego zasobu: rozmiar strony, limity stron"
+        + " i uporządkowane kolumny sortowania. Stronicowanie dotyczy ścieżki zapytania — -1 oznacz"
+        + "a wszystkie wiersze lub wszystkie strony.");
+    expected.put("sv", "Konfigurera inställningar för resultatpaginering för den valda resursen: sidstorlek, sidgrän"
+        + "ser och ordnade sorteringskolumner. Paginering är en fråga om sökväg — -1 betyder all"
+        + "a rader eller alla sidor.");
+    expected.put("te", "ఎంచుకున్న వనరు కోసం రిజల్ట్-పేజర్ సెట్టింగ్‌లను కాన్ఫిగర్ చేయండి: పేజీ పరిమాణం, పేజీ పరి"
+        + "మితులు మరియు ఆర్డర్ చేసిన క్రమబద్ధమైన నిలువు వరుసలు. పేజింగ్ అనేది క్వెరీ-పాత్ ఆందోళన — "
+        + "-1 అంటే అన్ని అడ్డు వరుసలు లేదా అన్ని పేజీలు.");
+    expected.put("tr", "Seçilen kaynak için sonuç sayfalama ayarlarını yapılandırın: sayfa boyutu, sayfa limi"
+        + "tleri ve sıralı sıralama sütunları. Sayfalama bir sorgu yolu sorunudur — -1 tüm satırlar"
+        + " veya tüm sayfalar anlamına gelir.");
+    expected.put("uk", "Налаштуйте параметри пагінації результатів для вибраного ресурсу: розмір сторінки, обмеже"
+        + "ння сторінок та впорядковане сортування стовпців. Розбиття сторінок є проблемою шляху за"
+        + "питу — -1 означає всі рядки або всі сторінки.");
+    Map<String, String> wrongSense = new LinkedHashMap<>();
+    wrongSense.put("ar", "قم بتكوين إعدادات جهاز استدعاء النتائج للمورد المحدد: حجم الصفحة، وأحرف استهلالية الصفحا"
+        + "ت، وأعمدة الفرز المرتبة. يعد الترحيل أحد اهتمامات مسار الاستعلام - -1 يعني جميع الصفوف أ"
+        + "و جميع الصفحات.");
+    wrongSense.put("bn", "নির্বাচিত সংস্থানগুলির জন্য ফলাফল-পেজার সেটিংস কনফিগার করুন: পৃষ্ঠার আকার, পৃষ্ঠার ক্যাপ"
+        + "স, এবং সাজানো কলামগুলি। পেজিং একটি কোয়েরি-পাথ উদ্বেগ — -1 মানে সমস্ত সারি বা সমস্ত পৃষ্"
+        + "ঠা৷");
+    wrongSense.put("de", "Konfigurieren Sie die Ergebnissepager-Einstellungen für die ausgewählte Ressource: Seite"
+        + "ngröße, Seitendeckel und geordnete Sortierspalten. Paging ist ein Problem des Abfragepfa"
+        + "ds – -1 bedeutet alle Zeilen oder alle Seiten.");
+    wrongSense.put("fr", "Configurez les paramètres du pager de résultats pour la ressource sélectionnée : taille "
+        + "de page, majuscules de page et colonnes de tri ordonnées. La pagination est un problème "
+        + "de chemin de requête — -1 signifie toutes les lignes ou toutes les pages.");
+    wrongSense.put("he", "הגדר הגדרות של דף תוצאות עבור המשאב הנבחר: גודל עמוד, כותרות עמוד ועמודות מיון מסודרות. "
+        + "ההחלפה היא עניין של נתיב שאילתה - -1 פירושו כל השורות או כל הדפים.");
+    wrongSense.put("hi", "चयनित संसाधन के लिए परिणाम-पेजर सेटिंग्स कॉन्फ़िगर करें: पृष्ठ आकार, पृष्ठ कैप्स, और क्र"
+        + "मबद्ध सॉर्ट कॉलम। पेजिंग एक क्वेरी-पथ चिंता का विषय है - -1 का अर्थ है सभी पंक्तियाँ या "
+        + "सभी पृष्ठ।");
+    wrongSense.put("ja-jp", "選択したリソースの結果ページャー設定 (ページ サイズ、ページ キャップ、順序付けされた並べ替え列) を構成します。ページングは​​クエリ パスの問題です。-1 はすべての行ま"
+        + "たはすべてのページを意味します。");
+    wrongSense.put("lou", "Configure result-pager réglaj pou la chwazi resource: paj size, paj caps, épi ordered so"
+        + "rt columns. Paging sé yon query-path concern — -1 means tout rows oswa tout pages.");
+    wrongSense.put("nb", "Konfigurer innstillinger for resultatsøker for den valgte ressursen: sidestørrelse, side"
+        + "tak og sorteringskolonner. Personsøking er et problem med søkebane — -1 betyr alle rader"
+        + " eller alle sider.");
+    wrongSense.put("nl", "Configureer de resultatenpagerinstellingen voor de geselecteerde bron: paginagrootte, pa"
+        + "ginahoofdletters en geordende sorteerkolommen. Paging is een probleem met het zoekpad — "
+        + "-1 betekent alle rijen of alle pagina's.");
+    wrongSense.put("pl", "Skonfiguruj ustawienia pagera wyników dla wybranego zasobu: rozmiar strony, tytuły stron"
+        + " i uporządkowane kolumny sortowania. Stronicowanie dotyczy ścieżki zapytania — -1 oznacz"
+        + "a wszystkie wiersze lub wszystkie strony.");
+    wrongSense.put("sv", "Konfigurera inställningar för resultatsökare för den valda resursen: sidstorlek, sidkaps"
+        + "lar och ordnade sorteringskolumner. Personsökning är en fråga om sökväg — -1 betyder all"
+        + "a rader eller alla sidor.");
+    wrongSense.put("te", "ఎంచుకున్న వనరు కోసం రిజల్ట్-పేజర్ సెట్టింగ్‌లను కాన్ఫిగర్ చేయండి: పేజీ పరిమాణం, పేజీ క్య"
+        + "ాప్‌లు మరియు ఆర్డర్ చేసిన క్రమబద్ధమైన నిలువు వరుసలు. పేజింగ్ అనేది క్వెరీ-పాత్ ఆందోళన — "
+        + "-1 అంటే అన్ని అడ్డు వరుసలు లేదా అన్ని పేజీలు.");
+    wrongSense.put("tr", "Seçilen kaynak için sonuç çağrı cihazı ayarlarını yapılandırın: sayfa boyutu, sayfa kapa"
+        + "kları ve sıralı sıralama sütunları. Sayfalama bir sorgu yolu sorunudur — -1 tüm satırlar"
+        + " veya tüm sayfalar anlamına gelir.");
+    wrongSense.put("uk", "Налаштуйте параметри пейджера результатів для вибраного ресурсу: розмір сторінки, верхню"
+        + " частину сторінки та впорядковане сортування стовпців. Розбиття сторінок є проблемою шля"
+        + "ху запиту — -1 означає всі рядки або всі сторінки.");
+
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Map<String, String> tu = segments.get(PREFIX + en);
+    assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+    assertEquals(en, tu.get("en-us"));
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu.get(entry.getKey()), "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      if ("lou".equals(entry.getKey())) {
+        // lou has no checked-in translate-cache entry (pre-existing); the exact TMX
+        // assert above still pins its segment.
+        continue;
+      }
+      String key = translateCacheKey(en, entry.getKey());
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + entry.getValue() + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry must be the page-limit segment: "
+              + entry.getValue());
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongSense.get(entry.getKey()) + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry resurrected wrong-sense page caps: "
+              + wrongSense.get(entry.getKey()));
+    }
+  }
+
+
+
+  /**
+   * #8932 (Erlang-fix round 5): application file is a software application
+   * file, not a job application; fr rendered fichier de candidature in the
+   * download/replace/save TUs, while the lock/unlock siblings correctly use
+   * fichier d'application. The checked-in translate cache must agree.
+   */
+  @Test
+  public void applicationFileFrTranslation_matchesSoftwareApplicationSenseAndCache() throws Exception {
+    Map<String, String> expectedByEn = new LinkedHashMap<>();
+    Map<String, String> wrongByEn = new LinkedHashMap<>();
+    expectedByEn.put("Could not download application file.", "Impossible de télécharger le fichier d'application.");
+    wrongByEn.put("Could not download application file.", "Impossible de télécharger le fichier de candidature.");
+    expectedByEn.put("Could not replace application file.", "Impossible de remplacer le fichier d'application.");
+    wrongByEn.put("Could not replace application file.", "Impossible de remplacer le fichier de candidature.");
+    expectedByEn.put("Could not save application file.", "Impossible d'enregistrer le fichier d'application.");
+    wrongByEn.put("Could not save application file.", "Impossible d'enregistrer le fichier de candidature.");
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String> entry : expectedByEn.entrySet()) {
+      String en = entry.getKey();
+      Map<String, String> tu = segments.get(PREFIX + en);
+      assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+      assertEquals(en, tu.get("en-us"));
+      assertEquals(entry.getValue(), tu.get("fr"), "DeveloperUi.tmx fr segment for " + en);
+      String key = translateCacheKey(en, "fr");
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + entry.getValue() + "\""),
+          "i18n_translate.json fr cache entry must be the corrected segment: " + entry.getValue());
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongByEn.get(en) + "\""),
+          "i18n_translate.json fr cache entry resurrected candidature sense: " + wrongByEn.get(en));
+    }
+  }
+
+  /**
+   * #8932 (Erlang-fix round 5): binary fixture bytes is stored pipeline
+   * data (cf. the in-TU de Fixture-Bytes / pt fixture / sv fixturbyte loan
+   * senses), not lighting/fixed hardware; fr luminaire, nl armatuurbytes,
+   * es/it dispositivo, pl urzadzenia, zh-cn/zh-tw fixed-apparatus, he
+   * binary-device, uk fixing-bytes and ar fixed-bytes rendered the hardware
+   * sense. Corrected segments use the software-fixture loan sense (zh
+   * fixture-path term, as in the fixture-path TUs) and the cache must agree.
+   */
+  @Test
+  public void binaryFixtureBytesTranslation_matchesSoftwareFixtureSenseAndCache() throws Exception {
+    String en = "Could not retrieve binary fixture bytes.";
+    Map<String, String> expected = new LinkedHashMap<>();
+    Map<String, String> wrongSense = new LinkedHashMap<>();
+    expected.put("ar", "تعذر استرداد بايتات fixture الثنائية.");
+    wrongSense.put("ar", "تعذر استرداد وحدات البايت الثنائية الثابتة.");
+    expected.put("es", "No se pudieron recuperar los bytes del fixture binario.");
+    wrongSense.put("es", "No se pudieron recuperar los bytes del dispositivo binario.");
+    expected.put("fr", "Impossible de récupérer les octets binaires du fixture.");
+    wrongSense.put("fr", "Impossible de récupérer les octets binaires du luminaire.");
+    expected.put("he", "לא ניתן היה לאחזר בתים של fixture בינארי.");
+    wrongSense.put("he", "לא ניתן היה לאחזר בתים של מתקן בינארי.");
+    expected.put("it", "Impossibile recuperare i byte del fixture binario.");
+    wrongSense.put("it", "Impossibile recuperare i byte del dispositivo binario.");
+    expected.put("nl", "Kan binaire fixturebytes niet ophalen.");
+    wrongSense.put("nl", "Kan binaire armatuurbytes niet ophalen.");
+    expected.put("pl", "Nie można pobrać bajtów binarnego fixture.");
+    wrongSense.put("pl", "Nie można pobrać bajtów urządzenia binarnego.");
+    expected.put("uk", "Не вдалося отримати байти двійкової фікстури.");
+    wrongSense.put("uk", "Не вдалося отримати двійкові фіксувальні байти.");
+    expected.put("zh-cn", "无法检索二进制夹具字节。");
+    wrongSense.put("zh-cn", "无法检索二进制固定装置字节。");
+    expected.put("zh-tw", "無法檢索二進制夾具字節。");
+    wrongSense.put("zh-tw", "無法檢索二進制固定裝置字節。");
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Map<String, String> tu = segments.get(PREFIX + en);
+    assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+    assertEquals(en, tu.get("en-us"));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu.get(entry.getKey()), "DeveloperUi.tmx " + entry.getKey() + " segment");
+      String key = translateCacheKey(en, entry.getKey());
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + entry.getValue() + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry must be the corrected segment: "
+              + entry.getValue());
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongSense.get(entry.getKey()) + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry resurrected wrong-sense segment: "
+              + wrongSense.get(entry.getKey()));
+    }
+  }
+
+  /**
+   * #8932 (Erlang-fix round 5, codex [P2]): result-pager is a pagination
+   * control (page size/caps/sort columns), not a physical people-pager; es
+   * rendered buscapersonas and ar/nb/sv/tr/ru/uk rendered
+   * calling/person-search/pager devices. Corrected segments use pagination
+   * terminology and the checked-in cache must agree. Complements the
+   * pagerHintPageCaps test (page-caps sense) for the same TU.
+   */
+  @Test
+  public void resultPagerTranslation_matchesPaginationSenseAndCache() throws Exception {
+    String en = "Configure result-pager settings for the selected resource: page size, page c" +
+        "aps, and ordered sort columns. Paging is a query-path concern — -1 means all" +
+        " rows or all pages.";
+    Map<String, String> expected = new LinkedHashMap<>();
+    Map<String, String> wrongSense = new LinkedHashMap<>();
+    expected.put("ar", "قم بتكوين إعدادات ترقيم صفحات النتائج للمورد المحدد: حجم الصفحة، وحدود الصفح" +
+        "ات، وأعمدة الفرز المرتبة. يعد ترقيم الصفحات أحد اهتمامات مسار الاستعلام - -1" +
+        " يعني جميع الصفوف أو جميع الصفحات.");
+    wrongSense.put("ar", "قم بتكوين إعدادات جهاز استدعاء النتائج للمورد المحدد: حجم الصفحة، وحدود الصف" +
+        "حات، وأعمدة الفرز المرتبة. يعد الترحيل أحد اهتمامات مسار الاستعلام - -1 يعني" +
+        " جميع الصفوف أو جميع الصفحات.");
+    expected.put("es", "Configure los ajustes del paginador de resultados para el recurso selecciona" +
+        "do: tamaño de página, límites de página y columnas de clasificación ordenada" +
+        ". La paginación es una cuestión de ruta de consulta: -1 significa todas las " +
+        "filas o todas las páginas.");
+    wrongSense.put("es", "Configure los ajustes del buscapersonas de resultados para el recurso selecc" +
+        "ionado: tamaño de página, límites de página y columnas de clasificación orde" +
+        "nada. La paginación es una cuestión de ruta de consulta: -1 significa todas " +
+        "las filas o todas las páginas.");
+    expected.put("nb", "Konfigurer innstillinger for resultatpaginering for den valgte ressursen: si" +
+        "destørrelse, sidegrenser og sorteringskolonner. Paginering er et problem med" +
+        " søkebane — -1 betyr alle rader eller alle sider.");
+    wrongSense.put("nb", "Konfigurer innstillinger for resultatsøker for den valgte ressursen: sidestø" +
+        "rrelse, sidegrenser og sorteringskolonner. Personsøking er et problem med sø" +
+        "kebane — -1 betyr alle rader eller alle sider.");
+    expected.put("sv", "Konfigurera inställningar för resultatpaginering för den valda resursen: sid" +
+        "storlek, sidgränser och ordnade sorteringskolumner. Paginering är en fråga o" +
+        "m sökväg — -1 betyder alla rader eller alla sidor.");
+    wrongSense.put("sv", "Konfigurera inställningar för resultatsökare för den valda resursen: sidstor" +
+        "lek, sidgränser och ordnade sorteringskolumner. Personsökning är en fråga om" +
+        " sökväg — -1 betyder alla rader eller alla sidor.");
+    expected.put("tr", "Seçilen kaynak için sonuç sayfalama ayarlarını yapılandırın: sayfa boyutu, s" +
+        "ayfa limitleri ve sıralı sıralama sütunları. Sayfalama bir sorgu yolu sorunu" +
+        "dur — -1 tüm satırlar veya tüm sayfalar anlamına gelir.");
+    wrongSense.put("tr", "Seçilen kaynak için sonuç çağrı cihazı ayarlarını yapılandırın: sayfa boyutu" +
+        ", sayfa limitleri ve sıralı sıralama sütunları. Sayfalama bir sorgu yolu sor" +
+        "unudur — -1 tüm satırlar veya tüm sayfalar anlamına gelir.");
+    expected.put("ru", "Настройте параметры пагинации результатов для выбранного ресурса: размер стр" +
+        "аницы, ограничения страниц и столбцы упорядоченной сортировки. Разбиение на " +
+        "страницы зависит от пути запроса: -1 означает все строки или все страницы.");
+    wrongSense.put("ru", "Настройте параметры пейджера результатов для выбранного ресурса: размер стра" +
+        "ницы, ограничения страниц и столбцы упорядоченной сортировки. Разбиение на с" +
+        "траницы зависит от пути запроса: -1 означает все строки или все страницы.");
+    expected.put("uk", "Налаштуйте параметри пагінації результатів для вибраного ресурсу: розмір сто" +
+        "рінки, обмеження сторінок та впорядковане сортування стовпців. Розбиття стор" +
+        "інок є проблемою шляху запиту — -1 означає всі рядки або всі сторінки.");
+    wrongSense.put("uk", "Налаштуйте параметри пейджера результатів для вибраного ресурсу: розмір стор" +
+        "інки, обмеження сторінок та впорядковане сортування стовпців. Розбиття сторі" +
+        "нок є проблемою шляху запиту — -1 означає всі рядки або всі сторінки.");
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Map<String, String> tu = segments.get(PREFIX + en);
+    assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+    assertEquals(en, tu.get("en-us"));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu.get(entry.getKey()), "DeveloperUi.tmx " + entry.getKey() + " segment");
+      String key = translateCacheKey(en, entry.getKey());
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + entry.getValue() + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry must be the corrected segment: "
+              + entry.getValue());
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongSense.get(entry.getKey()) + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry resurrected wrong-sense segment: "
+              + wrongSense.get(entry.getKey()));
+    }
+  }
+
+  /**
+   * #8932 (Erlang-fix round 4, codex pass 2 [P2]): {@code Remove drops that handler} uses
+   * {@code drops} as a verb meaning discards/deletes the handler entry; most locales
+   * rendered liquid drops instead (de {@code Tropfen}, fr {@code suppressions}, es/it/pt
+   * gotas/gocce/gotas, pl krople, sv droppar, tr damlalar, uk краплі, ar قطرات, he טיפות,
+   * ja ドロップ). Corrected phrases mirror the locales that already translate the verb
+   * sense in the sibling stylesheet TU (de/fr) and the correct locales here (hi/ru/te/zh);
+   * the cache must not resurrect the liquid-drops phrases. lou has no cache entry, as
+   * before, so its TMX segment is pinned by the same phrase asserts without a cache check.
+   */
+  @Test
+  public void commandHandlerRemoveDropsTranslation_matchesHandlerRemovalSense() throws Exception {
+    String appFlow = "Command-handler default application-flow redirects (Workbench System Def application flo"
+        + "w). Save acquires and releases the system-definition lock. Remove drops that handler. At"
+        + " least one handler is required. Empty href keeps an empty default path. Expand Condition"
+        + "als to add, edit, reorder, or remove conditional redirect entries and their variable/ope"
+        + "rator/value rule clauses.";
+    String stylesheets = "Command-handler default stylesheet associations (Workbench System Def stylesheets). Save"
+        + " acquires and releases the system-definition lock. Blank href or Remove drops that handl"
+        + "er. At least one handler is required. Expand Conditionals to add, edit, reorder, or remo"
+        + "ve conditional stylesheet entries and their variable/operator/value rule clauses.";
+    Map<String, String[]> phrasesByTuAndLang = new LinkedHashMap<>();
+    // lang -> {wrongPhrase, correctedPhrase} per TU, in FIX order below.
+    phrasesByTuAndLang.put(appFlow + "\n" + "ar", new String[] {"إزالة قطرات هذا المعالج.", "إزالة هذا المعالج."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "bn", new String[] {"ড্রপস যে হ্যান্ডলার সরান.", "সেই হ্যান্ডলারটি সরান."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "de", new String[] {"Entfernen Sie Tropfen, die der Handler entfernt.", "Entfernen löscht diesen Handler."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "es", new String[] {"Quitar las gotas de ese manejador.", "Quitar elimina ese controlador."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "fr", new String[] {"Supprimez les suppressions de ce gestionnaire.", "Supprimer supprime ce gestionnaire."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "he", new String[] {"הסר את הטיפות המטפל הזה.", "הסר את המטפל הזה."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "it", new String[] {"Rimuovi le gocce da quel gestore.", "Rimuovi quel gestore."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "ja-jp", new String[] {"ハンドラーのドロップを削除します。", "そのハンドラーを削除します。"});
+    phrasesByTuAndLang.put(appFlow + "\n" + "lou", new String[] {"Wété drops sa handler.", "Wété sa handler."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "nb", new String[] {"Fjern dråper som behandler.", "Fjern behandleren."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "nl", new String[] {"Verwijder druppels die handler.", "Verwijder de handler."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "pl", new String[] {"Usuń krople tego handlera.", "Usuń tego handlera."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "pt", new String[] {"Remova as gotas desse manipulador.", "Remova esse manipulador."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "sv", new String[] {"Ta bort droppar som hanteraren.", "Ta bort hanteraren."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "tr", new String[] {"İşleyicinin damlalarını kaldırın.", "İşleyiciyi kaldırın."});
+    phrasesByTuAndLang.put(appFlow + "\n" + "uk", new String[] {"Видаліть краплі цього обробника.", "Видаліть цей обробник."});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "ar", new String[] {"فارغ href أو قم بإزالة القطرات التي يحملها المعالج.", "فارغ href أو إزالة هذا المعالج."});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "bn", new String[] {"খালি href বা যে হ্যান্ডলার ড্রপ সরান.", "খালি href বা সেই হ্যান্ডলারটি সরান."});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "he", new String[] {"ריק href או הסר טיפות המטפל הזה.", "ריק href או הסר את המטפל הזה."});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "hi", new String[] {"खाली href या उस हैंडलर की बूंदों को हटा दें।", "खाली href या उस हैंडलर को हटा दें।"});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "lou", new String[] {"Blank href oswa Wété drops sa handler.", "Blank href oswa Wété sa handler."});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "nb", new String[] {"Blank href eller Fjern dråper som behandler.", "Blank href eller Fjern behandleren."});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "nl", new String[] {"Leeg href of Verwijder druppels die handler.", "Leeg href of Verwijder de handler."});
+    phrasesByTuAndLang.put(stylesheets + "\n" + "tr", new String[] {"İşleyicinin damlalarını kaldır.", "İşleyiciyi kaldır."});
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String[]> entry : phrasesByTuAndLang.entrySet()) {
+      String[] parts = entry.getKey().split("\n", -1);
+      String tuid = PREFIX + parts[0];
+      String lang = parts[1];
+      Map<String, String> tu = segments.get(tuid);
+      assertNotNull(tu, "DeveloperUi.tmx missing " + tuid);
+      String seg = tu.get(lang);
+      assertNotNull(seg, "DeveloperUi.tmx " + lang + " segment missing for " + tuid);
+      assertTrue(
+          seg.contains(entry.getValue()[1]),
+          "DeveloperUi.tmx " + lang + " segment must carry handler-removal phrase: "
+              + entry.getValue()[1]);
+      assertFalse(
+          seg.contains(entry.getValue()[0]),
+          "DeveloperUi.tmx " + lang + " segment resurrected liquid-drops phrase: "
+              + entry.getValue()[0]);
+      if (!"lou".equals(lang)) {
+        assertTrue(
+            cache.contains(entry.getValue()[1]),
+            "i18n_translate.json must contain corrected handler-removal phrase for " + lang);
+        assertFalse(
+            cache.contains(entry.getValue()[0]),
+            "i18n_translate.json resurrected liquid-drops phrase for " + lang);
+      }
+    }
+  }
+
+  /**
+   * #8932 (Erlang-fix round 4, codex pass 2 [P2]): {@code the set is locked} in the
+   * auto-translations save errors denotes the locked translation set; fr/it/nl rendered
+   * a locked device (appareil/apparecchio/toestel) in both lock TUs. Corrected segments
+   * name the set (fr ensemble, it insieme, nl set — the loanword already used by
+   * de/he/hi/ja/nb/sv/te/tr) and the checked-in cache agrees. Mirrors {@link
+   * #wellFormedXmlSaveAnywayTranslation_matchesFileSaveSenseAndCache()}.
+   */
+  @Test
+  public void autoTranslationsLockedSetTranslation_matchesSetSenseAndCache() throws Exception {
+    String en1 = "Could not save auto-translations; the set is locked.";
+    String en2 = "Could not save locale auto-translations; the set is locked.";
+    Map<String, String> expected1 = new LinkedHashMap<>();
+    Map<String, String> wrongSense1 = new LinkedHashMap<>();
+    expected1.put("fr", "Impossible d'enregistrer les traductions automatiques ; l'ensemble est verrouillé.");
+    wrongSense1.put("fr", "Impossible d'enregistrer les traductions automatiques ; l'appareil est verrouillé.");
+    expected1.put("it", "Impossibile salvare le traduzioni automatiche; l'insieme è bloccato.");
+    wrongSense1.put("it", "Impossibile salvare le traduzioni automatiche; l'apparecchio è bloccato.");
+    expected1.put("nl", "Kon automatische vertalingen niet opslaan; de set is vergrendeld.");
+    wrongSense1.put("nl", "Kon automatische vertalingen niet opslaan; het toestel is vergrendeld.");
+    Map<String, String> expected2 = new LinkedHashMap<>();
+    Map<String, String> wrongSense2 = new LinkedHashMap<>();
+    expected2.put("fr", "Impossible d'enregistrer les traductions automatiques des paramètres régionaux ; l'ensem" + "ble est verrouillé.");
+    wrongSense2.put("fr", "Impossible d'enregistrer les traductions automatiques des paramètres régionaux ; l'appar" + "eil est verrouillé.");
+    expected2.put("it", "Impossibile salvare le traduzioni automatiche delle impostazioni locali; l'insieme è blo" + "ccato.");
+    wrongSense2.put("it", "Impossibile salvare le traduzioni automatiche delle impostazioni locali; l'apparecchio è" + " bloccato.");
+    expected2.put("nl", "Kan lokale automatische vertalingen niet opslaan; de set is vergrendeld.");
+    wrongSense2.put("nl", "Kan lokale automatische vertalingen niet opslaan; het toestel is vergrendeld.");
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    Map<String, String> tu1 = segments.get(PREFIX + en1);
+    assertNotNull(tu1, "DeveloperUi.tmx missing " + PREFIX + en1);
+    assertEquals(en1, tu1.get("en-us"));
+    for (Map.Entry<String, String> entry : expected1.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu1.get(entry.getKey()),
+          "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+    for (Map.Entry<String, String> entry : expected1.entrySet()) {
+      String key = translateCacheKey(en1, entry.getKey());
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + entry.getValue() + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry must be the set segment");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongSense1.get(entry.getKey()) + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry resurrected locked-device sense");
+    }
+    Map<String, String> tu2 = segments.get(PREFIX + en2);
+    assertNotNull(tu2, "DeveloperUi.tmx missing " + PREFIX + en2);
+    assertEquals(en2, tu2.get("en-us"));
+    for (Map.Entry<String, String> entry : expected2.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu2.get(entry.getKey()),
+          "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+    for (Map.Entry<String, String> entry : expected2.entrySet()) {
+      String key = translateCacheKey(en2, entry.getKey());
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + entry.getValue() + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry must be the set segment");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongSense2.get(entry.getKey()) + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry resurrected locked-device sense");
+    }
+  }
+
+  /**
+   * #8932 (Erlang re-review round 1, display-name-blocks-noun): "Clearing the display name
+   * blocks save" uses {@code blocks} as a verb meaning prevents saving; 17 locales rendered
+   * noun "blocks" (display-name blocks) and omitted the saving constraint. Corrected segments
+   * explicitly say clearing the display name prevents saving, preserving the shipped tails
+   * (stored display name is kept; press Escape to cancel without writing) verbatim. he/it/ja-jp
+   * already used the verb sense and are unchanged. lou is TMX-only in its attested register
+   * ({@code Could pa sové} / {@code cannot été} + verb, as in "cannot été copied"): clearing
+   * "cannot été sové" (cannot be saved); lou has no checked-in cache entry, as before, so its
+   * exact TMX assert above pins it without a cache check. The cache agrees for the other 17
+   * locales so a re-translate cannot resurrect the noun sense. Mirrors {@link
+   * #pagerHintPageCapsTranslation_matchesPageLimitSenseAndCache()}.
+   */
+  @Test
+  public void displayNameClearingTranslation_matchesPreventsSavingSenseAndCache() throws Exception {
+    String en = "Clearing the display name blocks save; the stored display name is kept. Press "
+        + "Escape in the field to cancel the edit without writing.";
+    Map<String, String> expected = new LinkedHashMap<>();
+    expected.put("ar", "مسح اسم العرض يمنع الحفظ؛ يتم الاحتفاظ باسم العرض المخزن. اضغط على Escape في "
+        + "الحقل لإلغاء التعديل دون الكتابة.");
+    expected.put("bn", "প্রদর্শন নাম সাফ করলে সংরক্ষণ করা যাবে না; সংরক্ষিত প্রদর্শন নাম রাখা হয়. "
+        + "লেখা ছাড়া সম্পাদনা বাতিল করতে ক্ষেত্রে Escape টিপুন।");
+    expected.put("de", "Das Löschen des Anzeigenamens verhindert das Speichern; der gespeicherte "
+        + "Anzeigename bleibt erhalten. Drücken Sie im Feld die Esc-Taste, um die "
+        + "Bearbeitung abzubrechen, ohne etwas zu schreiben.");
+    expected.put("es", "Borrar el nombre para mostrar impide que se guarde; se conserva el nombre "
+        + "para mostrar almacenado. Presione Escape en el campo para cancelar la edición "
+        + "sin escribir.");
+    expected.put("fr", "Effacer le nom d'affichage empêche l'enregistrement ; le nom d’affichage "
+        + "stocké est conservé. Appuyez sur Échap dans le champ pour annuler la "
+        + "modification sans écrire.");
+    expected.put("hi", "प्रदर्शन नाम साफ़ करने से सहेजा नहीं जा सकेगा; संग्रहीत प्रदर्शन नाम रखा जाता "
+        + "है. बिना लिखे संपादन रद्द करने के लिए फ़ील्ड में एस्केप दबाएँ।");
+    expected.put("lou", "Clearing la display non cannot été sové; la stored display non sé kept. Press "
+        + "Escape nan la field a anulé la édité san writing.");
+    expected.put("nb", "Sletting av visningsnavnet hindrer lagring; det lagrede visningsnavnet "
+        + "beholdes. Trykk Escape i feltet for å avbryte redigeringen uten å skrive.");
+    expected.put("nl", "Het wissen van de weergavenaam blokkeert het opslaan; de opgeslagen "
+        + "weergavenaam blijft behouden. Druk op Escape in het veld om de bewerking te "
+        + "annuleren zonder te schrijven.");
+    expected.put("pl", "Wyczyszczenie nazwy wyświetlanej uniemożliwia zapis; zapisana nazwa "
+        + "wyświetlana zostaje zachowana. Naciśnij Escape w polu, aby anulować edycję "
+        + "bez pisania.");
+    expected.put("pt", "Limpar o nome de exibição impede o salvamento; o nome de exibição armazenado "
+        + "é mantido. Pressione Escape no campo para cancelar a edição sem escrever.");
+    expected.put("ru", "Очистка отображаемого имени предотвращает сохранение; сохраненное "
+        + "отображаемое имя сохраняется. Нажмите Escape в поле, чтобы отменить "
+        + "редактирование без записи.");
+    expected.put("sv", "Att rensa visningsnamnet hindrar sparandet; det lagrade visningsnamnet "
+        + "behålls. Tryck på Escape i fältet för att avbryta redigeringen utan att "
+        + "skriva.");
+    expected.put("te", "డిస్ప్లే పేరును క్లియర్ చేస్తే సేవ్ చేయడం నిరోధించబడుతుంది; నిల్వ చేయబడిన "
+        + "ప్రదర్శన పేరు ఉంచబడుతుంది. వ్రాయకుండానే సవరణను రద్దు చేయడానికి ఫీల్డ్‌లో "
+        + "ఎస్కేప్ నొక్కండి.");
+    expected.put("tr", "Görünen adı silmek kaydetmeyi engeller; saklanan görünen ad korunur. "
+        + "Düzenlemeyi yazmadan iptal etmek için alanda Escape tuşuna basın.");
+    expected.put("uk", "Очищення відображуваної назви перешкоджає збереженню; збережена відображувана "
+        + "назва зберігається. Натисніть Escape у полі, щоб скасувати редагування без "
+        + "написання.");
+    expected.put("zh-cn", "清除显示名称会阻止保存；保留已存储的显示名称。在字段中按 Esc 键可取消编辑而不写入。");
+    expected.put("zh-tw", "清除顯示名稱會阻止保存；保留已存儲的顯示名稱。在字段中按 Esc 鍵可取消編輯而不寫入。");
+    Map<String, String> wrongSense = new LinkedHashMap<>();
+    wrongSense.put("ar", "مسح حفظ كتل اسم العرض؛ يتم الاحتفاظ باسم العرض المخزن. اضغط على Escape في "
+        + "الحقل لإلغاء التعديل دون الكتابة.");
+    wrongSense.put("bn", "ডিসপ্লে নাম ব্লক সাফ করা সংরক্ষণ; সংরক্ষিত প্রদর্শন নাম রাখা হয়. লেখা ছাড়া "
+        + "সম্পাদনা বাতিল করতে ক্ষেত্রে Escape টিপুন।");
+    wrongSense.put("de", "Löschen der Anzeigenamenblöcke speichern; Der gespeicherte Anzeigename bleibt "
+        + "erhalten. Drücken Sie im Feld die Esc-Taste, um die Bearbeitung abzubrechen, "
+        + "ohne etwas zu schreiben.");
+    wrongSense.put("es", "Borrar los bloques de nombres para mostrar guardar; se conserva el nombre "
+        + "para mostrar almacenado. Presione Escape en el campo para cancelar la edición "
+        + "sin escribir.");
+    wrongSense.put("fr", "Effacement des blocs de nom d'affichage enregistrés ; le nom d’affichage "
+        + "stocké est conservé. Appuyez sur Échap dans le champ pour annuler la "
+        + "modification sans écrire.");
+    wrongSense.put("hi", "प्रदर्शन नाम ब्लॉक सहेजने को साफ़ करना; संग्रहीत प्रदर्शन नाम रखा जाता है. "
+        + "बिना लिखे संपादन रद्द करने के लिए फ़ील्ड में एस्केप दबाएँ।");
+    wrongSense.put("lou", "Clearing la display non blocks sové; la stored display non sé kept. Press "
+        + "Escape nan la field a anulé la édité san writing.");
+    wrongSense.put("nb", "Sletting av visningsnavnblokkene lagre; det lagrede visningsnavnet beholdes. "
+        + "Trykk Escape i feltet for å avbryte redigeringen uten å skrive.");
+    wrongSense.put("nl", "Het wissen van de weergavenaamblokken opslaan; de opgeslagen weergavenaam "
+        + "blijft behouden. Druk op Escape in het veld om de bewerking te annuleren "
+        + "zonder te schrijven.");
+    wrongSense.put("pl", "Wyczyszczenie bloków wyświetlanych nazw; zapisana nazwa wyświetlana zostaje "
+        + "zachowana. Naciśnij Escape w polu, aby anulować edycję bez pisania.");
+    wrongSense.put("pt", "Limpar os blocos de nome de exibição salvos; o nome de exibição armazenado é "
+        + "mantido. Pressione Escape no campo para cancelar a edição sem escrever.");
+    wrongSense.put("ru", "Очистка блоков отображаемых имен; сохранение; сохраненное отображаемое имя "
+        + "сохраняется. Нажмите Escape в поле, чтобы отменить редактирование без записи.");
+    wrongSense.put("sv", "Rensa visningsnamnsblocken spara; det lagrade visningsnamnet behålls. Tryck "
+        + "på Escape i fältet för att avbryta redigeringen utan att skriva.");
+    wrongSense.put("te", "డిస్ప్లే పేరు బ్లాక్స్ సేవ్ క్లియర్; నిల్వ చేయబడిన ప్రదర్శన పేరు ఉంచబడుతుంది. "
+        + "వ్రాయకుండానే సవరణను రద్దు చేయడానికి ఫీల్డ్‌లో ఎస్కేప్ నొక్కండి.");
+    wrongSense.put("tr", "Görünen ad bloklarının silinmesi kaydı; saklanan görünen ad korunur. "
+        + "Düzenlemeyi yazmadan iptal etmek için alanda Escape tuşuna basın.");
+    wrongSense.put("uk", "Очищення відображуваних імен блоків збереження; збережена відображувана назва "
+        + "зберігається. Натисніть Escape у полі, щоб скасувати редагування без "
+        + "написання.");
+    wrongSense.put("zh-cn", "清除显示名称块保存；保留已存储的显示名称。在字段中按 Esc 键可取消编辑而不写入。");
+    wrongSense.put("zh-tw", "清除顯示名稱塊保存；保留已存儲的顯示名稱。在字段中按 Esc 鍵可取消編輯而不寫入。");
+
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Map<String, String> tu = segments.get(PREFIX + en);
+    assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+    assertEquals(en, tu.get("en-us"));
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu.get(entry.getKey()), "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      if ("lou".equals(entry.getKey())) {
+        // lou has no checked-in translate-cache entry (pre-existing); the exact TMX
+        // assert above still pins its segment.
+        continue;
+      }
+      String key = translateCacheKey(en, entry.getKey());
+      String expectedJson = entry.getValue().replace("\\", "\\\\").replace("\"", "\\\"");
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + expectedJson + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry must be the prevents-saving segment: "
+              + entry.getValue());
+      String wrongJson = wrongSense.get(entry.getKey()).replace("\\", "\\\\").replace("\"", "\\\"");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongJson + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry resurrected wrong-sense phrase: "
+              + wrongSense.get(entry.getKey()));
+    }
+  }
+
+  /**
+   * #8932 (Erlang re-review round 1, copy-slot-noun-fr-es-it): {@code Copy slot} is an action
+   * shared by the SLOT_COPY heading and SLOT_COPY_SAVE submit. es/fr/it rendered physical-slot
+   * noun phrases ({@code Ranura de copia}/{@code Fente de copie}/{@code Slot per copia}) instead
+   * of a copy action, and fr named the wrong object ({@code Fente}=slit, vs the peer "Could not
+   * copy slot." {@code emplacement}). Corrected segments are copy-action phrases on the peer
+   * terms (es copiar la ranura, fr copier l'emplacement, it copiare lo slot). Same-class audit
+   * of the rest of the TU: pt {@code Slot de cópia} and uk {@code Слот для копіювання} are the
+   * same slot-of/for-copying noun class, and the nominal ar/bn/he/ja-jp constructs likewise, so
+   * all nine are pinned here. Locales already using a verb or verb-object phrase (de, hi, lou,
+   * nb, nl, pl, ru, sv, te, tr, zh-cn, zh-tw) are unchanged. Mirrors {@link
+   * #slotsFrTranslation_matchesTemplateSenseAndCache()}.
+   */
+  @Test
+  public void copySlotTranslation_matchesCopyActionSenseAndCache() throws Exception {
+    String en = "Copy slot";
+    Map<String, String> expected = new LinkedHashMap<>();
+    expected.put("es", "Copiar la ranura");
+    expected.put("fr", "Copier l'emplacement");
+    expected.put("it", "Copiare lo slot");
+    expected.put("pt", "Copiar o slot");
+    expected.put("uk", "Скопіювати слот");
+    expected.put("ar", "انسخ الفتحة");
+    expected.put("bn", "স্লট অনুলিপি করুন");
+    expected.put("he", "העתק חריץ");
+    expected.put("ja-jp", "スロットをコピー");
+    Map<String, String> wrongSense = new LinkedHashMap<>();
+    wrongSense.put("es", "Ranura de copia");
+    wrongSense.put("fr", "Fente de copie");
+    wrongSense.put("it", "Slot per copia");
+    wrongSense.put("pt", "Slot de cópia");
+    wrongSense.put("uk", "Слот для копіювання");
+    wrongSense.put("ar", "فتحة النسخ");
+    wrongSense.put("bn", "কপি স্লট");
+    wrongSense.put("he", "חריץ העתקה");
+    wrongSense.put("ja-jp", "コピースロット");
+
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Map<String, String> tu = segments.get(PREFIX + en);
+    assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+    assertEquals(en, tu.get("en-us"));
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu.get(entry.getKey()), "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      String key = translateCacheKey(en, entry.getKey());
+      String expectedJson = entry.getValue().replace("\\", "\\\\").replace("\"", "\\\"");
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + expectedJson + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry must be the copy-action segment: "
+              + entry.getValue());
+      String wrongJson = wrongSense.get(entry.getKey()).replace("\\", "\\\\").replace("\"", "\\\"");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongJson + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry resurrected wrong-sense phrase: "
+              + wrongSense.get(entry.getKey()));
+    }
+  }
+
+  /**
+   * #8932 (Erlang re-review round 1, conditional-operand-order-es-fr): both conditional hints
+   * teach the three-token rule-entry syntax {@code variable operator value} parsed by
+   * {@code parseFieldRuleLine}. es/fr rendered "value of the variable operator", reversing the
+   * order a user must type, in both TUs. Corrected segments present variable, operator, and
+   * value as three ordered components in both TUs, preserving the remainder of each shipped
+   * segment verbatim. Same-reversal audit: it/pt/pl/uk/ar/he/ru presented the same reversed
+   * (or, for ru, operator/value-swapped) order in both TUs and are pinned here too; bn, de, hi,
+   * ja-jp, lou, nb, nl, sv, te, tr, zh-cn, and zh-tw already present the three components in
+   * variable/operator/value order and are unchanged. The cache agrees in both TUs so a
+   * re-translate cannot resurrect the reversed order. Mirrors {@link
+   * #autoTranslationsLockedSetTranslation_matchesSetSenseAndCache()}.
+   *
+   * <p>Erlang re-review on PR #8945 head {@code 8968e44} found the same reversal in the
+   * sibling Clauses conditional-help TU ("Clauses are variable operator value joined by
+   * AND/OR...") in ar/es/fr/he/it/pl/pt/ru/uk. That TU is pinned below (en3) with the
+   * same ordered triples ("variable operador valor", "variable opérateur valeur",
+   * "zmienna operator wartość", etc.), TMX and cache identically; bn, de, hi, ja-jp,
+   * lou, nb, nl, sv, te, tr, zh-cn, and zh-tw already present the three components in
+   * variable/operator/value order there and are unchanged.
+   */
+  @Test
+  public void conditionalOperandOrderTranslation_matchesVariableOperatorValueOrderAndCache() throws Exception {
+    String en1 = "Conditional: variable operator value (e.g. sys_title <> \"\"). Extension: "
+        + "ext:FQN. Named rule: ref:name.";
+    String en2 = "Conditional: variable operator value. Extension: ext:FQN. Visibility cannot "
+        + "use ref:.";
+    String en3 = "Clauses are variable operator value joined by AND/OR. The join on the last "
+        + "clause in a rule is ignored.";
+    Map<String, String> expected1 = new LinkedHashMap<>();
+    expected1.put("es", "Condicional: variable operador valor (e.g. sys_title <> \"\"). Extensión: "
+        + "ext:FQN. Regla nombrada: ref:name.");
+    expected1.put("fr", "Conditionnel : variable opérateur valeur (e.g. sys_title <> \"\"). Extension : "
+        + "ext:FQN. Règle nommée : ref:name.");
+    expected1.put("it", "Condizionale: variabile operatore valore (e.g. sys_title <> \"\"). Estensione: "
+        + "ext:FQN. Regola denominata: ref:name.");
+    expected1.put("pt", "Condicional: variável operador valor (e.g. sys_title <> \"\"). Extensão: "
+        + "ext:FQN. Regra nomeada: ref:name.");
+    expected1.put("pl", "Warunkowe: zmienna operator wartość (e.g. sys_title <> \"\"). Rozszerzenie: "
+        + "ext:FQN. Nazwana zasada: ref:name.");
+    expected1.put("uk", "Умовний: змінна оператор значення (e.g. sys_title <> \"\"). Розширення: "
+        + "ext:FQN. Назване правило: ref:name.");
+    expected1.put("ar", "الشرطية: المتغير العامل القيمة (e.g. sys_title <> \"\"). التمديد: ext:FQN. "
+        + "القاعدة المسماة: ref:name.");
+    expected1.put("he", "מותנה: משתנה אופרטור ערך (e.g. sys_title <> \"\"). הרחבה: ext:FQN. כלל עם שם: "
+        + "ref:name.");
+    expected1.put("ru", "Условно: переменная оператор значение (e.g. sys_title <> \"\"). Расширение: "
+        + "ext:FQN. Именованное правило: ref:name.");
+    Map<String, String> wrongSense1 = new LinkedHashMap<>();
+    wrongSense1.put("es", "Condicional: valor del operador variable (e.g. sys_title <> \"\"). Extensión: "
+        + "ext:FQN. Regla nombrada: ref:name.");
+    wrongSense1.put("fr", "Conditionnel : valeur de l'opérateur variable (e.g. sys_title <> \"\"). "
+        + "Extension : ext:FQN. Règle nommée : ref:name.");
+    wrongSense1.put("it", "Condizionale: valore dell'operatore variabile (e.g. sys_title <> \"\"). "
+        + "Estensione: ext:FQN. Regola denominata: ref:name.");
+    wrongSense1.put("pt", "Condicional: valor do operador variável (e.g. sys_title <> \"\"). Extensão: "
+        + "ext:FQN. Regra nomeada: ref:name.");
+    wrongSense1.put("pl", "Warunkowe: wartość operatora zmiennej (e.g. sys_title <> \"\"). Rozszerzenie: "
+        + "ext:FQN. Nazwana zasada: ref:name.");
+    wrongSense1.put("uk", "Умовний: значення оператора змінної (e.g. sys_title <> \"\"). Розширення: "
+        + "ext:FQN. Назване правило: ref:name.");
+    wrongSense1.put("ar", "الشرطية: قيمة العامل المتغير (e.g. sys_title <> \"\"). التمديد: ext:FQN. "
+        + "القاعدة المسماة: ref:name.");
+    wrongSense1.put("he", "מותנה: ערך אופרטור משתנה (e.g. sys_title <> \"\"). הרחבה: ext:FQN. כלל עם שם: "
+        + "ref:name.");
+    wrongSense1.put("ru", "Условно: переменное значение оператора (e.g. sys_title <> \"\"). Расширение: "
+        + "ext:FQN. Именованное правило: ref:name.");
+    Map<String, String> expected2 = new LinkedHashMap<>();
+    expected2.put("es", "Condicional: variable operador valor. Extensión: ext:FQN. La visibilidad no "
+        + "puede usar ref:.");
+    expected2.put("fr", "Conditionnel : variable opérateur valeur. Extension : ext:FQN. La visibilité "
+        + "ne peut pas utiliser ref:.");
+    expected2.put("it", "Condizionale: variabile operatore valore. Estensione: ext:FQN. La visibilità "
+        + "non può utilizzare ref:.");
+    expected2.put("pt", "Condicional: variável operador valor. Extensão: ext:FQN. A visibilidade não "
+        + "pode usar ref:.");
+    expected2.put("pl", "Warunkowe: zmienna operator wartość. Rozszerzenie: ext:FQN. Widoczność nie "
+        + "może używać ref:.");
+    expected2.put("uk", "Умовний: змінна оператор значення. Розширення: ext:FQN. Видимість не може "
+        + "використовувати ref:.");
+    expected2.put("ar", "الشرطية: المتغير العامل القيمة. التمديد: ext:FQN. لا يمكن استخدام الرؤية ref:.");
+    expected2.put("he", "מותנה: משתנה אופרטור ערך. הרחבה: ext:FQN. הראות אינה יכולה להשתמש ב-ref:.");
+    expected2.put("ru", "Условное: переменная оператор значение. Расширение: ext:FQN. Для видимости "
+        + "нельзя использовать ref:.");
+    Map<String, String> wrongSense2 = new LinkedHashMap<>();
+    wrongSense2.put("es", "Condicional: valor del operador variable. Extensión: ext:FQN. La visibilidad "
+        + "no puede usar ref:.");
+    wrongSense2.put("fr", "Conditionnel : valeur d'opérateur variable. Extension : ext:FQN. La "
+        + "visibilité ne peut pas utiliser ref:.");
+    wrongSense2.put("it", "Condizionale: valore dell'operatore variabile. Estensione: ext:FQN. La "
+        + "visibilità non può utilizzare ref:.");
+    wrongSense2.put("pt", "Condicional: valor do operador variável. Extensão: ext:FQN. A visibilidade "
+        + "não pode usar ref:.");
+    wrongSense2.put("pl", "Warunkowe: wartość operatora zmiennej. Rozszerzenie: ext:FQN. Widoczność nie "
+        + "może używać ref:.");
+    wrongSense2.put("uk", "Умовний: значення оператора змінної. Розширення: ext:FQN. Видимість не може "
+        + "використовувати ref:.");
+    wrongSense2.put("ar", "الشرطية: قيمة عامل متغير. التمديد: ext:FQN. لا يمكن استخدام الرؤية ref:.");
+    wrongSense2.put("he", "מותנה: ערך אופרטור משתנה. הרחבה: ext:FQN. הראות אינה יכולה להשתמש ב-ref:.");
+    wrongSense2.put("ru", "Условное: переменное значение оператора. Расширение: ext:FQN. Для видимости "
+        + "нельзя использовать ref:.");
+    Map<String, String> expected3 = new LinkedHashMap<>();
+    expected3.put("es", "Las cláusulas son variable operador valor unidos por AND/OR. Se ignora "
+        + "la unión de la última cláusula de una regla.");
+    expected3.put("fr", "Les clauses sont variable opérateur valeur jointes par AND/OR. La jointure "
+        + "sur la dernière clause d'une règle est ignorée.");
+    expected3.put("it", "Le clausole sono variabile operatore valore uniti da AND/OR. Il join "
+        + "sull'ultima clausola di una regola viene ignorato.");
+    expected3.put("pt", "As cláusulas são variável operador valor unidos por AND/OR. A junção na "
+        + "última cláusula de uma regra é ignorada.");
+    expected3.put("pl", "Klauzule są zmienna operator wartość połączonymi operatorem AND/OR. "
+        + "Połączenie ostatniej klauzuli reguły jest ignorowane.");
+    expected3.put("uk", "Речення — це змінна оператор значення, об’єднане І/АБО. Об’єднання в "
+        + "останньому пункті правила ігнорується.");
+    expected3.put("ar", "الجمل هي المتغير العامل القيمة مرتبطة بـ AND/OR. يتم تجاهل الصلة الموجودة في "
+        + "الجملة الأخيرة في القاعدة.");
+    expected3.put("he", "סעיפים הם משתנה אופרטור ערך שמצטרף על ידי AND/OR. התעלמות מהצירוף בסעיף "
+        + "האחרון בכלל.");
+    expected3.put("ru", "Предложения представляют собой переменная оператор значение, соединенные "
+        + "оператором AND/OR. Соединение в последнем предложении правила игнорируется.");
+    Map<String, String> wrongSense3 = new LinkedHashMap<>();
+    wrongSense3.put("es", "Las cláusulas son valores de operadores variables unidos por AND/OR. Se "
+        + "ignora la unión de la última cláusula de una regla.");
+    wrongSense3.put("fr", "Les clauses sont des valeurs d'opérateur variables jointes par AND/OR. "
+        + "La jointure sur la dernière clause d'une règle est ignorée.");
+    wrongSense3.put("it", "Le clausole sono valori operatori variabili uniti da AND/OR. Il join "
+        + "sull'ultima clausola di una regola viene ignorato.");
+    wrongSense3.put("pt", "As cláusulas são valores de operadores variáveis \u200b\u200bunidos por AND/OR. "
+        + "A junção na última cláusula de uma regra é ignorada.");
+    wrongSense3.put("pl", "Klauzule są wartościami operatora zmiennej połączonymi operatorem AND/OR. "
+        + "Połączenie ostatniej klauzuli reguły jest ignorowane.");
+    wrongSense3.put("uk", "Речення — це значення оператора змінної, об’єднане І/АБО. Об’єднання в "
+        + "останньому пункті правила ігнорується.");
+    wrongSense3.put("ar", "الجمل هي قيمة مشغل متغيرة مرتبطة بـ AND/OR. يتم تجاهل الصلة الموجودة في "
+        + "الجملة الأخيرة في القاعدة.");
+    wrongSense3.put("he", "סעיפים הם ערך אופרטור משתנה שמצטרף על ידי AND/OR. התעלמות מהצירוף בסעיף "
+        + "האחרון בכלל.");
+    wrongSense3.put("ru", "Предложения представляют собой переменные значения оператора, соединенные "
+        + "оператором AND/OR. Соединение в последнем предложении правила игнорируется.");
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    Map<String, String> tu1 = segments.get(PREFIX + en1);
+    assertNotNull(tu1, "DeveloperUi.tmx missing " + PREFIX + en1);
+    assertEquals(en1, tu1.get("en-us"));
+    for (Map.Entry<String, String> entry : expected1.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu1.get(entry.getKey()),
+          "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+    for (Map.Entry<String, String> entry : expected1.entrySet()) {
+      String key = translateCacheKey(en1, entry.getKey());
+      String expectedJson = entry.getValue().replace("\\", "\\\\").replace("\"", "\\\"");
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + expectedJson + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry must be the variable-operator-value segment");
+      String wrongJson = wrongSense1.get(entry.getKey()).replace("\\", "\\\\").replace("\"", "\\\"");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongJson + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry resurrected reversed order");
+    }
+
+    Map<String, String> tu2 = segments.get(PREFIX + en2);
+    assertNotNull(tu2, "DeveloperUi.tmx missing " + PREFIX + en2);
+    assertEquals(en2, tu2.get("en-us"));
+    for (Map.Entry<String, String> entry : expected2.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu2.get(entry.getKey()),
+          "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+    for (Map.Entry<String, String> entry : expected2.entrySet()) {
+      String key = translateCacheKey(en2, entry.getKey());
+      String expectedJson = entry.getValue().replace("\\", "\\\\").replace("\"", "\\\"");
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + expectedJson + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry must be the variable-operator-value segment");
+      String wrongJson = wrongSense2.get(entry.getKey()).replace("\\", "\\\\").replace("\"", "\\\"");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongJson + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry resurrected reversed order");
+    }
+
+    Map<String, String> tu3 = segments.get(PREFIX + en3);
+    assertNotNull(tu3, "DeveloperUi.tmx missing " + PREFIX + en3);
+    assertEquals(en3, tu3.get("en-us"));
+    for (Map.Entry<String, String> entry : expected3.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu3.get(entry.getKey()),
+          "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+    for (Map.Entry<String, String> entry : expected3.entrySet()) {
+      String key = translateCacheKey(en3, entry.getKey());
+      String expectedJson = entry.getValue().replace("\\", "\\\\").replace("\"", "\\\"");
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + expectedJson + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry must be the variable-operator-value segment");
+      String wrongJson = wrongSense3.get(entry.getKey()).replace("\\", "\\\\").replace("\"", "\\\"");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongJson + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry resurrected reversed order");
+    }
+
+  }
+
   private static Map<String, List<String>> loadDeveloperEnSegments(Document doc) {
     Map<String, List<String>> enSegsByTuid = new LinkedHashMap<>();
     NodeList tus = doc.getElementsByTagName("tu");
@@ -1370,6 +2329,396 @@ public class PSDeveloperMessagesTmxParityTest {
             + offenders);
   }
 
+  /** 21 ship-matrix locales back-filled by issue #8932 (Batch 4, parent #1690). */
+  private static final List<String> BATCH4_SHIP_LOCALES =
+      List.of(
+          "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
+          "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
+
+  /**
+   * Issue #8932 pinned technical syntax/example segments: these literals are values a user types,
+   * copies, or selects, so they must stay byte-identical in all 21 ship-matrix locales while the
+   * surrounding prose is translated. Covers the {@code cms} datasource-id placeholder (rendered as
+   * local words in ar/bn by MT), the {@code Content-Disposition} header name (translated as
+   * "disposition of content" in every locale), the choice pipe-row syntax, both conditional-rule
+   * example forms ({@code sys_title <> ""}, {@code ext:FQN}, {@code ref:name}, {@code ref:}), the
+   * config-file {@code '..'} path traversal literal, the {@code PSXApplication} design type, and
+   * the {@code $db.*} database-binding namespace literal ({@code BATCH4_EMBEDDED_LITERAL} cannot
+   * extract it because its dotted-identifier alternative requires a letter after the dot, so it
+   * is pinned explicitly here).
+   * The three {@code href} keys are checked dynamically in the test.
+   */
+  private static final Map<String, List<String>> BATCH4_PINNED_SYNTAX_LITERALS =
+      new LinkedHashMap<>();
+
+  static {
+    BATCH4_PINNED_SYNTAX_LITERALS.put(PREFIX + "cms", List.of("cms"));
+    BATCH4_PINNED_SYNTAX_LITERALS.put(
+        PREFIX + "Content-Disposition", List.of("Content-Disposition"));
+    BATCH4_PINNED_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Choices (one per line: label|value|seq, optional description after another |)",
+        List.of("label|value|seq"));
+    BATCH4_PINNED_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Conditional: variable operator value (e.g. sys_title <> \"\"). Extension: ext:FQN."
+            + " Named rule: ref:name.",
+        List.of("sys_title <> \"\"", "ext:FQN", "ref:name"));
+    BATCH4_PINNED_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Conditional: variable operator value. Extension: ext:FQN."
+            + " Visibility cannot use ref:.",
+        List.of("ext:FQN", "ref:"));
+    BATCH4_PINNED_SYNTAX_LITERALS.put(
+        PREFIX + "Config file must be a simple file name (no path separators or '..').",
+        List.of("'..'"));
+    BATCH4_PINNED_SYNTAX_LITERALS.put(
+        PREFIX + "Choose a PSXApplication XML file to import.", List.of("PSXApplication"));
+    BATCH4_PINNED_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Configure database publishing connection and target table bindings ($db.*)."
+            + " Edits update template bindings and persist when you save.",
+        List.of("$db.*"));
+  }
+
+  /**
+   * Issue #8932 (Batch 4, parent #1690): all C Developer keys have non-blank segments in all 21
+   * ship-matrix locales (570 missing-all-21 keys back-filled; all 666 C keys complete after
+   * backfill, including the two lowercase-initial {@code cms}/{@code content types} keys).
+   */
+  @Test
+  public void batch4DeveloperTranslations_haveAll21ShipLocales() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> scope = resolveBatch4Scope8932(segsByTuid.keySet());
+    assertTrue(
+        scope.size() >= 666,
+        "Expected at least 666 C Developer keys (570 missing-all + 96 already complete), got "
+            + scope.size());
+    assertEquals(
+        570,
+        resolveBatch4BackfilledScope8932(segsByTuid.keySet()).size(),
+        "Expected exactly 570 Batch 4 C backfilled keys (666 C scope minus 96 pre-existing)");
+
+    List<String> gaps = new ArrayList<>();
+    for (String tuid : scope) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      for (String lang : BATCH4_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null || seg.isBlank()) {
+          gaps.add(tuid + " [" + lang + "]");
+        }
+      }
+    }
+    assertTrue(
+        gaps.isEmpty(), "DeveloperUi.tmx C keys missing 21-locale ship-matrix TUVs: " + gaps);
+  }
+
+  /**
+   * Issue #8932 embedded-literal guard: every executable literal, extension/FQN path, URL,
+   * identifier, generic acronym, code id, number, locale tag, unit, and placeholder in a C en-us
+   * segment stays byte-identical in all 21 locales. Uses the same boundary-aware {@link
+   * #containsAsToken} check as Batch 2/3 so glued corruptions fail, and exempts the prose slash
+   * compounds ({@code AND/OR}, {@code Blank/repository}, {@code add/delete}, etc.) that MT
+   * translates naturally.
+   */
+  @Test
+  public void batch4DeveloperTranslations_preserveEmbeddedLiterals() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    int checkedKeys = 0;
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatch4BackfilledScope8932(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> literals = extractBatch4EmbeddedLiterals(en);
+      if (literals.isEmpty()) {
+        continue;
+      }
+      checkedKeys++;
+      for (String lang : BATCH4_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          offenders.add(tuid + " [" + lang + "] missing");
+          continue;
+        }
+        for (String literal : literals) {
+          if (!containsAsToken(seg, literal)) {
+            offenders.add(tuid + " [" + lang + "] dropped embedded literal '" + literal + "'");
+          }
+        }
+      }
+    }
+    assertTrue(
+        checkedKeys >= 68,
+        "Expected at least 68 backfilled C Developer keys with embedded literals, got "
+            + checkedKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx C translations altered embedded literals: " + offenders);
+  }
+
+  /** Issue #8932: MessageFormat placeholders in C translations match the en-us source. */
+  @Test
+  public void batch4DeveloperTranslations_preserveMessageFormatPlaceholders() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    int checkedKeys = 0;
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatch4BackfilledScope8932(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> expected = extractBatch2Placeholders(en);
+      if (expected.isEmpty()) {
+        continue;
+      }
+      checkedKeys++;
+      for (String lang : BATCH4_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          continue;
+        }
+        List<String> actual = extractBatch2Placeholders(seg);
+        if (!expected.equals(actual)) {
+          offenders.add(tuid + " [" + lang + "] expected=" + expected + " actual=" + actual);
+        }
+      }
+    }
+    assertTrue(
+        checkedKeys >= 7,
+        "Expected at least 7 C Developer keys with MessageFormat placeholders, got "
+            + checkedKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx C translations altered MessageFormat placeholders: " + offenders);
+  }
+
+  /**
+   * Issue #8932: pinned technical syntax/example literals stay byte-identical in all 21 locales,
+   * {@code cms}/{@code Content-Disposition} remain exact en-us copies, the choice pipe-row syntax
+   * keeps its three {@code |} separators, and every C {@code href} key keeps the {@code href}
+   * literal.
+   */
+  @Test
+  public void batch4DeveloperTranslations_preserveTechnicalSyntax() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, List<String>> entry : BATCH4_PINNED_SYNTAX_LITERALS.entrySet()) {
+      String tuid = entry.getKey();
+      Map<String, String> byLang = segsByTuid.get(tuid);
+      if (byLang == null) {
+        offenders.add(tuid + " [missing TU]");
+        continue;
+      }
+      String en = byLang.get("en-us");
+      for (String literal : entry.getValue()) {
+        if (en == null || !containsAsToken(en, literal)) {
+          offenders.add(tuid + " [en-us] source segment no longer carries literal: " + literal);
+        }
+      }
+      for (String lang : BATCH4_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          offenders.add(tuid + " [" + lang + "] missing");
+          continue;
+        }
+        for (String literal : entry.getValue()) {
+          if (!containsAsToken(seg, literal)) {
+            offenders.add(tuid + " [" + lang + "] missing literal " + literal + ": " + seg);
+          }
+        }
+        if ((tuid.equals(PREFIX + "Content-Disposition") || tuid.equals(PREFIX + "cms"))
+            && !seg.equals(en)) {
+          offenders.add(tuid + " [" + lang + "] expected verbatim en-us copy, got " + seg);
+        }
+      }
+    }
+    Map<String, String> choices =
+        segsByTuid.get(
+            PREFIX
+                + "Choices (one per line: label|value|seq, optional description after another |)");
+    if (choices != null) {
+      for (String lang : BATCH4_SHIP_LOCALES) {
+        String seg = choices.get(lang);
+        long pipes = seg == null ? -1 : seg.chars().filter(c -> c == '|').count();
+        if (pipes != 3) {
+          offenders.add(
+              "Choices pipe syntax [" + lang + "] expected 3 '|' separators but found " + pipes);
+        }
+      }
+    }
+    int hrefKeys = 0;
+    for (String tuid : resolveBatch4BackfilledScope8932(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.get(tuid);
+      String en = byLang == null ? null : byLang.get("en-us");
+      if (en == null || !containsAsToken(en, "href")) {
+        continue;
+      }
+      hrefKeys++;
+      for (String lang : BATCH4_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null || !containsAsToken(seg, "href")) {
+          offenders.add(tuid + " [" + lang + "] dropped href literal: " + seg);
+        }
+      }
+    }
+    assertTrue(
+        BATCH4_PINNED_SYNTAX_LITERALS.size() >= 7,
+        "Expected at least 7 pinned C syntax keys, got " + BATCH4_PINNED_SYNTAX_LITERALS.size());
+    assertTrue(hrefKeys >= 3, "Expected at least 3 C keys with href literal, got " + hrefKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx C translations altered pinned technical syntax: " + offenders);
+  }
+
+  /**
+   * Issue #8932 pre-existing C-range keys that were already 21-locale complete on origin/main
+   * (96 keys: status labels, validation messages, and C-scope strings already translated by
+   * earlier feature slices). Excluded from the Batch 4 backfill guards (which cover exactly the
+   * 570 missing-all-21 keys this batch translated); the coverage guard still verifies all 666 C
+   * keys.
+   */
+  private static final Set<String> BATCH4_PREEXISTING_COMPLETE_C_KEYS =
+      Set.of(
+      PREFIX + "CE Controls",
+      PREFIX + "CMS locales (RXLOCALE) including base-locale flag and whether an exact RXLOCALEFORMAT profile exists. Open a row for format fields. Create/edit is a later slice.",
+      PREFIX + "Calendar",
+      PREFIX + "Cancel",
+      PREFIX + "Canonical",
+      PREFIX + "Case sensitive",
+      PREFIX + "Categorized",
+      PREFIX + "Category",
+      PREFIX + "Check Content Explorer searches offered as new search for this community, then save. An empty set clears explicit defaults. This list does not create searches — use Developer Searches.",
+      PREFIX + "Check roles to associate with this community, then save.",
+      PREFIX + "Check slots contained by this template, then save (full replace).",
+      PREFIX + "Child field sets",
+      PREFIX + "Choice set",
+      PREFIX + "Choices",
+      PREFIX + "Choices (label, value, sequence per line: label|value|seq)",
+      PREFIX + "Choose where this display format is available. Usage flags are saved with the format.",
+      PREFIX + "Cloning",
+      PREFIX + "Cloning field override editor not supported via this API",
+      PREFIX + "Column and sort configuration write not supported via this API",
+      PREFIX + "Column definitions for this display format. Column create/edit is not exposed yet.",
+      PREFIX + "Column label",
+      PREFIX + "Columns",
+      PREFIX + "Communities",
+      PREFIX + "Community GUID not available — cannot load visibility.",
+      PREFIX + "Content Explorer action menus (types, handlers, URL parameters). Open a row for parameters and properties. Create/edit is a later slice.",
+      PREFIX + "Content Explorer display formats (columns, folder/view/search usage). Open a row for the column catalog. Create/edit is a later slice.",
+      PREFIX + "Content Explorer search definitions (not views). Open a row for field criteria. Create/edit is a later slice.",
+      PREFIX + "Content Explorer view definitions. Open a row for field criteria. Create/edit is a later slice.",
+      PREFIX + "Content Types",
+      PREFIX + "Content editor system and user controls (UI-01). Open a row for parameters. User control registration is a later slice.",
+      PREFIX + "Content editor system definition",
+      PREFIX + "Content type / template associations",
+      PREFIX + "Content type GUID",
+      PREFIX + "Content type GUID (e.g. 0-2-301)",
+      PREFIX + "Content type saved.",
+      PREFIX + "Content type workflow association is edited on the content type detail panel",
+      PREFIX + "Context",
+      PREFIX + "Control",
+      PREFIX + "Could not create object ACL.",
+      PREFIX + "Could not delete keyword.",
+      PREFIX + "Could not load action menu.",
+      PREFIX + "Could not load action menus.",
+      PREFIX + "Could not load communities.",
+      PREFIX + "Could not load community detail.",
+      PREFIX + "Could not load community visibility.",
+      PREFIX + "Could not load content type detail.",
+      PREFIX + "Could not load content types.",
+      PREFIX + "Could not load control.",
+      PREFIX + "Could not load controls.",
+      PREFIX + "Could not load display format.",
+      PREFIX + "Could not load display formats.",
+      PREFIX + "Could not load extension.",
+      PREFIX + "Could not load extensions.",
+      PREFIX + "Could not load icon strategy.",
+      PREFIX + "Could not load item filter.",
+      PREFIX + "Could not load item filters.",
+      PREFIX + "Could not load keywords.",
+      PREFIX + "Could not load locale.",
+      PREFIX + "Could not load locales.",
+      PREFIX + "Could not load new-search defaults.",
+      PREFIX + "Could not load object ACL.",
+      PREFIX + "Could not load pipeline application.",
+      PREFIX + "Could not load pipelines.",
+      PREFIX + "Could not load relationship type.",
+      PREFIX + "Could not load relationship types.",
+      PREFIX + "Could not load search indexing. Default is on.",
+      PREFIX + "Could not load search.",
+      PREFIX + "Could not load searches.",
+      PREFIX + "Could not load shared field group.",
+      PREFIX + "Could not load shared field groups.",
+      PREFIX + "Could not load sites.",
+      PREFIX + "Could not load slot detail.",
+      PREFIX + "Could not load slots.",
+      PREFIX + "Could not load system definition.",
+      PREFIX + "Could not load template detail.",
+      PREFIX + "Could not load templates.",
+      PREFIX + "Could not load view.",
+      PREFIX + "Could not load views.",
+      PREFIX + "Could not load workflow.",
+      PREFIX + "Could not load workflows.",
+      PREFIX + "Could not save content type.",
+      PREFIX + "Could not save icon strategy.",
+      PREFIX + "Could not save keyword.",
+      PREFIX + "Could not save new-search defaults.",
+      PREFIX + "Could not save new-search defaults; a design lock is required or held by another user.",
+      PREFIX + "Could not save object ACL.",
+      PREFIX + "Could not save role membership.",
+      PREFIX + "Could not save search indexing.",
+      PREFIX + "Could not save slot.",
+      PREFIX + "Could not save template.",
+      PREFIX + "Create ACL",
+      PREFIX + "Create a design-time ACL with an owner principal. You can add more entries after it is created.",
+      PREFIX + "Create, edit, or delete keyword definitions and their choices.",
+      PREFIX + "Creating…",
+      PREFIX + "Currency",
+      PREFIX + "Custom");
+
+  /** The 570 C keys back-filled by issue #8932 (Batch 4): C scope minus pre-existing keys. */
+  private static List<String> resolveBatch4BackfilledScope8932(Set<String> developerTuids) {
+    return resolveBatch4Scope8932(developerTuids).stream()
+        .filter(tuid -> !BATCH4_PREEXISTING_COMPLETE_C_KEYS.contains(tuid))
+        .toList();
+  }
+
+  private static List<String> resolveBatch4Scope8932(Set<String> developerTuids) {
+    return developerTuids.stream()
+        .filter(tuid -> tuid.startsWith(PREFIX))
+        .filter(
+            tuid -> {
+              String name = tuid.substring(PREFIX.length());
+              if (name.isEmpty()) {
+                return false;
+              }
+              char first = name.charAt(0);
+              return Character.isLetter(first) && Character.toUpperCase(first) == 'C';
+            })
+        .sorted()
+        .toList();
+  }
+
   private static List<String> resolveBatch3Scope8898(Set<String> developerTuids) {
     return developerTuids.stream()
         .filter(tuid -> tuid.startsWith(PREFIX))
@@ -1449,6 +2798,64 @@ public class PSDeveloperMessagesTmxParityTest {
       if (!BATCH3_PROSE_SLASH_EXEMPTIONS.contains(token)) {
         out.add(token);
       }
+    }
+    return out;
+  }
+
+  /**
+   * Batch 4 (#8932) embedded-literal pattern: extends the #8897 D-G pattern with generic ALLCAPS
+   * acronyms (CC/CMS/CSV/CONTINUE/MENU/API/SQL/RSS/DB/URI), generic hyphenated code ids (UI-01,
+   * UPD-02, UPD-03), and standalone numbers (255, 50, 503, 403, 0, 1) that the C slice carries.
+   */
+  private static final Pattern BATCH4_EMBEDDED_LITERAL =
+      Pattern.compile(
+          "\\{[0-9]+(?:,[0-9]+)*\\}"
+              + "|https?://[^\\s<>\"']+"
+              + "|\\bhttp\\(s\\)"
+              + "|\\b(?:USER|COMMUNITY|DATE|ISO|FAIL|DISTINCT|GET|POST|PUT|PATCH|DELETE|QUERY|UPDATE|ACL|URL|GUID|XML|REST|HTTP|JSON|SDL|FQN)\\b"
+              + "|\\bSE-05\\b"
+              + "|\\b[A-Z]{2,}-\\d+\\b"
+              + "|(?<![\\w$])ms(?![\\w$])"
+              + "|(?<![\\w$])en-us(?![\\w$])"
+              + "|(?<![\\w$])(?:[A-Za-z0-9_.$:\\-…]|\\.{2,})+(?:/[A-Za-z0-9_.$\\-{}]+)+(?![\\w$])"
+              + "|(?<![\\w])[A-Za-z_][\\w.]*=[A-Za-z0-9_.\\-]+"
+              + "|(?<![\\w$])[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)+(?![\\w$])"
+              + "|(?<![\\w$])\\d+(?:-\\d+)+(?![\\w$])"
+              + "|(?<![\\w$])[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+(?![\\w$])"
+              + "|(?<![\\w$])[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*(?![\\w$])"
+              + "|(?<![\\w$])[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*(?![\\w$])"
+              + "|\\b[A-Z][A-Z0-9]{1,}\\b"
+              + "|(?<![\\w$])\\d+(?![\\w$])");
+
+  /**
+   * Batch 4 (#8932) prose slash compounds in the C range that are ordinary shorthand, not
+   * executable literals (the #8898 input/output and pre/post precedent), so MT translates them
+   * naturally and they are exempt from the embedded-literal presence guard.
+   */
+  private static final Set<String> BATCH4_PROSE_SLASH_EXEMPTIONS =
+      Set.of(
+          "AND/OR.",
+          "AND/OR",
+          "Blank/repository",
+          "Packaged/system",
+          "add/delete",
+          "date/number/currency",
+          "name/value",
+          "user/standard",
+          "variable/operator/value");
+
+  private static List<String> extractBatch4EmbeddedLiterals(String text) {
+    List<String> out = new ArrayList<>();
+    Matcher matcher = BATCH4_EMBEDDED_LITERAL.matcher(text);
+    while (matcher.find()) {
+      String token = matcher.group();
+      if ("e.g".equals(token) || "i.e".equals(token)) {
+        continue;
+      }
+      if (BATCH4_PROSE_SLASH_EXEMPTIONS.contains(token)) {
+        continue;
+      }
+      out.add(token);
     }
     return out;
   }
