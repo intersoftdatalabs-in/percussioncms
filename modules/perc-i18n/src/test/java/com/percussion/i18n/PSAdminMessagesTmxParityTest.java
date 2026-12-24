@@ -1256,6 +1256,17 @@ public class PSAdminMessagesTmxParityTest {
           )
       ),
       Map.entry(
+      "Verified",
+          Map.ofEntries(
+            Map.entry("ar", "تم التحقق منه"),
+            Map.entry("de", "Verifiziert"),
+            Map.entry("he", "מְאוּמָת"),
+            Map.entry("nb", "Verifisert"),
+            Map.entry("ru", "Проверено"),
+            Map.entry("uk", "Перевірено")
+          )
+      ),
+      Map.entry(
       "Verifying package...",
           Map.ofEntries(
             Map.entry("fr", "Vérification du package...")

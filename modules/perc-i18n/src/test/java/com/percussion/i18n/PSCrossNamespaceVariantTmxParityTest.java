@@ -86,17 +86,18 @@ public class PSCrossNamespaceVariantTmxParityTest {
    * Exact number of TUs carrying each adjudicated (en, lang) pair across the three TMX files.
    * Counts include the Publish sub-namespace backfill TUs added by PR #8995 (#8891), the
    * admin backfill TUs added by PR #8997 (#8892), and the Architecture & Profile backfill
-   * TUs added by PR #9000 (#8893) after #8941 landed (Remove es/te/zh-tw, Template es/hi,
-   * Cancel hi, Close bn/hi/pl/ru, Preview lou); canonical segments are unchanged. Counts
-   * are the union actuals after the #8997 rebase onto #9000 — recount-verified at the tip
-   * (intermediate rebase steps may still carry pre-#9000 pins).
+   * TUs added by PR #9000 (#8893) after #8941 landed (Remove es/te/zh-tw via
+   * profile.modern@Remove, Template es/hi, Cancel hi via profile.modern@Cancel, Close
+   * bn/hi/pl/ru via architecture.modern@Close, Preview lou); canonical segments are
+   * unchanged. Counts are the recount-verified union actuals after the #8997 rebase onto
+   * #9000 (Cancel hi=22, Close=13, Remove es/te/zh-tw=10/9/9).
    */
   private static final Map<String, Map<String, Integer>> EXPECTED_COUNTS =
       Map.ofEntries(
       Map.entry("Apply", Map.ofEntries(Map.entry("ar", 6), Map.entry("bn", 6), Map.entry("he", 6), Map.entry("hi", 6), Map.entry("it", 6), Map.entry("nb", 6), Map.entry("pl", 6), Map.entry("ru", 6), Map.entry("sv", 6), Map.entry("te", 6), Map.entry("zh-cn", 6), Map.entry("zh-tw", 6))),
       Map.entry("Bold", Map.ofEntries(Map.entry("uk", 4))),
-      Map.entry("Cancel", Map.ofEntries(Map.entry("hi", 21))),
-      Map.entry("Close", Map.ofEntries(Map.entry("bn", 12), Map.entry("hi", 12), Map.entry("pl", 12), Map.entry("ru", 12))),
+      Map.entry("Cancel", Map.ofEntries(Map.entry("hi", 22))),
+      Map.entry("Close", Map.ofEntries(Map.entry("bn", 13), Map.entry("hi", 13), Map.entry("pl", 13), Map.entry("ru", 13))),
       Map.entry("Content", Map.ofEntries(Map.entry("hi", 8))),
       Map.entry("Enter a valid email address.", Map.ofEntries(Map.entry("lou", 2))),
       Map.entry("Folder", Map.ofEntries(Map.entry("zh-tw", 8))),
@@ -104,7 +105,7 @@ public class PSCrossNamespaceVariantTmxParityTest {
       Map.entry("Loading workflow\u2026", Map.ofEntries(Map.entry("bn", 2))),
       Map.entry("New folder", Map.ofEntries(Map.entry("zh-tw", 3))),
       Map.entry("Preview", Map.ofEntries(Map.entry("lou", 11))),
-      Map.entry("Remove", Map.ofEntries(Map.entry("es", 9), Map.entry("te", 8), Map.entry("zh-tw", 8))),
+      Map.entry("Remove", Map.ofEntries(Map.entry("es", 10), Map.entry("te", 9), Map.entry("zh-tw", 9))),
       Map.entry("Removed", Map.ofEntries(Map.entry("hi", 2))),
       Map.entry("Slots", Map.ofEntries(Map.entry("te", 3))),
       Map.entry("Template", Map.ofEntries(Map.entry("es", 6), Map.entry("hi", 6))),
