@@ -49,8 +49,12 @@ import org.xml.sax.InputSource;
  * 21-locale ship-matrix parity guard for the Admin slice of {@code CmsUi.tmx}
  * (issue #8892, parent #4530).
  *
- * <p>Scope is every {@code perc.ui.admin} / {@code perc.ui.admin.*} translation unit:
- * 326 TUs. On {@code main} at the #8892 baseline 293 admin TUs were incomplete across
+ * <p>Scope is every {@code perc.ui.admin} / {@code perc.ui.admin.*} translation unit
+ * except {@code perc.ui.admin.sso.*}: 326 TUs. The 62 SSO TUs merged via #8996 ship
+ * {@code en-us}+{@code lou} only on {@code main} and are excluded deliberately (their
+ * 21-locale backfill is tracked by #9013, not this #8892 slice); including them would
+ * also break the unique-en-source assumption behind {@code SENSE_PINS} (e.g. SSO
+ * {@code @Enabled}). On {@code main} at the #8892 baseline 293 admin TUs were incomplete across
  * the 21 ship-matrix locales; between the baseline and the backfill, four {@code Status} TUs
  * ({@code perc.ui.admin@Status}, {@code ...authreadiness@Status}, {@code ...doctor@Status},
  * {@code ...variantmigration@Status}) were completed by an unrelated change, leaving
@@ -396,7 +400,9 @@ public class PSAdminMessagesTmxParityTest {
    * vs. application for Confirm & Apply / Applying..., task execution for Run Now, package
    * creation for Building package..., and design-object identifier for Filter by name or ID...),
    * plus the round-2 repairs on PR #8997 (Server Console command execution for Run / Running…,
-   * scheduler Cron for Cron Expression, and package access visibility for Visibility).
+   * scheduler Cron for Cron Expression, and package access visibility for Visibility),
+   * plus the round-3 repairs on PR #8997 (scheduler Cron for Cron: — zh krone-currency and
+   * it chronology senses corrected — and Doctor repository-repair Fix for perc.ui.admin.doctor@Fix).
    */
   private static final Map<String, Map<String, String>> SENSE_PINS =
       Map.ofEntries(
@@ -640,6 +646,14 @@ public class PSAdminMessagesTmxParityTest {
           )
       ),
       Map.entry(
+      "Cron:",
+          Map.ofEntries(
+            Map.entry("it", "Cron:"),
+            Map.entry("zh-cn", "Cron："),
+            Map.entry("zh-tw", "Cron：")
+          )
+      ),
+      Map.entry(
       "Describe what this package contains",
           Map.ofEntries(
             Map.entry("fr", "Décrivez ce que contient ce package")
@@ -707,6 +721,15 @@ public class PSAdminMessagesTmxParityTest {
           Map.ofEntries(
             Map.entry("ar", "التصفية حسب الاسم أو المعرّف..."),
             Map.entry("es", "Filtrar por nombre o ID...")
+          )
+      ),
+      Map.entry(
+      "Fix",
+          Map.ofEntries(
+            Map.entry("he", "לתקן"),
+            Map.entry("nb", "Reparere"),
+            Map.entry("zh-cn", "修复"),
+            Map.entry("zh-tw", "修復")
           )
       ),
       Map.entry(
@@ -1494,6 +1517,11 @@ public class PSAdminMessagesTmxParityTest {
   }
 
   private static boolean isInScope(String tuid) {
+    // perc.ui.admin.sso.* (#8996, en-us+lou only on main) is a separate slice tracked
+    // by #9013; excluding it keeps the #8892 326-TU pin and unique-en SENSE_PINS honest.
+    if (tuid.startsWith("perc.ui.admin.sso@") || tuid.startsWith("perc.ui.admin.sso.")) {
+      return false;
+    }
     return tuid.equals("perc.ui.admin")
         || tuid.startsWith("perc.ui.admin@")
         || tuid.startsWith("perc.ui.admin.");
