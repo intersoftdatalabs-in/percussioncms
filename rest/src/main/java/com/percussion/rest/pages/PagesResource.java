@@ -200,6 +200,93 @@ public class PagesResource {
   }
 
   /**
+   * Returns the page's layout (body regions) and style (head) overrides for an author who can edit
+   * the page. Unlike {@code GET /pages/{id}} / {@code GET /pages/by-path/{pagepath}}, which stay
+   * administrator-only, this scoped operation authorizes page edit assignment (assignee/admin) so
+   * regular percPage authors can load the Layout/Style panels.
+   */
+  @GET
+  @Path("{id}/layout-style-overrides")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Get author-authorized page layout and style overrides",
+      description =
+          "Returns the page's body regions and head content for a caller with page edit"
+              + " permission (assignee/admin workflow assignment). The full"
+              + " Page GET/PUT resources remain administrator-only; this scoped contract and its"
+              + " PUT companion are gated by page edit assignment and checkout ownership. Locked"
+              + " template regions are reported with editable=false.",
+      responses = {
+        @ApiResponse(responseCode = "400", description = "Invalid page id or request."),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Caller does not have page edit permission."),
+        @ApiResponse(responseCode = "404", description = "Page not found."),
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = PageLayoutStyleOverrides.class)))
+      })
+  public PageLayoutStyleOverrides getPageLayoutStyleOverrides(
+      @Parameter(description = "The page id.", name = "id") @PathParam("id") String id) {
+    try {
+      return pageAdaptor.getPageLayoutStyleOverrides(uriInfo.getBaseUri(), id);
+    } catch (BackendException e) {
+      throw new WebApplicationException(e);
+    }
+  }
+
+  /**
+   * Saves page-level layout (body regions) and style (head) overrides for an author who can edit
+   * the page.
+   */
+  @PUT
+  @Path("{id}/layout-style-overrides")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Save author-authorized page layout and style overrides",
+      description =
+          "Applies only the submitted body regions and head content to the current page"
+              + " document; all other page metadata is preserved. The caller must have page edit"
+              + " permission (assignee/admin) and must not conflict with another user's checkout"
+              + "(HTTP 409). Locked template regions are re-enforced server-side and never"
+              + " modified. At least one of body or head must be present; null leaves that portion"
+              + " unchanged and an empty head clears the page head content.",
+      responses = {
+        @ApiResponse(responseCode = "400", description = "Override payload is missing or empty."),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Caller does not have page edit permission."),
+        @ApiResponse(responseCode = "404", description = "Page not found."),
+        @ApiResponse(
+            responseCode = "409",
+            description = "Page is checked out by another user or body id mismatches the path."),
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = PageLayoutStyleOverrides.class)))
+      })
+  public PageLayoutStyleOverrides updatePageLayoutStyleOverrides(
+      @Parameter(description = "The page id.", name = "id") @PathParam("id") String id,
+      @Parameter(description = "The body containing a JSON payload", name = "body")
+          PageLayoutStyleOverrides overrides) {
+    if (overrides == null || (overrides.getBody() == null && overrides.getHead() == null)) {
+      throw new WebApplicationException(
+          "At least one of body or head is required for page layout/style overrides.",
+          Response.Status.BAD_REQUEST);
+    }
+    if (StringUtils.isNotEmpty(overrides.getId()) && !overrides.getId().equals(id)) {
+      throw new LocationMismatchException();
+    }
+    try {
+      return pageAdaptor.updatePageLayoutStyleOverrides(uriInfo.getBaseUri(), id, overrides);
+    } catch (BackendException e) {
+      throw new WebApplicationException(e);
+    }
+  }
+
+  /**
    * Rename a Page
    *
    * @param path The Page to move.

@@ -101,10 +101,13 @@ switching tabs never loses an unsaved edit):
   page-level changes on the page itself. **Locked** regions — template
   regions with content — show a **Locked** badge and the read-only hint,
   list their widgets without edit controls, and are never changed by a
-  page save: page overrides never mutate the parent Page Template. Page
-  region and style saves use the public Pages REST API, which is
+  page save: page overrides never mutate the parent Page Template. This UI
+  saves through the public Pages REST full-page PUT, which is
   administrator-only today; for other roles these two panels report as
-  unavailable while Content editing and slot arrangement keep working.
+  unavailable while Content editing and slot arrangement keep working. API
+  clients with page edit permission can use the scoped
+  `GET`/`PUT /rest/pages/{id}/layout-style-overrides` contract for the same
+  region/head overrides (see [REST API](id:developer-rest)).
 - **Style** edits the page-level CSS override: type CSS, preview it live
   over the page template's theme at Desktop/Tablet/Mobile/Custom
   viewport widths (the override applies last, over the theme), then

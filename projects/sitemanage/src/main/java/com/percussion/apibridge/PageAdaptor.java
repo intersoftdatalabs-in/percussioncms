@@ -67,12 +67,14 @@ import com.percussion.rest.errors.AssetNotFoundException;
 import com.percussion.rest.errors.BackendException;
 import com.percussion.rest.errors.ContentMigrationException;
 import com.percussion.rest.errors.FolderNotFoundException;
+import com.percussion.rest.errors.NotAuthorizedException;
 import com.percussion.rest.errors.PageNotFoundException;
 import com.percussion.rest.errors.TemplateNotFoundException;
 import com.percussion.rest.pages.CalendarInfo;
 import com.percussion.rest.pages.CodeInfo;
 import com.percussion.rest.pages.IPageAdaptor;
 import com.percussion.rest.pages.Page;
+import com.percussion.rest.pages.PageLayoutStyleOverrides;
 import com.percussion.rest.pages.Region;
 import com.percussion.rest.pages.SeoInfo;
 import com.percussion.rest.pages.Widget;
@@ -98,6 +100,8 @@ import com.percussion.sitemanage.service.IPSSiteSectionService;
 import com.percussion.system.utils.IPSHtmlParameters;
 import com.percussion.system.utils.PSSiteManageBean;
 import com.percussion.user.service.IPSUserService;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -108,6 +112,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.apache.commons.collections.CollectionUtils;
@@ -1352,6 +1357,166 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     } catch (PSDataServiceException | IPSPathService.PSPathServiceException e) {
       throw new BackendException(e.getMessage(), e);
     }
+  }
+
+  @Override
+  public PageLayoutStyleOverrides getPageLayoutStyleOverrides(URI baseUri, String pageId)
+      throws BackendException {
+    PSPage psPage = loadPageForOverrides(pageId);
+    checkPageOverridePermission(psPage);
+    PSTemplate template = loadTemplateForOverrides(psPage);
+    return buildPageLayoutStyleOverrides(baseUri, psPage, template);
+  }
+
+  @Override
+  public PageLayoutStyleOverrides updatePageLayoutStyleOverrides(
+      URI baseUri, String pageId, PageLayoutStyleOverrides overrides) throws BackendException {
+    if (overrides == null || (overrides.getBody() == null && overrides.getHead() == null)) {
+      throw new WebApplicationException(
+          "At least one of body or head is required for page layout/style overrides.",
+          Response.Status.BAD_REQUEST);
+    }
+    PSPage psPage = loadPageForOverrides(pageId);
+    checkPageOverridePermission(psPage);
+    checkPageOverrideCheckoutConflict(psPage);
+    PSTemplate template = loadTemplateForOverrides(psPage);
+
+    boolean changed = false;
+    if (overrides.getBody() != null) {
+      Page regionDocument = new Page();
+      regionDocument.setBody(overrides.getBody());
+      try {
+        changed = updateRegionInfo(regionDocument, psPage, template);
+      } catch (PSDataServiceException e) {
+        throw new BackendException(e.getMessage(), e);
+      }
+    }
+    if (overrides.getHead() != null
+        && !Objects.equals(overrides.getHead(), psPage.getAdditionalHeadContent())) {
+      psPage.setAdditionalHeadContent(overrides.getHead());
+      changed = true;
+    }
+    if (!changed) {
+      return buildPageLayoutStyleOverrides(baseUri, psPage, template);
+    }
+
+    boolean checkedOutHere = false;
+    try {
+      if (!wfHelper.isCheckedOutToCurrentUser(psPage.getId())) {
+        itemWorkflowService.checkOut(psPage.getId());
+        checkedOutHere = true;
+      }
+      PSPage saved = pageService.save(psPage);
+      if (checkedOutHere) {
+        itemWorkflowService.checkIn(psPage.getId());
+        checkedOutHere = false;
+      }
+      return buildPageLayoutStyleOverrides(baseUri, saved != null ? saved : psPage, template);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (PSDataServiceException | IPSItemWorkflowService.PSItemWorkflowServiceException e) {
+      throw new BackendException(e.getMessage(), e);
+    } finally {
+      if (checkedOutHere) {
+        try {
+          itemWorkflowService.checkIn(psPage.getId());
+        } catch (Exception cleanupError) {
+          log.warn(
+              "Could not check in page {} after failed layout/style override save: {}",
+              psPage.getId(),
+              cleanupError.getMessage());
+        }
+      }
+    }
+  }
+
+  /** Loads the page for the scoped layout/style override contract, mapping missing to 404. */
+  private PSPage loadPageForOverrides(String pageId) throws BackendException {
+    if (StringUtils.isBlank(pageId)) {
+      throw new WebApplicationException("Page id is required.", Response.Status.BAD_REQUEST);
+    }
+    try {
+      PSPage psPage = pageService.load(pageId);
+      if (psPage == null) {
+        throw new PageNotFoundException(pageId);
+      }
+      return psPage;
+    } catch (IPSDataService.DataServiceNotFoundException e) {
+      throw new PageNotFoundException(pageId);
+    } catch (PSDataServiceException e) {
+      throw new BackendException(e.getMessage(), e);
+    }
+  }
+
+  /** Author gate: assignee/admin workflow assignment (mirrors itemmanagement field-save). */
+  private void checkPageOverridePermission(PSPage psPage) throws BackendException {
+    try {
+      if (!itemWorkflowService.isModifiableByUser(psPage.getId())) {
+        throw new NotAuthorizedException();
+      }
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (PSValidationException | IPSItemWorkflowService.PSItemWorkflowServiceException e) {
+      throw new BackendException(e.getMessage(), e);
+    }
+  }
+
+  /** Conflicts with another user's checkout are 409, mirroring itemmanagement field-save. */
+  private void checkPageOverrideCheckoutConflict(PSPage psPage) throws BackendException {
+    try {
+      PSComponentSummary summary = wfHelper.getComponentSummary(psPage.getId());
+      if (summary != null
+          && StringUtils.isNotBlank(summary.getCheckoutUserName())
+          && !wfHelper.isCheckedOutToCurrentUser(psPage.getId())) {
+        throw new WebApplicationException(
+            "Page is checked out to user " + summary.getCheckoutUserName() + ".",
+            Response.Status.CONFLICT);
+      }
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (PSDataServiceException e) {
+      throw new BackendException(e.getMessage(), e);
+    }
+  }
+
+  private PSTemplate loadTemplateForOverrides(PSPage psPage) throws BackendException {
+    try {
+      PSTemplate template = templateService.load(psPage.getTemplateId());
+      if (template == null) {
+        throw new BackendException("Template not found for page " + psPage.getId());
+      }
+      return template;
+    } catch (PSDataServiceException e) {
+      throw new BackendException(e.getMessage(), e);
+    }
+  }
+
+  private PageLayoutStyleOverrides buildPageLayoutStyleOverrides(
+      URI baseUri, PSPage psPage, PSTemplate template) throws BackendException {
+    PageLayoutStyleOverrides overrides = new PageLayoutStyleOverrides();
+    overrides.setId(psPage.getId());
+    overrides.setName(psPage.getName());
+    overrides.setFolderPath(PSPathUtils.getBaseFolderFromPath(psPage.getFolderPath()));
+    overrides.setTemplateName(template.getName());
+    if (siteDataService != null && StringUtils.isNotBlank(psPage.getFolderPath())) {
+      try {
+        PSSiteSummary site = siteDataService.findByPath(psPage.getFolderPath() + psPage.getName());
+        if (site != null) {
+          overrides.setSiteName(site.getName());
+        }
+      } catch (PSDataServiceException | RuntimeException e) {
+        log.debug("Could not resolve site name for page {}", psPage.getId(), e);
+      }
+    }
+    Page regionDocument = new Page();
+    try {
+      getRegionInfo(baseUri, regionDocument, psPage, template);
+    } catch (PSDataServiceException e) {
+      throw new BackendException(e.getMessage(), e);
+    }
+    overrides.setBody(regionDocument.getBody());
+    overrides.setHead(psPage.getAdditionalHeadContent());
+    return overrides;
   }
 
   public String createAndAssociateLocalAsset(

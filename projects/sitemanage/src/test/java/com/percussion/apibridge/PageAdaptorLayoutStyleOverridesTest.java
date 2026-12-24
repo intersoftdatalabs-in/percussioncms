@@ -1,0 +1,572 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.apibridge;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.percussion.assetmanagement.service.IPSAssetService;
+import com.percussion.assetmanagement.service.IPSWidgetAssetRelationshipService;
+import com.percussion.assetmanagement.service.impl.PSPreviewPageUtils;
+import com.percussion.cms.objectstore.PSComponentSummary;
+import com.percussion.contentmigration.service.IPSContentMigrationService;
+import com.percussion.itemmanagement.service.IPSItemService;
+import com.percussion.itemmanagement.service.IPSItemWorkflowService;
+import com.percussion.itemmanagement.service.IPSWorkflowHelper;
+import com.percussion.pagemanagement.data.PSPage;
+import com.percussion.pagemanagement.data.PSRegion;
+import com.percussion.pagemanagement.data.PSRegionBranches;
+import com.percussion.pagemanagement.data.PSRegionTree;
+import com.percussion.pagemanagement.data.PSRegionWidgets;
+import com.percussion.pagemanagement.data.PSTemplate;
+import com.percussion.pagemanagement.data.PSWidgetDefinition;
+import com.percussion.pagemanagement.data.PSWidgetItem;
+import com.percussion.pagemanagement.service.IPSPageService;
+import com.percussion.pagemanagement.service.IPSTemplateService;
+import com.percussion.pagemanagement.service.IPSWidgetService;
+import com.percussion.pathmanagement.service.IPSPathService;
+import com.percussion.recent.service.rest.IPSRecentService;
+import com.percussion.rest.assets.IAssetAdaptor;
+import com.percussion.rest.errors.BackendException;
+import com.percussion.rest.errors.NotAuthorizedException;
+import com.percussion.rest.errors.PageNotFoundException;
+import com.percussion.rest.pages.PageLayoutStyleOverrides;
+import com.percussion.rest.pages.Region;
+import com.percussion.rest.pages.Widget;
+import com.percussion.share.dao.IPSContentItemDao;
+import com.percussion.share.dao.IPSFolderHelper;
+import com.percussion.share.service.IPSDataService;
+import com.percussion.share.service.exception.PSDataServiceException;
+import com.percussion.share.service.IPSIdMapper;
+import com.percussion.share.service.IPSNameGenerator;
+import com.percussion.sitemanage.service.IPSSiteDataService;
+import com.percussion.sitemanage.service.IPSSiteSectionService;
+import com.percussion.user.service.IPSUserService;
+import jakarta.ws.rs.WebApplicationException;
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
+
+/**
+ * Spec 998 G3 / #9030: author-authorized page layout/style override contract in {@link
+ * PageAdaptor}. The scoped operations authorize by page edit assignment (assignee/admin), treat
+ * another user's checkout as a conflict, merge only body regions/head server-side, and re-enforce
+ * the locked template region gate.
+ */
+@Tag("UnitTest")
+class PageAdaptorLayoutStyleOverridesTest {
+
+  private static final URI BASE = URI.create("http://localhost/rest");
+  private static final String PAGE_ID = "1-101-7";
+  private static final String TEMPLATE_ID = "1-102-8";
+  private static final String REGION_ID = "root";
+  private static final String WIDGET_DEF = "def1";
+  private static final String NEW_HEAD =
+      "<style data-perc-page-css-override>.a{color:red}</style>";
+
+  private IPSPathService pathService;
+  private IPSPageService pageService;
+  private IPSTemplateService templateService;
+  private IPSWorkflowHelper wfHelper;
+  private IPSWidgetService widgetService;
+  private IPSItemWorkflowService itemWorkflowService;
+  private IPSSiteDataService siteDataService;
+  private PageAdaptor adaptor;
+
+  @BeforeEach
+  void setUp() {
+    pathService = mock(IPSPathService.class);
+    IPSFolderHelper folderHelper = mock(IPSFolderHelper.class);
+    IPSSiteSectionService sectionService = mock(IPSSiteSectionService.class);
+    IPSIdMapper idMapper = mock(IPSIdMapper.class);
+    pageService = mock(IPSPageService.class);
+    templateService = mock(IPSTemplateService.class);
+    wfHelper = mock(IPSWorkflowHelper.class);
+    IPSContentItemDao contentItemDao = mock(IPSContentItemDao.class);
+    widgetService = mock(IPSWidgetService.class);
+    IPSWidgetAssetRelationshipService widgetAssetService =
+        mock(IPSWidgetAssetRelationshipService.class);
+    IPSNameGenerator nameGenerator = mock(IPSNameGenerator.class);
+    itemWorkflowService = mock(IPSItemWorkflowService.class);
+    IPSAssetService assetService = mock(IPSAssetService.class);
+    IPSUserService userService = mock(IPSUserService.class);
+    IAssetAdaptor assetAdaptor = mock(IAssetAdaptor.class);
+    siteDataService = mock(IPSSiteDataService.class);
+    adaptor =
+        new PageAdaptor(
+            pathService,
+            folderHelper,
+            sectionService,
+            idMapper,
+            pageService,
+            templateService,
+            wfHelper,
+            contentItemDao,
+            widgetService,
+            widgetAssetService,
+            nameGenerator,
+            itemWorkflowService,
+            assetService,
+            userService,
+            assetAdaptor);
+    adaptor.setSiteDataService(siteDataService);
+    adaptor.setMigrationService(mock(IPSContentMigrationService.class));
+    adaptor.setRecentService(mock(IPSRecentService.class));
+    adaptor.setItemService(mock(IPSItemService.class));
+  }
+
+  private MockedStatic<PSPreviewPageUtils> stubPreviewUtils() {
+    MockedStatic<PSPreviewPageUtils> mocked = mockStatic(PSPreviewPageUtils.class);
+    mocked
+        .when(() -> PSPreviewPageUtils.getUsedPageAssets(any(PSPage.class), any(PSTemplate.class)))
+        .thenReturn(Map.of());
+    mocked
+        .when(() -> PSPreviewPageUtils.getEmptyTemplateWidgets(any(PSTemplate.class)))
+        .thenReturn(Set.of());
+    return mocked;
+  }
+
+  private PSPage newPage(String head, PSRegionBranches branches) {
+    PSPage page = new PSPage();
+    page.setId(PAGE_ID);
+    page.setName("home");
+    page.setFolderPath("//Sites/mysite/folder/");
+    page.setLinkTitle("Home");
+    page.setTitle("Home");
+    page.setDescription("desc");
+    page.setTemplateId(TEMPLATE_ID);
+    page.setWorkflowId(4);
+    page.setTags(new ArrayList<>());
+    page.setAdditionalHeadContent(head);
+    page.setAfterBodyStartContent("after-start");
+    page.setBeforeBodyCloseContent("before-close");
+    page.setRegionBranches(branches == null ? new PSRegionBranches() : branches);
+    return page;
+  }
+
+  private PSTemplate newTemplate(boolean withTemplateWidget) {
+    PSTemplate template = new PSTemplate();
+    template.setName("tpl1");
+    PSRegionTree tree = new PSRegionTree();
+    PSRegion root = new PSRegion();
+    root.setRegionId(REGION_ID);
+    tree.setRootRegion(root);
+    if (withTemplateWidget) {
+      tree.setRegionWidgets(REGION_ID, List.of(widgetItem("900", "tpl-w", WIDGET_DEF)));
+    }
+    template.setRegionTree(tree);
+    return template;
+  }
+
+  private PSRegionBranches pageBranches(String... widgetNames) {
+    PSRegionBranches branches = new PSRegionBranches();
+    PSRegion region = new PSRegion();
+    region.setRegionId(REGION_ID);
+    branches.setRegions(new ArrayList<>(List.of(region)));
+    List<PSWidgetItem> widgets = new ArrayList<>();
+    for (int i = 0; i < widgetNames.length; i++) {
+      widgets.add(widgetItem(String.valueOf(100 + i), widgetNames[i], WIDGET_DEF));
+    }
+    branches.setRegionWidgets(REGION_ID, widgets);
+    return branches;
+  }
+
+  private PSWidgetItem widgetItem(String id, String name, String definitionId) {
+    PSWidgetItem item = new PSWidgetItem();
+    item.setId(id);
+    item.setName(name);
+    item.setDefinitionId(definitionId);
+    return item;
+  }
+
+  private Region overrideRegion(Widget... widgets) {
+    Region region = new Region();
+    region.setName(REGION_ID);
+    region.setWidgets(new ArrayList<>(List.of(widgets)));
+    return region;
+  }
+
+  private Widget overrideWidget(String id, String name, String type) {
+    Widget widget = new Widget();
+    widget.setId(id);
+    widget.setName(name);
+    widget.setType(type);
+    return widget;
+  }
+
+  private PageLayoutStyleOverrides overridesWithBody(Region... regions) {
+    PageLayoutStyleOverrides overrides = new PageLayoutStyleOverrides();
+    overrides.setBody(new ArrayList<>(List.of(regions)));
+    return overrides;
+  }
+
+  private void stubSummaryCheckout(String checkoutUser) throws Exception {
+    PSComponentSummary summary = mock(PSComponentSummary.class);
+    when(summary.getCheckoutUserName()).thenReturn(checkoutUser);
+    when(wfHelper.getComponentSummary(PAGE_ID)).thenReturn(summary);
+  }
+
+  private void stubSaveEcho() throws Exception {
+    when(pageService.save(any(PSPage.class)))
+        .thenAnswer(invocation -> invocation.getArgument(0, PSPage.class));
+  }
+
+  private void stubSaveEchoWithGeneratedWidgetIds() throws Exception {
+    when(pageService.save(any(PSPage.class)))
+        .thenAnswer(
+            invocation -> {
+              PSPage page = invocation.getArgument(0, PSPage.class);
+              for (PSRegionWidgets regionWidgets :
+                  page.getRegionBranches().getRegionWidgetAssociations()) {
+                for (PSWidgetItem item : regionWidgets.getWidgetItems()) {
+                  if (item.getId() == null) {
+                    item.setId("999");
+                  }
+                }
+              }
+              return page;
+            });
+  }
+
+  @Test
+  void getPageLayoutStyleOverrides_returnsRegionsAndLockedFlagsForAssignee() throws Exception {
+    PSPage page = newPage(NEW_HEAD, null);
+    PSTemplate template = newTemplate(true);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(WIDGET_DEF)).thenReturn(new PSWidgetDefinition());
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      PageLayoutStyleOverrides result = adaptor.getPageLayoutStyleOverrides(BASE, PAGE_ID);
+
+      assertEquals(PAGE_ID, result.getId());
+      assertEquals("home", result.getName());
+      assertEquals("tpl1", result.getTemplateName());
+      assertEquals("folder", result.getFolderPath());
+      assertEquals(NEW_HEAD, result.getHead());
+      assertNotNull(result.getBody());
+      assertEquals(1, result.getBody().size());
+      Region bodyRegion = result.getBody().get(0);
+      assertEquals(REGION_ID, bodyRegion.getName());
+      assertEquals("TEMPLATE", bodyRegion.getType());
+      assertFalse(bodyRegion.isEditable());
+      assertEquals(1, bodyRegion.getWidgets().size());
+      Widget widget = bodyRegion.getWidgets().get(0);
+      assertEquals("900", widget.getId());
+      assertEquals("tpl-w", widget.getName());
+      assertFalse(widget.getEditable());
+    }
+  }
+
+  @Test
+  void getPageLayoutStyleOverrides_nonAssigneeIsForbidden() throws Exception {
+    when(pageService.load(PAGE_ID)).thenReturn(newPage(null, null));
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(false);
+
+    assertThrows(
+        NotAuthorizedException.class, () -> adaptor.getPageLayoutStyleOverrides(BASE, PAGE_ID));
+    verify(templateService, never()).load(anyString());
+  }
+
+  @Test
+  void getPageLayoutStyleOverrides_missingPageIsNotFound() throws Exception {
+    when(pageService.load(PAGE_ID)).thenReturn(null);
+
+    assertThrows(
+        PageNotFoundException.class, () -> adaptor.getPageLayoutStyleOverrides(BASE, PAGE_ID));
+    verify(itemWorkflowService, never()).isModifiableByUser(anyString());
+  }
+
+  @Test
+  void getPageLayoutStyleOverrides_dataServiceNotFoundIsNotFound() throws Exception {
+    when(pageService.load(PAGE_ID))
+        .thenThrow(new IPSDataService.DataServiceNotFoundException(PAGE_ID));
+
+    assertThrows(
+        PageNotFoundException.class, () -> adaptor.getPageLayoutStyleOverrides(BASE, PAGE_ID));
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_headOnlyPreservesOtherPageFields() throws Exception {
+    PSPage page = newPage("<style>old</style>", null);
+    PSTemplate template = newTemplate(false);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("author1");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(true);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    stubSaveEcho();
+
+    PageLayoutStyleOverrides request = new PageLayoutStyleOverrides();
+    request.setHead(NEW_HEAD);
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      PageLayoutStyleOverrides result =
+          adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+
+      assertEquals(NEW_HEAD, result.getHead());
+      assertEquals(PAGE_ID, result.getId());
+      assertNotNull(result.getBody());
+    }
+
+    ArgumentCaptor<PSPage> saved = ArgumentCaptor.forClass(PSPage.class);
+    verify(pageService).save(saved.capture());
+    PSPage persisted = saved.getValue();
+    assertEquals(NEW_HEAD, persisted.getAdditionalHeadContent());
+    assertEquals("desc", persisted.getDescription());
+    assertEquals("Home", persisted.getTitle());
+    assertEquals("Home", persisted.getLinkTitle());
+    assertEquals("after-start", persisted.getAfterBodyStartContent());
+    assertEquals("before-close", persisted.getBeforeBodyCloseContent());
+    assertEquals(Integer.valueOf(4), persisted.getWorkflowId());
+    assertEquals(TEMPLATE_ID, persisted.getTemplateId());
+    verify(itemWorkflowService, never()).checkOut(anyString());
+    verify(itemWorkflowService, never()).checkIn(anyString());
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_unlockedRegionReordersAndAddsWidgetAndChecksBackIn()
+      throws Exception {
+    PSPage page = newPage(null, pageBranches("w1", "w2"));
+    PSTemplate template = newTemplate(false);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(false);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+    stubSaveEchoWithGeneratedWidgetIds();
+
+    PageLayoutStyleOverrides request =
+        overridesWithBody(
+            overrideRegion(
+                overrideWidget("101", "w2", WIDGET_DEF),
+                overrideWidget("100", "w1", WIDGET_DEF),
+                overrideWidget(null, "w3", "defNew")));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      PageLayoutStyleOverrides result =
+          adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+
+      assertNotNull(result.getBody());
+      assertEquals(1, result.getBody().size());
+      List<String> names =
+          result.getBody().get(0).getWidgets().stream().map(Widget::getName).toList();
+      assertEquals(List.of("w2", "w1", "w3"), names);
+    }
+
+    ArgumentCaptor<PSPage> saved = ArgumentCaptor.forClass(PSPage.class);
+    verify(pageService).save(saved.capture());
+    PSRegionWidgets regionWidgets = saved.getValue().getRegionBranches().getRegion(REGION_ID);
+    assertNotNull(regionWidgets);
+    List<String> persistedNames =
+        regionWidgets.getWidgetItems().stream()
+            .map(item -> item.getName().orElse(null))
+            .toList();
+    assertEquals(List.of("w2", "w1", "w3"), persistedNames);
+    verify(itemWorkflowService).checkOut(PAGE_ID);
+    verify(itemWorkflowService).checkIn(PAGE_ID);
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_lockedTemplateRegionIsIgnoredWhileHeadSaves()
+      throws Exception {
+    PSPage page = newPage("<style>old</style>", pageBranches("w-page"));
+    PSTemplate template = newTemplate(true);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("author1");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(true);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+    stubSaveEcho();
+
+    PageLayoutStyleOverrides request =
+        overridesWithBody(overrideRegion(overrideWidget(null, "hacked", WIDGET_DEF)));
+    request.setHead(NEW_HEAD);
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      PageLayoutStyleOverrides result =
+          adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+
+      assertEquals(NEW_HEAD, result.getHead());
+      Region bodyRegion = result.getBody().get(0);
+      assertFalse(bodyRegion.isEditable());
+      assertEquals("tpl-w", bodyRegion.getWidgets().get(0).getName());
+    }
+
+    ArgumentCaptor<PSPage> saved = ArgumentCaptor.forClass(PSPage.class);
+    verify(pageService).save(saved.capture());
+    assertEquals(NEW_HEAD, saved.getValue().getAdditionalHeadContent());
+    List<String> persistedNames =
+        saved.getValue().getRegionBranches().getRegion(REGION_ID).getWidgetItems().stream()
+            .map(item -> item.getName().orElse(null))
+            .toList();
+    assertEquals(List.of("w-page"), persistedNames);
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_lockedOnlyBodyChangeDoesNotSave() throws Exception {
+    PSPage page = newPage("<style>old</style>", pageBranches("w-page"));
+    PSTemplate template = newTemplate(true);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("author1");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(true);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+
+    PageLayoutStyleOverrides request =
+        overridesWithBody(overrideRegion(overrideWidget(null, "hacked", WIDGET_DEF)));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      PageLayoutStyleOverrides result =
+          adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+
+      assertEquals("<style>old</style>", result.getHead());
+      assertFalse(result.getBody().get(0).isEditable());
+    }
+
+    verify(pageService, never()).save(any(PSPage.class));
+    verify(itemWorkflowService, never()).checkOut(anyString());
+    verify(itemWorkflowService, never()).checkIn(anyString());
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_nonAssigneeIsForbidden() throws Exception {
+    when(pageService.load(PAGE_ID)).thenReturn(newPage(null, null));
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(false);
+
+    PageLayoutStyleOverrides request = new PageLayoutStyleOverrides();
+    request.setHead(NEW_HEAD);
+
+    assertThrows(
+        NotAuthorizedException.class,
+        () -> adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request));
+    verify(pageService, never()).save(any(PSPage.class));
+    verify(itemWorkflowService, never()).checkOut(anyString());
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_checkoutHeldByAnotherUserIsConflict() throws Exception {
+    when(pageService.load(PAGE_ID)).thenReturn(newPage(null, null));
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("editor1");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(false);
+
+    PageLayoutStyleOverrides request = new PageLayoutStyleOverrides();
+    request.setHead(NEW_HEAD);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request));
+    assertEquals(409, ex.getResponse().getStatus());
+    verify(pageService, never()).save(any(PSPage.class));
+    verify(itemWorkflowService, never()).checkOut(anyString());
+    verify(templateService, never()).load(anyString());
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_emptyPayloadIsBadRequest() throws Exception {
+    WebApplicationException nullPayload =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, null));
+    assertEquals(400, nullPayload.getResponse().getStatus());
+
+    WebApplicationException emptyPayload =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.updatePageLayoutStyleOverrides(
+                    BASE, PAGE_ID, new PageLayoutStyleOverrides()));
+    assertEquals(400, emptyPayload.getResponse().getStatus());
+
+    verify(pageService, never()).load(anyString());
+    verify(itemWorkflowService, never()).isModifiableByUser(anyString());
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_headClearsWhenEmptyString() throws Exception {
+    PSPage page = newPage(NEW_HEAD, null);
+    PSTemplate template = newTemplate(false);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(true);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    stubSaveEcho();
+
+    PageLayoutStyleOverrides request = new PageLayoutStyleOverrides();
+    request.setHead("");
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      PageLayoutStyleOverrides result =
+          adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+
+      assertEquals("", result.getHead());
+    }
+
+    ArgumentCaptor<PSPage> saved = ArgumentCaptor.forClass(PSPage.class);
+    verify(pageService).save(saved.capture());
+    assertEquals("", saved.getValue().getAdditionalHeadContent());
+    verify(itemWorkflowService, never()).checkOut(anyString());
+    verify(itemWorkflowService, times(1)).isModifiableByUser(PAGE_ID);
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_saveFailureChecksBackInWhenItCheckedOut()
+      throws Exception {
+    PSPage page = newPage("<style>old</style>", null);
+    PSTemplate template = newTemplate(false);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(false);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(pageService.save(any(PSPage.class)))
+        .thenThrow(new PSDataServiceException("save failed"));
+
+    PageLayoutStyleOverrides request = new PageLayoutStyleOverrides();
+    request.setHead(NEW_HEAD);
+
+    assertThrows(
+        BackendException.class,
+        () -> adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request));
+    verify(itemWorkflowService).checkOut(PAGE_ID);
+    verify(itemWorkflowService).checkIn(PAGE_ID);
+  }
+}

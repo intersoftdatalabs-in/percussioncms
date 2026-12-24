@@ -59,4 +59,40 @@ public interface IPageAdaptor {
 
   /** Returns a report of all pages in a site folder. */
   List<String> allPagesReport(URI baseUri, String siteFolderPath) throws BackendException;
+
+  /**
+   * Gets the page's layout (body regions) and style (head) overrides for an author who can edit
+   * the page. Unlike {@link #getPage(URI, String)}, authorization is page edit assignment
+   * (assignee/admin, mirroring itemmanagement field-save semantics) rather than the admin-wide
+   * Pages REST gate.
+   *
+   * @param baseUri the REST base URI, not {@code null}.
+   * @param pageId the page id, not blank.
+   * @return the scoped layout/style override document, never {@code null}.
+   * @throws BackendException when the page or its template cannot be loaded.
+   */
+  PageLayoutStyleOverrides getPageLayoutStyleOverrides(URI baseUri, String pageId)
+      throws BackendException;
+
+  /**
+   * Saves page-level layout (body regions) and style (head) overrides for an author who can edit
+   * the page, merging only the supplied {@code body} / {@code head} into the current page
+   * document.
+   *
+   * <p>Authorization mirrors itemmanagement field-save semantics: the caller must be an assignee
+   * or admin on the page (else HTTP 403), and another user's checkout is a conflict (HTTP 409).
+   * A page checked out to the caller stays checked out; if the save had to check it out, it is
+   * checked back in afterwards. The server re-enforces the locked template region gate through
+   * {@code PageAdaptor.updateRegionInfo} semantics, so locked template regions are never
+   * modified. Other page fields are preserved from the current page document.
+   *
+   * @param baseUri the REST base URI, not {@code null}.
+   * @param pageId the page id, not blank.
+   * @param overrides the scoped override payload; at least one of {@code body} or {@code head}
+   *     must be non-null.
+   * @return the persisted scoped override document, never {@code null}.
+   * @throws BackendException when the page or its template cannot be loaded or saved.
+   */
+  PageLayoutStyleOverrides updatePageLayoutStyleOverrides(
+      URI baseUri, String pageId, PageLayoutStyleOverrides overrides) throws BackendException;
 }

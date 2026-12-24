@@ -102,4 +102,20 @@ public class PageTestAdaptor implements IPageAdaptor {
   public int submitForReviewAllPages(URI baseUri, String folderPath) {
     return 0;
   }
+
+  @Override
+  public PageLayoutStyleOverrides getPageLayoutStyleOverrides(URI baseUri, String pageId) {
+    var overrides = new PageLayoutStyleOverrides();
+    overrides.setId(pageId);
+    return overrides;
+  }
+
+  @Override
+  public PageLayoutStyleOverrides updatePageLayoutStyleOverrides(
+      URI baseUri, String pageId, PageLayoutStyleOverrides overrides) {
+    if (overrides != null && overrides.getId() == null) {
+      overrides.setId(pageId);
+    }
+    return overrides;
+  }
 }
