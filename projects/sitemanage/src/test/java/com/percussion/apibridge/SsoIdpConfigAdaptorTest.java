@@ -513,6 +513,56 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void startupReconciliationMigratesOldKeySecrets() throws Exception {
+    // Codex round-7 P2 (#8978): a rotation flag consumed during PSEncryptor.loadKey at
+    // startup notifies before this listener registers. The post-registration reconcile
+    // must migrate V1 ciphertexts under V2 before the old key is discarded.
+    java.util.function.Function<String, String> decode =
+        ct -> {
+          int colon = ct.indexOf(':');
+          return new String(
+              Base64.getDecoder().decode(ct.substring(colon + 1)), StandardCharsets.UTF_8);
+        };
+    SsoIdpConfigAdaptor.SecretCipher cipherV1 =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            return "ENC1:"
+                + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return ciphertext == null ? null : decode.apply(ciphertext);
+          }
+        };
+    SsoIdpConfigAdaptor.SecretCipher cipherV2 =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            return "ENC2:"
+                + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return ciphertext == null ? null : decode.apply(ciphertext);
+          }
+        };
+
+    new SsoIdpConfigAdaptor(registryFile::get, () -> true, cipherV1).saveConfig("okta", oidcBody());
+    SsoIdpConfigAdaptor restarted =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, cipherV2);
+    restarted.reconcileAfterRegistration();
+
+    String text = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertTrue(text.contains("ENC2:"));
+    assertFalse(text.contains("ENC1:"));
+    assertEquals(
+        "plain-secret-value", restarted.decryptSecrets("okta").orElseThrow().clientSecret());
+  }
+
+  @Test
   void encryptionFailureFailsClosedWithoutPersistingPlaintext() throws Exception {
     SsoIdpConfigAdaptor.SecretCipher broken =
         new SsoIdpConfigAdaptor.SecretCipher() {

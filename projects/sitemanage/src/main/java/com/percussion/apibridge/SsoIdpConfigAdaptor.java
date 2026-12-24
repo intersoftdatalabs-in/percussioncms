@@ -144,9 +144,26 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     try {
       PSEncryptor encryptor = PSEncryptor.getInstance("AES", PsEncryptorCipher.secureDir());
       encryptor.addPropertyChangeListener(this::onSecureKeyRotation);
+      // Startup rotation fires inside loadKey during getInstance(), before this listener
+      // existed, stranding registry secrets under the previous key (discarded at the next
+      // rotation). Reconcile once after registration (Codex round-7 P2, #8978).
+      reconcileAfterRegistration();
     } catch (RuntimeException e) {
       ROTATION_LISTENER_REGISTERED.set(false);
       log.error("Failed to register SSO secure-key rotation listener", e);
+    }
+  }
+
+  /**
+   * One-time post-registration migration: decrypt (current key, previous-key fallback) and
+   * re-encrypt under the current key, exactly like a rotation notification. Idempotent when no
+   * startup rotation occurred (ciphertexts churn once; file contents unchanged in meaning).
+   */
+  void reconcileAfterRegistration() {
+    try {
+      rotateSecrets();
+    } catch (RuntimeException e) {
+      log.error("SSO startup secret reconciliation failed", e);
     }
   }
 
