@@ -243,21 +243,37 @@ export function createDefaultRegion(regionId: string): LayoutRegion {
 export function addChildRegion(
   layout: PageTemplateLayout,
   parentPath: readonly number[],
+  direction: RegionSplitDirection = "vertical",
 ): PageTemplateLayout {
   if (parentPath.length === 0) {
     return layout;
   }
-  const newRegion = createDefaultRegion(nextRegionId(layout.rootRegion));
+  const newRegion = createSplitRegion(
+    nextRegionId(layout.rootRegion),
+    "vertical",
+  );
   const rootRegion = replaceRegionAtPath(
     layout.rootRegion,
     parentPath,
-    (region) => ({
-      ...region,
-      children: [
-        ...region.children,
-        { kind: "region", region: newRegion } as LayoutRegionChild,
-      ],
-    }),
+    (region) => {
+      // A horizontal inside-drop arranges the parent's children side by
+      // side, which is the parent docker's class (see splitRegion); a plain
+      // vertical add-child leaves the parent orientation untouched. For
+      // parsed templates the docker is a code child, so orient the region
+      // (code child first, startTag fallback) rather than only its startTag.
+      const oriented =
+        direction === "horizontal"
+          ? withDockerOrientationRegion(region, direction)
+          : region;
+      // Insert before the target's docker-close code child (when it has
+      // one) so the new region renders INSIDE the docker in saved markup;
+      // a plain append would land after `</div>` for parser-produced
+      // templates (#8998 round 3).
+      return withInsertedInsideRegionChild(oriented, {
+        kind: "region",
+        region: newRegion,
+      } as LayoutRegionChild);
+    },
   );
   return { ...layout, rootRegion };
 }
@@ -606,11 +622,12 @@ function widgetDefinitionIssue(
 
 function widgetNameIssue(
   name: string,
-  seenNames: Set<string>,
+  nameCounts: ReadonlyMap<string, number>,
 ): string | null {
   if (!name) return null;
-  if (seenNames.has(name)) return `Widget name '${name}' is already in use.`;
-  seenNames.add(name);
+  if ((nameCounts.get(name) ?? 0) > 1) {
+    return `Widget name '${name}' is already in use.`;
+  }
   return null;
 }
 
@@ -619,7 +636,7 @@ function validateOneWidget(
   path: number[],
   widgetIndex: number,
   knownWidgetIds: ReadonlySet<string> | undefined,
-  seenNames: Set<string>,
+  nameCounts: ReadonlyMap<string, number>,
   issues: LayoutValidationIssue[],
 ): void {
   const definitionMessage = widgetDefinitionIssue(
@@ -634,7 +651,10 @@ function validateOneWidget(
       message: definitionMessage,
     });
   }
-  const nameMessage = widgetNameIssue((widget.name || "").trim(), seenNames);
+  const nameMessage = widgetNameIssue(
+    (widget.name || "").trim(),
+    nameCounts,
+  );
   if (nameMessage) {
     issues.push({ path, widgetIndex, scope: "widget", message: nameMessage });
   }
@@ -654,7 +674,15 @@ function validateWidgetAssociations(
   knownWidgetIds: ReadonlySet<string> | undefined,
   issues: LayoutValidationIssue[],
 ): void {
-  const seenNames = new Set<string>();
+  // Count names first so every widget sharing a duplicate name is flagged
+  // (both the edited widget and its namesake), not only later occurrences.
+  const nameCounts = new Map<string, number>();
+  for (const assoc of layout.regionWidgets) {
+    for (const widget of assoc.widgets) {
+      const name = (widget.name || "").trim();
+      if (name) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+    }
+  }
   for (const assoc of layout.regionWidgets) {
     const path = regionPathById.get(assoc.regionId) ?? [];
     if (!regionPathById.has(assoc.regionId)) {
@@ -670,7 +698,7 @@ function validateWidgetAssociations(
         path,
         widgetIndex,
         knownWidgetIds,
-        seenNames,
+        nameCounts,
         issues,
       ),
     );
@@ -904,4 +932,662 @@ export function resolveCanvasSelection(
     return null;
   }
   return { path, widgetIndex: selection.widgetIndex };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Drag-and-drop region & widget mutations (Spec 998 T007/T008, #8964)        */
+/* -------------------------------------------------------------------------- */
+
+/** Split orientation for generated sibling/child regions. */
+export type RegionSplitDirection = "horizontal" | "vertical";
+
+/** Drop position relative to a target region on the layout canvas. */
+export type RegionDropPosition = "before" | "after" | "inside";
+
+function regionAtPath(
+  root: LayoutRegion,
+  path: readonly number[],
+): LayoutRegion | null {
+  let current: LayoutRegion = root;
+  for (const index of path) {
+    const child = current.children[index];
+    if (!child || child.kind !== "region") return null;
+    current = child.region;
+  }
+  return current;
+}
+
+/** True when {@code candidate} is {@code ancestor} itself or one of its descendants. */
+function isPathWithin(
+  ancestor: readonly number[],
+  candidate: readonly number[],
+): boolean {
+  if (candidate.length < ancestor.length) return false;
+  return samePath(candidate.slice(0, ancestor.length), ancestor);
+}
+
+function updateChildrenAtPath(
+  root: LayoutRegion,
+  parentPath: readonly number[],
+  updater: (children: LayoutRegionChild[]) => LayoutRegionChild[],
+): LayoutRegion {
+  if (parentPath.length === 0) {
+    return { ...root, children: updater(root.children.slice()) };
+  }
+  const [head, ...rest] = parentPath;
+  const child = root.children[head];
+  if (!child || child.kind !== "region") return root;
+  const nextRegion = updateChildrenAtPath(child.region, rest, updater);
+  if (nextRegion === child.region) return root;
+  const nextChildren = root.children.slice();
+  nextChildren[head] = { kind: "region", region: nextRegion };
+  return { ...root, children: nextChildren };
+}
+
+/**
+ * Rewrite {@code path} after the child at {@code parentPath/removedIndex} was
+ * removed from the tree. Only sibling indexes at or below the removal parent
+ * shift; unrelated branches keep their original path.
+ */
+function shiftPathAfterRemoval(
+  path: readonly number[],
+  parentPath: readonly number[],
+  removedIndex: number,
+): number[] {
+  if (path.length <= parentPath.length) return path.slice();
+  if (!samePath(path.slice(0, parentPath.length), parentPath)) {
+    return path.slice();
+  }
+  const branchIndex = path[parentPath.length];
+  if (branchIndex === undefined || branchIndex <= removedIndex) {
+    return path.slice();
+  }
+  const shifted = path.slice();
+  shifted[parentPath.length] = branchIndex - 1;
+  return shifted;
+}
+
+function siblingRegionIndices(
+  children: readonly LayoutRegionChild[],
+): number[] {
+  const indices: number[] = [];
+  children.forEach((child, index) => {
+    if (child.kind === "region") indices.push(index);
+  });
+  return indices;
+}
+
+/**
+ * Rewrite the orientation token in a region startTag. The
+ * {@code perc-horizontal}/{@code perc-vertical} class on a region's docker
+ * div governs how ITS child regions lay out
+ * ({@code .perc-horizontal > .perc-region { float: left }} in
+ * {@code perc_template_layout.css}), so orientation must be applied to the
+ * parent of the regions being arranged — never to a newly inserted sibling,
+ * whose own docker only governs its own children.
+ *
+ * <p>For parser-produced templates the startTag holds ONLY the region's own
+ * tag ({@code PSRegionParser} stores {@code elem.getStartTag()} alone) and
+ * the docker div is the parent's first code child — e.g. container children
+ * {@code [<div class="perc-vertical">, header, middle, footer, </div>]} (see
+ * {@code Region.html}). {@link withDockerOrientationRegion} therefore orients
+ * that code-child docker first and only falls back to this startTag rewrite
+ * for regions whose markup carries the docker inside the startTag string
+ * (created regions) or has no docker code child at all.
+ */
+function withDockerOrientation(
+  startTag: string,
+  direction: RegionSplitDirection,
+): string {
+  const from = direction === "horizontal" ? "perc-vertical" : "perc-horizontal";
+  const to = direction === "horizontal" ? "perc-horizontal" : "perc-vertical";
+  if (startTag.includes(from) || startTag.includes(to)) {
+    return startTag.split(from).join(to);
+  }
+  // Parsed templates may carry a bare startTag (e.g. `<div id="container">`)
+  // with no orientation token. The docker is the LAST div opened in the
+  // startTag (child regions render inside it), so inject the token there;
+  // without this a side-by-side split would silently stay stacked.
+  const lastDiv = startTag.lastIndexOf("<div");
+  if (lastDiv < 0) return startTag;
+  const tagEnd = startTag.indexOf(">", lastDiv);
+  if (tagEnd < 0) return startTag;
+  const tag = startTag.slice(lastDiv, tagEnd + 1);
+  const classMatch = /\bclass="([^"]*)"/.exec(tag);
+  const orientedTag = classMatch
+    ? tag.replace(classMatch[0], `class="${to} ${classMatch[1]}"`)
+    : tag.replace(/<div/, `<div class="${to}"`);
+  return startTag.slice(0, lastDiv) + orientedTag + startTag.slice(tagEnd + 1);
+}
+
+/**
+ * Rewrite the orientation token of the first docker div in a code child's
+ * template code. Returns {@code null} when the code contains no div carrying
+ * a {@code perc-vertical}/{@code perc-horizontal} token (i.e. it is not a
+ * docker), so callers can keep looking / fall back.
+ */
+function orientDockerMarkup(
+  markup: string,
+  direction: RegionSplitDirection,
+): string | null {
+  const from =
+    direction === "horizontal" ? "perc-vertical" : "perc-horizontal";
+  const to =
+    direction === "horizontal" ? "perc-horizontal" : "perc-vertical";
+  const divPattern = /<div\b[^>]*>/g;
+  let match: RegExpExecArray | null;
+  while ((match = divPattern.exec(markup)) !== null) {
+    const tag = match[0];
+    if (tag.includes(from) || tag.includes(to)) {
+      const oriented = tag.split(from).join(to);
+      return (
+        markup.slice(0, match.index) +
+        oriented +
+        markup.slice(match.index + tag.length)
+      );
+    }
+  }
+  return null;
+}
+
+/**
+ * Orient the SHARED PARENT region returned by a split/inside-drop. The real
+ * docker for parser-produced templates is the parent's first code child
+ * containing a docker div (see {@link withDockerOrientation}), so rewrite it
+ * there and leave the region's own startTag untouched; only when no code
+ * child carries a docker fall back to rewriting the parent startTag.
+ */
+function withDockerOrientationRegion(
+  region: LayoutRegion,
+  direction: RegionSplitDirection,
+): LayoutRegion {
+  for (let i = 0; i < region.children.length; i += 1) {
+    const child = region.children[i];
+    if (!child || child.kind !== "code") continue;
+    const oriented = orientDockerMarkup(child.templateCode, direction);
+    if (oriented === null) continue;
+    if (oriented === child.templateCode) {
+      // Docker already carries the requested orientation; do not fall
+      // through to the startTag rewrite.
+      return region;
+    }
+    const children = region.children.slice();
+    children[i] = { kind: "code", templateCode: oriented };
+    return { ...region, children };
+  }
+  return {
+    ...region,
+    startTag: withDockerOrientation(region.startTag, direction),
+  };
+}
+
+/**
+ * Insert {@code child} as the last child INSIDE {@code region}'s layout
+ * docker and return the region. Parser-produced regions carry the docker as
+ * code children — an opening docker div first, then region/code children,
+ * then a trailing docker-close code child ({@code </div>}) — and both the
+ * server writer ({@code PSRegionTreeWriter}) and the TS serializer
+ * ({@code pageTemplateXml}) render children in order, so a plain append
+ * lands the new region AFTER the docker close, i.e. outside the docker in
+ * saved markup (nesting into a horizontal parent then never lays the child
+ * side by side). Insert immediately before the docker's matching close
+ * instead, splitting that close's code node when it shares the node with
+ * preceding markup (an empty/coalesced docker, or trailing in-docker markup
+ * before the close). Div balance is counted across code children only —
+ * nested region subtrees carry their own start/end tags — so a non-region
+ * wrapper div inside the docker does not steal the insertion point.
+ * Regions with no docker code child (created regions carry their docker in
+ * {@code startTag}/{@code endTag}, which render around every child) keep
+ * the plain append.
+ */
+function withInsertedInsideRegionChild(
+  region: LayoutRegion,
+  child: LayoutRegionChild,
+): LayoutRegion {
+  // Locate the balancing close of the first docker div code child.
+  let depth = 0;
+  let dockerDepth = -1;
+  let closeChildIndex = -1;
+  let closeStart = -1;
+  const divPattern = /<div\b[^>]*>|<\/div\s*>/g;
+  for (let i = 0; i < region.children.length && closeChildIndex < 0; i += 1) {
+    const current = region.children[i];
+    if (!current || current.kind !== "code") continue;
+    const markup = current.templateCode;
+    let match: RegExpExecArray | null;
+    divPattern.lastIndex = 0;
+    while ((match = divPattern.exec(markup)) !== null) {
+      const tag = match[0];
+      if (tag.startsWith("</")) {
+        if (dockerDepth >= 0) {
+          depth -= 1;
+          if (depth === dockerDepth) {
+            closeChildIndex = i;
+            closeStart = match.index;
+            break;
+          }
+        }
+        continue;
+      }
+      if (tag.endsWith("/>")) continue;
+      if (
+        dockerDepth < 0 &&
+        (tag.includes("perc-vertical") || tag.includes("perc-horizontal"))
+      ) {
+        dockerDepth = depth;
+      }
+      depth += 1;
+    }
+  }
+  if (closeChildIndex < 0) {
+    // No docker code child (or no balanced close): children render inside
+    // the region's own start/end tags, so appending is inside.
+    return { ...region, children: [...region.children, child] };
+  }
+  const closeChild = region.children[closeChildIndex];
+  if (!closeChild || closeChild.kind !== "code") {
+    return { ...region, children: [...region.children, child] };
+  }
+  const beforeClose = closeChild.templateCode.slice(0, closeStart);
+  const fromClose = closeChild.templateCode.slice(closeStart);
+  const children: LayoutRegionChild[] = [
+    ...region.children.slice(0, closeChildIndex),
+    ...(beforeClose
+      ? [{ kind: "code", templateCode: beforeClose } as LayoutRegionChild]
+      : []),
+    child,
+    { kind: "code", templateCode: fromClose } as LayoutRegionChild,
+    ...region.children.slice(closeChildIndex + 1),
+  ];
+  return { ...region, children };
+}
+
+/**
+ * Build a default region for a split/child insert. The {@code horizontal}
+ * orientation swaps the region's own docker class to {@code perc-horizontal}
+ * (its children side by side); {@code vertical} keeps the stacked default
+ * markup. Sibling arrangement is expressed on the shared parent instead —
+ * see {@link withDockerOrientation} / {@link splitRegion}.
+ */
+export function createSplitRegion(
+  regionId: string,
+  direction: RegionSplitDirection,
+): LayoutRegion {
+  const region = createDefaultRegion(regionId);
+  if (direction !== "horizontal") return region;
+  return {
+    ...region,
+    startTag: region.startTag
+      .replace("perc-vertical hspan_12", "perc-horizontal hspan_12")
+      .replace('class=" perc-vertical "', 'class=" perc-horizontal "'),
+  };
+}
+
+/** True when the region at {@code path} can be split into a generated sibling. */
+export function canSplitRegion(
+  layout: PageTemplateLayout,
+  path: readonly number[],
+): boolean {
+  // Splitting an outer region under the root would create a second outer
+  // region, which {@link validatePageTemplateLayout} rejects.
+  if (path.length <= 1) return false;
+  return regionAtPath(layout.rootRegion, path) !== null;
+}
+
+/**
+ * Split the region at {@code path} by inserting a generated region next to it
+ * under the same parent. Defaults to a side-by-side ({@code horizontal})
+ * sibling inserted after the target.
+ */
+export function splitRegion(
+  layout: PageTemplateLayout,
+  path: readonly number[],
+  direction: RegionSplitDirection = "horizontal",
+  position: "before" | "after" = "after",
+): PageTemplateLayout {
+  if (!canSplitRegion(layout, path)) return layout;
+  // The new sibling keeps the stacked default docker; the split direction
+  // orients the SHARED PARENT, because `.perc-horizontal > .perc-region`
+  // floats the parent's children side by side. Relabelling only the new
+  // sibling left the saved template stacked for a "side by side" split.
+  const sibling = createSplitRegion(
+    nextRegionId(layout.rootRegion),
+    "vertical",
+  );
+  const parentPath = path.slice(0, -1);
+  const index = path[path.length - 1];
+  if (index === undefined) return layout;
+  const withSibling = updateChildrenAtPath(
+    layout.rootRegion,
+    parentPath,
+    (children) => {
+      const next = children.slice();
+      next.splice(position === "before" ? index : index + 1, 0, {
+        kind: "region",
+        region: sibling,
+      } as LayoutRegionChild);
+      return next;
+    },
+  );
+  const rootRegion = replaceRegionAtPath(withSibling, parentPath, (parent) =>
+    withDockerOrientationRegion(parent, direction),
+  );
+  return { ...layout, rootRegion };
+}
+
+/** True when the region at {@code path} can move one sibling slot in {@code delta} direction. */
+export function canReorderRegion(
+  layout: PageTemplateLayout,
+  path: readonly number[],
+  delta: -1 | 1,
+): boolean {
+  if (path.length === 0) return false;
+  const parentPath = path.slice(0, -1);
+  const parent =
+    parentPath.length === 0
+      ? layout.rootRegion
+      : regionAtPath(layout.rootRegion, parentPath);
+  if (!parent) return false;
+  const index = path[path.length - 1];
+  if (index === undefined) return false;
+  const target = parent.children[index];
+  if (!target || target.kind !== "region") return false;
+  const siblings = siblingRegionIndices(parent.children);
+  const position = siblings.indexOf(index);
+  if (position < 0) return false;
+  const nextPosition = position + delta;
+  return nextPosition >= 0 && nextPosition < siblings.length;
+}
+
+/**
+ * Reorder the region at {@code path} among its sibling regions (swapping
+ * positions with the adjacent region child in {@code delta} direction).
+ * Non-region children keep their slots.
+ */
+export function reorderRegion(
+  layout: PageTemplateLayout,
+  path: readonly number[],
+  delta: -1 | 1,
+): PageTemplateLayout {
+  if (!canReorderRegion(layout, path, delta)) return layout;
+  const parentPath = path.slice(0, -1);
+  const index = path[path.length - 1];
+  if (index === undefined) return layout;
+  const rootRegion = updateChildrenAtPath(
+    layout.rootRegion,
+    parentPath,
+    (children) => {
+      const siblings = siblingRegionIndices(children);
+      const position = siblings.indexOf(index);
+      const other = siblings[position + delta];
+      if (other === undefined) return children;
+      const next = children.slice();
+      const first = next[index];
+      const second = next[other];
+      if (!first || !second) return children;
+      next[index] = second;
+      next[other] = first;
+      return next;
+    },
+  );
+  if (rootRegion === layout.rootRegion) return layout;
+  return { ...layout, rootRegion };
+}
+
+/**
+ * Path of the nearest previous sibling region under the same parent, or null
+ * when the region is the first region child. Used for the keyboard "nest"
+ * equivalent (nest into the previous sibling).
+ */
+export function previousSiblingRegionPath(
+  layout: PageTemplateLayout,
+  path: readonly number[],
+): number[] | null {
+  if (path.length === 0) return null;
+  const parentPath = path.slice(0, -1);
+  const parent =
+    parentPath.length === 0
+      ? layout.rootRegion
+      : regionAtPath(layout.rootRegion, parentPath);
+  if (!parent) return null;
+  const index = path[path.length - 1];
+  if (index === undefined) return null;
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (parent.children[i]?.kind === "region") {
+      return [...parentPath, i];
+    }
+  }
+  return null;
+}
+
+/**
+ * True when the region at {@code fromPath} can be dropped on {@code toPath}.
+ * {@code before}/{@code after} insert it as a sibling of the target;
+ * {@code inside} nests it as the target's last child. Drops into the source's
+ * own subtree, root-level sibling creation, and no-op drops are refused.
+ */
+export function canDropRegion(
+  layout: PageTemplateLayout,
+  fromPath: readonly number[],
+  toPath: readonly number[],
+  position: RegionDropPosition,
+): boolean {
+  if (fromPath.length === 0 || toPath.length === 0) return false;
+  if (samePath(fromPath, toPath)) return false;
+  if (isPathWithin(fromPath, toPath)) return false;
+  const source = regionAtPath(layout.rootRegion, fromPath);
+  const target = regionAtPath(layout.rootRegion, toPath);
+  if (!source || !target) return false;
+  const fromParent = fromPath.slice(0, -1);
+  if (position === "inside") {
+    // Already a direct child of the target: no-op.
+    return !samePath(fromParent, toPath);
+  }
+  // Root may hold at most one outer region; refuse to add a second one.
+  if (toPath.length <= 1) return false;
+  if (samePath(fromParent, toPath.slice(0, -1))) {
+    const fromIndex = fromPath[fromPath.length - 1];
+    const toIndex = toPath[toPath.length - 1];
+    if (fromIndex === undefined || toIndex === undefined) return false;
+    if (position === "before" && fromIndex === toIndex - 1) return false;
+    if (position === "after" && fromIndex === toIndex + 1) return false;
+  }
+  return true;
+}
+
+/**
+ * Move the region subtree at {@code fromPath} relative to {@code toPath}:
+ * {@code before}/{@code after} become its siblings, {@code inside} becomes its
+ * last inside-docker child (before any trailing docker-close code child).
+ * Region widget associations are keyed by region id and therefore travel
+ * with the moved subtree.
+ */
+export function moveRegion(
+  layout: PageTemplateLayout,
+  fromPath: readonly number[],
+  toPath: readonly number[],
+  position: RegionDropPosition,
+): PageTemplateLayout {
+  if (!canDropRegion(layout, fromPath, toPath, position)) return layout;
+  const source = regionAtPath(layout.rootRegion, fromPath);
+  const fromIndex = fromPath[fromPath.length - 1];
+  if (!source || fromIndex === undefined) return layout;
+  const fromParent = fromPath.slice(0, -1);
+  let rootRegion = removeChildAtPath(layout.rootRegion, fromParent, fromIndex);
+  const targetPath = shiftPathAfterRemoval(toPath, fromParent, fromIndex);
+  if (position === "inside") {
+    // Insert before the target's docker-close code child (when present) so
+    // the nested region renders INSIDE the docker in saved markup; a plain
+    // append landed after `</div>` for parser-produced templates (#8998
+    // round 3). nestRegion delegates here.
+    const next = replaceRegionAtPath(rootRegion, targetPath, (region) =>
+      withInsertedInsideRegionChild(region, {
+        kind: "region",
+        region: source,
+      } as LayoutRegionChild),
+    );
+    if (next === rootRegion) return layout;
+    rootRegion = next;
+  } else {
+    const parentPath = targetPath.slice(0, -1);
+    const targetIndex = targetPath[targetPath.length - 1];
+    if (targetIndex === undefined) return layout;
+    const insertAt = position === "before" ? targetIndex : targetIndex + 1;
+    const next = updateChildrenAtPath(rootRegion, parentPath, (children) => {
+      const copy = children.slice();
+      copy.splice(insertAt, 0, {
+        kind: "region",
+        region: source,
+      } as LayoutRegionChild);
+      return copy;
+    });
+    if (next === rootRegion) return layout;
+    rootRegion = next;
+  }
+  return { ...layout, rootRegion };
+}
+
+/** True when the region at {@code fromPath} can be nested inside {@code targetPath}. */
+export function canNestRegion(
+  layout: PageTemplateLayout,
+  fromPath: readonly number[],
+  targetPath: readonly number[],
+): boolean {
+  return canDropRegion(layout, fromPath, targetPath, "inside");
+}
+
+/** Nest the region at {@code fromPath} as the last child of {@code targetPath}. */
+export function nestRegion(
+  layout: PageTemplateLayout,
+  fromPath: readonly number[],
+  targetPath: readonly number[],
+): PageTemplateLayout {
+  return moveRegion(layout, fromPath, targetPath, "inside");
+}
+
+/**
+ * True when the region at {@code path} can be outdented into its grandparent
+ * region (immediately after its parent). Refused for regions whose grandparent
+ * would be the root (that would add a second outer region).
+ */
+export function canOutdentRegion(
+  layout: PageTemplateLayout,
+  path: readonly number[],
+): boolean {
+  if (path.length < 3) return false;
+  return (
+    regionAtPath(layout.rootRegion, path) !== null &&
+    regionAtPath(layout.rootRegion, path.slice(0, -1)) !== null
+  );
+}
+
+/** Move the region at {@code path} one level up, inserted after its parent. */
+export function outdentRegion(
+  layout: PageTemplateLayout,
+  path: readonly number[],
+): PageTemplateLayout {
+  if (!canOutdentRegion(layout, path)) return layout;
+  const parentPath = path.slice(0, -1);
+  const grandparentPath = path.slice(0, -2);
+  const source = regionAtPath(layout.rootRegion, path);
+  const parentIndex = parentPath[parentPath.length - 1];
+  const fromIndex = path[path.length - 1];
+  if (!source || parentIndex === undefined || fromIndex === undefined) {
+    return layout;
+  }
+  const withoutSource = removeChildAtPath(
+    layout.rootRegion,
+    parentPath,
+    fromIndex,
+  );
+  const rootRegion = updateChildrenAtPath(
+    withoutSource,
+    grandparentPath,
+    (children) => {
+      const copy = children.slice();
+      copy.splice(parentIndex + 1, 0, {
+        kind: "region",
+        region: source,
+      } as LayoutRegionChild);
+      return copy;
+    },
+  );
+  return { ...layout, rootRegion };
+}
+
+/** True when a region id exists anywhere in the region tree. */
+export function hasRegionId(
+  layout: PageTemplateLayout,
+  regionId: string,
+): boolean {
+  return flattenRegions(layout.rootRegion).some(
+    (row) => row.region.regionId === regionId,
+  );
+}
+
+/**
+ * Move a widget between regions (or reorder within the same region) by index.
+ * Moving to another region appends at the end unless {@code toIndex} is given
+ * and drops an association that becomes empty.
+ */
+export function moveWidgetToRegion(
+  layout: PageTemplateLayout,
+  fromRegionId: string,
+  fromIndex: number,
+  toRegionId: string,
+  toIndex?: number,
+): PageTemplateLayout {
+  const widget = widgetsForRegion(layout, fromRegionId)[fromIndex];
+  if (!widget) return layout;
+  if (!hasRegionId(layout, toRegionId)) return layout;
+  if (fromRegionId === toRegionId) {
+    if (toIndex === undefined || toIndex === fromIndex) return layout;
+    return updateWidgetsForRegion(layout, fromRegionId, (widgets) => {
+      const insertAt = Math.max(0, Math.min(toIndex, widgets.length - 1));
+      if (insertAt === fromIndex) return widgets;
+      const next = widgets.slice();
+      const [moved] = next.splice(fromIndex, 1);
+      if (!moved) return widgets;
+      next.splice(insertAt, 0, moved);
+      return next;
+    });
+  }
+  const withoutSource = updateWidgetsForRegion(
+    layout,
+    fromRegionId,
+    (widgets) => widgets.filter((_item, i) => i !== fromIndex),
+  );
+  return updateWidgetsForRegion(withoutSource, toRegionId, (widgets) => {
+    const insertAt = Math.max(0, Math.min(toIndex ?? widgets.length, widgets.length));
+    const next = widgets.slice();
+    next.splice(insertAt, 0, cloneWidgetItem(widget));
+    return next;
+  });
+}
+
+/** Wire location of a widget resolved by its (client-generated) id. */
+export interface WidgetLocation {
+  regionId: string;
+  widgetIndex: number;
+  widget: LayoutWidgetItem;
+}
+
+/** Find a widget anywhere in the layout's region associations by id. */
+export function locateWidget(
+  layout: PageTemplateLayout,
+  widgetId: string,
+): WidgetLocation | null {
+  if (!widgetId) return null;
+  for (const assoc of layout.regionWidgets) {
+    const widgetIndex = assoc.widgets.findIndex(
+      (widget) => widget.id === widgetId,
+    );
+    if (widgetIndex >= 0) {
+      const widget = assoc.widgets[widgetIndex];
+      if (widget) {
+        return { regionId: assoc.regionId, widgetIndex, widget };
+      }
+    }
+  }
+  return null;
 }

@@ -16,7 +16,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { parsePageTemplateXml } from "../../../main/ts/api/design/pageTemplateLayoutApi";
+import {
+  parsePageTemplateXml,
+  serializePageTemplateXml,
+} from "../../../main/ts/api/design/pageTemplateLayoutApi";
 import {
   addChildRegion,
   addWidget,
@@ -26,10 +29,21 @@ import {
   canvasSelectionsEqual,
   createLayoutHistory,
   findRegionPathById,
+  canDropRegion,
+  canNestRegion,
+  canOutdentRegion,
+  canRemoveRegion,
+  canReorderRegion,
+  canSplitRegion,
+  createSplitRegion,
   flattenRegions,
   isLayoutDirty,
   layoutsEqual,
+  locateWidget,
+  moveRegion,
   moveWidget,
+  moveWidgetToRegion,
+  nestRegion,
   nextRegionId,
   pushLayoutHistory,
   redoLayoutHistory,
@@ -39,6 +53,10 @@ import {
   removeWidgetProperty,
   resolveCanvasSelection,
   undoLayoutHistory,
+  outdentRegion,
+  previousSiblingRegionPath,
+  reorderRegion,
+  splitRegion,
   updateRegionCssClass,
   updateWidget,
   updateWidgetProperty,
@@ -46,7 +64,11 @@ import {
   widgetCanvasSelection,
   widgetsForRegion,
 } from "../../../main/ts/design/pageTemplateLayoutModel";
-import { SAMPLE_TEMPLATE_XML } from "./pageTemplateLayoutFixture";
+import {
+  SAMPLE_TEMPLATE_WITH_COALESCED_DOCKER_XML,
+  SAMPLE_TEMPLATE_WITH_DOCKER_XML,
+  SAMPLE_TEMPLATE_XML,
+} from "./pageTemplateLayoutFixture";
 
 function sample() {
   return parsePageTemplateXml(SAMPLE_TEMPLATE_XML);
@@ -448,5 +470,434 @@ describe("pageTemplateLayoutModel canvas selection sync (#8963 T005)", () => {
     expect(
       canvasSelectionsEqual(selection, widgetCanvasSelection("content", 0)),
     ).toBe(false);
+  });
+});
+
+describe("pageTemplateLayoutModel drag-and-drop region mutations (#8964)", () => {
+  it("splits a nested region with a generated sibling in the chosen direction", () => {
+    const layout = sample();
+    // Outer region under root cannot be split (would create two outer regions).
+    expect(canSplitRegion(layout, [1])).toBe(false);
+    expect(splitRegion(layout, [1])).toBe(layout);
+
+    const splitH = splitRegion(layout, [1, 0], "horizontal");
+    expect(flattenRegions(splitH.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "content",
+      "region1",
+    ]);
+    const region1 = flattenRegions(splitH.rootRegion)[2]?.region;
+    // Side-by-side is a property of the shared parent docker
+    // (.perc-horizontal > .perc-region floats its children), so the parent
+    // "container" orients horizontal and the new sibling keeps stacked.
+    expect(flattenRegions(splitH.rootRegion)[0]?.region.startTag).toContain(
+      "perc-horizontal",
+    );
+    expect(region1?.startTag).toContain('class=" perc-vertical "');
+    expect(region1?.startTag).not.toContain("perc-horizontal");
+    expect(region1?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '#region("region1","","","","")',
+    });
+    expect(validatePageTemplateLayout(splitH).ok).toBe(true);
+
+    const splitV = splitRegion(layout, [1, 0], "vertical", "before");
+    const rows = flattenRegions(splitV.rootRegion);
+    expect(rows.map((row) => row.region.regionId)).toEqual([
+      "container",
+      "region1",
+      "content",
+    ]);
+    expect(rows[1]?.region.startTag).toContain("perc-vertical");
+    // The stacked split orients the shared parent docker vertical.
+    expect(rows[0]?.region.startTag).toContain("perc-vertical");
+    expect(rows[0]?.region.startTag).not.toContain("perc-horizontal");
+    expect(createSplitRegion("x", "horizontal").startTag).toContain("perc-horizontal");
+
+    const childH = addChildRegion(layout, [1, 0], "horizontal");
+    const childRows = flattenRegions(childH.rootRegion);
+    expect(childRows[1]?.region.startTag).toContain("perc-horizontal");
+    expect(childRows[2]?.region.startTag).toContain('class=" perc-vertical "');
+  });
+
+  it("orients the parser docker code child on horizontal split so the saved template is side-by-side (#8964)", () => {
+    const layout = parsePageTemplateXml(SAMPLE_TEMPLATE_WITH_DOCKER_XML);
+    const containerBefore = flattenRegions(layout.rootRegion)[0]?.region;
+    // Fixture sanity: parser shape — docker is a code child, startTag bare.
+    expect(containerBefore?.startTag).toBe(
+      '<div class="perc-region" id="container">',
+    );
+    expect(containerBefore?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '<div class="perc-vertical">',
+    });
+
+    const splitH = splitRegion(layout, [1, 1], "horizontal");
+    const rows = flattenRegions(splitH.rootRegion);
+    expect(rows.map((row) => row.region.regionId)).toEqual([
+      "container",
+      "content",
+      "region1",
+    ]);
+    const container = rows[0]?.region;
+    // The docker code child — not the region startTag — carries the token,
+    // so `.perc-horizontal > .perc-region` matches the split siblings.
+    expect(container?.startTag).toBe('<div class="perc-region" id="container">');
+    expect(container?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '<div class="perc-horizontal">',
+    });
+    expect(validatePageTemplateLayout(splitH).ok).toBe(true);
+
+    // Saved outcome: the serialized XML carries the horizontal docker ahead
+    // of the child regions, and a re-parse keeps the side-by-side shape.
+    const savedXml = serializePageTemplateXml(splitH);
+    expect(savedXml).toContain('&lt;div class="perc-horizontal"&gt;');
+    const regionTreeXml = savedXml.slice(savedXml.indexOf("<rootRegion>"));
+    expect(regionTreeXml.indexOf("&lt;div class=\"perc-horizontal\"&gt;")).toBeLessThan(
+      regionTreeXml.indexOf("<regionId>content</regionId>"),
+    );
+    expect(regionTreeXml.indexOf("&lt;div class=\"perc-horizontal\"&gt;")).toBeLessThan(
+      regionTreeXml.indexOf("<regionId>region1</regionId>"),
+    );
+    const reparsed = parsePageTemplateXml(savedXml);
+    const reparsedContainer = flattenRegions(reparsed.rootRegion)[0]?.region;
+    expect(reparsedContainer?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '<div class="perc-horizontal">',
+    });
+
+    // Vertical split keeps the (already vertical) docker and does not
+    // inject an orientation token into the region's own startTag.
+    const splitV = splitRegion(layout, [1, 1], "vertical", "before");
+    const vContainer = flattenRegions(splitV.rootRegion)[0]?.region;
+    expect(vContainer?.startTag).not.toContain("perc-vertical");
+    expect(vContainer?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '<div class="perc-vertical">',
+    });
+
+    // Horizontal inside-drop orients the target's own docker code child.
+    const childH = addChildRegion(layout, [1, 1], "horizontal");
+    const content = flattenRegions(childH.rootRegion)[1]?.region;
+    expect(content?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '<div class="perc-horizontal">',
+    });
+    expect(content?.startTag).toBe('<div class="perc-region" id="content">');
+  });
+
+  it("inserts add-child and nested regions before the docker close so saved markup keeps them inside the docker (#8964 round 3)", () => {
+    const layout = parsePageTemplateXml(SAMPLE_TEMPLATE_WITH_DOCKER_XML);
+
+    // addChildRegion (horizontal inside-drop) under "container" [1]: the new
+    // region must render between the docker open and the trailing docker
+    // close code child — appending after ALL children put it after `</div>`.
+    const withChild = addChildRegion(layout, [1], "horizontal");
+    const container = flattenRegions(withChild.rootRegion)[0]?.region;
+    expect(container?.children.map((child) => child.kind)).toEqual([
+      "code",
+      "region",
+      "region",
+      "code",
+    ]);
+    expect(container?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '<div class="perc-horizontal">',
+    });
+    expect(container?.children[3]).toEqual({
+      kind: "code",
+      templateCode: "</div>",
+    });
+    expect(validatePageTemplateLayout(withChild).ok).toBe(true);
+
+    // Serialized order: docker-open code < region1 < docker-close code.
+    // (The docker-close CODE element is the discriminator — region endTags
+    // also carry `</div>` text but never as a lone templateCode child.)
+    const dockerCloseCode = "<templateCode>&lt;/div&gt;</templateCode>";
+    const savedChildXml = serializePageTemplateXml(withChild);
+    const childTreeXml = savedChildXml.slice(savedChildXml.indexOf("<rootRegion>"));
+    const childRegionIdx = childTreeXml.indexOf("<regionId>region1</regionId>");
+    expect(childTreeXml.indexOf("&lt;div class=\"perc-horizontal\"&gt;")).toBeLessThan(
+      childRegionIdx,
+    );
+    expect(childTreeXml.indexOf(dockerCloseCode, childRegionIdx)).toBeGreaterThan(
+      childRegionIdx,
+    );
+    // Re-parse preserves region1 as a container child between open/close.
+    const reparsedChild = parsePageTemplateXml(savedChildXml);
+    const reparsedContainer = flattenRegions(reparsedChild.rootRegion)[0]?.region;
+    expect(reparsedContainer?.children.map((child) => child.kind)).toEqual([
+      "code",
+      "region",
+      "region",
+      "code",
+    ]);
+    expect(reparsedContainer?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '<div class="perc-horizontal">',
+    });
+    expect(reparsedContainer?.children[3]).toEqual({
+      kind: "code",
+      templateCode: "</div>",
+    });
+
+    // nestRegion (moveRegion "inside") region1 into "content": content's
+    // trailing docker-close must stay after the nested region.
+    const nested = nestRegion(withChild, [1, 2], [1, 1]);
+    const nestedRows = flattenRegions(nested.rootRegion);
+    expect(nestedRows.map((row) => [row.region.regionId, row.depth])).toEqual([
+      ["container", 0],
+      ["content", 1],
+      ["region1", 2],
+    ]);
+    const nestedContent = nestedRows[1]?.region;
+    expect(nestedContent?.children.map((child) => child.kind)).toEqual([
+      "code",
+      "code",
+      "region",
+      "code",
+    ]);
+    expect(nestedContent?.children[3]).toEqual({
+      kind: "code",
+      templateCode: "</div>",
+    });
+    expect(validatePageTemplateLayout(nested).ok).toBe(true);
+
+    const savedNestedXml = serializePageTemplateXml(nested);
+    const nestedTreeXml = savedNestedXml.slice(
+      savedNestedXml.indexOf("<rootRegion>"),
+    );
+    const nestedRegionIdx = nestedTreeXml.indexOf("<regionId>region1</regionId>");
+    expect(nestedTreeXml.indexOf(dockerCloseCode, nestedRegionIdx)).toBeGreaterThan(
+      nestedRegionIdx,
+    );
+    const reparsedNested = parsePageTemplateXml(savedNestedXml);
+    const reparsedRows = flattenRegions(reparsedNested.rootRegion);
+    expect(reparsedRows.map((row) => [row.region.regionId, row.depth])).toEqual([
+      ["container", 0],
+      ["content", 1],
+      ["region1", 2],
+    ]);
+    const reparsedContent = reparsedRows[1]?.region;
+    expect(reparsedContent?.children.map((child) => child.kind)).toEqual([
+      "code",
+      "code",
+      "region",
+      "code",
+    ]);
+    expect(reparsedContent?.children[3]).toEqual({
+      kind: "code",
+      templateCode: "</div>",
+    });
+  });
+
+  it("splits a coalesced docker code node when inserting a child region (#8964 round 3)", () => {
+    const layout = parsePageTemplateXml(
+      SAMPLE_TEMPLATE_WITH_COALESCED_DOCKER_XML,
+    );
+    const containerBefore = flattenRegions(layout.rootRegion)[0]?.region;
+    expect(containerBefore?.children).toEqual([
+      {
+        kind: "code",
+        templateCode: '<div class="perc-vertical"><span>lead</span></div>',
+      },
+    ]);
+
+    const withChild = addChildRegion(layout, [1]);
+    const container = flattenRegions(withChild.rootRegion)[0]?.region;
+    // The coalesced node splits at the docker close: lead markup stays
+    // inside before the new region, the close stays last.
+    expect(container?.children).toEqual([
+      {
+        kind: "code",
+        templateCode: '<div class="perc-vertical"><span>lead</span>',
+      },
+      container?.children[1],
+      { kind: "code", templateCode: "</div>" },
+    ]);
+    expect(container?.children[1]?.kind).toBe("region");
+    expect(
+      container?.children[1]?.kind === "region"
+        ? container.children[1].region.regionId
+        : "",
+    ).toBe("region1");
+
+    const savedXml = serializePageTemplateXml(withChild);
+    const reparsed = parsePageTemplateXml(savedXml);
+    const reparsedContainer = flattenRegions(reparsed.rootRegion)[0]?.region;
+    expect(reparsedContainer?.children.map((child) => child.kind)).toEqual([
+      "code",
+      "region",
+      "code",
+    ]);
+    expect(reparsedContainer?.children[2]).toEqual({
+      kind: "code",
+      templateCode: "</div>",
+    });
+  });
+
+  it("reorders sibling regions while keeping code children in place", () => {
+    let layout = addChildRegion(sample(), [1]);
+    expect(flattenRegions(layout.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "content",
+      "region1",
+    ]);
+    expect(canReorderRegion(layout, [1, 0], -1)).toBe(false);
+    expect(canReorderRegion(layout, [1, 0], 1)).toBe(true);
+
+    layout = reorderRegion(layout, [1, 1], -1);
+    expect(flattenRegions(layout.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "region1",
+      "content",
+    ]);
+    expect(canReorderRegion(layout, [1, 0], 1)).toBe(true);
+    expect(canReorderRegion(layout, [1, 0], -1)).toBe(false);
+
+    layout = reorderRegion(layout, [1, 0], 1);
+    expect(flattenRegions(layout.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "content",
+      "region1",
+    ]);
+    expect(previousSiblingRegionPath(layout, [1, 1])).toEqual([1, 0]);
+    expect(previousSiblingRegionPath(layout, [1, 0])).toBeNull();
+    // Reflexive / out-of-range reorder is a no-op.
+    expect(reorderRegion(layout, [1, 0], 1)).not.toBe(layout);
+    expect(reorderRegion(layout, [1, 1], 1)).toBe(layout);
+  });
+
+  it("moves a region before/after a sibling and nests it inside another region", () => {
+    const layout = addChildRegion(sample(), [1]);
+    // Root-level sibling creation is refused.
+    expect(canDropRegion(layout, [1, 0], [1], "before")).toBe(false);
+    // Dropping into its own subtree is refused.
+    expect(canDropRegion(layout, [1], [1, 0], "inside")).toBe(false);
+    // No-op immediate neighbour drops are refused.
+    expect(canDropRegion(layout, [1, 0], [1, 1], "before")).toBe(false);
+    expect(canDropRegion(layout, [1, 1], [1, 0], "after")).toBe(false);
+
+    const before = moveRegion(layout, [1, 1], [1, 0], "before");
+    expect(flattenRegions(before.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "region1",
+      "content",
+    ]);
+    const after = moveRegion(before, [1, 0], [1, 1], "after");
+    expect(flattenRegions(after.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "content",
+      "region1",
+    ]);
+
+    const nested = nestRegion(layout, [1, 1], [1, 0]);
+    const rows = flattenRegions(nested.rootRegion);
+    expect(rows.map((row) => [row.region.regionId, row.depth])).toEqual([
+      ["container", 0],
+      ["content", 1],
+      ["region1", 2],
+    ]);
+    expect(canNestRegion(layout, [1, 0], [1, 0])).toBe(false);
+    expect(validatePageTemplateLayout(nested).ok).toBe(true);
+  });
+
+  it("keeps widget associations with a moved region subtree", () => {
+    const layout = addChildRegion(sample(), [1]);
+    const nested = nestRegion(layout, [1, 0], [1, 1]);
+    expect(widgetsForRegion(nested, "content").map((w) => w.name)).toEqual([
+      "Hero",
+      "Sidebar",
+    ]);
+    const outdented = outdentRegion(nested, [1, 0, 0]);
+    expect(flattenRegions(outdented.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "region1",
+      "content",
+    ]);
+    expect(widgetsForRegion(outdented, "content")).toHaveLength(2);
+    expect(validatePageTemplateLayout(outdented).ok).toBe(true);
+  });
+
+  it("outdents nested regions one level and refuses root-level outdent", () => {
+    const layout = addChildRegion(sample(), [1, 0]);
+    // region1 is nested under content: path [1, 0, 1].
+    const rows = flattenRegions(layout.rootRegion);
+    expect(rows.map((row) => [row.region.regionId, row.path])).toEqual([
+      ["container", [1]],
+      ["content", [1, 0]],
+      ["region1", [1, 0, 1]],
+    ]);
+    expect(canOutdentRegion(layout, [1, 0])).toBe(false);
+    expect(canOutdentRegion(layout, [1, 0, 1])).toBe(true);
+    const outdented = outdentRegion(layout, [1, 0, 1]);
+    expect(flattenRegions(outdented.rootRegion).map((row) => [row.region.regionId, row.depth])).toEqual([
+      ["container", 0],
+      ["content", 1],
+      ["region1", 1],
+    ]);
+    // Outdenting to root (path length 2) is refused.
+    expect(outdentRegion(outdented, [1, 1])).toBe(outdented);
+  });
+
+  it("removes a region only when another region survives", () => {
+    const layout = addChildRegion(sample(), [1]);
+    expect(canRemoveRegion(layout, [1, 1])).toBe(true);
+    const removed = removeRegion(layout, [1, 1]);
+    expect(flattenRegions(removed.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+      "content",
+    ]);
+    // Removing the last remaining descendant still leaves the outer container.
+    const onlyContainer = removeRegion(removed, [1, 0]);
+    expect(flattenRegions(onlyContainer.rootRegion).map((row) => row.region.regionId)).toEqual([
+      "container",
+    ]);
+    expect(canRemoveRegion(onlyContainer, [1])).toBe(false);
+  });
+});
+
+describe("pageTemplateLayoutModel drag-and-drop widget mutations (#8964)", () => {
+  it("moves widgets between regions and drops empty associations", () => {
+    let layout = addChildRegion(sample(), [1]);
+    layout = moveWidgetToRegion(layout, "content", 0, "region1");
+    expect(widgetsForRegion(layout, "content").map((w) => w.name)).toEqual([
+      "Sidebar",
+    ]);
+    expect(widgetsForRegion(layout, "region1").map((w) => w.name)).toEqual([
+      "Hero",
+    ]);
+    layout = moveWidgetToRegion(layout, "content", 0, "region1", 0);
+    expect(widgetsForRegion(layout, "content")).toEqual([]);
+    expect(
+      layout.regionWidgets.some((assoc) => assoc.regionId === "content"),
+    ).toBe(false);
+    expect(widgetsForRegion(layout, "region1").map((w) => w.name)).toEqual([
+      "Sidebar",
+      "Hero",
+    ]);
+  });
+
+  it("reorders widgets within a region and refuses unknown targets", () => {
+    const layout = sample();
+    const reordered = moveWidgetToRegion(layout, "content", 0, "content", 1);
+    expect(widgetsForRegion(reordered, "content").map((w) => w.name)).toEqual([
+      "Sidebar",
+      "Hero",
+    ]);
+    expect(moveWidgetToRegion(layout, "content", 0, "content", 0)).toBe(layout);
+    expect(moveWidgetToRegion(layout, "content", 0, "ghost")).toBe(layout);
+    expect(moveWidgetToRegion(layout, "content", 9, "content", 1)).toBe(layout);
+  });
+
+  it("locates widgets by id for the properties drawer", () => {
+    const layout = sample();
+    const hero = locateWidget(layout, "957627309");
+    expect(hero?.regionId).toBe("content");
+    expect(hero?.widgetIndex).toBe(0);
+    expect(hero?.widget.name).toBe("Hero");
+    expect(locateWidget(layout, "missing")).toBeNull();
+    expect(locateWidget(layout, "")).toBeNull();
   });
 });

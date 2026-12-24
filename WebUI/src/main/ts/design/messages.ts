@@ -312,6 +312,14 @@ const KEYS = {
   LAYOUT_WIDGET_REMOVE: "perc.ui.design.modern@Remove widget",
   LAYOUT_WIDGET_REMOVE_ARIA:
     "perc.ui.design.modern@Remove widget {0} from region {1}",
+  LAYOUT_WIDGET_MOVE_DESTINATION: "perc.ui.design.modern@Destination region",
+  LAYOUT_WIDGET_MOVE_DESTINATION_CHOOSE:
+    "perc.ui.design.modern@Choose destination region…",
+  LAYOUT_WIDGET_MOVE_TO_REGION: "perc.ui.design.modern@Move to region",
+  LAYOUT_WIDGET_MOVE_TO_REGION_ARIA:
+    "perc.ui.design.modern@Move widget {0} to region {1}",
+  LAYOUT_WIDGET_MOVED_TO_REGION:
+    "perc.ui.design.modern@Widget {0} moved to region {1}.",
   LAYOUT_PROPERTY_NAME: "perc.ui.design.modern@Property name",
   LAYOUT_PROPERTY_VALUE: "perc.ui.design.modern@JSON value",
   LAYOUT_PROPERTY_ADD: "perc.ui.design.modern@Add property",
@@ -320,13 +328,80 @@ const KEYS = {
   LAYOUT_WIDGET_CURRENT: "perc.ui.design.modern@Current (custom)",
   LAYOUT_WIDGET_CATALOG_EMPTY:
     "perc.ui.design.modern@Widget catalog unavailable — existing widgets can still be edited.",
-  LAYOUT_CANVAS: "perc.ui.design.modern@Visual preview",
+  LAYOUT_CANVAS: "perc.ui.design.modern@Visual layout canvas",
   LAYOUT_CANVAS_HINT:
-    "perc.ui.design.modern@Select or hover a region or widget here or in the region list below to highlight it in both views.",
+    "perc.ui.design.modern@Drag regions to reorder, nest, or split them, and drop widgets from the palette onto a region. Keyboard equivalents live in the region tree below.",
   LAYOUT_CANVAS_REGION_ARIA:
-    "perc.ui.design.modern@Select region {0} in visual preview",
+    "perc.ui.design.modern@Canvas region {0}. Drag to move, or use the drop zones to reorder, nest, or split.",
+  LAYOUT_CANVAS_SELECT_REGION_ARIA:
+    "perc.ui.design.modern@Select region {0}",
   LAYOUT_CANVAS_WIDGET_ARIA:
-    "perc.ui.design.modern@Select widget {0} in region {1} in visual preview",
+    "perc.ui.design.modern@Widget {0} in region {1}. Click to open properties.",
+  LAYOUT_CANVAS_NEW_REGION: "perc.ui.design.modern@New region",
+  LAYOUT_CANVAS_NEW_REGION_ARIA:
+    "perc.ui.design.modern@Drag onto a region to add or split a new region",
+  LAYOUT_CANVAS_SPLIT_H: "perc.ui.design.modern@Split side by side",
+  LAYOUT_CANVAS_SPLIT_V: "perc.ui.design.modern@Split stacked",
+  LAYOUT_CANVAS_SPLIT_H_ARIA:
+    "perc.ui.design.modern@Split region {0} into side-by-side regions",
+  LAYOUT_CANVAS_SPLIT_V_ARIA:
+    "perc.ui.design.modern@Split region {0} into stacked regions",
+  LAYOUT_CANVAS_REMOVE: "perc.ui.design.modern@Remove",
+  LAYOUT_CANVAS_REMOVE_ARIA:
+    "perc.ui.design.modern@Remove region {0} from the canvas",
+  LAYOUT_CANVAS_DROP_BEFORE:
+    "perc.ui.design.modern@Insert before region {0}",
+  LAYOUT_CANVAS_DROP_AFTER:
+    "perc.ui.design.modern@Insert after region {0}",
+  LAYOUT_CANVAS_DROP_INSIDE:
+    "perc.ui.design.modern@Drop into region {0}",
+  LAYOUT_PALETTE: "perc.ui.design.modern@Widget palette",
+  LAYOUT_PALETTE_SEARCH: "perc.ui.design.modern@Search widgets",
+  LAYOUT_PALETTE_EMPTY:
+    "perc.ui.design.modern@No widgets match your search.",
+  LAYOUT_PALETTE_ITEM_ARIA:
+    "perc.ui.design.modern@Select widget {0} for placement",
+  LAYOUT_PALETTE_ADD: "perc.ui.design.modern@Add to selected region",
+  LAYOUT_PALETTE_ADD_ARIA:
+    "perc.ui.design.modern@Add widget {0} to region {1}",
+  LAYOUT_PALETTE_TARGET:
+    "perc.ui.design.modern@Selected region: {0}",
+  LAYOUT_PALETTE_TARGET_NONE:
+    "perc.ui.design.modern@Select a region on the canvas or in the region tree first.",
+  LAYOUT_REGION_MOVE_UP: "perc.ui.design.modern@Move region up",
+  LAYOUT_REGION_MOVE_DOWN: "perc.ui.design.modern@Move region down",
+  LAYOUT_REGION_MOVE_UP_ARIA:
+    "perc.ui.design.modern@Move region {0} up among its siblings",
+  LAYOUT_REGION_MOVE_DOWN_ARIA:
+    "perc.ui.design.modern@Move region {0} down among its siblings",
+  LAYOUT_REGION_NEST: "perc.ui.design.modern@Nest region",
+  LAYOUT_REGION_NEST_ARIA:
+    "perc.ui.design.modern@Nest region {0} inside its previous sibling",
+  LAYOUT_REGION_OUTDENT: "perc.ui.design.modern@Outdent region",
+  LAYOUT_REGION_OUTDENT_ARIA:
+    "perc.ui.design.modern@Outdent region {0} one level",
+  LAYOUT_REGION_SPLIT: "perc.ui.design.modern@Split region",
+  LAYOUT_REGION_SPLIT_ARIA:
+    "perc.ui.design.modern@Split region {0} with a new sibling region",
+  LAYOUT_REGION_KEYBOARD_HINT:
+    "perc.ui.design.modern@Keyboard on a focused region: Alt+Arrow reorders or nests/outdents, S splits, Delete removes.",
+  LAYOUT_DRAWER_TITLE: "perc.ui.design.modern@Widget properties",
+  LAYOUT_DRAWER_CLOSE: "perc.ui.design.modern@Close",
+  LAYOUT_DRAWER_CLOSE_ARIA:
+    "perc.ui.design.modern@Close widget properties drawer",
+  LAYOUT_DRAWER_DISPLAY_OPTIONS:
+    "perc.ui.design.modern@Display options",
+  LAYOUT_DRAWER_BINDINGS: "perc.ui.design.modern@Bindings",
+  LAYOUT_DRAWER_REGION: "perc.ui.design.modern@Region",
+  LAYOUT_DRAWER_POSITION: "perc.ui.design.modern@Position",
+  LAYOUT_DRAWER_WIDGET_ID: "perc.ui.design.modern@Widget id",
+  LAYOUT_DRAWER_TYPE: "perc.ui.design.modern@Widget type",
+  LAYOUT_DRAWER_EDITABLE_BINDINGS:
+    "perc.ui.design.modern@Editable property bindings",
+  LAYOUT_DRAWER_NO_BINDINGS:
+    "perc.ui.design.modern@No property bindings configured.",
+  LAYOUT_DRAWER_READONLY:
+    "perc.ui.design.modern@Read-only — layout changes are disabled.",
   LAYOUT_UNDO: "perc.ui.design.modern@Undo",
   LAYOUT_REDO: "perc.ui.design.modern@Redo",
   LAYOUT_UNDO_ARIA: "perc.ui.design.modern@Undo last layout change",

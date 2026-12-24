@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   extractRestErrorMessage,
   isApiError,
@@ -28,6 +28,7 @@ import {
   savePageTemplateLayout,
 } from "../api/design/pageTemplateLayoutApi";
 import type {
+  FlatRegionRow,
   LayoutPropertyRow,
   LayoutRegion,
   LayoutThemeOption,
@@ -37,6 +38,7 @@ import type {
   PageTemplateLayout,
 } from "../api/design/types";
 import { catalogColors } from "../developer/catalogStyles";
+import { LayoutCanvas } from "./LayoutCanvas";
 import { DESIGN_MSG } from "./messages";
 import { PageTemplateStylePreviewPanel } from "./PageTemplateStylePreviewPanel";
 import type { TemplatePreviewViewportId } from "./pageTemplateStylePreview";
@@ -48,6 +50,10 @@ import {
   canRemoveRegion,
   canUndoLayoutHistory,
   canvasSelectionsEqual,
+  canNestRegion,
+  canOutdentRegion,
+  canReorderRegion,
+  canSplitRegion,
   cloneLayout,
   createLayoutHistory,
   flattenRegions,
@@ -63,6 +69,15 @@ import {
   removeWidgetProperty,
   resolveCanvasSelection,
   undoLayoutHistory,
+  layoutsEqual,
+  locateWidget,
+  moveRegion,
+  moveWidgetToRegion,
+  nestRegion,
+  outdentRegion,
+  previousSiblingRegionPath,
+  reorderRegion,
+  splitRegion,
   updateRegionCssClass,
   updateWidget,
   updateWidgetProperty,
@@ -71,8 +86,12 @@ import {
   widgetsForRegion,
   type LayoutCanvasSelection,
   type LayoutHistory,
+  type RegionDropPosition,
+  type RegionSplitDirection,
   type WidgetPropertyListName,
 } from "./pageTemplateLayoutModel";
+import { WidgetPalette } from "./WidgetPalette";
+import { WidgetPropertiesDrawer } from "./WidgetPropertiesDrawer";
 
 function editorErrMsg(err: unknown, fallback: string): string {
   if (isSessionRedirectError(err)) return DESIGN_MSG.SESSION_REDIRECT;
@@ -183,6 +202,19 @@ export function PageTemplateLayoutEditor({
   const [selectedWidgetByRegion, setSelectedWidgetByRegion] = useState<
     Record<string, string>
   >({});
+  // Pending keyboard cross-region move destination per tree widget card
+  // (`${regionId}:${widgetIndex}`); cleared after the move applies (#8964
+  // round 3 — moveWidgetToRegion was drag-only, breaking FR-012).
+  const [widgetMoveDestinationByWidget, setWidgetMoveDestinationByWidget] =
+    useState<Record<string, string>>({});
+  // Focus-restore target for keyboard region mutations (Alt+Arrow/S/Delete):
+  // row elements are keyed by path, so a reorder/nest/outdent remounts the
+  // focused node and focus would otherwise fall back to <body>.
+  const regionFocusTargetRef = useRef<{
+    regionId: string;
+    index: number;
+  } | null>(null);
+  const regionTreeRef = useRef<HTMLDivElement | null>(null);
   const [history, setHistory] = useState<LayoutHistory | null>(null);
   const [selectedCanvas, setSelectedCanvas] =
     useState<LayoutCanvasSelection | null>(null);
@@ -192,6 +224,10 @@ export function PageTemplateLayoutEditor({
     useState<TemplatePreviewViewportId>("desktop");
   const [previewCustomWidth, setPreviewCustomWidth] = useState("1024");
   const [themePreviewEnabled, setThemePreviewEnabled] = useState(true);
+  const [selectedRegionId, setSelectedRegionId] = useState<string | null>(null);
+  const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null);
+  const [paletteQuery, setPaletteQuery] = useState("");
+  const [paletteDefinitionId, setPaletteDefinitionId] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -205,12 +241,17 @@ export function PageTemplateLayoutEditor({
     setThemes([]);
     setWidgetOptions([]);
     setSelectedWidgetByRegion({});
+    setWidgetMoveDestinationByWidget({});
     setHistory(null);
     setSelectedCanvas(null);
     setHoveredCanvas(null);
     setPreviewViewport("desktop");
     setPreviewCustomWidth("1024");
     setThemePreviewEnabled(true);
+    setSelectedRegionId(null);
+    setSelectedWidgetId(null);
+    setPaletteQuery("");
+    setPaletteDefinitionId("");
 
     const themesPromise = listLayoutThemes().catch(() => [] as LayoutThemeOption[]);
     const widgetsPromise = listLayoutWidgets().catch(() => [] as LayoutWidgetOption[]);
@@ -222,6 +263,9 @@ export function PageTemplateLayoutEditor({
         setHistory(createLayoutHistory(loaded));
         setThemes(themeList);
         setWidgetOptions(widgetList);
+        setSelectedRegionId(
+          flattenRegions(loaded.rootRegion)[0]?.region.regionId ?? null,
+        );
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(editorErrMsg(e, DESIGN_MSG.LAYOUT_LOAD_ERROR));
@@ -252,6 +296,49 @@ export function PageTemplateLayoutEditor({
     () => new Set(widgetOptions.map((option) => option.id)),
     [widgetOptions],
   );
+  const selectedWidgetLocation = useMemo(
+    () =>
+      layout && selectedWidgetId
+        ? locateWidget(layout, selectedWidgetId)
+        : null,
+    [layout, selectedWidgetId],
+  );
+  const drawerRegionPath = useMemo(() => {
+    if (!selectedWidgetLocation) return [];
+    return (
+      flatRegions.find(
+        (row) => row.region.regionId === selectedWidgetLocation.regionId,
+      )?.path ?? []
+    );
+  }, [flatRegions, selectedWidgetLocation]);
+  const liveIssues = useMemo(() => {
+    if (!layout) return [];
+    return validatePageTemplateLayout(
+      layout,
+      knownWidgetIds.size > 0 ? knownWidgetIds : undefined,
+    ).issues;
+  }, [layout, knownWidgetIds]);
+  const drawerErrors = selectedWidgetLocation
+    ? issuesForWidget(
+        liveIssues,
+        drawerRegionPath,
+        selectedWidgetLocation.widgetIndex,
+      )
+    : [];
+
+  // Drop stale canvas/tree selections when a mutation removes the target.
+  useEffect(() => {
+    if (!layout) return;
+    const ids = new Set(
+      flattenRegions(layout.rootRegion).map((row) => row.region.regionId),
+    );
+    if (selectedRegionId && !ids.has(selectedRegionId)) {
+      setSelectedRegionId(null);
+    }
+    if (selectedWidgetId && !locateWidget(layout, selectedWidgetId)) {
+      setSelectedWidgetId(null);
+    }
+  }, [layout, selectedRegionId, selectedWidgetId]);
 
   function patchLayout(
     updater: (current: PageTemplateLayout) => PageTemplateLayout,
@@ -297,6 +384,10 @@ export function PageTemplateLayoutEditor({
 
   function selectCanvas(selection: LayoutCanvasSelection): void {
     setSelectedCanvas(selection);
+    setSelectedRegionId(selection.regionId);
+    if (selection.kind === "widget" && selection.widgetId) {
+      setSelectedWidgetId(selection.widgetId);
+    }
   }
 
   function hoverCanvas(selection: LayoutCanvasSelection | null): void {
@@ -365,6 +456,237 @@ export function PageTemplateLayoutEditor({
     if (!definitionId) return;
     patchLayout((current) => addWidget(current, regionId, definitionId));
     setSelectedWidgetByRegion((prev) => ({ ...prev, [regionId]: "" }));
+  }
+
+  function handlePaletteAdd(): void {
+    if (!selectedRegionId || !paletteDefinitionId) return;
+    const definitionId = paletteDefinitionId;
+    const regionId = selectedRegionId;
+    patchLayout((current) => addWidget(current, regionId, definitionId));
+    setPaletteDefinitionId("");
+  }
+
+  function handleSplitRegion(
+    path: readonly number[],
+    direction: RegionSplitDirection,
+  ): void {
+    patchLayout((current) => splitRegion(current, path, direction));
+  }
+
+  function handleRemoveRegion(path: readonly number[]): void {
+    patchLayout((current) => removeRegion(current, path));
+  }
+
+  function handleDropRegion(
+    fromPath: readonly number[],
+    targetPath: readonly number[],
+    position: RegionDropPosition,
+  ): void {
+    patchLayout((current) => moveRegion(current, fromPath, targetPath, position));
+  }
+
+  function handleDropNewRegion(
+    targetPath: readonly number[],
+    position: RegionDropPosition,
+    direction: RegionSplitDirection,
+  ): void {
+    patchLayout((current) =>
+      position === "inside"
+        ? addChildRegion(current, targetPath, direction)
+        : splitRegion(
+            current,
+            targetPath,
+            direction,
+            position === "before" ? "before" : "after",
+          ),
+    );
+  }
+
+  function handleDropWidgetDefinition(
+    regionId: string,
+    definitionId: string,
+  ): void {
+    setSelectedRegionId(regionId);
+    patchLayout((current) => addWidget(current, regionId, definitionId));
+  }
+
+  function handleDropWidgetMove(
+    fromRegionId: string,
+    fromIndex: number,
+    toRegionId: string,
+  ): void {
+    setSelectedRegionId(toRegionId);
+    patchLayout((current) =>
+      moveWidgetToRegion(current, fromRegionId, fromIndex, toRegionId),
+    );
+  }
+
+  /**
+   * Keyboard equivalent of the canvas widget drag-move (Spec 998 FR-002
+   * "reorder widgets across/within regions" + FR-012 keyboard-only; issue
+   * #8964 acceptance "drop widgets onto regions via pointer or keyboard"):
+   * the tree widget card's destination select + move button calls the same
+   * {@link moveWidgetToRegion}, preserving the widget's id/name/bindings.
+   * Selection follows the widget to its destination index, the move is
+   * announced via the role=status notice, and focus is restored to the
+   * destination region treeitem (the source card unmounts on commit).
+   */
+  function handleKeyboardWidgetMoveToRegion(
+    fromRegionId: string,
+    fromIndex: number,
+    toRegionId: string,
+  ): void {
+    if (!layout || disabled) return;
+    const widget = widgetsForRegion(layout, fromRegionId)[fromIndex];
+    if (!widget || fromRegionId === toRegionId) return;
+    const next = moveWidgetToRegion(
+      layout,
+      fromRegionId,
+      fromIndex,
+      toRegionId,
+    );
+    if (next === layout) return;
+    const destinationIndex = widgetsForRegion(layout, toRegionId).length;
+    const destinationRow = flatRegions.find(
+      (row) => row.region.regionId === toRegionId,
+    );
+    if (destinationRow) queueRegionFocus(destinationRow);
+    patchLayout(() => next);
+    setSelectedRegionId(toRegionId);
+    setSelectedWidgetId(widget.id ? widget.id : null);
+    setSelectedCanvas(
+      widgetCanvasSelection(
+        toRegionId,
+        destinationIndex,
+        widget.id ? widget.id : undefined,
+      ),
+    );
+    setWidgetMoveDestinationByWidget((prev) => {
+      const key = `${fromRegionId}:${fromIndex}`;
+      if (!(key in prev)) return prev;
+      const nextByWidget = { ...prev };
+      delete nextByWidget[key];
+      return nextByWidget;
+    });
+    // After patchLayout, whose notice reset would otherwise clear this.
+    setNotice(
+      DESIGN_MSG.LAYOUT_WIDGET_MOVED_TO_REGION.replace(
+        "{0}",
+        widget.name || widget.definitionId || "widget",
+      ).replace("{1}", toRegionId),
+    );
+  }
+
+  function selectRegion(regionId: string | null): void {
+    setSelectedRegionId(regionId);
+    setSelectedCanvas(
+      regionId ? regionCanvasSelection(regionId) : null,
+    );
+  }
+
+  function selectWidget(widgetId: string): void {
+    setSelectedWidgetId(widgetId || null);
+    if (widgetId && layout) {
+      const location = locateWidget(layout, widgetId);
+      if (location) {
+        setSelectedCanvas(
+          widgetCanvasSelection(
+            location.regionId,
+            location.widgetIndex,
+            widgetId,
+          ),
+        );
+      }
+    }
+  }
+
+  function queueRegionFocus(row: FlatRegionRow): void {
+    regionFocusTargetRef.current = {
+      regionId: row.region.regionId,
+      index: flatIndexByRegionId.get(row.region.regionId) ?? 0,
+    };
+  }
+
+  // Restore focus to the mutated region's treeitem after the layout commit.
+  // Falls back to the same flat index (clamped) when the region was removed.
+  useEffect(() => {
+    const target = regionFocusTargetRef.current;
+    if (!target) return;
+    regionFocusTargetRef.current = null;
+    const tree = regionTreeRef.current;
+    if (!tree) return;
+    const items = Array.from(
+      tree.querySelectorAll<HTMLElement>("[data-region-id]"),
+    );
+    const byId = items.find(
+      (element) => element.dataset.regionId === target.regionId,
+    );
+    const element =
+      byId ?? items[Math.min(target.index, items.length - 1)];
+    element?.focus();
+  }, [layout]);
+
+  /**
+   * Apply a keyboard region mutation, queueing the post-commit focus restore
+   * ONLY when the mutation actually applies. Queueing before the no-op check
+   * leaked the target: {@link patchLayout} early-returns on {@code next ===
+   * layout} (boundary Alt+Arrow, refused split/Delete), so the restore effect
+   * never fired and the stale target yanked focus on the next unrelated commit.
+   */
+  function applyKeyMutation(
+    row: FlatRegionRow,
+    mutate: (current: PageTemplateLayout) => PageTemplateLayout,
+  ): void {
+    if (!layout) return;
+    const next = mutate(layout);
+    if (next === layout) return;
+    queueRegionFocus(row);
+    patchLayout(() => next);
+  }
+
+  function handleRegionKeyDown(
+    event: React.KeyboardEvent<HTMLDivElement>,
+    row: FlatRegionRow,
+  ): void {
+    if (disabled) return;
+    if (event.target !== event.currentTarget) return;
+    const { key, altKey, ctrlKey, metaKey } = event;
+    if (altKey && key === "ArrowUp") {
+      event.preventDefault();
+      applyKeyMutation(row, (current) => reorderRegion(current, row.path, -1));
+      return;
+    }
+    if (altKey && key === "ArrowDown") {
+      event.preventDefault();
+      applyKeyMutation(row, (current) => reorderRegion(current, row.path, 1));
+      return;
+    }
+    if (altKey && key === "ArrowRight") {
+      event.preventDefault();
+      if (!layout) return;
+      const previous = previousSiblingRegionPath(layout, row.path);
+      if (!previous) return;
+      applyKeyMutation(row, (current) =>
+        nestRegion(current, row.path, previous),
+      );
+      return;
+    }
+    if (altKey && key === "ArrowLeft") {
+      event.preventDefault();
+      applyKeyMutation(row, (current) => outdentRegion(current, row.path));
+      return;
+    }
+    if (!altKey && !ctrlKey && !metaKey && (key === "s" || key === "S")) {
+      event.preventDefault();
+      applyKeyMutation(row, (current) =>
+        splitRegion(current, row.path, "horizontal"),
+      );
+      return;
+    }
+    if (key === "Delete" || key === "Backspace") {
+      event.preventDefault();
+      applyKeyMutation(row, (current) => removeRegion(current, row.path));
+    }
   }
 
   async function handleSave(): Promise<void> {
@@ -512,156 +834,6 @@ export function PageTemplateLayoutEditor({
         >
           {DESIGN_MSG.LAYOUT_PROPERTY_ADD}
         </button>
-      </div>
-    );
-  }
-
-  /**
-   * In-page visual preview canvas (T005): nested region boxes mirroring the
-   * region tree. Selection/hover state is shared with the structured tree
-   * below, so interacting with either view highlights the other immediately.
-   * The shared iframe postMessage engine (Spec 998 T003 / #8962) can replace
-   * this structured preview with a rendered-page iframe once it merges,
-   * without changing the selection model.
-   */
-  function renderCanvasRegion(
-    region: LayoutRegion,
-    depth: number,
-    parentSelection: LayoutCanvasSelection | null = null,
-  ): React.ReactElement {
-    const flatIndex = flatIndexByRegionId.get(region.regionId);
-    const widgets = layout ? widgetsForRegion(layout, region.regionId) : [];
-    const regionSel = regionCanvasSelection(region.regionId);
-    const isSelected = canvasSelectionsEqual(selectedCanvas, regionSel);
-    const isHovered = canvasSelectionsEqual(hoveredCanvas, regionSel);
-    const childRegions = region.children.filter(
-      (child): child is Extract<typeof child, { kind: "region" }> =>
-        child.kind === "region",
-    );
-    return (
-      <div
-        key={`${region.regionId}-${depth}`}
-        data-testid={
-          flatIndex !== undefined
-            ? `design-layout-canvas-region-${flatIndex}`
-            : undefined
-        }
-        data-selected={isSelected || undefined}
-        data-hovered={isHovered || undefined}
-        style={{
-          border: `1px solid ${catalogColors.softBorder}`,
-          borderRadius: "6px",
-          padding: "8px",
-          marginTop: depth === 0 ? 0 : "8px",
-          marginLeft: depth === 0 ? 0 : "12px",
-          background: isSelected ? "#ebf4ff" : "#fff",
-          outline: isSelected
-            ? `2px solid ${catalogColors.accent}`
-            : isHovered
-              ? `2px dashed ${catalogColors.accent}`
-              : "none",
-          outlineOffset: "1px",
-        }}
-        onMouseEnter={() => hoverCanvas(regionSel)}
-        onMouseLeave={() => hoverCanvas(parentSelection)}
-      >
-        <button
-          type="button"
-          data-testid={
-            flatIndex !== undefined
-              ? `design-layout-canvas-region-select-${flatIndex}`
-              : undefined
-          }
-          aria-label={DESIGN_MSG.LAYOUT_CANVAS_REGION_ARIA.replace(
-            "{0}",
-            region.regionId,
-          )}
-          aria-pressed={isSelected}
-          onClick={() => selectCanvas(regionSel)}
-          onFocus={() => hoverCanvas(regionSel)}
-          onBlur={() => hoverCanvas(null)}
-          style={{
-            background: "transparent",
-            border: "none",
-            padding: 0,
-            font: "inherit",
-            fontWeight: 600,
-            cursor: "pointer",
-            textAlign: "left",
-          }}
-        >
-          <code>{region.regionId}</code>
-          {region.cssClass ? (
-            <span
-              style={{
-                fontWeight: 400,
-                color: catalogColors.muted,
-                marginLeft: "6px",
-              }}
-            >
-              .{region.cssClass}
-            </span>
-          ) : null}
-        </button>
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "6px",
-            marginTop: "6px",
-          }}
-        >
-          {widgets.map((widget, widgetIndex) => {
-            const widgetSel = widgetCanvasSelection(
-              region.regionId,
-              widgetIndex,
-              widget.id ? widget.id : undefined,
-            );
-            const widgetSelected = canvasSelectionsEqual(selectedCanvas, widgetSel);
-            const widgetHovered = canvasSelectionsEqual(hoveredCanvas, widgetSel);
-            return (
-              <button
-                key={`${widget.id || "w"}-${widgetIndex}`}
-                type="button"
-                data-testid={
-                  flatIndex !== undefined
-                    ? `design-layout-canvas-widget-${flatIndex}-${widgetIndex}`
-                    : undefined
-                }
-                data-selected={widgetSelected || undefined}
-                data-hovered={widgetHovered || undefined}
-                aria-label={DESIGN_MSG.LAYOUT_CANVAS_WIDGET_ARIA.replace(
-                  "{0}",
-                  widget.name || widget.definitionId || "widget",
-                ).replace("{1}", region.regionId)}
-                aria-pressed={widgetSelected}
-                onClick={() => selectCanvas(widgetSel)}
-                onFocus={() => hoverCanvas(widgetSel)}
-                onBlur={() => hoverCanvas(null)}
-                onMouseEnter={() => hoverCanvas(widgetSel)}
-                onMouseLeave={() => hoverCanvas(regionSel)}
-                style={{
-                  background: widgetSelected ? "#dbeafe" : "#f7fafc",
-                  border: `1px solid ${catalogColors.softBorder}`,
-                  borderRadius: "4px",
-                  padding: "3px 8px",
-                  cursor: "pointer",
-                  font: "inherit",
-                  fontSize: "0.85rem",
-                  outline: widgetHovered
-                    ? `2px dashed ${catalogColors.accent}`
-                    : "none",
-                  outlineOffset: "1px",
-                }}
-              >
-                {widget.name || widget.definitionId || "(widget)"}
-              </button>
-            );
-          })}
-        </div>
-        {childRegions.map((child) =>
-          renderCanvasRegion(child.region, depth + 1, regionSel),
-        )}
       </div>
     );
   }
@@ -867,25 +1039,70 @@ export function PageTemplateLayoutEditor({
               marginBottom: "18px",
             }}
           >
-            <section data-testid="design-layout-canvas">
-              <h3 style={{ fontSize: "1rem" }}>{DESIGN_MSG.LAYOUT_CANVAS}</h3>
-              <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                {DESIGN_MSG.LAYOUT_CANVAS_HINT}
-              </p>
-              <div data-testid="design-layout-canvas-root">
-                {layout.rootRegion.children
-                  .filter(
-                    (child): child is Extract<typeof child, { kind: "region" }> =>
-                      child.kind === "region",
-                  )
-                  .map((child) => renderCanvasRegion(child.region, 0))}
-              </div>
-            </section>
+          <WidgetPalette
+            options={widgetOptions}
+            query={paletteQuery}
+            onQueryChange={setPaletteQuery}
+            selectedDefinitionId={paletteDefinitionId}
+            onSelectDefinition={setPaletteDefinitionId}
+            disabled={disabled}
+            selectedRegionId={selectedRegionId || ""}
+            onAddToSelectedRegion={handlePaletteAdd}
+          />
 
-            <section data-testid="design-layout-regions">
+          <LayoutCanvas
+            layout={layout}
+            flatRegions={flatRegions}
+            widgetOptions={widgetOptions}
+            selectedRegionId={selectedRegionId || ""}
+            selectedWidgetId={selectedWidgetId || ""}
+            disabled={disabled}
+            onSelectRegion={selectRegion}
+            onSelectWidget={selectWidget}
+            onDropRegion={handleDropRegion}
+            onDropNewRegion={handleDropNewRegion}
+            onDropWidgetDefinition={handleDropWidgetDefinition}
+            onDropWidgetMove={handleDropWidgetMove}
+            onSplitRegion={handleSplitRegion}
+            onRemoveRegion={handleRemoveRegion}
+            hoveredRegionId={
+              hoveredCanvas?.kind === "region" ? hoveredCanvas.regionId : ""
+            }
+            hoveredWidgetId={
+              hoveredCanvas?.kind === "widget"
+                ? (hoveredCanvas.widgetId ?? "")
+                : ""
+            }
+            onHoverRegion={(regionId) =>
+              hoverCanvas(regionId ? regionCanvasSelection(regionId) : null)
+            }
+            onHoverWidget={(widget) =>
+              hoverCanvas(
+                widget
+                  ? widgetCanvasSelection(
+                      widget.regionId,
+                      widget.widgetIndex,
+                      widget.widgetId,
+                    )
+                  : null,
+              )
+            }
+          />
+
+          <section
+            data-testid="design-layout-regions"
+            style={{ marginBottom: "18px" }}
+          >
+
             <h3 style={{ fontSize: "1rem" }}>{DESIGN_MSG.LAYOUT_REGIONS}</h3>
             <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
               {DESIGN_MSG.LAYOUT_REGIONS_HINT}
+            </p>
+            <p
+              data-testid="design-layout-regions-keyboard-hint"
+              style={{ color: catalogColors.muted, fontSize: "0.85rem" }}
+            >
+              {DESIGN_MSG.LAYOUT_REGION_KEYBOARD_HINT}
             </p>
             {widgetOptions.length === 0 ? (
               <div
@@ -896,6 +1113,7 @@ export function PageTemplateLayoutEditor({
               </div>
             ) : null}
 
+            <div role="tree" aria-label={DESIGN_MSG.LAYOUT_REGIONS} ref={regionTreeRef}>
             {flatRegions.map((row, regionIndex) => {
               const region = row.region;
               const widgets = widgetsForRegion(layout, region.regionId);
@@ -903,20 +1121,38 @@ export function PageTemplateLayoutEditor({
               const selectedWidget =
                 selectedWidgetByRegion[region.regionId] || "";
               const regionSel = regionCanvasSelection(region.regionId);
-              const regionSelected = canvasSelectionsEqual(
-                selectedCanvas,
-                regionSel,
-              );
+              const regionSelected =
+                canvasSelectionsEqual(selectedCanvas, regionSel) ||
+                selectedRegionId === region.regionId;
               const regionHovered = canvasSelectionsEqual(
                 hoveredCanvas,
                 regionSel,
               );
+              const previousSibling = previousSiblingRegionPath(
+                layout,
+                row.path,
+              );
+              const canNestIntoPrevious =
+                previousSibling !== null &&
+                canNestRegion(layout, row.path, previousSibling);
               return (
                 <div
                   key={row.path.join("-")}
                   data-testid={`design-layout-region-${regionIndex}`}
                   data-selected={regionSelected || undefined}
                   data-hovered={regionHovered || undefined}
+                  role="treeitem"
+                  aria-level={row.depth + 1}
+                  aria-selected={selectedRegionId === region.regionId}
+                  aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowRight Alt+ArrowLeft S Delete"
+                  tabIndex={0}
+                  data-region-id={region.regionId}
+                  onFocus={() => {
+                    selectRegion(region.regionId);
+                    hoverCanvas(regionSel);
+                  }}
+                  onClick={() => selectRegion(region.regionId)}
+                  onKeyDown={(event) => handleRegionKeyDown(event, row)}
                   style={{
                     ...cardStyle,
                     marginLeft: `${row.depth * 16}px`,
@@ -929,7 +1165,6 @@ export function PageTemplateLayoutEditor({
                   }}
                   onMouseEnter={() => hoverCanvas(regionSel)}
                   onMouseLeave={() => hoverCanvas(null)}
-                  onFocus={() => hoverCanvas(regionSel)}
                 >
                   <div
                     style={{
@@ -995,7 +1230,96 @@ export function PageTemplateLayoutEditor({
                     />
                   </div>
 
-                  <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
+                  <div
+                    style={{
+                      marginTop: 10,
+                      display: "flex",
+                      gap: 8,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <ActionButton
+                      testId={`design-layout-region-up-${regionIndex}`}
+                      ariaLabel={DESIGN_MSG.LAYOUT_REGION_MOVE_UP_ARIA.replace(
+                        "{0}",
+                        region.regionId,
+                      )}
+                      disabled={
+                        disabled || !canReorderRegion(layout, row.path, -1)
+                      }
+                      onClick={() =>
+                        patchLayout((current) =>
+                          reorderRegion(current, row.path, -1),
+                        )
+                      }
+                    >
+                      {DESIGN_MSG.LAYOUT_REGION_MOVE_UP}
+                    </ActionButton>
+                    <ActionButton
+                      testId={`design-layout-region-down-${regionIndex}`}
+                      ariaLabel={DESIGN_MSG.LAYOUT_REGION_MOVE_DOWN_ARIA.replace(
+                        "{0}",
+                        region.regionId,
+                      )}
+                      disabled={
+                        disabled || !canReorderRegion(layout, row.path, 1)
+                      }
+                      onClick={() =>
+                        patchLayout((current) =>
+                          reorderRegion(current, row.path, 1),
+                        )
+                      }
+                    >
+                      {DESIGN_MSG.LAYOUT_REGION_MOVE_DOWN}
+                    </ActionButton>
+                    <ActionButton
+                      testId={`design-layout-region-nest-${regionIndex}`}
+                      ariaLabel={DESIGN_MSG.LAYOUT_REGION_NEST_ARIA.replace(
+                        "{0}",
+                        region.regionId,
+                      )}
+                      disabled={disabled || !canNestIntoPrevious}
+                      onClick={() => {
+                        if (!previousSibling) return;
+                        patchLayout((current) =>
+                          nestRegion(current, row.path, previousSibling),
+                        );
+                      }}
+                    >
+                      {DESIGN_MSG.LAYOUT_REGION_NEST}
+                    </ActionButton>
+                    <ActionButton
+                      testId={`design-layout-region-outdent-${regionIndex}`}
+                      ariaLabel={DESIGN_MSG.LAYOUT_REGION_OUTDENT_ARIA.replace(
+                        "{0}",
+                        region.regionId,
+                      )}
+                      disabled={
+                        disabled || !canOutdentRegion(layout, row.path)
+                      }
+                      onClick={() =>
+                        patchLayout((current) =>
+                          outdentRegion(current, row.path),
+                        )
+                      }
+                    >
+                      {DESIGN_MSG.LAYOUT_REGION_OUTDENT}
+                    </ActionButton>
+                    <ActionButton
+                      testId={`design-layout-region-split-${regionIndex}`}
+                      ariaLabel={DESIGN_MSG.LAYOUT_REGION_SPLIT_ARIA.replace(
+                        "{0}",
+                        region.regionId,
+                      )}
+                      disabled={disabled || !canSplitRegion(layout, row.path)}
+                      onClick={() =>
+                        patchLayout((current) =>
+                          splitRegion(current, row.path, "horizontal"),
+                        )
+                      }
+                    >
+                      {DESIGN_MSG.LAYOUT_REGION_SPLIT}
+                    </ActionButton>
                     <ActionButton
                       testId={`design-layout-region-add-${regionIndex}`}
                       ariaLabel={DESIGN_MSG.LAYOUT_REGION_ADD_ARIA.replace(
@@ -1068,6 +1392,12 @@ export function PageTemplateLayoutEditor({
                         hoveredCanvas,
                         widgetSel,
                       );
+                      const widgetMoveKey = `${region.regionId}:${widgetIndex}`;
+                      const widgetMoveDestination =
+                        widgetMoveDestinationByWidget[widgetMoveKey] ?? "";
+                      const widgetMoveTargets = flatRegions.filter(
+                        (row) => row.region.regionId !== region.regionId,
+                      );
                       return (
                         <div
                           key={`${widget.id || "new"}-${widgetIndex}`}
@@ -1083,6 +1413,12 @@ export function PageTemplateLayoutEditor({
                                 ? `2px dashed ${catalogColors.accent}`
                                 : "none",
                             outlineOffset: "1px",
+                          }}
+                          onClick={(e) => {
+                            // Widget clicks must not bubble to the region
+                            // treeitem's selectRegion handler, which would
+                            // overwrite the widget canvas selection.
+                            e.stopPropagation();
                           }}
                           onMouseEnter={() => hoverCanvas(widgetSel)}
                           onMouseLeave={() => hoverCanvas(regionSel)}
@@ -1106,7 +1442,10 @@ export function PageTemplateLayoutEditor({
                               type="button"
                               data-testid={`design-layout-widget-select-${regionIndex}-${widgetIndex}`}
                               aria-pressed={widgetSelected}
-                              onClick={() => selectCanvas(widgetSel)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                selectCanvas(widgetSel);
+                              }}
                               style={{
                                 background: "transparent",
                                 border: "none",
@@ -1189,6 +1528,81 @@ export function PageTemplateLayoutEditor({
                               </ActionButton>
                             </div>
                           </div>
+                          {widgetMoveTargets.length > 0 ? (
+                            <div
+                              style={{
+                                display: "flex",
+                                gap: 8,
+                                alignItems: "flex-end",
+                                flexWrap: "wrap",
+                                marginTop: 8,
+                              }}
+                            >
+                              <div style={{ flex: "1 1 200px", maxWidth: 320 }}>
+                                <label
+                                  htmlFor={`design-layout-widget-move-region-${regionIndex}-${widgetIndex}`}
+                                  style={{
+                                    display: "block",
+                                    marginBottom: 4,
+                                    fontSize: "0.85rem",
+                                  }}
+                                >
+                                  {DESIGN_MSG.LAYOUT_WIDGET_MOVE_DESTINATION}
+                                </label>
+                                <select
+                                  id={`design-layout-widget-move-region-${regionIndex}-${widgetIndex}`}
+                                  data-testid={`design-layout-widget-move-region-${regionIndex}-${widgetIndex}`}
+                                  style={inputStyle}
+                                  value={widgetMoveDestination}
+                                  disabled={disabled}
+                                  onChange={(e) =>
+                                    setWidgetMoveDestinationByWidget((prev) => ({
+                                      ...prev,
+                                      [widgetMoveKey]: e.target.value,
+                                    }))
+                                  }
+                                >
+                                  <option value="">
+                                    {
+                                      DESIGN_MSG.LAYOUT_WIDGET_MOVE_DESTINATION_CHOOSE
+                                    }
+                                  </option>
+                                  {widgetMoveTargets.map((row) => (
+                                    <option
+                                      key={row.region.regionId}
+                                      value={row.region.regionId}
+                                    >
+                                      {row.region.regionId}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <ActionButton
+                                testId={`design-layout-widget-move-to-region-${regionIndex}-${widgetIndex}`}
+                                ariaLabel={DESIGN_MSG.LAYOUT_WIDGET_MOVE_TO_REGION_ARIA.replace(
+                                  "{0}",
+                                  widget.name ||
+                                    widget.definitionId ||
+                                    "widget",
+                                ).replace("{1}", widgetMoveDestination)}
+                                disabled={
+                                  disabled ||
+                                  !widgetMoveDestination ||
+                                  widgetMoveDestination === region.regionId
+                                }
+                                onClick={() => {
+                                  if (!widgetMoveDestination) return;
+                                  handleKeyboardWidgetMoveToRegion(
+                                    region.regionId,
+                                    widgetIndex,
+                                    widgetMoveDestination,
+                                  );
+                                }}
+                              >
+                                {DESIGN_MSG.LAYOUT_WIDGET_MOVE_TO_REGION}
+                              </ActionButton>
+                            </div>
+                          ) : null}
                           {widgetErrors.length > 0 ? (
                             <div
                               role="alert"
@@ -1404,8 +1818,22 @@ export function PageTemplateLayoutEditor({
                 </div>
               );
             })}
-            </section>
+            </div>
+          </section>
           </div>
+
+          {selectedWidgetLocation ? (
+            <WidgetPropertiesDrawer
+              regionId={selectedWidgetLocation.regionId}
+              widgetIndex={selectedWidgetLocation.widgetIndex}
+              widget={selectedWidgetLocation.widget}
+              widgetOptions={widgetOptions}
+              errors={drawerErrors}
+              disabled={disabled}
+              onClose={() => setSelectedWidgetId(null)}
+              onPatch={patchLayout}
+            />
+          ) : null}
 
           <div style={{ display: "flex", gap: 8 }}>
             <ActionButton

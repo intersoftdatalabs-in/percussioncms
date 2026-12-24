@@ -1,0 +1,543 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import React from "react";
+import type {
+  FlatRegionRow,
+  LayoutRegion,
+  LayoutRegionChild,
+  LayoutWidgetOption,
+  PageTemplateLayout,
+} from "../api/design/types";
+import { catalogColors } from "../developer/catalogStyles";
+import {
+  encodeLayoutDrag,
+  NEW_REGION_DRAG_MIME,
+  readLayoutDrag,
+  REGION_DRAG_MIME,
+  WIDGET_MOVE_DRAG_MIME,
+} from "./layoutDragDrop";
+import { DESIGN_MSG } from "./messages";
+import {
+  canRemoveRegion,
+  canSplitRegion,
+  regionPathKey,
+  widgetsForRegion,
+  type RegionDropPosition,
+  type RegionSplitDirection,
+} from "./pageTemplateLayoutModel";
+
+export interface LayoutCanvasProps {
+  layout: PageTemplateLayout;
+  flatRegions: readonly FlatRegionRow[];
+  widgetOptions: readonly LayoutWidgetOption[];
+  selectedRegionId: string;
+  selectedWidgetId: string;
+  disabled: boolean;
+  onSelectRegion: (regionId: string) => void;
+  onSelectWidget: (widgetId: string) => void;
+  onDropRegion: (
+    fromPath: readonly number[],
+    targetPath: readonly number[],
+    position: RegionDropPosition,
+  ) => void;
+  onDropNewRegion: (
+    targetPath: readonly number[],
+    position: RegionDropPosition,
+    direction: RegionSplitDirection,
+  ) => void;
+  onDropWidgetDefinition: (regionId: string, definitionId: string) => void;
+  onDropWidgetMove: (
+    fromRegionId: string,
+    fromIndex: number,
+    toRegionId: string,
+  ) => void;
+  onSplitRegion: (
+    path: readonly number[],
+    direction: RegionSplitDirection,
+  ) => void;
+  onRemoveRegion: (path: readonly number[]) => void;
+  /** Region id currently hovered (shared with the region tree), if any. */
+  hoveredRegionId?: string;
+  /** Widget id currently hovered (shared with the region tree), if any. */
+  hoveredWidgetId?: string;
+  onHoverRegion?: (regionId: string | null) => void;
+  onHoverWidget?: (
+    widget: {
+      regionId: string;
+      widgetIndex: number;
+      widgetId?: string;
+    } | null,
+  ) => void;
+}
+
+const zoneStyle: React.CSSProperties = {
+  minHeight: 8,
+  borderRadius: 3,
+  border: `1px dashed ${catalogColors.softBorder}`,
+  margin: "4px 0",
+};
+
+const canvasButtonStyle: React.CSSProperties = {
+  padding: "2px 6px",
+  border: `1px solid ${catalogColors.softBorder}`,
+  borderRadius: 4,
+  background: "transparent",
+  color: catalogColors.text,
+  cursor: "pointer",
+  font: "inherit",
+  fontSize: "0.8rem",
+};
+
+/**
+ * Visual layout canvas for CM1 page templates (Spec 998 T007/T008, #8964).
+ * Nested region boxes mirror the region tree; region drags reorder/nest/split
+ * via drop zones, palette widgets drop onto a region, and clicking a widget
+ * opens the contextual properties drawer. Every drag has a keyboard
+ * equivalent in {@code PageTemplateLayoutEditor}'s region tree.
+ */
+export function LayoutCanvas({
+  layout,
+  flatRegions,
+  widgetOptions,
+  selectedRegionId,
+  selectedWidgetId,
+  disabled,
+  onSelectRegion,
+  onSelectWidget,
+  onDropRegion,
+  onDropNewRegion,
+  onDropWidgetDefinition,
+  onDropWidgetMove,
+  onSplitRegion,
+  onRemoveRegion,
+  hoveredRegionId = "",
+  hoveredWidgetId = "",
+  onHoverRegion,
+  onHoverWidget,
+}: LayoutCanvasProps): React.ReactElement {
+  const flatIndexByPath = new Map<string, number>();
+  flatRegions.forEach((row, index) => {
+    flatIndexByPath.set(regionPathKey(row.path), index);
+  });
+
+  function handleDrop(
+    event: React.DragEvent<HTMLDivElement>,
+    targetPath: readonly number[],
+    targetRegionId: string,
+    position: RegionDropPosition,
+  ): void {
+    event.preventDefault();
+    event.stopPropagation();
+    if (disabled) return;
+    const payload = readLayoutDrag(event.dataTransfer);
+    if (!payload) return;
+    if (payload.kind === "region") {
+      onDropRegion(payload.path, targetPath, position);
+    } else if (payload.kind === "new-region") {
+      onDropNewRegion(targetPath, position, payload.direction);
+    } else if (payload.kind === "widget" && position === "inside") {
+      onDropWidgetDefinition(targetRegionId, payload.definitionId);
+    } else if (payload.kind === "widget-move" && position === "inside") {
+      onDropWidgetMove(
+        payload.regionId,
+        payload.widgetIndex,
+        targetRegionId,
+      );
+    }
+  }
+
+  function dropZoneProps(
+    targetPath: readonly number[],
+    targetRegionId: string,
+    position: RegionDropPosition,
+    testId: string,
+    label: string,
+  ): React.HTMLAttributes<HTMLDivElement> & { "data-testid": string } {
+    return {
+      "data-testid": testId,
+      "aria-label": label,
+      onDragOver: (event: React.DragEvent<HTMLDivElement>) => {
+        if (disabled) return;
+        event.preventDefault();
+        event.stopPropagation();
+        // The dropEffect must intersect the source's effectAllowed or the
+        // browser silently rejects the drop before onDrop fires. Payload
+        // data is protected during dragover, but the MIME `types` list is
+        // readable: region/widget-move drags are move sources, while palette
+        // widgets and the new-region chip are copy sources. (An unconditional
+        // "move" here made every copy drop a no-op in a real browser.)
+        const transfer = event.dataTransfer;
+        if (transfer) {
+          const types = Array.from(transfer.types ?? []);
+          transfer.dropEffect =
+            types.includes(REGION_DRAG_MIME) ||
+            types.includes(WIDGET_MOVE_DRAG_MIME)
+              ? "move"
+              : "copy";
+        }
+      },
+      onDrop: (event: React.DragEvent<HTMLDivElement>) =>
+        handleDrop(event, targetPath, targetRegionId, position),
+    };
+  }
+
+  function renderRegion(
+    region: LayoutRegion,
+    path: readonly number[],
+    parentRegionId: string | null = null,
+  ): React.ReactElement {
+    const key = regionPathKey(path);
+    const flatIndex = flatIndexByPath.get(key) ?? -1;
+    const widgets = widgetsForRegion(layout, region.regionId);
+    const selected = selectedRegionId === region.regionId;
+    const hovered = hoveredRegionId === region.regionId;
+    const canSplit = canSplitRegion(layout, path);
+    const canRemove = canRemoveRegion(layout, path);
+
+    return (
+      <div key={key} style={{ marginBottom: 8 }}>
+        <div
+          {...dropZoneProps(
+            path,
+            region.regionId,
+            "before",
+            `design-layout-canvas-drop-${flatIndex}-before`,
+            DESIGN_MSG.LAYOUT_CANVAS_DROP_BEFORE.replace("{0}", region.regionId),
+          )}
+          style={zoneStyle}
+        />
+        <div
+          data-testid={`design-layout-canvas-region-${flatIndex}`}
+          data-region-id={region.regionId}
+          data-selected={selected || undefined}
+          data-hovered={hovered || undefined}
+          onMouseEnter={() => onHoverRegion?.(region.regionId)}
+          onMouseLeave={() => onHoverRegion?.(parentRegionId)}
+          aria-label={DESIGN_MSG.LAYOUT_CANVAS_REGION_ARIA.replace(
+            "{0}",
+            region.regionId,
+          )}
+          draggable={!disabled}
+          onDragStart={(event) => {
+            if (disabled) return;
+            event.stopPropagation();
+            event.dataTransfer?.setData(
+              REGION_DRAG_MIME,
+              encodeLayoutDrag({
+                kind: "region",
+                path: [...path],
+                regionId: region.regionId,
+              }),
+            );
+            if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+          }}
+          style={{
+            border: `1px solid ${
+              selected ? catalogColors.accent : catalogColors.softBorder
+            }`,
+            borderRadius: 6,
+            padding: 8,
+            background: selected ? "#f0f7ff" : "#fff",
+            // Tree->canvas hover must be visible, not only data-hovered:
+            // dashed accent outline mirrors the region tree convention.
+            outline:
+              hovered && !selected
+                ? `2px dashed ${catalogColors.accent}`
+                : "none",
+            outlineOffset: "1px",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              flexWrap: "wrap",
+            }}
+          >
+            <button
+              type="button"
+              data-testid={`design-layout-canvas-region-select-${flatIndex}`}
+              aria-label={DESIGN_MSG.LAYOUT_CANVAS_SELECT_REGION_ARIA.replace(
+                "{0}",
+                region.regionId,
+              )}
+              aria-pressed={selected}
+              onClick={(event) => {
+                event.stopPropagation();
+                onSelectRegion(region.regionId);
+              }}
+              style={{
+                ...canvasButtonStyle,
+                fontWeight: 600,
+              }}
+            >
+              {region.regionId}
+            </button>
+            <button
+              type="button"
+              draggable={!disabled}
+              data-testid={`design-layout-canvas-split-chip-${flatIndex}`}
+              aria-label={DESIGN_MSG.LAYOUT_CANVAS_NEW_REGION_ARIA}
+              disabled={disabled}
+              onDragStart={(event) => {
+                event.stopPropagation();
+                event.dataTransfer?.setData(
+                  NEW_REGION_DRAG_MIME,
+                  encodeLayoutDrag({
+                    kind: "new-region",
+                    direction: "horizontal",
+                  }),
+                );
+                if (event.dataTransfer) event.dataTransfer.effectAllowed = "copy";
+              }}
+              style={{ ...canvasButtonStyle, cursor: disabled ? "not-allowed" : "grab" }}
+            >
+              {DESIGN_MSG.LAYOUT_CANVAS_NEW_REGION}
+            </button>
+            <button
+              type="button"
+              data-testid={`design-layout-canvas-split-h-${flatIndex}`}
+              aria-label={DESIGN_MSG.LAYOUT_CANVAS_SPLIT_H_ARIA.replace(
+                "{0}",
+                region.regionId,
+              )}
+              disabled={disabled || !canSplit}
+              onClick={(event) => {
+                event.stopPropagation();
+                onSplitRegion(path, "horizontal");
+              }}
+              style={{ ...canvasButtonStyle, opacity: disabled || !canSplit ? 0.6 : 1 }}
+            >
+              {DESIGN_MSG.LAYOUT_CANVAS_SPLIT_H}
+            </button>
+            <button
+              type="button"
+              data-testid={`design-layout-canvas-split-v-${flatIndex}`}
+              aria-label={DESIGN_MSG.LAYOUT_CANVAS_SPLIT_V_ARIA.replace(
+                "{0}",
+                region.regionId,
+              )}
+              disabled={disabled || !canSplit}
+              onClick={(event) => {
+                event.stopPropagation();
+                onSplitRegion(path, "vertical");
+              }}
+              style={{ ...canvasButtonStyle, opacity: disabled || !canSplit ? 0.6 : 1 }}
+            >
+              {DESIGN_MSG.LAYOUT_CANVAS_SPLIT_V}
+            </button>
+            <button
+              type="button"
+              data-testid={`design-layout-canvas-remove-${flatIndex}`}
+              aria-label={DESIGN_MSG.LAYOUT_CANVAS_REMOVE_ARIA.replace(
+                "{0}",
+                region.regionId,
+              )}
+              disabled={disabled || !canRemove}
+              onClick={(event) => {
+                event.stopPropagation();
+                onRemoveRegion(path);
+              }}
+              style={{
+                ...canvasButtonStyle,
+                color: catalogColors.error,
+                opacity: disabled || !canRemove ? 0.6 : 1,
+              }}
+            >
+              {DESIGN_MSG.LAYOUT_CANVAS_REMOVE}
+            </button>
+          </div>
+
+          <div
+            {...dropZoneProps(
+              path,
+              region.regionId,
+              "inside",
+              `design-layout-canvas-drop-${flatIndex}-inside`,
+              DESIGN_MSG.LAYOUT_CANVAS_DROP_INSIDE.replace(
+                "{0}",
+                region.regionId,
+              ),
+            )}
+            style={{ marginTop: 8, minHeight: 24 }}
+          >
+            {widgets.length === 0 ? (
+              <div
+                data-testid={`design-layout-canvas-widgets-empty-${flatIndex}`}
+                style={{ color: catalogColors.empty, fontSize: "0.8rem" }}
+              >
+                {DESIGN_MSG.LAYOUT_WIDGETS_EMPTY}
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {widgets.map((widget, widgetIndex) => {
+                  const label =
+                    widget.name || widget.definitionId || `widget ${widgetIndex + 1}`;
+                  const widgetSelected =
+                    selectedWidgetId !== "" && selectedWidgetId === widget.id;
+                  const widgetHovered =
+                    hoveredWidgetId !== "" && hoveredWidgetId === widget.id;
+                  return (
+                    <button
+                      key={`${widget.id || "new"}-${widgetIndex}`}
+                      type="button"
+                      draggable={!disabled}
+                      data-selected={widgetSelected || undefined}
+                      data-hovered={widgetHovered || undefined}
+                      onMouseEnter={() =>
+                        onHoverWidget?.({
+                          regionId: region.regionId,
+                          widgetIndex,
+                          widgetId: widget.id ? widget.id : undefined,
+                        })
+                      }
+                      onMouseLeave={() => onHoverRegion?.(region.regionId)}
+                      onFocus={() =>
+                        onHoverWidget?.({
+                          regionId: region.regionId,
+                          widgetIndex,
+                          widgetId: widget.id ? widget.id : undefined,
+                        })
+                      }
+                      onBlur={() => onHoverRegion?.(region.regionId)}
+                      data-testid={`design-layout-canvas-widget-${flatIndex}-${widgetIndex}`}
+                      aria-label={DESIGN_MSG.LAYOUT_CANVAS_WIDGET_ARIA.replace(
+                        "{0}",
+                        label,
+                      ).replace("{1}", region.regionId)}
+                      aria-pressed={widgetSelected}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onSelectRegion(region.regionId);
+                        onSelectWidget(widget.id);
+                      }}
+                      onDragStart={(event) => {
+                        if (disabled) return;
+                        event.stopPropagation();
+                        event.dataTransfer?.setData(
+                          WIDGET_MOVE_DRAG_MIME,
+                          encodeLayoutDrag({
+                            kind: "widget-move",
+                            regionId: region.regionId,
+                            widgetIndex,
+                          }),
+                        );
+                        if (event.dataTransfer) {
+                          event.dataTransfer.effectAllowed = "move";
+                        }
+                      }}
+                      style={{
+                        padding: "4px 8px",
+                        border: `1px solid ${
+                          widgetSelected
+                            ? catalogColors.accent
+                            : catalogColors.softBorder
+                        }`,
+                        borderRadius: 4,
+                        background: widgetSelected ? "#e8f1fb" : "#f7fafc",
+                        color: catalogColors.text,
+                        cursor: disabled ? "not-allowed" : "pointer",
+                        font: "inherit",
+                        fontSize: "0.85rem",
+                        // Dashed accent outline makes tree->canvas widget
+                        // hover visible (mirrors the region tree cards).
+                        outline:
+                          widgetHovered && !widgetSelected
+                            ? `2px dashed ${catalogColors.accent}`
+                            : "none",
+                        outlineOffset: "1px",
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div
+            data-testid={`design-layout-canvas-children-${flatIndex}`}
+            style={{ marginTop: 8, marginLeft: 16 }}
+          >
+            {region.children.map((child: LayoutRegionChild, childIndex) =>
+              child.kind === "region"
+                ? renderRegion(
+                    child.region,
+                    [...path, childIndex],
+                    region.regionId,
+                  )
+                : null,
+            )}
+          </div>
+        </div>
+        <div
+          {...dropZoneProps(
+            path,
+            region.regionId,
+            "after",
+            `design-layout-canvas-drop-${flatIndex}-after`,
+            DESIGN_MSG.LAYOUT_CANVAS_DROP_AFTER.replace("{0}", region.regionId),
+          )}
+          style={zoneStyle}
+        />
+      </div>
+    );
+  }
+
+  const rootRegions = layout.rootRegion.children
+    .map((child, childIndex) => ({ child, childIndex }))
+    .filter(
+      (entry): entry is { child: { kind: "region"; region: LayoutRegion }; childIndex: number } =>
+        entry.child.kind === "region",
+    );
+
+  return (
+    <section
+      data-testid="design-layout-canvas"
+      aria-label={DESIGN_MSG.LAYOUT_CANVAS}
+      style={{ marginBottom: "18px" }}
+    >
+      <h3 style={{ fontSize: "1rem" }}>{DESIGN_MSG.LAYOUT_CANVAS}</h3>
+      <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+        {DESIGN_MSG.LAYOUT_CANVAS_HINT}
+      </p>
+      {rootRegions.length === 0 ? (
+        <div
+          data-testid="design-layout-canvas-empty"
+          style={{ color: catalogColors.empty, fontSize: "0.85rem" }}
+        >
+          {DESIGN_MSG.LAYOUT_WIDGETS_EMPTY}
+        </div>
+      ) : (
+        rootRegions.map(({ child, childIndex }) =>
+          renderRegion(child.region, [childIndex]),
+        )
+      )}
+      {widgetOptions.length === 0 ? (
+        <div
+          data-testid="design-layout-canvas-catalog-empty"
+          style={{ color: catalogColors.muted, fontSize: "0.85rem" }}
+        >
+          {DESIGN_MSG.LAYOUT_WIDGET_CATALOG_EMPTY}
+        </div>
+      ) : null}
+    </section>
+  );
+}

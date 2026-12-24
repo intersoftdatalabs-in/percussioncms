@@ -795,4 +795,304 @@ test.describe("Design page template layout editor (#8395)", () => {
     }
   });
 
+  test("searchable palette, keyboard region split, and widget properties drawer (#8964) @ui", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const marker = String(Date.now());
+    const templateName = `qa.layout.dnd.${marker}`;
+    let templateId = null;
+    try {
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const tab = page.locator('[data-testid="tab-design-page-templates"]');
+      await expect(tab).toBeVisible({ timeout: 15_000 });
+      await tab.click();
+      await expect(page.locator('[data-testid="design-layout-panel"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      if (await page.locator('[data-testid="design-layout-empty"]').isVisible()) {
+        test.skip(true, "No CM1 page templates installed on this QA cell");
+        return;
+      }
+
+      const fixture = await createWritableLayoutTemplate(page, templateName);
+      if (fixture.skip) {
+        test.skip(true, fixture.skip);
+        return;
+      }
+      templateId = fixture.templateId;
+
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const namedRow = page
+        .locator('tr[data-testid^="design-layout-row-"]')
+        .filter({ hasText: templateName });
+      await expect(namedRow).toHaveCount(1, { timeout: 20_000 });
+      await namedRow.locator('[data-testid^="design-layout-open-"]').click();
+      await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-palette"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-canvas"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      // Erlang-fix r5 (#8964): on open nothing is selected, so no canvas
+      // widget may render selected/pressed. (The empty-id-widget case is
+      // covered directly by LayoutCanvas.test.tsx; live fixture widgets
+      // carry server ids.)
+      await expect(
+        page.locator(
+          '[data-testid^="design-layout-canvas-widget-"][data-selected="true"]',
+        ),
+      ).toHaveCount(0);
+      await expect(
+        page.locator(
+          '[data-testid^="design-layout-canvas-widget-"][aria-pressed="true"]',
+        ),
+      ).toHaveCount(0);
+
+      // Searchable palette: filter narrows the list, then add to selected region.
+      const firstPaletteItem = page.locator(
+        '[data-testid="design-layout-palette-item-0"]',
+      );
+      await expect(firstPaletteItem).toBeVisible({ timeout: 10_000 });
+      const firstLabel = (await firstPaletteItem.innerText()).trim();
+      const paletteSearch = page.locator(
+        '[data-testid="design-layout-palette-search"]',
+      );
+      await paletteSearch.fill(firstLabel.slice(0, 4));
+      await expect(
+        page.locator('[data-testid="design-layout-palette-item-0"]'),
+      ).toBeVisible();
+      await paletteSearch.fill("");
+      await firstPaletteItem.click();
+      const addToRegion = page.locator('[data-testid="design-layout-palette-add"]');
+      await expect(addToRegion).toBeEnabled({ timeout: 10_000 });
+      const canvasWidgetsBefore = await page
+        .locator('[data-testid^="design-layout-canvas-widget-"]')
+        .count();
+      await addToRegion.click();
+      await expect
+        .poll(
+          () =>
+            page.locator('[data-testid^="design-layout-canvas-widget-"]').count(),
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(canvasWidgetsBefore);
+
+      // Native HTML5 drag: drag a palette item onto the first canvas
+      // region's inside drop zone. This exercises the real browser
+      // dragstart/dragover/drop negotiation (copy source must not be
+      // rejected by a forced move dropEffect).
+      const canvasWidgetsBeforeDrag = await page
+        .locator('[data-testid^="design-layout-canvas-widget-"]')
+        .count();
+      await page
+        .locator('[data-testid="design-layout-palette-item-0"]')
+        .dragTo(page.locator('[data-testid="design-layout-canvas-drop-0-inside"]'));
+      await expect
+        .poll(
+          () =>
+            page.locator('[data-testid^="design-layout-canvas-widget-"]').count(),
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(canvasWidgetsBeforeDrag);
+
+      // Tree widget selection wins over the containing region: clicking a
+      // tree widget-select highlights the widget card itself.
+      await page.locator('[data-testid^="design-layout-widget-select-"]').first().click();
+      await expect
+        .poll(
+          () =>
+            page
+              .locator('[data-testid^="design-layout-widget-"][data-selected="true"]')
+              .count(),
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+
+      // Accessible keyboard equivalent: add a child region, then press "s" on
+      // the focused region tree item to split it.
+      const regionCountBefore = await page
+        .locator('[data-testid^="design-layout-region-id-"]')
+        .count();
+      await page.locator('[data-testid="design-layout-region-add-0"]').click();
+      await expect
+        .poll(
+          () =>
+            page.locator('[data-testid^="design-layout-region-id-"]').count(),
+          { timeout: 10_000 },
+        )
+        .toBe(regionCountBefore + 1);
+      const addedRegionIndex = regionCountBefore;
+      const addedRegionId = (
+        await page
+          .locator(`[data-testid="design-layout-region-id-${addedRegionIndex}"]`)
+          .innerText()
+      ).trim();
+      await page.locator(`[data-testid="design-layout-region-${addedRegionIndex}"]`).focus();
+      await page.keyboard.press("s");
+      await expect
+        .poll(
+          () =>
+            page.locator('[data-testid^="design-layout-region-id-"]').count(),
+          { timeout: 10_000 },
+        )
+        .toBe(regionCountBefore + 2);
+      // Focus follows the split region after the commit (not lost to body).
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () => document.activeElement?.dataset?.regionId || "",
+            ),
+          { timeout: 10_000 },
+        )
+        .toBe(addedRegionId);
+
+      // A boundary no-op (Alt+ArrowUp on the outer region) must not queue a
+      // focus restore that fires on the next unrelated layout commit.
+      await page.locator('[data-testid="design-layout-region-0"]').focus();
+      await page.keyboard.press("Alt+ArrowUp");
+      const firstWidgetName = page
+        .locator('[data-testid^="design-layout-widget-name-"]')
+        .first();
+      await firstWidgetName.focus();
+      await firstWidgetName.fill(`QA Focus ${marker}`);
+      await expect(firstWidgetName).toHaveValue(`QA Focus ${marker}`);
+      expect(
+        await page.evaluate(() => document.activeElement?.dataset?.regionId || ""),
+      ).toBe("");
+
+      // Tree->canvas hover is visible on the canvas box (dashed outline on
+      // a hovered-but-unselected region), not only a data attribute.
+      const hoverIndex = await page.evaluate(() => {
+        const regions = [
+          ...document.querySelectorAll('[data-testid^="design-layout-canvas-region-"]'),
+        ].filter((el) => /^design-layout-canvas-region-\d+$/.test(el.getAttribute("data-testid") || ""));
+        const target = regions.find((el) => !el.hasAttribute("data-selected"));
+        if (!target) return -1;
+        const match = /-(\d+)$/.exec(target.getAttribute("data-testid") || "");
+        return match ? Number(match[1]) : -1;
+      });
+      expect(hoverIndex).toBeGreaterThanOrEqual(0);
+      await page.locator(`[data-testid="design-layout-region-${hoverIndex}"]`).hover();
+      await expect
+        .poll(
+          () =>
+            page
+              .locator(`[data-testid="design-layout-canvas-region-${hoverIndex}"]`)
+              .evaluate((el) => el.style.outline),
+          { timeout: 10_000 },
+        )
+        .toContain("dashed");
+
+      // Keyboard cross-region widget move (#8964 round 3): the tree widget
+      // card's destination select + "Move to region" button moves the widget
+      // without any drag. The moved widget (matched by its definition label,
+      // which carries its unique id) must render under the destination
+      // region, and the move is announced in the role=status notice.
+      const moveSelect = page
+        .locator('[data-testid^="design-layout-widget-move-region-"]')
+        .first();
+      await expect(moveSelect).toBeVisible({ timeout: 10_000 });
+      const moveTestId = await moveSelect.getAttribute("data-testid");
+      const moveMatch = /design-layout-widget-move-region-(\d+)-(\d+)$/.exec(
+        moveTestId || "",
+      );
+      expect(moveMatch).toBeTruthy();
+      const srcRegionIndex = moveMatch[1];
+      const srcWidgetIndex = moveMatch[2];
+      const destOptions = await moveSelect
+        .locator("option")
+        .evaluateAll((opts) => opts.map((o) => o.value).filter((v) => v));
+      expect(destOptions.length).toBeGreaterThan(0);
+      const destRegionId = destOptions.includes(addedRegionId)
+        ? addedRegionId
+        : destOptions[0];
+      const movedLabel = (
+        await page
+          .locator(
+            `[data-testid="design-layout-widget-def-label-${srcRegionIndex}-${srcWidgetIndex}"]`,
+          )
+          .innerText()
+      ).trim();
+      await moveSelect.selectOption(destRegionId);
+      await page
+        .locator(
+          `[data-testid="design-layout-widget-move-to-region-${srcRegionIndex}-${srcWidgetIndex}"]`,
+        )
+        .click();
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toContainText(
+        destRegionId,
+        { timeout: 10_000 },
+      );
+      const movedRegionText = await page.evaluate(
+        ({ label, destId }) => {
+          const labels = [
+            ...document.querySelectorAll(
+              '[data-testid^="design-layout-widget-def-label-"]',
+            ),
+          ];
+          const hit = labels.find(
+            (el) => (el.textContent || "").trim() === label,
+          );
+          if (!hit) return "";
+          const m = /-(\d+)-\d+$/.exec(hit.getAttribute("data-testid") || "");
+          const regionIndex = m ? m[1] : "";
+          return (
+            document.querySelector(
+              `[data-testid="design-layout-region-id-${regionIndex}"]`,
+            )?.textContent || ""
+          ).trim();
+        },
+        { label: movedLabel, destId: destRegionId },
+      );
+      expect(movedRegionText).toBe(destRegionId);
+
+      // Clicking a widget on the canvas opens the contextual properties drawer.
+      const canvasWidget = page
+        .locator('[data-testid^="design-layout-canvas-widget-"]')
+        .first();
+      await canvasWidget.click();
+      const drawer = page.locator('[data-testid="design-layout-drawer"]');
+      await expect(drawer).toBeVisible({ timeout: 10_000 });
+      const drawerName = `QA Drawer ${marker}`;
+      await page.locator('[data-testid="design-layout-drawer-name"]').fill(drawerName);
+      await expect(
+        page.locator('[data-testid="design-layout-drawer-error"]'),
+      ).toHaveCount(0);
+      await page.locator('[data-testid="design-layout-drawer-close"]').click();
+      await expect(drawer).toHaveCount(0);
+      const treeNames = await page
+        .locator('[data-testid^="design-layout-widget-name-"]')
+        .evaluateAll((els) => els.map((el) => el.value));
+      expect(treeNames).toContain(drawerName);
+
+      // Live Proof (#8964): pass-run capture of the visual canvas (region
+      // boxes + widget chips); committed copy under docs/ai-generated/proofs/.
+      await page
+        .locator('[data-testid="design-layout-canvas"]')
+        .screenshot({ path: "test-results/live-proof-8964-layout-editor.png" });
+
+      expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+    } finally {
+      if (templateId) {
+        await deleteTemplate(page, templateId);
+      }
+    }
+  });
+
 });

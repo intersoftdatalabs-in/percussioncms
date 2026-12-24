@@ -19,6 +19,13 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as layoutApi from "../../../main/ts/api/design/pageTemplateLayoutApi";
+import {
+  decodeLayoutDrag,
+  NEW_REGION_DRAG_MIME,
+  REGION_DRAG_MIME,
+  WIDGET_DRAG_MIME,
+  WIDGET_MOVE_DRAG_MIME,
+} from "../../../main/ts/design/layoutDragDrop";
 import { PageTemplateLayoutPanel } from "../../../main/ts/design/PageTemplateLayoutPanel";
 import { DESIGN_MSG } from "../../../main/ts/design/messages";
 import { SAMPLE_TEMPLATE_XML } from "./pageTemplateLayoutFixture";
@@ -220,6 +227,74 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     ).toBe(true);
   });
 
+  it("moves a widget to another region via the keyboard destination control (#8964 round 3)", async () => {
+    await openEditor();
+
+    // Destination region (flat index 2) under "container".
+    fireEvent.click(screen.getByTestId("design-layout-region-add-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+        "region1",
+      );
+    });
+
+    // "Hero" is content widget 0 (flat region 1); the move button stays
+    // disabled until a destination region is chosen.
+    const moveBtn = screen.getByTestId(
+      "design-layout-widget-move-to-region-1-0",
+    ) as HTMLButtonElement;
+    expect(moveBtn.disabled).toBe(true);
+    fireEvent.change(
+      screen.getByTestId("design-layout-widget-move-region-1-0"),
+      { target: { value: "region1" } },
+    );
+    expect(moveBtn.disabled).toBe(false);
+    fireEvent.click(moveBtn);
+
+    // Widget now lives in region1 (flat 2), preserving definition/name/id;
+    // content keeps only "Sidebar".
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-widget-2-0")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("design-layout-widget-def-label-2-0").textContent,
+    ).toContain("percWidgetOne");
+    expect(screen.queryByTestId("design-layout-widget-1-1")).toBeNull();
+    expect(
+      screen.getByTestId("design-layout-widget-def-label-1-0").textContent,
+    ).toContain("percWidgetTwo");
+    // Announced via the role=status notice.
+    expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_MOVED_TO_REGION.replace("{0}", "Hero").replace(
+        "{1}",
+        "region1",
+      ),
+    );
+
+    const saveBtn = screen.getByTestId("design-layout-save") as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    const saved = savePageTemplateLayout.mock.calls[0]?.[0];
+    expect(
+      saved.regionWidgets
+        .find((r: { regionId: string }) => r.regionId === "content")
+        ?.widgets.map((w: { definitionId: string }) => w.definitionId),
+    ).toEqual(["percWidgetTwo"]);
+    const moved = saved.regionWidgets.find(
+      (r: { regionId: string }) => r.regionId === "region1",
+    )?.widgets?.[0];
+    expect(moved?.id).toBe("957627309");
+    expect(moved?.name).toBe("Hero");
+    expect(moved?.definitionId).toBe("percWidgetOne");
+    expect(moved?.properties).toEqual([
+      { name: "title", valueJson: '{"text":"Hello"}' },
+      { name: "count", valueJson: "3" },
+    ]);
+  });
+
   it("blocks invalid layout with inline region/widget errors and preserves edits", async () => {
     await openEditor();
 
@@ -405,6 +480,15 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     expect(
       screen.getByTestId("design-layout-canvas-region-0").getAttribute("data-hovered"),
     ).toBe("true");
+    // Hover feedback is VISIBLE on the canvas (dashed outline), not only
+    // the data-hovered attribute (#8964 round 2).
+    expect(
+      (
+        screen.getByTestId(
+          "design-layout-canvas-region-0",
+        ) as HTMLElement
+      ).style.outline,
+    ).toContain("dashed");
 
     // Canvas nesting: leaving a child region restores its parent's hover.
     // (Emulate a real child->parent pointer move: mouseout whose
@@ -438,6 +522,17 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
         .getByTestId("design-layout-canvas-widget-1-0")
         .getAttribute("data-hovered"),
     ).toBe("true");
+    // The focused widget is also the selected one (solid border feedback);
+    // hovering the unselected sibling tree widget shows the dashed canvas
+    // outline on its chip.
+    fireEvent.mouseEnter(screen.getByTestId("design-layout-widget-1-1"));
+    expect(
+      (
+        screen.getByTestId(
+          "design-layout-canvas-widget-1-1",
+        ) as HTMLElement
+      ).style.outline,
+    ).toContain("dashed");
     expect(
       screen
         .getByTestId("design-layout-canvas-region-1")
@@ -456,6 +551,47 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
         .getByTestId("design-layout-canvas-widget-1-1")
         .getAttribute("aria-pressed"),
     ).toBe("true");
+    // The tree widget itself keeps its selected highlight: the click must
+    // not bubble to the region treeitem and overwrite the widget canvas
+    // selection with the containing region (#8964 round 2).
+    expect(
+      screen
+        .getByTestId("design-layout-widget-1-1")
+        .getAttribute("data-selected"),
+    ).toBe("true");
+    expect(
+      (
+        screen.getByTestId(
+          "design-layout-widget-select-1-1",
+        ) as HTMLButtonElement
+      ).getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+
+  it("does not restore stale focus after a no-op keyboard region mutation (#8964)", async () => {
+    await openEditor();
+    // Alt+ArrowUp on the first (only outer) region is a boundary no-op:
+    // reorderRegion returns the same layout, so no focus target may queue.
+    const container = screen.getByTestId("design-layout-region-0");
+    container.focus();
+    fireEvent.keyDown(container, { key: "ArrowUp", altKey: true });
+    // Alt+ArrowRight with no previous sibling is likewise a no-op.
+    fireEvent.keyDown(container, { key: "ArrowRight", altKey: true });
+
+    // An unrelated layout commit (typing a widget name) must NOT yank focus
+    // back to the stale queued treeitem.
+    const nameInput = screen.getByTestId(
+      "design-layout-widget-name-1-0",
+    ) as HTMLInputElement;
+    nameInput.focus();
+    fireEvent.change(nameInput, { target: { value: "Hero Renamed" } });
+    await waitFor(() => {
+      expect(nameInput.value).toBe("Hero Renamed");
+    });
+    expect(document.activeElement).toBe(nameInput);
+    expect(
+      (document.activeElement as HTMLElement | null)?.dataset.regionId,
+    ).toBeUndefined();
   });
 
   it("undoes and redoes layout edits from the toolbar (#8963 T006)", async () => {
@@ -568,5 +704,361 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
         "catalog down",
       );
     });
+  });
+});
+
+function makeDataTransfer() {
+  const store = new Map<string, string>();
+  const types: string[] = [];
+  return {
+    setData: (mime: string, value: string) => {
+      store.set(mime, value);
+      if (!types.includes(mime)) types.push(mime);
+    },
+    getData: (mime: string) => store.get(mime) ?? "",
+    types,
+    effectAllowed: "",
+    dropEffect: "",
+  };
+}
+
+function dropOn(
+  target: HTMLElement,
+  dataTransfer: ReturnType<typeof makeDataTransfer>,
+): void {
+  fireEvent.dragOver(target, { dataTransfer });
+  fireEvent.drop(target, { dataTransfer });
+}
+
+describe("PageTemplateLayoutEditor drag-and-drop, palette & drawer (#8964)", () => {
+  beforeEach(() => {
+    (window as unknown as { I18N?: { message: (k: string) => string } }).I18N = {
+      message: (key: string) => key,
+    };
+    listPageTemplates.mockReset();
+    loadPageTemplateLayout.mockReset();
+    savePageTemplateLayout.mockReset();
+    listLayoutThemes.mockReset();
+    listLayoutWidgets.mockReset();
+    listPageTemplates.mockResolvedValue([
+      {
+        id: "1-101-7",
+        name: "sample.layout",
+        label: "Sample Layout",
+        description: "Sample page template",
+        readOnly: false,
+      },
+    ]);
+    loadPageTemplateLayout.mockImplementation(async () => freshLayout());
+    listLayoutThemes.mockResolvedValue([{ name: "perc-default" }]);
+    listLayoutWidgets.mockResolvedValue([
+      { id: "percWidgetOne", name: "Widget One" },
+      { id: "percWidgetTwo", name: "Widget Two" },
+      { id: "percWidgetThree", name: "Widget Three" },
+    ]);
+    savePageTemplateLayout.mockImplementation(async (layout) => ({
+      ...layout,
+      sourceXml: layout.sourceXml,
+    }));
+  });
+
+  it("filters the palette, selects by keyboard, and adds to the selected region", async () => {
+    await openEditor();
+    expect(screen.getByTestId("design-layout-palette")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-palette-target").textContent).toContain(
+      "container",
+    );
+
+    fireEvent.change(screen.getByTestId("design-layout-palette-search"), {
+      target: { value: "three" },
+    });
+    expect(screen.getByTestId("design-layout-palette-item-0").textContent).toBe(
+      "Widget Three",
+    );
+    expect(screen.queryByTestId("design-layout-palette-item-1")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("design-layout-palette-item-0"));
+    expect(
+      screen.getByTestId("design-layout-palette-item-0").getAttribute("aria-pressed"),
+    ).toBe("true");
+    fireEvent.click(screen.getByTestId("design-layout-palette-add"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-canvas-widget-0-0")).toBeTruthy();
+    });
+    expect(screen.getByTestId("design-layout-widget-def-label-0-0").textContent).toContain(
+      "percWidgetThree",
+    );
+  });
+
+  it("places a palette widget on a canvas region by pointer drag-and-drop", async () => {
+    await openEditor();
+    const paletteItem = screen.getByTestId("design-layout-palette-item-0");
+    const dataTransfer = makeDataTransfer();
+    fireEvent.dragStart(paletteItem, { dataTransfer });
+    expect(decodeLayoutDrag(dataTransfer.getData(WIDGET_DRAG_MIME))).toEqual({
+      kind: "widget",
+      definitionId: "percWidgetOne",
+    });
+    // Palette drags are copy sources; the drop zone must advertise a
+    // compatible dropEffect or native DnD rejects the drop outright.
+    expect(dataTransfer.effectAllowed).toBe("copy");
+    const dropZone = screen.getByTestId("design-layout-canvas-drop-1-inside");
+    fireEvent.dragOver(dropZone, { dataTransfer });
+    expect(dataTransfer.dropEffect).toBe("copy");
+    fireEvent.drop(dropZone, { dataTransfer });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-canvas-widget-1-2")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("design-layout-canvas-widget-1-2").textContent,
+    ).toBe("percWidgetOne");
+    expect(screen.getByTestId("design-layout-palette-target").textContent).toContain(
+      "content",
+    );
+  });
+
+  it("moves a widget between canvas regions by drag-and-drop", async () => {
+    await openEditor();
+    const hero = screen.getByTestId("design-layout-canvas-widget-1-0");
+    const dataTransfer = makeDataTransfer();
+    fireEvent.dragStart(hero, { dataTransfer });
+    expect(decodeLayoutDrag(dataTransfer.getData(WIDGET_MOVE_DRAG_MIME))).toEqual({
+      kind: "widget-move",
+      regionId: "content",
+      widgetIndex: 0,
+    });
+
+    dropOn(screen.getByTestId("design-layout-canvas-drop-0-inside"), dataTransfer);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-canvas-widget-0-0")).toBeTruthy();
+    });
+    expect(screen.getByTestId("design-layout-canvas-widget-0-0").textContent).toBe(
+      "Hero",
+    );
+    expect(
+      screen.getByTestId("design-layout-canvas-widget-1-0").textContent,
+    ).toBe("Sidebar");
+  });
+
+  it("splits, reorders, and nests regions via canvas drag-and-drop", async () => {
+    await openEditor();
+    // Split the nested "content" region into a side-by-side sibling.
+    fireEvent.click(screen.getByTestId("design-layout-canvas-split-h-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+        "region1",
+      );
+    });
+
+    // Drag region1 (flat index 2) before content (flat index 1).
+    const region1Canvas = screen.getByTestId("design-layout-canvas-region-2");
+    const regionTransfer = makeDataTransfer();
+    fireEvent.dragStart(region1Canvas, { dataTransfer: regionTransfer });
+    expect(decodeLayoutDrag(regionTransfer.getData(REGION_DRAG_MIME))).toEqual({
+      kind: "region",
+      path: [1, 1],
+      regionId: "region1",
+    });
+    // Region drags are move sources, so the zone must advertise "move".
+    expect(regionTransfer.effectAllowed).toBe("move");
+    const beforeZone = screen.getByTestId("design-layout-canvas-drop-1-before");
+    fireEvent.dragOver(beforeZone, { dataTransfer: regionTransfer });
+    expect(regionTransfer.dropEffect).toBe("move");
+    fireEvent.drop(beforeZone, { dataTransfer: regionTransfer });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "region1",
+      );
+    });
+    expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+      "content",
+    );
+
+    // Nest content (flat index 2) inside region1 (flat index 1).
+    const contentCanvas = screen.getByTestId("design-layout-canvas-region-2");
+    const nestTransfer = makeDataTransfer();
+    fireEvent.dragStart(contentCanvas, { dataTransfer: nestTransfer });
+    dropOn(screen.getByTestId("design-layout-canvas-drop-1-inside"), nestTransfer);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-2").getAttribute("aria-level"),
+      ).toBe("3");
+    });
+    expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+      "region1",
+    );
+    expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+      "content",
+    );
+  });
+
+  it("inserts a new split region from the canvas split handle", async () => {
+    await openEditor();
+    const chip = screen.getByTestId("design-layout-canvas-split-chip-1");
+    const dataTransfer = makeDataTransfer();
+    fireEvent.dragStart(chip, { dataTransfer });
+    expect(decodeLayoutDrag(dataTransfer.getData(NEW_REGION_DRAG_MIME))).toEqual({
+      kind: "new-region",
+      direction: "horizontal",
+    });
+    dropOn(screen.getByTestId("design-layout-canvas-drop-1-after"), dataTransfer);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+        "region1",
+      );
+    });
+  });
+
+  it("supports accessible keyboard region mutations in the region tree", async () => {
+    await openEditor();
+    const content = () => screen.getByTestId("design-layout-region-1");
+    const nested = () => screen.getByTestId("design-layout-region-2");
+
+    // S splits the focused region with a new sibling.
+    fireEvent.keyDown(content(), { key: "s" });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+        "region1",
+      );
+    });
+
+    // Alt+ArrowUp reorders region1 above content. Focus must follow the
+    // moved region (rows re-key by path), so repeat shortcuts keep acting
+    // on region1 rather than on whichever region took its old slot.
+    nested().focus();
+    fireEvent.keyDown(nested(), { key: "ArrowUp", altKey: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "region1",
+      );
+    });
+    await waitFor(() => {
+      expect(
+        (document.activeElement as HTMLElement | null)?.dataset.regionId,
+      ).toBe("region1");
+    });
+
+    // Alt+ArrowRight nests content into its previous sibling region1.
+    fireEvent.keyDown(nested(), { key: "ArrowRight", altKey: true });
+    await waitFor(() => {
+      expect(nested().getAttribute("aria-level")).toBe("3");
+    });
+    expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+      "content",
+    );
+
+    // Alt+ArrowLeft outdents content back to the container level.
+    fireEvent.keyDown(nested(), { key: "ArrowLeft", altKey: true });
+    await waitFor(() => {
+      expect(nested().getAttribute("aria-level")).toBe("2");
+    });
+
+    // Delete removes content (region1 survives). Focus lands on a surviving
+    // region treeitem instead of being lost to <body>.
+    fireEvent.keyDown(nested(), { key: "Delete" });
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-region-2")).toBeNull();
+    });
+    expect(
+      (document.activeElement as HTMLElement | null)?.dataset.regionId,
+    ).toBeTruthy();
+    expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+      "region1",
+    );
+  });
+
+  it("exposes equivalent region tree action buttons", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-region-split-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+        "region1",
+      );
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-up-2"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "region1",
+      );
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-down-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "content",
+      );
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-nest-2"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-2").getAttribute("aria-level"),
+      ).toBe("3");
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-outdent-2"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-2").getAttribute("aria-level"),
+      ).toBe("2");
+    });
+  });
+
+  it("opens the widget properties drawer from the canvas with live validation", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-canvas-widget-1-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-drawer")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("design-layout-drawer-name") as HTMLInputElement).value,
+    ).toBe("Hero");
+    expect(screen.getByTestId("design-layout-drawer-region").textContent).toBe(
+      "content",
+    );
+    expect(screen.getByTestId("design-layout-drawer-position").textContent).toBe(
+      "1",
+    );
+
+    // Duplicate name surfaces live validation inside the drawer.
+    fireEvent.change(screen.getByTestId("design-layout-drawer-name"), {
+      target: { value: "Sidebar" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-drawer-error").textContent).toContain(
+        "Widget name 'Sidebar' is already in use.",
+      );
+    });
+
+    fireEvent.change(screen.getByTestId("design-layout-drawer-name"), {
+      target: { value: "Hero Two" },
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-drawer-error")).toBeNull();
+    });
+
+    // Invalid JSON property value flags in the drawer too.
+    fireEvent.click(screen.getByTestId("design-layout-drawer-prop-add"));
+    fireEvent.change(screen.getByTestId("design-layout-drawer-prop-name-2"), {
+      target: { value: "extra" },
+    });
+    fireEvent.change(screen.getByTestId("design-layout-drawer-prop-value-2"), {
+      target: { value: "{oops" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-drawer-error").textContent).toContain(
+        "must be valid JSON",
+      );
+    });
+
+    fireEvent.click(screen.getByTestId("design-layout-drawer-close"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-drawer")).toBeNull();
+    });
+    // Tree card reflects the drawer edit.
+    expect(
+      (screen.getByTestId("design-layout-widget-name-1-0") as HTMLInputElement)
+        .value,
+    ).toBe("Hero Two");
   });
 });
