@@ -507,6 +507,58 @@ public class PSCmsUiResidualMessagesTmxParityTest {
             + offenders);
   }
 
+  /**
+   * Cache-agreement coverage for the two pre-existing {@code Imported} template TUs whose
+   * zh-cn/zh-tw segments this slice corrected from the merchandise-import sense
+   * (进口/進口) to the software-import sense (导入/導入). These TUs are not in {@link
+   * #FILLED_LOCALES} (their segments predate this slice), so {@link
+   * #filledSegments_cacheAgreesWithShippedTmx()} never checked their cache keys
+   * {@code sha256("zh-tw" NUL "Imported")} and {@code sha256("zh-tw" NUL "Imported ")}
+   * (trailing space) — the {@code zh-tw} cache entries still held 進口 while the TMX
+   * shipped 導入 (Erlang BLOCK on PR #9025). Scoped to zh-cn/zh-tw: other locales on
+   * these TUs predate cache discipline and have no cache entries at all.
+   */
+  @Test
+  public void correctedImportedSegments_cacheAgreesWithShippedTmx() throws Exception {
+    Map<String, String> expectedEnByTuid =
+        Map.of(
+            "perc.ui.template.design.view@Imported", "Imported ",
+            "perc.ui.template.create@Imported", "Imported");
+    Map<String, Map<String, String>> segsByTuid =
+        loadSegsByTuid("CmsUi.tmx", expectedEnByTuid.keySet());
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, String> expected : expectedEnByTuid.entrySet()) {
+      String tuid = expected.getKey();
+      Map<String, String> segs = segsByTuid.get(tuid);
+      if (segs == null) {
+        offenders.add(tuid + " missing");
+        continue;
+      }
+      String en = segs.get("en-us");
+      if (!expected.getValue().equals(en)) {
+        offenders.add(tuid + " [en-us] expected=" + expected.getValue() + " actual=" + en);
+        continue;
+      }
+      for (String lang : List.of("zh-cn", "zh-tw")) {
+        String seg = segs.get(lang);
+        String cachedValue = cached.get(translateCacheKey(en, lang));
+        if (!seg.equals(cachedValue)) {
+          offenders.add(tuid + " [" + lang + "] cache=" + cachedValue + " tmx=" + seg);
+        }
+      }
+      // Sense pin: software-import term, never the merchandise-import term.
+      assertEquals("\u5c0e\u5165", segs.get("zh-tw"), tuid + " [zh-tw] sense regressed");
+      assertEquals("\u5bfc\u5165", segs.get("zh-cn"), tuid + " [zh-cn] sense regressed");
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "i18n_translate.json cache disagrees with corrected Imported segments (#8895, PR #9025): "
+            + offenders);
+  }
+
   private static List<String> gapsFor(Map<String, Map<String, String>> segsByTuid) {
     List<String> gaps = new ArrayList<>();
     for (Map.Entry<String, Map<String, String>> entry : segsByTuid.entrySet()) {

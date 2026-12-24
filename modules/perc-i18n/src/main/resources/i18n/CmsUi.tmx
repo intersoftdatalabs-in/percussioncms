@@ -38167,7 +38167,7 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="fr"><seg>Cible</seg></tuv>
       <tuv xml:lang="he"><seg>יַעַד</seg></tuv>
       <tuv xml:lang="hi"><seg>लक्ष्य</seg></tuv>
-      <tuv xml:lang="it"><seg>Destinazione</seg></tuv>
+      <tuv xml:lang="it"><seg>Bersaglio</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>ターゲット</seg></tuv>
       <tuv xml:lang="nb"><seg>Mål</seg></tuv>
       <tuv xml:lang="nl"><seg>Doel</seg></tuv>
@@ -38177,7 +38177,7 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="sv"><seg>Mål</seg></tuv>
       <tuv xml:lang="te"><seg>లక్ష్యం</seg></tuv>
       <tuv xml:lang="tr"><seg>Hedef</seg></tuv>
-      <tuv xml:lang="uk"><seg>Ціль</seg></tuv>
+      <tuv xml:lang="uk"><seg>Цільова</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>目标</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>目標</seg></tuv>
     </tu>
