@@ -254,6 +254,14 @@ test.describe("assembly host editor modes and unified session", () => {
       await page.locator('[data-testid="assembly-mode-tab-content"]').click();
       await expect(title).toHaveValue("Edited title");
 
+      // C5 Live Proof (#8966): capture the passing surface with the
+      // Content/Layout/Style tabs and the dirty unified session visible.
+      // Committed copy: docs/ai-generated/proofs/issue-8966-assembly-editor-modes.png
+      await page.screenshot({
+        path: "test-results/live-proof-8966-assembly-editor-modes.png",
+        fullPage: true,
+      });
+
       // Discard restores the loaded value, cleans the session, drops the draft.
       await page.locator('[data-testid="assembly-field-cancel"]').click();
       await expect(page.locator('[data-testid="assembly-session-clean"]')).toBeVisible({
