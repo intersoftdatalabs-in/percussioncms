@@ -225,8 +225,9 @@ describe("applyOverlayDraft", () => {
     expect(edits.find((row) => row.name === "displaytitle")?.value).toBe(
       "Restored title",
     );
+    // Multi-choice reads normalize to sorted order (catalog-independent).
     expect(edits.find((row) => row.name === "audience")?.value).toBe(
-      "Public\nAlumni",
+      "Alumni\nPublic",
     );
   });
 
@@ -241,6 +242,31 @@ describe("applyOverlayDraft", () => {
     const inputs = root.querySelectorAll("input");
     expect((inputs[0] as HTMLInputElement).value).toBe("Restored page");
     expect((inputs[1] as HTMLInputElement).value).toBe("Snippet");
+  });
+
+  it("reads multi-choice selections in normalized order (Codex round-4 P2)", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `
+      <select multiple data-assembly-field="audience" data-assembly-value="choice">
+        <option value="b" selected>B</option>
+        <option value="a" selected>A</option>
+      </select>
+    `;
+    const edits = readOverlayEdits(root, "42");
+    expect(edits.find((row) => row.name === "audience")?.value).toBe("a\nb");
+  });
+
+  it("does not apply or clear a single-choice draft value with no matching option", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `
+      <select data-assembly-field="layoutKind" data-assembly-value="choice">
+        <option value="narrow" selected>Narrow</option>
+      </select>
+    `;
+    const applied = applyOverlayDraft([root], { layoutKind: "wide" });
+    expect(applied).toEqual([]);
+    const select = root.querySelector("select") as HTMLSelectElement;
+    expect(select.value).toBe("narrow");
   });
 
   it("tolerates null roots and empty drafts", () => {

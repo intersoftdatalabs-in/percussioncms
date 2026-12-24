@@ -607,6 +607,61 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
     });
   });
 
+  it("retains an unavailable restored choice in the draft when its catalog fails (Codex round-4 P1)", async () => {
+    const storage = fakeStorage();
+    storage.map.set(
+      "perc-assembly-autosave-42",
+      JSON.stringify({
+        version: 1,
+        contentId: "42",
+        savedAt: "2026-12-24T00:00:00.000Z",
+        revision: 3,
+        draft: { "42\nlayoutKind": "wide" },
+      }),
+    );
+    const payload: ItemEditorFields = {
+      ...pageFields,
+      fields: [
+        { name: "displaytitle", value: "Welcome" },
+        { name: "layoutKind", value: "narrow" },
+      ],
+    };
+    const schema: ContentTypeFieldSummary[] = [
+      { name: "displaytitle", label: "Title", control: "sys_EditBox" },
+      { name: "layoutKind", label: "Layout", control: "sys_DropDownSingle" },
+    ];
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        autosaveStorage: storage,
+        loadFields: vi.fn().mockResolvedValue(payload),
+        loadType: vi.fn().mockResolvedValue({ fields: schema }),
+        loadChoices: vi.fn().mockRejectedValue(new Error("catalog down")),
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-autosave-banner")).toBeTruthy();
+      expect(
+        (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
+          .disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("assembly-autosave-restore"));
+    // The wide option does not exist (catalog failed): the visible
+    // selection stays on the server value and the draft keeps wide.
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
+          .value,
+      ).toBe("narrow");
+    });
+    const stored = JSON.parse(
+      storage.map.get("perc-assembly-autosave-42") ?? "{}",
+    );
+    expect(stored.draft["42\nlayoutKind"]).toBe("wide");
+    expect(screen.getByTestId("assembly-session-clean")).toBeTruthy();
+  });
+
   it("edits image alt text and choice fields inline with validation (T013)", async () => {
     const payload: ItemEditorFields = {
       ...pageFields,

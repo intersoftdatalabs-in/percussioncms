@@ -2126,6 +2126,10 @@ function readNodeValue(el: Element): string {
           selected.push(option.value);
         }
       }
+      // A multi-choice value is a set: normalize to catalog-independent
+      // sorted order so a catalog arriving in a different option order
+      // cannot make an untouched field read as changed vs its baseline.
+      selected.sort();
       return selected.join(MULTI_VALUE_SEPARATOR);
     }
     const raw = formValue(el);
@@ -2196,6 +2200,22 @@ function writeNodeValue(el: Element, value: string): void {
       value === "" ? [] : value.split(MULTI_VALUE_SEPARATOR),
     );
     const select = el as HTMLSelectElement;
+    // A non-empty wanted set with no matching option (catalog not loaded
+    // or failed) must not clear the current selection: the caller keeps
+    // the value pending instead of treating it as applied.
+    if (wanted.size > 0) {
+      let anyPresent = false;
+      for (let i = 0; i < select.options.length; i += 1) {
+        const option = select.options[i];
+        if (option && wanted.has(option.value)) {
+          anyPresent = true;
+          break;
+        }
+      }
+      if (!anyPresent) {
+        return;
+      }
+    }
     for (let i = 0; i < select.options.length; i += 1) {
       const option = select.options[i];
       if (option) {
@@ -2209,6 +2229,19 @@ function writeNodeValue(el: Element, value: string): void {
       valueKind === ASSEMBLY_VALUE_DATETIME
         ? toWidgetValue("datetime", value) || value
         : value;
+    if (el.tagName === "SELECT" && next !== "") {
+      const select = el as HTMLSelectElement;
+      let exists = false;
+      for (let i = 0; i < select.options.length; i += 1) {
+        if (select.options[i]?.value === next) {
+          exists = true;
+          break;
+        }
+      }
+      if (!exists) {
+        return;
+      }
+    }
     (el as HTMLInputElement).value = next;
     return;
   }
@@ -2314,6 +2347,19 @@ export function applyOverlayDraft(
         return;
       }
       writeNodeValue(el, value ?? "");
+      // A select whose options do not contain the draft value (catalog
+      // unavailable) keeps its current selection; report it as not
+      // applied so the caller retains the draft instead of consuming it.
+      // Multi-select reads normalize to sorted order, so compare sorted.
+      if (el.tagName === "SELECT") {
+        const expected =
+          (el as HTMLSelectElement).multiple && value
+            ? value.split(MULTI_VALUE_SEPARATOR).filter(Boolean).sort().join(MULTI_VALUE_SEPARATOR)
+            : (value ?? "");
+        if (readNodeValue(el) !== expected) {
+          return;
+        }
+      }
       if (!seen.has(name)) {
         seen.add(name);
         applied.push(name);

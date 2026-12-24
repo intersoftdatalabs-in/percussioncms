@@ -706,6 +706,8 @@ export function AssemblyHost({
   const [checkoutEstablished, setCheckoutEstablished] = useState(false);
   const fieldPayloadRef = useRef<ItemEditorFields | null>(null);
   const pendingRestoreDraftRef = useRef<Record<string, string> | null>(null);
+  /** Draft keys whose last apply failed (e.g. choice catalog unavailable). */
+  const failedRestoreKeysRef = useRef<Set<string>>(new Set());
   const autosaveOfferCheckedForRef = useRef<string | null>(null);
 
   const [templates, setTemplates] = useState<AssemblyTemplateOption[]>([]);
@@ -1053,6 +1055,40 @@ export function AssemblyHost({
     previewPaintedRef.current && choiceCatalogsReadyForPendingDraft();
 
   /**
+   * Apply the armed restore draft to painted controls and refresh the
+   * failed-key set (draft entries whose value could not be applied,
+   * e.g. a choice whose catalog failed to load). Consumes the draft
+   * only when every entry applied and {@link canConsumePendingDraft}.
+   * Returns true when an attempt was made (callers then re-sync dirty
+   * state and storage).
+   */
+  const attemptPendingRestore = (): boolean => {
+    const pending = pendingRestoreDraftRef.current;
+    if (pending == null) {
+      return false;
+    }
+    const applied = applyOverlayDraft(
+      [getPreviewDocument(frameRef.current), fieldBarNode()],
+      pending,
+    );
+    const appliedNames = new Set(applied);
+    const failed = new Set<string>();
+    for (const key of Object.keys(pending)) {
+      const separator = key.indexOf("\n");
+      const name = separator > 0 ? key.slice(separator + 1) : key;
+      if (!appliedNames.has(name)) {
+        failed.add(key);
+      }
+    }
+    failedRestoreKeysRef.current = failed;
+    if (applied.length > 0 && failed.size === 0 && canConsumePendingDraft()) {
+      pendingRestoreDraftRef.current = null;
+      failedRestoreKeysRef.current = new Set();
+    }
+    return true;
+  };
+
+  /**
    * Unified-session draft sync (spec 998 T011): recompute dirty names from
    * the painted overlay and mirror the visible edits to the autosave draft
    * store. A clean form clears the stored draft. Returns the dirty names so
@@ -1080,13 +1116,25 @@ export function AssemblyHost({
         : dirty,
     );
     if (overlayFieldsRef.current.length > 0) {
-      if (dirty.length === 0) {
+      if (dirty.length === 0 && failedRestoreKeysRef.current.size === 0) {
         clearAutosavedEditorDraft(autosaveStore, ownerId);
       } else {
+        const draftRecord = overlayDraftFromEdits(visible);
+        // Values that could not be applied yet (choice catalog
+        // unavailable) stay in the stored draft instead of being
+        // overwritten by the untouched visible selection.
+        const pending = pendingRestoreDraftRef.current;
+        if (pending != null) {
+          for (const key of failedRestoreKeysRef.current) {
+            if (pending[key] !== undefined) {
+              draftRecord[key] = pending[key];
+            }
+          }
+        }
         writeAutosavedEditorDraft(
           autosaveStore,
           ownerId,
-          overlayDraftFromEdits(visible),
+          draftRecord,
           fieldPayloadRef.current?.revision ?? null,
         );
       }
@@ -1174,16 +1222,10 @@ export function AssemblyHost({
    * otherwise discard a choice the author restored moments earlier.
    */
   useEffect(() => {
-    const pending = pendingRestoreDraftRef.current;
-    if (pending == null || contentId == null || !canConsumePendingDraft()) {
+    if (pendingRestoreDraftRef.current == null || contentId == null) {
       return;
     }
-    const applied = applyOverlayDraft(
-      [getPreviewDocument(frameRef.current), fieldBarNode()],
-      pending,
-    );
-    if (applied.length > 0) {
-      pendingRestoreDraftRef.current = null;
+    if (attemptPendingRestore()) {
       syncSessionDraft();
     }
   }, [choiceCatalogs, contentId, getPreviewDocument, syncSessionDraft]);
@@ -1363,13 +1405,11 @@ export function AssemblyHost({
     // restored values read as dirty, never as the saved baseline. The
     // draft is consumed here only once choice catalogs are ready;
     // otherwise it stays armed for the catalog-ready effect.
-    const pendingDraft = pendingRestoreDraftRef.current;
-    if (pendingDraft != null) {
-      const applied = applyOverlayDraft([doc, fieldBarNode()], pendingDraft);
-      if (applied.length > 0 && canConsumePendingDraft()) {
-        pendingRestoreDraftRef.current = null;
-        syncSessionDraftRef.current();
-      }
+    if (
+      pendingRestoreDraftRef.current != null &&
+      attemptPendingRestore()
+    ) {
+      syncSessionDraftRef.current();
     }
   }, [contentId, overlayFields, getPreviewDocument, schemaReady, attachRichToolbarListeners, attachCanvasSlotSelectionListeners, attachAutosaveListeners]);
 
@@ -1984,6 +2024,7 @@ export function AssemblyHost({
       setFieldNotice(message(ASSEMBLY_MSG.FIELD_SAVED));
       clearAutosavedEditorDraft(autosaveStore, ownerId);
       pendingRestoreDraftRef.current = null;
+      failedRestoreKeysRef.current = new Set();
       setDirtyFieldNames([]);
       setAutosaveNotice(null);
       setAutosaveDiscarded(false);
@@ -2020,6 +2061,8 @@ export function AssemblyHost({
       setFieldErrors({});
       setDirtyFieldNames([]);
       setAutosaveNotice(null);
+      pendingRestoreDraftRef.current = null;
+      failedRestoreKeysRef.current = new Set();
       setFieldNoticeRole("alert");
       setFieldNotice(
         message(
@@ -2057,6 +2100,7 @@ export function AssemblyHost({
     setFieldNoticeRole("status");
     setRichField(null);
     pendingRestoreDraftRef.current = null;
+    failedRestoreKeysRef.current = new Set();
     clearAutosavedEditorDraft(autosaveStore, ownerId);
     setDirtyFieldNames([]);
     setAutosaveNotice(null);
@@ -2069,18 +2113,7 @@ export function AssemblyHost({
       return;
     }
     pendingRestoreDraftRef.current = { ...autosaveNotice.draft };
-    const applied = applyOverlayDraft(
-      [getPreviewDocument(frameRef.current), fieldBarNode()],
-      pendingRestoreDraftRef.current,
-    );
-    // Consume the pending draft once it lands on painted controls and any
-    // restored choice catalogs are ready; keeping it armed past that
-    // would let a later repaint resurrect values the author has since
-    // discarded or saved over, while consuming early would let the
-    // catalog-arrival remount discard the restored selection.
-    if (applied.length > 0 && canConsumePendingDraft()) {
-      pendingRestoreDraftRef.current = null;
-    }
+    attemptPendingRestore();
     setAutosaveNotice(null);
     setAutosaveDiscarded(false);
     syncSessionDraft();
@@ -2092,6 +2125,7 @@ export function AssemblyHost({
       return;
     }
     pendingRestoreDraftRef.current = null;
+    failedRestoreKeysRef.current = new Set();
     clearAutosavedEditorDraft(autosaveStore, String(contentId));
     setAutosaveNotice(null);
     setAutosaveDiscarded(true);
