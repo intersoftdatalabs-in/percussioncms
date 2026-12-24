@@ -15882,25 +15882,25 @@
     </tu>
     <tu tuid="perc.ui.developer@Configure result-pager settings for the selected resource: page size, page caps, and ordered sort columns. Paging is a query-path concern — -1 means all rows or all pages.">
       <tuv xml:lang="en-us"><seg>Configure result-pager settings for the selected resource: page size, page caps, and ordered sort columns. Paging is a query-path concern — -1 means all rows or all pages.</seg></tuv>
-      <tuv xml:lang="ar"><seg>قم بتكوين إعدادات جهاز استدعاء النتائج للمورد المحدد: حجم الصفحة، وحدود الصفحات، وأعمدة الفرز المرتبة. يعد الترحيل أحد اهتمامات مسار الاستعلام - -1 يعني جميع الصفوف أو جميع الصفحات.</seg></tuv>
+      <tuv xml:lang="ar"><seg>قم بتكوين إعدادات ترقيم صفحات النتائج للمورد المحدد: حجم الصفحة، وحدود الصفحات، وأعمدة الفرز المرتبة. يعد ترقيم الصفحات أحد اهتمامات مسار الاستعلام - -1 يعني جميع الصفوف أو جميع الصفحات.</seg></tuv>
       <tuv xml:lang="bn"><seg>নির্বাচিত সংস্থানগুলির জন্য ফলাফল-পেজার সেটিংস কনফিগার করুন: পৃষ্ঠার আকার, পৃষ্ঠার সীমা, এবং সাজানো কলামগুলি। পেজিং একটি কোয়েরি-পাথ উদ্বেগ — -1 মানে সমস্ত সারি বা সমস্ত পৃষ্ঠা৷</seg></tuv>
       <tuv xml:lang="de"><seg>Konfigurieren Sie die Ergebnissepager-Einstellungen für die ausgewählte Ressource: Seitengröße, Seitengrenzen und geordnete Sortierspalten. Paging ist ein Problem des Abfragepfads – -1 bedeutet alle Zeilen oder alle Seiten.</seg></tuv>
-      <tuv xml:lang="es"><seg>Configure los ajustes del buscapersonas de resultados para el recurso seleccionado: tamaño de página, límites de página y columnas de clasificación ordenada. La paginación es una cuestión de ruta de consulta: -1 significa todas las filas o todas las páginas.</seg></tuv>
+      <tuv xml:lang="es"><seg>Configure los ajustes del paginador de resultados para el recurso seleccionado: tamaño de página, límites de página y columnas de clasificación ordenada. La paginación es una cuestión de ruta de consulta: -1 significa todas las filas o todas las páginas.</seg></tuv>
       <tuv xml:lang="fr"><seg>Configurez les paramètres du pager de résultats pour la ressource sélectionnée : taille de page, limites de page et colonnes de tri ordonnées. La pagination est un problème de chemin de requête — -1 signifie toutes les lignes ou toutes les pages.</seg></tuv>
       <tuv xml:lang="he"><seg>הגדר הגדרות של דף תוצאות עבור המשאב הנבחר: גודל עמוד, מגבלות עמוד ועמודות מיון מסודרות. ההחלפה היא עניין של נתיב שאילתה - -1 פירושו כל השורות או כל הדפים.</seg></tuv>
       <tuv xml:lang="hi"><seg>चयनित संसाधन के लिए परिणाम-पेजर सेटिंग्स कॉन्फ़िगर करें: पृष्ठ आकार, पृष्ठ सीमाएँ, और क्रमबद्ध सॉर्ट कॉलम। पेजिंग एक क्वेरी-पथ चिंता का विषय है - -1 का अर्थ है सभी पंक्तियाँ या सभी पृष्ठ।</seg></tuv>
       <tuv xml:lang="it"><seg>Configura le impostazioni del pager dei risultati per la risorsa selezionata: dimensioni della pagina, limiti di pagina e colonne di ordinamento ordinate. La paginazione è un problema relativo al percorso di query: -1 significa tutte le righe o tutte le pagine.</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>選択したリソースの結果ページャー設定 (ページ サイズ、ページ上限、順序付けされた並べ替え列) を構成します。ページングは​​クエリ パスの問題です。-1 はすべての行またはすべてのページを意味します。</seg></tuv>
       <tuv xml:lang="lou"><seg>Configure result-pager réglaj pou la chwazi resource: paj size, paj limit, épi ordered sort columns. Paging sé yon query-path concern — -1 means tout rows oswa tout pages.</seg></tuv>
-      <tuv xml:lang="nb"><seg>Konfigurer innstillinger for resultatsøker for den valgte ressursen: sidestørrelse, sidegrenser og sorteringskolonner. Personsøking er et problem med søkebane — -1 betyr alle rader eller alle sider.</seg></tuv>
+      <tuv xml:lang="nb"><seg>Konfigurer innstillinger for resultatpaginering for den valgte ressursen: sidestørrelse, sidegrenser og sorteringskolonner. Paginering er et problem med søkebane — -1 betyr alle rader eller alle sider.</seg></tuv>
       <tuv xml:lang="nl"><seg>Configureer de resultatenpagerinstellingen voor de geselecteerde bron: paginagrootte, paginalimieten en geordende sorteerkolommen. Paging is een probleem met het zoekpad — -1 betekent alle rijen of alle pagina's.</seg></tuv>
       <tuv xml:lang="pl"><seg>Skonfiguruj ustawienia pagera wyników dla wybranego zasobu: rozmiar strony, limity stron i uporządkowane kolumny sortowania. Stronicowanie dotyczy ścieżki zapytania — -1 oznacza wszystkie wiersze lub wszystkie strony.</seg></tuv>
       <tuv xml:lang="pt"><seg>Defina as configurações da página de resultados para o recurso selecionado: tamanho da página, limites de página e colunas de classificação ordenadas. A paginação é uma preocupação do caminho de consulta — -1 significa todas as linhas ou todas as páginas.</seg></tuv>
-      <tuv xml:lang="ru"><seg>Настройте параметры пейджера результатов для выбранного ресурса: размер страницы, ограничения страниц и столбцы упорядоченной сортировки. Разбиение на страницы зависит от пути запроса: -1 означает все строки или все страницы.</seg></tuv>
-      <tuv xml:lang="sv"><seg>Konfigurera inställningar för resultatsökare för den valda resursen: sidstorlek, sidgränser och ordnade sorteringskolumner. Personsökning är en fråga om sökväg — -1 betyder alla rader eller alla sidor.</seg></tuv>
+      <tuv xml:lang="ru"><seg>Настройте параметры пагинации результатов для выбранного ресурса: размер страницы, ограничения страниц и столбцы упорядоченной сортировки. Разбиение на страницы зависит от пути запроса: -1 означает все строки или все страницы.</seg></tuv>
+      <tuv xml:lang="sv"><seg>Konfigurera inställningar för resultatpaginering för den valda resursen: sidstorlek, sidgränser och ordnade sorteringskolumner. Paginering är en fråga om sökväg — -1 betyder alla rader eller alla sidor.</seg></tuv>
       <tuv xml:lang="te"><seg>ఎంచుకున్న వనరు కోసం రిజల్ట్-పేజర్ సెట్టింగ్‌లను కాన్ఫిగర్ చేయండి: పేజీ పరిమాణం, పేజీ పరిమితులు మరియు ఆర్డర్ చేసిన క్రమబద్ధమైన నిలువు వరుసలు. పేజింగ్ అనేది క్వెరీ-పాత్ ఆందోళన — -1 అంటే అన్ని అడ్డు వరుసలు లేదా అన్ని పేజీలు.</seg></tuv>
-      <tuv xml:lang="tr"><seg>Seçilen kaynak için sonuç çağrı cihazı ayarlarını yapılandırın: sayfa boyutu, sayfa limitleri ve sıralı sıralama sütunları. Sayfalama bir sorgu yolu sorunudur — -1 tüm satırlar veya tüm sayfalar anlamına gelir.</seg></tuv>
-      <tuv xml:lang="uk"><seg>Налаштуйте параметри пейджера результатів для вибраного ресурсу: розмір сторінки, обмеження сторінок та впорядковане сортування стовпців. Розбиття сторінок є проблемою шляху запиту — -1 означає всі рядки або всі сторінки.</seg></tuv>
+      <tuv xml:lang="tr"><seg>Seçilen kaynak için sonuç sayfalama ayarlarını yapılandırın: sayfa boyutu, sayfa limitleri ve sıralı sıralama sütunları. Sayfalama bir sorgu yolu sorunudur — -1 tüm satırlar veya tüm sayfalar anlamına gelir.</seg></tuv>
+      <tuv xml:lang="uk"><seg>Налаштуйте параметри пагінації результатів для вибраного ресурсу: розмір сторінки, обмеження сторінок та впорядковане сортування стовпців. Розбиття сторінок є проблемою шляху запиту — -1 означає всі рядки або всі сторінки.</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>为所选资源配置结果分页器设置：页面大小、页面上限和有序排序列。分页是一个查询路径问题 - -1 表示所有行或所有页面。</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>為所選資源配置結果分頁器設置：頁面大小、頁面上限和有序排序列。分頁是一個查詢路徑問題 - -1 表示所有行或所有頁面。</seg></tuv>
     </tu>
@@ -19654,7 +19654,7 @@
       <tuv xml:lang="bn"><seg>অ্যাপ্লিকেশন ফাইল ডাউনলোড করা যায়নি.</seg></tuv>
       <tuv xml:lang="de"><seg>Anwendungsdatei konnte nicht heruntergeladen werden.</seg></tuv>
       <tuv xml:lang="es"><seg>No se pudo descargar el archivo de la aplicación.</seg></tuv>
-      <tuv xml:lang="fr"><seg>Impossible de télécharger le fichier de candidature.</seg></tuv>
+      <tuv xml:lang="fr"><seg>Impossible de télécharger le fichier d'application.</seg></tuv>
       <tuv xml:lang="he"><seg>לא ניתן להוריד את קובץ היישום.</seg></tuv>
       <tuv xml:lang="hi"><seg>एप्लिकेशन फ़ाइल डाउनलोड नहीं हो सकी.</seg></tuv>
       <tuv xml:lang="it"><seg>Impossibile scaricare il file dell'applicazione.</seg></tuv>
@@ -21671,7 +21671,7 @@
       <tuv xml:lang="bn"><seg>অ্যাপ্লিকেশন ফাইল প্রতিস্থাপন করা যায়নি.</seg></tuv>
       <tuv xml:lang="de"><seg>Die Anwendungsdatei konnte nicht ersetzt werden.</seg></tuv>
       <tuv xml:lang="es"><seg>No se pudo reemplazar el archivo de la aplicación.</seg></tuv>
-      <tuv xml:lang="fr"><seg>Impossible de remplacer le fichier de candidature.</seg></tuv>
+      <tuv xml:lang="fr"><seg>Impossible de remplacer le fichier d'application.</seg></tuv>
       <tuv xml:lang="he"><seg>לא ניתן להחליף את קובץ היישום.</seg></tuv>
       <tuv xml:lang="hi"><seg>एप्लिकेशन फ़ाइल को प्रतिस्थापित नहीं किया जा सका.</seg></tuv>
       <tuv xml:lang="it"><seg>Impossibile sostituire il file dell'applicazione.</seg></tuv>
@@ -21715,27 +21715,27 @@
     </tu>
     <tu tuid="perc.ui.developer@Could not retrieve binary fixture bytes.">
       <tuv xml:lang="en-us"><seg>Could not retrieve binary fixture bytes.</seg></tuv>
-      <tuv xml:lang="ar"><seg>تعذر استرداد وحدات البايت الثنائية الثابتة.</seg></tuv>
+      <tuv xml:lang="ar"><seg>تعذر استرداد بايتات fixture الثنائية.</seg></tuv>
       <tuv xml:lang="bn"><seg>বাইনারি ফিক্সচার বাইট পুনরুদ্ধার করা যায়নি।</seg></tuv>
       <tuv xml:lang="de"><seg>Binäre Fixture-Bytes konnten nicht abgerufen werden.</seg></tuv>
-      <tuv xml:lang="es"><seg>No se pudieron recuperar los bytes del dispositivo binario.</seg></tuv>
-      <tuv xml:lang="fr"><seg>Impossible de récupérer les octets binaires du luminaire.</seg></tuv>
-      <tuv xml:lang="he"><seg>לא ניתן היה לאחזר בתים של מתקן בינארי.</seg></tuv>
+      <tuv xml:lang="es"><seg>No se pudieron recuperar los bytes del fixture binario.</seg></tuv>
+      <tuv xml:lang="fr"><seg>Impossible de récupérer les octets binaires du fixture.</seg></tuv>
+      <tuv xml:lang="he"><seg>לא ניתן היה לאחזר בתים של fixture בינארי.</seg></tuv>
       <tuv xml:lang="hi"><seg>बाइनरी फ़िक्स्चर बाइट्स पुनर्प्राप्त नहीं किया जा सका.</seg></tuv>
-      <tuv xml:lang="it"><seg>Impossibile recuperare i byte del dispositivo binario.</seg></tuv>
+      <tuv xml:lang="it"><seg>Impossibile recuperare i byte del fixture binario.</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>バイナリ フィクスチャ バイトを取得できませんでした。</seg></tuv>
       <tuv xml:lang="lou"><seg>Could pa retrieve binary fixture bytes.</seg></tuv>
       <tuv xml:lang="nb"><seg>Kunne ikke hente binære fixturbyte.</seg></tuv>
-      <tuv xml:lang="nl"><seg>Kan binaire armatuurbytes niet ophalen.</seg></tuv>
-      <tuv xml:lang="pl"><seg>Nie można pobrać bajtów urządzenia binarnego.</seg></tuv>
+      <tuv xml:lang="nl"><seg>Kan binaire fixturebytes niet ophalen.</seg></tuv>
+      <tuv xml:lang="pl"><seg>Nie można pobrać bajtów binarnego fixture.</seg></tuv>
       <tuv xml:lang="pt"><seg>Não foi possível recuperar os bytes binários do fixture.</seg></tuv>
       <tuv xml:lang="ru"><seg>Не удалось получить байты двоичных данных.</seg></tuv>
       <tuv xml:lang="sv"><seg>Det gick inte att hämta binära fixturbyte.</seg></tuv>
       <tuv xml:lang="te"><seg>బైనరీ ఫిక్చర్ బైట్‌లను తిరిగి పొందడం సాధ్యపడలేదు.</seg></tuv>
       <tuv xml:lang="tr"><seg>İkili fikstür baytları alınamadı.</seg></tuv>
-      <tuv xml:lang="uk"><seg>Не вдалося отримати двійкові фіксувальні байти.</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>无法检索二进制固定装置字节。</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>無法檢索二進制固定裝置字節。</seg></tuv>
+      <tuv xml:lang="uk"><seg>Не вдалося отримати байти двійкової фікстури.</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>无法检索二进制夹具字节。</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>無法檢索二進制夾具字節。</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Could not revoke this API key.">
       <tuv xml:lang="en-us"><seg>Could not revoke this API key.</seg></tuv>
@@ -21959,7 +21959,7 @@
       <tuv xml:lang="bn"><seg>অ্যাপ্লিকেশন ফাইল সংরক্ষণ করা যায়নি.</seg></tuv>
       <tuv xml:lang="de"><seg>Anwendungsdatei konnte nicht gespeichert werden.</seg></tuv>
       <tuv xml:lang="es"><seg>No se pudo guardar el archivo de la aplicación.</seg></tuv>
-      <tuv xml:lang="fr"><seg>Impossible d'enregistrer le fichier de candidature.</seg></tuv>
+      <tuv xml:lang="fr"><seg>Impossible d'enregistrer le fichier d'application.</seg></tuv>
       <tuv xml:lang="he"><seg>לא ניתן לשמור את קובץ היישום.</seg></tuv>
       <tuv xml:lang="hi"><seg>एप्लिकेशन फ़ाइल सहेजी नहीं जा सकी.</seg></tuv>
       <tuv xml:lang="it"><seg>Impossibile salvare il file dell'applicazione.</seg></tuv>

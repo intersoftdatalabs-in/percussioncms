@@ -839,8 +839,8 @@ public class PSDeveloperMessagesTmxParityTest {
         "Configure result-pager settings for the selected resource: page size, page caps, and order"
             + "ed sort columns. Paging is a query-path concern — -1 means all rows or all pages.";
     Map<String, String> expected = new LinkedHashMap<>();
-    expected.put("ar", "قم بتكوين إعدادات جهاز استدعاء النتائج للمورد المحدد: حجم الصفحة، وحدود الصفحات، وأعمدة "
-        + "الفرز المرتبة. يعد الترحيل أحد اهتمامات مسار الاستعلام - -1 يعني جميع الصفوف أو جميع الص"
+    expected.put("ar", "قم بتكوين إعدادات ترقيم صفحات النتائج للمورد المحدد: حجم الصفحة، وحدود الصفحات، وأعمدة "
+        + "الفرز المرتبة. يعد ترقيم الصفحات أحد اهتمامات مسار الاستعلام - -1 يعني جميع الصفوف أو جميع الص"
         + "فحات.");
     expected.put("bn", "নির্বাচিত সংস্থানগুলির জন্য ফলাফল-পেজার সেটিংস কনফিগার করুন: পৃষ্ঠার আকার, পৃষ্ঠার সীমা,"
         + " এবং সাজানো কলামগুলি। পেজিং একটি কোয়েরি-পাথ উদ্বেগ — -1 মানে সমস্ত সারি বা সমস্ত পৃষ্ঠা"
@@ -860,8 +860,8 @@ public class PSDeveloperMessagesTmxParityTest {
         + "べてのページを意味します。");
     expected.put("lou", "Configure result-pager réglaj pou la chwazi resource: paj size, paj limit, épi ordered s"
         + "ort columns. Paging sé yon query-path concern — -1 means tout rows oswa tout pages.");
-    expected.put("nb", "Konfigurer innstillinger for resultatsøker for den valgte ressursen: sidestørrelse, side"
-        + "grenser og sorteringskolonner. Personsøking er et problem med søkebane — -1 betyr alle r"
+    expected.put("nb", "Konfigurer innstillinger for resultatpaginering for den valgte ressursen: sidestørrelse, side"
+        + "grenser og sorteringskolonner. Paginering er et problem med søkebane — -1 betyr alle r"
         + "ader eller alle sider.");
     expected.put("nl", "Configureer de resultatenpagerinstellingen voor de geselecteerde bron: paginagrootte, pa"
         + "ginalimieten en geordende sorteerkolommen. Paging is een probleem met het zoekpad — -1 b"
@@ -869,16 +869,16 @@ public class PSDeveloperMessagesTmxParityTest {
     expected.put("pl", "Skonfiguruj ustawienia pagera wyników dla wybranego zasobu: rozmiar strony, limity stron"
         + " i uporządkowane kolumny sortowania. Stronicowanie dotyczy ścieżki zapytania — -1 oznacz"
         + "a wszystkie wiersze lub wszystkie strony.");
-    expected.put("sv", "Konfigurera inställningar för resultatsökare för den valda resursen: sidstorlek, sidgrän"
-        + "ser och ordnade sorteringskolumner. Personsökning är en fråga om sökväg — -1 betyder all"
+    expected.put("sv", "Konfigurera inställningar för resultatpaginering för den valda resursen: sidstorlek, sidgrän"
+        + "ser och ordnade sorteringskolumner. Paginering är en fråga om sökväg — -1 betyder all"
         + "a rader eller alla sidor.");
     expected.put("te", "ఎంచుకున్న వనరు కోసం రిజల్ట్-పేజర్ సెట్టింగ్‌లను కాన్ఫిగర్ చేయండి: పేజీ పరిమాణం, పేజీ పరి"
         + "మితులు మరియు ఆర్డర్ చేసిన క్రమబద్ధమైన నిలువు వరుసలు. పేజింగ్ అనేది క్వెరీ-పాత్ ఆందోళన — "
         + "-1 అంటే అన్ని అడ్డు వరుసలు లేదా అన్ని పేజీలు.");
-    expected.put("tr", "Seçilen kaynak için sonuç çağrı cihazı ayarlarını yapılandırın: sayfa boyutu, sayfa limi"
+    expected.put("tr", "Seçilen kaynak için sonuç sayfalama ayarlarını yapılandırın: sayfa boyutu, sayfa limi"
         + "tleri ve sıralı sıralama sütunları. Sayfalama bir sorgu yolu sorunudur — -1 tüm satırlar"
         + " veya tüm sayfalar anlamına gelir.");
-    expected.put("uk", "Налаштуйте параметри пейджера результатів для вибраного ресурсу: розмір сторінки, обмеже"
+    expected.put("uk", "Налаштуйте параметри пагінації результатів для вибраного ресурсу: розмір сторінки, обмеже"
         + "ння сторінок та впорядковане сортування стовпців. Розбиття сторінок є проблемою шляху за"
         + "питу — -1 означає всі рядки або всі сторінки.");
     Map<String, String> wrongSense = new LinkedHashMap<>();
@@ -957,6 +957,195 @@ public class PSDeveloperMessagesTmxParityTest {
           "i18n_translate.json "
               + entry.getKey()
               + " cache entry resurrected wrong-sense page caps: "
+              + wrongSense.get(entry.getKey()));
+    }
+  }
+
+
+
+  /**
+   * #8932 (Erlang-fix round 5): application file is a software application
+   * file, not a job application; fr rendered fichier de candidature in the
+   * download/replace/save TUs, while the lock/unlock siblings correctly use
+   * fichier d'application. The checked-in translate cache must agree.
+   */
+  @Test
+  public void applicationFileFrTranslation_matchesSoftwareApplicationSenseAndCache() throws Exception {
+    Map<String, String> expectedByEn = new LinkedHashMap<>();
+    Map<String, String> wrongByEn = new LinkedHashMap<>();
+    expectedByEn.put("Could not download application file.", "Impossible de télécharger le fichier d'application.");
+    wrongByEn.put("Could not download application file.", "Impossible de télécharger le fichier de candidature.");
+    expectedByEn.put("Could not replace application file.", "Impossible de remplacer le fichier d'application.");
+    wrongByEn.put("Could not replace application file.", "Impossible de remplacer le fichier de candidature.");
+    expectedByEn.put("Could not save application file.", "Impossible d'enregistrer le fichier d'application.");
+    wrongByEn.put("Could not save application file.", "Impossible d'enregistrer le fichier de candidature.");
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String> entry : expectedByEn.entrySet()) {
+      String en = entry.getKey();
+      Map<String, String> tu = segments.get(PREFIX + en);
+      assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+      assertEquals(en, tu.get("en-us"));
+      assertEquals(entry.getValue(), tu.get("fr"), "DeveloperUi.tmx fr segment for " + en);
+      String key = translateCacheKey(en, "fr");
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + entry.getValue() + "\""),
+          "i18n_translate.json fr cache entry must be the corrected segment: " + entry.getValue());
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongByEn.get(en) + "\""),
+          "i18n_translate.json fr cache entry resurrected candidature sense: " + wrongByEn.get(en));
+    }
+  }
+
+  /**
+   * #8932 (Erlang-fix round 5): binary fixture bytes is stored pipeline
+   * data (cf. the in-TU de Fixture-Bytes / pt fixture / sv fixturbyte loan
+   * senses), not lighting/fixed hardware; fr luminaire, nl armatuurbytes,
+   * es/it dispositivo, pl urzadzenia, zh-cn/zh-tw fixed-apparatus, he
+   * binary-device, uk fixing-bytes and ar fixed-bytes rendered the hardware
+   * sense. Corrected segments use the software-fixture loan sense (zh
+   * fixture-path term, as in the fixture-path TUs) and the cache must agree.
+   */
+  @Test
+  public void binaryFixtureBytesTranslation_matchesSoftwareFixtureSenseAndCache() throws Exception {
+    String en = "Could not retrieve binary fixture bytes.";
+    Map<String, String> expected = new LinkedHashMap<>();
+    Map<String, String> wrongSense = new LinkedHashMap<>();
+    expected.put("ar", "تعذر استرداد بايتات fixture الثنائية.");
+    wrongSense.put("ar", "تعذر استرداد وحدات البايت الثنائية الثابتة.");
+    expected.put("es", "No se pudieron recuperar los bytes del fixture binario.");
+    wrongSense.put("es", "No se pudieron recuperar los bytes del dispositivo binario.");
+    expected.put("fr", "Impossible de récupérer les octets binaires du fixture.");
+    wrongSense.put("fr", "Impossible de récupérer les octets binaires du luminaire.");
+    expected.put("he", "לא ניתן היה לאחזר בתים של fixture בינארי.");
+    wrongSense.put("he", "לא ניתן היה לאחזר בתים של מתקן בינארי.");
+    expected.put("it", "Impossibile recuperare i byte del fixture binario.");
+    wrongSense.put("it", "Impossibile recuperare i byte del dispositivo binario.");
+    expected.put("nl", "Kan binaire fixturebytes niet ophalen.");
+    wrongSense.put("nl", "Kan binaire armatuurbytes niet ophalen.");
+    expected.put("pl", "Nie można pobrać bajtów binarnego fixture.");
+    wrongSense.put("pl", "Nie można pobrać bajtów urządzenia binarnego.");
+    expected.put("uk", "Не вдалося отримати байти двійкової фікстури.");
+    wrongSense.put("uk", "Не вдалося отримати двійкові фіксувальні байти.");
+    expected.put("zh-cn", "无法检索二进制夹具字节。");
+    wrongSense.put("zh-cn", "无法检索二进制固定装置字节。");
+    expected.put("zh-tw", "無法檢索二進制夾具字節。");
+    wrongSense.put("zh-tw", "無法檢索二進制固定裝置字節。");
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Map<String, String> tu = segments.get(PREFIX + en);
+    assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+    assertEquals(en, tu.get("en-us"));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu.get(entry.getKey()), "DeveloperUi.tmx " + entry.getKey() + " segment");
+      String key = translateCacheKey(en, entry.getKey());
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + entry.getValue() + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry must be the corrected segment: "
+              + entry.getValue());
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongSense.get(entry.getKey()) + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry resurrected wrong-sense segment: "
+              + wrongSense.get(entry.getKey()));
+    }
+  }
+
+  /**
+   * #8932 (Erlang-fix round 5, codex [P2]): result-pager is a pagination
+   * control (page size/caps/sort columns), not a physical people-pager; es
+   * rendered buscapersonas and ar/nb/sv/tr/ru/uk rendered
+   * calling/person-search/pager devices. Corrected segments use pagination
+   * terminology and the checked-in cache must agree. Complements the
+   * pagerHintPageCaps test (page-caps sense) for the same TU.
+   */
+  @Test
+  public void resultPagerTranslation_matchesPaginationSenseAndCache() throws Exception {
+    String en = "Configure result-pager settings for the selected resource: page size, page c" +
+        "aps, and ordered sort columns. Paging is a query-path concern — -1 means all" +
+        " rows or all pages.";
+    Map<String, String> expected = new LinkedHashMap<>();
+    Map<String, String> wrongSense = new LinkedHashMap<>();
+    expected.put("ar", "قم بتكوين إعدادات ترقيم صفحات النتائج للمورد المحدد: حجم الصفحة، وحدود الصفح" +
+        "ات، وأعمدة الفرز المرتبة. يعد ترقيم الصفحات أحد اهتمامات مسار الاستعلام - -1" +
+        " يعني جميع الصفوف أو جميع الصفحات.");
+    wrongSense.put("ar", "قم بتكوين إعدادات جهاز استدعاء النتائج للمورد المحدد: حجم الصفحة، وحدود الصف" +
+        "حات، وأعمدة الفرز المرتبة. يعد الترحيل أحد اهتمامات مسار الاستعلام - -1 يعني" +
+        " جميع الصفوف أو جميع الصفحات.");
+    expected.put("es", "Configure los ajustes del paginador de resultados para el recurso selecciona" +
+        "do: tamaño de página, límites de página y columnas de clasificación ordenada" +
+        ". La paginación es una cuestión de ruta de consulta: -1 significa todas las " +
+        "filas o todas las páginas.");
+    wrongSense.put("es", "Configure los ajustes del buscapersonas de resultados para el recurso selecc" +
+        "ionado: tamaño de página, límites de página y columnas de clasificación orde" +
+        "nada. La paginación es una cuestión de ruta de consulta: -1 significa todas " +
+        "las filas o todas las páginas.");
+    expected.put("nb", "Konfigurer innstillinger for resultatpaginering for den valgte ressursen: si" +
+        "destørrelse, sidegrenser og sorteringskolonner. Paginering er et problem med" +
+        " søkebane — -1 betyr alle rader eller alle sider.");
+    wrongSense.put("nb", "Konfigurer innstillinger for resultatsøker for den valgte ressursen: sidestø" +
+        "rrelse, sidegrenser og sorteringskolonner. Personsøking er et problem med sø" +
+        "kebane — -1 betyr alle rader eller alle sider.");
+    expected.put("sv", "Konfigurera inställningar för resultatpaginering för den valda resursen: sid" +
+        "storlek, sidgränser och ordnade sorteringskolumner. Paginering är en fråga o" +
+        "m sökväg — -1 betyder alla rader eller alla sidor.");
+    wrongSense.put("sv", "Konfigurera inställningar för resultatsökare för den valda resursen: sidstor" +
+        "lek, sidgränser och ordnade sorteringskolumner. Personsökning är en fråga om" +
+        " sökväg — -1 betyder alla rader eller alla sidor.");
+    expected.put("tr", "Seçilen kaynak için sonuç sayfalama ayarlarını yapılandırın: sayfa boyutu, s" +
+        "ayfa limitleri ve sıralı sıralama sütunları. Sayfalama bir sorgu yolu sorunu" +
+        "dur — -1 tüm satırlar veya tüm sayfalar anlamına gelir.");
+    wrongSense.put("tr", "Seçilen kaynak için sonuç çağrı cihazı ayarlarını yapılandırın: sayfa boyutu" +
+        ", sayfa limitleri ve sıralı sıralama sütunları. Sayfalama bir sorgu yolu sor" +
+        "unudur — -1 tüm satırlar veya tüm sayfalar anlamına gelir.");
+    expected.put("ru", "Настройте параметры пагинации результатов для выбранного ресурса: размер стр" +
+        "аницы, ограничения страниц и столбцы упорядоченной сортировки. Разбиение на " +
+        "страницы зависит от пути запроса: -1 означает все строки или все страницы.");
+    wrongSense.put("ru", "Настройте параметры пейджера результатов для выбранного ресурса: размер стра" +
+        "ницы, ограничения страниц и столбцы упорядоченной сортировки. Разбиение на с" +
+        "траницы зависит от пути запроса: -1 означает все строки или все страницы.");
+    expected.put("uk", "Налаштуйте параметри пагінації результатів для вибраного ресурсу: розмір сто" +
+        "рінки, обмеження сторінок та впорядковане сортування стовпців. Розбиття стор" +
+        "інок є проблемою шляху запиту — -1 означає всі рядки або всі сторінки.");
+    wrongSense.put("uk", "Налаштуйте параметри пейджера результатів для вибраного ресурсу: розмір стор" +
+        "інки, обмеження сторінок та впорядковане сортування стовпців. Розбиття сторі" +
+        "нок є проблемою шляху запиту — -1 означає всі рядки або всі сторінки.");
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Map<String, String> tu = segments.get(PREFIX + en);
+    assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+    assertEquals(en, tu.get("en-us"));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu.get(entry.getKey()), "DeveloperUi.tmx " + entry.getKey() + " segment");
+      String key = translateCacheKey(en, entry.getKey());
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + entry.getValue() + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry must be the corrected segment: "
+              + entry.getValue());
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongSense.get(entry.getKey()) + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry resurrected wrong-sense segment: "
               + wrongSense.get(entry.getKey()));
     }
   }
