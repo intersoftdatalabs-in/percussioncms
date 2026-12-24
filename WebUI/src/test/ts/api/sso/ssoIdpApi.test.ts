@@ -78,16 +78,22 @@ describe("saveSsoIdpConfig", () => {
 });
 
 describe("fetchSsoIdpConfigs", () => {
-  beforeEach(() => {
+  it("unwraps the Jackson root list and never surfaces a secret", async () => {
     vi.mocked(client.get).mockResolvedValue({
       SsoIdpConfig: [SAMPLE],
     });
-  });
-
-  it("unwraps the Jackson root list and never surfaces a secret", async () => {
     const out = await fetchSsoIdpConfigs();
     expect(out).toHaveLength(1);
     expect(out[0]?.id).toBe("okta");
     expect(out[0]?.clientSecret).toBeUndefined();
+  });
+
+  it("unwraps the production ArrayList envelope (Codex P1 round 2)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      ArrayList: [SAMPLE],
+    });
+    const out = await fetchSsoIdpConfigs();
+    expect(out).toHaveLength(1);
+    expect(out[0]?.id).toBe("okta");
   });
 });

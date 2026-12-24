@@ -52,8 +52,10 @@ function unwrapList(raw: unknown): unknown[] {
   if (!rec) {
     return [];
   }
-  // CXF may wrap list roots (e.g. {SsoIdpConfig: [...]}) depending on providers.
-  for (const key of ["SsoIdpConfig", "ssoIdpConfig", "items", "configs"]) {
+  // CXF/Jackson may wrap list roots depending on providers: the production mapper
+  // serializes the adaptor's ArrayList as {"ArrayList":[...]} (WRAP_ROOT_VALUE uses the
+  // runtime class name), while a typed root yields {"SsoIdpConfig":[...]}.
+  for (const key of ["ArrayList", "SsoIdpConfig", "ssoIdpConfig", "items", "configs"]) {
     const wrapped = rec[key];
     if (Array.isArray(wrapped)) {
       return wrapped;
