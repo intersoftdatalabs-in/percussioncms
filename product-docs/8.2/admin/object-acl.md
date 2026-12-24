@@ -168,10 +168,12 @@ principal below.” rather than the create form.
    Default/AnyCommunity rows cannot be removed. Removing a row and then
    leaving the panel without saving discards the removal — the stored ACL
    is untouched until **Save ACL** succeeds.
-4. Click **Save ACL**. The editor sends the full entry list as
-   `{ "AclList": [ … ] }` to `PUT /services/acls/bulk` (a bare array is
-   rejected by the server). On success it shows “Object ACL saved.” and
-   reloads the stored ACL.
+4. Click **Save ACL**. The editor sends the full ACL — identity plus
+   entry list — as `{ "AclList": [ { …, "aclEntries": [ … ] } ] }` to
+   `PUT /services/acls/bulk`. Note the envelope holds **ACL objects**,
+   not bare principal entries; sending entries without their enclosing
+   ACL identity cannot update the intended object. On success it shows
+   “Object ACL saved.” and reloads the stored ACL.
 5. If the save succeeds but the reload fails, the section warns “ACL
    saved, but could not reload the updated ACL.” — reopen the panel to
    confirm the stored entries before editing further.
@@ -229,9 +231,13 @@ template is not dropped on reload.
   the create path above rather than looking for a missing table.
 - **Save ACL fails but toggling worked.** The bulk save was rejected
   server-side; the section shows “Could not save object ACL.” and keeps
-  your drafts. Fix the reported cause (for API integrators: send the
-  `{ "AclList": [ … ] }` wrapper, not a bare array) and save again
-  without leaving the panel.
+  your drafts. Fix the reported cause and save again without leaving
+  the panel. For API integrators: the SPA’s preferred body is
+  `{ "AclList": [ { …, "aclEntries": [ … ] } ] }` — ACL objects carrying
+  their entries. The server reader also accepts a legacy bare array of
+  ACL objects (`[ { … } ]`) and a nested `{ "AclList": { "Acl": [ … ] } }`
+  form, but a bare array of *entries* (no enclosing ACL) is not a bulk
+  save.
 - **Visible column missing on a slot/keyword/locale.** Expected for
   non-runtime kinds with no `RUNTIME_VISIBLE` entry. Use a runtime-
   relevant kind (content type, template, display format, view, workflow,
@@ -252,7 +258,7 @@ The editor calls:
 |--------|---------|
 | Load for object | `GET /services/acls/object/{objectGuid}` (**404** when no ACL exists) |
 | Create ACL | `POST /services/acls/` with `{ "CreateAclRequest": { "objectGuid": …, "owner": { "name": …, "type": … } } }` |
-| Save (full replace) | `PUT /services/acls/bulk` with `{ "AclList": [ … ] }` |
+| Save (full replace) | `PUT /services/acls/bulk` with `{ "AclList": [ { …, "aclEntries": [ … ] } ] }` (server reader also accepts a bare ACL-object array and the nested `Acl` form) |
 
 The default ACL template is stored through the preferences API as the
 per-user preference `developer.defaultObjectAclTemplate` (category
