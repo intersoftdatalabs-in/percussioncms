@@ -306,8 +306,44 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 Service URLs must use `https` (plain `http` is accepted only for `localhost` loopback mock
 IdPs in development/QA), and URLs with embedded credentials are rejected. Use **Test** on a
 provider row to run a local configuration check (required fields, URL shape, secret presence,
-mapping sanity); the test does not contact the IdP. Live sign-in handshakes are provided by the
-OIDC and SAML login capabilities built on this configuration model.
+mapping sanity); the test does not contact the IdP.
+
+### OIDC sign-in (live handshake)
+
+Enabled OIDC providers appear on the sign-in page as **Sign in with \<provider\>** buttons.
+Selecting one starts an OpenID Connect Authorization Code flow with PKCE (`S256`), a CSRF
+`state`, and a replay-resistant `nonce`:
+
+1. The server discovers provider endpoints from the configured issuer
+   (`<issuer>/.well-known/openid-configuration`) unless explicit authorization, token, and JWKS
+   endpoint overrides are configured. Discovered and override endpoints must be `https`
+   (`http` loopback only for local mock IdPs), contain no embedded credentials, and share the
+   issuer's scheme, host, and port; the server never follows redirects from the IdP, so
+   discovery metadata cannot pivot sign-in traffic to an arbitrary host.
+2. The browser is redirected to the IdP, which returns the authorization code to
+   `/auth/sso/{providerId}/callback` (register this URL — or the provider's explicit
+   **Redirect URI** — with the IdP; the explicit **Redirect URI** wins when set). Pending
+   `state`/`nonce`/PKCE verifier values are held server-side for 10 minutes and are single-use.
+3. The server exchanges the code at the token endpoint (PKCE verifier + client secret),
+   verifies the ID token signature against the IdP JWKS, and validates `iss`, `aud` (including
+   authorized-party checks for multi-audience tokens), `exp`, `nbf`, and `nonce`. Any failure —
+   invalid or replayed `state`, bad signature, wrong `iss`/`aud`/`exp`/`nbf`/`nonce`, or token
+   endpoint rejection — returns the user to the sign-in page with a fixed error message and
+   issues **no** CMS session.
+4. Claims map to a CMS account in this order: `preferred_username`, then a valid `email` whose
+   `email_verified` claim is boolean `true`, then `sub`. An `email` claim with a missing or
+   false `email_verified` is never used to match an existing CMS account (sign-in falls through
+   to `sub` instead) and is not stored on a JIT account. Claim-role mappings (for example
+   `groups` containing `cms-editors` → CMS role `Editor`; an empty external value matches any
+   value of that claim) are canonicalized against defined CMS roles. A pre-provisioned user
+   (one that already holds at least one CMS role) keeps those roles and gains any mapped roles.
+   An unknown user is created only when **Provision new users on first SSO sign-in (JIT)** is
+   enabled **and** at least one CMS role maps; the verified `email` claim is stored on the JIT
+   account when present.
+
+Successful SSO sign-in creates the normal CMS session (including the interactive MFA policy
+and audit logging) and honors the post-login redirect validated by the login flow. SAML 2.0
+sign-in handshakes are not yet offered; SAML providers remain configuration-only.
 
 ### REST API (`/services/sso/idp-configs`)
 

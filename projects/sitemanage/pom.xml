@@ -49,6 +49,11 @@
             <artifactId>rest</artifactId>
             <version>${project.parent.version}</version>
         </dependency>
+        <!-- #8979 OIDC authorization-code + PKCE login: JWS/JWK validation -->
+        <dependency>
+            <groupId>com.nimbusds</groupId>
+            <artifactId>nimbus-jose-jwt</artifactId>
+        </dependency>
         <!-- CMS Doctor admin HTTP API (issue #2219): reuses CLI command implementations -->
         <dependency>
             <groupId>com.percussion</groupId>

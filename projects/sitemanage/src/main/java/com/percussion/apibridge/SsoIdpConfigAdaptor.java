@@ -269,6 +269,40 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return stored == null ? null : toWire(key, stored);
   }
 
+  /**
+   * Non-admin internal seam for the OIDC login flow (#8979): one stored provider by id with
+   * secrets redacted. Unlike {@link #getConfig(String)} this does not require the Admin role
+   * because the login callback runs before a signed-in CMS subject exists; it is never exposed
+   * over REST.
+   *
+   * @param id provider id
+   * @return stored provider (secrets redacted), or empty when missing / registry unreadable
+   * @throws IllegalArgumentException invalid provider id
+   */
+  public Optional<SsoIdpConfig> findConfigForLogin(String id) {
+    String key = normalizeId(id);
+    StoredIdp stored = readRegistry().get(key);
+    return stored == null ? Optional.empty() : Optional.of(toWire(key, stored));
+  }
+
+  /**
+   * Non-admin internal seam for the login page (#8979): enabled OIDC providers only, secrets
+   * redacted, sorted by id. SAML providers and disabled providers are never offered.
+   *
+   * @return enabled OIDC provider configurations, never {@code null}
+   */
+  public List<SsoIdpConfig> listEnabledOidcProvidersForLogin() {
+    List<SsoIdpConfig> out = new ArrayList<>();
+    for (Map.Entry<String, StoredIdp> e : readRegistry().entrySet()) {
+      StoredIdp stored = e.getValue();
+      if (stored.type() == SsoProviderType.OIDC && stored.enabled()) {
+        out.add(toWire(e.getKey(), stored));
+      }
+    }
+    out.sort(Comparator.comparing(SsoIdpConfig::getId, String.CASE_INSENSITIVE_ORDER));
+    return out;
+  }
+
   @Override
   public SsoIdpConfig saveConfig(String id, SsoIdpConfig body) {
     requireAdmin(ADMIN_REQUIRED_WRITE);

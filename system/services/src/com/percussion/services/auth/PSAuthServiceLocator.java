@@ -27,6 +27,7 @@ import com.percussion.services.auth.policy.IPSAuthPolicyService;
 import com.percussion.services.auth.ratelimit.IPSAuthRateLimiter;
 import com.percussion.services.auth.readiness.IPSAuthReadinessService;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
+import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
 import com.percussion.services.auth.token.IPSAuthTokenService;
 
 /** Service locator for authentication, MFA, mail, and readiness Spring beans. */
@@ -90,5 +91,14 @@ public final class PSAuthServiceLocator extends PSBaseServiceLocator {
   public static IPSAccountRecoveryService getAccountRecoveryService()
       throws PSMissingBeanConfigurationException {
     return (IPSAccountRecoveryService) getBean("sys_accountRecoveryService");
+  }
+
+  /**
+   * OIDC Authorization Code + PKCE login service (#8979). The implementation lives in {@code
+   * projects/sitemanage} and is published in the shared Rhythmyx application context.
+   */
+  public static IPSSsoOidcLoginService getSsoOidcLoginService()
+      throws PSMissingBeanConfigurationException {
+    return (IPSSsoOidcLoginService) getBean("sys_ssoOidcLoginService");
   }
 }
