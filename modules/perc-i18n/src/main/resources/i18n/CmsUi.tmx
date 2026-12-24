@@ -37816,7 +37816,7 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="pt"><seg>Caminho do arquivo</seg></tuv>
       <tuv xml:lang="ru"><seg>Путь к файлу</seg></tuv>
       <tuv xml:lang="sv"><seg>Filsökväg</seg></tuv>
-      <tuv xml:lang="te"><seg>ఫైల్ మార్గం</seg></tuv>
+      <tuv xml:lang="te"><seg>మార్గం</seg></tuv>
       <tuv xml:lang="tr"><seg>Dosya yolu</seg></tuv>
       <tuv xml:lang="uk"><seg>Шлях до файлу</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>文件路径</seg></tuv>
