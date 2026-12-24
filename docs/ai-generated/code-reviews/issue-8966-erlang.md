@@ -24,7 +24,7 @@ approve
 
 ### Issue 1 -- Severity: suggestion
 
-- File: WebUI/src/main/ts/assembly/overlayFields.ts:2102 (preexisting)
+- File: WebUI/src/main/ts/assembly/overlayFields.ts:2111 (preexisting)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
 - Description: Function `readNodeValue` cognitive=34 (max 20), cyclomatic=21 (max 20)
