@@ -283,12 +283,17 @@ At the end of the Report phase, write `${NIGHT_REPORT_PATH}` with:
 - Worktree cleanup evidence (HARD — kept vs removed from the
   `prune-stale-worktrees.py --apply` sweep run in the Report phase; the
   launcher re-sweeps after exit, but the report is the audit trail)
-- Close audit: for every issue this run closed (via `Fixes #N` or otherwise),
-  one line stating which acceptance criterion each PR evidences; also check
-  recently closed issues whose PR merged before Cycle verify (PRISM step 35)
-  completed in an interrupted prior cycle. Reopen with a reason comment
-  anything closed without integration-tip evidence, and file the missing
-  residual / follow-on (see Work step 10).
+- Close audit: for every `Refs #N` (or `Fixes #N`) issue whose PR merged in
+  this run, verify every acceptance criterion against the integration tip
+  after Cycle verify (PRISM step 35) passes, then close with
+  `gh issue close <N> --comment "..."` citing the tip SHA and evidence. Also
+  check recently closed issues whose PR merged before Cycle verify completed
+  in an interrupted prior cycle; reopen with a reason comment anything closed
+  without integration-tip evidence, and file the missing residual / follow-on
+  (see Work step 10).
+- PRISM metrics: append one JSONL record per item to
+  `scratch/prism-metrics.jsonl` using `scripts/night-prism-metrics.py`
+  (summarize across cycles with `--summarize`).
 
 Do not commit the report file. It is a per-run artifact.
 

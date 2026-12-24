@@ -105,3 +105,76 @@ def test_cli_writes_jsonl_record(tmp_path: Path) -> None:
     assert data["acceptance_evidence"] == "tip clean install green"
     assert data["reopened"] is True
     assert data["recorded_at"]
+
+
+def test_load_and_summarize_records_empty(tmp_path: Path) -> None:
+    mod = _load_module()
+    assert mod.load_records(tmp_path / "missing.jsonl") == []
+    summary = mod.summarize_records([])
+    assert summary == {
+        "total_items": 0,
+        "conclusive_first_decisions": 0,
+        "first_pass_accepted": 0,
+        "first_pass_rate": None,
+        "reopened_count": 0,
+        "reopen_rate": None,
+        "pending_count": 0,
+        "by_model": {},
+    }
+
+
+def test_summarize_records_mixed_and_by_model() -> None:
+    mod = _load_module()
+    records = [
+        mod.build_record(cycle="c1", item="#1", initial_model="grok-4.6", first_decision="approve", reopened=False),
+        mod.build_record(cycle="c1", item="#2", initial_model="grok-4.6", first_decision="block", reopened=True),
+        mod.build_record(cycle="c1", item="#3", initial_model="gemini-neon", first_decision="lgtm", reopened=False),
+        mod.build_record(cycle="c1", item="#4", initial_model="", first_decision="pending", reopened=False),
+    ]
+    summary = mod.summarize_records(records)
+    assert summary["total_items"] == 4
+    assert summary["conclusive_first_decisions"] == 3
+    assert summary["first_pass_accepted"] == 2
+    assert summary["first_pass_rate"] == 2 / 3
+    assert summary["reopened_count"] == 1
+    assert summary["reopen_rate"] == 0.25
+    assert summary["pending_count"] == 1
+    assert summary["by_model"]["grok-4.6"] == {
+        "total": 2,
+        "conclusive": 2,
+        "first_pass_accepted": 1,
+        "reopened": 1,
+    }
+    assert summary["by_model"]["gemini-neon"] == {
+        "total": 1,
+        "conclusive": 1,
+        "first_pass_accepted": 1,
+        "reopened": 0,
+    }
+    assert summary["by_model"]["unknown"] == {
+        "total": 1,
+        "conclusive": 0,
+        "first_pass_accepted": 0,
+        "reopened": 0,
+    }
+
+
+def test_cli_summarize_outputs_json(tmp_path: Path) -> None:
+    mod = _load_module()
+    metrics_path = tmp_path / "metrics.jsonl"
+    mod.append_record(metrics_path, mod.build_record(cycle="c1", item="#1", initial_model="grok-4.6", first_decision="approve"))
+    mod.append_record(metrics_path, mod.build_record(cycle="c1", item="#2", initial_model="grok-4.6", first_decision="block"))
+
+    completed = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--summarize", str(metrics_path)],
+        check=False,
+        shell=False,
+        timeout=30,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0
+    summary = json.loads(completed.stdout)
+    assert summary["total_items"] == 2
+    assert summary["first_pass_accepted"] == 1
+    assert summary["first_pass_rate"] == 0.5
