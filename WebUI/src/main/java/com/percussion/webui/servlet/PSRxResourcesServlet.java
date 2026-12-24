@@ -38,16 +38,20 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 /**
- * Serves the install {@code rx_resources} and {@code sys_resources} trees statically (#8129).
+ * Serves the install {@code rx_resources}, {@code sys_resources} and {@code web_resources}
+ * trees statically (#8129, #9012).
  *
  * <p>Package installs deploy files to {@code <RxDir>/rx_resources} (content-type icons,
- * widget assets, login banners) and {@code <RxDir>/sys_resources}, but the Rhythmyx webapp
- * document root contains neither tree, so the container default servlet 404s every request
- * under {@code /Rhythmyx/rx_resources/*} and {@code /Rhythmyx/sys_resources/*} — including
- * long-standing assets such as the login banner and FileIcons. {@code PSDispatcherFilter}
+ * widget assets, login banners), {@code <RxDir>/sys_resources}, and
+ * {@code <RxDir>/web_resources} (theme stylesheets, common UI bundles, widget assets), but
+ * the Rhythmyx webapp document root contains none of those trees, so the container default
+ * servlet 404s every request under {@code /Rhythmyx/<tree>/*}. {@code PSDispatcherFilter}
  * already forwards those paths into this webapp (see its {@code resourcePaths}); this
  * servlet resolves them against the install RxDir ({@code rxdeploydir} system property via
  * {@link PathUtils#getRxDir()}, the same root {@code PSServer} uses) instead of the WAR.
+ * Theme stylesheets requested by the page-template preview (#8965) and legacy theme links
+ * ({@code PSRenderLinkService.makeThemeURL}) resolve to the installed
+ * {@code web_resources/themes} tree and are served as {@code text/css}.
  *
  * <p>When the install trees do not contain the requested file, the servlet falls back to
  * the webapp's own resources through {@link ServletContext#getResource(String)}. That is
@@ -65,7 +69,8 @@ import java.util.jar.JarFile;
  * the webapp fallback alike, so symlink and Windows trailing-dot/space aliases of a JSP
  * still refuse). Anonymous access matches the existing
  * {@code system-security-conf.xml} ({@code /rx_resources/*}, {@code /sys_resources/*}) and
- * CSRFGuard unprotected entries, so no security-config change is needed.
+ * CSRFGuard unprotected entries; {@code web_resources} keeps the explicit {@code form}
+ * authentication entry so theme files require the preview's logged-in session.
  */
 public class PSRxResourcesServlet extends HttpServlet {
 
@@ -78,7 +83,8 @@ public class PSRxResourcesServlet extends HttpServlet {
   private static final String RHYTHMYX_PREFIX = "/Rhythmyx";
 
   /** Install trees this servlet owns, by first path segment. */
-  private static final Set<String> ROOTS = Set.of("rx_resources", "sys_resources");
+  private static final Set<String> ROOTS =
+      Set.of("rx_resources", "sys_resources", "web_resources");
 
   /** Never serve server-executed page source as static bytes. */
   private static final Set<String> REFUSED_EXTENSIONS = Set.of("jsp", "jspx");

@@ -10,6 +10,9 @@
 
 	<!-- form requests -->
 	<path authType="form">/sys_resources/ui/*</path>
+	<!-- #9012: install web_resources (theme stylesheets, preview assets)
+	     require the logged-in CMS session the preview runs in -->
+	<path authType="form">/web_resources/*</path>
 
 
 	<!-- anonymous requests -->

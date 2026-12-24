@@ -385,6 +385,15 @@ export interface TemplatePreviewDocumentInput {
    * means no theme stylesheet is applied.
    */
   readonly themeCss?: string;
+  /**
+   * Context-prefixed URL the theme stylesheet was fetched from. Emitted as
+   * the preview document {@code <base href>} when a theme stylesheet is
+   * applied, so relative {@code @import} / {@code url(...)} references in
+   * the theme CSS resolve under the installed {@code web_resources} tree
+   * instead of the editor page URL. Defaults to
+   * {@code model.themeStylesheetHref}.
+   */
+  readonly themeBaseHref?: string;
   /** data-testid prefix emitted on in-document preview elements. */
   readonly testIdPrefix: string;
   /** Text for the region-less empty state (already localized). */
@@ -402,9 +411,12 @@ export interface TemplatePreviewDocumentInput {
  *       or the CSS override outranks it instead of being masked by it;</li>
  *   <li>the selected theme's stylesheet text, fetched by the caller from
  *       the catalog {@code cssFilePath} URL and inlined here after
- *       sanitization (a {@code <link>} is not used: current Jetty
- *       packaging does not serve {@code web_resources} themes over HTTP,
- *       so a link only produced a refused-login-HTML stylesheet);</li>
+ *       sanitization (a {@code <link>} is not used so the same-origin
+ *       content-type check and sanitizer pipeline always apply; a
+ *       {@code <base href>} anchored at the fetched stylesheet URL keeps
+ *       relative {@code @import} / {@code url(...)} rules resolving under
+ *       the installed {@code web_resources} tree instead of the editor
+ *       page URL);</li>
  *   <li>the sanitized CSS override ({@code <style>}) — last, so it wins
  *       over the theme at equal specificity, as an override should.</li>
  * </ol>
@@ -452,13 +464,18 @@ export function buildTemplatePreviewDocument(
   const themeStyle = themeCss.css
     ? `<style data-perc-preview-theme>${themeCss.css}</style>`
     : "";
+  const themeBaseHref = (input.themeBaseHref ?? model.themeStylesheetHref ?? "").trim();
+  const baseHref =
+    themeCss.css && themeBaseHref
+      ? `<base href="${escapePreviewHtmlAttribute(themeBaseHref)}">`
+      : "";
   const overrideStyle = model.sanitizedCss.css
     ? `<style data-testid="${escapePreviewHtmlAttribute(`${testIdPrefix}-css`)}">${model.sanitizedCss.css}</style>`
     : "";
   return [
     "<!doctype html>",
     '<html lang="en">',
-    `<head><meta charset="utf-8"><style data-perc-preview-sketch>${sketchCss}</style>${themeStyle}${overrideStyle}</head>`,
+    `<head><meta charset="utf-8">${baseHref}<style data-perc-preview-sketch>${sketchCss}</style>${themeStyle}${overrideStyle}</head>`,
     `<body class="${escapePreviewHtmlAttribute(bodyClass)}">`,
     regionHtml,
     "</body>",

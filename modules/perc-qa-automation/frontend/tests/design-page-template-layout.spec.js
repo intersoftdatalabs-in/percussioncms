@@ -548,35 +548,37 @@ test.describe("Design page template layout editor (#8395)", () => {
 
       // When the selected theme has a catalog cssFilePath, the panel
       // fetches that stylesheet and inlines it in the preview document.
-      // Current Jetty packaging does not serve web_resources themes over
-      // HTTP (the fetch returns login HTML), in which case no theme
-      // layer is applied and the gap is recorded as a test annotation
-      // instead of silently passing or failing on console noise.
+      // Jetty serves the installed web_resources/themes tree to the
+      // logged-in session (#9012), so the fetch must return CSS and the
+      // preview document must apply the theme layer.
       const themeHref = await previewFrame.getAttribute("data-theme-stylesheet-href");
-      if (themeHref) {
-        expect(themeHref).toContain("/web_resources/themes/");
-        const serving = await page.evaluate(async (href) => {
-          const res = await fetch(href, { credentials: "same-origin" });
-          const contentType = res.headers.get("content-type") ?? "";
-          return { ok: res.ok, contentType };
-        }, themeHref);
-        const servedAsCss =
-          serving.ok &&
-          (serving.contentType.includes("text/css") ||
-            serving.contentType.includes("text/plain"));
-        if (servedAsCss) {
-          await expect.poll(async () =>
-            previewDoc.locator("style[data-perc-preview-theme]").evaluateAll(
-              (els) => els.map((el) => el.textContent ?? "").join("\n"),
-            ),
-          ).not.toBe("");
-        } else {
-          test.info().annotations.push({
-            type: "theme-css-serving-gap",
-            description: `Theme stylesheet ${themeHref} not served as CSS on this cell (${serving.contentType}); preview theme layer deferred (residual filed)`,
-          });
-        }
-      }
+      expect(themeHref).toBeTruthy();
+      expect(themeHref).toContain("/web_resources/themes/");
+      const serving = await page.evaluate(async (href) => {
+        const res = await fetch(href, { credentials: "same-origin" });
+        const contentType = res.headers.get("content-type") ?? "";
+        return { ok: res.ok, status: res.status, contentType };
+      }, themeHref);
+      const servedAsCss =
+        serving.ok &&
+        (serving.contentType.includes("text/css") ||
+          serving.contentType.includes("text/plain"));
+      expect(
+        servedAsCss,
+        `Theme stylesheet ${themeHref} must be served as CSS (status ${serving.status}, content-type ${serving.contentType})`,
+      ).toBe(true);
+      await expect.poll(async () =>
+        previewDoc.locator("style[data-perc-preview-theme]").evaluateAll(
+          (els) => els.map((el) => el.textContent ?? "").join("\n"),
+        ),
+      ).not.toBe("");
+
+      // Live Proof (#9012): pass-run capture of the served theme stylesheet
+      // applied inside the preview iframe; committed copy lives under
+      // docs/ai-generated/proofs/issue-9012-theme-preview.png.
+      await page
+        .locator('[data-testid="design-layout-style-preview"]')
+        .screenshot({ path: "test-results/live-proof-9012-theme-preview.png" });
 
       // Theme preview toggle removes/restores the theme from the frame.
       const themeToggle = page.locator(
