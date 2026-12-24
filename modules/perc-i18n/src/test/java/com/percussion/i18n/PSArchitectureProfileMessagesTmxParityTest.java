@@ -383,7 +383,10 @@ public class PSArchitectureProfileMessagesTmxParityTest {
    * Product-sense pins (#8893 audit): blog {@code post} is a blog article (never a mail/postal or
    * job-position sense), {@code passkey} keeps the shipped per-locale forms (de loanword, fr
    * {@code clé d'accès}, ja katakana), and the authenticator app is the shipped {@code
-   * Authentifizierungs-App} in de. A future MT re-run that drifts these senses fails here.
+   * Authentifizierungs-App} in de. The remember-last-community hint keeps its enabled-state
+   * sense in de (selected when the option is enabled and access remains, otherwise the default
+   * community — never the inverted "not selected" sense borrowed from the neighbouring TU). A
+   * future MT re-run that drifts these senses fails here.
    */
   @Test
   public void architectureProfileKeys_usePinnedProductSenses() throws Exception {
@@ -401,6 +404,14 @@ public class PSArchitectureProfileMessagesTmxParityTest {
         "Authentifizierungs-App deaktivieren");
     assertPinnedSense(
         segsByTuid, "perc.ui.architecture.modern@No navigation tree", "de", "Kein Navigationsbaum");
+    assertPinnedSense(
+        segsByTuid,
+        "perc.ui.profile.modern@When enabled, the next sign-in selects the last community you "
+            + "switched to if you still have access. Otherwise your default community is used.",
+        "de",
+        "Wenn diese Option aktiviert ist, wählt die nächste Anmeldung die Community aus, zu der "
+            + "Sie zuletzt gewechselt sind, sofern Sie weiterhin darauf zugreifen können. "
+            + "Andernfalls wird Ihre Standard-Community verwendet.");
   }
 
   private static void assertPinnedSense(
