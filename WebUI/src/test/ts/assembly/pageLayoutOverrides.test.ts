@@ -23,11 +23,13 @@ import {
   extractPageCssOverride,
   isPageRegionLocked,
   isPageWidgetLocked,
+  mergeWorkingPageRegions,
   movePageRegionWidget,
   pageRegionsDirty,
   pageRegionsForStylePreview,
   pageStyleDirty,
   removePageRegionWidget,
+  uniquePageWidgetName,
 } from "../../../main/ts/assembly/pageLayoutOverrides";
 
 function regions(): PageRegionWire[] {
@@ -118,6 +120,57 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
     // Locked region in the same result is the untouched original object.
     expect(added[0]).toBe(base[0]);
     expect(addPageRegionWidget(base, "Main", { name: "", type: "" })).toBe(base);
+  });
+
+  it("assigns unique instance names so repeat adds create new widgets (Codex P2)", () => {
+    const base = regions();
+    const main = base[1]!;
+    expect(uniquePageWidgetName(main, "Hero")).toBe("Hero 2");
+    expect(uniquePageWidgetName(main, "Fresh")).toBe("Fresh");
+
+    const once = addPageRegionWidget(base, "Main", {
+      name: "Hero",
+      type: "hero-def",
+    });
+    expect(once[1]!.widgets[3]).toMatchObject({ name: "Hero 2", type: "hero-def" });
+    const twice = addPageRegionWidget(once, "Main", {
+      name: "Hero",
+      type: "hero-def",
+    });
+    expect(twice[1]!.widgets[4]).toMatchObject({ name: "Hero 3" });
+    // Blank name falls back to the (definition-id) type as the base name.
+    const typed = addPageRegionWidget(base, "Main", { name: "", type: "quote-def" });
+    expect(typed[1]!.widgets[3]).toMatchObject({
+      name: "quote-def",
+      type: "quote-def",
+    });
+  });
+
+  it("merges working regions onto a fresh document: fresh locked wins (Codex P1)", () => {
+    const working = regions();
+    const fresh: PageRegionWire[] = [
+      {
+        name: "Header",
+        type: "TEMPLATE",
+        editable: false,
+        widgets: [{ id: "w9", name: "NewNav", type: "nav", editable: false }],
+      },
+      {
+        name: "Main",
+        type: "PAGE",
+        editable: true,
+        widgets: [{ id: "w2", name: "Hero", type: "hero", editable: true }],
+      },
+      { name: "Sidebar", type: "PAGE", editable: true, widgets: [] },
+    ];
+    const merged = mergeWorkingPageRegions(fresh, working);
+    // Locked template region always takes the fresh server copy.
+    expect(merged[0]).toBe(fresh[0]);
+    // Unlocked region takes the author's working copy.
+    expect(merged[1]).toBe(working[1]);
+    // Fresh-only region preserved (another editor's server state).
+    expect(merged[2]).toBe(fresh[2]);
+    expect(merged.map((r) => r.name)).toEqual(["Header", "Main", "Sidebar"]);
   });
 
   it("detects dirty state against the saved baseline only", () => {

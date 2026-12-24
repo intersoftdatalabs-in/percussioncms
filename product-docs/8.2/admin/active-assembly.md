@@ -127,7 +127,10 @@ reload before saving again. The mode can be deep-linked with
 Style CSS edits persist through their own **Save layout overrides** /
 **Save style overrides** panel buttons (full-page save); they also count
 as unsaved changes for the close-tab prompt and the check-in guard until
-saved or discarded.
+saved or discarded. Because a page save also checks the page in on the
+server, an override save is refused while Content edits are unsaved —
+save or discard the field edits first; after a successful override save
+the host refreshes the check-out state so the workflow bar stays honest.
 
 ## Inline field editing
 

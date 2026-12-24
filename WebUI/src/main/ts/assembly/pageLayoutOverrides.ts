@@ -142,10 +142,36 @@ export function removePageRegionWidget(
 }
 
 /**
- * Append a newly placed widget to an unlocked region. The new widget
- * carries no server id ({@code PageAdaptor.updateRegionInfo} creates it
- * from name/type on save) and is editable. Locked input returns the
- * input unchanged; a blank type is refused.
+ * First unused instance name for {@code base} inside {@code region}:
+ * {@code base}, {@code base 2}, {@code base 3}, ... The server matches
+ * id-less widgets by name already present in the region
+ * ({@code PageAdaptor.findWidget}), so a repeated catalog name would
+ * silently reuse the existing widget instead of creating a new one.
+ */
+export function uniquePageWidgetName(
+  region: PageRegionWire,
+  base: string,
+): string {
+  const taken = new Set(
+    region.widgets.map((widget) => (widget.name ?? "").trim()).filter(Boolean),
+  );
+  if (!taken.has(base)) {
+    return base;
+  }
+  let suffix = 2;
+  while (taken.has(`${base} ${suffix}`)) {
+    suffix += 1;
+  }
+  return `${base} ${suffix}`;
+}
+
+/**
+ * Append a newly placed widget to an unlocked region. {@code type} is
+ * the widget <em>definition id</em> (the server passes it to
+ * {@code setDefinitionId}); the new widget carries no server id
+ * ({@code PageAdaptor.updateRegionInfo} creates it from name/type on
+ * save), is editable, and gets a region-unique instance name. Locked
+ * input returns the input unchanged; a blank type is refused.
  */
 export function addPageRegionWidget(
   regions: readonly PageRegionWire[],
@@ -157,16 +183,44 @@ export function addPageRegionWidget(
     return regions as PageRegionWire[];
   }
   const type = (widget.type ?? "").trim();
-  const name = (widget.name ?? "").trim();
-  if (!type && !name) {
+  const name = (widget.name ?? "").trim() || type;
+  if (!type || !name) {
     return regions as PageRegionWire[];
   }
   const next: PageWidgetWire = {
-    ...(name ? { name } : {}),
-    ...(type ? { type } : {}),
+    name: uniquePageWidgetName(region, name),
+    type,
     editable: true,
   };
   return withRegionWidgets(regions, regionName, [...region.widgets, next]);
+}
+
+/**
+ * Merge the author's working regions onto a freshly re-fetched page
+ * document before the full-page PUT (Codex P1): fresh locked regions
+ * always win (template content is server-owned), unlocked regions take
+ * the working copy, fresh-only regions are preserved, and working-only
+ * regions (deleted server-side meanwhile) are appended — the server
+ * ignores unknown regions and its saved echo drops them.
+ */
+export function mergeWorkingPageRegions(
+  freshRegions: readonly PageRegionWire[],
+  workingRegions: readonly PageRegionWire[],
+): PageRegionWire[] {
+  const workingByName = new Map(workingRegions.map((row) => [row.name, row]));
+  const merged = freshRegions.map((fresh) => {
+    if (isPageRegionLocked(fresh)) {
+      return fresh;
+    }
+    return workingByName.get(fresh.name) ?? fresh;
+  });
+  const freshNames = new Set(freshRegions.map((row) => row.name));
+  for (const working of workingRegions) {
+    if (!freshNames.has(working.name)) {
+      merged.push(working);
+    }
+  }
+  return merged;
 }
 
 /**

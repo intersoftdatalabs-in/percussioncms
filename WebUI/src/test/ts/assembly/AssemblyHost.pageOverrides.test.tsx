@@ -102,9 +102,11 @@ function baseProps(
     }),
     loadPageOverrides: vi.fn().mockResolvedValue(context()),
     savePageOverrides: vi.fn().mockImplementation(async (page: PageWire) => page),
-    loadLayoutWidgets: vi
-      .fn()
-      .mockResolvedValue([{ id: "quote-def", name: "Quote", type: "quote-def" }]),
+    loadLayoutWidgets: vi.fn().mockResolvedValue([
+      // Catalog classification ("system") is NOT the definition id; the
+      // wire type must be option.id (Codex P1).
+      { id: "quote-def", name: "Quote", type: "system" },
+    ]),
     ...overrides,
   };
 }
@@ -211,7 +213,13 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
   });
 
   it("adds and removes widgets in unlocked regions; discard restores baseline", async () => {
-    renderHost("?contentId=42&templateId=7", baseProps());
+    const savePageOverrides = vi
+      .fn()
+      .mockImplementation(async (page: PageWire) => page);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides }),
+    );
     await awaitTitleField();
     await openLayoutTab();
 
@@ -225,6 +233,19 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
         screen.getByTestId("assembly-region-widget-Main-3").textContent,
       ).toContain("Quote");
     });
+
+    // Saved widget carries the catalog definition id as its wire type.
+    fireEvent.click(screen.getByTestId("assembly-layout-override-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-layout-override-notice").textContent).toMatch(
+        /Layout overrides saved/,
+      );
+    });
+    const savedPage = savePageOverrides.mock.calls[0]?.[0] as PageWire;
+    const added = savedPage.body
+      ?.find((region) => region.name === "Main")
+      ?.widgets.find((widget) => widget.name === "Quote");
+    expect(added).toMatchObject({ name: "Quote", type: "quote-def" });
 
     fireEvent.click(screen.getByTestId("assembly-region-widget-remove-Main-3"));
     expect(screen.queryByTestId("assembly-region-widget-Main-3")).toBeNull();
@@ -327,5 +348,69 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
     expect(screen.getByTestId("assembly-style-unavailable")).toBeTruthy();
     expect(screen.queryByTestId("assembly-style-css")).toBeNull();
     expect(screen.queryByTestId("assembly-style-save")).toBeNull();
+  });
+
+  it("refuses override saves while Content edits are unsaved (PUT checks in server-side)", async () => {
+    const savePageOverrides = vi
+      .fn()
+      .mockImplementation(async (page: PageWire) => page);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides }),
+    );
+    const title = (await waitFor(() =>
+      screen.getByTestId("assembly-overlay-field-displaytitle"),
+    )) as HTMLInputElement;
+    fireEvent.change(title, { target: { value: "Edited title" } });
+
+    await openLayoutTab();
+    fireEvent.click(screen.getByTestId("assembly-region-widget-move-up-Main-1"));
+    fireEvent.click(screen.getByTestId("assembly-layout-override-save"));
+    await waitFor(() => {
+      const notice = screen.getByTestId("assembly-layout-override-notice");
+      expect(notice.getAttribute("role")).toBe("alert");
+      expect(notice.textContent).toMatch(/Content edits/);
+    });
+    expect(savePageOverrides).not.toHaveBeenCalled();
+  });
+
+  it("merges working regions onto a freshly re-fetched page before saving", async () => {
+    const savePageOverrides = vi
+      .fn()
+      .mockImplementation(async (page: PageWire) => page);
+    const freshPage = pageDocument();
+    freshPage.seo = { browserTitle: "Fresh title" };
+    freshPage.body = [
+      ...(freshPage.body ?? []),
+      { name: "Sidebar", type: "PAGE", editable: true, widgets: [] },
+    ];
+    const loadPageOverrides = vi
+      .fn()
+      .mockResolvedValueOnce(context())
+      .mockResolvedValueOnce({ page: freshPage, theme: "perc-default" });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides, loadPageOverrides }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+    fireEvent.click(screen.getByTestId("assembly-region-widget-move-up-Main-1"));
+    fireEvent.click(screen.getByTestId("assembly-layout-override-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-layout-override-notice").textContent).toMatch(
+        /Layout overrides saved/,
+      );
+    });
+    expect(loadPageOverrides).toHaveBeenCalledTimes(2);
+    const savedPage = savePageOverrides.mock.calls[0]?.[0] as PageWire;
+    // Fresh server fields survive (no stale-document overwrite)...
+    expect(savedPage.seo).toEqual({ browserTitle: "Fresh title" });
+    // ...fresh-only regions are preserved, working reorder applied.
+    expect(savedPage.body?.map((region) => region.name)).toContain("Sidebar");
+    expect(
+      savedPage.body
+        ?.find((region) => region.name === "Main")
+        ?.widgets.map((widget) => widget.name),
+    ).toEqual(["Text", "Hero", "LockedPromo"]);
   });
 });

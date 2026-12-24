@@ -189,6 +189,8 @@ export const ASSEMBLY_MSG = {
   LAYOUT_OVERRIDE_SAVE: "perc.ui.assembly@Save layout overrides",
   LAYOUT_OVERRIDE_SAVED: "perc.ui.assembly@Layout overrides saved",
   LAYOUT_OVERRIDE_FAILED: "perc.ui.assembly@Could not save layout overrides",
+  OVERRIDE_SAVE_CONTENT_DIRTY:
+    "perc.ui.assembly@Save or discard your Content edits before saving page overrides.",
   SESSION_DIRTY: "perc.ui.assembly@Unsaved changes",
   SESSION_CLEAN: "perc.ui.assembly@No unsaved changes",
   AUTOSAVE_RESTORE_PROMPT:
