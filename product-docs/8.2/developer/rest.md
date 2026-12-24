@@ -56,6 +56,44 @@ UI traffic alone.
   `protected.*` entries without first auditing and fixing every legacy
   caller that omits tokens (DCE, webmgt, DTS callers).
 
+## Page layout and style overrides (author-authorized)
+
+The full `PagesResource` page document operations (`GET /pages/{id}`,
+`GET /pages/by-path/{pagepath}`, `PUT /pages/by-path/{pagepath}`) remain
+administrator-only. Regular percPage authors with page edit assignment use the
+scoped override pair instead:
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/rest/pages/{id}/layout-style-overrides` | Load page body regions and head content for Layout/Style editing |
+| `PUT` | `/rest/pages/{id}/layout-style-overrides` | Apply only body regions and/or head content to the current page document |
+
+### Authorization and checkouts
+
+- Read/write require **page edit permission** (assignee or admin workflow
+  assignment on the page, mirroring the itemmanagement field-save gate). Other
+  callers receive `403`, and unknown pages receive `404`.
+- A `PUT` while another user holds the page checkout returns `409` conflict.
+  A checkout held by the caller is preserved; if the save had to check the page
+  out, it is checked back in afterwards.
+
+### Request / response shape
+
+The wire type is `PageLayoutStyleOverrides` with `id`, `name`, `siteName`,
+`folderPath`, `templateName`, `body` (same `Region`/`Widget` shape as
+`Page.body`), and `head` (the same value as `Page.code.head`; the page CSS
+override block lives here).
+
+- At least one of `body` or `head` must be present on `PUT` (`400` otherwise).
+- A `null` `body` or `head` leaves that portion unchanged; an empty `head`
+  string clears the page head content.
+- The server merges into the current page document server-side: only regions and
+  head are applied, and all other page metadata (name, folder, template, SEO,
+  calendar, workflow, timestamps) is preserved.
+- Locked template regions are re-enforced server-side (`editable=false` in the
+  response) and are never modified by an override save; the parent Page
+  Template is untouched.
+
 ## Workbench-replacement APIs
 
 Developer-module (Workbench replacement) endpoints should map design operations through clean REST
