@@ -91,8 +91,24 @@ interface PasskeyRowProps {
   item: PasskeySummary;
   busy: boolean;
   disableDelete: boolean;
-  onRename: (passkeyId: string, label: string) => Promise<void>;
+  onRename: (passkeyId: string, label: string) => Promise<boolean>;
   onDelete: (passkeyId: string) => Promise<void>;
+}
+
+/** Locale-aware timestamp for passkey inventory rows; raw value when unparseable. */
+function formatPasskeyDate(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return iso;
+  }
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(parsed);
+  } catch {
+    return parsed.toISOString();
+  }
 }
 
 function PasskeyRow({
@@ -104,10 +120,20 @@ function PasskeyRow({
 }: PasskeyRowProps): React.ReactElement {
   const [editing, setEditing] = useState(false);
   const [draftLabel, setDraftLabel] = useState(item.label);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const saveRename = async (): Promise<void> => {
-    await onRename(item.passkeyId, draftLabel);
-    setEditing(false);
+    // Keep the editor (and draft) open on failure so the user can retry
+    // or cancel instead of losing the typed name.
+    const saved = await onRename(item.passkeyId, draftLabel.trim());
+    if (saved) {
+      setEditing(false);
+    }
+  };
+
+  const confirmDelete = async (): Promise<void> => {
+    setConfirmingDelete(false);
+    await onDelete(item.passkeyId);
   };
 
   return (
@@ -128,7 +154,7 @@ function PasskeyRow({
           <button
             type="button"
             className={styles.primaryButton}
-            disabled={busy}
+            disabled={busy || draftLabel.trim().length === 0}
             onClick={() => void saveRename()}
             data-testid="perc-profile-passkey-rename-save"
           >
@@ -150,35 +176,87 @@ function PasskeyRow({
         <>
           <div className={styles.passkeyMeta}>
             <span className={styles.passkeyLabel}>{item.label}</span>
-            {item.backupState && (
+            {item.backupState ? (
               <span className={styles.badge}>
                 {message(PROFILE_MSG.PASSKEYS_SYNCED_BADGE)}
               </span>
+            ) : (
+              <span className={styles.badge}>
+                {message(PROFILE_MSG.PASSKEYS_NOT_SYNCED_BADGE)}
+              </span>
             )}
           </div>
-          <div className={styles.stepUpRow}>
-            <button
-              type="button"
-              className={styles.secondaryButton}
-              disabled={busy}
-              onClick={() => {
-                setDraftLabel(item.label);
-                setEditing(true);
-              }}
-              data-testid={`perc-profile-passkey-rename-${item.passkeyId}`}
+          {(item.createdAt || item.lastUsedAt) && (
+            <p
+              className={styles.muted}
+              data-testid={`perc-profile-passkey-meta-${item.passkeyId}`}
             >
-              {message(PROFILE_MSG.PASSKEYS_RENAME)}
-            </button>
-            <button
-              type="button"
-              className={styles.dangerButton}
-              disabled={busy || disableDelete}
-              onClick={() => void onDelete(item.passkeyId)}
-              data-testid={`perc-profile-passkey-delete-${item.passkeyId}`}
+              {item.createdAt &&
+                message(PROFILE_MSG.PASSKEYS_CREATED_AT, [
+                  formatPasskeyDate(item.createdAt),
+                ])}
+              {item.createdAt && item.lastUsedAt ? " · " : ""}
+              {item.lastUsedAt
+                ? message(PROFILE_MSG.PASSKEYS_LAST_USED_AT, [
+                    formatPasskeyDate(item.lastUsedAt),
+                  ])
+                : item.createdAt
+                  ? message(PROFILE_MSG.PASSKEYS_LAST_USED_NEVER)
+                  : ""}
+            </p>
+          )}
+          {confirmingDelete ? (
+            <div
+              className={styles.stepUpRow}
+              data-testid="perc-profile-passkey-delete-confirm"
             >
-              {message(PROFILE_MSG.PASSKEYS_DELETE)}
-            </button>
-          </div>
+              <span className={styles.hint}>
+                {message(PROFILE_MSG.PASSKEYS_DELETE_CONFIRM)}
+              </span>
+              <button
+                type="button"
+                className={styles.dangerButton}
+                disabled={busy}
+                onClick={() => void confirmDelete()}
+                data-testid={`perc-profile-passkey-delete-confirm-${item.passkeyId}`}
+              >
+                {message(PROFILE_MSG.PASSKEYS_DELETE)}
+              </button>
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                disabled={busy}
+                onClick={() => setConfirmingDelete(false)}
+                data-testid={`perc-profile-passkey-delete-cancel-${item.passkeyId}`}
+              >
+                {message(PROFILE_MSG.PASSKEYS_CANCEL)}
+              </button>
+            </div>
+          ) : (
+            <div className={styles.stepUpRow}>
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                disabled={busy}
+                onClick={() => {
+                  setDraftLabel(item.label);
+                  setEditing(true);
+                }}
+                data-testid={`perc-profile-passkey-rename-${item.passkeyId}`}
+              >
+                {message(PROFILE_MSG.PASSKEYS_RENAME)}
+              </button>
+              <button
+                type="button"
+                className={styles.dangerButton}
+                disabled={busy || disableDelete}
+                onClick={() => setConfirmingDelete(true)}
+                data-testid={`perc-profile-passkey-delete-${item.passkeyId}`}
+              >
+                {message(PROFILE_MSG.PASSKEYS_DELETE)}
+              </button>
+            </div>
+          )}
         </>
       )}
     </li>
@@ -289,20 +367,22 @@ export function PasskeysSection({
   const executeRenamePasskey = async (
     passkeyId: string,
     label: string,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     setBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const res = await renamePasskey(passkeyId, label);
+      const res = await renamePasskey(passkeyId, label.trim());
       setSuccessMsg(
         res.message || message(PROFILE_MSG.PASSKEYS_RENAMED_SUCCESS),
       );
       await refreshPasskeys();
+      return true;
     } catch (err) {
       if (!isSessionRedirectError(err)) {
         setErrorMsg(formatApiError(err, message(PROFILE_MSG.PASSKEYS_ABORTED)));
       }
+      return false;
     } finally {
       setBusy(false);
     }
@@ -410,7 +490,12 @@ export function PasskeysSection({
           </button>
         </div>
       ) : (
-        <p className={styles.muted}>{message(PROFILE_MSG.PASSKEYS_UNSUPPORTED)}</p>
+        <p
+          className={styles.muted}
+          data-testid="perc-profile-passkeys-unsupported"
+        >
+          {message(PROFILE_MSG.PASSKEYS_UNSUPPORTED)}
+        </p>
       )}
 
       {successMsg && (

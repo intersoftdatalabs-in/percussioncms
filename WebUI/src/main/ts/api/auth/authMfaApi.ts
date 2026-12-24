@@ -207,6 +207,31 @@ export async function regenerateMyRecoveryCodes(): Promise<RecoveryCodesRegenera
   return unwrapRecoveryCodesRegenerateResponse(payload);
 }
 
+/**
+ * Passkey timestamps arrive as ISO strings on some endpoints and as numeric
+ * epoch values (Jackson Instant timestamps / {@code [epochSeconds, nano]}
+ * arrays) on others; normalize all shapes to an ISO string (or null).
+ */
+function asInstantString(value: unknown): string | null {
+  if (typeof value === "string") {
+    return value.trim() ? value : null;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    // Seconds vs milliseconds: current epoch seconds are ~1.7e9 (10 digits),
+    // milliseconds ~1.7e12 (13 digits); 1e11 cleanly separates the two.
+    const epochMs = value > 1e11 ? value : value * 1000;
+    return new Date(epochMs).toISOString();
+  }
+  if (
+    Array.isArray(value) &&
+    typeof value[0] === "number" &&
+    Number.isFinite(value[0])
+  ) {
+    return new Date(value[0] * 1000).toISOString();
+  }
+  return null;
+}
+
 function normalizePasskeySummary(raw: unknown): PasskeySummary | null {
   const rec = asRecord(raw);
   if (!rec) {
@@ -225,8 +250,8 @@ function normalizePasskeySummary(raw: unknown): PasskeySummary | null {
     transports,
     backupEligible: Boolean(rec.backupEligible),
     backupState: Boolean(rec.backupState),
-    createdAt: typeof rec.createdAt === "string" ? rec.createdAt : null,
-    lastUsedAt: typeof rec.lastUsedAt === "string" ? rec.lastUsedAt : null,
+    createdAt: asInstantString(rec.createdAt),
+    lastUsedAt: asInstantString(rec.lastUsedAt),
   };
 }
 

@@ -143,6 +143,11 @@ test.describe("WebAuthn Passkeys Management @auth @mfa @passkey", () => {
       }
       await expect(addedRow).toBeVisible({ timeout: 20_000 });
 
+      // Inventory row shows created/last-used timestamps (#8983).
+      await expect(
+        addedRow.locator('[data-testid^="perc-profile-passkey-meta-"]'),
+      ).toBeVisible({ timeout: 10_000 });
+
       // C5 live-proof capture (#8886): registered passkey row on the
       // profile Security surface, at the passing assertion point.
       await proofScreenshot(addedRow, "issue-8886-passkey-row.png");
@@ -200,9 +205,27 @@ test.describe("WebAuthn Passkeys Management @auth @mfa @passkey", () => {
         .filter({ hasText: renamedLabel });
       await expect(persistedRenamedRow).toBeVisible({ timeout: 20_000 });
 
-      // Delete path: step-up cancel/validation then verified delete.
+      // Delete path: inline confirmation (cancel keeps the passkey), then
+      // step-up cancel/validation, then verified delete.
       await persistedRenamedRow
         .locator('[data-testid^="perc-profile-passkey-delete-"]')
+        .click();
+      await expect(
+        page.getByTestId("perc-profile-passkey-delete-confirm"),
+      ).toBeVisible({ timeout: 10_000 });
+      await persistedRenamedRow
+        .locator('[data-testid^="perc-profile-passkey-delete-cancel-"]')
+        .click();
+      await expect(
+        page.getByTestId("perc-profile-passkey-delete-confirm"),
+      ).toHaveCount(0);
+      await expect(persistedRenamedRow).toBeVisible();
+
+      await persistedRenamedRow
+        .locator('[data-testid^="perc-profile-passkey-delete-"]')
+        .click();
+      await persistedRenamedRow
+        .locator('[data-testid^="perc-profile-passkey-delete-confirm-"]')
         .click();
 
       const deleteStepUpPasskey = page.getByTestId(
@@ -223,9 +246,13 @@ test.describe("WebAuthn Passkeys Management @auth @mfa @passkey", () => {
         await expect(deleteStepUpPasskey).toHaveCount(0);
         await expect(persistedRenamedRow).toBeVisible();
 
-        // Re-open delete and exercise step-up empty-code validation.
+        // Re-open delete (with confirmation) and exercise step-up
+        // empty-code validation.
         await persistedRenamedRow
           .locator('[data-testid^="perc-profile-passkey-delete-"]')
+          .click();
+        await persistedRenamedRow
+          .locator('[data-testid^="perc-profile-passkey-delete-confirm-"]')
           .click();
         await expect(deleteStepUpPasskey).toBeVisible({ timeout: 10_000 });
         await page.getByTestId("perc-profile-passkeys-stepup-submit").click();
