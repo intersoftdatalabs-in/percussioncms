@@ -35,7 +35,11 @@
  * survives a trip to Layout or Style and back.</p>
  */
 
-import type { AutosavedEditorDraft } from "../editor/editorAutosave";
+import {
+  AUTOSAVE_STORAGE_KEY_PREFIX,
+  type AutosaveStorage,
+  type AutosavedEditorDraft,
+} from "../editor/editorAutosave";
 import {
   editorLockErrorReason,
   type EditorLockErrorReason,
@@ -228,6 +232,31 @@ export function shouldGuardAssemblyUnload(
   saving: boolean,
 ): boolean {
   return dirty && !saving;
+}
+
+/**
+ * Assembly autosave storage namespace. The Content Editor owns
+ * {@code perc-editor-autosave-<id>} entries with bare field-name keys (and
+ * child-table drafts); assembly drafts are content-id keyed for a
+ * different consumer, so they live under their own prefix — sharing the
+ * entry would let either host delete or misread the other's draft.
+ */
+export const ASSEMBLY_AUTOSAVE_KEY_PREFIX = "perc-assembly-autosave";
+
+/** Scope a generic autosave store to the assembly key namespace. */
+export function assemblyAutosaveStorage(
+  storage: AutosaveStorage | null,
+): AutosaveStorage | null {
+  if (storage == null) {
+    return null;
+  }
+  const scopedKey = (key: string): string =>
+    key.replace(AUTOSAVE_STORAGE_KEY_PREFIX, ASSEMBLY_AUTOSAVE_KEY_PREFIX);
+  return {
+    getItem: (key) => storage.getItem(scopedKey(key)),
+    setItem: (key, value) => storage.setItem(scopedKey(key), value),
+    removeItem: (key) => storage.removeItem(scopedKey(key)),
+  };
 }
 
 /** Shared EditorHost check-out/check-in HTTP classifier (409/403/400/404). */

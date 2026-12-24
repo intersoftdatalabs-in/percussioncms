@@ -17,7 +17,9 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  ASSEMBLY_AUTOSAVE_KEY_PREFIX,
   ASSEMBLY_EDITOR_MODES,
+  assemblyAutosaveStorage,
   assemblyDirtyFieldNames,
   assemblyEditorModeForTabKey,
   assemblyEditorModeFromParam,
@@ -178,6 +180,29 @@ describe("autosave draft conversion", () => {
       ),
     ).toBe(true);
     expect(shouldOfferAssemblyAutosaveRestore(null, "42", loaded)).toBe(false);
+  });
+});
+
+describe("assemblyAutosaveStorage namespace isolation (Codex round-3 P2)", () => {
+  it("scopes editor keys into the assembly namespace", () => {
+    const backing = new Map<string, string>();
+    const scoped = assemblyAutosaveStorage({
+      getItem: (key) => backing.get(key) ?? null,
+      setItem: (key, value) => {
+        backing.set(key, value);
+      },
+      removeItem: (key) => {
+        backing.delete(key);
+      },
+    });
+    expect(scoped).not.toBeNull();
+    scoped?.setItem("perc-editor-autosave-42", "draft");
+    expect(backing.get(`${ASSEMBLY_AUTOSAVE_KEY_PREFIX}-42`)).toBe("draft");
+    expect(backing.has("perc-editor-autosave-42")).toBe(false);
+    expect(scoped?.getItem("perc-editor-autosave-42")).toBe("draft");
+    scoped?.removeItem("perc-editor-autosave-42");
+    expect(backing.size).toBe(0);
+    expect(assemblyAutosaveStorage(null)).toBeNull();
   });
 });
 

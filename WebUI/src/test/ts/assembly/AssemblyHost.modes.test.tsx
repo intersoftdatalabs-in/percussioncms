@@ -223,9 +223,9 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
     const input = await awaitTitleField();
     fireEvent.change(input, { target: { value: "Draft title" } });
     await waitFor(() => {
-      expect(storage.map.has("perc-editor-autosave-42")).toBe(true);
+      expect(storage.map.has("perc-assembly-autosave-42")).toBe(true);
     });
-    const stored = JSON.parse(storage.map.get("perc-editor-autosave-42") ?? "{}");
+    const stored = JSON.parse(storage.map.get("perc-assembly-autosave-42") ?? "{}");
     expect(stored.draft["42\ndisplaytitle"]).toBe("Draft title");
     first.unmount();
 
@@ -251,7 +251,7 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
   it("discarding an offered draft clears storage and confirms the discard", async () => {
     const storage = fakeStorage();
     storage.map.set(
-      "perc-editor-autosave-42",
+      "perc-assembly-autosave-42",
       JSON.stringify({
         version: 1,
         contentId: "42",
@@ -272,7 +272,7 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("assembly-autosave-discarded")).toBeTruthy();
     });
-    expect(storage.map.has("perc-editor-autosave-42")).toBe(false);
+    expect(storage.map.has("perc-assembly-autosave-42")).toBe(false);
     expect(
       (screen.getByTestId("assembly-overlay-field-displaytitle") as HTMLInputElement)
         .value,
@@ -291,14 +291,14 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
     const input = await awaitTitleField();
     fireEvent.change(input, { target: { value: "Saved title" } });
     await waitFor(() => {
-      expect(storage.map.has("perc-editor-autosave-42")).toBe(true);
+      expect(storage.map.has("perc-assembly-autosave-42")).toBe(true);
     });
     fireEvent.click(screen.getByTestId("assembly-field-save"));
     await waitFor(() => {
       expect(saveFields).toHaveBeenCalled();
     });
     await waitFor(() => {
-      expect(storage.map.has("perc-editor-autosave-42")).toBe(false);
+      expect(storage.map.has("perc-assembly-autosave-42")).toBe(false);
       expect(screen.getByTestId("assembly-session-clean")).toBeTruthy();
     });
   });
@@ -381,7 +381,7 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
   it("does not reapply a restored draft after cancel and repaint (Codex P2)", async () => {
     const storage = fakeStorage();
     storage.map.set(
-      "perc-editor-autosave-42",
+      "perc-assembly-autosave-42",
       JSON.stringify({
         version: 1,
         contentId: "42",
@@ -461,7 +461,7 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
   it("keeps a restored choice when its catalog arrives later (Codex round-2 P2)", async () => {
     const storage = fakeStorage();
     storage.map.set(
-      "perc-editor-autosave-42",
+      "perc-assembly-autosave-42",
       JSON.stringify({
         version: 1,
         contentId: "42",
@@ -513,6 +513,97 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
         (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
           .value,
       ).toBe("wide");
+    });
+  });
+
+  it("transfers a restored draft through the first preview paint (Codex round-3 P2)", async () => {
+    const storage = fakeStorage();
+    storage.map.set(
+      "perc-assembly-autosave-42",
+      JSON.stringify({
+        version: 1,
+        contentId: "42",
+        savedAt: "2026-12-24T00:00:00.000Z",
+        revision: 3,
+        draft: { "42\ndisplaytitle": "Draft title" },
+      }),
+    );
+    const previewDoc = document.createElement("div");
+    previewDoc.innerHTML = `<h1 data-perc-field="displaytitle">Welcome</h1>`;
+    let previewReady = false;
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        autosaveStorage: storage,
+        getPreviewDocument: () =>
+          previewReady ? (previewDoc as unknown as Document) : null,
+      }),
+    );
+    await awaitTitleField();
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-autosave-banner")).toBeTruthy();
+    });
+    // Restore lands on the field bar while the preview has not loaded.
+    fireEvent.click(screen.getByTestId("assembly-autosave-restore"));
+    expect(
+      (screen.getByTestId("assembly-overlay-field-displaytitle") as HTMLInputElement)
+        .value,
+    ).toBe("Draft title");
+    // The iframe load paint must carry the draft onto the inline node
+    // instead of replacing it with the server value.
+    previewReady = true;
+    fireEvent.load(screen.getByTestId("assembly-preview-frame"));
+    await waitFor(() => {
+      const node = previewDoc.querySelector(
+        '[data-testid="assembly-inline-field-displaytitle"]',
+      );
+      expect(node?.textContent).toBe("Draft title");
+    });
+    expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+  });
+
+  it("disables choice selects until their catalogs load (Codex round-3 P2)", async () => {
+    const payload: ItemEditorFields = {
+      ...pageFields,
+      fields: [
+        { name: "displaytitle", value: "Welcome" },
+        { name: "layoutKind", value: "narrow" },
+      ],
+    };
+    const schema: ContentTypeFieldSummary[] = [
+      { name: "displaytitle", label: "Title", control: "sys_EditBox" },
+      { name: "layoutKind", label: "Layout", control: "sys_DropDownSingle" },
+    ];
+    let resolveChoices: (options: { value: string; label: string }[]) => void =
+      () => {};
+    const loadChoices = vi.fn(
+      () =>
+        new Promise<{ value: string; label: string }[]>((resolve) => {
+          resolveChoices = resolve;
+        }),
+    );
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadFields: vi.fn().mockResolvedValue(payload),
+        loadType: vi.fn().mockResolvedValue({ fields: schema }),
+        loadChoices,
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-overlay-field-layoutKind")).toBeTruthy();
+    });
+    const select = screen.getByTestId(
+      "assembly-overlay-field-layoutKind",
+    ) as HTMLSelectElement;
+    expect(select.disabled).toBe(true);
+    expect(select.getAttribute("data-catalog-ready")).toBe("false");
+    resolveChoices([{ value: "wide", label: "Wide" }]);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
+          .disabled,
+      ).toBe(false);
     });
   });
 

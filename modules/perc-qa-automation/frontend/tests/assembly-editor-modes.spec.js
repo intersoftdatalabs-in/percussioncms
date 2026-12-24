@@ -237,7 +237,7 @@ test.describe("assembly host editor modes and unified session", () => {
       });
       await expect
         .poll(() =>
-          page.evaluate(() => localStorage.getItem("perc-editor-autosave-42") || ""),
+          page.evaluate(() => localStorage.getItem("perc-assembly-autosave-42") || ""),
         )
         .toContain("Edited title");
 
@@ -262,7 +262,7 @@ test.describe("assembly host editor modes and unified session", () => {
       await expect(title).toHaveValue("Welcome");
       await expect
         .poll(() =>
-          page.evaluate(() => localStorage.getItem("perc-editor-autosave-42") || ""),
+          page.evaluate(() => localStorage.getItem("perc-assembly-autosave-42") || ""),
         )
         .toBe("");
       expect(puts, "discard must not write").toEqual([]);
@@ -307,7 +307,7 @@ test.describe("assembly host editor modes and unified session", () => {
         .fill("Draft after reload");
       await expect
         .poll(() =>
-          page.evaluate(() => localStorage.getItem("perc-editor-autosave-42") || ""),
+          page.evaluate(() => localStorage.getItem("perc-assembly-autosave-42") || ""),
         )
         .toContain("Draft after reload");
       await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));

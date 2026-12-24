@@ -2028,6 +2028,15 @@ function mountFieldOverlayHit(
     mountYesNoSelect(html, hit, field);
     return;
   }
+  mountContentEditableHit(html, hit, field);
+}
+
+/** Mount a generic contenteditable region for scalar overlay kinds. */
+function mountContentEditableHit(
+  html: HTMLElement,
+  hit: OverlayFieldHit,
+  field: OverlayField | undefined,
+): void {
   html.contentEditable = "true";
   html.setAttribute("data-assembly-field", hit.name);
   html.setAttribute("data-assembly-content-id", hit.contentId);

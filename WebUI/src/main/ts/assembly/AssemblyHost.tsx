@@ -127,6 +127,7 @@ import {
 } from "../contentExplorer/snippetPreview";
 import {
   ASSEMBLY_EDITOR_MODES,
+  assemblyAutosaveStorage,
   assemblyDirtyFieldNames,
   assemblyEditorModeForTabKey,
   assemblyEditorModeFromParam,
@@ -677,10 +678,17 @@ export function AssemblyHost({
   const [params] = useSearchParams();
   const contentId = parsePositiveInt(params.get("contentId"));
   const requestedTemplateId = parsePositiveInt(params.get("templateId"));
-  const autosaveStore: AutosaveStorage | null =
+  const resolvedAutosaveStore: AutosaveStorage | null =
     autosaveStorage === undefined
       ? browserAutosaveStorage()
       : autosaveStorage;
+  // Assembly drafts use their own storage namespace so they never collide
+  // with Content Editor entries for the same item (keyed vs bare-name keys).
+  const autosaveStore: AutosaveStorage | null = useMemo(
+    () => assemblyAutosaveStorage(resolvedAutosaveStore),
+    [resolvedAutosaveStore],
+  );
+  const previewPaintedRef = useRef(false);
   /** Unified visual-editor mode (spec 998 T012); deep-linkable via {@code ?mode=}. */
   const [editorMode, setEditorMode] = useState<AssemblyEditorMode>(() =>
     assemblyEditorModeFromParam((params.get("mode") ?? "").trim().toLowerCase()),
@@ -927,6 +935,7 @@ export function AssemblyHost({
     }
     let cancelled = false;
     setSchemaReady(false);
+    previewPaintedRef.current = false;
     void (async () => {
       try {
         const info = (await checkout(String(contentId))) as
@@ -1033,6 +1042,15 @@ export function AssemblyHost({
       ),
     );
   };
+
+  /**
+   * A pending restore may be consumed only once the preview has painted
+   * (so restored values transfer onto inline preview nodes instead of
+   * being overwritten by the first paint) and choice catalogs are ready
+   * (so the catalog remount cannot reset a restored selection).
+   */
+  const canConsumePendingDraft = (): boolean =>
+    previewPaintedRef.current && choiceCatalogsReadyForPendingDraft();
 
   /**
    * Unified-session draft sync (spec 998 T011): recompute dirty names from
@@ -1157,11 +1175,7 @@ export function AssemblyHost({
    */
   useEffect(() => {
     const pending = pendingRestoreDraftRef.current;
-    if (
-      pending == null ||
-      contentId == null ||
-      !choiceCatalogsReadyForPendingDraft()
-    ) {
+    if (pending == null || contentId == null || !canConsumePendingDraft()) {
       return;
     }
     const applied = applyOverlayDraft(
@@ -1352,7 +1366,7 @@ export function AssemblyHost({
     const pendingDraft = pendingRestoreDraftRef.current;
     if (pendingDraft != null) {
       const applied = applyOverlayDraft([doc, fieldBarNode()], pendingDraft);
-      if (applied.length > 0 && choiceCatalogsReadyForPendingDraft()) {
+      if (applied.length > 0 && canConsumePendingDraft()) {
         pendingRestoreDraftRef.current = null;
         syncSessionDraftRef.current();
       }
@@ -1383,6 +1397,9 @@ export function AssemblyHost({
    */
   useLayoutEffect(() => {
     setRichField(null);
+    // A new preview document has not painted yet; an armed restore draft
+    // must survive until its load paint transfers the values.
+    previewPaintedRef.current = false;
   }, [previewHref]);
 
   const refreshCanvas = useCallback(async () => {
@@ -2061,7 +2078,7 @@ export function AssemblyHost({
     // would let a later repaint resurrect values the author has since
     // discarded or saved over, while consuming early would let the
     // catalog-arrival remount discard the restored selection.
-    if (applied.length > 0 && choiceCatalogsReadyForPendingDraft()) {
+    if (applied.length > 0 && canConsumePendingDraft()) {
       pendingRestoreDraftRef.current = null;
     }
     setAutosaveNotice(null);
@@ -2836,11 +2853,27 @@ export function AssemblyHost({
                       // Remount when the async catalog lands: defaultValue only
                       // applies on mount, and the fallback-only options are
                       // replaced by catalog options (Codex P1 regression).
+                      // Disabled until the catalog lands so an edit made
+                      // during loading cannot be reset by that remount.
                       key={`singlechoice-${field.name}-${(field.choices ?? [])
                         .map((choice) => choice.value)
                         .join("\u0001")}`}
                       className={styles.fieldEdit}
                       defaultValue={field.value}
+                      disabled={
+                        !Object.prototype.hasOwnProperty.call(
+                          choiceCatalogs,
+                          field.name,
+                        )
+                      }
+                      data-catalog-ready={
+                        Object.prototype.hasOwnProperty.call(
+                          choiceCatalogs,
+                          field.name,
+                        )
+                          ? "true"
+                          : "false"
+                      }
                       data-assembly-field={field.name}
                       data-assembly-content-id={String(contentId ?? "")}
                       data-assembly-value={ASSEMBLY_VALUE_CHOICE}
@@ -2873,6 +2906,20 @@ export function AssemblyHost({
                         .join("\u0001")}`}
                       className={styles.fieldEdit}
                       multiple
+                      disabled={
+                        !Object.prototype.hasOwnProperty.call(
+                          choiceCatalogs,
+                          field.name,
+                        )
+                      }
+                      data-catalog-ready={
+                        Object.prototype.hasOwnProperty.call(
+                          choiceCatalogs,
+                          field.name,
+                        )
+                          ? "true"
+                          : "false"
+                      }
                       defaultValue={
                         field.value ? field.value.split("\n") : []
                       }
@@ -3032,6 +3079,9 @@ export function AssemblyHost({
             src={previewHref}
             onLoad={() => {
               // A reload replaces the preview document; drop the toolbar target.
+              // The load paint is the first paint of the real preview
+              // document, so it may consume an armed restore draft.
+              previewPaintedRef.current = true;
               setRichField(null);
               paintFieldOverlay();
             }}
