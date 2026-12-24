@@ -284,166 +284,210 @@ function isPositiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
+function validateRegionTarget(
+  value: Record<string, unknown>,
+  path: string,
+): string | null {
+  const err =
+    checkAllowedKeys(value, ["kind", "regionId"], path) ??
+    checkRequiredKeys(value, ["kind", "regionId"], path);
+  if (err) {
+    return err;
+  }
+  return isNonEmptyString(value.regionId)
+    ? null
+    : `${path}.regionId must be a non-empty string`;
+}
+
+function validateWidgetTarget(
+  value: Record<string, unknown>,
+  path: string,
+): string | null {
+  const err =
+    checkAllowedKeys(value, ["kind", "regionId", "widgetId"], path) ??
+    checkRequiredKeys(value, ["kind", "regionId", "widgetId"], path);
+  if (err) {
+    return err;
+  }
+  if (!isNonEmptyString(value.regionId)) {
+    return `${path}.regionId must be a non-empty string`;
+  }
+  return isNonEmptyString(value.widgetId)
+    ? null
+    : `${path}.widgetId must be a non-empty string`;
+}
+
+function validateSlotTarget(
+  value: Record<string, unknown>,
+  path: string,
+): string | null {
+  const err =
+    checkAllowedKeys(value, ["kind", "slotId", "relationshipId"], path) ??
+    checkRequiredKeys(value, ["kind", "slotId"], path);
+  if (err) {
+    return err;
+  }
+  if (!isPositiveInteger(value.slotId)) {
+    return `${path}.slotId must be a positive integer`;
+  }
+  if (
+    value.relationshipId !== undefined &&
+    !isPositiveInteger(value.relationshipId)
+  ) {
+    return `${path}.relationshipId must be a positive integer`;
+  }
+  return null;
+}
+
+function validateFieldTarget(
+  value: Record<string, unknown>,
+  path: string,
+): string | null {
+  const err =
+    checkAllowedKeys(value, ["kind", "fieldName"], path) ??
+    checkRequiredKeys(value, ["kind", "fieldName"], path);
+  if (err) {
+    return err;
+  }
+  return isNonEmptyString(value.fieldName)
+    ? null
+    : `${path}.fieldName must be a non-empty string`;
+}
+
 function validateTarget(value: unknown, path: string): string | null {
   if (!isRecord(value)) {
     return `${path} must be an object`;
   }
-  const kind = value.kind;
-  if (kind === "region") {
-    const err =
-      checkAllowedKeys(value, ["kind", "regionId"], path) ??
-      checkRequiredKeys(value, ["kind", "regionId"], path);
-    if (err) {
-      return err;
-    }
-    return isNonEmptyString(value.regionId)
-      ? null
-      : `${path}.regionId must be a non-empty string`;
+  switch (value.kind) {
+    case "region":
+      return validateRegionTarget(value, path);
+    case "widget":
+      return validateWidgetTarget(value, path);
+    case "slot":
+      return validateSlotTarget(value, path);
+    case "field":
+      return validateFieldTarget(value, path);
+    default:
+      return `${path}.kind must be one of region, widget, slot, field`;
   }
-  if (kind === "widget") {
-    const err =
-      checkAllowedKeys(value, ["kind", "regionId", "widgetId"], path) ??
-      checkRequiredKeys(value, ["kind", "regionId", "widgetId"], path);
-    if (err) {
-      return err;
-    }
-    if (!isNonEmptyString(value.regionId)) {
-      return `${path}.regionId must be a non-empty string`;
-    }
-    return isNonEmptyString(value.widgetId)
-      ? null
-      : `${path}.widgetId must be a non-empty string`;
-  }
-  if (kind === "slot") {
-    const err =
-      checkAllowedKeys(
-        value,
-        ["kind", "slotId", "relationshipId"],
-        path,
-      ) ?? checkRequiredKeys(value, ["kind", "slotId"], path);
-    if (err) {
-      return err;
-    }
-    if (!isPositiveInteger(value.slotId)) {
-      return `${path}.slotId must be a positive integer`;
-    }
-    if (
-      value.relationshipId !== undefined &&
-      !isPositiveInteger(value.relationshipId)
-    ) {
-      return `${path}.relationshipId must be a positive integer`;
-    }
-    return null;
-  }
-  if (kind === "field") {
-    const err =
-      checkAllowedKeys(value, ["kind", "fieldName"], path) ??
-      checkRequiredKeys(value, ["kind", "fieldName"], path);
-    if (err) {
-      return err;
-    }
-    return isNonEmptyString(value.fieldName)
-      ? null
-      : `${path}.fieldName must be a non-empty string`;
-  }
-  return `${path}.kind must be one of region, widget, slot, field`;
 }
 
 function validateNullableTarget(value: unknown, path: string): string | null {
   return value === null ? null : validateTarget(value, path);
 }
 
+function validateWidgetDragItem(
+  value: Record<string, unknown>,
+  path: string,
+): string | null {
+  const err =
+    checkAllowedKeys(
+      value,
+      ["kind", "definitionId", "name", "sourceRegionId", "sourceWidgetId"],
+      path,
+    ) ?? checkRequiredKeys(value, ["kind", "definitionId"], path);
+  if (err) {
+    return err;
+  }
+  if (!isNonEmptyString(value.definitionId)) {
+    return `${path}.definitionId must be a non-empty string`;
+  }
+  if (value.name !== undefined && typeof value.name !== "string") {
+    return `${path}.name must be a string`;
+  }
+  if (
+    value.sourceRegionId !== undefined &&
+    !isNonEmptyString(value.sourceRegionId)
+  ) {
+    return `${path}.sourceRegionId must be a non-empty string`;
+  }
+  if (
+    value.sourceWidgetId !== undefined &&
+    !isNonEmptyString(value.sourceWidgetId)
+  ) {
+    return `${path}.sourceWidgetId must be a non-empty string`;
+  }
+  return null;
+}
+
+function validateRegionDragItem(
+  value: Record<string, unknown>,
+  path: string,
+): string | null {
+  const err =
+    checkAllowedKeys(value, ["kind", "sourceRegionId"], path) ??
+    checkRequiredKeys(value, ["kind", "sourceRegionId"], path);
+  if (err) {
+    return err;
+  }
+  return isNonEmptyString(value.sourceRegionId)
+    ? null
+    : `${path}.sourceRegionId must be a non-empty string`;
+}
+
+function validateAssetDragItem(
+  value: Record<string, unknown>,
+  path: string,
+): string | null {
+  const err =
+    checkAllowedKeys(value, ["kind", "path", "name"], path) ??
+    checkRequiredKeys(value, ["kind", "path"], path);
+  if (err) {
+    return err;
+  }
+  if (!isNonEmptyString(value.path)) {
+    return `${path}.path must be a non-empty string`;
+  }
+  if (value.name !== undefined && typeof value.name !== "string") {
+    return `${path}.name must be a string`;
+  }
+  return null;
+}
+
+function validateSlotItemDrag(
+  value: Record<string, unknown>,
+  path: string,
+): string | null {
+  const err =
+    checkAllowedKeys(
+      value,
+      ["kind", "slotId", "relationshipId", "sourceSlotId"],
+      path,
+    ) ?? checkRequiredKeys(value, ["kind", "slotId", "relationshipId"], path);
+  if (err) {
+    return err;
+  }
+  if (!isPositiveInteger(value.slotId)) {
+    return `${path}.slotId must be a positive integer`;
+  }
+  if (!isPositiveInteger(value.relationshipId)) {
+    return `${path}.relationshipId must be a positive integer`;
+  }
+  if (
+    value.sourceSlotId !== undefined &&
+    !isPositiveInteger(value.sourceSlotId)
+  ) {
+    return `${path}.sourceSlotId must be a positive integer`;
+  }
+  return null;
+}
+
 function validateDragItem(value: unknown, path: string): string | null {
   if (!isRecord(value)) {
     return `${path} must be an object`;
   }
-  if (value.kind === "widget") {
-    const err =
-      checkAllowedKeys(
-        value,
-        [
-          "kind",
-          "definitionId",
-          "name",
-          "sourceRegionId",
-          "sourceWidgetId",
-        ],
-        path,
-      ) ?? checkRequiredKeys(value, ["kind", "definitionId"], path);
-    if (err) {
-      return err;
-    }
-    if (!isNonEmptyString(value.definitionId)) {
-      return `${path}.definitionId must be a non-empty string`;
-    }
-    if (value.name !== undefined && typeof value.name !== "string") {
-      return `${path}.name must be a string`;
-    }
-    if (
-      value.sourceRegionId !== undefined &&
-      !isNonEmptyString(value.sourceRegionId)
-    ) {
-      return `${path}.sourceRegionId must be a non-empty string`;
-    }
-    if (
-      value.sourceWidgetId !== undefined &&
-      !isNonEmptyString(value.sourceWidgetId)
-    ) {
-      return `${path}.sourceWidgetId must be a non-empty string`;
-    }
-    return null;
+  switch (value.kind) {
+    case "widget":
+      return validateWidgetDragItem(value, path);
+    case "region":
+      return validateRegionDragItem(value, path);
+    case "asset":
+      return validateAssetDragItem(value, path);
+    case "slot-item":
+      return validateSlotItemDrag(value, path);
+    default:
+      return `${path}.kind must be one of widget, region, asset, slot-item`;
   }
-  if (value.kind === "region") {
-    const err =
-      checkAllowedKeys(value, ["kind", "sourceRegionId"], path) ??
-      checkRequiredKeys(value, ["kind", "sourceRegionId"], path);
-    if (err) {
-      return err;
-    }
-    return isNonEmptyString(value.sourceRegionId)
-      ? null
-      : `${path}.sourceRegionId must be a non-empty string`;
-  }
-  if (value.kind === "asset") {
-    const err =
-      checkAllowedKeys(value, ["kind", "path", "name"], path) ??
-      checkRequiredKeys(value, ["kind", "path"], path);
-    if (err) {
-      return err;
-    }
-    if (!isNonEmptyString(value.path)) {
-      return `${path}.path must be a non-empty string`;
-    }
-    if (value.name !== undefined && typeof value.name !== "string") {
-      return `${path}.name must be a string`;
-    }
-    return null;
-  }
-  if (value.kind === "slot-item") {
-    const err =
-      checkAllowedKeys(
-        value,
-        ["kind", "slotId", "relationshipId", "sourceSlotId"],
-        path,
-      ) ?? checkRequiredKeys(value, ["kind", "slotId", "relationshipId"], path);
-    if (err) {
-      return err;
-    }
-    if (!isPositiveInteger(value.slotId)) {
-      return `${path}.slotId must be a positive integer`;
-    }
-    if (!isPositiveInteger(value.relationshipId)) {
-      return `${path}.relationshipId must be a positive integer`;
-    }
-    if (
-      value.sourceSlotId !== undefined &&
-      !isPositiveInteger(value.sourceSlotId)
-    ) {
-      return `${path}.sourceSlotId must be a positive integer`;
-    }
-    return null;
-  }
-  return `${path}.kind must be one of widget, region, asset, slot-item`;
 }
 
 function validateDropPositionAndIndex(
@@ -468,10 +512,9 @@ function validateDropPositionAndIndex(
   return null;
 }
 
-function validateSelectOrHoverPayload(payload: unknown): string | null {
-  if (!isRecord(payload)) {
-    return "payload must be an object";
-  }
+function validateSelectOrHoverPayload(
+  payload: Record<string, unknown>,
+): string | null {
   const err =
     checkAllowedKeys(payload, ["target"], "payload") ??
     checkRequiredKeys(payload, ["target"], "payload");
@@ -479,6 +522,98 @@ function validateSelectOrHoverPayload(payload: unknown): string | null {
     return err;
   }
   return validateNullableTarget(payload.target, "payload.target");
+}
+
+function validateDropTargetPayload(
+  payload: Record<string, unknown>,
+): string | null {
+  const err =
+    checkAllowedKeys(
+      payload,
+      ["target", "position", "index"],
+      "payload",
+    ) ?? checkRequiredKeys(payload, ["target"], "payload");
+  if (err) {
+    return err;
+  }
+  return (
+    validateNullableTarget(payload.target, "payload.target") ??
+    validateDropPositionAndIndex(payload, "payload")
+  );
+}
+
+function validateDropPayload(
+  payload: Record<string, unknown>,
+): string | null {
+  const err =
+    checkAllowedKeys(
+      payload,
+      ["target", "position", "index", "item"],
+      "payload",
+    ) ?? checkRequiredKeys(payload, ["target", "item"], "payload");
+  if (err) {
+    return err;
+  }
+  if (payload.target === null) {
+    return "payload.target must be a target";
+  }
+  return (
+    validateTarget(payload.target, "payload.target") ??
+    validateDropPositionAndIndex(payload, "payload") ??
+    validateDragItem(payload.item, "payload.item")
+  );
+}
+
+function validateInlineCommitPayload(
+  payload: Record<string, unknown>,
+): string | null {
+  const err =
+    checkAllowedKeys(
+      payload,
+      ["fieldName", "value", "kind"],
+      "payload",
+    ) ?? checkRequiredKeys(payload, ["fieldName", "value"], "payload");
+  if (err) {
+    return err;
+  }
+  if (!isNonEmptyString(payload.fieldName)) {
+    return "payload.fieldName must be a non-empty string";
+  }
+  if (typeof payload.value !== "string") {
+    return "payload.value must be a string";
+  }
+  if (
+    payload.kind !== undefined &&
+    (typeof payload.kind !== "string" ||
+      !(INLINE_FIELD_KINDS as readonly string[]).includes(payload.kind))
+  ) {
+    return "payload.kind is not a supported inline field kind";
+  }
+  return null;
+}
+
+function validateInlineAckPayload(
+  payload: Record<string, unknown>,
+): string | null {
+  const err =
+    checkAllowedKeys(
+      payload,
+      ["fieldName", "status", "message"],
+      "payload",
+    ) ?? checkRequiredKeys(payload, ["fieldName", "status"], "payload");
+  if (err) {
+    return err;
+  }
+  if (!isNonEmptyString(payload.fieldName)) {
+    return "payload.fieldName must be a non-empty string";
+  }
+  if (payload.status !== "saved" && payload.status !== "rejected") {
+    return "payload.status must be saved or rejected";
+  }
+  if (payload.message !== undefined && typeof payload.message !== "string") {
+    return "payload.message must be a string";
+  }
+  return null;
 }
 
 function validateViewportPayload(
@@ -502,10 +637,7 @@ function validateViewportPayload(
     if (payload.width !== preset.width) {
       return `payload.width must be ${preset.width} for the ${presetId} preset`;
     }
-    if (
-      payload.height !== undefined &&
-      payload.height !== preset.height
-    ) {
+    if (payload.height !== undefined && payload.height !== preset.height) {
       return `payload.height must be ${preset.height} for the ${presetId} preset`;
     }
     return null;
@@ -532,86 +664,14 @@ function validatePayloadForType(
     case "host/hover":
     case "canvas/hover":
       return validateSelectOrHoverPayload(payload);
-    case "canvas/drop-target": {
-      const err =
-        checkAllowedKeys(
-          payload,
-          ["target", "position", "index"],
-          "payload",
-        ) ?? checkRequiredKeys(payload, ["target"], "payload");
-      if (err) {
-        return err;
-      }
-      return (
-        validateNullableTarget(payload.target, "payload.target") ??
-        validateDropPositionAndIndex(payload, "payload")
-      );
-    }
-    case "canvas/drop": {
-      const err =
-        checkAllowedKeys(
-          payload,
-          ["target", "position", "index", "item"],
-          "payload",
-        ) ?? checkRequiredKeys(payload, ["target", "item"], "payload");
-      if (err) {
-        return err;
-      }
-      if (payload.target === null) {
-        return "payload.target must be a target";
-      }
-      return (
-        validateTarget(payload.target, "payload.target") ??
-        validateDropPositionAndIndex(payload, "payload") ??
-        validateDragItem(payload.item, "payload.item")
-      );
-    }
-    case "canvas/inline-commit": {
-      const err =
-        checkAllowedKeys(
-          payload,
-          ["fieldName", "value", "kind"],
-          "payload",
-        ) ?? checkRequiredKeys(payload, ["fieldName", "value"], "payload");
-      if (err) {
-        return err;
-      }
-      if (!isNonEmptyString(payload.fieldName)) {
-        return "payload.fieldName must be a non-empty string";
-      }
-      if (typeof payload.value !== "string") {
-        return "payload.value must be a string";
-      }
-      if (
-        payload.kind !== undefined &&
-        (typeof payload.kind !== "string" ||
-          !(INLINE_FIELD_KINDS as readonly string[]).includes(payload.kind))
-      ) {
-        return "payload.kind is not a supported inline field kind";
-      }
-      return null;
-    }
-    case "host/inline-ack": {
-      const err =
-        checkAllowedKeys(
-          payload,
-          ["fieldName", "status", "message"],
-          "payload",
-        ) ?? checkRequiredKeys(payload, ["fieldName", "status"], "payload");
-      if (err) {
-        return err;
-      }
-      if (!isNonEmptyString(payload.fieldName)) {
-        return "payload.fieldName must be a non-empty string";
-      }
-      if (payload.status !== "saved" && payload.status !== "rejected") {
-        return "payload.status must be saved or rejected";
-      }
-      if (payload.message !== undefined && typeof payload.message !== "string") {
-        return "payload.message must be a string";
-      }
-      return null;
-    }
+    case "canvas/drop-target":
+      return validateDropTargetPayload(payload);
+    case "canvas/drop":
+      return validateDropPayload(payload);
+    case "canvas/inline-commit":
+      return validateInlineCommitPayload(payload);
+    case "host/inline-ack":
+      return validateInlineAckPayload(payload);
     case "host/viewport":
       return validateViewportPayload(payload);
     default:
