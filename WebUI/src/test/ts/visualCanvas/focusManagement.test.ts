@@ -100,12 +100,32 @@ describe("focusManagement — focusable discovery", () => {
     container.appendChild(ariaHiddenWrap);
     appendButton("aria", ariaHiddenWrap);
 
+    const wrapper = document.createElement("div");
+    wrapper.style.display = "none";
+    container.appendChild(wrapper);
+    const cssHidden = document.createElement("button");
+    cssHidden.textContent = "css-hidden";
+    wrapper.appendChild(cssHidden);
+
+    const fieldset = document.createElement("fieldset");
+    fieldset.disabled = true;
+    container.appendChild(fieldset);
+    const legend = document.createElement("legend");
+    fieldset.appendChild(legend);
+    const legendButton = document.createElement("button");
+    legendButton.textContent = "legend-button";
+    legend.appendChild(legendButton);
+    const fieldsetButton = document.createElement("button");
+    fieldsetButton.textContent = "fieldset-button";
+    fieldset.appendChild(fieldsetButton);
+
     expect(getFocusableElements(container)).toEqual([
       first,
       link,
       textInput,
       custom,
       editable,
+      legendButton,
     ]);
     expect(getFocusableElements(null)).toEqual([]);
   });

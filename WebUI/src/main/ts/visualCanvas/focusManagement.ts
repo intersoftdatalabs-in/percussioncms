@@ -51,12 +51,33 @@ function isHtmlElementNode(node: Element | ParentNode): node is HTMLElement {
   );
 }
 
+function isDisabledByFieldset(element: HTMLElement): boolean {
+  let current: Element | null = element.parentElement;
+  while (current != null) {
+    if (
+      current.tagName.toLowerCase() === "fieldset" &&
+      (current as HTMLFieldSetElement).disabled === true
+    ) {
+      const firstLegend = Array.from(current.children).find(
+        (child) => child.tagName.toLowerCase() === "legend",
+      );
+      if (firstLegend == null || !firstLegend.contains(element)) {
+        return true;
+      }
+    }
+    current = current.parentElement;
+  }
+  return false;
+}
+
 function isElementDisabled(element: HTMLElement): boolean {
   if (element.hasAttribute("disabled")) {
     return true;
   }
-  const disabled = (element as { disabled?: unknown }).disabled;
-  return disabled === true;
+  if ((element as { disabled?: unknown }).disabled === true) {
+    return true;
+  }
+  return isDisabledByFieldset(element);
 }
 
 function isElementHidden(element: HTMLElement): boolean {
@@ -72,13 +93,17 @@ function isElementHidden(element: HTMLElement): boolean {
   }
   const view = element.ownerDocument?.defaultView;
   if (view != null) {
-    const style = view.getComputedStyle(element);
-    if (
-      style.display === "none" ||
-      style.visibility === "hidden" ||
-      style.visibility === "collapse"
-    ) {
-      return true;
+    let current: Element | null = element;
+    while (current != null) {
+      const style = view.getComputedStyle(current);
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        style.visibility === "collapse"
+      ) {
+        return true;
+      }
+      current = current.parentElement;
     }
   }
   return false;
