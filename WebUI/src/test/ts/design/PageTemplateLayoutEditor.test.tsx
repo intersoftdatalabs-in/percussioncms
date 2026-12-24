@@ -412,6 +412,15 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     expect(
       screen.getByTestId("design-layout-canvas-region-0").getAttribute("data-hovered"),
     ).toBe("true");
+    // Hover feedback is VISIBLE on the canvas (dashed outline), not only
+    // the data-hovered attribute (#8964 round 2).
+    expect(
+      (
+        screen.getByTestId(
+          "design-layout-canvas-region-0",
+        ) as HTMLElement
+      ).style.outline,
+    ).toContain("dashed");
 
     // Canvas nesting: leaving a child region restores its parent's hover.
     // (Emulate a real child->parent pointer move: mouseout whose
@@ -445,6 +454,17 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
         .getByTestId("design-layout-canvas-widget-1-0")
         .getAttribute("data-hovered"),
     ).toBe("true");
+    // The focused widget is also the selected one (solid border feedback);
+    // hovering the unselected sibling tree widget shows the dashed canvas
+    // outline on its chip.
+    fireEvent.mouseEnter(screen.getByTestId("design-layout-widget-1-1"));
+    expect(
+      (
+        screen.getByTestId(
+          "design-layout-canvas-widget-1-1",
+        ) as HTMLElement
+      ).style.outline,
+    ).toContain("dashed");
     expect(
       screen
         .getByTestId("design-layout-canvas-region-1")
@@ -463,6 +483,47 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
         .getByTestId("design-layout-canvas-widget-1-1")
         .getAttribute("aria-pressed"),
     ).toBe("true");
+    // The tree widget itself keeps its selected highlight: the click must
+    // not bubble to the region treeitem and overwrite the widget canvas
+    // selection with the containing region (#8964 round 2).
+    expect(
+      screen
+        .getByTestId("design-layout-widget-1-1")
+        .getAttribute("data-selected"),
+    ).toBe("true");
+    expect(
+      (
+        screen.getByTestId(
+          "design-layout-widget-select-1-1",
+        ) as HTMLButtonElement
+      ).getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+
+  it("does not restore stale focus after a no-op keyboard region mutation (#8964)", async () => {
+    await openEditor();
+    // Alt+ArrowUp on the first (only outer) region is a boundary no-op:
+    // reorderRegion returns the same layout, so no focus target may queue.
+    const container = screen.getByTestId("design-layout-region-0");
+    container.focus();
+    fireEvent.keyDown(container, { key: "ArrowUp", altKey: true });
+    // Alt+ArrowRight with no previous sibling is likewise a no-op.
+    fireEvent.keyDown(container, { key: "ArrowRight", altKey: true });
+
+    // An unrelated layout commit (typing a widget name) must NOT yank focus
+    // back to the stale queued treeitem.
+    const nameInput = screen.getByTestId(
+      "design-layout-widget-name-1-0",
+    ) as HTMLInputElement;
+    nameInput.focus();
+    fireEvent.change(nameInput, { target: { value: "Hero Renamed" } });
+    await waitFor(() => {
+      expect(nameInput.value).toBe("Hero Renamed");
+    });
+    expect(document.activeElement).toBe(nameInput);
+    expect(
+      (document.activeElement as HTMLElement | null)?.dataset.regionId,
+    ).toBeUndefined();
   });
 
   it("undoes and redoes layout edits from the toolbar (#8963 T006)", async () => {

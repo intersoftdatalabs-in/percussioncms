@@ -253,6 +253,13 @@ export function LayoutCanvas({
             borderRadius: 6,
             padding: 8,
             background: selected ? "#f0f7ff" : "#fff",
+            // Tree->canvas hover must be visible, not only data-hovered:
+            // dashed accent outline mirrors the region tree convention.
+            outline:
+              hovered && !selected
+                ? `2px dashed ${catalogColors.accent}`
+                : "none",
+            outlineOffset: "1px",
           }}
         >
           <div
@@ -447,6 +454,13 @@ export function LayoutCanvas({
                         cursor: disabled ? "not-allowed" : "pointer",
                         font: "inherit",
                         fontSize: "0.85rem",
+                        // Dashed accent outline makes tree->canvas widget
+                        // hover visible (mirrors the region tree cards).
+                        outline:
+                          widgetHovered && !widgetSelected
+                            ? `2px dashed ${catalogColors.accent}`
+                            : "none",
+                        outlineOffset: "1px",
                       }}
                     >
                       {label}

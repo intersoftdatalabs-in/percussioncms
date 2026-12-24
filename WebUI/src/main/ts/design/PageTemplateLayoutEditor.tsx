@@ -564,6 +564,24 @@ export function PageTemplateLayoutEditor({
     element?.focus();
   }, [layout]);
 
+  /**
+   * Apply a keyboard region mutation, queueing the post-commit focus restore
+   * ONLY when the mutation actually applies. Queueing before the no-op check
+   * leaked the target: {@link patchLayout} early-returns on {@code next ===
+   * layout} (boundary Alt+Arrow, refused split/Delete), so the restore effect
+   * never fired and the stale target yanked focus on the next unrelated commit.
+   */
+  function applyKeyMutation(
+    row: FlatRegionRow,
+    mutate: (current: PageTemplateLayout) => PageTemplateLayout,
+  ): void {
+    if (!layout) return;
+    const next = mutate(layout);
+    if (next === layout) return;
+    queueRegionFocus(row);
+    patchLayout(() => next);
+  }
+
   function handleRegionKeyDown(
     event: React.KeyboardEvent<HTMLDivElement>,
     row: FlatRegionRow,
@@ -573,41 +591,39 @@ export function PageTemplateLayoutEditor({
     const { key, altKey, ctrlKey, metaKey } = event;
     if (altKey && key === "ArrowUp") {
       event.preventDefault();
-      queueRegionFocus(row);
-      patchLayout((current) => reorderRegion(current, row.path, -1));
+      applyKeyMutation(row, (current) => reorderRegion(current, row.path, -1));
       return;
     }
     if (altKey && key === "ArrowDown") {
       event.preventDefault();
-      queueRegionFocus(row);
-      patchLayout((current) => reorderRegion(current, row.path, 1));
+      applyKeyMutation(row, (current) => reorderRegion(current, row.path, 1));
       return;
     }
     if (altKey && key === "ArrowRight") {
       event.preventDefault();
-      queueRegionFocus(row);
       if (!layout) return;
       const previous = previousSiblingRegionPath(layout, row.path);
       if (!previous) return;
-      patchLayout((current) => nestRegion(current, row.path, previous));
+      applyKeyMutation(row, (current) =>
+        nestRegion(current, row.path, previous),
+      );
       return;
     }
     if (altKey && key === "ArrowLeft") {
       event.preventDefault();
-      queueRegionFocus(row);
-      patchLayout((current) => outdentRegion(current, row.path));
+      applyKeyMutation(row, (current) => outdentRegion(current, row.path));
       return;
     }
     if (!altKey && !ctrlKey && !metaKey && (key === "s" || key === "S")) {
       event.preventDefault();
-      queueRegionFocus(row);
-      patchLayout((current) => splitRegion(current, row.path, "horizontal"));
+      applyKeyMutation(row, (current) =>
+        splitRegion(current, row.path, "horizontal"),
+      );
       return;
     }
     if (key === "Delete" || key === "Backspace") {
       event.preventDefault();
-      queueRegionFocus(row);
-      patchLayout((current) => removeRegion(current, row.path));
+      applyKeyMutation(row, (current) => removeRegion(current, row.path));
     }
   }
 
@@ -1330,6 +1346,12 @@ export function PageTemplateLayoutEditor({
                                 : "none",
                             outlineOffset: "1px",
                           }}
+                          onClick={(e) => {
+                            // Widget clicks must not bubble to the region
+                            // treeitem's selectRegion handler, which would
+                            // overwrite the widget canvas selection.
+                            e.stopPropagation();
+                          }}
                           onMouseEnter={() => hoverCanvas(widgetSel)}
                           onMouseLeave={() => hoverCanvas(regionSel)}
                           onFocus={(e) => {
@@ -1352,7 +1374,10 @@ export function PageTemplateLayoutEditor({
                               type="button"
                               data-testid={`design-layout-widget-select-${regionIndex}-${widgetIndex}`}
                               aria-pressed={widgetSelected}
-                              onClick={() => selectCanvas(widgetSel)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                selectCanvas(widgetSel);
+                              }}
                               style={{
                                 background: "transparent",
                                 border: "none",

@@ -255,19 +255,24 @@ export function addChildRegion(
   const rootRegion = replaceRegionAtPath(
     layout.rootRegion,
     parentPath,
-    (region) => ({
-      ...region,
+    (region) => {
       // A horizontal inside-drop arranges the parent's children side by
       // side, which is the parent docker's class (see splitRegion); a plain
-      // vertical add-child leaves the parent orientation untouched.
-      ...(direction === "horizontal"
-        ? { startTag: withDockerOrientation(region.startTag, direction) }
-        : {}),
-      children: [
-        ...region.children,
-        { kind: "region", region: newRegion } as LayoutRegionChild,
-      ],
-    }),
+      // vertical add-child leaves the parent orientation untouched. For
+      // parsed templates the docker is a code child, so orient the region
+      // (code child first, startTag fallback) rather than only its startTag.
+      const oriented =
+        direction === "horizontal"
+          ? withDockerOrientationRegion(region, direction)
+          : region;
+      return {
+        ...oriented,
+        children: [
+          ...oriented.children,
+          { kind: "region", region: newRegion } as LayoutRegionChild,
+        ],
+      };
+    },
   );
   return { ...layout, rootRegion };
 }
@@ -1019,6 +1024,15 @@ function siblingRegionIndices(
  * {@code perc_template_layout.css}), so orientation must be applied to the
  * parent of the regions being arranged — never to a newly inserted sibling,
  * whose own docker only governs its own children.
+ *
+ * <p>For parser-produced templates the startTag holds ONLY the region's own
+ * tag ({@code PSRegionParser} stores {@code elem.getStartTag()} alone) and
+ * the docker div is the parent's first code child — e.g. container children
+ * {@code [<div class="perc-vertical">, header, middle, footer, </div>]} (see
+ * {@code Region.html}). {@link withDockerOrientationRegion} therefore orients
+ * that code-child docker first and only falls back to this startTag rewrite
+ * for regions whose markup carries the docker inside the startTag string
+ * (created regions) or has no docker code child at all.
  */
 function withDockerOrientation(
   startTag: string,
@@ -1043,6 +1057,67 @@ function withDockerOrientation(
     ? tag.replace(classMatch[0], `class="${to} ${classMatch[1]}"`)
     : tag.replace(/<div/, `<div class="${to}"`);
   return startTag.slice(0, lastDiv) + orientedTag + startTag.slice(tagEnd + 1);
+}
+
+/**
+ * Rewrite the orientation token of the first docker div in a code child's
+ * template code. Returns {@code null} when the code contains no div carrying
+ * a {@code perc-vertical}/{@code perc-horizontal} token (i.e. it is not a
+ * docker), so callers can keep looking / fall back.
+ */
+function orientDockerMarkup(
+  markup: string,
+  direction: RegionSplitDirection,
+): string | null {
+  const from =
+    direction === "horizontal" ? "perc-vertical" : "perc-horizontal";
+  const to =
+    direction === "horizontal" ? "perc-horizontal" : "perc-vertical";
+  const divPattern = /<div\b[^>]*>/g;
+  let match: RegExpExecArray | null;
+  while ((match = divPattern.exec(markup)) !== null) {
+    const tag = match[0];
+    if (tag.includes(from) || tag.includes(to)) {
+      const oriented = tag.split(from).join(to);
+      return (
+        markup.slice(0, match.index) +
+        oriented +
+        markup.slice(match.index + tag.length)
+      );
+    }
+  }
+  return null;
+}
+
+/**
+ * Orient the SHARED PARENT region returned by a split/inside-drop. The real
+ * docker for parser-produced templates is the parent's first code child
+ * containing a docker div (see {@link withDockerOrientation}), so rewrite it
+ * there and leave the region's own startTag untouched; only when no code
+ * child carries a docker fall back to rewriting the parent startTag.
+ */
+function withDockerOrientationRegion(
+  region: LayoutRegion,
+  direction: RegionSplitDirection,
+): LayoutRegion {
+  for (let i = 0; i < region.children.length; i += 1) {
+    const child = region.children[i];
+    if (!child || child.kind !== "code") continue;
+    const oriented = orientDockerMarkup(child.templateCode, direction);
+    if (oriented === null) continue;
+    if (oriented === child.templateCode) {
+      // Docker already carries the requested orientation; do not fall
+      // through to the startTag rewrite.
+      return region;
+    }
+    const children = region.children.slice();
+    children[i] = { kind: "code", templateCode: oriented };
+    return { ...region, children };
+  }
+  return {
+    ...region,
+    startTag: withDockerOrientation(region.startTag, direction),
+  };
 }
 
 /**
@@ -1112,10 +1187,9 @@ export function splitRegion(
       return next;
     },
   );
-  const rootRegion = replaceRegionAtPath(withSibling, parentPath, (parent) => ({
-    ...parent,
-    startTag: withDockerOrientation(parent.startTag, direction),
-  }));
+  const rootRegion = replaceRegionAtPath(withSibling, parentPath, (parent) =>
+    withDockerOrientationRegion(parent, direction),
+  );
   return { ...layout, rootRegion };
 }
 

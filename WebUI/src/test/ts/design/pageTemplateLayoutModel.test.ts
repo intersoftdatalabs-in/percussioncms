@@ -16,7 +16,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { parsePageTemplateXml } from "../../../main/ts/api/design/pageTemplateLayoutApi";
+import {
+  parsePageTemplateXml,
+  serializePageTemplateXml,
+} from "../../../main/ts/api/design/pageTemplateLayoutApi";
 import {
   addChildRegion,
   addWidget,
@@ -61,7 +64,10 @@ import {
   widgetCanvasSelection,
   widgetsForRegion,
 } from "../../../main/ts/design/pageTemplateLayoutModel";
-import { SAMPLE_TEMPLATE_XML } from "./pageTemplateLayoutFixture";
+import {
+  SAMPLE_TEMPLATE_WITH_DOCKER_XML,
+  SAMPLE_TEMPLATE_XML,
+} from "./pageTemplateLayoutFixture";
 
 function sample() {
   return parsePageTemplateXml(SAMPLE_TEMPLATE_XML);
@@ -511,6 +517,73 @@ describe("pageTemplateLayoutModel drag-and-drop region mutations (#8964)", () =>
     const childRows = flattenRegions(childH.rootRegion);
     expect(childRows[1]?.region.startTag).toContain("perc-horizontal");
     expect(childRows[2]?.region.startTag).toContain('class=" perc-vertical "');
+  });
+
+  it("orients the parser docker code child on horizontal split so the saved template is side-by-side (#8964)", () => {
+    const layout = parsePageTemplateXml(SAMPLE_TEMPLATE_WITH_DOCKER_XML);
+    const containerBefore = flattenRegions(layout.rootRegion)[0]?.region;
+    // Fixture sanity: parser shape — docker is a code child, startTag bare.
+    expect(containerBefore?.startTag).toBe(
+      '<div class="perc-region" id="container">',
+    );
+    expect(containerBefore?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '<div class="perc-vertical">',
+    });
+
+    const splitH = splitRegion(layout, [1, 1], "horizontal");
+    const rows = flattenRegions(splitH.rootRegion);
+    expect(rows.map((row) => row.region.regionId)).toEqual([
+      "container",
+      "content",
+      "region1",
+    ]);
+    const container = rows[0]?.region;
+    // The docker code child — not the region startTag — carries the token,
+    // so `.perc-horizontal > .perc-region` matches the split siblings.
+    expect(container?.startTag).toBe('<div class="perc-region" id="container">');
+    expect(container?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '<div class="perc-horizontal">',
+    });
+    expect(validatePageTemplateLayout(splitH).ok).toBe(true);
+
+    // Saved outcome: the serialized XML carries the horizontal docker ahead
+    // of the child regions, and a re-parse keeps the side-by-side shape.
+    const savedXml = serializePageTemplateXml(splitH);
+    expect(savedXml).toContain('&lt;div class="perc-horizontal"&gt;');
+    const regionTreeXml = savedXml.slice(savedXml.indexOf("<rootRegion>"));
+    expect(regionTreeXml.indexOf("&lt;div class=\"perc-horizontal\"&gt;")).toBeLessThan(
+      regionTreeXml.indexOf("<regionId>content</regionId>"),
+    );
+    expect(regionTreeXml.indexOf("&lt;div class=\"perc-horizontal\"&gt;")).toBeLessThan(
+      regionTreeXml.indexOf("<regionId>region1</regionId>"),
+    );
+    const reparsed = parsePageTemplateXml(savedXml);
+    const reparsedContainer = flattenRegions(reparsed.rootRegion)[0]?.region;
+    expect(reparsedContainer?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '<div class="perc-horizontal">',
+    });
+
+    // Vertical split keeps the (already vertical) docker and does not
+    // inject an orientation token into the region's own startTag.
+    const splitV = splitRegion(layout, [1, 1], "vertical", "before");
+    const vContainer = flattenRegions(splitV.rootRegion)[0]?.region;
+    expect(vContainer?.startTag).not.toContain("perc-vertical");
+    expect(vContainer?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '<div class="perc-vertical">',
+    });
+
+    // Horizontal inside-drop orients the target's own docker code child.
+    const childH = addChildRegion(layout, [1, 1], "horizontal");
+    const content = flattenRegions(childH.rootRegion)[1]?.region;
+    expect(content?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '<div class="perc-horizontal">',
+    });
+    expect(content?.startTag).toBe('<div class="perc-region" id="content">');
   });
 
   it("reorders sibling regions while keeping code children in place", () => {

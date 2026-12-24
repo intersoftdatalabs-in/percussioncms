@@ -878,6 +878,37 @@ test.describe("Design page template layout editor (#8395)", () => {
         )
         .toBeGreaterThan(canvasWidgetsBefore);
 
+      // Native HTML5 drag: drag a palette item onto the first canvas
+      // region's inside drop zone. This exercises the real browser
+      // dragstart/dragover/drop negotiation (copy source must not be
+      // rejected by a forced move dropEffect).
+      const canvasWidgetsBeforeDrag = await page
+        .locator('[data-testid^="design-layout-canvas-widget-"]')
+        .count();
+      await page
+        .locator('[data-testid="design-layout-palette-item-0"]')
+        .dragTo(page.locator('[data-testid="design-layout-canvas-drop-0-inside"]'));
+      await expect
+        .poll(
+          () =>
+            page.locator('[data-testid^="design-layout-canvas-widget-"]').count(),
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(canvasWidgetsBeforeDrag);
+
+      // Tree widget selection wins over the containing region: clicking a
+      // tree widget-select highlights the widget card itself.
+      await page.locator('[data-testid^="design-layout-widget-select-"]').first().click();
+      await expect
+        .poll(
+          () =>
+            page
+              .locator('[data-testid^="design-layout-widget-"][data-selected="true"]')
+              .count(),
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+
       // Accessible keyboard equivalent: add a child region, then press "s" on
       // the focused region tree item to split it.
       const regionCountBefore = await page
@@ -892,6 +923,11 @@ test.describe("Design page template layout editor (#8395)", () => {
         )
         .toBe(regionCountBefore + 1);
       const addedRegionIndex = regionCountBefore;
+      const addedRegionId = (
+        await page
+          .locator(`[data-testid="design-layout-region-id-${addedRegionIndex}"]`)
+          .innerText()
+      ).trim();
       await page.locator(`[data-testid="design-layout-region-${addedRegionIndex}"]`).focus();
       await page.keyboard.press("s");
       await expect
@@ -901,6 +937,53 @@ test.describe("Design page template layout editor (#8395)", () => {
           { timeout: 10_000 },
         )
         .toBe(regionCountBefore + 2);
+      // Focus follows the split region after the commit (not lost to body).
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () => document.activeElement?.dataset?.regionId || "",
+            ),
+          { timeout: 10_000 },
+        )
+        .toBe(addedRegionId);
+
+      // A boundary no-op (Alt+ArrowUp on the outer region) must not queue a
+      // focus restore that fires on the next unrelated layout commit.
+      await page.locator('[data-testid="design-layout-region-0"]').focus();
+      await page.keyboard.press("Alt+ArrowUp");
+      const firstWidgetName = page
+        .locator('[data-testid^="design-layout-widget-name-"]')
+        .first();
+      await firstWidgetName.focus();
+      await firstWidgetName.fill(`QA Focus ${marker}`);
+      await expect(firstWidgetName).toHaveValue(`QA Focus ${marker}`);
+      expect(
+        await page.evaluate(() => document.activeElement?.dataset?.regionId || ""),
+      ).toBe("");
+
+      // Tree->canvas hover is visible on the canvas box (dashed outline on
+      // a hovered-but-unselected region), not only a data attribute.
+      const hoverIndex = await page.evaluate(() => {
+        const regions = [
+          ...document.querySelectorAll('[data-testid^="design-layout-canvas-region-"]'),
+        ].filter((el) => /^design-layout-canvas-region-\d+$/.test(el.getAttribute("data-testid") || ""));
+        const target = regions.find((el) => !el.hasAttribute("data-selected"));
+        if (!target) return -1;
+        const match = /-(\d+)$/.exec(target.getAttribute("data-testid") || "");
+        return match ? Number(match[1]) : -1;
+      });
+      expect(hoverIndex).toBeGreaterThanOrEqual(0);
+      await page.locator(`[data-testid="design-layout-region-${hoverIndex}"]`).hover();
+      await expect
+        .poll(
+          () =>
+            page
+              .locator(`[data-testid="design-layout-canvas-region-${hoverIndex}"]`)
+              .evaluate((el) => el.style.outline),
+          { timeout: 10_000 },
+        )
+        .toContain("dashed");
 
       // Clicking a widget on the canvas opens the contextual properties drawer.
       const canvasWidget = page
@@ -920,6 +1003,12 @@ test.describe("Design page template layout editor (#8395)", () => {
         .locator('[data-testid^="design-layout-widget-name-"]')
         .evaluateAll((els) => els.map((el) => el.value));
       expect(treeNames).toContain(drawerName);
+
+      // Live Proof (#8964): pass-run capture of the visual canvas (region
+      // boxes + widget chips); committed copy under docs/ai-generated/proofs/.
+      await page
+        .locator('[data-testid="design-layout-canvas"]')
+        .screenshot({ path: "test-results/live-proof-8964-layout-editor.png" });
 
       expect(filterConsoleNoise(consoleErrors)).toEqual([]);
     } finally {
