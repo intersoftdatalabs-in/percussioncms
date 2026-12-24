@@ -22,9 +22,13 @@
  * cleanly back to the login page without issuing a session.
  *
  * The provider uses explicit same-origin endpoint overrides
- * (https://idp.example.com) so login-start needs no IdP discovery fetch; the
- * browser's authorization request is intercepted and fulfilled locally. The
- * full token/JWKS/claim-validation round trip against a mock IdP is covered
+ * (https://idp.example.com) so login-start needs no IdP discovery fetch.
+ * Test 1 captures the login-start 302 `Location` via `page.on("response")`
+ * instead of intercepting the cross-origin authorize navigation with
+ * `page.route`: in proxied/sandboxed QA environments that navigation fails
+ * (e.g. ERR_TUNNEL_CONNECTION_FAILED) before any route handler fires,
+ * whereas the same-origin 302 response is always observable. The full
+ * token/JWKS/claim-validation round trip against a mock IdP is covered
  * by the Java integration tests (SsoOidcLoginServiceTest).
  *
  * Surface-filtered only:
@@ -40,7 +44,6 @@ const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 
 const PROVIDER_ID = `qa-oidc-${Date.now()}`;
 const CLIENT_SECRET = "qa-oidc-secret-must-not-render";
-const AUTHORIZE_PATTERN = /idp\.example\.com\/authorize/;
 
 let adminContext;
 let adminPage;
@@ -153,14 +156,29 @@ test.describe("OIDC login page (#8979)", () => {
     const pageErrors = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
-    let authorizeRequestUrl = null;
-    await page.route(AUTHORIZE_PATTERN, async (route) => {
-      authorizeRequestUrl = route.request().url();
-      await route.fulfill({
-        status: 200,
-        contentType: "text/html",
-        body: "<html><body>mock authorize</body></html>",
-      });
+    // Capture the same-origin login-start 302 Location. Do NOT use
+    // page.route on the cross-origin authorize URL: behind a sandbox
+    // proxy the browser's navigation to idp.example.com fails with
+    // ERR_TUNNEL_CONNECTION_FAILED and the route handler never fires,
+    // while this 302 response is emitted before that follow-on
+    // navigation is attempted.
+    let authorizeLocation = null;
+    page.on("response", (res) => {
+      try {
+        if (
+          res.status() === 302 &&
+          res.url().includes(`/auth/sso/${PROVIDER_ID}/login`)
+        ) {
+          const location = res.headers()["location"];
+          if (location) {
+            authorizeLocation = location;
+          }
+        }
+      } catch (err) {
+        console.warn(
+          `sso-oidc login-start response capture failed: ${err.message}`,
+        );
+      }
     });
 
     try {
@@ -173,16 +191,16 @@ test.describe("OIDC login page (#8979)", () => {
       const button = page.getByTestId(`perc-login-sso-${PROVIDER_ID}`);
       await expect(button).toBeVisible({ timeout: 30_000 });
       await expect(button).toContainText("QA OIDC");
+      await page.screenshot({
+        path: "test-results/live-proof-8979-login-sso-oidc.png",
+      });
 
       await button.click();
       await expect
-        .poll(() => authorizeRequestUrl, { timeout: 30_000 })
+        .poll(() => authorizeLocation, { timeout: 30_000 })
         .toBeTruthy();
-      await expect(page.getByText("mock authorize")).toBeVisible({
-        timeout: 30_000,
-      });
 
-      const url = new URL(authorizeRequestUrl);
+      const url = new URL(authorizeLocation);
       expect(url.pathname).toBe("/authorize");
       expect(url.searchParams.get("response_type")).toBe("code");
       expect(url.searchParams.get("client_id")).toBe("percussion-qa");
