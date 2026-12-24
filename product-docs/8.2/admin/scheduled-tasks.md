@@ -92,9 +92,13 @@ Editor details:
   blank type on save reports “Task type is required.” Re-opening an
   existing custom-type task shows Custom with its stored class name.
 - Validation on save is required-field only in the tab: name, cron
-  expression, and type. A cron expression that the server scheduler
-  rejects surfaces as the tab’s error banner, and the editor stays open
-  so you can correct it.
+  expression, and type. An invalid cron expression is then rejected
+  **at save time** on the server: saving builds the scheduler trigger
+  from the cron specification before the job is (re)scheduled, so a bad
+  expression fails the save, leaves any previous definition untouched,
+  and surfaces as the tab’s error banner with the editor still open for
+  correction. There is no saved-but-broken task to diagnose via
+  **Run Now** in this case.
 - **Notification Template** lists the templates loaded from
   `GET /services/taskmanagement/tasks/templates` and starts on
   **-- No Notification --** for a new task. Assigning a template without
@@ -202,10 +206,16 @@ broken tool panel does not take down the other System Tools tabs.
   is required.”** The editor’s required-field check stopped the save
   before any request. Fill the named field — for a custom type, a
   fully-qualified class name, not just the short name.
-- **Save closes but the task never runs.** Confirm the cron expression is
-  valid for the server scheduler (the tab only checks non-blank), then
-  use **Run Now** once and read the resulting **Execution Logs** row.
-  A bad cron or a bad custom class fails at execution time, not at save.
+- **Save fails and the editor stays open.** Check the cron expression
+  first: the tab only checks that it is non-blank, and the server
+  rejects an invalid expression at save time while building the trigger.
+  Correct the expression and save again — a bad cron never produces a
+  saved task, so do not look for it under **Run Now** or in the logs.
+- **Save closes but the task never runs.** The cron was accepted, so
+  suspect the task type: a custom extension class name is stored as a
+  string at save time and only resolved when the job executes. Verify
+  the fully-qualified class name, then use **Run Now** once and read
+  the resulting **Execution Logs** row for the failure text.
 - **Run Now shows success but no log row appears.** Execution is
   asynchronous; refresh/reopen the **Execution Logs** tab and look for
   the newest row for that task/server. Check the row’s problem text

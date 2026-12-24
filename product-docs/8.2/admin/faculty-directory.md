@@ -55,10 +55,16 @@ department filter, then queries `percPerson` ordered by last name:
 
 In every non-empty branch the query also requires
 `sys_contentstateid != 7` (the person is not in the Archive state) and is
-capped at 5,000 results. Assembly then applies the edition’s **public**
-item filter on top, so a person whose public revision does not carry the
-matching organization/department values is excluded even when the tip
-revision matches.
+capped at 5,000 results. Assembly runs in **two separate steps**: the JCR
+query first decides membership, and the edition’s **public** item filter
+then selects each returned item’s public revision for rendering. The
+filter does **not** re-run the organization/department predicates after
+swapping in the public revision. A person returned by the query therefore
+renders with their *public* revision’s data — including the old
+organization/department — until that revision is approved with the new
+values. This is why Option A below requires Approve, and why the
+on-disk check after publishing (not the editor’s tip view) is the proof
+that matters.
 
 Consequences operators should internalize:
 
@@ -134,7 +140,7 @@ Use **either**:
 1. **Full site publish** for the affected site, or
 2. **Publish the Faculty Directory page** (and any other pages that host a Directory widget listing that organization/department).
 
-Full site content lists re-assemble **public pages under the site**. When the directory page is in that job and assembly succeeds, the person query runs again against current repository state. A person who no longer matches organization/department **or** fails the public filter **must not** appear in newly written HTML.
+Full site content lists re-assemble **public pages under the site**. When the directory page is in that job and assembly succeeds, the person query runs again against current repository state and the public filter selects public revisions for rendering. When the person’s public revision no longer carries matching organization/department values **and** the query no longer returns them, they must not appear in newly written HTML — verify that on disk (below) rather than assuming it from the tip revision.
 
 ### Incremental publish caveat
 
