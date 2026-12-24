@@ -265,13 +265,14 @@ export function addChildRegion(
         direction === "horizontal"
           ? withDockerOrientationRegion(region, direction)
           : region;
-      return {
-        ...oriented,
-        children: [
-          ...oriented.children,
-          { kind: "region", region: newRegion } as LayoutRegionChild,
-        ],
-      };
+      // Insert before the target's docker-close code child (when it has
+      // one) so the new region renders INSIDE the docker in saved markup;
+      // a plain append would land after `</div>` for parser-produced
+      // templates (#8998 round 3).
+      return withInsertedInsideRegionChild(oriented, {
+        kind: "region",
+        region: newRegion,
+      } as LayoutRegionChild);
     },
   );
   return { ...layout, rootRegion };
@@ -1121,6 +1122,87 @@ function withDockerOrientationRegion(
 }
 
 /**
+ * Insert {@code child} as the last child INSIDE {@code region}'s layout
+ * docker and return the region. Parser-produced regions carry the docker as
+ * code children — an opening docker div first, then region/code children,
+ * then a trailing docker-close code child ({@code </div>}) — and both the
+ * server writer ({@code PSRegionTreeWriter}) and the TS serializer
+ * ({@code pageTemplateXml}) render children in order, so a plain append
+ * lands the new region AFTER the docker close, i.e. outside the docker in
+ * saved markup (nesting into a horizontal parent then never lays the child
+ * side by side). Insert immediately before the docker's matching close
+ * instead, splitting that close's code node when it shares the node with
+ * preceding markup (an empty/coalesced docker, or trailing in-docker markup
+ * before the close). Div balance is counted across code children only —
+ * nested region subtrees carry their own start/end tags — so a non-region
+ * wrapper div inside the docker does not steal the insertion point.
+ * Regions with no docker code child (created regions carry their docker in
+ * {@code startTag}/{@code endTag}, which render around every child) keep
+ * the plain append.
+ */
+function withInsertedInsideRegionChild(
+  region: LayoutRegion,
+  child: LayoutRegionChild,
+): LayoutRegion {
+  // Locate the balancing close of the first docker div code child.
+  let depth = 0;
+  let dockerDepth = -1;
+  let closeChildIndex = -1;
+  let closeStart = -1;
+  const divPattern = /<div\b[^>]*>|<\/div\s*>/g;
+  for (let i = 0; i < region.children.length && closeChildIndex < 0; i += 1) {
+    const current = region.children[i];
+    if (!current || current.kind !== "code") continue;
+    const markup = current.templateCode;
+    let match: RegExpExecArray | null;
+    divPattern.lastIndex = 0;
+    while ((match = divPattern.exec(markup)) !== null) {
+      const tag = match[0];
+      if (tag.startsWith("</")) {
+        if (dockerDepth >= 0) {
+          depth -= 1;
+          if (depth === dockerDepth) {
+            closeChildIndex = i;
+            closeStart = match.index;
+            break;
+          }
+        }
+        continue;
+      }
+      if (tag.endsWith("/>")) continue;
+      if (
+        dockerDepth < 0 &&
+        (tag.includes("perc-vertical") || tag.includes("perc-horizontal"))
+      ) {
+        dockerDepth = depth;
+      }
+      depth += 1;
+    }
+  }
+  if (closeChildIndex < 0) {
+    // No docker code child (or no balanced close): children render inside
+    // the region's own start/end tags, so appending is inside.
+    return { ...region, children: [...region.children, child] };
+  }
+  const closeChild = region.children[closeChildIndex];
+  if (!closeChild || closeChild.kind !== "code") {
+    return { ...region, children: [...region.children, child] };
+  }
+  const beforeClose = closeChild.templateCode.slice(0, closeStart);
+  const fromClose = closeChild.templateCode.slice(closeStart);
+  const children: LayoutRegionChild[] = [
+    ...region.children.slice(0, closeChildIndex),
+    ...(beforeClose
+      ? [{ kind: "code", templateCode: beforeClose } as LayoutRegionChild]
+      : []),
+    child,
+    { kind: "code", templateCode: fromClose } as LayoutRegionChild,
+    ...region.children.slice(closeChildIndex + 1),
+  ];
+  return { ...region, children };
+}
+
+/**
  * Build a default region for a split/child insert. The {@code horizontal}
  * orientation swaps the region's own docker class to {@code perc-horizontal}
  * (its children side by side); {@code vertical} keeps the stacked default
@@ -1316,8 +1398,9 @@ export function canDropRegion(
 /**
  * Move the region subtree at {@code fromPath} relative to {@code toPath}:
  * {@code before}/{@code after} become its siblings, {@code inside} becomes its
- * last child. Region widget associations are keyed by region id and therefore
- * travel with the moved subtree.
+ * last inside-docker child (before any trailing docker-close code child).
+ * Region widget associations are keyed by region id and therefore travel
+ * with the moved subtree.
  */
 export function moveRegion(
   layout: PageTemplateLayout,
@@ -1333,13 +1416,16 @@ export function moveRegion(
   let rootRegion = removeChildAtPath(layout.rootRegion, fromParent, fromIndex);
   const targetPath = shiftPathAfterRemoval(toPath, fromParent, fromIndex);
   if (position === "inside") {
-    const next = replaceRegionAtPath(rootRegion, targetPath, (region) => ({
-      ...region,
-      children: [
-        ...region.children,
-        { kind: "region", region: source } as LayoutRegionChild,
-      ],
-    }));
+    // Insert before the target's docker-close code child (when present) so
+    // the nested region renders INSIDE the docker in saved markup; a plain
+    // append landed after `</div>` for parser-produced templates (#8998
+    // round 3). nestRegion delegates here.
+    const next = replaceRegionAtPath(rootRegion, targetPath, (region) =>
+      withInsertedInsideRegionChild(region, {
+        kind: "region",
+        region: source,
+      } as LayoutRegionChild),
+    );
     if (next === rootRegion) return layout;
     rootRegion = next;
   } else {

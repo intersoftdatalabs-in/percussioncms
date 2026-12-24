@@ -227,6 +227,74 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     ).toBe(true);
   });
 
+  it("moves a widget to another region via the keyboard destination control (#8964 round 3)", async () => {
+    await openEditor();
+
+    // Destination region (flat index 2) under "container".
+    fireEvent.click(screen.getByTestId("design-layout-region-add-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+        "region1",
+      );
+    });
+
+    // "Hero" is content widget 0 (flat region 1); the move button stays
+    // disabled until a destination region is chosen.
+    const moveBtn = screen.getByTestId(
+      "design-layout-widget-move-to-region-1-0",
+    ) as HTMLButtonElement;
+    expect(moveBtn.disabled).toBe(true);
+    fireEvent.change(
+      screen.getByTestId("design-layout-widget-move-region-1-0"),
+      { target: { value: "region1" } },
+    );
+    expect(moveBtn.disabled).toBe(false);
+    fireEvent.click(moveBtn);
+
+    // Widget now lives in region1 (flat 2), preserving definition/name/id;
+    // content keeps only "Sidebar".
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-widget-2-0")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("design-layout-widget-def-label-2-0").textContent,
+    ).toContain("percWidgetOne");
+    expect(screen.queryByTestId("design-layout-widget-1-1")).toBeNull();
+    expect(
+      screen.getByTestId("design-layout-widget-def-label-1-0").textContent,
+    ).toContain("percWidgetTwo");
+    // Announced via the role=status notice.
+    expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_MOVED_TO_REGION.replace("{0}", "Hero").replace(
+        "{1}",
+        "region1",
+      ),
+    );
+
+    const saveBtn = screen.getByTestId("design-layout-save") as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    const saved = savePageTemplateLayout.mock.calls[0]?.[0];
+    expect(
+      saved.regionWidgets
+        .find((r: { regionId: string }) => r.regionId === "content")
+        ?.widgets.map((w: { definitionId: string }) => w.definitionId),
+    ).toEqual(["percWidgetTwo"]);
+    const moved = saved.regionWidgets.find(
+      (r: { regionId: string }) => r.regionId === "region1",
+    )?.widgets?.[0];
+    expect(moved?.id).toBe("957627309");
+    expect(moved?.name).toBe("Hero");
+    expect(moved?.definitionId).toBe("percWidgetOne");
+    expect(moved?.properties).toEqual([
+      { name: "title", valueJson: '{"text":"Hello"}' },
+      { name: "count", valueJson: "3" },
+    ]);
+  });
+
   it("blocks invalid layout with inline region/widget errors and preserves edits", async () => {
     await openEditor();
 

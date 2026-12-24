@@ -312,6 +312,14 @@ const KEYS = {
   LAYOUT_WIDGET_REMOVE: "perc.ui.design.modern@Remove widget",
   LAYOUT_WIDGET_REMOVE_ARIA:
     "perc.ui.design.modern@Remove widget {0} from region {1}",
+  LAYOUT_WIDGET_MOVE_DESTINATION: "perc.ui.design.modern@Destination region",
+  LAYOUT_WIDGET_MOVE_DESTINATION_CHOOSE:
+    "perc.ui.design.modern@Choose destination region…",
+  LAYOUT_WIDGET_MOVE_TO_REGION: "perc.ui.design.modern@Move to region",
+  LAYOUT_WIDGET_MOVE_TO_REGION_ARIA:
+    "perc.ui.design.modern@Move widget {0} to region {1}",
+  LAYOUT_WIDGET_MOVED_TO_REGION:
+    "perc.ui.design.modern@Widget {0} moved to region {1}.",
   LAYOUT_PROPERTY_NAME: "perc.ui.design.modern@Property name",
   LAYOUT_PROPERTY_VALUE: "perc.ui.design.modern@JSON value",
   LAYOUT_PROPERTY_ADD: "perc.ui.design.modern@Add property",

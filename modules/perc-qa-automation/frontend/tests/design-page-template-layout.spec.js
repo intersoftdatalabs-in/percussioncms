@@ -985,6 +985,69 @@ test.describe("Design page template layout editor (#8395)", () => {
         )
         .toContain("dashed");
 
+      // Keyboard cross-region widget move (#8964 round 3): the tree widget
+      // card's destination select + "Move to region" button moves the widget
+      // without any drag. The moved widget (matched by its definition label,
+      // which carries its unique id) must render under the destination
+      // region, and the move is announced in the role=status notice.
+      const moveSelect = page
+        .locator('[data-testid^="design-layout-widget-move-region-"]')
+        .first();
+      await expect(moveSelect).toBeVisible({ timeout: 10_000 });
+      const moveTestId = await moveSelect.getAttribute("data-testid");
+      const moveMatch = /design-layout-widget-move-region-(\d+)-(\d+)$/.exec(
+        moveTestId || "",
+      );
+      expect(moveMatch).toBeTruthy();
+      const srcRegionIndex = moveMatch[1];
+      const srcWidgetIndex = moveMatch[2];
+      const destOptions = await moveSelect
+        .locator("option")
+        .evaluateAll((opts) => opts.map((o) => o.value).filter((v) => v));
+      expect(destOptions.length).toBeGreaterThan(0);
+      const destRegionId = destOptions.includes(addedRegionId)
+        ? addedRegionId
+        : destOptions[0];
+      const movedLabel = (
+        await page
+          .locator(
+            `[data-testid="design-layout-widget-def-label-${srcRegionIndex}-${srcWidgetIndex}"]`,
+          )
+          .innerText()
+      ).trim();
+      await moveSelect.selectOption(destRegionId);
+      await page
+        .locator(
+          `[data-testid="design-layout-widget-move-to-region-${srcRegionIndex}-${srcWidgetIndex}"]`,
+        )
+        .click();
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toContainText(
+        destRegionId,
+        { timeout: 10_000 },
+      );
+      const movedRegionText = await page.evaluate(
+        ({ label, destId }) => {
+          const labels = [
+            ...document.querySelectorAll(
+              '[data-testid^="design-layout-widget-def-label-"]',
+            ),
+          ];
+          const hit = labels.find(
+            (el) => (el.textContent || "").trim() === label,
+          );
+          if (!hit) return "";
+          const m = /-(\d+)-\d+$/.exec(hit.getAttribute("data-testid") || "");
+          const regionIndex = m ? m[1] : "";
+          return (
+            document.querySelector(
+              `[data-testid="design-layout-region-id-${regionIndex}"]`,
+            )?.textContent || ""
+          ).trim();
+        },
+        { label: movedLabel, destId: destRegionId },
+      );
+      expect(movedRegionText).toBe(destRegionId);
+
       // Clicking a widget on the canvas opens the contextual properties drawer.
       const canvasWidget = page
         .locator('[data-testid^="design-layout-canvas-widget-"]')

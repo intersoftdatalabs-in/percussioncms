@@ -459,7 +459,11 @@ Choose **Edit layout** to open the editor:
   edited region tree on save.
 - **Widgets** — each region lists its widgets in order. Choose a widget
   definition from the widget catalog and choose **Add widget** to append one;
-  use **Move up** / **Move down** to reorder and **Remove widget** to delete.
+  use **Move up** / **Move down** to reorder within the region, choose a
+  **Destination region** and **Move to region** to move the widget to another
+  region without dragging (the widget keeps its name, id, and configuration;
+  the move is announced and focus moves to the destination region), or
+  **Remove widget** to delete.
   For each widget you can edit its definition, name, description, and
   **Properties** / **CSS properties** rows (the property value is a JSON value,
   for example `"Welcome"`, `3`, or `true`).

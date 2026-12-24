@@ -202,6 +202,11 @@ export function PageTemplateLayoutEditor({
   const [selectedWidgetByRegion, setSelectedWidgetByRegion] = useState<
     Record<string, string>
   >({});
+  // Pending keyboard cross-region move destination per tree widget card
+  // (`${regionId}:${widgetIndex}`); cleared after the move applies (#8964
+  // round 3 — moveWidgetToRegion was drag-only, breaking FR-012).
+  const [widgetMoveDestinationByWidget, setWidgetMoveDestinationByWidget] =
+    useState<Record<string, string>>({});
   // Focus-restore target for keyboard region mutations (Alt+Arrow/S/Delete):
   // row elements are keyed by path, so a reorder/nest/outdent remounts the
   // focused node and focus would otherwise fall back to <body>.
@@ -236,6 +241,7 @@ export function PageTemplateLayoutEditor({
     setThemes([]);
     setWidgetOptions([]);
     setSelectedWidgetByRegion({});
+    setWidgetMoveDestinationByWidget({});
     setHistory(null);
     setSelectedCanvas(null);
     setHoveredCanvas(null);
@@ -512,6 +518,62 @@ export function PageTemplateLayoutEditor({
     setSelectedRegionId(toRegionId);
     patchLayout((current) =>
       moveWidgetToRegion(current, fromRegionId, fromIndex, toRegionId),
+    );
+  }
+
+  /**
+   * Keyboard equivalent of the canvas widget drag-move (Spec 998 FR-002
+   * "reorder widgets across/within regions" + FR-012 keyboard-only; issue
+   * #8964 acceptance "drop widgets onto regions via pointer or keyboard"):
+   * the tree widget card's destination select + move button calls the same
+   * {@link moveWidgetToRegion}, preserving the widget's id/name/bindings.
+   * Selection follows the widget to its destination index, the move is
+   * announced via the role=status notice, and focus is restored to the
+   * destination region treeitem (the source card unmounts on commit).
+   */
+  function handleKeyboardWidgetMoveToRegion(
+    fromRegionId: string,
+    fromIndex: number,
+    toRegionId: string,
+  ): void {
+    if (!layout || disabled) return;
+    const widget = widgetsForRegion(layout, fromRegionId)[fromIndex];
+    if (!widget || fromRegionId === toRegionId) return;
+    const next = moveWidgetToRegion(
+      layout,
+      fromRegionId,
+      fromIndex,
+      toRegionId,
+    );
+    if (next === layout) return;
+    const destinationIndex = widgetsForRegion(layout, toRegionId).length;
+    const destinationRow = flatRegions.find(
+      (row) => row.region.regionId === toRegionId,
+    );
+    if (destinationRow) queueRegionFocus(destinationRow);
+    patchLayout(() => next);
+    setSelectedRegionId(toRegionId);
+    setSelectedWidgetId(widget.id ? widget.id : null);
+    setSelectedCanvas(
+      widgetCanvasSelection(
+        toRegionId,
+        destinationIndex,
+        widget.id ? widget.id : undefined,
+      ),
+    );
+    setWidgetMoveDestinationByWidget((prev) => {
+      const key = `${fromRegionId}:${fromIndex}`;
+      if (!(key in prev)) return prev;
+      const nextByWidget = { ...prev };
+      delete nextByWidget[key];
+      return nextByWidget;
+    });
+    // After patchLayout, whose notice reset would otherwise clear this.
+    setNotice(
+      DESIGN_MSG.LAYOUT_WIDGET_MOVED_TO_REGION.replace(
+        "{0}",
+        widget.name || widget.definitionId || "widget",
+      ).replace("{1}", toRegionId),
     );
   }
 
@@ -1330,6 +1392,12 @@ export function PageTemplateLayoutEditor({
                         hoveredCanvas,
                         widgetSel,
                       );
+                      const widgetMoveKey = `${region.regionId}:${widgetIndex}`;
+                      const widgetMoveDestination =
+                        widgetMoveDestinationByWidget[widgetMoveKey] ?? "";
+                      const widgetMoveTargets = flatRegions.filter(
+                        (row) => row.region.regionId !== region.regionId,
+                      );
                       return (
                         <div
                           key={`${widget.id || "new"}-${widgetIndex}`}
@@ -1460,6 +1528,81 @@ export function PageTemplateLayoutEditor({
                               </ActionButton>
                             </div>
                           </div>
+                          {widgetMoveTargets.length > 0 ? (
+                            <div
+                              style={{
+                                display: "flex",
+                                gap: 8,
+                                alignItems: "flex-end",
+                                flexWrap: "wrap",
+                                marginTop: 8,
+                              }}
+                            >
+                              <div style={{ flex: "1 1 200px", maxWidth: 320 }}>
+                                <label
+                                  htmlFor={`design-layout-widget-move-region-${regionIndex}-${widgetIndex}`}
+                                  style={{
+                                    display: "block",
+                                    marginBottom: 4,
+                                    fontSize: "0.85rem",
+                                  }}
+                                >
+                                  {DESIGN_MSG.LAYOUT_WIDGET_MOVE_DESTINATION}
+                                </label>
+                                <select
+                                  id={`design-layout-widget-move-region-${regionIndex}-${widgetIndex}`}
+                                  data-testid={`design-layout-widget-move-region-${regionIndex}-${widgetIndex}`}
+                                  style={inputStyle}
+                                  value={widgetMoveDestination}
+                                  disabled={disabled}
+                                  onChange={(e) =>
+                                    setWidgetMoveDestinationByWidget((prev) => ({
+                                      ...prev,
+                                      [widgetMoveKey]: e.target.value,
+                                    }))
+                                  }
+                                >
+                                  <option value="">
+                                    {
+                                      DESIGN_MSG.LAYOUT_WIDGET_MOVE_DESTINATION_CHOOSE
+                                    }
+                                  </option>
+                                  {widgetMoveTargets.map((row) => (
+                                    <option
+                                      key={row.region.regionId}
+                                      value={row.region.regionId}
+                                    >
+                                      {row.region.regionId}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <ActionButton
+                                testId={`design-layout-widget-move-to-region-${regionIndex}-${widgetIndex}`}
+                                ariaLabel={DESIGN_MSG.LAYOUT_WIDGET_MOVE_TO_REGION_ARIA.replace(
+                                  "{0}",
+                                  widget.name ||
+                                    widget.definitionId ||
+                                    "widget",
+                                ).replace("{1}", widgetMoveDestination)}
+                                disabled={
+                                  disabled ||
+                                  !widgetMoveDestination ||
+                                  widgetMoveDestination === region.regionId
+                                }
+                                onClick={() => {
+                                  if (!widgetMoveDestination) return;
+                                  handleKeyboardWidgetMoveToRegion(
+                                    region.regionId,
+                                    widgetIndex,
+                                    widgetMoveDestination,
+                                  );
+                                }}
+                              >
+                                {DESIGN_MSG.LAYOUT_WIDGET_MOVE_TO_REGION}
+                              </ActionButton>
+                            </div>
+                          ) : null}
                           {widgetErrors.length > 0 ? (
                             <div
                               role="alert"

@@ -65,6 +65,7 @@ import {
   widgetsForRegion,
 } from "../../../main/ts/design/pageTemplateLayoutModel";
 import {
+  SAMPLE_TEMPLATE_WITH_COALESCED_DOCKER_XML,
   SAMPLE_TEMPLATE_WITH_DOCKER_XML,
   SAMPLE_TEMPLATE_XML,
 } from "./pageTemplateLayoutFixture";
@@ -584,6 +585,156 @@ describe("pageTemplateLayoutModel drag-and-drop region mutations (#8964)", () =>
       templateCode: '<div class="perc-horizontal">',
     });
     expect(content?.startTag).toBe('<div class="perc-region" id="content">');
+  });
+
+  it("inserts add-child and nested regions before the docker close so saved markup keeps them inside the docker (#8964 round 3)", () => {
+    const layout = parsePageTemplateXml(SAMPLE_TEMPLATE_WITH_DOCKER_XML);
+
+    // addChildRegion (horizontal inside-drop) under "container" [1]: the new
+    // region must render between the docker open and the trailing docker
+    // close code child — appending after ALL children put it after `</div>`.
+    const withChild = addChildRegion(layout, [1], "horizontal");
+    const container = flattenRegions(withChild.rootRegion)[0]?.region;
+    expect(container?.children.map((child) => child.kind)).toEqual([
+      "code",
+      "region",
+      "region",
+      "code",
+    ]);
+    expect(container?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '<div class="perc-horizontal">',
+    });
+    expect(container?.children[3]).toEqual({
+      kind: "code",
+      templateCode: "</div>",
+    });
+    expect(validatePageTemplateLayout(withChild).ok).toBe(true);
+
+    // Serialized order: docker-open code < region1 < docker-close code.
+    // (The docker-close CODE element is the discriminator — region endTags
+    // also carry `</div>` text but never as a lone templateCode child.)
+    const dockerCloseCode = "<templateCode>&lt;/div&gt;</templateCode>";
+    const savedChildXml = serializePageTemplateXml(withChild);
+    const childTreeXml = savedChildXml.slice(savedChildXml.indexOf("<rootRegion>"));
+    const childRegionIdx = childTreeXml.indexOf("<regionId>region1</regionId>");
+    expect(childTreeXml.indexOf("&lt;div class=\"perc-horizontal\"&gt;")).toBeLessThan(
+      childRegionIdx,
+    );
+    expect(childTreeXml.indexOf(dockerCloseCode, childRegionIdx)).toBeGreaterThan(
+      childRegionIdx,
+    );
+    // Re-parse preserves region1 as a container child between open/close.
+    const reparsedChild = parsePageTemplateXml(savedChildXml);
+    const reparsedContainer = flattenRegions(reparsedChild.rootRegion)[0]?.region;
+    expect(reparsedContainer?.children.map((child) => child.kind)).toEqual([
+      "code",
+      "region",
+      "region",
+      "code",
+    ]);
+    expect(reparsedContainer?.children[0]).toEqual({
+      kind: "code",
+      templateCode: '<div class="perc-horizontal">',
+    });
+    expect(reparsedContainer?.children[3]).toEqual({
+      kind: "code",
+      templateCode: "</div>",
+    });
+
+    // nestRegion (moveRegion "inside") region1 into "content": content's
+    // trailing docker-close must stay after the nested region.
+    const nested = nestRegion(withChild, [1, 2], [1, 1]);
+    const nestedRows = flattenRegions(nested.rootRegion);
+    expect(nestedRows.map((row) => [row.region.regionId, row.depth])).toEqual([
+      ["container", 0],
+      ["content", 1],
+      ["region1", 2],
+    ]);
+    const nestedContent = nestedRows[1]?.region;
+    expect(nestedContent?.children.map((child) => child.kind)).toEqual([
+      "code",
+      "code",
+      "region",
+      "code",
+    ]);
+    expect(nestedContent?.children[3]).toEqual({
+      kind: "code",
+      templateCode: "</div>",
+    });
+    expect(validatePageTemplateLayout(nested).ok).toBe(true);
+
+    const savedNestedXml = serializePageTemplateXml(nested);
+    const nestedTreeXml = savedNestedXml.slice(
+      savedNestedXml.indexOf("<rootRegion>"),
+    );
+    const nestedRegionIdx = nestedTreeXml.indexOf("<regionId>region1</regionId>");
+    expect(nestedTreeXml.indexOf(dockerCloseCode, nestedRegionIdx)).toBeGreaterThan(
+      nestedRegionIdx,
+    );
+    const reparsedNested = parsePageTemplateXml(savedNestedXml);
+    const reparsedRows = flattenRegions(reparsedNested.rootRegion);
+    expect(reparsedRows.map((row) => [row.region.regionId, row.depth])).toEqual([
+      ["container", 0],
+      ["content", 1],
+      ["region1", 2],
+    ]);
+    const reparsedContent = reparsedRows[1]?.region;
+    expect(reparsedContent?.children.map((child) => child.kind)).toEqual([
+      "code",
+      "code",
+      "region",
+      "code",
+    ]);
+    expect(reparsedContent?.children[3]).toEqual({
+      kind: "code",
+      templateCode: "</div>",
+    });
+  });
+
+  it("splits a coalesced docker code node when inserting a child region (#8964 round 3)", () => {
+    const layout = parsePageTemplateXml(
+      SAMPLE_TEMPLATE_WITH_COALESCED_DOCKER_XML,
+    );
+    const containerBefore = flattenRegions(layout.rootRegion)[0]?.region;
+    expect(containerBefore?.children).toEqual([
+      {
+        kind: "code",
+        templateCode: '<div class="perc-vertical"><span>lead</span></div>',
+      },
+    ]);
+
+    const withChild = addChildRegion(layout, [1]);
+    const container = flattenRegions(withChild.rootRegion)[0]?.region;
+    // The coalesced node splits at the docker close: lead markup stays
+    // inside before the new region, the close stays last.
+    expect(container?.children).toEqual([
+      {
+        kind: "code",
+        templateCode: '<div class="perc-vertical"><span>lead</span>',
+      },
+      container?.children[1],
+      { kind: "code", templateCode: "</div>" },
+    ]);
+    expect(container?.children[1]?.kind).toBe("region");
+    expect(
+      container?.children[1]?.kind === "region"
+        ? container.children[1].region.regionId
+        : "",
+    ).toBe("region1");
+
+    const savedXml = serializePageTemplateXml(withChild);
+    const reparsed = parsePageTemplateXml(savedXml);
+    const reparsedContainer = flattenRegions(reparsed.rootRegion)[0]?.region;
+    expect(reparsedContainer?.children.map((child) => child.kind)).toEqual([
+      "code",
+      "region",
+      "code",
+    ]);
+    expect(reparsedContainer?.children[2]).toEqual({
+      kind: "code",
+      templateCode: "</div>",
+    });
   });
 
   it("reorders sibling regions while keeping code children in place", () => {
