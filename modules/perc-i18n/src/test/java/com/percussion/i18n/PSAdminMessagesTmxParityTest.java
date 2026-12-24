@@ -50,9 +50,9 @@ import org.xml.sax.InputSource;
  * (issue #8892, parent #4530).
  *
  * <p>Scope is every {@code perc.ui.admin} / {@code perc.ui.admin.*} translation unit
- * except {@code perc.ui.admin.sso.*}: 326 TUs. The 62 SSO TUs merged via #8996 ship
- * {@code en-us}+{@code lou} only on {@code main} and are excluded deliberately (their
- * 21-locale backfill is tracked by #9013, not this #8892 slice); including them would
+ * except {@code perc.ui.admin.sso.*}: 326 TUs. The 62 SSO TUs merged via #8996 are
+ * excluded deliberately; their 21-locale backfill (issue #9013) is guarded by
+ * {@code PSAdminSsoMessagesTmxParityTest}. Including them here would
  * also break the unique-en-source assumption behind {@code SENSE_PINS} (e.g. SSO
  * {@code @Enabled}). On {@code main} at the #8892 baseline 293 admin TUs were incomplete across
  * the 21 ship-matrix locales; between the baseline and the backfill, four {@code Status} TUs
@@ -1540,8 +1540,9 @@ public class PSAdminMessagesTmxParityTest {
   }
 
   private static boolean isInScope(String tuid) {
-    // perc.ui.admin.sso.* (#8996, en-us+lou only on main) is a separate slice tracked
-    // by #9013; excluding it keeps the #8892 326-TU pin and unique-en SENSE_PINS honest.
+    // perc.ui.admin.sso.* (#8996) is backfilled and guarded by
+    // PSAdminSsoMessagesTmxParityTest (#9013); excluding it keeps the #8892
+    // 326-TU pin and unique-en SENSE_PINS honest.
     if (tuid.startsWith("perc.ui.admin.sso@") || tuid.startsWith("perc.ui.admin.sso.")) {
       return false;
     }
