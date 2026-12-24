@@ -330,7 +330,7 @@
       <tuv xml:lang="hi"><seg>स्लॉट्स</seg></tuv>
       <tuv xml:lang="it"><seg>Slot</seg></tuv>
       <tuv xml:lang="nl"><seg>Slots</seg></tuv>
-      <tuv xml:lang="te"><seg>స్లాట్లు</seg></tuv>
+      <tuv xml:lang="te"><seg>స్లాట్‌లు</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>插槽</seg></tuv>
     <tuv xml:lang="ru"><seg>Слоты</seg></tuv><tuv xml:lang="he"><seg>חריצים</seg></tuv><tuv xml:lang="uk"><seg>Слоти</seg></tuv><tuv xml:lang="lou"><seg>Slots</seg></tuv><tuv xml:lang="pl"><seg>Sloty</seg></tuv><tuv xml:lang="tr"><seg>Yuvalar</seg></tuv><tuv xml:lang="de"><seg>Slots</seg></tuv><tuv xml:lang="zh-cn"><seg>插槽</seg></tuv><tuv xml:lang="ja-jp"><seg>スロット</seg></tuv><tuv xml:lang="nb"><seg>Spor</seg></tuv><tuv xml:lang="pt"><seg>Slots</seg></tuv><tuv xml:lang="sv"><seg>Slots</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Keywords">
@@ -870,8 +870,8 @@
       <tuv xml:lang="hi"><seg>निकालना</seg></tuv>
       <tuv xml:lang="it"><seg>Rimuovere</seg></tuv>
       <tuv xml:lang="nl"><seg>Verwijderen</seg></tuv>
-      <tuv xml:lang="te"><seg>తొలగించు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>消除</seg></tuv>
+      <tuv xml:lang="te"><seg>తీసివేయండి</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>移除</seg></tuv>
     <tuv xml:lang="ru"><seg>Удалять</seg></tuv><tuv xml:lang="he"><seg>לְהַסִיר</seg></tuv><tuv xml:lang="uk"><seg>видалити</seg></tuv><tuv xml:lang="lou"><seg>Wété</seg></tuv><tuv xml:lang="pl"><seg>Usunąć</seg></tuv><tuv xml:lang="tr"><seg>Kaldırmak</seg></tuv><tuv xml:lang="de"><seg>Entfernen</seg></tuv><tuv xml:lang="zh-cn"><seg>移除</seg></tuv><tuv xml:lang="ja-jp"><seg>取り除く</seg></tuv><tuv xml:lang="nb"><seg>Fjerne</seg></tuv><tuv xml:lang="pt"><seg>Remover</seg></tuv><tuv xml:lang="sv"><seg>Ta bort</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Workflow name">
       <tuv xml:lang="en-us"><seg>Workflow name</seg></tuv>
@@ -4373,7 +4373,7 @@
     <tu tuid="perc.ui.developer@Loading workflow…">
       <tuv xml:lang="en-us"><seg>Loading workflow…</seg></tuv>
       <tuv xml:lang="ar"><seg>جارٍ تحميل سير العمل…</seg></tuv>
-      <tuv xml:lang="bn"><seg>কর্মপ্রবাহ লোড হচ্ছে...</seg></tuv>
+      <tuv xml:lang="bn"><seg>কর্মপ্রবাহ লোড হচ্ছে…</seg></tuv>
       <tuv xml:lang="de"><seg>Workflow wird geladen…</seg></tuv>
       <tuv xml:lang="es"><seg>Cargando flujo de trabajo…</seg></tuv>
       <tuv xml:lang="fr"><seg>Chargement du flux de travail…</seg></tuv>
@@ -12468,7 +12468,7 @@
     <tuv xml:lang="ar"><seg>توقف التطبيق.</seg></tuv><tuv xml:lang="bn"><seg>আবেদন বন্ধ।</seg></tuv><tuv xml:lang="de"><seg>Anwendung gestoppt.</seg></tuv><tuv xml:lang="es"><seg>La aplicación se detuvo.</seg></tuv><tuv xml:lang="fr"><seg>Application arrêtée.</seg></tuv><tuv xml:lang="he"><seg>היישום הופסק.</seg></tuv><tuv xml:lang="hi"><seg>आवेदन रोक दिया गया.</seg></tuv><tuv xml:lang="it"><seg>Applicazione interrotta.</seg></tuv><tuv xml:lang="ja-jp"><seg>アプリケーションが停止されました。</seg></tuv><tuv xml:lang="lou"><seg>Application stopped.</seg></tuv><tuv xml:lang="nb"><seg>Søknad stoppet.</seg></tuv><tuv xml:lang="nl"><seg>Applicatie gestopt.</seg></tuv><tuv xml:lang="pl"><seg>Aplikacja zatrzymana.</seg></tuv><tuv xml:lang="pt"><seg>Aplicativo interrompido.</seg></tuv><tuv xml:lang="ru"><seg>Приложение остановлено.</seg></tuv><tuv xml:lang="sv"><seg>Applikationen stoppades.</seg></tuv><tuv xml:lang="te"><seg>అప్లికేషన్ నిలిపివేయబడింది.</seg></tuv><tuv xml:lang="tr"><seg>Uygulama durduruldu.</seg></tuv><tuv xml:lang="uk"><seg>Програму зупинено.</seg></tuv><tuv xml:lang="zh-cn"><seg>应用程序已停止。</seg></tuv><tuv xml:lang="zh-tw"><seg>應用程序已停止。</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Apply">
       <tuv xml:lang="en-us"><seg>Apply</seg></tuv>
-    <tuv xml:lang="ar"><seg>يتقدم</seg></tuv><tuv xml:lang="bn"><seg>আবেদন করুন</seg></tuv><tuv xml:lang="de"><seg>Anwenden</seg></tuv><tuv xml:lang="es"><seg>Aplicar</seg></tuv><tuv xml:lang="fr"><seg>Appliquer</seg></tuv><tuv xml:lang="he"><seg>לִפְנוֹת</seg></tuv><tuv xml:lang="hi"><seg>आवेदन करना</seg></tuv><tuv xml:lang="it"><seg>Fare domanda a</seg></tuv><tuv xml:lang="ja-jp"><seg>適用する</seg></tuv><tuv xml:lang="lou"><seg>Aplike</seg></tuv><tuv xml:lang="nb"><seg>Søke</seg></tuv><tuv xml:lang="nl"><seg>Toepassen</seg></tuv><tuv xml:lang="pl"><seg>Stosować</seg></tuv><tuv xml:lang="pt"><seg>Aplicar</seg></tuv><tuv xml:lang="ru"><seg>Применять</seg></tuv><tuv xml:lang="sv"><seg>Tillämpas</seg></tuv><tuv xml:lang="te"><seg>వర్తింపజేయండి</seg></tuv><tuv xml:lang="tr"><seg>Uygula</seg></tuv><tuv xml:lang="uk"><seg>Застосувати</seg></tuv><tuv xml:lang="zh-cn"><seg>申请</seg></tuv><tuv xml:lang="zh-tw"><seg>申請</seg></tuv></tu>
+    <tuv xml:lang="ar"><seg>تطبيق</seg></tuv><tuv xml:lang="bn"><seg>প্রয়োগ করুন</seg></tuv><tuv xml:lang="de"><seg>Anwenden</seg></tuv><tuv xml:lang="es"><seg>Aplicar</seg></tuv><tuv xml:lang="fr"><seg>Appliquer</seg></tuv><tuv xml:lang="he"><seg>החל</seg></tuv><tuv xml:lang="hi"><seg>लागू करना</seg></tuv><tuv xml:lang="it"><seg>Applica</seg></tuv><tuv xml:lang="ja-jp"><seg>適用する</seg></tuv><tuv xml:lang="lou"><seg>Aplike</seg></tuv><tuv xml:lang="nb"><seg>Bruk</seg></tuv><tuv xml:lang="nl"><seg>Toepassen</seg></tuv><tuv xml:lang="pl"><seg>Stosować</seg></tuv><tuv xml:lang="pt"><seg>Aplicar</seg></tuv><tuv xml:lang="ru"><seg>Применять</seg></tuv><tuv xml:lang="sv"><seg>Verkställ</seg></tuv><tuv xml:lang="te"><seg>వర్తింపజేయండి</seg></tuv><tuv xml:lang="tr"><seg>Uygula</seg></tuv><tuv xml:lang="uk"><seg>Застосувати</seg></tuv><tuv xml:lang="zh-cn"><seg>应用</seg></tuv><tuv xml:lang="zh-tw"><seg>應用</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Apply when">
       <tuv xml:lang="en-us"><seg>Apply when</seg></tuv>
     <tuv xml:lang="ar"><seg>تنطبق عندما</seg></tuv><tuv xml:lang="bn"><seg>যখন আবেদন করুন</seg></tuv><tuv xml:lang="de"><seg>Bewerben Sie sich wann</seg></tuv><tuv xml:lang="es"><seg>Aplicar cuando</seg></tuv><tuv xml:lang="fr"><seg>Appliquer quand</seg></tuv><tuv xml:lang="he"><seg>החל מתי</seg></tuv><tuv xml:lang="hi"><seg>कब लागू करें</seg></tuv><tuv xml:lang="it"><seg>Applicare quando</seg></tuv><tuv xml:lang="ja-jp"><seg>申請時期</seg></tuv><tuv xml:lang="lou"><seg>Aplike when</seg></tuv><tuv xml:lang="nb"><seg>Søk når</seg></tuv><tuv xml:lang="nl"><seg>Solliciteer wanneer</seg></tuv><tuv xml:lang="pl"><seg>Zastosuj kiedy</seg></tuv><tuv xml:lang="pt"><seg>Aplicar quando</seg></tuv><tuv xml:lang="ru"><seg>Применить, когда</seg></tuv><tuv xml:lang="sv"><seg>Ansök när</seg></tuv><tuv xml:lang="te"><seg>ఎప్పుడు వర్తించు</seg></tuv><tuv xml:lang="tr"><seg>Ne zaman başvur</seg></tuv><tuv xml:lang="uk"><seg>Застосовуйте коли</seg></tuv><tuv xml:lang="zh-cn"><seg>申请时间</seg></tuv><tuv xml:lang="zh-tw"><seg>申請時間</seg></tuv></tu>
@@ -31047,7 +31047,7 @@
       <tuv xml:lang="tr"><seg>Dosya</seg></tuv>
       <tuv xml:lang="uk"><seg>Папка</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>文件夹</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>文件夾</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>資料夾</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Folder created.">
       <tuv xml:lang="en-us"><seg>Folder created.</seg></tuv>
@@ -39712,7 +39712,7 @@
       <tuv xml:lang="tr"><seg>Yeni klasör</seg></tuv>
       <tuv xml:lang="uk"><seg>Нова папка</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>新建文件夹</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>新建文件夾</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>新建資料夾</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@New folder path">
       <tuv xml:lang="en-us"><seg>New folder path</seg></tuv>
