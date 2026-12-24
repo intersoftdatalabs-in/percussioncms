@@ -93,6 +93,8 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
       java.util.regex.Pattern.compile("[A-Za-z][A-Za-z0-9_.-]{0,63}");
   private static final java.util.regex.Pattern RELAY_STATE_PATTERN =
       java.util.regex.Pattern.compile("[A-Za-z0-9_-]{32,64}");
+  private static final java.util.regex.Pattern CORRELATION_TOKEN_PATTERN =
+      java.util.regex.Pattern.compile("[A-Za-z0-9_-]{32,64}");
 
   private static final String MSG_INVALID_STATE =
       "Sign-in session expired or invalid. Please try again.";
@@ -496,9 +498,14 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         pendingLogins.remove(it.next());
       }
     }
-    byte[] tokenBytes = new byte[CORRELATION_TOKEN_BYTES];
-    RANDOM.nextBytes(tokenBytes);
-    String correlationToken = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
+    // Reuse the browser's existing correlation token across concurrent sign-in attempts
+    // (tabs/providers): overwriting it would invalidate an earlier in-flight handshake.
+    String correlationToken = existingValidCorrelationCookie(request);
+    if (correlationToken == null) {
+      byte[] tokenBytes = new byte[CORRELATION_TOKEN_BYTES];
+      RANDOM.nextBytes(tokenBytes);
+      correlationToken = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
+    }
     pendingLogins.put(state.relayState(), new PendingLogin(state, correlationToken));
     setCorrelationCookie(request, response, correlationToken);
   }
@@ -549,6 +556,14 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
       if (cookie != null && CORRELATION_COOKIE.equals(cookie.getName())) {
         return cookie.getValue();
       }
+    }
+    return null;
+  }
+
+  private static String existingValidCorrelationCookie(HttpServletRequest request) {
+    String existing = readCorrelationCookie(request);
+    if (existing != null && CORRELATION_TOKEN_PATTERN.matcher(existing).matches()) {
+      return existing;
     }
     return null;
   }

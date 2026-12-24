@@ -70,6 +70,7 @@ class PSSsoSamlAuthServletTest {
   private PSLoginPolicyDecision policyDecision;
   private long createdAt;
   private String correlationToken;
+  private int finalizeCalls;
   private PSSsoSamlAuthServlet servlet;
 
   @BeforeEach
@@ -79,9 +80,11 @@ class PSSsoSamlAuthServletTest {
     finalizedSubject = new AtomicReference<>();
     mfaRedirects = new ArrayList<>();
     policyDecision = PSLoginPolicyDecision.ALLOW_DIRECT_SESSION;
+    finalizeCalls = 0;
     finalizer =
         (req, res, sub, locale) -> {
           finalizedSubject.set(sub);
+          finalizeCalls++;
           return req;
         };
     evaluator = (req, res, sub, userName) -> policyDecision;
@@ -110,14 +113,22 @@ class PSSsoSamlAuthServletTest {
                 "https://idp.example.com/sso?SAMLRequest=x&RelayState=" + RELAY_STATE,
                 null,
                 state()));
+    String token = startLoginRequest(null);
+    assertEquals(1, servlet.pendingLoginCount());
+    correlationToken = token;
+  }
+
+  private String startLoginRequest(String existingCookie) throws Exception {
     MockHttpServletRequest req = request("GET", "/saml/corp/login");
     req.setServerName("cms.example.com");
     req.setScheme("https");
     req.setServerPort(443);
+    if (existingCookie != null) {
+      req.setCookies(new Cookie(PSSsoSamlAuthServlet.CORRELATION_COOKIE, existingCookie));
+    }
     MockHttpServletResponse res = new MockHttpServletResponse();
     servlet.doGet(req, res);
     assertEquals(302, res.getStatus());
-    assertEquals(1, servlet.pendingLoginCount());
     String setCookie = res.getHeader("Set-Cookie");
     assertNotNull(setCookie);
     assertTrue(setCookie.contains("HttpOnly"));
@@ -126,7 +137,7 @@ class PSSsoSamlAuthServletTest {
     assertTrue(setCookie.startsWith(PSSsoSamlAuthServlet.CORRELATION_COOKIE + "="));
     int valueStart = setCookie.indexOf('=') + 1;
     int valueEnd = setCookie.indexOf(';', valueStart);
-    correlationToken = setCookie.substring(valueStart, valueEnd);
+    return setCookie.substring(valueStart, valueEnd);
   }
 
   private MockHttpServletRequest acsRequest(String path, String relayState, String samlResponse) {
@@ -280,6 +291,56 @@ class PSSsoSamlAuthServletTest {
     MockHttpServletResponse replayRes = new MockHttpServletResponse();
     servlet.doPost(replay, replayRes);
     assertTrue(replayRes.getRedirectedUrl().startsWith("/login?j_error="));
+  }
+
+  @Test
+  void concurrentLoginStartsReuseBrowserCorrelationCookie() throws Exception {
+    PSSsoSamlLoginState state1 =
+        new PSSsoSamlLoginState(
+            "corp",
+            "_reqA1234567890abcdefghij",
+            "relayStateA0123456789abcdefghijklmno",
+            "/cm/app/",
+            "en-us",
+            createdAt);
+    PSSsoSamlLoginState state2 =
+        new PSSsoSamlLoginState(
+            "corp",
+            "_reqB1234567890abcdefghij",
+            "relayStateB0123456789abcdefghijklmno",
+            "/cm/app/",
+            "en-us",
+            createdAt);
+    when(service.startLogin(eq("corp"), anyString(), any(), any(), any()))
+        .thenReturn(
+            new PSSsoSamlLoginStart(
+                "https://idp.example.com/sso?RelayState=" + state1.relayState(), null, state1),
+            new PSSsoSamlLoginStart(
+                "https://idp.example.com/sso?RelayState=" + state2.relayState(), null, state2));
+    String token1 = startLoginRequest(null);
+    String token2 = startLoginRequest(token1);
+    assertEquals(token1, token2, "second attempt must reuse the browser correlation token");
+    assertEquals(2, servlet.pendingLoginCount());
+
+    when(service.completeLogin(eq("corp"), eq("RESP1"), eq(state1), anyString()))
+        .thenReturn(new PSSsoSamlLoginResult("alice", List.of("Editor")));
+    when(service.completeLogin(eq("corp"), eq("RESP2"), eq(state2), anyString()))
+        .thenReturn(new PSSsoSamlLoginResult("bob", List.of("Editor")));
+    correlationToken = token1;
+    MockHttpServletRequest first =
+        acsRequest("/saml/corp/acs", state1.relayState(), "RESP1");
+    MockHttpServletResponse firstRes = new MockHttpServletResponse();
+    servlet.doPost(first, firstRes);
+    MockHttpServletRequest second =
+        acsRequest("/saml/corp/acs", state2.relayState(), "RESP2");
+    MockHttpServletResponse secondRes = new MockHttpServletResponse();
+
+    servlet.doPost(second, secondRes);
+
+    assertEquals("/cm/app/", firstRes.getRedirectedUrl());
+    assertEquals("/cm/app/", secondRes.getRedirectedUrl());
+    assertEquals(2, finalizeCalls);
+    assertEquals(0, servlet.pendingLoginCount());
   }
 
   @Test
