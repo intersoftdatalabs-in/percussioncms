@@ -400,7 +400,7 @@ public class PSPublishSubNamespacesMessagesTmxParityTest {
               Map.entry("he", "שם הרחבה"),
               Map.entry("hi", "एक्सटेंशन नाम"),
               Map.entry("it", "Nome dell'estensione"),
-              Map.entry("ja-jp", "拡張子名"),
+              Map.entry("ja-jp", "拡張機能名"),
               Map.entry("lou", "Extension non"),
               Map.entry("nb", "Navn på utvidelse"),
               Map.entry("nl", "Naam van extensie"),
