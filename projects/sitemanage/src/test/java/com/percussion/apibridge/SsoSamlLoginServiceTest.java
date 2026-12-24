@@ -1,0 +1,616 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.apibridge;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.percussion.rest.sso.ClaimRoleMapping;
+import com.percussion.rest.sso.SsoIdpConfig;
+import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.services.auth.sso.PSSsoSamlException;
+import com.percussion.services.auth.sso.PSSsoSamlException.ErrorCode;
+import com.percussion.services.auth.sso.PSSsoSamlLoginResult;
+import com.percussion.services.auth.sso.PSSsoSamlLoginStart;
+import com.percussion.services.auth.sso.PSSsoSamlLoginState;
+import com.percussion.services.auth.sso.SsoSamlTestSupport;
+import com.percussion.services.auth.sso.SsoSamlTestSupport.KeyMaterial;
+import com.percussion.services.auth.sso.SsoSamlTestSupport.ResponseSpec;
+import com.percussion.services.auth.sso.SsoSamlTestSupport.SignedResponse;
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.Inflater;
+import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.dom.DOMSource;
+import javax.xml.transform.stream.StreamResult;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+
+/** SAML 2.0 SP metadata, AuthnRequest, assertion validation, replay/XXE protection, role mapping (#8980). */
+@Tag("UnitTest")
+class SsoSamlLoginServiceTest {
+
+  private static final String BASE_URL = "https://cms.example.com/Rhythmyx";
+  private static final String PROVIDER = "corp";
+  private static final String IDP_ENTITY = "https://idp.example.com/saml";
+  private static final String IDP_SSO = "https://idp.example.com/saml/sso";
+  private static final String IDP_SLO = "https://idp.example.com/saml/slo";
+  private static final String SP_ENTITY = BASE_URL + "/auth/saml/corp";
+  private static final String ACS = SP_ENTITY + "/acs";
+  private static final String REQUEST_ID = "_req1234567890abcdefghij";
+  private static final String RELAY_STATE = "relayState0123456789abcdefghijklmno";
+  private static final Instant NOW = Instant.parse("2026-12-24T15:00:00Z");
+
+  private static final SsoIdpConfigAdaptor.SecretCipher FAKE_CIPHER =
+      new SsoIdpConfigAdaptor.SecretCipher() {
+        @Override
+        public String encrypt(String plaintext) {
+          return "ENCFAKE:"
+              + java.util.Base64.getEncoder()
+                  .encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+        }
+
+        @Override
+        public String decrypt(String ciphertext) {
+          if (ciphertext == null || !ciphertext.startsWith("ENCFAKE:")) {
+            return null;
+          }
+          return new String(
+              java.util.Base64.getDecoder().decode(ciphertext.substring("ENCFAKE:".length())),
+              StandardCharsets.UTF_8);
+        }
+      };
+
+  @TempDir Path tempDir;
+
+  private KeyMaterial key;
+  private AtomicReference<Path> registryFile;
+  private SsoIdpConfigAdaptor adaptor;
+  private FakeRoleDirectory directory;
+  private SsoSamlLoginService service;
+
+  @BeforeEach
+  void setUp() throws Exception {
+    key = SsoSamlTestSupport.newKeyMaterial();
+    registryFile = new AtomicReference<>(tempDir.resolve("idp-configs.json"));
+    adaptor = new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER);
+    adaptor.saveConfig(
+        PROVIDER,
+        samlBody(
+            false,
+            List.of(new ClaimRoleMapping("groups", "cms-editors", "editor"))));
+    directory = new FakeRoleDirectory(List.of("Admin", "Editor", "Viewer"));
+    service =
+        new SsoSamlLoginService(
+            adaptor, directory, Clock.fixed(NOW, ZoneOffset.UTC));
+  }
+
+  private SsoIdpConfig samlBody(boolean jit, List<ClaimRoleMapping> mappings) {
+    SsoIdpConfig body = new SsoIdpConfig();
+    body.setType(SsoProviderType.SAML);
+    body.setEnabled(true);
+    body.setEntityId(IDP_ENTITY);
+    body.setSsoServiceUrl(IDP_SSO);
+    body.setSloServiceUrl(IDP_SLO);
+    body.setIdpCertificate(key.certificatePem());
+    body.setJitProvisioningEnabled(jit);
+    body.setClaimRoleMappings(mappings);
+    return body;
+  }
+
+  private void configure(boolean jit, List<ClaimRoleMapping> mappings) {
+    adaptor.saveConfig(PROVIDER, samlBody(jit, mappings));
+  }
+
+  private static PSSsoSamlLoginState pending(long createdAt) {
+    return new PSSsoSamlLoginState(
+        PROVIDER, REQUEST_ID, RELAY_STATE, "/cm/app/", "en-us", createdAt);
+  }
+
+  private static ResponseSpec validSpec(String requestId) {
+    ResponseSpec spec = new ResponseSpec();
+    spec.issuer = IDP_ENTITY;
+    spec.destination = ACS;
+    spec.audience = SP_ENTITY;
+    spec.recipient = ACS;
+    spec.inResponseTo = requestId;
+    spec.conditionsNotBefore = NOW.minusSeconds(60).toString();
+    spec.conditionsNotOnOrAfter = NOW.plusSeconds(300).toString();
+    spec.confirmationNotOnOrAfter = NOW.plusSeconds(300).toString();
+    spec.nameId = "alice";
+    spec.attributes.put("email", List.of("alice@example.com"));
+    spec.attributes.put("displayName", List.of("Alice Example"));
+    spec.attributes.put("groups", List.of("cms-editors"));
+    return spec;
+  }
+
+  private SignedResponse sign(ResponseSpec spec) throws Exception {
+    return SsoSamlTestSupport.signAssertion(spec, key);
+  }
+
+  private PSSsoSamlLoginResult complete(SignedResponse response) throws Exception {
+    return service.completeLogin(PROVIDER, response.base64, pending(NOW.toEpochMilli()), BASE_URL);
+  }
+
+  private ErrorCode rejection(SignedResponse response) throws Exception {
+    PSSsoSamlException ex =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    PROVIDER, response.base64, pending(NOW.toEpochMilli()), BASE_URL));
+    return ex.getErrorCode();
+  }
+
+  @Test
+  void metadataDocumentsEntityAcsSloAndSigningCertificate() throws Exception {
+    SsoIdpConfig certBody = samlBody(false, List.of());
+    certBody.setSigningCertificate(key.certificatePem());
+    certBody.setSigningPrivateKey("sp-signing-private-key");
+    adaptor.saveConfig("corp-cert", certBody);
+
+    String xml = service.buildSpMetadata("corp-cert", BASE_URL + "/");
+    Document doc = SsoSamlTestSupport.parseXml(xml);
+    Element root = doc.getDocumentElement();
+    assertEquals("EntityDescriptor", root.getLocalName());
+    assertEquals(BASE_URL + "/auth/saml/corp-cert", root.getAttribute("entityID"));
+    assertEquals(
+        1, doc.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:metadata", "SPSSODescriptor").getLength());
+    Element acs =
+        (Element)
+            doc.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:metadata", "AssertionConsumerService")
+                .item(0);
+    assertEquals(BASE_URL + "/auth/saml/corp-cert/acs", acs.getAttribute("Location"));
+    assertEquals(
+        "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST", acs.getAttribute("Binding"));
+    assertEquals(2, doc.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:metadata", "SingleLogoutService").getLength());
+    Element slo =
+        (Element)
+            doc.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:metadata", "SingleLogoutService")
+                .item(0);
+    assertEquals(BASE_URL + "/auth/saml/corp-cert/slo", slo.getAttribute("Location"));
+    Element cert =
+        (Element)
+            doc.getElementsByTagNameNS("http://www.w3.org/2000/09/xmldsig#", "X509Certificate")
+                .item(0);
+    assertEquals(key.certificateBase64(), cert.getTextContent().trim());
+    assertTrue(xml.contains("WantAssertionsSigned=\"true\""));
+
+    SsoIdpConfigAdaptor nonAdmin =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> false, FAKE_CIPHER);
+    SsoIdpConfig seam = nonAdmin.findSamlConfigForLogin("corp-cert").orElseThrow();
+    assertEquals("corp-cert", seam.getId());
+    assertNull(seam.getSigningPrivateKey(), "login seam must never expose the signing key");
+    assertEquals(Boolean.TRUE, seam.getSigningPrivateKeyConfigured());
+  }
+
+  @Test
+  void metadataOmitsKeyDescriptorWhenNoSigningCertificateConfigured() throws Exception {
+    String xml = service.buildSpMetadata(PROVIDER, BASE_URL);
+    Document doc = SsoSamlTestSupport.parseXml(xml);
+    assertEquals(
+        0,
+        doc.getElementsByTagNameNS("http://www.w3.org/2000/09/xmldsig#", "X509Certificate")
+            .getLength());
+    assertEquals(
+        1,
+        doc.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:metadata", "AssertionConsumerService")
+            .getLength());
+  }
+
+  @Test
+  void metadataRejectsUnknownOrNonSamlProviders() {
+    assertThrows(
+        PSSsoSamlException.class, () -> service.buildSpMetadata("missing", BASE_URL));
+    SsoIdpConfig oidc = new SsoIdpConfig();
+    oidc.setType(SsoProviderType.OIDC);
+    oidc.setIssuer("https://idp.example.com");
+    oidc.setClientId("cms");
+    oidc.setClientSecret("secret");
+    adaptor.saveConfig("oidc", oidc);
+    PSSsoSamlException ex =
+        assertThrows(PSSsoSamlException.class, () -> service.buildSpMetadata("oidc", BASE_URL));
+    assertEquals(ErrorCode.PROVIDER_UNSUPPORTED, ex.getErrorCode());
+  }
+
+  @Test
+  void startLoginRedirectBuildsSignedSafeAuthnRequestAndPendingState() throws Exception {
+    PSSsoSamlLoginStart start =
+        service.startLogin(PROVIDER, BASE_URL, "/cm/app/", "fr_fr", null);
+
+    assertFalse(start.isPostBinding());
+    assertNull(start.postHtml());
+    assertTrue(start.redirectUrl().startsWith(IDP_SSO + "?"));
+    assertTrue(start.redirectUrl().contains("SAMLRequest="));
+    assertTrue(start.redirectUrl().contains("RelayState=" + start.state().relayState()));
+    assertEquals(PROVIDER, start.state().providerId());
+    assertEquals(NOW.toEpochMilli(), start.state().createdAtEpochMs());
+    assertEquals("/cm/app/", start.state().postLoginRedirect());
+    assertEquals("fr-fr", start.state().locale());
+    assertTrue(start.state().requestId().startsWith("_"));
+    assertTrue(start.state().relayState().length() >= 32);
+
+    String requestXml = inflateRedirectRequest(start.redirectUrl());
+    Document doc = SsoSamlTestSupport.parseXml(requestXml);
+    Element authn = doc.getDocumentElement();
+    assertEquals("AuthnRequest", authn.getLocalName());
+    assertEquals(start.state().requestId(), authn.getAttribute("ID"));
+    assertEquals("2.0", authn.getAttribute("Version"));
+    assertEquals(IDP_SSO, authn.getAttribute("Destination"));
+    assertEquals(ACS, authn.getAttribute("AssertionConsumerServiceURL"));
+    assertEquals(
+        "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST",
+        authn.getAttribute("ProtocolBinding"));
+    Element issuer =
+        (Element) doc.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:assertion", "Issuer").item(0);
+    assertEquals(SP_ENTITY, issuer.getTextContent().trim());
+  }
+
+  @Test
+  void startLoginPostBindingReturnsAutoPostingHtmlForm() throws Exception {
+    PSSsoSamlLoginStart start =
+        service.startLogin(PROVIDER, BASE_URL, null, null, "POST");
+
+    assertTrue(start.isPostBinding());
+    assertNull(start.redirectUrl());
+    assertTrue(start.postHtml().contains("method=\"post\""));
+    assertTrue(start.postHtml().contains("action=\"" + IDP_SSO + "\""));
+    assertTrue(start.postHtml().contains("name=\"SAMLRequest\""));
+    assertTrue(start.postHtml().contains("name=\"RelayState\""));
+    assertTrue(start.postHtml().contains(start.state().relayState()));
+    String encoded = extractHiddenValue(start.postHtml(), "SAMLRequest");
+    String xml =
+        new String(java.util.Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8);
+    Document doc = SsoSamlTestSupport.parseXml(xml);
+    assertEquals(start.state().requestId(), doc.getDocumentElement().getAttribute("ID"));
+    assertEquals(
+        "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST",
+        doc.getDocumentElement().getAttribute("ProtocolBinding"));
+  }
+
+  @Test
+  void startLoginRejectsDisabledProviderAndUnknownBinding() throws Exception {
+    configure(true, List.of());
+    SsoIdpConfig body = samlBody(true, List.of());
+    body.setEnabled(false);
+    adaptor.saveConfig(PROVIDER, body);
+    PSSsoSamlException disabled =
+        assertThrows(
+            PSSsoSamlException.class, () -> service.startLogin(PROVIDER, BASE_URL, null, null, null));
+    assertEquals(ErrorCode.PROVIDER_DISABLED, disabled.getErrorCode());
+    adaptor.saveConfig(PROVIDER, samlBody(true, List.of()));
+    PSSsoSamlException binding =
+        assertThrows(
+            PSSsoSamlException.class,
+            () -> service.startLogin(PROVIDER, BASE_URL, null, null, "soap"));
+    assertEquals(ErrorCode.INVALID_BINDING, binding.getErrorCode());
+  }
+
+  @Test
+  void validJitAssertionProvisionRolesEmailAndDisplayName() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "editor")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "newuser";
+    spec.attributes.put("email", List.of("newuser@example.com"));
+    spec.attributes.put("displayName", List.of("New User"));
+    spec.attributes.put("groups", List.of("other", "cms-editors"));
+
+    PSSsoSamlLoginResult result = complete(sign(spec));
+
+    assertEquals("newuser", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(List.of("Editor"), directory.rolesForUser("newuser"));
+    assertEquals("newuser@example.com", directory.emails.get("newuser"));
+    assertEquals("New User", directory.displayNames.get("newuser"));
+  }
+
+  @Test
+  void preProvisionedUserKeepsExistingRolesAndGainsMappedRoles() throws Exception {
+    configure(false, List.of(new ClaimRoleMapping("groups", null, "Editor")));
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Viewer")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.attributes.put("groups", List.of("any-team"));
+
+    PSSsoSamlLoginResult result = complete(sign(spec));
+
+    assertEquals("alice", result.userName());
+    assertEquals(List.of("Viewer", "Editor"), result.roles());
+    assertEquals(List.of("Viewer", "Editor"), directory.rolesForUser("alice"));
+    assertNull(directory.emails.get("alice"), "existing accounts keep their stored profile");
+  }
+
+  @Test
+  void unknownUserWithoutJitIsRejectedAndNothingProvisioned() throws Exception {
+    configure(false, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "unknown";
+
+    assertEquals(ErrorCode.PROVISIONING_DENIED, rejection(sign(spec)));
+    assertTrue(directory.rolesForUser("unknown").isEmpty());
+    assertEquals(0, directory.setRolesCalls);
+  }
+
+  @Test
+  void jitWithoutMappedRolesIsRejected() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "no-match", "Editor")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "newuser";
+
+    assertEquals(ErrorCode.NO_ROLES, rejection(sign(spec)));
+    assertTrue(directory.rolesForUser("newuser").isEmpty());
+  }
+
+  @Test
+  void tamperedAssertionIsRejectedBySignatureVerification() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    SignedResponse signed = sign(validSpec(REQUEST_ID));
+    String tampered = signed.xml.replace("alice@example.com", "mallory@example.com");
+    SignedResponse changed = SsoSamlTestSupport.responseFromXml(tampered);
+
+    assertEquals(ErrorCode.INVALID_SIGNATURE, rejection(changed));
+  }
+
+  @Test
+  void unsignedAssertionIsRejected() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    SignedResponse unsigned = SsoSamlTestSupport.unsignedResponse(validSpec(REQUEST_ID));
+
+    assertEquals(ErrorCode.INVALID_SIGNATURE, rejection(unsigned));
+  }
+
+  @Test
+  void duplicateAssertionsAreRejected() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    SignedResponse signed = sign(validSpec(REQUEST_ID));
+    Document doc = SsoSamlTestSupport.parseXml(signed.xml);
+    Element response = doc.getDocumentElement();
+    Element assertion =
+        (Element) doc.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:assertion", "Assertion").item(0);
+    response.appendChild(assertion.cloneNode(true));
+    java.io.StringWriter writer = new java.io.StringWriter();
+    TransformerFactory.newInstance()
+        .newTransformer()
+        .transform(new DOMSource(doc), new StreamResult(writer));
+    SignedResponse duplicated = SsoSamlTestSupport.responseFromXml(writer.toString());
+
+    assertEquals(ErrorCode.INVALID_RESPONSE, rejection(duplicated));
+  }
+
+  @Test
+  void xxeDoctypeResponseIsRejectedBeforeParsing() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    SignedResponse signed = sign(validSpec(REQUEST_ID));
+    String malicious =
+        "<?xml version=\"1.0\"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>"
+            + signed.xml.substring(signed.xml.indexOf("<samlp:Response"));
+    SignedResponse charged = SsoSamlTestSupport.responseFromXml(malicious);
+
+    assertEquals(ErrorCode.INVALID_RESPONSE, rejection(charged));
+  }
+
+  @Test
+  void expiredAndNotYetValidAssertionsAreRejectedWithBoundedSkew() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    ResponseSpec expiredSpec = validSpec(REQUEST_ID);
+    expiredSpec.conditionsNotOnOrAfter = NOW.minusSeconds(300).toString();
+    expiredSpec.confirmationNotOnOrAfter = NOW.minusSeconds(300).toString();
+    assertEquals(ErrorCode.EXPIRED_ASSERTION, rejection(sign(expiredSpec)));
+
+    ResponseSpec futureSpec = validSpec(REQUEST_ID);
+    futureSpec.conditionsNotBefore = NOW.plusSeconds(300).toString();
+    assertEquals(ErrorCode.NOT_YET_VALID, rejection(sign(futureSpec)));
+
+    ResponseSpec insideSkew = validSpec(REQUEST_ID);
+    insideSkew.conditionsNotOnOrAfter = NOW.minusSeconds(60).toString();
+    insideSkew.confirmationNotOnOrAfter = NOW.minusSeconds(60).toString();
+    assertEquals("alice", complete(sign(insideSkew)).userName());
+  }
+
+  @Test
+  void wrongAudienceRecipientDestinationInResponseToAndIssuerAreRejected() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    ResponseSpec audience = validSpec(REQUEST_ID);
+    audience.audience = "https://other.example.com/sp";
+    assertEquals(ErrorCode.INVALID_AUDIENCE, rejection(sign(audience)));
+
+    ResponseSpec recipient = validSpec(REQUEST_ID);
+    recipient.recipient = "https://cms.example.com/Rhythmyx/auth/saml/corp/other";
+    assertEquals(ErrorCode.INVALID_RECIPIENT, rejection(sign(recipient)));
+
+    ResponseSpec destination = validSpec(REQUEST_ID);
+    destination.destination = "https://cms.example.com/Rhythmyx/auth/saml/other/acs";
+    assertEquals(ErrorCode.INVALID_DESTINATION, rejection(sign(destination)));
+
+    ResponseSpec inResponseTo = validSpec(REQUEST_ID);
+    inResponseTo.inResponseTo = "_reqOther0000000000000000000";
+    assertEquals(ErrorCode.INVALID_IN_RESPONSE_TO, rejection(sign(inResponseTo)));
+
+    ResponseSpec responseInResponseTo = validSpec(REQUEST_ID);
+    responseInResponseTo.responseInResponseTo = "_reqOther0000000000000000000";
+    assertEquals(ErrorCode.INVALID_IN_RESPONSE_TO, rejection(sign(responseInResponseTo)));
+
+    ResponseSpec issuer = validSpec(REQUEST_ID);
+    issuer.issuer = "https://evil.example.com/saml";
+    assertEquals(ErrorCode.INVALID_ISSUER, rejection(sign(issuer)));
+  }
+
+  @Test
+  void failedStatusIsRejected() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    ResponseSpec failed = validSpec(REQUEST_ID);
+    failed.status = "urn:oasis:names:tc:SAML:2.0:status:AuthnFailed";
+    assertEquals(ErrorCode.INVALID_RESPONSE, rejection(sign(failed)));
+  }
+
+  @Test
+  void replayedAssertionIsRejected() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    SignedResponse signed = sign(validSpec(REQUEST_ID));
+
+    assertEquals("alice", complete(signed).userName());
+    assertEquals(ErrorCode.REPLAY_DETECTED, rejection(signed));
+  }
+
+  @Test
+  void expiredOrMismatchedPendingStateIsRejected() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    SignedResponse signed = sign(validSpec(REQUEST_ID));
+
+    PSSsoSamlException expired =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    PROVIDER,
+                    signed.base64,
+                    pending(NOW.toEpochMilli() - 11L * 60L * 1000L),
+                    BASE_URL));
+    assertEquals(ErrorCode.INVALID_STATE, expired.getErrorCode());
+
+    PSSsoSamlException mismatch =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    PROVIDER,
+                    signed.base64,
+                    new PSSsoSamlLoginState(
+                        "other", REQUEST_ID, RELAY_STATE, null, null, NOW.toEpochMilli()),
+                    BASE_URL));
+    assertEquals(ErrorCode.INVALID_STATE, mismatch.getErrorCode());
+  }
+
+  @Test
+  void invalidNameIdIsRejected() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "bad name with spaces";
+
+    assertEquals(ErrorCode.INVALID_NAME_ID, rejection(sign(spec)));
+  }
+
+  @Test
+  void claimMappingRequiresMatchingExternalValueWhenConfigured() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    ResponseSpec noMatch = validSpec(REQUEST_ID);
+    noMatch.nameId = "newuser";
+    noMatch.attributes.put("groups", List.of("other-group"));
+    assertEquals(ErrorCode.NO_ROLES, rejection(sign(noMatch)));
+  }
+
+  private static String inflateRedirectRequest(String url) throws Exception {
+    URI uri = URI.create(url);
+    String query = uri.getRawQuery();
+    if (query == null) {
+      throw new AssertionError("Missing query string");
+    }
+    for (String pair : query.split("&")) {
+      if (pair.startsWith("SAMLRequest=")) {
+        String encoded = URLDecoder.decode(pair.substring("SAMLRequest=".length()), StandardCharsets.UTF_8);
+        byte[] compressed = java.util.Base64.getDecoder().decode(encoded);
+        Inflater inflater = new Inflater(true);
+        try {
+          inflater.setInput(compressed);
+          ByteArrayOutputStream out = new ByteArrayOutputStream();
+          byte[] buffer = new byte[512];
+          while (!inflater.finished()) {
+            int count = inflater.inflate(buffer);
+            if (count == 0 && inflater.needsInput()) {
+              break;
+            }
+            out.write(buffer, 0, count);
+          }
+          return out.toString(StandardCharsets.UTF_8);
+        } finally {
+          inflater.end();
+        }
+      }
+    }
+    throw new AssertionError("Missing SAMLRequest");
+  }
+
+  private static String extractHiddenValue(String html, String name) {
+    String marker = "name=\"" + name + "\" value=\"";
+    int start = html.indexOf(marker);
+    if (start < 0) {
+      throw new AssertionError("Missing hidden field " + name);
+    }
+    start += marker.length();
+    int end = html.indexOf('"', start);
+    return html.substring(start, end);
+  }
+
+  private static final class FakeRoleDirectory implements SsoSamlRoleDirectory {
+    private final List<String> allRoles;
+    private final Map<String, List<String>> existingRoles = new LinkedHashMap<>();
+    private final Map<String, String> emails = new LinkedHashMap<>();
+    private final Map<String, String> displayNames = new LinkedHashMap<>();
+    private int setRolesCalls;
+
+    private FakeRoleDirectory(List<String> allRoles) {
+      this.allRoles = new ArrayList<>(allRoles);
+    }
+
+    @Override
+    public List<String> allRoles() {
+      return new ArrayList<>(allRoles);
+    }
+
+    @Override
+    public List<String> rolesForUser(String userName) {
+      List<String> roles = existingRoles.get(userName);
+      return roles == null ? List.of() : new ArrayList<>(roles);
+    }
+
+    @Override
+    public void setUserRoles(String userName, Collection<String> roles) {
+      setRolesCalls++;
+      existingRoles.put(userName, new ArrayList<>(roles));
+    }
+
+    @Override
+    public void setUserEmail(String userName, String email) {
+      emails.put(userName, email);
+    }
+
+    @Override
+    public void setUserDisplayName(String userName, String displayName) {
+      displayNames.put(userName, displayName);
+    }
+  }
+}

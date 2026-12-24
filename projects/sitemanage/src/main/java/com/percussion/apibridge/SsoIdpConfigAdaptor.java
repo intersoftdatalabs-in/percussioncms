@@ -530,6 +530,22 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   /** Decrypted secret pair for internal login flows. Never serialize. */
   public record SsoSecrets(String clientSecret, String signingPrivateKey) {}
 
+  /**
+   * Non-admin internal seam for the SAML 2.0 login flow (#8980): one stored provider by id with
+   * secrets redacted. Unlike {@link #getConfig(String)} this does not require the Admin role
+   * because the SP metadata, login start, and ACS callback run before a signed-in CMS subject
+   * exists; it is never exposed over REST. Callers must check the provider type.
+   *
+   * @param id provider id
+   * @return stored provider (secrets redacted), or empty when missing
+   * @throws IllegalArgumentException invalid provider id
+   */
+  public Optional<SsoIdpConfig> findSamlConfigForLogin(String id) {
+    String key = normalizeId(id);
+    StoredIdp stored = readRegistry().get(key);
+    return stored == null ? Optional.empty() : Optional.of(toWire(key, stored));
+  }
+
   /** Trim + validate a provider id. Blank or unsafe ids are 400 (fail closed). */
   static String normalizeId(String id) {
     String trimmed = id == null ? "" : id.trim();

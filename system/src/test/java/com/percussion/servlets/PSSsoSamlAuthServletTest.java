@@ -1,0 +1,366 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.servlets;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.percussion.services.auth.account.IPSAccountSecurityService;
+import com.percussion.services.auth.mfa.IPSMfaService;
+import com.percussion.services.auth.policy.PSLoginPolicyDecision;
+import com.percussion.services.auth.sso.IPSSsoSamlLoginService;
+import com.percussion.services.auth.sso.PSSsoSamlException;
+import com.percussion.services.auth.sso.PSSsoSamlException.ErrorCode;
+import com.percussion.services.auth.sso.PSSsoSamlLoginResult;
+import com.percussion.services.auth.sso.PSSsoSamlLoginStart;
+import com.percussion.services.auth.sso.PSSsoSamlLoginState;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.security.auth.Subject;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockHttpSession;
+
+/** SAML SP servlet routes, single-use pending state, session/MFA handling, and clean rejections (#8980). */
+@Tag("UnitTest")
+class PSSsoSamlAuthServletTest {
+
+  private static final String RELAY_STATE = "relayState0123456789abcdefghijklmno";
+  private static final String REQUEST_ID = "_req1234567890abcdefghij";
+
+  private IPSSsoSamlLoginService service;
+  private PSSsoSamlAuthServlet.SessionFinalizer finalizer;
+  private PSSsoSamlAuthServlet.PolicyEvaluator evaluator;
+  private PSSsoSamlAuthServlet.MfaChallengeStarter mfaStarter;
+  private AtomicReference<Subject> finalizedSubject;
+  private List<String> mfaRedirects;
+  private PSLoginPolicyDecision policyDecision;
+  private long createdAt;
+  private PSSsoSamlAuthServlet servlet;
+
+  @BeforeEach
+  void setUp() {
+    createdAt = System.currentTimeMillis();
+    service = mock(IPSSsoSamlLoginService.class);
+    finalizedSubject = new AtomicReference<>();
+    mfaRedirects = new ArrayList<>();
+    policyDecision = PSLoginPolicyDecision.ALLOW_DIRECT_SESSION;
+    finalizer =
+        (req, res, sub, locale) -> {
+          finalizedSubject.set(sub);
+          return req;
+        };
+    evaluator = (req, res, sub, userName) -> policyDecision;
+    mfaStarter =
+        (req, res, sub, decision, safeRedirect, locale) -> {
+          mfaRedirects.add(safeRedirect);
+        };
+    servlet = new PSSsoSamlAuthServlet(service, finalizer, evaluator, mfaStarter);
+  }
+
+  private static MockHttpServletRequest request(String method, String pathInfo) {
+    MockHttpServletRequest req = new MockHttpServletRequest(method, "/auth" + pathInfo);
+    req.setPathInfo(pathInfo);
+    return req;
+  }
+
+  private PSSsoSamlLoginState state() {
+    return new PSSsoSamlLoginState(
+        "corp", REQUEST_ID, RELAY_STATE, "/cm/app/", "en-us", createdAt);
+  }
+
+  private void startLogin() throws Exception {
+    when(service.startLogin(eq("corp"), anyString(), any(), any(), any()))
+        .thenReturn(
+            new PSSsoSamlLoginStart(
+                "https://idp.example.com/sso?SAMLRequest=x&RelayState=" + RELAY_STATE,
+                null,
+                state()));
+    MockHttpServletRequest req = request("GET", "/saml/corp/login");
+    req.setServerName("cms.example.com");
+    req.setScheme("https");
+    req.setServerPort(443);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doGet(req, res);
+    assertEquals(302, res.getStatus());
+    assertEquals(1, servlet.pendingLoginCount());
+  }
+
+  @Test
+  void metadataDownloadsSpXmlWithExpectedContentType() throws Exception {
+    String xml = "<md:EntityDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\"/>";
+    when(service.buildSpMetadata("corp", "https://cms.example.com/Rhythmyx")).thenReturn(xml);
+    MockHttpServletRequest req = request("GET", "/saml/corp/metadata");
+    req.setScheme("https");
+    req.setServerName("cms.example.com");
+    req.setServerPort(443);
+    req.setContextPath("/Rhythmyx");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    assertEquals(200, res.getStatus());
+    assertTrue(res.getContentType().startsWith("application/xml"));
+    assertTrue(res.getHeader("Content-Disposition").contains("sp-metadata-corp.xml"));
+    assertTrue(res.getHeader("Cache-Control").contains("no-store"));
+    assertEquals("nosniff", res.getHeader("X-Content-Type-Options"));
+    assertEquals(xml, res.getContentAsString());
+  }
+
+  @Test
+  void metadataReturns404ForUnknownProviderAnd500ForConfigError() throws Exception {
+    when(service.buildSpMetadata(eq("missing"), anyString()))
+        .thenThrow(new PSSsoSamlException(ErrorCode.PROVIDER_NOT_FOUND, "missing"));
+    MockHttpServletResponse notFound = new MockHttpServletResponse();
+    servlet.doGet(request("GET", "/saml/missing/metadata"), notFound);
+    assertEquals(404, notFound.getStatus());
+
+    when(service.buildSpMetadata(eq("corp"), anyString()))
+        .thenThrow(new PSSsoSamlException(ErrorCode.CONFIG_ERROR, "bad config"));
+    MockHttpServletResponse error = new MockHttpServletResponse();
+    servlet.doGet(request("GET", "/saml/corp/metadata"), error);
+    assertEquals(500, error.getStatus());
+  }
+
+  @Test
+  void loginStartRedirectsAndStoresSingleUsePendingState() throws Exception {
+    startLogin();
+    assertTrue(servlet.pendingLoginCount() == 1);
+  }
+
+  @Test
+  void loginStartPostBindingWritesAutoSubmitForm() throws Exception {
+    PSSsoSamlLoginState state = state();
+    when(service.startLogin(eq("corp"), anyString(), anyString(), any(), eq("post")))
+        .thenReturn(new PSSsoSamlLoginStart(null, "<html><form method=\"post\"/></html>", state));
+    MockHttpServletRequest req = request("GET", "/saml/corp/login");
+    req.setParameter("binding", "post");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    assertEquals(200, res.getStatus());
+    assertTrue(res.getContentType().startsWith("text/html"));
+    assertTrue(res.getContentAsString().contains("<form method=\"post\""));
+    assertEquals(1, servlet.pendingLoginCount());
+  }
+
+  @Test
+  void loginStartRejectionRedirectsWithFixedMessage() throws Exception {
+    when(service.startLogin(eq("corp"), anyString(), any(), any(), any()))
+        .thenThrow(new PSSsoSamlException(ErrorCode.PROVIDER_DISABLED, "disabled internal detail"));
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(request("GET", "/saml/corp/login"), res);
+
+    assertEquals(302, res.getStatus());
+    assertTrue(res.getRedirectedUrl().startsWith("/login?j_error="));
+    String decoded =
+        URLDecoder.decode(
+            res.getRedirectedUrl().substring(res.getRedirectedUrl().indexOf("j_error=") + 8),
+            StandardCharsets.UTF_8);
+    assertEquals(PSSsoSamlAuthServlet.messageFor(ErrorCode.PROVIDER_DISABLED), decoded);
+    assertFalse(decoded.contains("internal detail"));
+    assertEquals(0, servlet.pendingLoginCount());
+  }
+
+  @Test
+  void acsCallbackFinalizesSessionForValidatedAssertion() throws Exception {
+    startLogin();
+    when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(state()), anyString()))
+        .thenReturn(new PSSsoSamlLoginResult("alice", List.of("Editor")));
+    MockHttpServletRequest req = request("POST", "/saml/corp/acs");
+    req.setParameter("RelayState", RELAY_STATE);
+    req.setParameter("SAMLResponse", "SAML-RESPONSE");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doPost(req, res);
+
+    assertEquals(302, res.getStatus());
+    assertEquals("/cm/app/", res.getRedirectedUrl());
+    assertNotNull(finalizedSubject.get());
+    assertTrue(finalizedSubject.get().getPrincipals().stream()
+        .anyMatch(principal -> principal.getName().contains("alice")));
+    assertEquals(0, servlet.pendingLoginCount());
+  }
+
+  @Test
+  void acsCallbackHandsOffToMfaChallengeWhenPolicyRequiresIt() throws Exception {
+    startLogin();
+    policyDecision = PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE;
+    when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(state()), anyString()))
+        .thenReturn(new PSSsoSamlLoginResult("alice", List.of("Editor")));
+    MockHttpServletRequest req = request("POST", "/saml/corp/acs");
+    req.setParameter("RelayState", RELAY_STATE);
+    req.setParameter("SAMLResponse", "SAML-RESPONSE");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doPost(req, res);
+
+    assertEquals(200, res.getStatus());
+    assertNull(res.getRedirectedUrl());
+    assertEquals(List.of("/cm/app/"), mfaRedirects);
+    assertNull(finalizedSubject.get());
+  }
+
+  @Test
+  void acsCallbackRejectsMissingOrReplayedRelayState() throws Exception {
+    MockHttpServletRequest missing = request("POST", "/saml/corp/acs");
+    missing.setParameter("RelayState", RELAY_STATE);
+    missing.setParameter("SAMLResponse", "whatever");
+    MockHttpServletResponse missingRes = new MockHttpServletResponse();
+
+    servlet.doPost(missing, missingRes);
+
+    assertEquals(302, missingRes.getStatus());
+    assertTrue(missingRes.getRedirectedUrl().startsWith("/login?j_error="));
+    verify(service, never()).completeLogin(any(), any(), any(), any());
+
+    startLogin();
+    when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(state()), anyString()))
+        .thenReturn(new PSSsoSamlLoginResult("alice", List.of("Editor")));
+    MockHttpServletRequest first = request("POST", "/saml/corp/acs");
+    first.setParameter("RelayState", RELAY_STATE);
+    first.setParameter("SAMLResponse", "SAML-RESPONSE");
+    servlet.doPost(first, new MockHttpServletResponse());
+
+    MockHttpServletRequest replay = request("POST", "/saml/corp/acs");
+    replay.setParameter("RelayState", RELAY_STATE);
+    replay.setParameter("SAMLResponse", "SAML-RESPONSE");
+    MockHttpServletResponse replayRes = new MockHttpServletResponse();
+    servlet.doPost(replay, replayRes);
+    assertTrue(replayRes.getRedirectedUrl().startsWith("/login?j_error="));
+  }
+
+  @Test
+  void acsCallbackRejectsProviderMismatch() throws Exception {
+    startLogin();
+    MockHttpServletRequest req = request("POST", "/saml/other/acs");
+    req.setParameter("RelayState", RELAY_STATE);
+    req.setParameter("SAMLResponse", "SAML-RESPONSE");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doPost(req, res);
+
+    assertEquals(302, res.getStatus());
+    assertTrue(res.getRedirectedUrl().startsWith("/login?j_error="));
+    verify(service, never()).completeLogin(any(), any(), any(), any());
+  }
+
+  @Test
+  void acsCallbackMapsValidationFailureToFixedMessageWithoutLeakingIdpDetail() throws Exception {
+    startLogin();
+    when(service.completeLogin(eq("corp"), anyString(), eq(state()), anyString()))
+        .thenThrow(
+            new PSSsoSamlException(
+                ErrorCode.INVALID_SIGNATURE, "signature mismatch for secret-assertion-id"));
+    MockHttpServletRequest req = request("POST", "/saml/corp/acs");
+    req.setParameter("RelayState", RELAY_STATE);
+    req.setParameter("SAMLResponse", "SAML-RESPONSE");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doPost(req, res);
+
+    assertEquals(302, res.getStatus());
+    String redirect = res.getRedirectedUrl();
+    String decoded =
+        URLDecoder.decode(
+            redirect.substring(redirect.indexOf("j_error=") + 8), StandardCharsets.UTF_8);
+    assertEquals(PSSsoSamlAuthServlet.messageFor(ErrorCode.INVALID_SIGNATURE), decoded);
+    assertFalse(decoded.contains("secret-assertion-id"));
+    assertNull(finalizedSubject.get());
+  }
+
+  @Test
+  void sloEndpointInvalidatesSessionAndRedirectsToLogin() throws Exception {
+    MockHttpServletRequest req = request("GET", "/saml/corp/slo");
+    MockHttpSession session = new MockHttpSession();
+    req.setSession(session);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    assertEquals(302, res.getStatus());
+    assertEquals("/login", res.getRedirectedUrl());
+    assertTrue(session.isInvalid());
+  }
+
+  @Test
+  void baseUrlResolutionPrefersConfiguredPublicUrlAndNormalizesTrailingSlash() {
+    MockHttpServletRequest req = request("GET", "/saml/corp/metadata");
+    req.setScheme("http");
+    req.setServerName("internal.local");
+    req.setServerPort(8080);
+    req.setContextPath("/Rhythmyx");
+
+    assertEquals(
+        "https://cms.example.com/Rhythmyx",
+        PSSsoSamlAuthServlet.resolveBaseUrl(req, "https://cms.example.com/Rhythmyx/"));
+    assertEquals(
+        "http://internal.local:8080/Rhythmyx",
+        PSSsoSamlAuthServlet.resolveBaseUrl(req, "ftp://invalid"));
+    req.addHeader("X-Forwarded-Proto", "https");
+    assertEquals(
+        "https://internal.local:8080/Rhythmyx",
+        PSSsoSamlAuthServlet.resolveBaseUrl(req, null));
+  }
+
+  @Test
+  void psaAuthServletDelegatesSamlPathsBeforeCsrfGuard() throws Exception {
+    PSAuthServlet authServlet =
+        new PSAuthServlet(
+            mock(IPSAccountSecurityService.class),
+            mock(IPSMfaService.class),
+            new PSAuthCsrfGuard(),
+            (req, res, sub, locale) -> req);
+    MockHttpServletRequest req = request("POST", "/saml/corp/acs");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    authServlet.doPost(req, res);
+
+    assertEquals(302, res.getStatus());
+    assertTrue(res.getRedirectedUrl().startsWith("/login?j_error="));
+  }
+
+  @Test
+  void providerIdParsingRejectsTraversalAndBadSuffixes() {
+    assertEquals("corp", PSSsoSamlAuthServlet.providerIdFromPath("/saml/corp/metadata", "/metadata"));
+    assertEquals(null, PSSsoSamlAuthServlet.providerIdFromPath("/saml/../metadata", "/metadata"));
+    assertEquals(null, PSSsoSamlAuthServlet.providerIdFromPath("/saml/a/b/metadata", "/metadata"));
+    assertEquals(null, PSSsoSamlAuthServlet.providerIdFromPath("/other/corp/metadata", "/metadata"));
+    assertTrue(PSSsoSamlAuthServlet.handlesPath("/saml/corp/login"));
+    assertFalse(PSSsoSamlAuthServlet.handlesPath("/sso/corp/login"));
+  }
+}
