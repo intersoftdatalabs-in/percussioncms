@@ -152,7 +152,8 @@ class AuthMfaResourceTest {
     AuthMfaResource resource = new AuthMfaResource(adaptor);
 
     PasskeySummary pk =
-        new PasskeySummary("pk-1", "YubiKey", "0000", List.of("usb"), false, false, Instant.now(), null);
+        new PasskeySummary(
+            "pk-1", "YubiKey", "0000", List.of("usb"), false, false, "2026-11-19T00:00:00Z", null);
     when(adaptor.listPasskeys()).thenReturn(new PasskeyListResponse(List.of(pk), false));
     assertFalse(resource.listPasskeys().isCanDeleteLastPasskey());
 

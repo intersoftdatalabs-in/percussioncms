@@ -33,7 +33,6 @@ import com.percussion.rest.auth.TotpEnrollConfirmRequest;
 import com.percussion.rest.auth.TotpEnrollConfirmResponse;
 import com.percussion.rest.auth.TotpEnrollStartRequest;
 import com.percussion.rest.auth.TotpEnrollStartResponse;
-import java.time.Instant;
 import java.util.List;
 import org.springframework.stereotype.Component;
 
@@ -99,7 +98,7 @@ public class TestAuthMfaAdaptor implements IAuthMfaAdaptor {
                 List.of("internal"),
                 true,
                 true,
-                Instant.parse("2026-11-19T00:00:00Z"),
+                "2026-11-19T00:00:00Z",
                 null)),
         true);
   }
