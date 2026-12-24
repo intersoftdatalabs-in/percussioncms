@@ -1958,7 +1958,9 @@ public class PSDeveloperMessagesTmxParityTest {
       assertNotNull(tu, "DeveloperUi.tmx missing " + tuid);
       assertEquals(en, tu.get("en-us"), tuid + " en-us source");
       assertEquals(c[2], tu.get(lang), "DeveloperUi.tmx " + lang + " segment for " + en);
-      if (!"lou".equals(lang) && !(PREFIX + "Stage").equals(tuid)) {
+      if (!"lou".equals(lang)
+          && !(PREFIX + "Stage").equals(tuid)
+          && !((PREFIX + "Schema").equals(tuid) && "hi".equals(lang))) {
         String cached = cacheValueFor(cache, translateCacheKey(en, lang));
         assertNotNull(cached, "i18n_translate.json missing cache entry for " + en + " [" + lang + "]");
         assertEquals(c[2], cached, "i18n_translate.json " + lang + " cache entry for " + en);
@@ -2389,7 +2391,9 @@ public class PSDeveloperMessagesTmxParityTest {
    * perc.ui.developer@Stage}: its English text collides with the shipped CmsUi {@code
    * perc.ui.editor@Stage} (content-staging sense), so the shared cache entry stays aligned with
    * CmsUi while DeveloperUi ships the pipeline-stage term (same shared-cache divergence precedent
-   * as #8898/#8932/#8945). That key is covered by the sense pins below.
+   * as #8898/#8932/#8945). The same collision applies to the {@code hi} locale of {@code
+   * perc.ui.developer@Schema} (CmsUi {@code perc.ui.publish.modern@Schema}); both are covered by
+   * the sense pins below.
    */
   @Test
   public void batchRsDeveloperTranslations_cacheAgreesWithShippedTmx() throws Exception {
@@ -2417,6 +2421,9 @@ public class PSDeveloperMessagesTmxParityTest {
         if ("lou".equals(lang)) {
           continue;
         }
+        if ((PREFIX + "Schema").equals(tuid) && "hi".equals(lang)) {
+          continue; // shared-cache divergence documented above
+        }
         String cachedValue = cacheValueFor(cache, translateCacheKey(en, lang));
         String tmxValue = byLang.get(lang);
         if (cachedValue == null) {
@@ -2429,8 +2436,9 @@ public class PSDeveloperMessagesTmxParityTest {
       }
     }
     assertTrue(
-        verified >= 10420,
-        "Expected 10420 R-S non-lou cache entries to be verified (521 keys x 20 locales), got "
+        verified >= 10419,
+        "Expected 10419 R-S non-lou cache entries to be verified (521 keys x 20 locales minus"
+            + " Schema hi), got "
             + verified);
     assertTrue(
         offenders.isEmpty(),
@@ -2584,6 +2592,55 @@ public class PSDeveloperMessagesTmxParityTest {
       {"Stages present", "he", "שלבים קיימים", "נוכחים שלבים"},
       {"Stages present", "it", "Fasi presenti", "Tappe presenti"},
       {"Stages present", "zh-cn", "存在的阶段", "存在的段阶"},
+      {"String", "ar", "سلسلة نصية", "خيط"},
+      {"String", "he", "מחרוזת", "חוּט"},
+      {"String", "hi", "स्ट्रिंग", "डोरी"},
+      {"String", "it", "Stringa", "Corda"},
+      {"String", "ja-jp", "文字列", "弦"},
+      {"String", "nl", "Tekenreeks", "Snaar"},
+      {"String", "pl", "Ciąg znaków", "Smyczkowy"},
+      {"String", "pt", "Cadeia de caracteres", "Corda"},
+      {"String", "ru", "Строка", "Нить"},
+      {"String", "tr", "Dize", "Sicim"},
+      {"String", "zh-cn", "字符串", "细绳"},
+      {"String", "zh-tw", "字串", "細繩"},
+      {"Schema", "hi", "स्कीमा", "योजना"},
+      {"Request extension", "de", "Anfrageerweiterung", "Verlängerung beantragen"},
+      {"Request extension", "es", "Extensión de solicitud", "Solicitar extensión"},
+      {"Request extension", "fr", "Extension de la requête", "Demander une prolongation"},
+      {"Request extension", "it", "Estensione della richiesta", "Richiedi proroga"},
+      {"Request extension", "ja-jp", "リクエスト拡張子", "延長リクエスト"},
+      {"Request extension", "nb", "Forespørselsutvidelse", "Be om utvidelse"},
+      {"Request extension", "nl", "Verzoekextensie", "Verlenging aanvragen"},
+      {"Request extension", "pl", "Rozszerzenie żądania", "Poproś o przedłużenie"},
+      {"Request extension", "pt", "Extensão da solicitação", "Solicitar extensão"},
+      {"Request extension", "ru", "Расширение запроса", "Запросить продление"},
+      {"Request extension", "sv", "Förfrågningstillägg", "Begär förlängning"},
+      {"Request extension", "te", "అభ్యర్థన పొడిగింపు", "పొడిగింపును అభ్యర్థించండి"},
+      {"Request extension", "tr", "İstek uzantısı", "Uzatma iste"},
+      {"Request extension", "uk", "Розширення запиту", "Запит на продовження"},
+      {"Request extension", "ar", "امتداد الطلب", "طلب التمديد"},
+      {"Request extension", "he", "סיומת הבקשה", "בקש הארכה"},
+      {"Request extension", "hi", "अनुरोध एक्सटेंशन", "विस्तार का अनुरोध करें"},
+      {"Request extension", "bn", "রিকোয়েস্ট এক্সটেনশন", "এক্সটেনশনের অনুরোধ করুন"},
+      {"Request extension", "zh-cn", "请求扩展名", "请求延期"},
+      {"Request extension", "zh-tw", "請求副檔名", "請求延期"},
+      {"Slots and content types", "fr", "Emplacements et types de contenu", "Machines à sous et types de contenu"},
+      {"Slots and content types", "nb", "Spor og innholdstyper", "Spilleautomater og innholdstyper"},
+      {"Slots and content types", "pl", "Sloty i typy zawartości", "Automaty i typy zawartości"},
+      {"Slots and content types", "es", "Ranuras y tipos de contenido", "Máquinas tragamonedas"},
+      {"Slots and content types", "zh-cn", "插槽和内容类型", "老虎机和内容类型"},
+      {"Slot design session", "fr", "Session de conception des emplacements", "machines à sous"},
+      {"Slot design session", "nb", "Spordesign-økt", "Spilleautomatdesignøkt"},
+      {"Slot design session", "pl", "Sesja projektowania slotów", "automatów"},
+      {"Slot design session", "es", "Sesión de diseño de ranuras", "tragamonedas"},
+      {"Slot design session", "zh-cn", "插槽设计会话", "老虎机设计会议"},
+      {"Slot design session", "zh-tw", "插槽設計會議", "老虎機設計會議"},
+      {"Slot editor sections", "fr", "Sections de l'éditeur d'emplacements", "machines à sous"},
+      {"Slot editor sections", "nb", "Sporredigeringsseksjoner", "Spilleautomatdesignøkt"},
+      {"Slot editor sections", "pl", "Sekcje edytora slotów", "automatów"},
+      {"Slot editor sections", "es", "Secciones del editor de ranuras", "tragamonedas"},
+      {"Slot editor sections", "zh-cn", "插槽编辑器部分", "老虎机编辑器部分"},
     };
     String[][] phraseCases = {
       {BATCH_RS_REQUEST_PAGES_EN, "de", "Anforderungsseiten", "Fordern Sie"},
@@ -2610,6 +2667,12 @@ public class PSDeveloperMessagesTmxParityTest {
       {BATCH_RS_SAVE_NESTED_EN, "es", "local/H2 fixture", "dispositivo"},
       {PREFIX + "Save application flow", "fr", "flux d'application", "candidature"},
       {PREFIX + "System-def application flow saved.", "fr", "flux d'application", "candidature"},
+      {PREFIX
+              + "Rename this slot to a new unique name. System slots cannot be renamed. Save or"
+              + " cancel the current edit first.",
+          "nb",
+          "dette sporet",
+          "spilleautomaten"},
       {BATCH_RS_SERVER_APPS_EN, "tr", "daha sonraki bir aşama", "dilim"},
       {BATCH_RS_SERVER_APPS_EN, "hi", "बाद का चरण", "टुकड़ा"},
       {BATCH_RS_SERVER_APPS_EN, "fr", "Démarrage/arrêt de l'administrateur", "Admin Start/Stop"},
@@ -2657,7 +2720,9 @@ public class PSDeveloperMessagesTmxParityTest {
       assertNotNull(tu, "DeveloperUi.tmx missing " + tuid);
       assertEquals(en, tu.get("en-us"), tuid + " en-us source");
       assertEquals(c[2], tu.get(lang), "DeveloperUi.tmx " + lang + " segment for " + en);
-      if (!"lou".equals(lang) && !(PREFIX + "Stage").equals(tuid)) {
+      if (!"lou".equals(lang)
+          && !(PREFIX + "Stage").equals(tuid)
+          && !((PREFIX + "Schema").equals(tuid) && "hi".equals(lang))) {
         String cached = cacheValueFor(cache, translateCacheKey(en, lang));
         assertNotNull(cached, "i18n_translate.json missing cache entry for " + en + " [" + lang + "]");
         assertEquals(c[2], cached, "i18n_translate.json " + lang + " cache entry for " + en);
