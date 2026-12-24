@@ -1121,6 +1121,95 @@ function withDockerOrientationRegion(
   };
 }
 
+/** Div-balance state carried across the code children scanned for a docker close. */
+interface DockerCloseScan {
+  depth: number;
+  dockerDepth: number;
+}
+
+/** Index of a docker's balancing close tag within its code child. */
+interface DockerCloseLocation {
+  childIndex: number;
+  closeStart: number;
+}
+
+function isDockerOrientationTag(tag: string): boolean {
+  return tag.includes("perc-vertical") || tag.includes("perc-horizontal");
+}
+
+/**
+ * Scan one code child's markup for the balancing close of the first docker
+ * div, carrying {@code state} across code children. Returns the index of the
+ * matching {@code </div>} in {@code markup}, or -1 when the close is in a
+ * later child. Self-closing divs and non-region wrapper divs inside the
+ * docker are counted so the balance stays exact; nested region subtrees are
+ * separate children and carry their own tags.
+ */
+function dockerCloseIndexInMarkup(
+  markup: string,
+  state: DockerCloseScan,
+): number {
+  const divPattern = /<div\b[^>]*>|<\/div\s*>/g;
+  let match: RegExpExecArray | null;
+  while ((match = divPattern.exec(markup)) !== null) {
+    const tag = match[0];
+    if (tag.startsWith("</")) {
+      if (state.dockerDepth < 0) continue;
+      state.depth -= 1;
+      if (state.depth === state.dockerDepth) return match.index;
+      continue;
+    }
+    if (tag.endsWith("/>")) continue;
+    if (state.dockerDepth < 0 && isDockerOrientationTag(tag)) {
+      state.dockerDepth = state.depth;
+    }
+    state.depth += 1;
+  }
+  return -1;
+}
+
+/** Locate the balancing close of the first docker div code child. */
+function findDockerClose(
+  children: readonly LayoutRegionChild[],
+): DockerCloseLocation | null {
+  const state: DockerCloseScan = { depth: 0, dockerDepth: -1 };
+  for (let i = 0; i < children.length; i += 1) {
+    const current = children[i];
+    if (!current || current.kind !== "code") continue;
+    const closeStart = dockerCloseIndexInMarkup(current.templateCode, state);
+    if (closeStart >= 0) return { childIndex: i, closeStart };
+  }
+  return null;
+}
+
+/**
+ * Split the close's code child at {@code close.closeStart} and insert
+ * {@code child} before the docker close, keeping any lead markup in its own
+ * code child.
+ */
+function insertChildBeforeDockerClose(
+  region: LayoutRegion,
+  close: DockerCloseLocation,
+  child: LayoutRegionChild,
+): LayoutRegion {
+  const closeChild = region.children[close.childIndex];
+  if (!closeChild || closeChild.kind !== "code") {
+    return { ...region, children: [...region.children, child] };
+  }
+  const beforeClose = closeChild.templateCode.slice(0, close.closeStart);
+  const fromClose = closeChild.templateCode.slice(close.closeStart);
+  const children: LayoutRegionChild[] = [
+    ...region.children.slice(0, close.childIndex),
+    ...(beforeClose
+      ? [{ kind: "code", templateCode: beforeClose } as LayoutRegionChild]
+      : []),
+    child,
+    { kind: "code", templateCode: fromClose } as LayoutRegionChild,
+    ...region.children.slice(close.childIndex + 1),
+  ];
+  return { ...region, children };
+}
+
 /**
  * Insert {@code child} as the last child INSIDE {@code region}'s layout
  * docker and return the region. Parser-produced regions carry the docker as
@@ -1145,61 +1234,13 @@ function withInsertedInsideRegionChild(
   child: LayoutRegionChild,
 ): LayoutRegion {
   // Locate the balancing close of the first docker div code child.
-  let depth = 0;
-  let dockerDepth = -1;
-  let closeChildIndex = -1;
-  let closeStart = -1;
-  const divPattern = /<div\b[^>]*>|<\/div\s*>/g;
-  for (let i = 0; i < region.children.length && closeChildIndex < 0; i += 1) {
-    const current = region.children[i];
-    if (!current || current.kind !== "code") continue;
-    const markup = current.templateCode;
-    let match: RegExpExecArray | null;
-    divPattern.lastIndex = 0;
-    while ((match = divPattern.exec(markup)) !== null) {
-      const tag = match[0];
-      if (tag.startsWith("</")) {
-        if (dockerDepth >= 0) {
-          depth -= 1;
-          if (depth === dockerDepth) {
-            closeChildIndex = i;
-            closeStart = match.index;
-            break;
-          }
-        }
-        continue;
-      }
-      if (tag.endsWith("/>")) continue;
-      if (
-        dockerDepth < 0 &&
-        (tag.includes("perc-vertical") || tag.includes("perc-horizontal"))
-      ) {
-        dockerDepth = depth;
-      }
-      depth += 1;
-    }
-  }
-  if (closeChildIndex < 0) {
+  const close = findDockerClose(region.children);
+  if (!close) {
     // No docker code child (or no balanced close): children render inside
     // the region's own start/end tags, so appending is inside.
     return { ...region, children: [...region.children, child] };
   }
-  const closeChild = region.children[closeChildIndex];
-  if (!closeChild || closeChild.kind !== "code") {
-    return { ...region, children: [...region.children, child] };
-  }
-  const beforeClose = closeChild.templateCode.slice(0, closeStart);
-  const fromClose = closeChild.templateCode.slice(closeStart);
-  const children: LayoutRegionChild[] = [
-    ...region.children.slice(0, closeChildIndex),
-    ...(beforeClose
-      ? [{ kind: "code", templateCode: beforeClose } as LayoutRegionChild]
-      : []),
-    child,
-    { kind: "code", templateCode: fromClose } as LayoutRegionChild,
-    ...region.children.slice(closeChildIndex + 1),
-  ];
-  return { ...region, children };
+  return insertChildBeforeDockerClose(region, close, child);
 }
 
 /**

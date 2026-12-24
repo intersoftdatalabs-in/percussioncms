@@ -129,6 +129,46 @@ export const SAMPLE_TEMPLATE_WITH_COALESCED_DOCKER_XML = `<?xml version="1.0" en
 </Template>`;
 
 /**
+ * Wrapped-docker variant: the docker code child also contains a non-region
+ * wrapper div, a self-closing div, and trailing text before the docker
+ * close. Inserting a child region must balance divs across the wrapper
+ * (never stop at the wrapper's close) and still split before the OUTER
+ * docker close.
+ */
+export const SAMPLE_TEMPLATE_WITH_WRAPPED_DOCKER_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<Template>
+  <id>1-103-7</id>
+  <name>sample-wrapped-docker.layout</name>
+  <label>Sample Wrapped Docker Layout</label>
+  <description>Sample page template with wrapper div inside docker code child</description>
+  <theme>perc-default</theme>
+  <cssOverride>.sample { color: red; }</cssOverride>
+  <cssRegion>$perc_cssRegion</cssRegion>
+  <htmlHeader>&lt;meta name="x" content="keep"&gt;</htmlHeader>
+  <bodyMarkup>&lt;div id="container"&gt;&lt;/div&gt;</bodyMarkup>
+  <additionalHeadContent>preserved-head</additionalHeadContent>
+  <regionTree>
+    <regionWidgetAssociations />
+    <rootRegion>
+      <regionId>percRoot</regionId>
+      <children>
+        <code><templateCode>#perc_templateHeader()</templateCode></code>
+        <region>
+          <regionId>container</regionId>
+          <startTag>&lt;div class="perc-region" id="container"&gt;</startTag>
+          <children>
+            <code><templateCode>&lt;div class="perc-vertical"&gt;&lt;div class="wrapper"&gt;&lt;span&gt;lead&lt;/span&gt;&lt;/div&gt;&lt;div class="spacer"/&gt;&lt;span&gt;tail&lt;/span&gt;&lt;/div&gt;</templateCode></code>
+          </children>
+          <cssClass>container-class</cssClass>
+          <endTag>&lt;/div&gt;</endTag>
+        </region>
+        <code><templateCode>#perc_templateFooter()</templateCode></code>
+      </children>
+    </rootRegion>
+  </regionTree>
+</Template>`;
+
+/**
  * Parser-shaped variant (#8964 round 2): mirrors {@code PSRegionParser} +
  * {@code Region.html} output, where a region's {@code startTag} holds ONLY
  * its own tag and the orientation docker ({@code <div class="perc-vertical">})
