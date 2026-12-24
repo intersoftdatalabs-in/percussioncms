@@ -24,6 +24,59 @@ This page is the operator procedure for removing a person from a published Facul
 
 At **publish and preview assembly**, the widget runs a JCR query over `percPerson` (organization/department plus `sys_contentstateid != 7`), then applies the edition **public** item filter. Client script (`perc-directory.js`) only filters and sorts HTML that assembly already rendered.
 
+The directory package ships four cooperating content types:
+
+| Content type | Role in a Faculty Directory page |
+|--------------|----------------------------------|
+| `percDirectory` | The widget asset placed on the page: directory title, placeholder image, `organizationSearch`, and `departmentID` filters |
+| `percPerson` | One person: `personOrganization` and `personDepartment` carry the content ids the widget filters match on |
+| `percOrganization` | Organization record (`orgName`); its content id is the value stored in `organizationSearch` / `personOrganization` |
+| `percDepartment` | Department record (`dptName`); its content id is the value stored in `departmentID` / `personDepartment` |
+
+Because the match keys are content ids, **recreating** an organization or
+department asset (new content id) silently breaks the match until the
+directory asset and every affected person are repointed at the new id.
+Editing the organization’s display name does not break matching — the id
+is unchanged.
+
+## How the assembly query selects people
+
+At assembly, the Directory widget resolves its `organizationSearch` value
+into an organization filter and its `departmentID` value into an optional
+department filter, then queries `percPerson` ordered by last name:
+
+| `organizationSearch` | `departmentID` | People returned |
+|----------------------|----------------|-----------------|
+| A specific organization (`> 0`) | unset / `-1` (all departments) | `personOrganization` equals that organization |
+| A specific organization (`> 0`) | A specific department (`> 0`) | Organization **and** `personDepartment` equal that department |
+| `-1` (all organizations) | unset / `-1` | `personOrganization` is set (not the `#` empty marker) |
+| `-1` (all organizations) | A specific department (`> 0`) | Organization is set **and** department equals that department |
+| `0` / unset | any | No people query runs; the directory assembles empty |
+
+In every non-empty branch the query also requires
+`sys_contentstateid != 7` (the person is not in the Archive state) and is
+capped at 5,000 results. Assembly then applies the edition’s **public**
+item filter on top, so a person whose public revision does not carry the
+matching organization/department values is excluded even when the tip
+revision matches.
+
+Consequences operators should internalize:
+
+- **Clearing** `personOrganization` (back to the `#` empty marker) removes
+  the person from an all-organizations (`-1`) directory as well as from a
+  specific-organization directory.
+- **Changing** `personOrganization` to a *different* organization keeps
+  the person in an all-organizations directory — they moved, they did not
+  leave. Clear the field (or archive/recycle) to leave entirely.
+- The department filter is an additional constraint, never an alternative:
+  matching the department while missing the organization (or vice versa)
+  is not enough when both filters are set.
+- Browser-side script (`perc-directory.js`, plus the shipped List.js /
+  lodash helpers) only filters and sorts the already-rendered HTML. It
+  cannot add a person assembly excluded, and hiding a field through the
+  widget’s layout properties (for example hiding the organization or
+  department field) changes display only — membership is unchanged.
+
 ## Remove someone from the published list
 
 Pick **one** of the following on the **person** asset (or change the directory’s organization/department filter so the person no longer matches). Then publish as in the next section.
@@ -42,11 +95,28 @@ Pick **one** of the following on the **person** asset (or change the directory�
 2. Confirm the person is no longer Public / publishable.
 3. Publish the directory page or full site; purge CDN.
 
+Archiving works even when the organization/department fields still match,
+because every assembly query branch excludes state id 7.
+
 ### Option C — Recycle the person
 
 1. Recycle the person asset.
 2. Confirm the person is under Recycling / does not match a public query result.
 3. Publish the directory page or full site; purge CDN.
+
+### Option D — Narrow the directory filter instead
+
+1. Open the **`percDirectory`** asset on the directory page.
+2. Set **organizationSearch** to a specific organization (instead of
+   all-organizations `-1`), and/or set **departmentID** to a specific
+   department, so the person’s current field values no longer match.
+3. Approve the directory asset so its public revision carries the new
+   filter, then publish the directory page or full site.
+
+Use this option when the *person* is correctly filed and the *directory
+page* is the one over-listing. Note the inverse: widening a filter (for
+example back to `-1`) re-admits everyone whose fields match, including
+people removed earlier by filter narrowing alone.
 
 ### Actions that do **not** remove someone
 
@@ -72,6 +142,29 @@ Incremental change tracking queues pages that own the changed asset via **relati
 
 Some Default Workflow configurations (later 8.1.x / 8.2 lines) may include a directory-index touch action on Approve. If you are unsure whether that action is wired, use **full site** publish or an **explicit page** publish of every Directory page after membership changes.
 
+### Directory-index touch on Approve
+
+The shipped workflow action `PSDirectoryIndexTouchWorkflowAction`
+(`com.percussion.extensions.general`) exists for exactly this gap:
+
+- Register it on every workflow transition that corresponds to approval
+  for the `percPerson`, `percDepartment`, and `percOrganization` content
+  types (for example **Approve** and **Quick Approve** on the Default
+  Workflow).
+- When it runs, it finds all `percDirectory` items and touches them
+  together with their Active Assembly parent (Directory Index) pages, so
+  the incremental publisher detects the pages as modified and includes
+  them in the next publish run.
+- If the `percDirectory` content type cannot be resolved, the action logs
+  a warning that Directory Index pages will not be touched automatically
+  and returns without touching anything — the publish then behaves like
+  the unwired case above.
+
+Check your Default Workflow’s Approve transitions for this action before
+relying on incremental publishes after directory membership changes. Its
+presence explains “incremental worked this time”; its absence explains
+“only a full publish fixed it”.
+
 ### Job verification checklist
 
 - Correct **site** and **publish server** selected
@@ -91,6 +184,11 @@ After a successful CMS publish:
 3. If disk is clean but HTTP still shows the name, **purge CDN / reverse-proxy cache** for that URL.
 4. Hard-refresh the browser or use a private window after purge.
 
+Compare against the publish-root file, not only the browser: if disk
+still contains the name, assembly or job selection is at fault and a CDN
+purge changes nothing. If disk is clean, do not re-run the publish —
+purge and re-fetch.
+
 ## Support triage
 
 Use this order when a name still appears after “removal + full publish”:
@@ -108,3 +206,29 @@ Use this order when a name still appears after “removal + full publish”:
 9. Look for a **second source** (other pages, custom widgets, static mirrors).
 
 Engineering classification of the original Faculty Directory stale-publish report lives under repository `docs/ai-generated/tasks/804-faculty-directory-stale-publish/` (inventory, H1–H9 matrix, slice notes). Operators should follow this product page, not those internal task files.
+
+Common triage outcomes, in the order they usually appear:
+
+- **Public revision still matches.** The tip was edited but never
+  approved (or approved into a workflow step that is not Public). Approve
+  through to Public, then publish again.
+- **Second directory page exists.** Another page hosts a Directory widget
+  with a wider filter (`-1`, or a different organization). The reporter’s
+  URL, not the edited page, is the stale one.
+- **Directory asset filter is `-1`.** Clearing one field was expected to
+  remove the person, but they still match via the other field — or they
+  were *moved* to another organization/department rather than cleared.
+- **Incremental job skipped the page.** No directory-index touch is wired
+  on the person’s Approve transition. Publish the page explicitly (or
+  full site), then wire the touch action if incremental freshness matters.
+- **Disk clean, CDN stale.** Stop republishing; purge the URL and verify
+  with a cache-busted fetch before reopening the ticket.
+
+## Related
+
+- [Publishing](id:admin-publishing) — editions, full vs. incremental jobs,
+  and publish verification
+- [Content Explorer](id:admin-content-explorer) — finding person assets,
+  workflow states, and public revisions
+- [Sites & content structure](id:admin-sites) — site roots the directory
+  pages must sit under for full-site content lists

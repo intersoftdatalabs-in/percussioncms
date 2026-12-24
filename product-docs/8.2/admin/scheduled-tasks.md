@@ -26,17 +26,48 @@ to the retired scheduler-console JSP pages (`ScheduledTask*.jsp`,
 use the tabs above instead. See [Administration](id:admin) for the shell's
 bookmark and redirect rules.
 
+The shell has more tabs than this page covers in depth — Workflow, Roles,
+Users, Categories, and Packages are documented under
+[Workflow Admin](id:admin-workflow-admin) and
+[Administration](id:admin). An unknown `tab=` value falls back to
+**Scheduled Tasks**, the default landing tab.
+
+## Permissions
+
+- The Scheduled Tasks, Execution Logs, and Notification Settings tabs are
+  part of the Admin-only shell: non-administrators never see the **Admin**
+  item or these surfaces, and shell bookmarks render nothing for them.
+- Within **System Tools**, guard rails differ per panel:
+  - **Doctor** and **Variant Migration** require the Admin role and reject
+    non-administrators with HTTP 403.
+  - The **Security Audit Log** viewer requires Admin or the
+    `sys_securityAuditLogViewer` role property.
+- **Run Now** and **Delete** are operator actions on the task card itself:
+  there is no additional per-task permission check in the tab beyond
+  access to the Admin shell. Treat shell access as the authority to run
+  or delete any listed task.
+
 ## Scheduled Tasks
 
 Each task is a card showing its **Cron** expression and the short class name
 of its extension. The header **Create Task** button opens the task editor
 pre-filled with cron `0 0 12 * * ?` and the **Purge Scheduled Task Log** type.
 
+The new-task editor also starts with alerts off (`notify` unchecked, with
+the when-to-notify mode defaulting to failure-only in the task payload)
+and blank email addresses. The grid order follows the server’s task list;
+creating appends the new card, editing replaces its card in place, and
+deleting removes the card without reloading the tab.
+
 | Control | Behavior |
 |---------|----------|
 | **Run Now** | Runs the task immediately (`POST /services/taskmanagement/tasks/{id}/run`). Success shows "Task execution triggered successfully."; a failure stays on the tab as an error |
 | **Edit** | Opens the task editor with the stored values; **Save** updates the task (`PUT /services/taskmanagement/tasks/{id}`) |
 | **Delete** | Asks `Are you sure you want to delete task "{name}"?` first. Confirm deletes the task (`DELETE /services/taskmanagement/tasks/{id}`) and removes its card; Cancel keeps it |
+
+**Run Now** only triggers execution — it is not a synchronous run. Watch
+the **Execution Logs** tab for the outcome (start/end times, server, and
+problem description) after triggering.
 
 ### Task editor fields
 
@@ -52,6 +83,42 @@ pre-filled with cron `0 0 12 * * ?` and the **Purge Scheduled Task Log** type.
 **Save** creates the task (`POST /services/taskmanagement/tasks`) or applies
 the edits, then closes the editor; **Cancel** closes it without saving. The
 tab loads its templates from `GET /services/taskmanagement/tasks/templates`.
+
+Editor details:
+
+- **Task type** is a dropdown of the six built-in extension classes plus
+  **Custom...**. Choosing Custom reveals a free-text class-name field and
+  clears the selection until you type a fully-qualified class name; a
+  blank type on save reports “Task type is required.” Re-opening an
+  existing custom-type task shows Custom with its stored class name.
+- Validation on save is required-field only in the tab: name, cron
+  expression, and type. A cron expression that the server scheduler
+  rejects surfaces as the tab’s error banner, and the editor stays open
+  so you can correct it.
+- **Notification Template** lists the templates loaded from
+  `GET /services/taskmanagement/tasks/templates` and starts on
+  **-- No Notification --** for a new task. Assigning a template without
+  checking **Send Alerts** (or without email addresses) will not produce
+  mail — set all three deliberately.
+- The editor is a modal dialog over the card grid; **Cancel** discards
+  every field change without a confirmation step.
+
+### Built-in task types
+
+| Built-in type (card short name) | Use it for |
+|---------------------------------|------------|
+| **Purge Scheduled Task Log** | Housekeeping twin of **Purge Logs** below, on a schedule |
+| **Run Edition** | Trigger a publishing edition (see [Publishing](id:admin-publishing)) |
+| **Purge Revisions** | Remove old item revisions |
+| **Run Command** | Run a server command extension |
+| **Purge Publishing Log** | Trim publishing job history |
+| **Purge Expired Log** | Remove expired log entries |
+
+Custom types must name a deployable scheduled-task extension class on the
+server. A misspelled class name saves as a string but fails when the
+scheduler tries to execute it — verify the class name against the server
+extensions before relying on a custom schedule, and check **Execution
+Logs** after the first scheduled run.
 
 ## Execution Logs
 
@@ -73,6 +140,18 @@ problem text). An empty history shows **No execution logs available.**
 
 Logs load from `GET /services/taskmanagement/tasks/logs`.
 
+Detail-row notes:
+
+- **Elapsed** is computed from start/end epoch times as `HH:mm:ss`. When
+  either bound is missing or the interval is negative, the row shows
+  `N/A` instead of a misleading duration.
+- **Start Time** shows `N/A` when the log has no start bound, and the
+  server column shows `N/A` when no server name was recorded — both occur
+  for older or partially recorded runs.
+- The expanded task name falls back to the owning task id when the
+  schedule that produced the log has been deleted, so a purged schedule’s
+  history remains traceable by id.
+
 ## Notification Settings
 
 The **Notification Settings** tab lists the email templates tasks can send
@@ -81,6 +160,13 @@ its **Subject** and **Body** (the body is an 8-row text area), then **Save**
 (`PUT /services/taskmanagement/tasks/templates/{id}`) or **Cancel** back to
 the list without saving. Assign a template to a task in the task editor's
 **Notification Template** field.
+
+Saving returns to the card list with the updated subject shown; a failed
+save stays in the editor with the error shown. Editing a template changes
+what future task notifications send — already-delivered mail is unaffected.
+There is no create/delete for templates in this tab: the card list is
+exactly what `GET /services/taskmanagement/tasks/templates` returns, so a
+template must exist server-side before it can be assigned or edited here.
 
 ## System Tools
 
@@ -104,6 +190,63 @@ Migration require the Admin role and reject non-administrators with HTTP 403;
 the Security Audit Log viewer requires Admin or the
 `sys_securityAuditLogViewer` role property.
 
+Accepted `tool=` aliases are `security-audit`, `doctor`,
+`variant-migration` (also `variantmigration`), `auth-readiness`, and
+`server-console` (also `serverconsole`), matched case-insensitively after
+trimming. Each sub-tab renders behind its own error boundary, so one
+broken tool panel does not take down the other System Tools tabs.
+
+## Troubleshooting
+
+- **“Task name is required.” / “Cron expression is required.” / “Task type
+  is required.”** The editor’s required-field check stopped the save
+  before any request. Fill the named field — for a custom type, a
+  fully-qualified class name, not just the short name.
+- **Save closes but the task never runs.** Confirm the cron expression is
+  valid for the server scheduler (the tab only checks non-blank), then
+  use **Run Now** once and read the resulting **Execution Logs** row.
+  A bad cron or a bad custom class fails at execution time, not at save.
+- **Run Now shows success but no log row appears.** Execution is
+  asynchronous; refresh/reopen the **Execution Logs** tab and look for
+  the newest row for that task/server. Check the row’s problem text
+  before re-running.
+- **No notification mail arrives.** Verify all three legs on the task:
+  **Send Alerts** checked, at least one email address, and a
+  **Notification Template** other than **-- No Notification --**. Then
+  confirm the template’s subject/body in **Notification Settings** and
+  the server mail path via
+  [Authentication, MFA, and Recovery Readiness](id:admin-authentication-mfa)
+  mail-test guidance.
+- **Log detail shows N/A elapsed or blank task name.** Missing/negative
+  time bounds render elapsed as `N/A`; a deleted schedule leaves the
+  joined task name blank (the task id fallback still shows). Neither
+  means the run did not happen — read Status and the detail message.
+- **Purge Logs emptied history you still needed.** Purge is immediate
+  and whole-history; there is no undo and no filtered purge in this
+  tab. Export or copy needed rows before confirming in future.
+- **A System Tools sub-tab shows an error panel.** Each tool is isolated
+  behind its own error boundary. Note the tool name in the error, retry
+  by switching sub-tabs, and treat a Doctor 403 as a role problem
+  (Admin required) rather than a Doctor failure.
+
+## REST
+
+The tabs call the task-management service under
+`/services/taskmanagement/tasks`:
+
+| Action | Request |
+|--------|---------|
+| List tasks | `GET /services/taskmanagement/tasks` |
+| Load one task | `GET /services/taskmanagement/tasks/{id}` (404 when unknown) |
+| Create task | `POST /services/taskmanagement/tasks` |
+| Update task | `PUT /services/taskmanagement/tasks/{id}` |
+| Delete task | `DELETE /services/taskmanagement/tasks/{id}` |
+| Run now | `POST /services/taskmanagement/tasks/{id}/run` |
+| List execution logs | `GET /services/taskmanagement/tasks/logs` |
+| Purge all logs | `DELETE /services/taskmanagement/tasks/logs` |
+| List notification templates | `GET /services/taskmanagement/tasks/templates` |
+| Update template | `PUT /services/taskmanagement/tasks/templates/{id}` (`{subject, body}`) |
+
 ## Related
 
 - [Administration](id:admin) — the Admin tools shell and its Workflow, Roles,
@@ -111,3 +254,5 @@ the Security Audit Log viewer requires Admin or the
 - [Server operations](id:admin-server-ops) — process control, logs, ports, and
   the Server Console reference
 - [Publishing](id:admin-publishing) — publish jobs, including scheduled runs
+- [Users, roles & security](id:admin-users-roles) — who holds Admin access
+  and the security-audit viewer role property
