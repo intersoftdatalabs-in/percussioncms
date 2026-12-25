@@ -1,0 +1,125 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.rest.configcatalog;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.xml.bind.annotation.XmlRootElement;
+
+/**
+ * One per-key diff/validation row returned by {@code POST /configcatalog/import} (#9120).
+ *
+ * <p>Secret entries never echo a raw value: {@code currentValue} and {@code proposedValue} are the
+ * mask {@code ********} (or null when unset). {@code status} is one of {@link #STATUS_CHANGED},
+ * {@link #STATUS_UNCHANGED}, {@link #STATUS_INVALID}, {@link #STATUS_SKIPPED_SECRET}, or {@link
+ * #STATUS_UNKNOWN_KEY}. {@code validationError} is populated for {@code INVALID} and {@code
+ * UNKNOWN_KEY} rows and never contains a raw secret value.
+ */
+@XmlRootElement(name = "ConfigurationCatalogImportRow")
+@JsonInclude(JsonInclude.Include.NON_NULL)
+@Schema(description = "Per-key configuration import diff/validation row (secrets masked)")
+public class ConfigurationCatalogImportRow {
+
+  /** Valid change; applied when dryRun=false. */
+  public static final String STATUS_CHANGED = "CHANGED";
+
+  /** Proposed value already matches the live value — nothing to write. */
+  public static final String STATUS_UNCHANGED = "UNCHANGED";
+
+  /** Proposed value failed catalog validation — blocks apply; nothing written. */
+  public static final String STATUS_INVALID = "INVALID";
+
+  /** Secret entry proposed blank or masked — stored secret is kept (never overwritten). */
+  public static final String STATUS_SKIPPED_SECRET = "SKIPPED_SECRET";
+
+  /** Key is not in the Server/JVM catalog — blocks apply; nothing written. */
+  public static final String STATUS_UNKNOWN_KEY = "UNKNOWN_KEY";
+
+  private String key;
+  private String sourceFile;
+  private String currentValue;
+  private String proposedValue;
+  private String status;
+  private Boolean restartRequired;
+  private String validationError;
+
+  public ConfigurationCatalogImportRow() {}
+
+  public String getKey() {
+    return key;
+  }
+
+  public void setKey(String key) {
+    this.key = key;
+  }
+
+  public String getSourceFile() {
+    return sourceFile;
+  }
+
+  public void setSourceFile(String sourceFile) {
+    this.sourceFile = sourceFile;
+  }
+
+  @Schema(description = "Live value before import; secret entries are always masked")
+  public String getCurrentValue() {
+    return currentValue;
+  }
+
+  public void setCurrentValue(String currentValue) {
+    this.currentValue = currentValue;
+  }
+
+  @Schema(description = "Proposed value; secret entries are always masked (********)")
+  public String getProposedValue() {
+    return proposedValue;
+  }
+
+  public void setProposedValue(String proposedValue) {
+    this.proposedValue = proposedValue;
+  }
+
+  @Schema(
+      description =
+          "CHANGED | UNCHANGED | INVALID | SKIPPED_SECRET | UNKNOWN_KEY")
+  public String getStatus() {
+    return status;
+  }
+
+  public void setStatus(String status) {
+    this.status = status;
+  }
+
+  @Schema(description = "True when the key requires a CMS restart to take effect")
+  public Boolean getRestartRequired() {
+    return restartRequired;
+  }
+
+  public void setRestartRequired(Boolean restartRequired) {
+    this.restartRequired = restartRequired;
+  }
+
+  @Schema(description = "Validation or lookup error for INVALID/UNKNOWN_KEY rows")
+  public String getValidationError() {
+    return validationError;
+  }
+
+  public void setValidationError(String validationError) {
+    this.validationError = validationError;
+  }
+}

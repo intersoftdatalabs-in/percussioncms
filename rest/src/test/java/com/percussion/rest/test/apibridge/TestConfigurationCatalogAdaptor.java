@@ -19,8 +19,13 @@ package com.percussion.rest.test.apibridge;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogExport;
+import com.percussion.rest.configcatalog.ConfigurationCatalogImportRequest;
+import com.percussion.rest.configcatalog.ConfigurationCatalogImportResult;
+import com.percussion.rest.configcatalog.ConfigurationCatalogImportRow;
 import com.percussion.rest.configcatalog.IConfigurationCatalogAdaptor;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
@@ -74,6 +79,70 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
         ConfigurationCatalogExport.SCHEMA_VERSION,
         "2026-01-01T00:00:00Z",
         listEntries(query, category, sourceFile));
+  }
+
+  @Override
+  public ConfigurationCatalogImportResult importEntries(
+      ConfigurationCatalogImportRequest request) {
+    // Test stub (#9120): deterministic dry-run diff over the masked sample entries. Secret
+    // sentinels are skipped and no raw secret is ever echoed or persisted.
+    List<ConfigurationCatalogEntry> current = listEntries(null, null, null);
+    List<ConfigurationCatalogImportRow> rows = new ArrayList<>();
+    if (request != null && request.getEntries() != null) {
+      for (ConfigurationCatalogEntry proposed : request.getEntries()) {
+        String key = proposed != null ? proposed.getKey() : null;
+        ConfigurationCatalogEntry existing =
+            key == null
+                ? null
+                : current.stream().filter(e -> e.getKey().equals(key)).findFirst().orElse(null);
+        ConfigurationCatalogImportRow row = new ConfigurationCatalogImportRow();
+        row.setKey(key);
+        if (existing == null) {
+          row.setStatus(ConfigurationCatalogImportRow.STATUS_UNKNOWN_KEY);
+          row.setValidationError("Unknown configuration key '" + key + "'");
+          row.setCurrentValue(null);
+          row.setProposedValue(null);
+        } else {
+          row.setSourceFile(existing.getSourceFile());
+          row.setRestartRequired(existing.getRestartRequired());
+          row.setCurrentValue(existing.getCurrentValue());
+          if (Boolean.TRUE.equals(existing.getSecret())) {
+            row.setStatus(ConfigurationCatalogImportRow.STATUS_SKIPPED_SECRET);
+            row.setProposedValue(ConfigurationCatalogEntry.MASKED_VALUE);
+          } else {
+            String proposedValue = proposed.getCurrentValue();
+            row.setProposedValue(proposedValue);
+            row.setStatus(
+                Objects.equals(existing.getCurrentValue(), proposedValue)
+                    ? ConfigurationCatalogImportRow.STATUS_UNCHANGED
+                    : ConfigurationCatalogImportRow.STATUS_CHANGED);
+          }
+        }
+        rows.add(row);
+      }
+    }
+    int changed = countStatus(rows, ConfigurationCatalogImportRow.STATUS_CHANGED);
+    int unchanged = countStatus(rows, ConfigurationCatalogImportRow.STATUS_UNCHANGED);
+    int invalid = countStatus(rows, ConfigurationCatalogImportRow.STATUS_UNKNOWN_KEY);
+    int skipped = countStatus(rows, ConfigurationCatalogImportRow.STATUS_SKIPPED_SECRET);
+    boolean dryRun = request == null || request.isDryRunEnabled();
+    ConfigurationCatalogImportResult result = new ConfigurationCatalogImportResult();
+    result.setSchemaVersion(ConfigurationCatalogExport.SCHEMA_VERSION);
+    result.setDryRun(dryRun);
+    result.setApplied(!dryRun);
+    result.setRows(rows);
+    result.setChangedCount(changed);
+    result.setUnchangedCount(unchanged);
+    result.setInvalidCount(invalid);
+    result.setSkippedCount(skipped);
+    result.setAppliedCount(dryRun ? 0 : changed);
+    result.setRestartRequiredKeys(List.of());
+    result.setBackupFileNames(List.of());
+    return result;
+  }
+
+  private static int countStatus(List<ConfigurationCatalogImportRow> rows, String status) {
+    return (int) rows.stream().filter(r -> status.equals(r.getStatus())).count();
   }
 
   @Override

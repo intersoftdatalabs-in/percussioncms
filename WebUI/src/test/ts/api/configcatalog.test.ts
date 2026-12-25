@@ -19,17 +19,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   asConfigurationCatalogEntry,
   asConfigurationCatalogExport,
+  asConfigurationCatalogImportResult,
   asConfigurationCatalogList,
   buildConfigurationCatalogExportJson,
   CONFIG_CATALOG_EXPORT_FILENAME,
   CONFIG_CATALOG_EXPORT_SCHEMA_VERSION,
+  CONFIG_CATALOG_IMPORT_STATUS_CHANGED,
+  CONFIG_CATALOG_IMPORT_STATUS_SKIPPED_SECRET,
   CONFIG_CATALOG_MASKED_VALUE,
   ConfigurationCatalogForbiddenError,
   ConfigurationCatalogNotFoundError,
   ConfigurationCatalogValidationError,
   exportRedactedConfigurationCatalog,
   getConfigurationCatalogEntry,
+  importConfigurationCatalog,
   listConfigurationCatalog,
+  parseConfigurationCatalogImportJson,
   rollbackConfigurationCatalogEntry,
   updateConfigurationCatalogEntry,
 } from "../../../main/ts/api/configcatalog";
@@ -320,5 +325,205 @@ describe("configcatalog api", () => {
     await expect(getConfigurationCatalogEntry("no.such.key")).rejects.toBeInstanceOf(
       ConfigurationCatalogNotFoundError,
     );
+  });
+
+  it("parseConfigurationCatalogImportJson accepts an export envelope and re-masks secret raw values (#9120)", () => {
+    const rawSecret = "raw-secret-in-pasted-export";
+    const payload = parseConfigurationCatalogImportJson(
+      JSON.stringify({
+        schemaVersion: CONFIG_CATALOG_EXPORT_SCHEMA_VERSION,
+        exportedAt: "2026-01-02T03:04:05Z",
+        entries: [
+          { key: "bindPort", currentValue: "8080" },
+          {
+            key: "auth.mail.password",
+            secret: true,
+            currentValue: rawSecret,
+          },
+        ],
+      }),
+    );
+    expect(payload.schemaVersion).toBe(CONFIG_CATALOG_EXPORT_SCHEMA_VERSION);
+    expect(payload.exportedAt).toBe("2026-01-02T03:04:05Z");
+    expect(payload.entries.map((e) => e.key)).toEqual(["bindPort", "auth.mail.password"]);
+    expect(payload.entries[1].currentValue).toBe(CONFIG_CATALOG_MASKED_VALUE);
+    expect(JSON.stringify(payload)).not.toContain(rawSecret);
+  });
+
+  it("parseConfigurationCatalogImportJson unwraps a CXF-wrapped export and rejects malformed payloads", () => {
+    const payload = parseConfigurationCatalogImportJson(
+      JSON.stringify({
+        ConfigurationCatalogExport: {
+          schemaVersion: "1",
+          entries: [{ key: "bindPort", currentValue: "8080" }],
+        },
+      }),
+    );
+    expect(payload.entries).toHaveLength(1);
+
+    expect(() => parseConfigurationCatalogImportJson("not-json")).toThrow(
+      ConfigurationCatalogValidationError,
+    );
+    expect(() => parseConfigurationCatalogImportJson("[]")).toThrow(
+      ConfigurationCatalogValidationError,
+    );
+    expect(() => parseConfigurationCatalogImportJson("{}")).toThrow(
+      ConfigurationCatalogValidationError,
+    );
+    expect(() =>
+      parseConfigurationCatalogImportJson(JSON.stringify({ entries: [{ currentValue: "x" }] })),
+    ).toThrow(ConfigurationCatalogValidationError);
+  });
+
+  it("importConfigurationCatalog POSTs the root-wrapped request with dryRun and parses the result (#9120)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          ConfigurationCatalogImportResult: {
+            dryRun: true,
+            schemaVersion: "1",
+            applied: false,
+            changedCount: 1,
+            unchangedCount: 0,
+            invalidCount: 0,
+            skippedCount: 1,
+            appliedCount: 0,
+            restartRequiredKeys: ["bindPort"],
+            backupFileNames: [],
+            rows: [
+              {
+                key: "bindPort",
+                sourceFile: "server.properties",
+                currentValue: "9992",
+                proposedValue: "8080",
+                status: CONFIG_CATALOG_IMPORT_STATUS_CHANGED,
+                restartRequired: true,
+              },
+              {
+                key: "auth.mail.password",
+                sourceFile: "server.properties",
+                currentValue: CONFIG_CATALOG_MASKED_VALUE,
+                proposedValue: CONFIG_CATALOG_MASKED_VALUE,
+                status: CONFIG_CATALOG_IMPORT_STATUS_SKIPPED_SECRET,
+                restartRequired: true,
+              },
+            ],
+          },
+        },
+        200,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await importConfigurationCatalog(
+      {
+        schemaVersion: "1",
+        exportedAt: "2026-01-02T03:04:05Z",
+        entries: [
+          { key: "bindPort", currentValue: "8080" },
+          { key: "auth.mail.password", currentValue: CONFIG_CATALOG_MASKED_VALUE },
+        ],
+      },
+      true,
+    );
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain("/configcatalog/import");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      ConfigurationCatalogImportRequest: {
+        schemaVersion: "1",
+        exportedAt: "2026-01-02T03:04:05Z",
+        dryRun: true,
+        entries: [
+          { key: "bindPort", currentValue: "8080" },
+          { key: "auth.mail.password", currentValue: CONFIG_CATALOG_MASKED_VALUE },
+        ],
+      },
+    });
+    expect(result.dryRun).toBe(true);
+    expect(result.applied).toBe(false);
+    expect(result.changedCount).toBe(1);
+    expect(result.skippedCount).toBe(1);
+    expect(result.restartRequiredKeys).toEqual(["bindPort"]);
+    expect(result.rows).toHaveLength(2);
+    expect(result.rows[0].status).toBe(CONFIG_CATALOG_IMPORT_STATUS_CHANGED);
+    expect(result.rows[1].status).toBe(CONFIG_CATALOG_IMPORT_STATUS_SKIPPED_SECRET);
+  });
+
+  it("importConfigurationCatalog defaults the schema version and maps 400/403 (#9120)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ dryRun: false, applied: true, appliedCount: 1, rows: [] }, 200),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await importConfigurationCatalog(
+      { entries: [{ key: "bindPort", currentValue: "8080" }] },
+      false,
+    );
+    const body = JSON.parse(
+      String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body),
+    );
+    expect(body.ConfigurationCatalogImportRequest.schemaVersion).toBe(
+      CONFIG_CATALOG_EXPORT_SCHEMA_VERSION,
+    );
+    expect(body.ConfigurationCatalogImportRequest.dryRun).toBe(false);
+    expect(result.applied).toBe(true);
+    expect(result.appliedCount).toBe(1);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Import rejected: invalid entries" }, 400)),
+    );
+    await expect(
+      importConfigurationCatalog({ entries: [{ key: "bindPort", currentValue: "70000" }] }, false),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin role required" }, 403)),
+    );
+    await expect(
+      importConfigurationCatalog({ entries: [{ key: "bindPort", currentValue: "8080" }] }, true),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogForbiddenError);
+  });
+
+  it("asConfigurationCatalogImportResult tolerates junk and derives counts from rows", () => {
+    expect(asConfigurationCatalogImportResult(null)).toEqual({
+      dryRun: false,
+      schemaVersion: undefined,
+      applied: false,
+      changedCount: 0,
+      unchangedCount: 0,
+      invalidCount: 0,
+      skippedCount: 0,
+      appliedCount: 0,
+      restartRequiredKeys: [],
+      backupFileNames: [],
+      rows: [],
+    });
+    const derived = asConfigurationCatalogImportResult({
+      dryRun: true,
+      rows: [
+        { key: "bindPort", status: "CHANGED" },
+        { key: "auth.mail.password", status: "SKIPPED_SECRET" },
+        { key: "requireHTTPS", status: "INVALID", validationError: "must be true, false, yes, or no" },
+      ],
+    });
+    expect(derived.changedCount).toBe(1);
+    expect(derived.skippedCount).toBe(1);
+    expect(derived.invalidCount).toBe(1);
+    expect(derived.rows[2].validationError).toContain("must be true");
+
+    // CXF can unwrap single-element lists to scalars; coerce both shapes.
+    const scalar = asConfigurationCatalogImportResult({
+      dryRun: false,
+      applied: true,
+      appliedCount: 1,
+      backupFileNames: "server.properties.bak.20261225101530000",
+      restartRequiredKeys: "bindPort",
+      rows: { key: "bindPort", status: "CHANGED", restartRequired: true },
+    });
+    expect(scalar.backupFileNames).toEqual(["server.properties.bak.20261225101530000"]);
+    expect(scalar.restartRequiredKeys).toEqual(["bindPort"]);
+    expect(scalar.rows).toHaveLength(1);
+    expect(scalar.rows[0].key).toBe("bindPort");
   });
 });

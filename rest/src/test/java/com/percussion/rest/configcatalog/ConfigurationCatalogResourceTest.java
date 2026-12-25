@@ -263,6 +263,98 @@ public class ConfigurationCatalogResourceTest {
   }
 
   @Test
+  public void importDelegatesPayloadAndReturnsDiffRows() {
+    ConfigurationCatalogImportRequest request =
+        new ConfigurationCatalogImportRequest(
+            ConfigurationCatalogExport.SCHEMA_VERSION,
+            "2026-01-01T00:00:00Z",
+            Boolean.TRUE,
+            List.of(entry("bindPort")));
+    ConfigurationCatalogImportRow row = new ConfigurationCatalogImportRow();
+    row.setKey("bindPort");
+    row.setSourceFile("server.properties");
+    row.setCurrentValue("9992");
+    row.setProposedValue("8080");
+    row.setStatus(ConfigurationCatalogImportRow.STATUS_CHANGED);
+    row.setRestartRequired(true);
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(true);
+    expected.setSchemaVersion(ConfigurationCatalogExport.SCHEMA_VERSION);
+    expected.setApplied(false);
+    expected.setChangedCount(1);
+    expected.setRows(List.of(row));
+    when(adaptor.importEntries(request)).thenReturn(expected);
+
+    ConfigurationCatalogImportResult out = resource.importCatalog(request);
+
+    assertEquals(Boolean.TRUE, out.getDryRun());
+    assertEquals(Boolean.FALSE, out.getApplied());
+    assertEquals(1, out.getRows().size());
+    assertEquals("bindPort", out.getRows().get(0).getKey());
+    assertEquals("8080", out.getRows().get(0).getProposedValue());
+    assertEquals(ConfigurationCatalogImportRow.STATUS_CHANGED, out.getRows().get(0).getStatus());
+    verify(adaptor).importEntries(request);
+  }
+
+  @Test
+  public void importNormalizesNullCollections() {
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(true);
+    when(adaptor.importEntries(null)).thenReturn(expected);
+    ConfigurationCatalogImportResult out = resource.importCatalog(null);
+    assertTrue(out.getRows().isEmpty());
+    assertTrue(out.getRestartRequiredKeys().isEmpty());
+    assertTrue(out.getBackupFileNames().isEmpty());
+  }
+
+  @Test
+  public void importNullResultIs500() {
+    when(adaptor.importEntries(null)).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.importCatalog(null));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importInvalidPayloadIs400() {
+    when(adaptor.importEntries(null))
+        .thenThrow(new IllegalArgumentException("Import payload is required"));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.importCatalog(null));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importRejectedInvalidEntriesIs400() {
+    ConfigurationCatalogImportRequest request =
+        new ConfigurationCatalogImportRequest(
+            ConfigurationCatalogExport.SCHEMA_VERSION, null, Boolean.FALSE, List.of());
+    when(adaptor.importEntries(request))
+        .thenThrow(new IllegalArgumentException("Import rejected: invalid entries for bindPort"));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.importCatalog(request));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importForbiddenPassesThrough403() {
+    // The adaptor runs the Admin check before parsing the payload, so non-Admins get 403.
+    when(adaptor.importEntries(null))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.importCatalog(null));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importUnexpectedFailureIs500() {
+    when(adaptor.importEntries(null)).thenThrow(new IllegalStateException("boom"));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.importCatalog(null));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void withoutAdaptorIs503() {
     ConfigurationCatalogResource unconfigured = new ConfigurationCatalogResource();
     WebApplicationException ex =
@@ -274,5 +366,9 @@ public class ConfigurationCatalogResourceTest {
         assertThrows(
             WebApplicationException.class, () -> unconfigured.exportEntries(null, null, null));
     assertEquals(503, exportEx.getResponse().getStatus());
+    WebApplicationException importEx =
+        assertThrows(
+            WebApplicationException.class, () -> unconfigured.importCatalog(null));
+    assertEquals(503, importEx.getResponse().getStatus());
   }
 }

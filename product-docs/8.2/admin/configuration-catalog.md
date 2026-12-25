@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, and export a redacted JSON snapshot of Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, and backup/rollback
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, and backup/rollback
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -119,10 +119,39 @@ environment diffing, without leaving the screen:
 - If the export fails (for example a server error), the message is shown inline above the table
   and no file is downloaded; the browsable catalog stays available.
 
+## Importing a redacted snapshot (#9120)
+
+Choose **Import JSON**, paste a redacted export (or pick the downloaded `.json` file), and choose
+**Preview diff** to safely move a configuration snapshot from another environment onto this server:
+
+- **Preview is always a dry run.** The server validates every key against the catalog and returns a
+  typed per-key diff table — key, source file, current value, proposed value, status
+  (`CHANGED`, `UNCHANGED`, `INVALID`, `SKIPPED_SECRET`, or `UNKNOWN_KEY`), restart-required flag,
+  and validation message — without touching any file. Unknown keys and invalid values are reported
+  per row with the validation error.
+- **Secrets are never overwritten with a mask.** A secret entry whose proposed value is blank or the
+  mask `********` is reported as `SKIPPED_SECRET`: the stored secret on this server is kept
+  unchanged, and the mask string is never persisted as a real secret. Secret values are masked in
+  every diff row, API response, and audit record — a raw secret is never echoed back.
+- **Apply requires an explicit confirmation.** Review the diff, choose **Apply changes**, then
+  **Confirm apply**. Any `INVALID` or `UNKNOWN_KEY` row blocks the whole apply (HTTP 400, nothing
+  written). When all rows are valid, the server backs up each touched source file
+  (`<file>.bak.<timestamp>`), writes the changes atomically (restoring backups if a write fails),
+  audit-logs each change with masked old/new values, and reloads the catalog with the new live
+  values.
+- **Restart-required keys raise the pending-restart banner.** Applying a change to a
+  *Restart required* key marks it *Pending restart* until the CMS is restarted; live-reload keys
+  apply immediately with no banner.
+- **Import is Admin only.** Non-Admin callers receive HTTP 403 on `POST /services/configcatalog/import`
+  before the payload is parsed. Browsing and exporting remain Admin-or-Designer.
+- Malformed JSON, a missing `entries` array, duplicate keys, and unsupported schema versions are
+  rejected cleanly (HTTP 400 / inline message) without modifying any file.
+
 ## Who can edit
 
-Saving requires the **Admin** role (HTTP 403 otherwise, enforced by the
-server on every write and rollback). Browsing remains Admin-or-Designer.
+Saving and importing require the **Admin** role (HTTP 403 otherwise,
+enforced by the server on every write, rollback, and import). Browsing and
+exporting remain Admin-or-Designer.
 
 ## Secrets are always masked
 
@@ -177,6 +206,19 @@ REST (secrets masked in every response):
 - `POST /services/configcatalog/{key}/rollback` — **Admin only**; restores
   the latest `<file>.bak.<timestamp>` backup for the key's source file
   (404 when no backup exists).
+- `POST /services/configcatalog/import` with
+  `{ "schemaVersion": "1", "dryRun": true, "entries": [ { "key": "bindPort", "currentValue": "8080" } ] }`
+  — **Admin only** (HTTP 403 before parsing for non-Admins; #9120). `entries` uses the redacted
+  export shape, where each entry's `currentValue` is the proposed value. `dryRun` defaults to
+  `true` and never modifies files; the response carries typed rows
+  (`key`, `sourceFile`, `currentValue`, `proposedValue`, `status`, `restartRequired`,
+  `validationError`) with `status` one of `CHANGED`, `UNCHANGED`, `INVALID`, `SKIPPED_SECRET`,
+  or `UNKNOWN_KEY`, plus summary counts, `restartRequiredKeys`, `backupFileNames`, and `applied`.
+  Secret entries proposed blank or as `********` are skipped (`SKIPPED_SECRET`) and the stored
+  secret is kept. `dryRun=false` rejects any payload with `INVALID`/`UNKNOWN_KEY` rows (HTTP 400,
+  nothing written); otherwise it backs up each touched source file, applies atomically, audits
+  masked changes, and marks restart-required keys pending restart. Malformed payloads
+  (missing `entries`, duplicate keys, unsupported `schemaVersion`) are HTTP 400.
 
 Unknown keys return 404; callers without the role return 403 before any
 key lookup.

@@ -617,4 +617,35 @@ export const ADMIN_MSG = {
   CONFIG_EXPORT_OK:
     "perc.ui.admin.configcatalog@Redacted configuration catalog exported ({0} entries).",
   CONFIG_EXPORT_ERROR: "perc.ui.admin.configcatalog@Configuration catalog export failed.",
+  CONFIG_IMPORT: "perc.ui.admin.configcatalog@Import JSON",
+  CONFIG_IMPORT_TITLE: "perc.ui.admin.configcatalog@Import configuration JSON",
+  CONFIG_IMPORT_HINT:
+    "perc.ui.admin.configcatalog@Paste a redacted export JSON or choose a file, then preview the diff before applying. Blank or masked (********) secrets are skipped so stored secrets are never overwritten.",
+  CONFIG_IMPORT_PASTE_LABEL: "perc.ui.admin.configcatalog@Paste JSON",
+  CONFIG_IMPORT_PLACEHOLDER:
+    "perc.ui.admin.configcatalog@Paste configuration-catalog-export.json here...",
+  CONFIG_IMPORT_FILE_LABEL: "perc.ui.admin.configcatalog@Choose JSON file",
+  CONFIG_IMPORT_PREVIEW: "perc.ui.admin.configcatalog@Preview diff",
+  CONFIG_IMPORT_PREVIEWING: "perc.ui.admin.configcatalog@Previewing...",
+  CONFIG_IMPORT_APPLY: "perc.ui.admin.configcatalog@Apply changes",
+  CONFIG_IMPORT_CONFIRM: "perc.ui.admin.configcatalog@Confirm apply",
+  CONFIG_IMPORT_APPLYING: "perc.ui.admin.configcatalog@Applying...",
+  CONFIG_IMPORT_CONFIRM_HINT:
+    "perc.ui.admin.configcatalog@Review the diff above. Apply backs up each touched source file, writes the valid changes atomically, and requires a restart for restart-required keys.",
+  CONFIG_IMPORT_CLOSE: "perc.ui.admin.configcatalog@Close import",
+  CONFIG_IMPORT_CANCEL: "perc.ui.admin.configcatalog@Cancel",
+  CONFIG_IMPORT_APPLIED:
+    "perc.ui.admin.configcatalog@Configuration import applied ({0} keys changed).",
+  CONFIG_IMPORT_SUMMARY:
+    "perc.ui.admin.configcatalog@Diff: {0} changed, {1} unchanged, {2} invalid, {3} skipped secret",
+  CONFIG_IMPORT_ERROR: "perc.ui.admin.configcatalog@Configuration import failed.",
+  CONFIG_IMPORT_COL_KEY: "perc.ui.admin.configcatalog@Key",
+  CONFIG_IMPORT_COL_SOURCE: "perc.ui.admin.configcatalog@Source",
+  CONFIG_IMPORT_COL_CURRENT: "perc.ui.admin.configcatalog@Current value",
+  CONFIG_IMPORT_COL_PROPOSED: "perc.ui.admin.configcatalog@Proposed value",
+  CONFIG_IMPORT_COL_STATUS: "perc.ui.admin.configcatalog@Status",
+  CONFIG_IMPORT_COL_RESTART: "perc.ui.admin.configcatalog@Restart",
+  CONFIG_IMPORT_COL_ERROR: "perc.ui.admin.configcatalog@Validation",
+  CONFIG_IMPORT_NO_ROWS: "perc.ui.admin.configcatalog@No entries found in the import payload.",
+  CONFIG_IMPORT_BACKUPS: "perc.ui.admin.configcatalog@Backups: {0}",
 } as const;

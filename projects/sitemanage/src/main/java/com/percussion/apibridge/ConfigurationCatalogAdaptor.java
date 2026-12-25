@@ -19,6 +19,9 @@ package com.percussion.apibridge;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogExport;
+import com.percussion.rest.configcatalog.ConfigurationCatalogImportRequest;
+import com.percussion.rest.configcatalog.ConfigurationCatalogImportResult;
+import com.percussion.rest.configcatalog.ConfigurationCatalogImportRow;
 import com.percussion.rest.configcatalog.IConfigurationCatalogAdaptor;
 import com.percussion.security.xml.PSSecureXMLUtils;
 import com.percussion.security.xml.PSXmlSecurityOptions;
@@ -37,7 +40,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -93,6 +99,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
 
   static final String ACTION_UPDATE = "UPDATE";
   static final String ACTION_ROLLBACK = "ROLLBACK";
+  static final String ACTION_IMPORT = "IMPORT";
 
   /** Audit record for one catalog change. Old/new values are ALWAYS masked for secrets. */
   record ConfigurationChangeAudit(
@@ -105,6 +112,17 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       String timestamp,
       boolean restartRequired,
       String backupFileName) {}
+
+  /** Planned import row: the wire row plus the normalized value to write (null unless CHANGED). */
+  private record ImportPlan(
+      ConfigurationCatalog.Definition definition,
+      ConfigurationCatalogImportRow row,
+      String normalizedValue,
+      String oldRaw) {}
+
+  /** One staged source-file rewrite for an import apply (bytes computed before any write). */
+  private record PendingWrite(
+      String sourceFile, Path target, Path backup, byte[] priorBytes, byte[] newBytes) {}
 
   private final BooleanSupplier readChecker;
   private final BooleanSupplier adminChecker;
@@ -198,6 +216,274 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         ConfigurationCatalogExport.SCHEMA_VERSION,
         Instant.now(clock).toString(),
         entries == null ? List.of() : List.copyOf(entries));
+  }
+
+  @Override
+  public ConfigurationCatalogImportResult importEntries(
+      ConfigurationCatalogImportRequest request) {
+    // Admin-only, fail-closed: RBAC runs before the payload is inspected so a non-Admin caller
+    // always gets 403 and cannot probe payload shape or key existence.
+    requireWriteAccess();
+    if (request == null) {
+      throw new IllegalArgumentException("Import payload is required");
+    }
+    String schemaVersion =
+        StringUtils.isBlank(request.getSchemaVersion())
+            ? ConfigurationCatalogExport.SCHEMA_VERSION
+            : request.getSchemaVersion().trim();
+    if (!ConfigurationCatalogExport.SCHEMA_VERSION.equals(schemaVersion)) {
+      throw new IllegalArgumentException(
+          "Unsupported schemaVersion '"
+              + schemaVersion
+              + "': expected "
+              + ConfigurationCatalogExport.SCHEMA_VERSION);
+    }
+    List<ConfigurationCatalogEntry> entries = request.getEntries();
+    if (entries == null) {
+      throw new IllegalArgumentException("Import payload must include entries");
+    }
+    boolean dryRun = request.isDryRunEnabled();
+    Map<String, String> xmlValues = configXmlLookup.get();
+    List<ImportPlan> plans = new ArrayList<>(entries.size());
+    Set<String> seenKeys = new HashSet<>();
+    for (ConfigurationCatalogEntry entry : entries) {
+      String key = entry != null ? StringUtils.trimToNull(entry.getKey()) : null;
+      if (key == null) {
+        throw new IllegalArgumentException("Import entry is missing a key");
+      }
+      if (!seenKeys.add(key)) {
+        throw new IllegalArgumentException(
+            "Duplicate configuration key in import payload: '" + key + "'");
+      }
+      plans.add(planImportRow(key, entry.getCurrentValue(), xmlValues));
+    }
+
+    int changed = 0;
+    int unchanged = 0;
+    int invalid = 0;
+    int skipped = 0;
+    List<String> restartRequiredKeys = new ArrayList<>();
+    List<ImportPlan> applicable = new ArrayList<>();
+    List<String> blockingKeys = new ArrayList<>();
+    for (ImportPlan plan : plans) {
+      String status = plan.row().getStatus();
+      if (ConfigurationCatalogImportRow.STATUS_CHANGED.equals(status)) {
+        changed++;
+        applicable.add(plan);
+        if (Boolean.TRUE.equals(plan.row().getRestartRequired())) {
+          restartRequiredKeys.add(plan.row().getKey());
+        }
+      } else if (ConfigurationCatalogImportRow.STATUS_UNCHANGED.equals(status)) {
+        unchanged++;
+      } else if (ConfigurationCatalogImportRow.STATUS_SKIPPED_SECRET.equals(status)) {
+        skipped++;
+      } else {
+        // INVALID or UNKNOWN_KEY — blocks an apply; never written.
+        invalid++;
+        blockingKeys.add(plan.row().getKey());
+      }
+    }
+
+    List<String> backupFileNames = List.of();
+    int appliedCount = 0;
+    if (!dryRun) {
+      // All-or-nothing apply: any invalid/unknown row rejects the whole payload (nothing written).
+      if (!blockingKeys.isEmpty()) {
+        throw new IllegalArgumentException(
+            "Import rejected: invalid entries for " + String.join(", ", blockingKeys));
+      }
+      backupFileNames = applyImport(applicable);
+      appliedCount = applicable.size();
+    }
+
+    ConfigurationCatalogImportResult result = new ConfigurationCatalogImportResult();
+    result.setDryRun(dryRun);
+    result.setSchemaVersion(schemaVersion);
+    result.setApplied(!dryRun);
+    result.setChangedCount(changed);
+    result.setUnchangedCount(unchanged);
+    result.setInvalidCount(invalid);
+    result.setSkippedCount(skipped);
+    result.setAppliedCount(appliedCount);
+    result.setRestartRequiredKeys(restartRequiredKeys);
+    result.setBackupFileNames(backupFileNames);
+    result.setRows(plans.stream().map(ImportPlan::row).toList());
+    return result;
+  }
+
+  /** Validate one imported key and build its diff/validation row (never leaks raw secrets). */
+  private ImportPlan planImportRow(
+      String key, String proposedRaw, Map<String, String> xmlValues) {
+    ConfigurationCatalog.Definition definition = ConfigurationCatalog.findByKey(key);
+    ConfigurationCatalogImportRow row = new ConfigurationCatalogImportRow();
+    row.setKey(key);
+    if (definition == null) {
+      row.setStatus(ConfigurationCatalogImportRow.STATUS_UNKNOWN_KEY);
+      row.setRestartRequired(false);
+      row.setValidationError("Unknown configuration key '" + key + "'");
+      return new ImportPlan(null, row, null, null);
+    }
+    boolean secret = ConfigurationCatalog.isSecret(definition);
+    String oldRaw = rawValue(key, xmlValues);
+    row.setSourceFile(definition.sourceFile());
+    row.setRestartRequired(definition.restartRequired());
+    row.setCurrentValue(ConfigurationCatalog.maskValue(oldRaw, secret));
+    // Secret sentinel guardrail: blank or the mask keeps the stored secret — the mask string
+    // is never persisted as a real secret and the row never echoes the raw value.
+    if (secret
+        && (proposedRaw == null
+            || proposedRaw.isBlank()
+            || ConfigurationCatalogEntry.MASKED_VALUE.equals(proposedRaw.trim()))) {
+      row.setStatus(ConfigurationCatalogImportRow.STATUS_SKIPPED_SECRET);
+      row.setProposedValue(ConfigurationCatalogEntry.MASKED_VALUE);
+      return new ImportPlan(definition, row, null, oldRaw);
+    }
+    String normalized;
+    try {
+      normalized = ConfigurationCatalog.validateAndNormalize(definition, proposedRaw);
+    } catch (IllegalArgumentException e) {
+      row.setStatus(ConfigurationCatalogImportRow.STATUS_INVALID);
+      row.setProposedValue(
+          secret
+              ? ConfigurationCatalogEntry.MASKED_VALUE
+              : (proposedRaw == null ? "" : proposedRaw.trim()));
+      row.setValidationError(e.getMessage());
+      return new ImportPlan(definition, row, null, oldRaw);
+    }
+    row.setProposedValue(ConfigurationCatalog.maskValue(normalized, secret));
+    String currentNormalized = oldRaw == null ? "" : oldRaw.trim();
+    if (currentNormalized.equals(normalized)) {
+      row.setStatus(ConfigurationCatalogImportRow.STATUS_UNCHANGED);
+      return new ImportPlan(definition, row, null, oldRaw);
+    }
+    row.setStatus(ConfigurationCatalogImportRow.STATUS_CHANGED);
+    return new ImportPlan(definition, row, normalized, oldRaw);
+  }
+
+  /**
+   * Apply all CHANGED import rows: stage every touched source file (compute bytes first), take a
+   * timestamped backup of each before writing, atomic-write each with best-effort restore of
+   * already-written files on failure, then update live values, pending-restart keys, and the
+   * masked audit log. Returns the backup file names (never absolute paths).
+   */
+  private List<String> applyImport(List<ImportPlan> applicable) {
+    if (applicable.isEmpty()) {
+      return List.of();
+    }
+    try {
+      Map<String, List<ImportPlan>> bySource = new LinkedHashMap<>();
+      for (ImportPlan plan : applicable) {
+        bySource
+            .computeIfAbsent(plan.definition().sourceFile(), k -> new ArrayList<>())
+            .add(plan);
+      }
+      List<PendingWrite> staged = new ArrayList<>();
+      for (Map.Entry<String, List<ImportPlan>> group : bySource.entrySet()) {
+        List<ImportPlan> filePlans = group.getValue();
+        Path target = targetPathFor(filePlans.get(0).definition());
+        byte[] priorBytes = Files.isRegularFile(target) ? Files.readAllBytes(target) : null;
+        byte[] newBytes = buildImportedFileBytes(target, filePlans);
+        staged.add(new PendingWrite(group.getKey(), target, null, priorBytes, newBytes));
+      }
+      List<PendingWrite> writes = new ArrayList<>();
+      for (PendingWrite pending : staged) {
+        Path backup = ConfigurationCatalogFileStore.backup(pending.target(), clock);
+        writes.add(
+            new PendingWrite(
+                pending.sourceFile(),
+                pending.target(),
+                backup,
+                pending.priorBytes(),
+                pending.newBytes()));
+      }
+      List<PendingWrite> written = new ArrayList<>();
+      try {
+        for (PendingWrite write : writes) {
+          ConfigurationCatalogFileStore.atomicWrite(
+              write.target(), write.newBytes(), write.backup());
+          written.add(write);
+        }
+      } catch (IOException | RuntimeException e) {
+        restoreWritten(written);
+        throw e;
+      }
+      Map<String, String> backupNameBySource = new HashMap<>();
+      List<String> backupFileNames = new ArrayList<>();
+      for (PendingWrite write : writes) {
+        if (write.backup() != null) {
+          String name = write.backup().getFileName().toString();
+          backupFileNames.add(name);
+          backupNameBySource.put(write.sourceFile(), name);
+        }
+      }
+      for (ImportPlan plan : applicable) {
+        String changedKey = plan.row().getKey();
+        boolean secret = ConfigurationCatalog.isSecret(plan.definition());
+        applyLiveValue(changedKey, plan.normalizedValue());
+        if (plan.definition().restartRequired()) {
+          pendingRestartKeys.add(changedKey);
+        }
+        audit(
+            new ConfigurationChangeAudit(
+                actor(),
+                changedKey,
+                plan.definition().sourceFile(),
+                ACTION_IMPORT,
+                maskedForAudit(plan.oldRaw(), secret),
+                maskedForAudit(plan.normalizedValue(), secret),
+                Instant.now(clock).toString(),
+                plan.definition().restartRequired(),
+                backupNameBySource.get(plan.definition().sourceFile())));
+      }
+      return backupFileNames;
+    } catch (IOException e) {
+      log.error("Failed to apply configuration import: {}", e.getMessage());
+      throw new WebApplicationException(
+          "Failed to apply configuration import: " + e.getMessage(),
+          e,
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /**
+   * Build the new bytes for one source file from all of its CHANGED import plans (pure; no file
+   * is written here so a parse/serialize failure cannot leave a partial apply).
+   */
+  private byte[] buildImportedFileBytes(Path target, List<ImportPlan> plans) throws IOException {
+    if (ConfigurationCatalog.SOURCE_CONFIG_XML.equals(plans.get(0).definition().sourceFile())) {
+      if (!Files.isRegularFile(target)) {
+        throw new IOException("config.xml not found at " + target.getFileName());
+      }
+      Document doc = parseXml(target);
+      for (ImportPlan plan : plans) {
+        applyToXml(doc, plan.definition(), plan.normalizedValue());
+      }
+      return documentToBytes(doc);
+    }
+    PSProperties properties =
+        Files.isRegularFile(target) ? new PSProperties(target.toString()) : new PSProperties();
+    for (ImportPlan plan : plans) {
+      properties.setProperty(plan.row().getKey(), plan.normalizedValue());
+    }
+    return ConfigurationCatalogFileStore.toBytes(properties);
+  }
+
+  /** Best-effort restore of files already written when a later file write fails mid-import. */
+  private void restoreWritten(List<PendingWrite> written) {
+    for (PendingWrite write : written) {
+      try {
+        if (write.priorBytes() == null) {
+          Files.deleteIfExists(write.target());
+        } else {
+          ConfigurationCatalogFileStore.atomicWrite(write.target(), write.priorBytes(), null);
+        }
+      } catch (IOException restoreFailure) {
+        log.error(
+            "Failed to restore {} after an import failure: {}",
+            write.target().getFileName(),
+            restoreFailure.getMessage());
+      }
+    }
   }
 
   @Override

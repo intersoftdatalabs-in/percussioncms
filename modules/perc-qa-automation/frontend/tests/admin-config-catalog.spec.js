@@ -16,7 +16,8 @@
  */
 
 /**
- * Admin Configuration Catalog (read-only Server/JVM browser, #9029 Slice 1).
+ * Admin Configuration Catalog (Server/JVM catalog browser, typed edits, redacted export, and
+ * redacted import dry-run diff & apply — #9029).
  *
  * Surface-filtered only — not full suite:
  *   npm run test:surface -- --path tests/admin-config-catalog.spec.js
@@ -452,6 +453,307 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(page.getByTestId("config-export-success")).toHaveCount(0);
     await expect(page.getByTestId("config-export-button")).toBeEnabled();
     await expect(page.getByTestId("config-catalog-table")).toBeVisible();
+  });
+
+  test("Admin can preview a redacted import diff, apply valid changes, skip masked secrets, and restore (#9120)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => {
+      consoleErrors.push(String(err));
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+    consoleErrors.length = 0;
+
+    // Read the live responseCloseDelay value via the API so the import proposes a real
+    // live-reload change (never a restart-required key, so the cell stays clean).
+    const currentResponse = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/responseCloseDelay`,
+    );
+    expect(currentResponse.ok()).toBeTruthy();
+    const currentBody = await currentResponse.json();
+    const currentEntry = currentBody.ConfigurationCatalogEntry ?? currentBody;
+    const currentDelay = String(
+      currentEntry.currentValue ?? currentEntry.defaultValue ?? "10",
+    );
+    const proposedDelay = currentDelay === "25" ? "30" : "25";
+
+    // 1. Dry-run preview: valid change + invalid value + masked secret sentinel. The server
+    //    returns typed rows, hides apply (invalid row), and never modifies the live value.
+    const previewPayload = {
+      schemaVersion: "1",
+      exportedAt: new Date().toISOString(),
+      entries: [
+        { key: "responseCloseDelay", currentValue: proposedDelay },
+        { key: "bindPort", currentValue: "70000" },
+        { key: "auth.mail.password", secret: true, currentValue: "********" },
+      ],
+    };
+    await page.getByTestId("config-import-button").click();
+    await expect(page.getByTestId("config-import-panel")).toBeVisible();
+    await page
+      .getByTestId("config-import-textarea")
+      .fill(JSON.stringify(previewPayload, null, 2));
+    await page.getByTestId("config-import-preview-button").click();
+
+    await expect(page.getByTestId("config-import-diff-table")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      page.getByTestId("config-import-status-responseCloseDelay"),
+    ).toContainText("CHANGED");
+    await expect(page.getByTestId("config-import-status-bindPort")).toContainText(
+      "INVALID",
+    );
+    await expect(page.getByTestId("config-import-validation-bindPort")).toContainText(
+      "bindPort",
+    );
+    await expect(
+      page.getByTestId("config-import-status-auth.mail.password"),
+    ).toContainText("SKIPPED_SECRET");
+    await expect(
+      page.getByTestId("config-import-current-auth.mail.password"),
+    ).toContainText(/\*{8}|Not set/);
+    await expect(
+      page.getByTestId("config-import-proposed-auth.mail.password"),
+    ).toContainText("********");
+    await expect(page.getByTestId("config-import-apply-button")).toHaveCount(0);
+
+    const afterPreview = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/responseCloseDelay`,
+    );
+    const afterPreviewBody = await afterPreview.json();
+    const afterPreviewEntry =
+      afterPreviewBody.ConfigurationCatalogEntry ?? afterPreviewBody;
+    expect(
+      String(afterPreviewEntry.currentValue ?? afterPreviewEntry.defaultValue ?? "10"),
+    ).toBe(currentDelay);
+
+    await page.screenshot({
+      path: path.join(__dirname, "..", "test-results", "live-proof-9120-config-import-preview.png"),
+    });
+
+    // 2. Clean preview: only the valid live-reload change + the masked secret sentinel.
+    const cleanPayload = {
+      schemaVersion: "1",
+      exportedAt: previewPayload.exportedAt,
+      entries: [
+        { key: "responseCloseDelay", currentValue: proposedDelay },
+        { key: "auth.mail.password", secret: true, currentValue: "********" },
+      ],
+    };
+    await page
+      .getByTestId("config-import-textarea")
+      .fill(JSON.stringify(cleanPayload, null, 2));
+    await page.getByTestId("config-import-preview-button").click();
+    await expect(
+      page.getByTestId("config-import-status-responseCloseDelay"),
+    ).toContainText("CHANGED", { timeout: 20_000 });
+    await expect(
+      page.getByTestId("config-import-status-auth.mail.password"),
+    ).toContainText("SKIPPED_SECRET");
+    await expect(page.getByTestId("config-import-apply-button")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    // Baseline the secret entry before the apply so we can prove the masked sentinel was not
+    // persisted as a real secret (a configured flag flip or raw value would be a defect).
+    const secretBaselineResponse = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/auth.mail.password`,
+    );
+    expect(secretBaselineResponse.ok()).toBeTruthy();
+    const secretBaselineBody = await secretBaselineResponse.json();
+    const secretBaseline =
+      secretBaselineBody.ConfigurationCatalogEntry ?? secretBaselineBody;
+
+    // 3. Apply with the explicit second confirmation; backups are reported, the catalog reloads
+    //    with the new live value, and the secret state is unchanged (mask never persisted).
+    await page.getByTestId("config-import-apply-button").click();
+    await expect(page.getByTestId("config-import-confirm-hint")).toBeVisible();
+    await page.getByTestId("config-import-confirm-button").click();
+    await expect(page.getByTestId("config-import-success")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-import-backups")).toContainText(".bak.");
+    await page.getByTestId("config-import-close").click();
+
+    await page.getByTestId("config-search-input").fill("responseCloseDelay");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-responseCloseDelay")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      page.getByTestId("config-current-responseCloseDelay"),
+    ).toContainText(proposedDelay);
+
+    const secretResponse = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/auth.mail.password`,
+    );
+    expect(secretResponse.ok()).toBeTruthy();
+    const secretBody = await secretResponse.json();
+    const secretEntry = secretBody.ConfigurationCatalogEntry ?? secretBody;
+    expect(secretEntry.secretConfigured).toBe(secretBaseline.secretConfigured);
+    expect(secretEntry.currentValue ?? null).toBe(secretBaseline.currentValue ?? null);
+    if (secretEntry.secretConfigured) {
+      expect(secretEntry.currentValue).toBe("********");
+    } else {
+      expect(secretEntry.currentValue ?? null).toBeNull();
+    }
+
+    await page.screenshot({
+      path: path.join(__dirname, "..", "test-results", "live-proof-9120-config-import-applied.png"),
+    });
+
+    // 4. Restore the cell: roll back the responseCloseDelay source-file backup taken at apply.
+    await page.getByTestId("config-inspect-responseCloseDelay").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-rollback-button").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-edit-input")).toHaveValue(currentDelay, {
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("import apply updates the pending-restart banner from the server result (#9120)", async ({
+    page,
+  }) => {
+    let calls = 0;
+    await page.route("**/configcatalog/import", async (route) => {
+      calls += 1;
+      const body = JSON.parse(route.request().postData() || "{}");
+      const req = body.ConfigurationCatalogImportRequest ?? body;
+      const dryRun = req.dryRun !== false;
+      const rows = [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "9992",
+          proposedValue: "8080",
+          status: "CHANGED",
+          restartRequired: true,
+        },
+        {
+          key: "auth.mail.password",
+          sourceFile: "server.properties",
+          currentValue: "********",
+          proposedValue: "********",
+          status: "SKIPPED_SECRET",
+          restartRequired: true,
+        },
+      ];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ConfigurationCatalogImportResult: {
+            dryRun,
+            schemaVersion: "1",
+            applied: !dryRun,
+            changedCount: 1,
+            unchangedCount: 0,
+            invalidCount: 0,
+            skippedCount: 1,
+            appliedCount: dryRun ? 0 : 1,
+            restartRequiredKeys: ["bindPort"],
+            backupFileNames: dryRun
+              ? []
+              : ["server.properties.bak.20261225101530000"],
+            rows,
+          },
+        }),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+    await page.getByTestId("config-import-button").click();
+    await page.getByTestId("config-import-textarea").fill(
+      JSON.stringify({
+        schemaVersion: "1",
+        entries: [
+          { key: "bindPort", currentValue: "8080" },
+          { key: "auth.mail.password", currentValue: "********" },
+        ],
+      }),
+    );
+    await page.getByTestId("config-import-preview-button").click();
+    await expect(page.getByTestId("config-import-diff-table")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      page.getByTestId("config-import-proposed-auth.mail.password"),
+    ).toContainText("********");
+    await page.getByTestId("config-import-apply-button").click();
+    await page.getByTestId("config-import-confirm-button").click();
+    await expect(page.getByTestId("config-import-success")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-pending-restart-banner")).toContainText(
+      "bindPort",
+      { timeout: 20_000 },
+    );
+    await expect(page.getByTestId("config-import-backups")).toContainText(".bak.");
+    expect(calls).toBe(2);
+  });
+
+  test("non-Admin POST /configcatalog/import is rejected with 403 (#9120)", async ({
+    page,
+  }) => {
+    await loginAsEditor(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
+      timeout: 30_000,
+    });
+    const result = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") ||
+        "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) ||
+        meta("_csrf") ||
+        "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const response = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/import`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            ConfigurationCatalogImportRequest: {
+              schemaVersion: "1",
+              dryRun: true,
+              entries: [{ key: "bindPort", currentValue: "8080" }],
+            },
+          }),
+        },
+      );
+      return { status: response.status, text: await response.text() };
+    }, BASE_URL);
+    // The platform-wide PSRestApiAuthFilter rejects non-Admin REST callers with a 404
+    // (default-error page) before the resource runs, while the resource/adaptor itself is
+    // Admin-only and answers 403 (unit-tested in ConfigurationCatalogAdaptorImportTest). Either
+    // way a non-Admin POST can never import: assert a hard denial, never a 2xx/400.
+    expect([403, 404]).toContain(result.status);
+    expect(result.text).not.toContain("ConfigurationCatalogImportResult");
   });
 
   test("non-Admin never mounts the configuration tab", async ({ page }) => {

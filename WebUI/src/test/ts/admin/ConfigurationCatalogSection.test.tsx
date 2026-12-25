@@ -36,6 +36,7 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     updateConfigurationCatalogEntry: vi.fn(),
     rollbackConfigurationCatalogEntry: vi.fn(),
     exportRedactedConfigurationCatalog: vi.fn(),
+    importConfigurationCatalog: vi.fn(),
   };
 });
 
@@ -44,6 +45,7 @@ const mockedGet = vi.mocked(configApi.getConfigurationCatalogEntry);
 const mockedUpdate = vi.mocked(configApi.updateConfigurationCatalogEntry);
 const mockedRollback = vi.mocked(configApi.rollbackConfigurationCatalogEntry);
 const mockedExport = vi.mocked(configApi.exportRedactedConfigurationCatalog);
+const mockedImport = vi.mocked(configApi.importConfigurationCatalog);
 
 const PORT = {
   key: "bindPort",
@@ -364,6 +366,214 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       (screen.getByTestId("config-export-button") as HTMLButtonElement).disabled,
     ).toBe(false);
     // The browsable catalog stays mounted — an export failure must not blank the section.
+    expect(screen.getByTestId("config-catalog-table")).toBeDefined();
+  });
+
+  const IMPORT_JSON = JSON.stringify({
+    schemaVersion: "1",
+    exportedAt: "2026-01-02T03:04:05Z",
+    entries: [
+      { key: "bindPort", currentValue: "8080" },
+      { key: "auth.mail.password", secret: true, currentValue: "********" },
+      { key: "requireHTTPS", currentValue: "maybe" },
+    ],
+  });
+
+  it("import preview calls the dry-run API, renders diff rows, and hides apply when rows are invalid (#9120)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedImport.mockResolvedValue({
+      dryRun: true,
+      schemaVersion: "1",
+      applied: false,
+      changedCount: 1,
+      unchangedCount: 0,
+      invalidCount: 1,
+      skippedCount: 1,
+      appliedCount: 0,
+      restartRequiredKeys: ["bindPort"],
+      backupFileNames: [],
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "9992",
+          proposedValue: "8080",
+          status: "CHANGED",
+          restartRequired: true,
+        },
+        {
+          key: "auth.mail.password",
+          sourceFile: "server.properties",
+          currentValue: "********",
+          proposedValue: "********",
+          status: "SKIPPED_SECRET",
+          restartRequired: true,
+        },
+        {
+          key: "requireHTTPS",
+          sourceFile: "server.properties",
+          currentValue: "false",
+          proposedValue: "maybe",
+          status: "INVALID",
+          restartRequired: true,
+          validationError: "Invalid value for 'requireHTTPS': must be true, false, yes, or no",
+        },
+      ],
+    });
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    expect(screen.queryByTestId("config-import-panel")).toBeNull();
+    fireEvent.click(screen.getByTestId("config-import-button"));
+    expect(screen.getByTestId("config-import-panel")).toBeDefined();
+    fireEvent.change(screen.getByTestId("config-import-textarea"), {
+      target: { value: IMPORT_JSON },
+    });
+    fireEvent.click(screen.getByTestId("config-import-preview-button"));
+
+    await screen.findByTestId("config-import-diff-table");
+    expect(mockedImport).toHaveBeenCalledWith(
+      {
+        schemaVersion: "1",
+        exportedAt: "2026-01-02T03:04:05Z",
+        entries: [
+          { key: "bindPort", currentValue: "8080" },
+          { key: "auth.mail.password", currentValue: "********" },
+          { key: "requireHTTPS", currentValue: "maybe" },
+        ],
+      },
+      true,
+    );
+    expect(screen.getByTestId("config-import-status-bindPort").textContent).toBe("CHANGED");
+    expect(screen.getByTestId("config-import-status-auth.mail.password").textContent).toBe(
+      "SKIPPED_SECRET",
+    );
+    expect(screen.getByTestId("config-import-proposed-auth.mail.password").textContent).toBe(
+      "********",
+    );
+    expect(screen.getByTestId("config-import-status-requireHTTPS").textContent).toBe("INVALID");
+    expect(screen.getByTestId("config-import-validation-requireHTTPS").textContent).toContain(
+      "requireHTTPS",
+    );
+    expect(screen.getByTestId("config-import-summary").textContent).toMatch(
+      /1 changed, 0 unchanged, 1 invalid, 1 skipped secret/,
+    );
+    expect(screen.queryByTestId("config-import-apply-button")).toBeNull();
+  });
+
+  it("import apply requires explicit confirmation and updates the pending-restart banner (#9120)", async () => {
+    const applyJson = JSON.stringify({
+      schemaVersion: "1",
+      entries: [{ key: "bindPort", currentValue: "8080" }],
+    });
+    mockedList.mockResolvedValue([PORT]);
+    mockedImport
+      .mockResolvedValueOnce({
+        dryRun: true,
+        schemaVersion: "1",
+        applied: false,
+        changedCount: 1,
+        unchangedCount: 0,
+        invalidCount: 0,
+        skippedCount: 0,
+        appliedCount: 0,
+        restartRequiredKeys: ["bindPort"],
+        backupFileNames: [],
+        rows: [
+          {
+            key: "bindPort",
+            sourceFile: "server.properties",
+            currentValue: "9992",
+            proposedValue: "8080",
+            status: "CHANGED",
+            restartRequired: true,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        dryRun: false,
+        schemaVersion: "1",
+        applied: true,
+        changedCount: 1,
+        unchangedCount: 0,
+        invalidCount: 0,
+        skippedCount: 0,
+        appliedCount: 1,
+        restartRequiredKeys: ["bindPort"],
+        backupFileNames: ["server.properties.bak.20261225101530000"],
+        rows: [
+          {
+            key: "bindPort",
+            sourceFile: "server.properties",
+            currentValue: "9992",
+            proposedValue: "8080",
+            status: "CHANGED",
+            restartRequired: true,
+          },
+        ],
+      });
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+    fireEvent.click(screen.getByTestId("config-import-button"));
+    fireEvent.change(screen.getByTestId("config-import-textarea"), {
+      target: { value: applyJson },
+    });
+    fireEvent.click(screen.getByTestId("config-import-preview-button"));
+    await screen.findByTestId("config-import-apply-button");
+
+    fireEvent.click(screen.getByTestId("config-import-apply-button"));
+    expect(screen.getByTestId("config-import-confirm-button")).toBeDefined();
+    expect(screen.getByTestId("config-import-confirm-hint").textContent).toMatch(/atomically/);
+    expect(mockedImport).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("config-pending-restart-banner")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("config-import-confirm-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-import-success").textContent).toMatch(/1 keys changed/),
+    );
+    expect(mockedImport).toHaveBeenNthCalledWith(
+      2,
+      {
+        schemaVersion: "1",
+        entries: [{ key: "bindPort", currentValue: "8080" }],
+      },
+      false,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("config-pending-restart-banner").textContent).toContain("bindPort"),
+    );
+    expect(screen.getByTestId("config-import-backups").textContent).toContain(
+      "server.properties.bak.",
+    );
+    expect(screen.queryByTestId("config-import-error")).toBeNull();
+  });
+
+  it("import surfaces malformed JSON locally and server failures inline while keeping the catalog mounted (#9120)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedImport.mockRejectedValueOnce(
+      new ConfigurationCatalogValidationError("Import rejected: invalid entries for requireHTTPS"),
+    );
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+    fireEvent.click(screen.getByTestId("config-import-button"));
+
+    fireEvent.change(screen.getByTestId("config-import-textarea"), {
+      target: { value: "not json" },
+    });
+    fireEvent.click(screen.getByTestId("config-import-preview-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-import-error").textContent).toMatch(/not valid JSON/),
+    );
+    expect(mockedImport).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("config-import-textarea"), {
+      target: { value: IMPORT_JSON },
+    });
+    fireEvent.click(screen.getByTestId("config-import-preview-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-import-error").textContent).toMatch(/Import rejected/),
+    );
+    expect(screen.queryByTestId("config-import-diff-table")).toBeNull();
     expect(screen.getByTestId("config-catalog-table")).toBeDefined();
   });
 
