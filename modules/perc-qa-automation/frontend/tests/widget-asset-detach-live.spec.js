@@ -97,6 +97,9 @@ test.describe("Widget asset promote/detach live copy semantics (#9099)", () => {
       page.on("pageerror", (err) => consoleErrors.push(String(err)));
 
       await loginAsAdmin(page);
+      // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #9099,
+      // same precedent as #5946) — best-effort SPA mount for the CSRF meta tags; login already
+      // authenticated, and token extraction below fails loudly if the shell never mounted.
       await page.goto(`${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=home`, {
         waitUntil: "domcontentloaded",
       }).catch(() => {});
@@ -202,6 +205,9 @@ test.describe("Widget asset promote/detach live copy semantics (#9099)", () => {
         // field set back. The legacy assetmanagement asset-save endpoint 500s on a
         // round-tripped loaded asset (revision/checkout semantics), while the editor
         // fields contract is what the UI actually saves through.
+        // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #9099,
+        // same precedent as #5946) — best-effort checkout; assets created by this spec are already
+        // checked out to Admin, and the fields PUT below fails loudly if checkout really is required.
         await api("post", `/Rhythmyx/rest/editor/items/${encodeURIComponent(assetId)}/checkout`, {}).catch(
           () => null,
         );
