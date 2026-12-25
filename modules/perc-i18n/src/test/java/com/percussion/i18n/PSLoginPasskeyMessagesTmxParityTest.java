@@ -98,7 +98,9 @@ public class PSLoginPasskeyMessagesTmxParityTest {
               "Sign in with a passkey",
               Map.ofEntries(
                   Map.entry("de", "Melden Sie sich mit einem Passkey an"),
-                  Map.entry("it", "Accedi con una passkey"))),
+                  Map.entry("fr", "Connectez-vous avec une clé d'accès"),
+                  Map.entry("it", "Accedi con una passkey"),
+                  Map.entry("zh-cn", "使用密钥登录"))),
           Map.entry(
               "Waiting for passkey…",
               Map.ofEntries(Map.entry("ja-jp", "パスキーを待っています…"))),
