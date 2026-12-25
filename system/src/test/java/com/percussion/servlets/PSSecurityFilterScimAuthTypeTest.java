@@ -71,8 +71,17 @@ public class PSSecurityFilterScimAuthTypeTest {
   public void scimPathDetectionIsExact() {
     assertTrue(PSSecurityFilter.isScimProvisioningRequest("/services/scim/v2/Users"));
     assertTrue(PSSecurityFilter.isScimProvisioningRequest("/services/scim/v2"));
+    assertTrue(PSSecurityFilter.isScimProvisioningRequest("/services/scim/v2/"));
     assertFalse(PSSecurityFilter.isScimProvisioningRequest("/services/scim/v2x/Users"));
     assertFalse(PSSecurityFilter.isScimProvisioningRequest("/services/scim/admin/config"));
     assertFalse(PSSecurityFilter.isScimProvisioningRequest(null));
+  }
+
+  @Test
+  public void scimPathDetectionIsCaseSensitive() throws Exception {
+    // Aligned with PSRestApiAuthFilter and the case-sensitive SCIM JAX-RS resource paths (#9149).
+    assertFalse(PSSecurityFilter.isScimProvisioningRequest("/services/SCIM/v2/Users"));
+    assertFalse(PSSecurityFilter.isScimProvisioningRequest("/services/Scim/V2"));
+    assertEquals(PSSecurityFilter.AuthType.FORM, authTypeFor("/services/SCIM/v2/Users", "GET"));
   }
 }
