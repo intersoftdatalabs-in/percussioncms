@@ -477,19 +477,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   test("Admin can preview a redacted import diff, apply valid changes, skip masked secrets, and restore (#9120)", async ({
     page,
   }) => {
-    const consoleErrors = [];
-    page.on("pageerror", (err) => {
-      consoleErrors.push(String(err));
-    });
-    page.on("console", (msg) => {
-      if (msg.type() === "error") {
-        consoleErrors.push(msg.text());
-      }
-    });
+    // Full collection from before login (#9138), same scope as the download
+    // test: no time-based clear. Benign login-probe status messages are
+    // filtered by assertQuietConsole at the end, while genuine JS errors
+    // anywhere between login and the restore step fail.
+    const consoleErrors = watchConsole(page);
 
     await loginAsAdmin(page);
     await openConfigurationCatalog(page);
-    consoleErrors.length = 0;
 
     // Read the live responseCloseDelay value via the API so the import proposes a real
     // live-reload change (never a restart-required key, so the cell stays clean).
@@ -643,7 +638,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       timeout: 20_000,
     });
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
-    expect(consoleErrors).toEqual([]);
+    assertQuietConsole(consoleErrors);
   });
 
   test("import apply updates the pending-restart banner from the server result (#9120)", async ({
