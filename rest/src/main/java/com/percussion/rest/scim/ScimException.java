@@ -1,0 +1,72 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.rest.scim;
+
+/**
+ * SCIM provisioning failure carrying the HTTP status, {@code scimType}, and detail that the
+ * resources serialize as a {@link ScimError} body (RFC 7644 section 3.12). Adaptors throw this for
+ * every expected client-visible failure (401 invalid bearer, 404 unknown id, 409 duplicate user,
+ * 400 invalid filter/value/path); unexpected failures surface as 500.
+ */
+public class ScimException extends RuntimeException {
+
+  private final int httpStatus;
+  private final String scimType;
+
+  public ScimException(int httpStatus, String scimType, String detail) {
+    super(detail);
+    this.httpStatus = httpStatus;
+    this.scimType = scimType;
+  }
+
+  public static ScimException unauthenticated() {
+    return new ScimException(401, null, "Bearer token missing, invalid, or SCIM provisioning disabled");
+  }
+
+  public static ScimException notFound(String detail) {
+    return new ScimException(404, null, detail);
+  }
+
+  public static ScimException invalidValue(String detail) {
+    return new ScimException(400, "invalidValue", detail);
+  }
+
+  public static ScimException invalidFilter(String detail) {
+    return new ScimException(400, "invalidFilter", detail);
+  }
+
+  public static ScimException invalidPath(String detail) {
+    return new ScimException(400, "invalidPath", detail);
+  }
+
+  public static ScimException uniqueness(String detail) {
+    return new ScimException(409, "uniqueness", detail);
+  }
+
+  public int getHttpStatus() {
+    return httpStatus;
+  }
+
+  public String getScimType() {
+    return scimType;
+  }
+
+  public ScimError toError() {
+    return new ScimError(httpStatus, scimType, getMessage());
+  }
+}

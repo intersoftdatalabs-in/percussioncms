@@ -1,0 +1,443 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.apibridge;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.percussion.rest.scim.ScimEmail;
+import com.percussion.rest.scim.ScimException;
+import com.percussion.rest.scim.ScimGroup;
+import com.percussion.rest.scim.ScimGroupRef;
+import com.percussion.rest.scim.ScimPatchOp;
+import com.percussion.rest.scim.ScimUser;
+import com.percussion.role.data.PSRole;
+import com.percussion.role.service.impl.PSRoleService;
+import com.percussion.share.data.PSStringWrapper;
+import com.percussion.share.service.exception.PSDataServiceException;
+import com.percussion.user.data.PSRoleList;
+import com.percussion.user.data.PSUser;
+import com.percussion.user.data.PSUserList;
+import com.percussion.user.service.IPSUserService;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * SCIM provisioning against in-memory user/role fakes: bearer authentication, user lifecycle
+ * (create/replace/patch/deactivate/delete with SESSION_VERSION bumps), group membership sync, and
+ * filter/pagination (#9124).
+ */
+@Tag("UnitTest")
+class ScimProvisioningAdaptorTest {
+
+  @TempDir Path tempDir;
+
+  private final Map<String, PSUser> users = new LinkedHashMap<>();
+  private final Set<String> roles = new LinkedHashSet<>();
+  private final Map<String, String> passwords = new LinkedHashMap<>();
+  private final List<String> bumped = new ArrayList<>();
+
+  private ScimConfigStore store;
+  private ScimProvisioningAdaptor adaptor;
+
+  @BeforeEach
+  void setUp() throws Exception {
+    users.clear();
+    roles.clear();
+    roles.add("Editors");
+    roles.add("System");
+    roles.add("Default");
+    passwords.clear();
+    bumped.clear();
+    seedUser("alice", "alice@example.com", List.of("Editors"));
+    seedUser("bob", "bob@example.com", List.of());
+
+    store = new ScimConfigStore(() -> tempDir.resolve("scim-config.json"));
+    store.save(
+        new ScimConfigStore.Config(true, ScimConfigStore.sha256Hex("good-token"), "2026-01-01T00:00:00Z"));
+
+    adaptor =
+        new ScimProvisioningAdaptor(
+            () -> tempDir.resolve("scim-config.json"), fakeUserService(), fakeRoleService(), bumped::add);
+  }
+
+  private void seedUser(String name, String email, List<String> userRoles) {
+    PSUser user = new PSUser();
+    user.setName(name);
+    user.setEmail(email);
+    user.setRoles(new ArrayList<>(userRoles));
+    users.put(name, user);
+  }
+
+  private IPSUserService fakeUserService() throws Exception {
+    IPSUserService service = mock(IPSUserService.class);
+    when(service.getUsers())
+        .thenAnswer(
+            inv -> {
+              PSUserList list = new PSUserList();
+              list.setUsers(new ArrayList<>(users.keySet()));
+              return list;
+            });
+    when(service.getRoles())
+        .thenAnswer(
+            inv -> {
+              PSRoleList list = new PSRoleList();
+              list.setRoles(new ArrayList<>(roles));
+              return list;
+            });
+    when(service.find(any(String.class)))
+        .thenAnswer(
+            inv -> {
+              String name = inv.getArgument(0);
+              PSUser found = users.get(name);
+              if (found == null) {
+                throw new PSDataServiceException("No such user: " + name);
+              }
+              return copy(found);
+            });
+    when(service.create(any(PSUser.class)))
+        .thenAnswer(
+            inv -> {
+              PSUser created = inv.getArgument(0);
+              users.put(created.getName(), copy(created));
+              passwords.put(created.getName(), created.getPassword());
+              return copy(created);
+            });
+    when(service.update(any(PSUser.class)))
+        .thenAnswer(
+            inv -> {
+              PSUser updated = inv.getArgument(0);
+              users.put(updated.getName(), copy(updated));
+              return copy(updated);
+            });
+    when(service.changePassword(any(PSUser.class)))
+        .thenAnswer(
+            inv -> {
+              PSUser change = inv.getArgument(0);
+              passwords.put(change.getName(), change.getPassword());
+              return change;
+            });
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              users.remove(inv.getArgument(0));
+              return null;
+            })
+        .when(service)
+        .delete(any(String.class));
+    when(service.getUsersByRole(any(String.class)))
+        .thenAnswer(
+            inv -> {
+              String role = inv.getArgument(0);
+              PSUserList list = new PSUserList();
+              List<String> members = new ArrayList<>();
+              for (PSUser user : users.values()) {
+                if (user.getRoles() != null
+                    && user.getRoles().stream().anyMatch(r -> r.equalsIgnoreCase(role))) {
+                  members.add(user.getName());
+                }
+              }
+              list.setUsers(members);
+              return list;
+            });
+    return service;
+  }
+
+  private PSRoleService fakeRoleService() throws Exception {
+    PSRoleService service = mock(PSRoleService.class);
+    when(service.create(any(PSRole.class)))
+        .thenAnswer(
+            inv -> {
+              PSRole created = inv.getArgument(0);
+              roles.add(created.getName());
+              return created;
+            });
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              roles.remove(((PSStringWrapper) inv.getArgument(0)).getValue());
+              return null;
+            })
+        .when(service)
+        .delete(any(PSStringWrapper.class));
+    return service;
+  }
+
+  private static PSUser copy(PSUser source) {
+    PSUser copy = new PSUser();
+    copy.setName(source.getName());
+    copy.setEmail(source.getEmail());
+    copy.setRoles(source.getRoles() == null ? null : new ArrayList<>(source.getRoles()));
+    return copy;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Authentication
+  // -------------------------------------------------------------------------------------------
+
+  @Test
+  void validBearerTokenAuthenticates() {
+    adaptor.authenticate("Bearer good-token");
+    adaptor.authenticate("bearer good-token");
+  }
+
+  @Test
+  void missingOrInvalidBearerIs401() {
+    assertEquals(401, assertThrows(ScimException.class, () -> adaptor.authenticate(null)).getHttpStatus());
+    assertEquals(
+        401,
+        assertThrows(ScimException.class, () -> adaptor.authenticate("Bearer wrong")).getHttpStatus());
+    assertEquals(
+        401,
+        assertThrows(ScimException.class, () -> adaptor.authenticate("Basic good-token")).getHttpStatus());
+    assertEquals(
+        401,
+        assertThrows(ScimException.class, () -> adaptor.authenticate("good-token")).getHttpStatus());
+  }
+
+  @Test
+  void disabledProvisioningRejectsEvenValidToken() {
+    store.save(new ScimConfigStore.Config(false, ScimConfigStore.sha256Hex("good-token"), "2026-01-01T00:00:00Z"));
+    assertEquals(
+        401,
+        assertThrows(ScimException.class, () -> adaptor.authenticate("Bearer good-token")).getHttpStatus());
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Users
+  // -------------------------------------------------------------------------------------------
+
+  @Test
+  void createUserGeneratesPasswordAndNeverReturnsIt() {
+    ScimUser body = new ScimUser();
+    body.setUserName("carol");
+    body.setEmails(List.of(new ScimEmail("carol@example.com", "work", Boolean.TRUE)));
+    body.setGroups(List.of(new ScimGroupRef("Editors")));
+
+    ScimUser created = adaptor.createUser(body);
+
+    assertEquals("carol", created.getId());
+    assertEquals("carol@example.com", created.getEmails().get(0).getValue());
+    assertEquals("Editors", created.getGroups().get(0).getValue());
+    assertNull(created.getPassword());
+    assertNotNull(passwords.get("carol"), "CMS create must receive a generated password");
+  }
+
+  @Test
+  void createUserWithoutGroupsFallsBackToDefaultRole() {
+    ScimUser body = new ScimUser();
+    body.setUserName("erin");
+
+    ScimUser created = adaptor.createUser(body);
+
+    assertEquals(1, created.getGroups().size());
+    assertEquals("Default", created.getGroups().get(0).getValue());
+  }
+
+  @Test
+  void createUserWithoutGroupsAndWithoutDefaultRoleUsesFirstNonAdminRole() {
+    roles.remove("Default");
+    roles.add("Admin");
+    ScimUser body = new ScimUser();
+    body.setUserName("frank");
+
+    ScimUser created = adaptor.createUser(body);
+
+    assertEquals("Editors", created.getGroups().get(0).getValue());
+  }
+
+  @Test
+  void createDuplicateUserIs409AndUnknownGroupIs400() {
+    ScimUser duplicate = new ScimUser();
+    duplicate.setUserName("alice");
+    assertEquals(409, assertThrows(ScimException.class, () -> adaptor.createUser(duplicate)).getHttpStatus());
+
+    ScimUser unknownGroup = new ScimUser();
+    unknownGroup.setUserName("dave");
+    unknownGroup.setGroups(List.of(new ScimGroupRef("NoSuchRole")));
+    ScimException error =
+        assertThrows(ScimException.class, () -> adaptor.createUser(unknownGroup));
+    assertEquals(400, error.getHttpStatus());
+    assertEquals("invalidValue", error.getScimType());
+  }
+
+  @Test
+  void getAndListUsersSupportFilterAndPagination() {
+    assertEquals("alice@example.com", adaptor.getUser("alice").getEmails().get(0).getValue());
+    assertEquals(
+        404, assertThrows(ScimException.class, () -> adaptor.getUser("nobody")).getHttpStatus());
+
+    var filtered = adaptor.listUsers("userName eq \"alice\"", 1, 100);
+    assertEquals(1, filtered.getTotalResults());
+    assertEquals("alice", filtered.getResources().get(0).getUserName());
+
+    var page = adaptor.listUsers(null, 2, 1);
+    assertEquals(2, page.getTotalResults());
+    assertEquals(1, page.getResources().size());
+    assertEquals("bob", page.getResources().get(0).getUserName());
+
+    ScimException badFilter =
+        assertThrows(ScimException.class, () -> adaptor.listUsers("userName xx \"alice\"", 1, 100));
+    assertEquals("invalidFilter", badFilter.getScimType());
+  }
+
+  @Test
+  void replaceUserDeactivationBumpsSessionVersion() {
+    ScimUser body = new ScimUser();
+    body.setUserName("alice");
+    body.setActive(Boolean.FALSE);
+    body.setEmails(List.of(new ScimEmail("new@example.com", "work", Boolean.TRUE)));
+
+    ScimUser replaced = adaptor.replaceUser("alice", body);
+
+    assertEquals(List.of("alice"), bumped);
+    assertEquals("new@example.com", replaced.getEmails().get(0).getValue());
+  }
+
+  @Test
+  void patchUserActiveFalseBumpsAndPasswordApplies() {
+    ScimPatchOp deactivate = new ScimPatchOp();
+    deactivate.setOp("replace");
+    deactivate.setPath("active");
+    deactivate.setValue(Boolean.FALSE);
+    ScimPatchOp password = new ScimPatchOp();
+    password.setOp("replace");
+    password.setPath("password");
+    password.setValue("s3cret-new");
+
+    adaptor.patchUser("bob", List.of(deactivate, password));
+
+    assertEquals(List.of("bob"), bumped);
+    assertEquals("s3cret-new", passwords.get("bob"));
+
+    ScimPatchOp bogus = new ScimPatchOp();
+    bogus.setOp("replace");
+    bogus.setPath("bogus");
+    bogus.setValue("x");
+    assertEquals(
+        "invalidPath",
+        assertThrows(ScimException.class, () -> adaptor.patchUser("bob", List.of(bogus))).getScimType());
+  }
+
+  @Test
+  void patchUserNullOperationIs400Not500() {
+    List<ScimPatchOp> ops = new ArrayList<>();
+    ops.add(null);
+    ScimException error = assertThrows(ScimException.class, () -> adaptor.patchUser("bob", ops));
+    assertEquals(400, error.getHttpStatus());
+    assertEquals("invalidValue", error.getScimType());
+  }
+
+  @Test
+  void patchUserGroupsAddMergesInsteadOfReplacing() {
+    roles.add("Authors");
+    ScimPatchOp add = new ScimPatchOp();
+    add.setOp("add");
+    add.setPath("groups");
+    add.setValue(List.of(Map.of("value", "Authors")));
+
+    ScimUser patched = adaptor.patchUser("alice", List.of(add));
+
+    assertEquals(2, patched.getGroups().size());
+    assertTrue(patched.getGroups().stream().anyMatch(g -> g.getValue().equals("Editors")));
+    assertTrue(patched.getGroups().stream().anyMatch(g -> g.getValue().equals("Authors")));
+  }
+
+  @Test
+  void deleteUserBumpsSessionVersionThenDeletes() {
+    adaptor.deleteUser("alice");
+
+    assertEquals(List.of("alice"), bumped);
+    assertEquals(
+        404, assertThrows(ScimException.class, () -> adaptor.getUser("alice")).getHttpStatus());
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Groups
+  // -------------------------------------------------------------------------------------------
+
+  @Test
+  void createGroupSyncsMembers() {
+    ScimGroup body = new ScimGroup();
+    body.setDisplayName("Authors");
+    body.setMembers(List.of(new ScimGroupRef("bob")));
+
+    ScimGroup created = adaptor.createGroup(body);
+
+    assertEquals("Authors", created.getId());
+    assertEquals(1, created.getMembers().size());
+    assertEquals("bob", created.getMembers().get(0).getValue());
+    assertTrue(users.get("bob").getRoles().contains("Authors"));
+  }
+
+  @Test
+  void replaceGroupSyncsMembershipDiff() {
+    ScimGroup body = new ScimGroup();
+    body.setDisplayName("Editors");
+    body.setMembers(List.of(new ScimGroupRef("bob")));
+
+    ScimGroup replaced = adaptor.replaceGroup("Editors", body);
+
+    assertEquals(1, replaced.getMembers().size());
+    assertEquals("bob", replaced.getMembers().get(0).getValue());
+    assertTrue(users.get("bob").getRoles().contains("Editors"));
+  }
+
+  @Test
+  void patchGroupMembersAddAndRemove() {
+    ScimPatchOp add = new ScimPatchOp();
+    add.setOp("add");
+    add.setPath("members");
+    add.setValue(List.of(Map.of("value", "bob")));
+    ScimGroup patched = adaptor.patchGroup("Editors", List.of(add));
+    assertEquals(2, patched.getMembers().size());
+
+    ScimPatchOp remove = new ScimPatchOp();
+    remove.setOp("remove");
+    remove.setPath("members");
+    // Differently-cased IdP values must still match the canonical CMS user name.
+    remove.setValue(List.of(Map.of("value", "ALICE")));
+    patched = adaptor.patchGroup("Editors", List.of(remove));
+    assertEquals(1, patched.getMembers().size());
+    assertEquals("bob", patched.getMembers().get(0).getValue());
+  }
+
+  @Test
+  void deleteGroupRejectsSystemRolesAndUnknownGroups() {
+    assertEquals(
+        400, assertThrows(ScimException.class, () -> adaptor.deleteGroup("System")).getHttpStatus());
+    assertEquals(
+        404, assertThrows(ScimException.class, () -> adaptor.deleteGroup("NoSuch")).getHttpStatus());
+
+    adaptor.deleteGroup("Editors");
+    assertTrue(roles.stream().noneMatch(r -> r.equalsIgnoreCase("Editors")));
+  }
+}

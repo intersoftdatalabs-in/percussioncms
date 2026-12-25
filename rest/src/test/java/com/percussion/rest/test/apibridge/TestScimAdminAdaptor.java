@@ -1,0 +1,56 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.rest.test.apibridge;
+
+import com.percussion.rest.scim.IScimAdminAdaptor;
+import com.percussion.rest.scim.ScimAdminConfig;
+import com.percussion.rest.scim.ScimTokenResult;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Component;
+
+/**
+ * Spring test stub for {@link IScimAdminAdaptor}. Required for ApplicationContext load after
+ * constructor injection on {@code ScimAdminResource} (see rest/AGENTS.md MainTest stubs). Admin
+ * 403 and token persistence live in the sitemanage production adaptor.
+ */
+@Component
+@Lazy
+public class TestScimAdminAdaptor implements IScimAdminAdaptor {
+
+  @Override
+  public ScimAdminConfig getConfig() {
+    return new ScimAdminConfig();
+  }
+
+  @Override
+  public ScimAdminConfig setEnabled(boolean enabled) {
+    ScimAdminConfig config = new ScimAdminConfig();
+    config.setEnabled(enabled);
+    return config;
+  }
+
+  @Override
+  public ScimTokenResult generateToken() {
+    return new ScimTokenResult("test-token", null);
+  }
+
+  @Override
+  public void revokeToken() {
+    // Test stub: no registry to mutate.
+  }
+}

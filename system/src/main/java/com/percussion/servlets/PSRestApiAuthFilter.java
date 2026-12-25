@@ -58,6 +58,14 @@ public class PSRestApiAuthFilter implements ContainerRequestFilter {
   @Override
   public void filter(ContainerRequestContext requestContext) throws IOException {
 
+    // SCIM 2.0 provisioning (#9124) is bearer-token authenticated by the SCIM resources
+    // themselves (hashed token, SCIM 401 error schema) and never carries a CMS Admin
+    // session. Exempt /scim/v2/* here so provisioning clients reach the resources; the
+    // Admin session check below still guards every other REST resource.
+    if (isScimProvisioningPath(requestContext.getUriInfo().getPath(true))) {
+      return;
+    }
+
     String fullrolestr = PSRoleUtilities.getUserRoles();
     boolean auth = false;
     if (fullrolestr != null) {
@@ -85,6 +93,21 @@ public class PSRestApiAuthFilter implements ContainerRequestFilter {
 
       requestContext.abortWith(st.build());
     }
+  }
+
+  /**
+   * Whether the (server-relative, decoded) request path targets the SCIM 2.0 provisioning
+   * endpoints. Package-visible for unit testing.
+   *
+   * @param path JAX-RS path relative to the server address, may be {@code null}
+   * @return {@code true} only for the {@code scim/v2} subtree
+   */
+  static boolean isScimProvisioningPath(String path) {
+    if (path == null) {
+      return false;
+    }
+    String normalized = path.startsWith("/") ? path.substring(1) : path;
+    return normalized.equalsIgnoreCase("scim/v2") || normalized.regionMatches(true, 0, "scim/v2/", 0, 8);
   }
 
   private boolean isPathAllowed(ContainerRequestContext requestContext) {

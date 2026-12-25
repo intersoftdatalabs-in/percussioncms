@@ -566,6 +566,50 @@ NameID/SessionIndex (cross-session single logout); unsigned or unverifiable requ
 never affect another user's session. Local-only sign-out (password/passkey sessions, or
 providers without an SLO endpoint) behaves as before and shows the signed-out page.
 
+## SCIM 2.0 provisioning (`/services/scim/v2/*`)
+
+Enterprise identity providers (Okta, Microsoft Entra ID, and similar) can automate user and
+group lifecycle management — creation, updates, and immediate deprovisioning — against the
+SCIM 2.0 endpoints under `/services/scim/v2/Users` and `/services/scim/v2/Groups`. Provisioning
+is **off by default** and is managed by Administrators in **Admin → SSO Providers → SCIM
+Provisioning**.
+
+| Endpoint | Methods | Purpose |
+|---|---|---|
+| `/services/scim/v2/Users` | `GET` (list/filter), `POST` | Create users; list with `filter`, `startIndex`, and `count`. |
+| `/services/scim/v2/Users/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, fully replace, patch, and deprovision one user. `PATCH` supports `active`, `displayName`, `emails`, `groups`, and `password` operations. |
+| `/services/scim/v2/Groups` | `GET` (list/filter), `POST` | Create groups; list with `filter`, `startIndex`, and `count`. |
+| `/services/scim/v2/Groups/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, replace membership, patch `members`, and delete one group. |
+
+**Mapping.** A SCIM user id is the CMS user name; `groups[].value` entries are CMS role names
+(groups must already exist as roles before users can reference them). Because CMS users must
+belong to at least one role, a group-less SCIM user is assigned the `Default` role when the
+install defines one, otherwise the alphabetically first non-Admin role; normalize membership
+with a follow-up group sync. A SCIM group is a CMS
+role: its `displayName` is the role name and `members[].value` entries are CMS user names
+(members must already exist). The primary SCIM email (`emails`, `type=work`) maps to the CMS
+email address. SCIM passwords are write-only and never returned; users created without a
+password receive a generated CMS password. Supported list filters are equality/`co`/`sw`
+comparisons on `userName`, `displayName`, `id`, and `emails.value` (users) and `displayName`/`id`
+(groups), plus `active eq true/false`. Role names are immutable: a group `displayName` that
+differs from its id is rejected.
+
+**Authentication.** Every `/services/scim/v2/*` request requires
+`Authorization: Bearer <token>`. Unauthenticated or invalid-bearer requests — including when
+provisioning is disabled or no token is configured — return `401` in the SCIM error schema
+(`urn:ietf:params:scim:schemas:core:2.0:Error`); all SCIM errors use that schema. Generate or
+rotate the token in **Admin → SSO Providers → SCIM Provisioning** (the plaintext is shown
+exactly once; only its SHA-256 hash is stored in `rxconfig/Scim/scim-config.json`), copy the
+displayed SCIM base URL (`https://<cms-host>/Rhythmyx/services/scim/v2`) into the IdP, and
+enable provisioning. Rotating or revoking a token takes effect immediately.
+
+**Deprovisioning.** Setting `active=false` (PUT/PATCH) or `DELETE` revokes the user's active
+CMS sessions immediately via a `SESSION_VERSION` bump; `DELETE` additionally deletes the CMS
+user. System groups (`System`, `Default`) cannot be deleted via SCIM. Admin configuration REST:
+`GET`/`PUT /services/scim/admin/config` (enable/disable; Admin-only, session authenticated),
+`POST /services/scim/admin/token` (generate/rotate; plaintext returned once), and
+`DELETE /services/scim/admin/token` (revoke).
+
 ## Related
 
 - [Users, roles & security](id:admin-users-roles)

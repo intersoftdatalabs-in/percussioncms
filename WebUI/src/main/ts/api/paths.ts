@@ -1223,6 +1223,21 @@ export const PATHS = {
   ssoAccountLink(providerId: string, subject: string) {
     return `${SERVICES_ROOT}/sso/account-links/${encodeURIComponent(providerId)}?subject=${encodeURIComponent(subject)}`;
   },
+  /**
+   * Admin SCIM provisioning configuration (#9124, parent #8977).
+   * {@code /services/scim/admin/config} — Admin only; token shown once, stored hashed.
+   */
+  get SCIM_ADMIN_CONFIG() {
+    return `${SERVICES_ROOT}/scim/admin/config`;
+  },
+  /** Admin SCIM bearer-token generate/rotate/revoke (#9124). */
+  get SCIM_ADMIN_TOKEN() {
+    return `${SERVICES_ROOT}/scim/admin/token`;
+  },
+  /** SCIM 2.0 provisioning base URL for identity-provider configuration (#9124). */
+  get SCIM_BASE() {
+    return `${SERVICES_ROOT}/scim/v2`;
+  },
   /** Package Manager CXF JAX-RS endpoints (deployer PSPackageService, #8046 / #8052). */
   get PKGMGT_PACKAGES() {
     return `${SERVICES_ROOT}/pkgmgt/packages.json`;

@@ -155,6 +155,10 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <ref bean="restSsoAccountLinksResource" />
             <!-- #9029 Slice 1 configuration catalog browser (missing → CXF 404) -->
             <ref bean="restConfigurationCatalogResource" />
+            <!-- #9124 SCIM 2.0 provisioning: bearer-token user/group endpoints + Admin config (missing → CXF 404) -->
+            <ref bean="restScimUsersResource" />
+            <ref bean="restScimGroupsResource" />
+            <ref bean="restScimAdminResource" />
         </jaxrs:serviceBeans>
         <jaxrs:extensionMappings>
             <entry key="json" value="application/json" />
@@ -216,6 +220,8 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <!-- #4028 CD-18: PUT /locales/auto-translations wrap or bare array. -->
             <ref bean="autoTranslationRowsJsonReader" />
             <ref bean="jacksonProvider" />
+            <!-- #9124 rewrites application/scim+json bodies to application/json pre-matching -->
+            <ref bean="scimContentTypeFilter" />
             <ref bean="jacksonContextResolver" />
             <ref bean="authorizationFilter" />
         </jaxrs:providers>
@@ -305,6 +311,9 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
     <!-- Jackson 3.x: package moved com.fasterxml.jackson → tools.jackson -->
     <bean id="jacksonProvider" class="tools.jackson.jakarta.rs.json.JacksonJsonProvider">
     </bean>
+
+    <!-- #9124: pre-matching filter rewriting application/scim+json to application/json -->
+    <bean id="scimContentTypeFilter" class="com.percussion.rest.scim.ScimContentTypeFilter" />
 
     <jaxrs:server id="category-jax-rs" address="/categorymanagement">
         <jaxrs:serviceBeans>
