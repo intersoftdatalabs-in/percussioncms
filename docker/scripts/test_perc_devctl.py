@@ -3177,6 +3177,32 @@ class TestQaWithOpenldap(unittest.TestCase):
         self.assertNotIn("QA_LDAP_HOST_PORT=", out)
         self.assertNotIn("LDAP_CONTAINER:", out)
 
+    def test_qa_ldap_configure_dry_run_banner(self):
+        # Issue #9059: suffix-scoped CMS-cell LDAP wiring helper.
+        rc, out = self.runner.run(["qa-ldap-configure"])
+        self.assertEqual(rc, pdc.EXIT_OK)
+        self.assertIn("QA_DETAIL:qa-ldap-configure dry-run plan", out)
+        self.assertIn("cms=perc-matrix-cms-h2", out)
+        self.assertIn("ldap=perc-matrix-openldap-h2", out)
+        self.assertIn("QA_LDAP_CMS_CONFIGURED=1", out)
+        self.assertIn(
+            "LDAP_CONTAINER_URL=ldap://perc-matrix-openldap-h2:389", out
+        )
+        self.assertIn("LDAP_DIRECTORY_SET=DirectorySet", out)
+        self.assertIn("RESULT:OK STEP:qa-ldap-configure", out)
+        self.assertNotIn("qa-ldap-admin-pass", out)
+
+    def test_qa_ldap_configure_dry_run_suffix_scoped(self):
+        rc, out = self.runner.run(
+            ["qa-ldap-configure", "--cell-suffix", "9059"]
+        )
+        self.assertEqual(rc, pdc.EXIT_OK)
+        self.assertIn("cms=perc-matrix-cms-h2-9059", out)
+        self.assertIn("ldap=perc-matrix-openldap-h2-9059", out)
+        self.assertIn(
+            "LDAP_CONTAINER_URL=ldap://perc-matrix-openldap-h2-9059:389", out
+        )
+
     def test_qa_down_dry_run_includes_openldap_step(self):
         rc, out = self.runner.run(["qa-down"])
         self.assertEqual(rc, pdc.EXIT_OK)

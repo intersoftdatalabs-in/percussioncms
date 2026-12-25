@@ -945,6 +945,7 @@ module.exports = {
   ADMIN_PASSWORD,
   EDITOR_PASSWORD,
   CONTRIBUTOR_PASSWORD,
+  login,
   loginAsAdmin,
   loginAsEditor,
   loginAsContributor,

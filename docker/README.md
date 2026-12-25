@@ -59,6 +59,7 @@ perc-devctl.py qa-rebuild-chain [--skip-tests] [--dist-only] [--then-qa-up] [--t
 perc-devctl.py qa-health [--timeout-seconds N] [--interval-seconds N] [--url URL] [--with-dts] [--with-apache] [--with-openldap]
 perc-devctl.py qa-deploy-webui [--src DIR] [--container NAME]
 perc-devctl.py qa-deploy-war-jars [--container NAME] [--dest PATH] [--restart-jetty]
+perc-devctl.py qa-ldap-configure [--cell-suffix S] [--container NAME] [--ldap-container NAME] [--no-restart-jetty] [--dry-run]
 perc-devctl.py qa-down [--container NAME]
 # Frontend cell: qa-up --with-apache (implies --with-dts) adds the stock
 # httpd:2.4 sidecar terminating 80/443 + DTS reverse proxy (#7323);
@@ -66,6 +67,9 @@ perc-devctl.py qa-down [--container NAME]
 # LDAP fixture: qa-up --with-openldap adds the stock osixia/openldap:1.5.0
 # sidecar on perc-matrix-net seeded from docker/openldap/seed.ldif (#9026);
 # qa-health --with-openldap gates its health + bind/search; qa-down removes it.
+# CMS-cell LDAP wiring: qa-ldap-configure points one suffix-scoped CMS cell
+# at the sidecar (DirectorySet server config + secured-sections properties,
+# in-cell detached Jetty restart, config backup) — issue #9059.
 # Compose alternative: docker compose --profile openldap up -d openldap
 # (service openldap, container percussion-openldap, host port QA_LDAP_HOST_PORT=1389).
 perc-devctl.py qa-service-lifecycle [--product cms|dts] [--cell-suffix S] [--timeout-seconds N] [--install-timeout-seconds N] [--skip-image-build] [--keep] [--dry-run]
@@ -86,6 +90,24 @@ healthcheck + manager bind/search gate, freeport publish, banner tokens
 no `--privileged`, host namespaces, devices, or `/dev` /
 `/sys/fs/cgroup` mounts (`assert_unprivileged_run_argv` fail-closed).
 Unit tests (no Docker): `python -m pytest docker/scripts/test_qa_openldap_cell.py docker/scripts/test_perc_devctl.py -q`.
+
+#### CMS-cell LDAP wiring (#9059)
+
+`docker/scripts/qa_ldap_cms_config.py` + `perc-devctl.py qa-ldap-configure`
+wire **one suffix-scoped** QA CMS cell to the sidecar: upserts the
+`Authentications` manager bind, `DirectoryServices` directory (deep
+from `ou=users`), `DirectorySet` directory set, `RoleServices` role
+provider, `DirectoryConn` security-provider instance, and JNDI group
+provider (`ou=groups`) into `rxconfig/Server/config.xml`; rewrites the
+in-cell `perc-secured-sections.properties` copies that exist
+(`(uid={0})` / `member={0}` filters for the seeded fixture); backs up
+the previous server config in-cell as `config.xml.bak-qa-ldap`; then
+restarts Jetty in-cell **detached** (`docker exec -d` StartJetty —
+never foreground, never `docker restart`). Run it after
+`qa-up --with-openldap`, then `qa-health`, then the live spec
+`ldap-cms-cell-integration.spec.js` with `QA_LDAP_CMS_CONFIGURED=1`
+(banner token; the manager password is never printed). Unit tests (no
+Docker): `python -m pytest docker/scripts/test_qa_ldap_cms_config.py -q`.
 
 #### Service-lifecycle cell — systemd units + systemctl (GH-7324)
 
