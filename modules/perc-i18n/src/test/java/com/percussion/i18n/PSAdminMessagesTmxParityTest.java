@@ -83,15 +83,25 @@ public class PSAdminMessagesTmxParityTest {
   /**
    * Total {@code perc.ui.admin*} TUs at #8892 (326), plus 1 added by #8950 (-- No Notification --)
    * and 2 added by #9097 (Send Alerts, Task Type (Extension Class)), plus 17 added by #9124
-   * ({@code perc.ui.admin.scim@*} SCIM provisioning panel; en-us shipped, other locales at en-us
-   * fallback pending the nightly i18n refresh), plus 76 added by #9119
+   * ({@code perc.ui.admin.scim@*} SCIM provisioning panel; the 17 SCIM TUs shipped en-us text in
+   * every locale from #9124, and issue #9142 replaced those fallbacks with real per-locale
+   * segments (see {@link #scimTus_carryRealTranslations()})), plus 76 added by #9119
    * ({@code perc.ui.admin.configcatalog@*} Configuration Catalog strings, full
    * 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest).
    */
   private static final int EXPECTED_TOTAL_COUNT = 422;
 
-  /** TUs backfilled by #8892 (incomplete on {@code main} at the slice start). */
-  private static final int EXPECTED_BACKFILLED_COUNT = 289;
+  /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
+  private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
+
+  /** Total {@code perc.ui.admin.scim@*} translation units in {@code CmsUi.tmx} (#9142). */
+  private static final int EXPECTED_SCIM_COUNT = 17;
+
+  /**
+   * TUs backfilled by #8892 (incomplete on {@code main} at the slice start; 289), plus the 17
+   * {@code perc.ui.admin.scim@*} TUs whose en-us fallbacks were backfilled by #9142 (306).
+   */
+  private static final int EXPECTED_BACKFILLED_COUNT = 306;
 
   /** Sources that must stay byte-identical to en-us for every locale. */
   private static final Set<String> IDENTITY_SOURCES = Set.of("AUTH", "1.0.0", "Doctor");
@@ -105,7 +115,10 @@ public class PSAdminMessagesTmxParityTest {
           "MFA", "PSRxFix", "acme.my.package", "show version", "#1234", ".ppkg", "HH:mm:ss",
           "XSL", "GUID", "WebAuthn", "CSV", "JSON", "CMS", "Rhythmyx", "Admin", "Doctor");
 
-  /** TUs backfilled by #8892 (incomplete on {@code main} before this change). */
+  /**
+   * TUs backfilled by #8892 (incomplete on {@code main} before this change), plus the 17 SCIM TUs
+   * backfilled by #9142.
+   */
   private static final Set<String> BACKFILLED_TUIDS =
       Set.of(
           "perc.ui.admin.auditlog@AUTH",
@@ -310,6 +323,23 @@ public class PSAdminMessagesTmxParityTest {
           "perc.ui.admin.packages@{0} is locked and cannot be converted to source.",
           "perc.ui.admin.packages@{0} resolved design objects",
           "perc.ui.admin.packages@{0} selected",
+          "perc.ui.admin.scim@Allow identity providers to provision and deprovision users and groups automatically over SCIM 2.0. Requires the Admin role; the bearer token is stored hashed and shown only once.",
+          "perc.ui.admin.scim@Bearer token",
+          "perc.ui.admin.scim@Bearer token revoked.",
+          "perc.ui.admin.scim@Configured",
+          "perc.ui.admin.scim@Copy this token now. It will not be shown again.",
+          "perc.ui.admin.scim@Created {0}",
+          "perc.ui.admin.scim@Enable SCIM provisioning",
+          "perc.ui.admin.scim@Generate token",
+          "perc.ui.admin.scim@New bearer token generated.",
+          "perc.ui.admin.scim@Not configured",
+          "perc.ui.admin.scim@Revoke the current bearer token? Provisioning clients will stop working until a new token is issued.",
+          "perc.ui.admin.scim@Revoke token",
+          "perc.ui.admin.scim@Rotate token",
+          "perc.ui.admin.scim@SCIM Provisioning",
+          "perc.ui.admin.scim@SCIM base URL",
+          "perc.ui.admin.scim@SCIM provisioning saved.",
+          "perc.ui.admin.scim@You do not have permission to manage SCIM provisioning.",
           "perc.ui.admin.serverconsole@Append command output",
           "perc.ui.admin.serverconsole@Clear",
           "perc.ui.admin.serverconsole@Command",
@@ -410,7 +440,10 @@ public class PSAdminMessagesTmxParityTest {
    * scheduler Cron for Cron Expression, and package access visibility for Visibility),
    * plus the round-3 repairs on PR #8997 (scheduler Cron for Cron: — zh krone-currency and
    * it chronology senses corrected — Doctor repository-repair Fix for perc.ui.admin.doctor@Fix,
-   * and doctor Item aligned to the merged #8995 canonical Élément family on rebase).
+   * and doctor Item aligned to the merged #8995 canonical Élément family on rebase),
+   * plus the #9142 SCIM repairs (latin Admin role literal restored in the long bearer-token
+   * sentence, credential-rotation sense for Rotate token, token (not ficha/marker) terminology,
+   * and Created {0} aligned to the tokenCreatedAt date sense).
    */
   private static final Map<String, Map<String, String>> SENSE_PINS =
       Map.ofEntries(
@@ -1300,6 +1333,60 @@ public class PSAdminMessagesTmxParityTest {
           Map.ofEntries(
             Map.entry("hi", "उदा. show version")
           )
+      ),
+      // #9142 SCIM backfill repairs (see scimTus_carryRealTranslations).
+      Map.entry(
+      "SCIM Provisioning",
+          Map.ofEntries(
+            Map.entry("sv", "SCIM-provisionering"),
+            Map.entry("hi", "SCIM प्रावधान")
+          )
+      ),
+      Map.entry(
+      "SCIM base URL",
+          Map.ofEntries(
+            Map.entry("bn", "SCIM বেস URL"),
+            Map.entry("he", "כתובת ה-URL הבסיסית של SCIM")
+          )
+      ),
+      Map.entry(
+      "Bearer token",
+          Map.ofEntries(
+            Map.entry("es", "token al portador"),
+            Map.entry("nb", "Bærertoken")
+          )
+      ),
+      Map.entry(
+      "Rotate token",
+          Map.ofEntries(
+            Map.entry("de", "Token rotieren"),
+            Map.entry("es", "Rotar token"),
+            Map.entry("fr", "Renouveler le jeton"),
+            Map.entry("pt", "Rotacionar token")
+          )
+      ),
+      Map.entry(
+      "Bearer token revoked.",
+          Map.ofEntries(
+            Map.entry("sv", "Bärartoken återkallad.")
+          )
+      ),
+      Map.entry(
+      "Created {0}",
+          Map.ofEntries(
+            Map.entry("fr", "Créé le {0}")
+          )
+      ),
+      Map.entry(
+      "Allow identity providers to provision and deprovision users and groups automatically over SCIM 2.0. Requires the Admin role; the bearer token is stored hashed and shown only once.",
+          Map.ofEntries(
+            Map.entry(
+                "es",
+                "Permita que los proveedores de identidades aprovisionen y desaprovisionen usuarios y grupos automáticamente a través de SCIM 2.0. Requiere el rol Admin; el token de portador se almacena con hash y se muestra solo una vez."),
+            Map.entry(
+                "fr",
+                "Autorisez les fournisseurs d’identité à provisionner et déprovisionner automatiquement les utilisateurs et les groupes via SCIM 2.0. Nécessite le rôle Admin\u00A0; le jeton du porteur est stocké haché et affiché une seule fois.")
+          )
       )
       );
 
@@ -1316,7 +1403,8 @@ public class PSAdminMessagesTmxParityTest {
         backfilledPresent++;
       }
     }
-    assertEquals(EXPECTED_BACKFILLED_COUNT, backfilledPresent, "Backfilled #8892 TU set drifted");
+    assertEquals(
+        EXPECTED_BACKFILLED_COUNT, backfilledPresent, "Backfilled #8892/#9142 TU set drifted");
 
     List<String> gaps = new ArrayList<>();
     for (Map.Entry<String, Map<String, String>> entry : segsByTuid.entrySet()) {
@@ -1490,6 +1578,44 @@ public class PSAdminMessagesTmxParityTest {
     assertTrue(
         offenders.isEmpty(),
         "i18n_translate.json cache disagrees with shipped CmsUi.tmx (#8892): " + offenders);
+  }
+
+  /**
+   * #9142 guard: the 17 {@code perc.ui.admin.scim@*} TUs added by #9124 shipped en-us text in
+   * every locale. Each ship-matrix locale (except the {@code lou} offline draft mirror, which
+   * stays at the en-us source by design) must now carry a real, non-English segment. The
+   * placeholder, embedded-literal ({@code Admin}), sense-pin, and cache-agreement guards above
+   * cover the SCIM TUs through {@code BACKFILLED_TUIDS}.
+   */
+  @Test
+  public void scimTus_carryRealTranslations() throws Exception {
+    Map<String, Map<String, String>> segsByTuid = loadAdminSegsByTuid();
+    Map<String, Map<String, String>> scimSegs = new LinkedHashMap<>();
+    for (Map.Entry<String, Map<String, String>> entry : segsByTuid.entrySet()) {
+      if (entry.getKey().startsWith(SCIM_PREFIX)) {
+        scimSegs.put(entry.getKey(), entry.getValue());
+      }
+    }
+    assertEquals(
+        EXPECTED_SCIM_COUNT,
+        scimSegs.size(),
+        "perc.ui.admin.scim@* TU count changed: update the #9142 parity pin deliberately");
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> entry : scimSegs.entrySet()) {
+      String en = entry.getValue().get("en-us");
+      for (String lang : REQUIRED_NON_EN_LOCALES) {
+        if ("lou".equals(lang)) {
+          continue;
+        }
+        String seg = entry.getValue().get(lang);
+        if (seg == null || seg.isBlank() || seg.equals(en)) {
+          offenders.add(entry.getKey() + " [" + lang + "] en-us fallback: " + seg);
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "CmsUi.tmx perc.ui.admin.scim translations are en-us fallbacks (#9142): " + offenders);
   }
 
   private static boolean isBlank(String s) {
