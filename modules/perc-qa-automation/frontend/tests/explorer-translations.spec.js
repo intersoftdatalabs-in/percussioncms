@@ -56,6 +56,7 @@ const {
   unwrapPathItems,
   resolveExplorerListPath,
 } = require("./helpers/explorer-preview-view");
+const { bestEffort, retryOnce } = require("./helpers/best-effort");
 
 const PATH_FOLDER = `${BASE_URL}/Rhythmyx/services/pathmanagement/path/folder`;
 const PATH_PAGED = `${BASE_URL}/Rhythmyx/services/pathmanagement/path/paginatedFolder`;
@@ -67,9 +68,9 @@ async function listWaitReady(page) {
 
 /** Click the first matching row; re-query if the locator detaches mid-click. */
 async function clickFirstRowWithDetachRetry(rows) {
-  await rows.first().click({ force: true, timeout: 10_000 }).catch(async () => {
-    await rows.first().click({ force: true, timeout: 10_000 }).catch(() => {});
-  });
+  await retryOnce("click first matching row", () =>
+    rows.first().click({ force: true, timeout: 10_000 }),
+  );
 }
 
 /**
@@ -108,12 +109,18 @@ async function openFolderByName(page, name) {
   const prevPath = (await list.getAttribute("data-folder-path")) || "";
   const icon = row.locator('button[data-testid^="detail-folder-icon-"]');
   if ((await icon.count()) > 0) {
-    await icon.first().click({ force: true, timeout: 10_000 }).catch(() => {});
+    await bestEffort(`open folder icon ${testId}`, () =>
+      icon.first().click({ force: true, timeout: 10_000 }),
+    );
   } else {
-    await row.dblclick({ force: true, timeout: 10_000 }).catch(() => {});
+    await bestEffort(`open folder row ${testId}`, () =>
+      row.dblclick({ force: true, timeout: 10_000 }),
+    );
   }
   await listWaitReady(page);
-  await page.waitForLoadState("networkidle").catch(() => {});
+  await bestEffort("wait for network idle after folder open", () =>
+    page.waitForLoadState("networkidle"),
+  );
   const nextPath = (await list.getAttribute("data-folder-path")) || "";
   return nextPath !== prevPath;
 }
@@ -127,14 +134,20 @@ async function openFolderByName(page, name) {
 async function selectGuidRow(row, guid, page) {
   const nameCell = row.locator('[data-testid^="detail-cell-name-"]');
   if ((await nameCell.count()) > 0) {
-    await nameCell.first().click({ force: true, timeout: 10_000 }).catch(() => {});
+    await bestEffort(`select row name cell ${guid}`, () =>
+      nameCell.first().click({ force: true, timeout: 10_000 }),
+    );
   } else {
-    await row.click({ force: true, timeout: 10_000 }).catch(() => {});
+    await bestEffort(`select row ${guid}`, () =>
+      row.click({ force: true, timeout: 10_000 }),
+    );
   }
   const shell = page.locator('[data-testid="content-explorer-shell"]');
-  await expect(shell)
-    .toHaveAttribute("data-selected-item-id", guid, { timeout: 8_000 })
-    .catch(() => {});
+  await bestEffort(`selected item id ${guid}`, () =>
+    expect(shell).toHaveAttribute("data-selected-item-id", guid, {
+      timeout: 8_000,
+    }),
+  );
 }
 
 /**
@@ -284,13 +297,17 @@ async function selectFirstContentRow(page) {
   if ((await folderRows.count()) === 0) {
     return false;
   }
-  await folderRows.first().dblclick({ force: true, timeout: 10_000 }).catch(
-    async () => {
-      await clickFirstRowWithDetachRetry(folderRows);
-    },
+  const openedFolder = await bestEffort(
+    "open first folder row (double-click)",
+    () => folderRows.first().dblclick({ force: true, timeout: 10_000 }),
   );
+  if (!openedFolder.ok) {
+    await clickFirstRowWithDetachRetry(folderRows);
+  }
   await listWaitReady(page);
-  await page.waitForLoadState("networkidle").catch(() => {});
+  await bestEffort("wait for network idle after folder open", () =>
+    page.waitForLoadState("networkidle"),
+  );
   if ((await itemRows.count()) > 0) {
     await clickFirstRowWithDetachRetry(itemRows);
     return true;
@@ -350,9 +367,13 @@ test.describe("modern React Content Explorer — translations (P-Trans #2430)", 
         )
         .first();
       if ((await sitesNode.count()) > 0) {
-        await sitesNode.click({ force: true, timeout: 10_000 }).catch(() => {});
+        await bestEffort("open Sites tree node", () =>
+          sitesNode.click({ force: true, timeout: 10_000 }),
+        );
         await listWaitReady(page);
-        await page.waitForLoadState("networkidle").catch(() => {});
+        await bestEffort("wait for network idle after Sites open", () =>
+          page.waitForLoadState("networkidle"),
+        );
       }
 
       const list = page.locator('[data-testid="detail-list"]');
@@ -377,13 +398,18 @@ test.describe("modern React Content Explorer — translations (P-Trans #2430)", 
       const selectedContent = await selectFirstContentRow(page);
       if (!selectedContent) {
         const target = enabledCount > 0 ? enabledRows.first() : anyRows.first();
-        await target.click({ force: true, timeout: 10_000 }).catch(async () => {
-          // Re-query after detach from folder refresh.
+        const clicked = await bestEffort("select first listed row", () =>
+          target.click({ force: true, timeout: 10_000 }),
+        );
+        if (!clicked.ok) {
+          // Re-query after detach from folder refresh; surface a second failure.
           const again = list
             .locator('tbody tr[data-testid^="detail-row-"]')
             .first();
-          await again.click({ force: true, timeout: 10_000 }).catch(() => {});
-        });
+          await retryOnce("re-select first listed row after detach", () =>
+            again.click({ force: true, timeout: 10_000 }),
+          );
+        }
       }
 
       await page.locator('[data-testid="explorer-menu-view"]').click();
@@ -591,9 +617,13 @@ test.describe("modern React Content Explorer — translations (P-Trans #2430)", 
         )
         .first();
       if ((await sitesNode.count()) > 0) {
-        await sitesNode.click({ force: true, timeout: 10_000 }).catch(() => {});
+        await bestEffort("open Sites tree node", () =>
+          sitesNode.click({ force: true, timeout: 10_000 }),
+        );
         await listWaitReady(page);
-        await page.waitForLoadState("networkidle").catch(() => {});
+        await bestEffort("wait for network idle after Sites open", () =>
+          page.waitForLoadState("networkidle"),
+        );
       }
 
       const selectedContent = await selectFirstContentRow(page);
@@ -722,7 +752,9 @@ test.describe("modern React Content Explorer — translations (P-Trans #2430)", 
         )
         .first();
       if ((await sitesNode.count()) > 0) {
-        await sitesNode.click({ force: true, timeout: 10_000 }).catch(() => {});
+        await bestEffort("open Sites tree node", () =>
+          sitesNode.click({ force: true, timeout: 10_000 }),
+        );
         await listWaitReady(page);
       }
 
