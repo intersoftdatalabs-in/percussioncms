@@ -1577,34 +1577,51 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     }
 
     PSPathItem pi = pathService.find(path);
-
-    Set<String> itemList = new HashSet<>();
-    if (pi != null) {
-
-      List<PSPathItem> children = pathService.findChildren(path);
-
-      for (PSPathItem child : children) {
-        if (child.isFolder()) {
-          // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9066, same as
-          // #8758/#6325) — CMS logical repository path for IPSPathService.find/findChildren,
-          // not an OS filesystem path; '/' joins parent and child name in finder form.
-          ctr += recursivelyWorkflowAllPages(state, ctr, path + "/" + child.getName());
-        } else if (child.isPage() && !wfHelper.isArchived(child.getId())) {
-          this.itemWorkflowService.checkIn(child.getId());
-          itemList.add(child.getId());
-          ctr++;
-        }
-      }
-      if (state == WorkflowStates.APPROVE) {
-        wfHelper.transitionToPending(itemList);
-      } else if (state == WorkflowStates.ARCHIVE) {
-        wfHelper.transitionToArchive(itemList);
-      } else if (state == WorkflowStates.REVIEW) {
-        wfHelper.transitionToReview(itemList);
-      }
+    if (pi == null) {
+      return ctr;
     }
 
+    Set<String> itemList = new HashSet<>();
+    List<PSPathItem> children = pathService.findChildren(path);
+    for (PSPathItem child : children) {
+      ctr = workflowChildPage(state, ctr, path, child, itemList);
+    }
+    transitionWorkflowPages(state, itemList);
+
     return ctr;
+  }
+
+  private int workflowChildPage(
+      WorkflowStates state, int ctr, String path, PSPathItem child, Set<String> itemList)
+      throws IPSPathService.PSPathServiceException,
+          PSDataServiceException,
+          IPSItemWorkflowService.PSItemWorkflowServiceException {
+    if (child.isFolder()) {
+      // The recursive call starts from ctr and returns the running total, so returning it
+      // directly (instead of re-adding ctr) avoids double-counting pages visited before
+      // this folder — twin of AssetAdaptor workflowChildAsset (#8803).
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9066, same as
+      // #8758/#6325) — CMS logical repository path for IPSPathService.find/findChildren,
+      // not an OS filesystem path; '/' joins parent and child name in finder form.
+      return recursivelyWorkflowAllPages(state, ctr, path + "/" + child.getName());
+    }
+    if (child.isPage() && !wfHelper.isArchived(child.getId())) {
+      this.itemWorkflowService.checkIn(child.getId());
+      itemList.add(child.getId());
+      return ctr + 1;
+    }
+    return ctr;
+  }
+
+  private void transitionWorkflowPages(WorkflowStates state, Set<String> itemList)
+      throws PSDataServiceException {
+    if (state == WorkflowStates.APPROVE) {
+      wfHelper.transitionToPending(itemList);
+    } else if (state == WorkflowStates.ARCHIVE) {
+      wfHelper.transitionToArchive(itemList);
+    } else if (state == WorkflowStates.REVIEW) {
+      wfHelper.transitionToReview(itemList);
+    }
   }
 
   @Override
