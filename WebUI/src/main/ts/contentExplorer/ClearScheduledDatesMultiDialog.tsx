@@ -45,7 +45,7 @@ function itemLabel(item: PSPathItem): string {
 
 /**
  * Accessible multi-select Clear scheduled dates confirm (#7633, parent
- * #4530). Replaces the native {@code window.confirm} for the multi-select
+ * #4530). Replaces the native browser confirm for the multi-select
  * clear flow so the confirm is keyboard-trappable with managed focus:
  * {@code alertdialog} chrome, Tab cycles inside the dialog, {@code Escape}
  * cancels, and the shell returns focus to the invoking toolbar control on

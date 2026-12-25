@@ -1277,7 +1277,7 @@ export const EXPLORER_MSG = {
   /**
    * Single-item Take Down confirm names the row (#7434, parent #4530) so
    * the operator sees which page or asset the confirm covers. Legacy
-   * {@code window.confirm} fallback and the site-workspace panel keep the
+   * native-confirm fallback and the site-workspace panel keep the
    * generic {@link CONFIRM_TAKEDOWN} copy.
    */
   CONFIRM_TAKEDOWN_SINGLE:

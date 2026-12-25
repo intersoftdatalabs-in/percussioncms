@@ -110,7 +110,7 @@ function itemLabel(item: PSPathItem): string {
  * Empty-recycle-bin confirm with per-item reporting (#6470).
  * Loading lists the bin contents (loading / empty / load-error states);
  * confirm names what will be deleted; OK empties and the report names each
- * removed item with summary counts. Replaces the {@code window.confirm} for
+ * removed item with summary counts. Replaces the native browser confirm for
  * this flow so the round-trip (recycle → restore → empty) stays in React.
  */
 export function EmptyRecycleDialog({

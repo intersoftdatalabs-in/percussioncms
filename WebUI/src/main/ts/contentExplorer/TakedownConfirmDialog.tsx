@@ -53,7 +53,7 @@ function itemLabel(item: PSPathItem): string {
 
 /**
  * Accessible Take Down confirm (#6996, parent #4530). Replaces the native
- * {@code window.confirm} for single-item and multi-select takedown so the
+ * browser confirm for single-item and multi-select takedown so the
  * flow is keyboard-trappable with managed focus: {@code alertdialog} chrome,
  * Tab cycles inside the dialog, {@code Escape} cancels, and the shell
  * returns focus to the invoking toolbar control on close.

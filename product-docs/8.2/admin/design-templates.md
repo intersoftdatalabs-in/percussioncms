@@ -490,9 +490,12 @@ Choose **Edit layout** to open the editor:
   a successful save starts a fresh history from the saved layout.
 - **Unsaved-changes guard** — while the layout differs from the last saved
   version, the editor shows **Unsaved changes**. Choosing **Page templates**
-  (back) first asks you to confirm discarding the edits, and closing or
-  reloading the browser tab likewise warns before the unsaved edits are lost.
-  Saving (or undoing back to the saved state) clears the warning.
+  (back) opens the in-app **Confirm** dialog instead of a native browser
+  prompt: **Cancel** or `Escape` keeps the editor, its unsaved edits, and the
+  warning in place (focus starts on **Cancel**), while confirming discards
+  the edits and returns to the list. Closing or reloading the browser tab
+  likewise warns before the unsaved edits are lost. Saving (or undoing back
+  to the saved state) clears the warning.
 - Choose **Save** to persist the template. Saving strips nothing from the
   template: all fields not shown in the editor (source, metadata, bindings)
   round-trip unchanged.

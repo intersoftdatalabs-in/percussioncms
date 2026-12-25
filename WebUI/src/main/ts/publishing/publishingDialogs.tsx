@@ -41,7 +41,7 @@ export interface PublishingDialogs {
  * Promise-based in-app confirm/prompt for Publishing (#8766, parent #4530).
  *
  * <p>Mirrors the #8765 AssemblyHost gate: the former unconditional
- * {@code window.confirm} / {@code window.prompt} calls in SiteWorkspace,
+ * native confirm / prompt calls in SiteWorkspace,
  * Runtime, Status, and Design (#8766), plus the design/server editor
  * delete confirms in ServerEditor, ContentListEditor, ContextsPanel,
  * DeliveryTypesPanel, and EditionEditor (#8767), resolve through the accessible
