@@ -607,7 +607,9 @@ test.describe("Design page template dialogs + slots panel (#8958)", () => {
       expect(filterConsoleNoise(consoleErrors)).toEqual([]);
     } finally {
       if (fixture.added && !fixtureRestored) {
-        await restoreSlotFixture(page, fixture).catch(() => {});
+        // Best-effort finally: restore must never mask the primary
+        // test failure (same pattern as deleteTemplateQuietly cleanup).
+        await restoreSlotFixture(page, fixture).catch(() => undefined);
       }
     }
   });
