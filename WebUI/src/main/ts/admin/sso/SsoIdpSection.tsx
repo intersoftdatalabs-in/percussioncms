@@ -28,6 +28,7 @@ import type {
   SsoIdpConfig,
   SsoIdpConfigTestResult,
   SsoProviderType,
+  SsoTokenEndpointAuthMethod,
 } from "../../api/sso/types";
 import { message } from "../../i18n/message";
 import { ADMIN_MSG } from "../messages";
@@ -64,6 +65,7 @@ function blankForm(type: SsoProviderType = "OIDC"): SsoIdpConfig {
     policy: "HYBRID",
     breakGlassLocalAdminEnabled: true,
     jitProvisioningEnabled: false,
+    tokenEndpointAuthMethod: "auto",
     scopes: [],
     claimRoleMappings: [{ sourceClaim: "", externalValue: "", roleName: "" }],
   };
@@ -243,6 +245,9 @@ export const SsoIdpSection: React.FC = () => {
         ? cleanOptional(form.authorizationEndpoint)
         : undefined,
       tokenEndpoint: isOidc ? cleanOptional(form.tokenEndpoint) : undefined,
+      tokenEndpointAuthMethod: isOidc
+        ? (form.tokenEndpointAuthMethod ?? "auto")
+        : undefined,
       jwksUri: isOidc ? cleanOptional(form.jwksUri) : undefined,
       userInfoEndpoint: isOidc ? cleanOptional(form.userInfoEndpoint) : undefined,
       endSessionEndpoint: isOidc ? cleanOptional(form.endSessionEndpoint) : undefined,
@@ -357,6 +362,7 @@ export const SsoIdpSection: React.FC = () => {
             clientSecretConfigured: undefined,
             authorizationEndpoint: undefined,
             tokenEndpoint: undefined,
+            tokenEndpointAuthMethod: undefined,
             jwksUri: undefined,
             userInfoEndpoint: undefined,
             endSessionEndpoint: undefined,
@@ -622,6 +628,28 @@ export const SsoIdpSection: React.FC = () => {
                   {message(ADMIN_MSG.SSO_FORM_CLIENT_SECRET_KEEP)}
                 </p>
               )}
+              <label htmlFor="sso-idp-token-auth-method">
+                {message(ADMIN_MSG.SSO_FORM_TOKEN_AUTH_METHOD)}
+              </label>
+              <select
+                id="sso-idp-token-auth-method"
+                data-testid="sso-idp-token-auth-method"
+                value={form.tokenEndpointAuthMethod ?? "auto"}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    tokenEndpointAuthMethod: e.target.value as SsoTokenEndpointAuthMethod,
+                  })
+                }
+              >
+                <option value="auto">{message(ADMIN_MSG.SSO_TOKEN_AUTH_AUTO)}</option>
+                <option value="client_secret_basic">
+                  {message(ADMIN_MSG.SSO_TOKEN_AUTH_BASIC)}
+                </option>
+                <option value="client_secret_post">
+                  {message(ADMIN_MSG.SSO_TOKEN_AUTH_POST)}
+                </option>
+              </select>
               <label htmlFor="sso-idp-scopes">{message(ADMIN_MSG.SSO_FORM_SCOPES)}</label>
               <input
                 id="sso-idp-scopes"

@@ -107,6 +107,13 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   private static final int MAX_MAPPINGS = 100;
   private static final int MAX_URL_LENGTH = 2048;
 
+  /** OIDC token-endpoint client authentication values accepted on save (#9056). */
+  private static final Set<String> TOKEN_AUTH_METHODS =
+      Set.of(
+          SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO,
+          SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC,
+          SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_POST);
+
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
   private final Supplier<Path> registryFile;
@@ -414,6 +421,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         secrets.encryptedClientSecret(),
         cleanUrl(body.getAuthorizationEndpoint(), "authorizationEndpoint"),
         cleanUrl(body.getTokenEndpoint(), "tokenEndpoint"),
+        cleanTokenEndpointAuthMethod(body.getTokenEndpointAuthMethod()),
         cleanUrl(body.getJwksUri(), "jwksUri"),
         cleanUrl(body.getUserInfoEndpoint(), "userInfoEndpoint"),
         cleanUrl(body.getEndSessionEndpoint(), "endSessionEndpoint"),
@@ -436,6 +444,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         policyOrDefault(body),
         breakGlassOrDefault(body),
         Boolean.TRUE.equals(body.getJitProvisioningEnabled()),
+        null,
         null,
         null,
         null,
@@ -704,6 +713,39 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return cleaned;
   }
 
+  /**
+   * Normalizes the OIDC token-endpoint auth-method override on save (#9056): blank means {@code
+   * auto}; values are trimmed/lowercased and must be one of {@code auto}, {@code
+   * client_secret_basic}, or {@code client_secret_post} (anything else is a 400 on save).
+   */
+  private static String cleanTokenEndpointAuthMethod(String value) {
+    if (value == null || value.isBlank()) {
+      return SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO;
+    }
+    String normalized = value.trim().toLowerCase(Locale.ROOT);
+    if (!TOKEN_AUTH_METHODS.contains(normalized)) {
+      throw new IllegalArgumentException(
+          "tokenEndpointAuthMethod must be one of auto, client_secret_basic, client_secret_post");
+    }
+    return normalized;
+  }
+
+  /**
+   * Reads the stored token-endpoint auth-method override (#9056). Missing or unrecognized values
+   * fall back to {@code auto}, mirroring the tolerant {@link #parseEnum} registry-read pattern;
+   * save-time validation is strict.
+   */
+  private static String tokenEndpointAuthMethodOrAuto(JsonNode node) {
+    String raw = textOrNull(node, "tokenEndpointAuthMethod");
+    if (raw == null) {
+      return SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO;
+    }
+    String normalized = raw.trim().toLowerCase(Locale.ROOT);
+    return TOKEN_AUTH_METHODS.contains(normalized)
+        ? normalized
+        : SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO;
+  }
+
   private static String cleanText(String value, String field, int maxLength, String fallback) {
     if (value == null || value.isBlank()) {
       return fallback;
@@ -825,6 +867,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     out.setClientSecretConfigured(StringUtils.isNotBlank(stored.encryptedClientSecret()));
     out.setAuthorizationEndpoint(stored.authorizationEndpoint());
     out.setTokenEndpoint(stored.tokenEndpoint());
+    out.setTokenEndpointAuthMethod(stored.tokenEndpointAuthMethod());
     out.setJwksUri(stored.jwksUri());
     out.setUserInfoEndpoint(stored.userInfoEndpoint());
     out.setEndSessionEndpoint(stored.endSessionEndpoint());
@@ -962,6 +1005,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         textOrNull(node, "encryptedClientSecret"),
         textOrNull(node, "authorizationEndpoint"),
         textOrNull(node, "tokenEndpoint"),
+        type == SsoProviderType.OIDC ? tokenEndpointAuthMethodOrAuto(node) : null,
         textOrNull(node, "jwksUri"),
         textOrNull(node, "userInfoEndpoint"),
         textOrNull(node, "endSessionEndpoint"),
@@ -1051,6 +1095,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         putText(node, "encryptedClientSecret", s.encryptedClientSecret());
         putText(node, "authorizationEndpoint", s.authorizationEndpoint());
         putText(node, "tokenEndpoint", s.tokenEndpoint());
+        putText(node, "tokenEndpointAuthMethod", s.tokenEndpointAuthMethod());
         putText(node, "jwksUri", s.jwksUri());
         putText(node, "userInfoEndpoint", s.userInfoEndpoint());
         putText(node, "endSessionEndpoint", s.endSessionEndpoint());
@@ -1162,6 +1207,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       String encryptedClientSecret,
       String authorizationEndpoint,
       String tokenEndpoint,
+      String tokenEndpointAuthMethod,
       String jwksUri,
       String userInfoEndpoint,
       String endSessionEndpoint,
@@ -1176,7 +1222,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       List<ClaimRoleMapping> claimRoleMappings) {
     StoredIdp(String displayName, SsoProviderType type, boolean enabled, SsoLoginPolicy policy,
         boolean breakGlassLocalAdminEnabled, boolean jitProvisioningEnabled, String issuer, String clientId, String encryptedClientSecret,
-        String authorizationEndpoint, String tokenEndpoint, String jwksUri, String userInfoEndpoint,
+        String authorizationEndpoint, String tokenEndpoint, String tokenEndpointAuthMethod, String jwksUri, String userInfoEndpoint,
         String endSessionEndpoint, String redirectUri, List<String> scopes, String entityId,
         String ssoServiceUrl, String sloServiceUrl, String idpCertificate, String signingCertificate,
         String encryptedSigningPrivateKey, List<ClaimRoleMapping> claimRoleMappings) {
@@ -1191,6 +1237,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       this.encryptedClientSecret = encryptedClientSecret;
       this.authorizationEndpoint = authorizationEndpoint;
       this.tokenEndpoint = tokenEndpoint;
+      this.tokenEndpointAuthMethod = tokenEndpointAuthMethod;
       this.jwksUri = jwksUri;
       this.userInfoEndpoint = userInfoEndpoint;
       this.endSessionEndpoint = endSessionEndpoint;
@@ -1219,6 +1266,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           newEncryptedClientSecret,
           authorizationEndpoint,
           tokenEndpoint,
+          tokenEndpointAuthMethod,
           jwksUri,
           userInfoEndpoint,
           endSessionEndpoint,

@@ -496,6 +496,10 @@ export const ADMIN_MSG = {
   SSO_FORM_CLIENT_SECRET_KEEP:
     "perc.ui.admin.sso@Leave blank to keep the stored secret.",
   SSO_FORM_SCOPES: "perc.ui.admin.sso@Scopes (space separated)",
+  SSO_FORM_TOKEN_AUTH_METHOD: "perc.ui.admin.sso@Token Endpoint Auth Method",
+  SSO_TOKEN_AUTH_AUTO: "perc.ui.admin.sso@Automatic (from discovery)",
+  SSO_TOKEN_AUTH_BASIC: "perc.ui.admin.sso@Client secret (HTTP Basic header)",
+  SSO_TOKEN_AUTH_POST: "perc.ui.admin.sso@Client secret (form body)",
   SSO_FORM_ENTITY_ID: "perc.ui.admin.sso@IdP Entity ID",
   SSO_FORM_SSO_URL: "perc.ui.admin.sso@IdP SSO URL",
   SSO_FORM_SLO_URL: "perc.ui.admin.sso@IdP SLO URL (optional)",

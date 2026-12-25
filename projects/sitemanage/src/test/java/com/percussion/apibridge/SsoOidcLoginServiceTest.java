@@ -62,6 +62,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -250,6 +251,126 @@ class SsoOidcLoginServiceTest {
     PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
 
     assertEquals("oidc-editor", result.userName());
+  }
+
+  @Test
+  void explicitBasicOverrideWithExplicitEndpointsAgainstBasicOnlyTokenEndpoint() throws Exception {
+    // #9056: all three endpoint overrides skip discovery, so no
+    // token_endpoint_auth_methods_supported is ever read; the explicit
+    // client_secret_basic override must still authenticate against a basic-only IdP.
+    idp.discoveryFails = true;
+    idp.acceptedTokenAuthMethod = "client_secret_basic";
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setAuthorizationEndpoint(idp.issuer + "/authorize");
+    body.setTokenEndpoint(idp.issuer + "/token");
+    body.setJwksUri(idp.issuer + "/jwks");
+    body.setTokenEndpointAuthMethod("client_secret_basic");
+    saveProvider("corp", body);
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertNotNull(idp.lastAuthorizationHeader);
+    assertTrue(idp.lastAuthorizationHeader.startsWith("Basic "));
+    assertEquals(CLIENT_SECRET, idp.lastClientSecret);
+  }
+
+  @Test
+  void explicitBasicOverrideWinsOverDiscoveryAdvertisedPost() throws Exception {
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC);
+    saveProvider("corp", body);
+    idp.discoveryTokenAuthMethods = List.of("client_secret_post");
+    idp.acceptedTokenAuthMethod = "client_secret_basic";
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertTrue(idp.lastAuthorizationHeader.startsWith("Basic "));
+    assertEquals(CLIENT_SECRET, idp.lastClientSecret);
+  }
+
+  @Test
+  void explicitBasicOverrideWithOmittedDiscoveryMetadata() throws Exception {
+    // Discovery is fetched but omits token_endpoint_auth_methods_supported; the explicit
+    // basic override (not the auto post fallback) must reach the basic-only endpoint.
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setTokenEndpointAuthMethod("client_secret_basic");
+    saveProvider("corp", body);
+    idp.discoveryTokenAuthMethods = null;
+    idp.acceptedTokenAuthMethod = "client_secret_basic";
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertTrue(idp.lastAuthorizationHeader.startsWith("Basic "));
+    assertEquals(CLIENT_SECRET, idp.lastClientSecret);
+  }
+
+  @Test
+  void explicitPostOverrideWinsOverDiscoveryBasicOnly() throws Exception {
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_POST);
+    saveProvider("corp", body);
+    idp.discoveryTokenAuthMethods = List.of("client_secret_basic");
+    idp.acceptedTokenAuthMethod = "client_secret_post";
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals(CLIENT_SECRET, idp.lastClientSecret);
+    assertNull(idp.lastAuthorizationHeader);
+  }
+
+  @Test
+  void autoWithOmittedDiscoveryMetadataKeepsPostFallback() throws Exception {
+    // #9056 decision: auto + omitted metadata keeps the documented client_secret_post
+    // fallback (backward compatibility with explicit-endpoint providers); basic-only
+    // IdPs in this situation set the explicit client_secret_basic override instead.
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO);
+    saveProvider("corp", body);
+    idp.discoveryTokenAuthMethods = null;
+    idp.acceptedTokenAuthMethod = "client_secret_post";
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals(CLIENT_SECRET, idp.lastClientSecret);
+    assertNull(idp.lastAuthorizationHeader);
+  }
+
+  @Test
+  void unsupportedConfiguredTokenAuthMethodFailsClosed() throws Exception {
+    // Save-time validation rejects unknown methods and registry reads normalize them
+    // to auto, so exercise the fail-closed service branch with a stub adaptor that
+    // returns an unrecognized configured value directly (#9056).
+    idp.discoveryFails = true;
+    SsoIdpConfig stubCfg = oidcBody(true);
+    stubCfg.setId("corp");
+    stubCfg.setAuthorizationEndpoint(idp.issuer + "/authorize");
+    stubCfg.setTokenEndpoint(idp.issuer + "/token");
+    stubCfg.setJwksUri(idp.issuer + "/jwks");
+    stubCfg.setClientSecretConfigured(true);
+    stubCfg.setTokenEndpointAuthMethod("private_key_jwt");
+    SsoIdpConfigAdaptor stubAdaptor =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER) {
+          @Override
+          public Optional<SsoIdpConfig> findConfigForLogin(String id) {
+            return Optional.of(stubCfg);
+          }
+        };
+    SsoOidcLoginService stubService =
+        new SsoOidcLoginService(stubAdaptor, directory, SsoOidcLoginService.defaultHttpClient());
+
+    PSSsoLoginException ex =
+        assertThrows(PSSsoLoginException.class, () -> stubService.startLogin("corp", REDIRECT_URI, "/cm/app/", "en-us"));
+    assertEquals(ErrorCode.CONFIG_ERROR, ex.getErrorCode());
   }
 
   // ------------------------------------------------------------------ happy paths
