@@ -212,4 +212,10 @@ export const ASSEMBLY_MSG = {
     "perc.ui.assembly@That alt text contains a character that cannot be saved.",
   IMAGE_ALT_LABEL: "perc.ui.assembly@{0} alt text",
   CHOICE_EMPTY: "perc.ui.assembly@Select a choice",
+  /**
+   * Metadata panel toggle (spec 998 T016). Reuses the cataloged page-editor
+   * Metadata label (full ship-matrix translations) so this slice adds no new
+   * perc.ui.assembly@ key while the assembly TMX backfill is separate.
+   */
+  METADATA_PANEL_TOGGLE: "perc.ui.webmgt.pageeditor.menu@Metadata",
 };

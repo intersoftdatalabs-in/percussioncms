@@ -450,4 +450,28 @@ describe("compare revision helpers", () => {
     });
     expect(screen.getByTestId("assembly-compare-error")).toBeTruthy();
   });
+
+  it("uses explicit embedded ids and onClose without touching the document title (#8968)", async () => {
+    document.title = "Page Visual Editor";
+    const onClose = vi.fn();
+    const loadCompare = vi.fn((id, template, rev1, rev2) =>
+      Promise.resolve(comparePayload(rev1, rev2)),
+    );
+    renderHost("", {
+      embedded: true,
+      contentId: 42,
+      templateId: 7,
+      onClose,
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2])),
+      loadCompare,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-fields")).toBeTruthy();
+    });
+    expect(loadCompare).toHaveBeenCalledWith(42, 7, 1, 2);
+    expect(document.title).toBe("Page Visual Editor");
+    fireEvent.click(screen.getByTestId("assembly-compare-close"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

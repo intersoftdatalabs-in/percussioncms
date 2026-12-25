@@ -63,6 +63,7 @@ import {
   fetchPreviewLocation,
   type PreviewLocation,
 } from "../api/contentExplorer/assemblyApi";
+import { fetchAssemblyRevisionCompare } from "../api/contentExplorer/assemblyCompareApi";
 import {
   checkInItem,
   checkOutItem,
@@ -70,6 +71,10 @@ import {
   transitionItem,
   type ItemStateTransition,
 } from "../api/contentExplorer/itemWorkflowApi";
+import {
+  fetchItemRevisions,
+  type ItemRevisionsSummary,
+} from "../api/contentExplorer/itemRevisionsApi";
 import {
   addSlotRelationship,
   changeSlotTemplateSlot,
@@ -122,7 +127,23 @@ import {
   uniqueTransitionTriggers,
   workflowCommentContainsNul,
 } from "../editor/editorWorkflow";
-import { classifyEditorControl } from "../editor/controlKinds";
+import { classifyEditorControl, type EditorFieldRow } from "../editor/controlKinds";
+import { EditorPageMetadataPanel } from "../editor/EditorPageMetadataPanel";
+import { EditorPublishNowDialog } from "../editor/EditorPublishNowDialog";
+import { EditorWorkflowPanel } from "../editor/EditorWorkflowPanel";
+import {
+  defaultPageMetadataOpenGroups,
+  pageMetadataGroupsWithErrors,
+} from "../editor/editorPageMetadata";
+import {
+  canPublishFromEditor,
+  editorPublishNowFailureMessage,
+  publishEditorItem,
+  resolveEditorPublishKind,
+  type EditorPublishKind,
+} from "../editor/editorPublish";
+import { EDITOR_MSG } from "../editor/messages";
+import { isExplorerPageType } from "../editor/pageTemplates";
 import { keywordChoicesForField } from "../editor/widgets/KeywordFieldWidget";
 import { message } from "../i18n/message";
 import {
@@ -157,8 +178,16 @@ import {
 } from "../api/pages/pagesApi";
 import { sanitizeCssOverrideForPreview } from "../design/pageTemplateStylePreview";
 import { parsePositiveInt, withCmsContextPrefix } from "./assemblyHostUrl";
+import { AssemblyCompareHost } from "./AssemblyCompareHost";
 import styles from "./AssemblyHost.module.css";
 import { ASSEMBLY_MSG } from "./messages";
+import {
+  buildPageMetadataPanel,
+  metadataDraftFromApplyPatch,
+  metadataFieldEdits,
+  validateMetadataDraft,
+  type MetadataValidationIssue,
+} from "./pageEditorChrome";
 import {
   addPageRegionWidget,
   applyPageCssOverrideToHead,
@@ -175,6 +204,7 @@ import { PageStyleOverridesPanel } from "./PageStyleOverridesPanel";
 import { RichTextToolbar } from "./RichTextToolbar";
 import {
   applyFieldOverlay,
+  applyOverlayDraft,
   applyOverlayDraftDetailed,
   ASSEMBLY_VALUE_CHOICE,
   ASSEMBLY_VALUE_LONGTEXT,
@@ -261,6 +291,11 @@ function defaultLoadKeywords(): Promise<KeywordSummary[]> {
   return listKeywords(true);
 }
 
+/** Default revision loader for the embedded compare panel (spec 998 T016). */
+function defaultLoadRevisions(contentId: number): Promise<ItemRevisionsSummary> {
+  return fetchItemRevisions(String(contentId));
+}
+
 export interface AssemblyHostProps {
   fetchPreview?: (
     contentId: number,
@@ -311,6 +346,11 @@ export interface AssemblyHostProps {
   savePageOverrides?: (page: PageWire) => Promise<PageWire>;
   /** Widget catalog seam for the Layout add-widget pickers. */
   loadLayoutWidgets?: () => Promise<LayoutWidgetOption[]>;
+  /** Publish Now seam (spec 998 T016); defaults to the editor demand publisher. */
+  publishPage?: typeof publishEditorItem;
+  /** Revision loaders for the embedded compare panel (spec 998 T016). */
+  loadCompare?: typeof fetchAssemblyRevisionCompare;
+  loadRevisions?: (contentId: number) => Promise<ItemRevisionsSummary>;
 }
 
 /** Loaded page document plus template theme context for Layout/Style modes. */
@@ -646,6 +686,27 @@ function assignFieldErrors(
   }
 }
 
+/** Per-field refusal copy for page metadata draft issues (T016). */
+function metadataValidationErrors(
+  issues: readonly MetadataValidationIssue[],
+): Record<string, string> {
+  const errors: Record<string, string> = {};
+  for (const issue of issues) {
+    if (issue.reason === "required") {
+      errors[issue.name] = message(ASSEMBLY_MSG.FIELD_REQUIRED);
+    } else if (issue.kind === "longtext") {
+      errors[issue.name] = message(ASSEMBLY_MSG.FIELD_LONGTEXT_NUL);
+    } else if (issue.kind === "html") {
+      errors[issue.name] = message(ASSEMBLY_MSG.FIELD_HTML_NUL);
+    } else if (issue.kind === "link") {
+      errors[issue.name] = message(ASSEMBLY_MSG.FIELD_LINK_NUL);
+    } else {
+      errors[issue.name] = message(ASSEMBLY_MSG.FIELD_TEXT_NUL);
+    }
+  }
+  return errors;
+}
+
 /** Per-field error copy for every gate that refused the save. */
 export function buildFieldSaveErrors(
   fields: readonly OverlayField[],
@@ -777,6 +838,9 @@ export function AssemblyHost({
   loadPageOverrides = defaultLoadPageOverrides,
   savePageOverrides = savePageByPath,
   loadLayoutWidgets = listLayoutWidgets,
+  publishPage = publishEditorItem,
+  loadCompare = fetchAssemblyRevisionCompare,
+  loadRevisions = defaultLoadRevisions,
 }: AssemblyHostProps = {}): React.ReactElement {
   const [params] = useSearchParams();
   const contentId = parsePositiveInt(params.get("contentId"));
@@ -891,6 +955,25 @@ export function AssemblyHost({
   >("status");
   /** Shared Layout/Style save lock: both panels PUT the same full page, so saves serialize (Codex P2). */
   const [savingPageOverrides, setSavingPageOverrides] = useState(false);
+  /**
+   * Page metadata and SEO chrome (spec 998 T016): the shared
+   * EditorPageMetadataPanel groups page metadata fields; drafts edit through
+   * the same item fields PUT as Content overlay edits and join the unified
+   * dirty/autosave session.
+   */
+  const [metadataPanelOpen, setMetadataPanelOpen] = useState(false);
+  const [metadataDraft, setMetadataDraft] = useState<Record<string, string>>({});
+  const [metadataOpenGroups, setMetadataOpenGroups] = useState<
+    Record<string, boolean>
+  >(() => defaultPageMetadataOpenGroups());
+  /** Embedded compare panel (spec 998 T016) and Publish Now dialog state. */
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishBusy, setPublishBusy] = useState(false);
+  const [publishServerError, setPublishServerError] = useState<string | null>(
+    null,
+  );
+  const [publishNotice, setPublishNotice] = useState<string | null>(null);
   /** Inline HTML region the rich-text toolbar currently edits (R15 / #8118). */
   const [richField, setRichField] = useState<{
     name: string;
@@ -900,6 +983,14 @@ export function AssemblyHost({
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   /** Values read after the overlay is painted, before the author edits. */
   const fieldBaselineRef = useRef<Map<string, string>>(new Map());
+  /** Latest metadata rows/draft for the overlay-draft restore and sync closures. */
+  const metadataRowsRef = useRef<EditorFieldRow[]>([]);
+  const metadataDraftRef = useRef<Record<string, string>>({});
+  /** Reset the metadata draft and its render mirror together. */
+  function clearMetadataDraft(): void {
+    metadataDraftRef.current = {};
+    setMetadataDraft({});
+  }
   const slotPickerRef = useRef<SlotDependentPickerSession | null>(null);
   const slotCreatePickerRef = useRef<SlotCreatePickerSession | null>(null);
   const slotTemplatePickerRef = useRef<SlotTemplateSlotPickerSession | null>(
@@ -1065,12 +1156,17 @@ export function AssemblyHost({
       setSchemaFields([]);
       setKeywordCatalog([]);
       setSchemaReady(false);
+      clearMetadataDraft();
       return;
     }
     let cancelled = false;
     setSchemaReady(false);
     previewPaintedRef.current = false;
     lastVisibleValuesRef.current = new Map();
+    clearMetadataDraft();
+    setPublishNotice(null);
+    setPublishServerError(null);
+    setCompareOpen(false);
     void (async () => {
       try {
         const info = (await checkout(String(contentId))) as
@@ -1215,6 +1311,21 @@ export function AssemblyHost({
       [getPreviewDocument(frameRef.current), fieldBarNode()],
       toApply,
     );
+    // Metadata panel inputs are controlled React fields, not overlay DOM
+    // nodes: patch their draft from the same restore map so a restored
+    // metadata edit lands in the panel and counts as applied (T016).
+    const metadataPatch = metadataDraftFromApplyPatch(
+      contentId,
+      metadataRowsRef.current,
+      toApply,
+    );
+    if (Object.keys(metadataPatch).length > 0) {
+      metadataDraftRef.current = {
+        ...metadataDraftRef.current,
+        ...metadataPatch,
+      };
+      setMetadataDraft(metadataDraftRef.current);
+    }
     const appliedKeySet = new Set(applied.appliedKeys);
     const failed = new Set<string>();
     for (const key of Object.keys(toApply)) {
@@ -1229,7 +1340,11 @@ export function AssemblyHost({
         applied.appliedKeys.some((appliedKey) =>
           appliedKey.endsWith(`\n${key}`),
         );
-      if (!appliedExact && !appliedLegacy) {
+      const appliedMetadata = Object.prototype.hasOwnProperty.call(
+        metadataPatch,
+        name,
+      );
+      if (!appliedExact && !appliedLegacy && !appliedMetadata) {
         failed.add(key);
         continue;
       }
@@ -1262,7 +1377,8 @@ export function AssemblyHost({
     }
     failedRestoreKeysRef.current = failed;
     if (
-      applied.appliedNames.length > 0 &&
+      (applied.appliedNames.length > 0 ||
+        Object.keys(metadataPatch).length > 0) &&
       failed.size === 0 &&
       canConsumePendingDraft()
     ) {
@@ -1290,20 +1406,33 @@ export function AssemblyHost({
       ownerId,
       overlayFieldsRef.current,
     );
-    const dirty = assemblyDirtyFieldNames(
-      fieldBaselineRef.current,
-      visible,
+    // Page metadata panel edits are part of the same unified session
+    // (spec 998 T016): dirty names, autosave draft, unload/check-in guard.
+    const metadataEdits = metadataFieldEdits(
+      contentId,
+      metadataRowsRef.current,
+      metadataDraftRef.current,
     );
+    const visibleWithMetadata = [...visible, ...metadataEdits];
+    const dirty = [
+      ...new Set([
+        ...assemblyDirtyFieldNames(fieldBaselineRef.current, visible),
+        ...metadataEdits.map((edit) => edit.name),
+      ]),
+    ];
     setDirtyFieldNames((prev) =>
       prev.length === dirty.length &&
       prev.every((name, index) => name === dirty[index])
         ? prev
         : dirty,
     );
-    if (overlayFieldsRef.current.length > 0) {
+    if (
+      overlayFieldsRef.current.length > 0 ||
+      metadataRowsRef.current.length > 0
+    ) {
       const pendingDraft = pendingRestoreDraftRef.current;
       const visibleByKey = new Map(
-        visible.map((row) => [overlayEditKey(row), row.value]),
+        visibleWithMetadata.map((row) => [overlayEditKey(row), row.value]),
       );
       if (
         fromUserEdit &&
@@ -1333,7 +1462,7 @@ export function AssemblyHost({
       if (dirty.length === 0 && failedRestoreKeysRef.current.size === 0) {
         clearAutosavedEditorDraft(autosaveStore, ownerId);
       } else {
-        const draftRecord = overlayDraftFromEdits(visible);
+        const draftRecord = overlayDraftFromEdits(visibleWithMetadata);
         // Values that could not be applied yet (choice catalog
         // unavailable) stay in the stored draft instead of being
         // overwritten by the untouched visible selection.
@@ -1371,6 +1500,49 @@ export function AssemblyHost({
   const styleOverridesDirty =
     pageOverrideContext != null &&
     pageStyleDirty(pageCssOverrideBaseline, pageCssOverride);
+
+  /** Page metadata/SEO panel model (T016), built only for page items. */
+  const isPageMetadata =
+    fieldPayload != null && isExplorerPageType(fieldPayload.contentType);
+  const pageMetadataPanel = useMemo(
+    () =>
+      isPageMetadata ? buildPageMetadataPanel(fieldPayload, schemaFields) : null,
+    [isPageMetadata, fieldPayload, schemaFields],
+  );
+  metadataRowsRef.current = pageMetadataPanel?.rows ?? [];
+  metadataDraftRef.current = metadataDraft;
+  const showMetadataPanel =
+    pageMetadataPanel != null && pageMetadataPanel.rows.length > 0;
+
+  /** Publish Now eligibility mirrors the Content Editor host (T016). */
+  const publishKind: EditorPublishKind = resolveEditorPublishKind(
+    fieldPayload?.contentType,
+    { id: contentId != null ? String(contentId) : "" },
+  );
+  const showPublishNow =
+    contentId != null &&
+    fieldPayload != null &&
+    canPublishFromEditor("edit", publishKind);
+
+  /** Expand metadata groups holding a refused field error (classic parity). */
+  useEffect(() => {
+    if (pageMetadataPanel == null) {
+      return;
+    }
+    const ids = pageMetadataGroupsWithErrors(
+      pageMetadataPanel.sections,
+      fieldErrors,
+    );
+    if (ids.length === 0) {
+      return;
+    }
+    setMetadataOpenGroups((prev) => {
+      if (ids.every((id) => prev[id] === true)) {
+        return prev;
+      }
+      return { ...prev, ...Object.fromEntries(ids.map((id) => [id, true])) };
+    });
+  }, [pageMetadataPanel, fieldErrors]);
 
   /** Choice catalogs for single/multi-choice custom widget fields. */
   useEffect(() => {
@@ -2251,6 +2423,82 @@ export function AssemblyHost({
     }
   }
 
+  function toggleMetadataGroup(id: string): void {
+    setMetadataOpenGroups((prev) => ({
+      ...prev,
+      [id]: !(prev[id] ?? false),
+    }));
+  }
+
+  /**
+   * Page metadata panel edit (spec 998 T016): mirror the value onto the
+   * Content field bar and inline preview nodes so the unified baseline,
+   * dirty badge, autosave draft, and fields PUT all see one value.
+   */
+  function handleMetadataFieldChange(row: EditorFieldRow, value: string): void {
+    const nextDraft = { ...metadataDraftRef.current, [row.name]: value };
+    metadataDraftRef.current = nextDraft;
+    setMetadataDraft(nextDraft);
+    setFieldErrors((prev) => {
+      if (!Object.prototype.hasOwnProperty.call(prev, row.name)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[row.name];
+      return next;
+    });
+    if (contentId != null) {
+      const key = `${contentId}\n${row.name}`;
+      const patch: Record<string, string> = {
+        [key]: value,
+        [row.name]: value,
+      };
+      const doc = getPreviewDocument(frameRef.current);
+      if (doc != null) {
+        applyOverlayDraft([doc], patch);
+      }
+      const bar = fieldBarNode();
+      if (bar != null) {
+        applyOverlayDraft([bar], patch);
+      }
+    }
+    syncSessionDraft(true);
+  }
+
+  function handleOpenPublishNow(): void {
+    if (!showPublishNow || publishBusy) {
+      return;
+    }
+    setPublishServerError(null);
+    setPublishNotice(null);
+    setPublishOpen(true);
+  }
+
+  async function handleConfirmPublishNow(): Promise<void> {
+    if (contentId == null || publishBusy) {
+      return;
+    }
+    setPublishBusy(true);
+    setPublishNotice(null);
+    setPublishServerError(null);
+    try {
+      const published = await publishPage(String(contentId), publishKind);
+      if (!published) {
+        setPublishServerError(message(EDITOR_MSG.PUBLISH_UNAVAILABLE));
+        return;
+      }
+      setPublishOpen(false);
+      setPublishNotice(message(EDITOR_MSG.PUBLISH_DONE));
+    } catch (err) {
+      setPublishServerError(
+        editorPublishNowFailureMessage(err) ||
+          message(EDITOR_MSG.PUBLISH_FAILED),
+      );
+    } finally {
+      setPublishBusy(false);
+    }
+  }
+
   async function runSlotAction(name: string): Promise<void> {
     setSlotNotice(null);
     try {
@@ -2302,13 +2550,23 @@ export function AssemblyHost({
       visibleEdits,
       fieldBaselineRef.current,
     );
-    if (validation.hasErrors) {
+    const metadataIssues = validateMetadataDraft(
+      metadataRowsRef.current,
+      metadataDraftRef.current,
+    );
+    if (validation.hasErrors || metadataIssues.length > 0) {
       const errors = buildFieldSaveErrors(overlayFields, validation);
+      const metadataErrors = metadataValidationErrors(metadataIssues);
+      Object.assign(errors, metadataErrors);
       restoreRefusedFieldEdits(doc, bar, overlayFields, validation);
       setFieldErrors(errors);
       markAssemblyFieldErrors(doc, errors);
       markAssemblyFieldErrors(bar, errors);
-      setFieldNotice(pickFieldSaveNotice(overlayFields, validation));
+      setFieldNotice(
+        validation.hasErrors
+          ? pickFieldSaveNotice(overlayFields, validation)
+          : (Object.values(metadataErrors)[0] ?? null),
+      );
       setFieldNoticeRole("alert");
       syncSessionDraft();
       return;
@@ -2316,16 +2574,29 @@ export function AssemblyHost({
     setFieldErrors({});
     setSavingFields(true);
     const edits = changedOverlayEdits(visibleEdits, fieldBaselineRef.current);
+    // Metadata panel edits join the same itemmanagement fields PUT; a
+    // metadata row edit wins over the mirrored field-bar value for that name.
+    const metadataEdits = metadataFieldEdits(
+      contentId,
+      metadataRowsRef.current,
+      metadataDraftRef.current,
+    );
+    const editsByName = new Map(edits.map((edit) => [edit.name, edit]));
+    for (const edit of metadataEdits) {
+      editsByName.set(edit.name, edit);
+    }
+    const mergedEdits = [...editsByName.values()];
     try {
       const saved = await persistOverlayEdits({
         ownerId,
         ownerPayload: fieldPayload,
-        edits,
+        edits: mergedEdits,
         loadFields,
         saveFields,
         checkout,
       });
       setFieldPayload(saved);
+      clearMetadataDraft();
       setFieldErrors({});
       setFieldNoticeRole("status");
       setFieldNotice(message(ASSEMBLY_MSG.FIELD_SAVED));
@@ -2389,6 +2660,7 @@ export function AssemblyHost({
         failedBar,
       ]);
       setFieldErrors({});
+      clearMetadataDraft();
       setDirtyFieldNames([]);
       setAutosaveNotice(null);
       pendingRestoreDraftRef.current = null;
@@ -2640,6 +2912,7 @@ export function AssemblyHost({
     }
     fieldBaselineRef.current = snapshotFieldBaseline(ownerId, [doc, bar]);
     setFieldErrors({});
+    clearMetadataDraft();
     setFieldNotice(null);
     setFieldNoticeRole("status");
     setRichField(null);
@@ -2691,6 +2964,112 @@ export function AssemblyHost({
     event.preventDefault();
     setEditorMode(next);
     document.getElementById(`assembly-mode-tab-${next}`)?.focus();
+  }
+
+  /**
+   * Metadata panel row renderer (spec 998 T016): controlled inputs bound to
+   * the metadata draft. Metadata groups carry text, long-text, HTML, link,
+   * date, and yes-no fields; other kinds (checkbox tree, calendar) fall back
+   * to a text input so every known value stays editable.
+   */
+  function renderMetadataRow(row: EditorFieldRow): React.ReactNode {
+    const value = Object.prototype.hasOwnProperty.call(metadataDraft, row.name)
+      ? (metadataDraft[row.name] ?? "")
+      : row.value;
+    const error = fieldErrors[row.name];
+    const onValue = (
+      event: React.ChangeEvent<
+        HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+      >,
+    ): void => handleMetadataFieldChange(row, event.target.value);
+    const labelSpan = (
+      <span className={styles.label}>
+        {row.label}
+        {row.required ? " *" : null}
+      </span>
+    );
+    const errorNode = error ? (
+      <span
+        className={styles.fieldError}
+        role="alert"
+        data-testid={`assembly-metadata-error-${row.name}`}
+      >
+        {error}
+      </span>
+    ) : null;
+    if (row.kind === "yesno") {
+      return (
+        <label
+          key={row.name}
+          className={styles.metadataRow}
+          data-testid={`assembly-metadata-row-${row.name}`}
+        >
+          {labelSpan}
+          <select
+            className={styles.metadataInput}
+            data-testid={`assembly-metadata-field-${row.name}`}
+            value={value}
+            disabled={row.readOnly}
+            aria-label={row.label}
+            aria-required={row.required ? true : undefined}
+            aria-invalid={error ? true : undefined}
+            onChange={onValue}
+          >
+            <option value="">{message(ASSEMBLY_MSG.YESNO_EMPTY)}</option>
+            <option value="yes">{message(ASSEMBLY_MSG.YESNO_YES)}</option>
+            <option value="no">{message(ASSEMBLY_MSG.YESNO_NO)}</option>
+          </select>
+          {errorNode}
+        </label>
+      );
+    }
+    if (row.kind === "longtext" || row.kind === "html") {
+      return (
+        <label
+          key={row.name}
+          className={styles.metadataRow}
+          data-testid={`assembly-metadata-row-${row.name}`}
+        >
+          {labelSpan}
+          <textarea
+            className={styles.metadataInput}
+            rows={3}
+            data-testid={`assembly-metadata-field-${row.name}`}
+            value={value}
+            disabled={row.readOnly}
+            aria-label={row.label}
+            aria-required={row.required ? true : undefined}
+            aria-invalid={error ? true : undefined}
+            spellCheck={false}
+            onChange={onValue}
+          />
+          {errorNode}
+        </label>
+      );
+    }
+    return (
+      <label
+        key={row.name}
+        className={styles.metadataRow}
+        data-testid={`assembly-metadata-row-${row.name}`}
+      >
+        {labelSpan}
+        <input
+          className={styles.metadataInput}
+          type="text"
+          data-testid={`assembly-metadata-field-${row.name}`}
+          value={value}
+          disabled={row.readOnly}
+          aria-label={row.label}
+          aria-required={row.required ? true : undefined}
+          aria-invalid={error ? true : undefined}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={onValue}
+        />
+        {errorNode}
+      </label>
+    );
   }
 
   return (
@@ -2814,51 +3193,27 @@ export function AssemblyHost({
         >
           {message(ASSEMBLY_MSG.WORKFLOW_REFRESH)}
         </button>
-        {transitionTriggers.map((trigger) => {
-          const commentRequired = triggerRequiresComment(
-            trigger,
-            effectiveCommentRequiredTriggers,
-          );
-          return (
-            <button
-              key={trigger}
-              type="button"
-              className={styles.slotBtn}
-              data-testid={`assembly-workflow-trigger-${trigger}`}
-              data-comment-required={commentRequired ? "true" : "false"}
-              disabled={workflowRunning}
-              onClick={() => void runWorkflowTransitionEditor(trigger)}
-            >
-              {trigger}
-              {commentRequired
-                ? ` (${message(ASSEMBLY_MSG.WORKFLOW_REQUIRES_COMMENT)})`
-                : null}
-            </button>
-          );
-        })}
-        {contentId != null &&
-        !workflowLoading &&
-        workflowState != null &&
-        transitionTriggers.length === 0 ? (
-          <span data-testid="assembly-workflow-empty">
-            {message(ASSEMBLY_MSG.WORKFLOW_EMPTY)}
-          </span>
-        ) : null}
-        {transitionTriggers.length > 0 ? (
-          <label className={styles.workflowComment}>
-            <span className={styles.label}>
-              {message(ASSEMBLY_MSG.WORKFLOW_COMMENT)}
-            </span>
-            <textarea
-              className={styles.fieldEdit}
-              rows={1}
-              data-testid="assembly-workflow-comment"
-              value={workflowComment}
-              disabled={workflowRunning}
-              onChange={(event) => setWorkflowComment(event.target.value)}
-            />
-          </label>
-        ) : null}
+        <div className={styles.workflowPanel}>
+          <EditorWorkflowPanel
+            stateName={workflowState?.stateName}
+            triggers={transitionTriggers}
+            comment={workflowComment}
+            onCommentChange={setWorkflowComment}
+            onTransition={(trigger) => void runWorkflowTransitionEditor(trigger)}
+            busy={workflowRunning}
+            transitionRunning={workflowRunning}
+            showAssignees={false}
+            commentRequiredTriggers={effectiveCommentRequiredTriggers}
+            loadErrorKey={
+              contentId != null &&
+              !workflowLoading &&
+              workflowState == null
+                ? ASSEMBLY_MSG.WORKFLOW_LOAD_FAILED
+                : null
+            }
+            onRetryLoad={() => void runRefreshPageState()}
+          />
+        </div>
         {workflowNotice ? (
           <span
             role={workflowNoticeRole}
@@ -2899,7 +3254,7 @@ export function AssemblyHost({
             savingFields ||
             savingPageOverrides ||
             fieldPayload == null ||
-            overlayFields.length === 0
+            (overlayFields.length === 0 && !showMetadataPanel)
           }
           onClick={() => void handleSaveFields()}
         >
@@ -2916,12 +3271,40 @@ export function AssemblyHost({
             savingFields ||
             savingPageOverrides ||
             fieldPayload == null ||
-            overlayFields.length === 0
+            (overlayFields.length === 0 && !showMetadataPanel)
           }
           onClick={handleCancelFields}
         >
           {message(ASSEMBLY_MSG.SLOT_CANCEL)}
         </button>
+        {contentId != null ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-compare-open"
+            onClick={() => setCompareOpen(true)}
+          >
+            {message(ASSEMBLY_MSG.COMPARE_TITLE)}
+          </button>
+        ) : null}
+        {showPublishNow ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-publish-now"
+            disabled={publishBusy || publishOpen || savingFields}
+            onClick={handleOpenPublishNow}
+          >
+            {message(
+              publishBusy ? EDITOR_MSG.PUBLISHING : EDITOR_MSG.PUBLISH_NOW,
+            )}
+          </button>
+        ) : null}
+        {publishNotice ? (
+          <span role="status" data-testid="assembly-publish-notice">
+            {publishNotice}
+          </span>
+        ) : null}
         {autosaveNotice ? (
           <span
             className={styles.autosaveBanner}
@@ -2959,6 +3342,38 @@ export function AssemblyHost({
           </span>
         ) : null}
       </div>
+      {showMetadataPanel ? (
+        <section
+          className={styles.metadataPanel}
+          data-testid="assembly-metadata-section"
+        >
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-metadata-toggle"
+            aria-expanded={metadataPanelOpen}
+            aria-controls="assembly-metadata-panel"
+            onClick={() => setMetadataPanelOpen((open) => !open)}
+          >
+            {message(ASSEMBLY_MSG.METADATA_PANEL_TOGGLE)}
+          </button>
+          {metadataPanelOpen && pageMetadataPanel != null ? (
+            <div
+              className={styles.metadataPanelBody}
+              id="assembly-metadata-panel"
+              data-testid="assembly-metadata-panel"
+            >
+              <EditorPageMetadataPanel
+                sections={pageMetadataPanel.sections}
+                ungrouped={pageMetadataPanel.ungrouped}
+                openGroups={metadataOpenGroups}
+                onToggleGroup={toggleMetadataGroup}
+                renderRow={renderMetadataRow}
+              />
+            </div>
+          ) : null}
+        </section>
+      ) : null}
       <div
         className={styles.modeTabs}
         role="tablist"
@@ -3683,6 +4098,36 @@ export function AssemblyHost({
           onConfirm={() => finishSlotConfirm(true)}
           onCancel={() => finishSlotConfirm(false)}
         />
+      ) : null}
+      {publishOpen ? (
+        <EditorPublishNowDialog
+          busy={publishBusy}
+          serverError={publishServerError}
+          onCancel={() => {
+            if (publishBusy) {
+              return;
+            }
+            setPublishOpen(false);
+            setPublishServerError(null);
+          }}
+          onConfirm={() => void handleConfirmPublishNow()}
+        />
+      ) : null}
+      {compareOpen && contentId != null ? (
+        <div
+          className={styles.compareOverlay}
+          data-testid="assembly-compare-overlay"
+        >
+          <AssemblyCompareHost
+            embedded
+            contentId={contentId}
+            templateId={templateId}
+            loadTemplates={loadTemplates}
+            loadCompare={loadCompare}
+            loadRevisions={loadRevisions}
+            onClose={() => setCompareOpen(false)}
+          />
+        </div>
       ) : null}
       <div className={styles.stage} data-testid="assembly-stage">
         {richField != null ? (

@@ -38,6 +38,37 @@ function assemblySpaUrl(baseUrl, query = "") {
   return `${root}/Rhythmyx/cm/app/spa.jsp?${params.toString()}`;
 }
 
+/**
+ * Spec 998 T014-T015 (#8967): opening the visual page editor loads the
+ * public page document for region/style overrides and the widget catalog
+ * for Layout mode. Stub both so these specs stay console-clean without
+ * depending on demo content in the QA cell.
+ */
+async function stubPageOverrides(page) {
+  await page.route("**/rest/pages/42", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        id: "42",
+        name: "Home",
+        siteName: "SiteA",
+        folderPath: "/",
+        templateName: "",
+        code: { head: "", afterStart: "", beforeClose: "" },
+        body: [],
+      }),
+    });
+  });
+  await page.route("**/pagemanagement/widget**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ WidgetSummary: [] }),
+    });
+  });
+}
+
 test.describe("modern React Active Assembly — preview host", () => {
   test.beforeEach(async ({ page }) => {
     // Login + assembly slot chrome; 60s leaves room after login surface wait.
@@ -388,7 +419,8 @@ test.describe("modern React Active Assembly — preview host", () => {
         });
       });
 
-      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await stubPageOverrides(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7&mode=layout"));
       await page.waitForLoadState("networkidle");
       await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
         timeout: 20_000,
@@ -534,6 +566,7 @@ test.describe("modern React Active Assembly — preview host", () => {
           </body></html>`,
         });
       });
+      await stubPageOverrides(page);
 
       await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
       await page.waitForLoadState("networkidle");
@@ -711,7 +744,7 @@ test.describe("modern React Active Assembly — preview host", () => {
         });
       });
 
-      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7&mode=layout"));
       await page.waitForLoadState("networkidle");
       const slotBar = page.locator('[data-testid="assembly-slot-bar"]');
       const slotChip = page.locator('[data-testid="assembly-slot-3"]');
@@ -892,7 +925,7 @@ test.describe("modern React Active Assembly — preview host", () => {
         });
       });
 
-      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7&mode=layout"));
       await page.waitForLoadState("networkidle");
       await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
         timeout: 20_000,
@@ -1106,7 +1139,7 @@ test.describe("modern React Active Assembly — preview host", () => {
         });
       });
 
-      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7&mode=layout"));
       await page.waitForLoadState("networkidle");
       await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
         timeout: 20_000,
@@ -1277,7 +1310,7 @@ test.describe("modern React Active Assembly — preview host", () => {
         });
       });
 
-      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7&mode=layout"));
       await page.waitForLoadState("networkidle");
       await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
         timeout: 20_000,
@@ -1506,7 +1539,7 @@ test.describe("modern React Active Assembly — preview host", () => {
 
       await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
       await page.waitForLoadState("networkidle");
-      const trigger = page.locator('[data-testid="assembly-workflow-trigger-Approve"]');
+      const trigger = page.locator('[data-testid="editor-workflow-trigger-Approve"]');
       await expect(trigger).toBeVisible({ timeout: 15_000 });
       await trigger.click();
       await expect.poll(() => transitions.length).toBe(1);
@@ -1619,7 +1652,7 @@ test.describe("modern React Active Assembly — preview host", () => {
         });
       });
 
-      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7&mode=layout"));
       await page.waitForLoadState("networkidle");
       await page.locator('[data-testid="assembly-slot-3"]').click();
       await expect(page.locator('[data-testid="assembly-slot-item-88"]')).toBeVisible();
