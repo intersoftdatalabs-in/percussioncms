@@ -92,7 +92,7 @@ const sampleDetail = {
   templateSource: multiLineSource,
   bindings: [{ executionOrder: 1, variable: "$x", expression: "1" }],
   slots: [{ name: "target", label: "Target" }],
-  designGaps: ["read-only"],
+  designGaps: [{ message: "read-only" }],
 };
 
 describe("TemplateDetailPanel", () => {

@@ -48,9 +48,7 @@ describe("ServerConfigsPanel", () => {
       displayName: "Logging configuration",
       fileName: "log4j.xml",
       content: "<Configuration/>",
-      designGaps: [
-        "Configuration create is not supported via this API (fixed allow-listed set only)",
-      ],
+      designGaps: [{ message: "Configuration create is not supported via this API (fixed allow-listed set only)" }],
     });
     render(<ServerConfigsPanel />);
     await waitFor(() => {

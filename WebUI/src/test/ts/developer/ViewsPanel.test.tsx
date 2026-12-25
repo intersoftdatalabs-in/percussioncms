@@ -57,7 +57,7 @@ const sampleDetail = {
   name: "My View",
   label: "My View",
   fields: [{ fieldName: "sys_title", operator: "=", fieldValue: "*" }],
-  designGaps: ["gap"],
+  designGaps: [{ message: "gap" }],
 };
 
 describe("ViewsPanel", () => {

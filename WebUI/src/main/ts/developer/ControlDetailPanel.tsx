@@ -33,7 +33,7 @@ import {
   designGapCode,
   designGapKey,
   formatDesignGap,
-  type DesignGapWire,
+  type DesignGap,
 } from "../api/developer/designGaps";
 import type { ControlDef } from "../api/developer/types";
 import {
@@ -362,10 +362,10 @@ export function ControlDetailPanel({
 
   const params =
     detail != null && Array.isArray(detail.parameters) ? detail.parameters : [];
-  const gaps: DesignGapWire[] =
+  const gaps: DesignGap[] =
     detail != null && detail.designGaps && detail.designGaps.length
       ? detail.designGaps
-      : [DEV_MSG.CTL_GAP_SYS];
+      : [{ message: DEV_MSG.CTL_GAP_SYS }];
 
   const deleteExtra =
     detail && userWritable ? (

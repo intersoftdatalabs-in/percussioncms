@@ -114,7 +114,9 @@ describe("control designGaps normalization", () => {
       designGaps: "System controls are read-only packaged defaults",
     });
     const detail = await getControlDetail("qaCtl");
-    expect(detail.designGaps).toEqual(["System controls are read-only packaged defaults"]);
+    expect(detail.designGaps).toEqual([
+      { message: "System controls are read-only packaged defaults" },
+    ]);
   });
 });
 

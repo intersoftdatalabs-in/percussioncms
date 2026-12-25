@@ -8,7 +8,7 @@ import {
   designGapCode,
   designGapKey,
   formatDesignGap,
-  type DesignGapWire,
+  type DesignGap,
 } from "../api/developer/designGaps";
 import {
   getServerConfigDetail,
@@ -296,7 +296,7 @@ export function ServerConfigDetailPanel({
     }
   }
 
-  const gaps: DesignGapWire[] =
+  const gaps: DesignGap[] =
     detail != null
       ? detail.designGaps && detail.designGaps.length > 0
         ? detail.designGaps

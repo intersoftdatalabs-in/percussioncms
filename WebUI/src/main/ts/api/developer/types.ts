@@ -16,9 +16,9 @@
  */
 
 import type { ContentTypeFieldRule } from "./contentTypeFieldRules";
-import type { DesignGap, DesignGapWire } from "./designGaps";
+import type { DesignGap } from "./designGaps";
 
-export type { DesignGap, DesignGapWire } from "./designGaps";
+export type { DesignGap } from "./designGaps";
 export { designGapCode, designGapKey, formatDesignGap } from "./designGaps";
 
 /** Guid DTO from public REST (subset used by Developer module). */
@@ -189,7 +189,7 @@ export interface ContentTypeFieldControlProperties {
   control?: string;
   properties?: ContentTypeControlProperty[];
   choices?: ContentTypeChoiceCatalog | null;
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /**
@@ -248,7 +248,7 @@ export interface ContentTypeDetail {
   defaultWorkflow?: NamedObjectRef | null;
   allowedTemplates?: NamedObjectRef[];
   /** Structured {code,message} on CT detail (REST-GAPS-01); wire may still be legacy string. */
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /**
@@ -295,7 +295,7 @@ export interface ContentTypeItemExits {
   preExits?: ContentTypeItemExit[];
   postExits?: ContentTypeItemExit[];
   maxErrorsToStopValidation?: number;
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 export interface KeywordChoiceSummary {
@@ -372,7 +372,7 @@ export interface TemplateDetail {
    */
   associatedSites?: NamedObjectRef[];
   /** Structured {code,message} on template detail (REST-GAPS-01). */
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 export interface SlotSummary {
@@ -407,7 +407,7 @@ export interface SlotDetail {
   slotStyles?: Record<string, unknown>;
   associations?: SlotAssociationSummary[];
   /** Structured {code,message} on slot detail (REST-GAPS-01). */
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 export interface CommunitySummary {
@@ -521,7 +521,7 @@ export interface ApplicationDataSetSummary {
 export interface ApplicationDetail extends ApplicationSummary {
   dataSets?: ApplicationDataSetSummary[];
   /** Structured {code,message} on detail (REST-GAPS-01); wire may still be legacy string. */
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /** Backend table row inside a pipeline IR backend tank. */
@@ -1233,7 +1233,7 @@ export interface LocaleFormatSummary {
 /** Locale detail including optional exact format profile. */
 export interface LocaleDetail extends LocaleSummary {
   format?: LocaleFormatSummary | null;
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /**
@@ -1300,7 +1300,7 @@ export interface SharedFieldGroupDetail {
   name?: string;
   filename?: string;
   fields?: SharedFieldSummary[];
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /** One content type row from GET {@code /services/sharedfields/{group}/fields/{field}/usage}. */
@@ -1328,7 +1328,7 @@ export interface SharedFieldControlProperties {
   control?: string;
   properties?: ContentTypeControlProperty[];
   choices?: ContentTypeChoiceCatalog;
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /** Field row from GET /services/systemdef (PUT patches field properties). */
@@ -1374,7 +1374,7 @@ export interface SystemDefDetail {
   fieldCount?: number;
   cacheTimeoutMinutes?: number;
   fields?: SystemDefFieldSummary[];
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /**
@@ -1386,7 +1386,7 @@ export interface SystemDefControlProperties {
   control?: string;
   properties?: ContentTypeControlProperty[];
   choices?: ContentTypeChoiceCatalog;
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /** One clause in a conditional system-def stylesheet or redirect rule expression. */
@@ -1416,7 +1416,7 @@ export interface SystemDefCommandHandlerStylesheet {
  */
 export interface SystemDefStylesheets {
   handlers?: SystemDefCommandHandlerStylesheet[];
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /** Conditional application-flow redirect entry (href + condition clauses). */
@@ -1438,7 +1438,7 @@ export interface SystemDefCommandHandlerRedirect {
  */
 export interface SystemDefApplicationFlow {
   handlers?: SystemDefCommandHandlerRedirect[];
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /** Item filter rule param from GET /services/itemfilters. */
@@ -1624,7 +1624,7 @@ export interface SearchDef {
   includeSubFolders?: boolean;
   fields?: SearchFieldSummary[];
   /** Structured {code,message} on detail (REST-GAPS-01); wire may still be legacy string. */
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /**
@@ -1715,7 +1715,7 @@ export interface ViewDef {
   includeSubFolders?: boolean;
   fields?: ViewFieldSummary[];
   /** Structured {code,message} on detail (REST-GAPS-01); wire may still be legacy string. */
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /**
@@ -1855,7 +1855,7 @@ export interface RelationshipTypeDef {
   /** When true, clears overrides (companion to cloneOverrides: [] when providers drop empty arrays). */
   clearCloneOverrides?: boolean;
   /** Structured {code,message} on detail (REST-GAPS-01); wire may still be legacy string. */
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /** Workflow step from workflowmanagement PSUiWorkflow. */
@@ -2023,7 +2023,7 @@ export interface ServerConfigDef {
   mimeType?: string;
   characterEncoding?: string;
   contentLength?: number;
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /** Application CMS/resource file from GET /services/applicationfiles (SY-05). */
@@ -2040,7 +2040,7 @@ export interface ApplicationFileSummary {
   /** True when the server reports the body as not valid UTF-8 text (binary round-trip). */
   binary?: boolean;
   /** Structured {code,message} on detail (REST-GAPS-01); wire may still be legacy string. */
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
   lock?: { session?: string; locker?: string; remainingTime?: number };
 }
 
@@ -2065,7 +2065,7 @@ export interface ControlDef {
   deprecated?: boolean;
   deprecatedReplacement?: string;
   parameters?: ControlParameterSummary[];
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
   /**
    * User-control XSL stylesheet. Detail GET round-trips the persisted file.
    * Omitted on list rows. POST/PUT replace it; omitted on write regenerates

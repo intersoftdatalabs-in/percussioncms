@@ -136,7 +136,7 @@ describe("relationshipTypesApi REST", () => {
     });
     const detail = await getRelationshipTypeDetail("ActiveAssembly");
     expect(detail.designGaps).toEqual([
-      "Effect condition and execution-context edit not supported via this API",
+      { message: "Effect condition and execution-context edit not supported via this API" },
     ]);
     expect(Array.isArray(detail.designGaps) && detail.designGaps.map).toBeTypeOf("function");
     expect(detail.cloneOverrides).toEqual([

@@ -43,7 +43,6 @@ import type {
   CommunitySummary,
   CommunityVisibility,
   CommunityVisibleObject,
-  DesignGapWire,
   NamedObjectRef,
   RestGuid,
   SlotDetail,
@@ -117,22 +116,10 @@ function normalizeTemplateDetail(body: TemplateDetail): TemplateDetail {
       [],
       (o) => "name" in o || "guid" in o || "id" in o,
     ),
-    designGaps: normalizeDesignGapWireList(normalized.designGaps),
+    // Template-level design gaps: array, single object, or single legacy
+    // string — coerced to structured DesignGap at this wire boundary (#9073).
+    designGaps: normalizeSlotDesignGaps(normalized.designGaps),
   };
-}
-
-/**
- * Template-level design gaps: array, single object, or single legacy string.
- */
-function normalizeDesignGapWireList(raw: unknown): DesignGapWire[] {
-  if (typeof raw === "string") {
-    return raw.trim() ? [raw] : [];
-  }
-  return asJacksonArray<DesignGapWire>(
-    raw,
-    [],
-    (o) => "code" in o || "message" in o,
-  );
 }
 
 export function unwrapTemplateDetail(payload: unknown): TemplateDetail {

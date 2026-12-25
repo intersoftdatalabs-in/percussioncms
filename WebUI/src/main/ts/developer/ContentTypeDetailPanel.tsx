@@ -111,7 +111,7 @@ import {
   designGapCode,
   designGapKey,
   formatDesignGap,
-  type DesignGapWire,
+  type DesignGap,
 } from "../api/developer/designGaps";
 import { ObjectAclSection } from "./ObjectAclSection";
 import { ContentTypeIncludeFieldSection } from "./ContentTypeIncludeFieldSection";
@@ -582,7 +582,7 @@ function childFieldOrdersFromDetail(
   return out;
 }
 
-function contentTypeDesignGaps(detail: ContentTypeDetail | null | undefined): DesignGapWire[] {
+function contentTypeDesignGaps(detail: ContentTypeDetail | null | undefined): DesignGap[] {
   return normalizeContentTypeDesignGaps(detail?.designGaps);
 }
 

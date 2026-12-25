@@ -53,7 +53,7 @@ describe("ControlsPanel", () => {
       displayName: "Edit Box",
       scope: "system",
       parameters: [{ name: "maxlength", dataType: "number", required: false }],
-      designGaps: ["gap-a"],
+      designGaps: [{ message: "gap-a" }],
     });
     render(<ControlsPanel />);
     await waitFor(() => {

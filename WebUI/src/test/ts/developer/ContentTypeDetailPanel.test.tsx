@@ -183,7 +183,7 @@ const sampleDetail = {
   fields: [],
   allowedWorkflows: [],
   allowedTemplates: [],
-  designGaps: [] as Array<string | { code?: string; message?: string }>,
+  designGaps: [] as Array<{ code?: string; message?: string }>,
 };
 
 describe("ContentTypeDetailPanel", () => {

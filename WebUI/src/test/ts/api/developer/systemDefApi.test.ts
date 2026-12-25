@@ -84,7 +84,7 @@ describe("system def wire wrap", () => {
       fieldCount: 1,
       cacheTimeoutMinutes: undefined,
       fields: [{ name: "sys_title" }],
-      designGaps: ["control"],
+      designGaps: [{ message: "control" }],
     });
     expect(unwrapSystemDefDetail({ fieldCount: 0, fields: [], designGaps: [] })).toEqual({
       fieldCount: 0,
