@@ -33,7 +33,8 @@
  * markup stays (the HTML NUL gate is unchanged); Layout mode adds page
  * region/widget overrides in unlocked regions only (locked template
  * regions render read-only) and Style mode edits page CSS overrides with
- * theme preview — both persist via the full-page Pages PUT and never
+ * theme preview — both persist via the author-authorized scoped
+ * layout-style-overrides Pages PUT and never
  * mutate the parent template; a link
  * value that contains a NUL is not saved, and the previous link stays. A content
  * id, GUID, or folder path still saves. The HTML NUL gate is unchanged) and
@@ -178,13 +179,14 @@ import {
 import type { LayoutWidgetOption } from "../api/design/types";
 import {
   detachPageWidgetAsset,
-  fetchPageById,
+  fetchPageLayoutStyleOverrides,
   fetchPageWidgetAssetUsage,
   promotePageWidgetAsset,
-  savePageByPath,
+  savePageLayoutStyleOverrides,
+  type PageLayoutStyleOverridesUpdateWire,
+  type PageLayoutStyleOverridesWire,
   type PageRegionWire,
   type PageWidgetWire,
-  type PageWire,
   type WidgetAssetPromoteRequestWire,
   type WidgetAssetScopeChangeWire,
   type WidgetAssetUsageWire,
@@ -355,13 +357,21 @@ export interface AssemblyHostProps {
    */
   autosaveStorage?: AutosaveStorage | null;
   /**
-   * Page layout/style override loader (spec 998 T014–T015). Undefined
-   * resolves the public Pages REST document plus best-effort template
-   * theme; null means overrides are unavailable for this item.
+   * Page layout/style override loader (#8967 T014–T015, scoped author
+   * contract #9052). Undefined resolves the author-authorized scoped Pages
+   * REST override read plus best-effort template theme; null means
+   * overrides are unavailable for this item.
    */
   loadPageOverrides?: (contentId: number) => Promise<PageOverrideContext | null>;
-  /** Full-page PUT seam for layout/style override saves (gap G3 contract). */
-  savePageOverrides?: (page: PageWire) => Promise<PageWire>;
+  /**
+   * Scoped PUT seam for layout/style override saves ({@code PUT
+   * /pages/{id}/layout-style-overrides}, #9052): the caller submits only
+   * the body regions and/or head; server-owned metadata is preserved.
+   */
+  savePageOverrides?: (
+    pageId: number | string,
+    overrides: PageLayoutStyleOverridesUpdateWire,
+  ) => Promise<PageLayoutStyleOverridesWire>;
   /** Widget catalog seam for the Layout add-widget pickers. */
   loadLayoutWidgets?: () => Promise<LayoutWidgetOption[]>;
   /**
@@ -390,26 +400,27 @@ export interface AssemblyHostProps {
   loadRevisions?: (contentId: number) => Promise<ItemRevisionsSummary>;
 }
 
-/** Loaded page document plus template theme context for Layout/Style modes. */
+/** Loaded override payload plus template theme context for Layout/Style modes. */
 export interface PageOverrideContext {
-  page: PageWire;
+  page: PageLayoutStyleOverridesWire;
   theme: string;
   themeCssFilePath?: string;
 }
 
 /**
- * Default override loader: the full public {@code Page} document (region
- * editability flags + head code), then the page template's theme for the
- * Style preview. Any failure yields {@code null} (panels show their
- * unavailable state; slot arrangement keeps working) — theme resolution
- * is best-effort and never blocks region/style editing.
+ * Default override loader: the author-authorized scoped override payload
+ * ({@code GET /pages/{id}/layout-style-overrides}: region editability
+ * flags + head content), then the page template's theme for the Style
+ * preview. Any failure yields {@code null} (panels show their unavailable
+ * state; slot arrangement keeps working) — theme resolution is
+ * best-effort and never blocks region/style editing.
  */
 export async function defaultLoadPageOverrides(
   contentId: number,
 ): Promise<PageOverrideContext | null> {
-  let page: PageWire;
+  let page: PageLayoutStyleOverridesWire;
   try {
-    page = await fetchPageById(contentId);
+    page = await fetchPageLayoutStyleOverrides(contentId);
   } catch {
     return null;
   }
@@ -873,7 +884,7 @@ export function AssemblyHost({
   loadChoices = fetchFieldChoiceCatalog,
   autosaveStorage,
   loadPageOverrides = defaultLoadPageOverrides,
-  savePageOverrides = savePageByPath,
+  savePageOverrides = savePageLayoutStyleOverrides,
   loadLayoutWidgets = listLayoutWidgets,
   promoteWidgetAsset = promotePageWidgetAsset,
   detachWidgetAsset = detachPageWidgetAsset,
@@ -973,10 +984,11 @@ export function AssemblyHost({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [savingFields, setSavingFields] = useState(false);
   /**
-   * Page layout/style override working state (spec 998 T014–T015).
-   * Regions/CSS start at the saved baseline from the loaded Page
-   * document; edits stay local until the explicit panel save (full-page
-   * PUT), and survive mode switches because panels stay mounted.
+   * Page layout/style override working state (spec 998 T014–T015; scoped
+   * author contract #9052). Regions/CSS start at the saved baseline from
+   * the loaded override document; edits stay local until the explicit
+   * panel save (scoped layout-style-overrides PUT), and survive mode
+   * switches because panels stay mounted.
    */
   const [pageOverrideContext, setPageOverrideContext] =
     useState<PageOverrideContext | null>(null);
@@ -997,7 +1009,7 @@ export function AssemblyHost({
   const [assetActionBusyKey, setAssetActionBusyKey] = useState<string | null>(null);
   /** Region targeted by the shared-asset content-browser picker (T020). */
   const [sharedAssetTargetRegion, setSharedAssetTargetRegion] = useState<string | null>(null);
-  /** Shared Layout/Style save lock: both panels PUT the same full page, so saves serialize (Codex P2). */
+  /** Shared Layout/Style save lock: both panels save through the same scoped override endpoint, so saves serialize (Codex P2). */
   const [savingPageOverrides, setSavingPageOverrides] = useState(false);
   /**
    * Page metadata and SEO chrome (spec 998 T016): the shared
@@ -1964,7 +1976,7 @@ export function AssemblyHost({
         const regions = context?.page.body ?? [];
         setPageRegions(regions);
         setPageRegionsBaseline(regions);
-        const css = extractPageCssOverride(context?.page.code?.head);
+        const css = extractPageCssOverride(context?.page.head);
         setPageCssOverride(css);
         setPageCssOverrideBaseline(css);
       } catch {
@@ -2405,7 +2417,7 @@ export function AssemblyHost({
     // Unified lifecycle (T011): unsaved Content edits must be saved or
     // discarded first, or the refresh after check-in would lose them.
     // Unsaved Layout/Style overrides (T014–T015) are part of the same
-    // lifecycle: their panel saves are separate full-page PUTs, so they
+    // lifecycle: their panel saves are separate scoped override PUTs, so they
     // must be saved or discarded before check-in refreshes the item.
     if (
       syncSessionDraft().length > 0 ||
@@ -2754,12 +2766,11 @@ export function AssemblyHost({
    * by the session bar Discard button in every mode.
    */
   /**
-   * Freshest page context for an override PUT (Codex P1): re-loads the
-   * document so a full-page save never resubmits the stale copy from
-   * when the editor opened (which would undo Content saves made through
-   * itemmanagement meanwhile). A failed or empty re-load aborts the
-   * save — falling back to the stale loaded copy would risk exactly
-   * that overwrite, so callers refuse the PUT instead.
+   * Freshest override context before a scoped save (#8967 P1 / #9052):
+   * re-loads the override document so locked template regions and fresh
+   * widget assets always win and working-only regions are dropped. A
+   * failed re-load aborts the save — the scoped PUT never carries stale
+   * locked-region work.
    */
   async function freshOverrideContextForSave(): Promise<PageOverrideContext | null> {
     if (contentId == null) {
@@ -2792,12 +2803,14 @@ export function AssemblyHost({
   }
 
   /**
-   * Persist Layout region overrides (T014): re-fetch the current page,
-   * merge the working regions onto it (fresh locked regions win), and
-   * PUT the full document. The server re-enforces the locked-region
-   * gate and returns the saved document, which becomes the new
-   * baseline; unsaved Style work is untouched. The PUT's server-side
-   * check-in is then reflected by refreshing the page lock state.
+   * Persist Layout region overrides (T014 / scoped contract #9052):
+   * re-fetch the current override document, merge the working regions
+   * onto it (fresh locked regions win), and PUT only {@code body} to
+   * {@code /pages/{id}/layout-style-overrides} — server-owned metadata
+   * and head content stay untouched. The server re-enforces the
+   * locked-region gate and returns the saved override document, which
+   * becomes the new baseline; unsaved Style work is untouched. The save
+   * refreshes the page lock state.
    */
   async function handleSaveLayoutOverrides(): Promise<void> {
     if (
@@ -2835,23 +2848,18 @@ export function AssemblyHost({
       ) {
         return;
       }
-      const page: PageWire = {
-        ...base.page,
-        body: mergeWorkingPageRegions(base.page.body ?? [], pageRegions),
-      };
-      const saved = await savePageOverrides(page);
-      const regions = Array.isArray(saved.body) ? saved.body : page.body;
+      const body = mergeWorkingPageRegions(base.page.body ?? [], pageRegions);
+      const saved = await savePageOverrides(contentId, { body });
+      const regions = Array.isArray(saved.body) ? saved.body : body;
       setPageOverrideContext({ ...base, page: saved });
-      setPageRegions(regions ?? []);
-      setPageRegionsBaseline(regions ?? []);
-      if (saved.code != null) {
-        const savedCss = extractPageCssOverride(saved.code.head);
-        setPageCssOverrideBaseline(savedCss);
-        // Clean Style work adopts the saved baseline too; unsaved CSS
-        // edits keep their working text (Codex P2).
-        if (!styleOverridesDirty) {
-          setPageCssOverride(savedCss);
-        }
+      setPageRegions(regions);
+      setPageRegionsBaseline(regions);
+      const savedCss = extractPageCssOverride(saved.head);
+      setPageCssOverrideBaseline(savedCss);
+      // Clean Style work adopts the saved baseline too; unsaved CSS
+      // edits keep their working text (Codex P2).
+      if (!styleOverridesDirty) {
+        setPageCssOverride(savedCss);
       }
       setLayoutOverrideNoticeRole("status");
       setLayoutOverrideNotice(message(ASSEMBLY_MSG.LAYOUT_OVERRIDE_SAVED));
@@ -2876,11 +2884,13 @@ export function AssemblyHost({
   }
 
   /**
-   * Persist Style CSS overrides (T015): sanitizer-blocked CSS is refused
-   * before any PUT; otherwise the current page is re-fetched, its
-   * marked style block replaced, and the full page saved. Unsaved
-   * Layout work keeps its working copy (the region baseline adopts the
-   * saved document, so discard returns to server-current regions).
+   * Persist Style CSS overrides (T015 / scoped contract #9052):
+   * sanitizer-blocked CSS is refused before any PUT; otherwise the
+   * current override document is re-fetched, the marked style block
+   * replaced in its {@code head}, and only {@code head} is PUT to
+   * {@code /pages/{id}/layout-style-overrides}. Unsaved Layout work keeps
+   * its working copy (the region baseline adopts the saved document, so
+   * discard returns to server-current regions).
    */
   async function handleSaveStyleOverrides(): Promise<void> {
     if (
@@ -2926,14 +2936,8 @@ export function AssemblyHost({
       ) {
         return;
       }
-      const page: PageWire = {
-        ...base.page,
-        code: {
-          ...base.page.code,
-          head: applyPageCssOverrideToHead(base.page.code?.head, sanitized.css),
-        },
-      };
-      const saved = await savePageOverrides(page);
+      const head = applyPageCssOverrideToHead(base.page.head, sanitized.css);
+      const saved = await savePageOverrides(contentId, { head });
       setPageOverrideContext({ ...base, page: saved });
       if (Array.isArray(saved.body)) {
         setPageRegionsBaseline(saved.body);
@@ -2943,11 +2947,7 @@ export function AssemblyHost({
           setPageRegions(saved.body);
         }
       }
-      setPageCssOverrideBaseline(
-        saved.code != null
-          ? extractPageCssOverride(saved.code.head)
-          : pageCssOverride,
-      );
+      setPageCssOverrideBaseline(extractPageCssOverride(saved.head));
       setStyleOverrideNoticeRole("status");
       setStyleOverrideNotice(message(ASSEMBLY_MSG.STYLE_OVERRIDE_SAVED));
       await refreshPageState();
@@ -2983,7 +2983,7 @@ export function AssemblyHost({
     setPageRegionsBaseline(regions);
     setPageRegions(regions);
     if (!styleOverridesDirty) {
-      const css = extractPageCssOverride(fresh.page.code?.head);
+      const css = extractPageCssOverride(fresh.page.head);
       setPageCssOverride(css);
       setPageCssOverrideBaseline(css);
     }

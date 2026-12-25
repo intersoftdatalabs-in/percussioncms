@@ -15,23 +15,38 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  pagePathForSave,
-  unwrapPage,
+  fetchPageLayoutStyleOverrides,
+  savePageLayoutStyleOverrides,
+  unwrapPageLayoutStyleOverrides,
   unwrapPageRegion,
 } from "../../../../main/ts/api/pages/pagesApi";
+import { PATHS } from "../../../../main/ts/api/paths";
+import * as client from "../../../../main/ts/api/client";
 
-describe("pagesApi unwrap (#8967 G3 contract)", () => {
-  it("unwraps a camel-case Page with regions, widgets, and code", () => {
-    const page = unwrapPage({
+vi.mock("../../../../main/ts/api/client", async () => {
+  const actual = await vi.importActual<typeof import("../../../../main/ts/api/client")>(
+    "../../../../main/ts/api/client",
+  );
+  return {
+    ...actual,
+    get: vi.fn(),
+    put: vi.fn(),
+  };
+});
+
+const overridesPath = `${PATHS.PAGES}/42/layout-style-overrides`;
+
+describe("pagesApi PageLayoutStyleOverrides unwrap (#9052 scoped contract)", () => {
+  it("unwraps a camel-case override payload with regions, widgets, and head", () => {
+    const overrides = unwrapPageLayoutStyleOverrides({
       id: "42",
       name: "Home",
       siteName: "SiteA",
       folderPath: "/About/",
       templateName: "Generic",
-      seo: { browserTitle: "Welcome" },
-      code: { head: "<style>.a{}</style>", afterStart: "", beforeClose: "" },
+      head: '<meta name="generator" content="perc"><style data-perc-page-css-override>.a{}</style>',
       body: [
         {
           name: "Header",
@@ -44,34 +59,34 @@ describe("pagesApi unwrap (#8967 G3 contract)", () => {
         { name: "Main", type: "PAGE", editable: true, widgets: [] },
       ],
     });
-    expect(page.id).toBe("42");
-    expect(page.siteName).toBe("SiteA");
-    expect(page.code?.head).toContain(".a{}");
-    expect(page.body).toHaveLength(2);
-    expect(page.body?.[0]).toMatchObject({
+    expect(overrides.id).toBe("42");
+    expect(overrides.siteName).toBe("SiteA");
+    expect(overrides.folderPath).toBe("/About/");
+    expect(overrides.templateName).toBe("Generic");
+    expect(overrides.head).toContain("data-perc-page-css-override");
+    expect(overrides.body).toHaveLength(2);
+    expect(overrides.body[0]).toMatchObject({
       name: "Header",
       type: "TEMPLATE",
       editable: false,
     });
-    expect(page.body?.[0]?.widgets[0]).toMatchObject({
+    expect(overrides.body[0]?.widgets[0]).toMatchObject({
       id: "w1",
       name: "Nav",
       editable: false,
       scope: "shared",
     });
-    // Unmodeled fields survive for the lossless full-page PUT.
-    expect(page.seo).toEqual({ browserTitle: "Welcome" });
   });
 
   it("unwraps capitalized variants and wrappers identically", () => {
-    const page = unwrapPage({
-      Page: {
+    const overrides = unwrapPageLayoutStyleOverrides({
+      PageLayoutStyleOverrides: {
         Id: "42",
         Name: "Home",
         SiteName: "SiteA",
         FolderPath: "",
         TemplateName: "Generic",
-        Code: { Head: "h", AfterStart: "a", BeforeClose: "b" },
+        Head: "h",
         Body: [
           {
             Region: {
@@ -84,18 +99,19 @@ describe("pagesApi unwrap (#8967 G3 contract)", () => {
         ],
       },
     });
-    expect(page.name).toBe("Home");
-    expect(page.code).toMatchObject({ head: "h", afterStart: "a" });
-    expect(page.body?.[0]).toMatchObject({ name: "Main", editable: true });
-    expect(page.body?.[0]?.widgets[0]).toMatchObject({ id: "w9", editable: true });
+    expect(overrides.name).toBe("Home");
+    expect(overrides.head).toBe("h");
+    expect(overrides.body[0]).toMatchObject({ name: "Main", editable: true });
+    expect(overrides.body[0]?.widgets[0]).toMatchObject({ id: "w9", editable: true });
     // No capitalized duplicates ride along on save.
-    expect(page).not.toHaveProperty("Name");
-    expect(page.body?.[0]).not.toHaveProperty("Widgets");
+    expect(overrides).not.toHaveProperty("Name");
+    expect(overrides.body[0]).not.toHaveProperty("Widgets");
   });
 
-  it("defaults missing body/widgets to empty lists and missing editable to undefined", () => {
-    const page = unwrapPage({ name: "Home" });
-    expect(page.body).toEqual([]);
+  it("defaults missing body/head to empty values", () => {
+    const overrides = unwrapPageLayoutStyleOverrides({ name: "Home" });
+    expect(overrides.body).toEqual([]);
+    expect(overrides.head).toBe("");
     const region = unwrapPageRegion({ name: "Main" });
     expect(region.widgets).toEqual([]);
     expect(region.editable).toBeUndefined();
@@ -111,19 +127,46 @@ describe("pagesApi unwrap (#8967 G3 contract)", () => {
   });
 });
 
-describe("pagesApi pagePathForSave", () => {
-  it("joins site, folder segments, and name with encoded URL segments", () => {
-    expect(
-      pagePathForSave({ siteName: "SiteA", folderPath: "/About/Team/", name: "Home" }),
-    ).toBe("SiteA/About/Team/Home");
-    expect(
-      pagePathForSave({ siteName: "My Site", folderPath: "", name: "Home Page" }),
-    ).toBe("My%20Site/Home%20Page");
+describe("pagesApi scoped layout-style-overrides client (#9052)", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
   });
 
-  it("refuses pages without site/name identity", () => {
-    expect(pagePathForSave({ name: "Home" })).toBeNull();
-    expect(pagePathForSave({ siteName: "SiteA" })).toBeNull();
-    expect(pagePathForSave({ siteName: " ", name: " " })).toBeNull();
+  it("GETs /pages/{id}/layout-style-overrides and unwraps the payload", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      id: "42",
+      templateName: "Generic",
+      head: "<style data-perc-page-css-override>.a{}</style>",
+      body: [{ name: "Main", type: "PAGE", editable: true, widgets: [] }],
+    });
+    const out = await fetchPageLayoutStyleOverrides(42);
+    expect(client.get).toHaveBeenCalledWith(overridesPath);
+    expect(out.templateName).toBe("Generic");
+    expect(out.head).toContain(".a{}");
+    expect(out.body[0]?.name).toBe("Main");
+  });
+
+  it("PUTs only body regions when saving layout overrides", async () => {
+    const body = [{ name: "Main", type: "PAGE", editable: true, widgets: [] }];
+    vi.mocked(client.put).mockResolvedValue({
+      id: "42",
+      head: "<meta>",
+      body,
+    });
+    const out = await savePageLayoutStyleOverrides(42, { body });
+    expect(client.put).toHaveBeenCalledWith(overridesPath, { body });
+    expect(out.body).toEqual(body);
+    expect(out.head).toBe("<meta>");
+  });
+
+  it("PUTs only head when saving style overrides, including clearing head", async () => {
+    vi.mocked(client.put).mockResolvedValue({
+      id: "42",
+      head: "",
+      body: [],
+    });
+    const out = await savePageLayoutStyleOverrides("42", { head: "" });
+    expect(client.put).toHaveBeenCalledWith(overridesPath, { head: "" });
+    expect(out.head).toBe("");
   });
 });

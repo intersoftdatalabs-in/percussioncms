@@ -18,7 +18,8 @@
 /**
  * Layout-mode page region overrides (spec 998 T014 / #8967, FR-008).
  *
- * <p>Renders the page regions returned by {@code GET /pages/{id}}.
+ * <p>Renders the page regions from the author-authorized scoped override
+ * read ({@code GET /pages/{id}/layout-style-overrides}, #9052).
  * Locked template regions are visibly protected: a Locked badge, the
  * read-only hint, plain widget rows, and no edit controls. Unlocked
  * regions expose add (widget catalog pick), move up/down, and remove

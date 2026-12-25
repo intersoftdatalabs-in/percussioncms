@@ -60,8 +60,9 @@ UI traffic alone.
 
 The full `PagesResource` page document operations (`GET /pages/{id}`,
 `GET /pages/by-path/{pagepath}`, `PUT /pages/by-path/{pagepath}`) remain
-administrator-only. Regular percPage authors with page edit assignment use the
-scoped override pair instead:
+administrator-only. Similarly, the visual editor's Layout and Style panels
+use the scoped override pair instead of the full-page endpoints. Regular
+percPage authors with page edit assignment use the scoped override pair too:
 
 | Method | Path | Purpose |
 |--------|------|---------|
