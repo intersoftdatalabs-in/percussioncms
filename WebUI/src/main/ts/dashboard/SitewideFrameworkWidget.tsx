@@ -4,6 +4,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { isSessionRedirectError } from "../api/client";
+import { withCmsContextPrefix } from "../api/paths";
 import {
   fetchThemeSummaries,
   type ThemeSummary,
@@ -132,7 +133,11 @@ export const SitewideFrameworkWidget: React.FC<SitewideFrameworkWidgetProps> = (
           </ul>
         )}
         <p style={{ fontSize: "0.8em", marginTop: 12 }}>
-          <a href="/cm/app/?view=design" style={{ color: "#007ea8" }}>
+          <a
+            href={withCmsContextPrefix("/cm/app/design")}
+            data-testid="sitewide-open-design"
+            style={{ color: "#007ea8" }}
+          >
             {message(MSG.DASHBOARD.WIDGETS.SITEWIDE_FRAMEWORK.OPEN_DESIGN)}
           </a>
         </p>
