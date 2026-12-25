@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CONFIG_CATALOG_MASKED_VALUE,
   ConfigurationCatalogForbiddenError,
@@ -171,6 +171,15 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [rollingBackId, setRollingBackId] = useState<string | null>(null);
+  // History-load generation (#9121 race guard, mirrors RuntimeSection's
+  // editionLoadGen): every reset/new load bumps it, and a completion whose
+  // generation is stale is discarded — including its loading/error updates —
+  // so a late response for key A can never populate key B's history panel.
+  const historyLoadGen = useRef(0);
+  // Shared write-busy state (#9121): a targeted rollback (rollingBackId) is a
+  // write to the same file as Save / roll-back-last, so no competing write may
+  // start while any of them is pending.
+  const writeBusy = saving || rollingBack || rollingBackId != null;
   const [editError, setEditError] = useState<string | null>(null);
   const [editSuccess, setEditSuccess] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -235,6 +244,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
   );
 
   const resetHistory = useCallback(() => {
+    historyLoadGen.current += 1;
     setHistoryOpen(false);
     setHistoryEntries([]);
     setHistoryLoading(false);
@@ -300,13 +310,20 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // Backup history load (#9121): Admin-only server-side; failures surface inline in the
   // history panel and never blank the browsable catalog.
   const loadHistoryFor = useCallback(async (key: string) => {
+    const gen = ++historyLoadGen.current;
     setHistoryLoading(true);
     setHistoryError(null);
     try {
       const entries = await listConfigurationCatalogHistory(key);
+      if (gen !== historyLoadGen.current) {
+        return undefined;
+      }
       setHistoryEntries(entries);
       return entries;
     } catch (err) {
+      if (gen !== historyLoadGen.current) {
+        return undefined;
+      }
       if (isSessionRedirectError(err)) {
         return undefined;
       }
@@ -318,7 +335,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
       }
       return undefined;
     } finally {
-      setHistoryLoading(false);
+      if (gen === historyLoadGen.current) {
+        setHistoryLoading(false);
+      }
     }
   }, []);
 
@@ -336,7 +355,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const saveEdit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
-      if (!selected?.key || selected.readOnly) {
+      if (!selected?.key || selected.readOnly || writeBusy) {
         return;
       }
       setSaving(true);
@@ -355,7 +374,15 @@ export const ConfigurationCatalogSection: React.FC = () => {
         setSaving(false);
       }
     },
-    [selected, editValue, applyUpdatedEntry, handleEditFailure, historyOpen, loadHistoryFor],
+    [
+      selected,
+      editValue,
+      applyUpdatedEntry,
+      handleEditFailure,
+      historyOpen,
+      loadHistoryFor,
+      writeBusy,
+    ],
   );
 
   // Redacted export (#9068): server filters only (q/category/sourceFile) — the client-side
@@ -502,7 +529,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
   }, [importText, load]);
 
   const rollbackEdit = useCallback(async () => {
-    if (!selected?.key || selected.readOnly) {
+    if (!selected?.key || selected.readOnly || writeBusy) {
       return;
     }
     setRollingBack(true);
@@ -520,13 +547,20 @@ export const ConfigurationCatalogSection: React.FC = () => {
     } finally {
       setRollingBack(false);
     }
-  }, [selected, applyUpdatedEntry, handleEditFailure, historyOpen, loadHistoryFor]);
+  }, [
+    selected,
+    applyUpdatedEntry,
+    handleEditFailure,
+    historyOpen,
+    loadHistoryFor,
+    writeBusy,
+  ]);
 
   // Targeted rollback to one history snapshot (#9121): the server takes a safety backup of
   // the pre-rollback file first, so this action can itself be undone by rolling back again.
   const rollbackToBackup = useCallback(
     async (entry: ConfigurationCatalogHistoryEntry) => {
-      if (!selected?.key || selected.readOnly || !entry.backupId) {
+      if (!selected?.key || selected.readOnly || !entry.backupId || writeBusy) {
         return;
       }
       setRollingBackId(entry.backupId);
@@ -543,7 +577,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         setRollingBackId(null);
       }
     },
-    [selected, applyUpdatedEntry, handleEditFailure, loadHistoryFor],
+    [selected, applyUpdatedEntry, handleEditFailure, loadHistoryFor, writeBusy],
   );
 
   if (forbidden) {
@@ -1234,7 +1268,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
               type="submit"
               data-testid="config-save-button"
               style={buttonStyle}
-              disabled={saving || selected.readOnly}
+              disabled={writeBusy || selected.readOnly}
             >
               {saving ? message(ADMIN_MSG.CONFIG_SAVING) : message(ADMIN_MSG.CONFIG_SAVE)}
             </button>
@@ -1242,7 +1276,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
               type="button"
               data-testid="config-rollback-button"
               style={buttonStyle}
-              disabled={rollingBack || saving || selected.readOnly}
+              disabled={writeBusy || selected.readOnly}
               onClick={() => void rollbackEdit()}
             >
               {rollingBack
