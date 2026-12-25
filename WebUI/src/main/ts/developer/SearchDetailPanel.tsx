@@ -1259,6 +1259,9 @@ export function SearchDetailPanel({
       prefix="developer-sr"
       toolbarLabel={DEV_MSG.SR_LOCK_TOOLBAR}
       locked={heldLock}
+      // #9072 audit: /services/searches exposes no lock/unlock endpoint; PUT
+      // loadSearches(lock) → saveSearches(release) is request-scoped
+      // (409 on conflict). Keep client-only localEditMode (test-pinned).
       localEditMode
       lockInfo={lockInfo}
       conflict={lockConflict}

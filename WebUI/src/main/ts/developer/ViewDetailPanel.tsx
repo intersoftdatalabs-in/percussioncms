@@ -1443,6 +1443,9 @@ export function ViewDetailPanel({
       prefix="developer-vw"
       toolbarLabel={DEV_MSG.VW_LOCK_TOOLBAR}
       locked={heldLock}
+      // #9072 audit: /services/views exposes no lock/unlock endpoint; PUT
+      // loadViews(lock) → saveViews(release) is request-scoped (409 on
+      // conflict). Keep client-only localEditMode (test-pinned).
       localEditMode
       lockInfo={lockInfo}
       conflict={lockConflict}

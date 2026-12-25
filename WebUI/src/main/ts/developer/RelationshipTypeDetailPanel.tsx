@@ -1919,6 +1919,9 @@ export function RelationshipTypeDetailPanel({
       prefix="developer-rt"
       toolbarLabel={DEV_MSG.RT_LOCK_TOOLBAR}
       locked={heldLock}
+      // #9072 audit: /services/relationshiptypes exposes no lock/unlock
+      // endpoint; PUT locks and saves within the request (409 on conflict).
+      // Keep client-only localEditMode (test-pinned).
       localEditMode
       lockInfo={lockInfo}
       conflict={lockConflict}
