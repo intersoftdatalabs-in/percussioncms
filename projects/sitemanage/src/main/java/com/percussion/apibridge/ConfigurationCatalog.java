@@ -59,7 +59,7 @@ final class ConfigurationCatalog {
    */
   private static final Pattern NON_SECRET_KEY_MARKER =
       Pattern.compile(
-          "(?i)(minlength|maxlength|ttl|expire|expiry|policy|history|complexity|age|attempts)");
+          "(?i)(minlength|maxlength|ttl|expire|expiry|policy|history|complexity|age|attempts|ratelimit)");
 
   /**
    * Catalog definition row. {@code defaultValue} is the shipped default (may be null).
@@ -246,6 +246,157 @@ final class ConfigurationCatalog {
           def("domain", "Domain suffix",
               "Domain suffix appended to the server host name for fully-qualified host names; unset when not used.",
               "Server", SOURCE_SERVER_PROPERTIES, "string", null, false, false, VISIBILITY_DEVELOPER),
+          // --- server.properties: auth mail (#9119 live keys; read live per send, no restart) ---
+          def("auth.mail.username", "Auth mail username",
+              "SMTP username for transactional auth mail.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "", false, false, VISIBILITY_ADMIN),
+          def("auth.mail.from", "Auth mail sender address",
+              "Sender (envelope From) address for transactional auth mail.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "", false, false, VISIBILITY_ADMIN),
+          def("auth.mail.fromName", "Auth mail sender name",
+              "Display name paired with the auth mail sender address.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "Percussion CMS", false, false, VISIBILITY_ADMIN),
+          def("auth.mail.startTls", "Auth mail STARTTLS",
+              "True enables STARTTLS for the auth mail SMTP connection.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, false, VISIBILITY_ADMIN),
+          def("auth.mail.startTlsRequired", "Auth mail STARTTLS required",
+              "True fails auth mail when the SMTP server does not offer STARTTLS.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, false, VISIBILITY_ADMIN),
+          def("auth.mail.ssl", "Auth mail SSL",
+              "True uses implicit SSL for the auth mail SMTP connection.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, false, VISIBILITY_ADMIN),
+          def("auth.mail.sslCheckServerIdentity", "Auth mail SSL identity check",
+              "True verifies the SMTP server certificate identity for auth mail.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, false, VISIBILITY_ADMIN),
+          def("auth.mail.connectTimeoutMs", "Auth mail connect timeout (ms)",
+              "Milliseconds to wait for the SMTP connection for auth mail; must be positive.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "10000", false, false, VISIBILITY_ADMIN),
+          def("auth.mail.socketTimeoutMs", "Auth mail socket timeout (ms)",
+              "Milliseconds to wait for SMTP socket reads for auth mail; must be positive.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "10000", false, false, VISIBILITY_ADMIN),
+          def("auth.mail.fallbackWorkflowSmtp", "Auth mail workflow SMTP fallback",
+              "True lets workflow mail fall back to the auth mail SMTP settings when workflow SMTP is unconfigured.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: auth directory/email (#9119) ---
+          def("auth.directory.trustEmailVerified", "Trust directory-verified email",
+              "True trusts directory (identity provider) email verification for account provisioning and linking.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, false, VISIBILITY_ADMIN),
+          def("auth.email.required", "Email address required",
+              "True requires an email address for local accounts.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, false, VISIBILITY_ADMIN),
+          def("auth.email.uniqueForRecovery", "Unique email for recovery",
+              "True requires email addresses to be unique for account-recovery lookups.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: auth MFA (#9119; read live per sign-in, no restart) ---
+          def("auth.mfa.mode", "MFA mode",
+              "Second-factor policy: off/disabled, optional, cohort (see required cohorts), or required.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "optional", false, false, VISIBILITY_ADMIN),
+          def("auth.mfa.requiredCohorts", "MFA required cohorts",
+              "Comma-separated role/cohort names for which MFA is required when the MFA mode is cohort.",
+              "Security", SOURCE_SERVER_PROPERTIES, "list", "", false, false, VISIBILITY_ADMIN),
+          def("auth.mfa.issuer", "MFA issuer name",
+              "Issuer label shown in authenticator apps during TOTP enrollment.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "Percussion CMS", false, false, VISIBILITY_ADMIN),
+          def("auth.mfa.totpAllowedDriftSteps", "TOTP allowed drift steps",
+              "TOTP time steps of clock drift tolerated when verifying codes; 0 is strictest.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "1", false, false, VISIBILITY_ADMIN),
+          def("auth.mfa.maxFailedAttempts", "MFA max failed attempts",
+              "Failed MFA attempts allowed before lockout; must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "5", false, false, VISIBILITY_ADMIN),
+          def("auth.mfa.lockoutMinutes", "MFA lockout minutes",
+              "Minutes an account stays locked after exceeding the MFA failed-attempt limit.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "15", false, false, VISIBILITY_ADMIN),
+          def("auth.mfa.challengeTtlMinutes", "MFA challenge TTL (minutes)",
+              "Minutes a pending MFA challenge stays valid; must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "10", false, false, VISIBILITY_ADMIN),
+          def("auth.mfa.stepUpWindowMinutes", "MFA step-up window (minutes)",
+              "Minutes a verified MFA step-up stays valid before re-verification is required.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "5", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: auth token lifetimes (#9119) ---
+          def("auth.token.adminBreakGlassTtlMinutes", "Admin break-glass token TTL (minutes)",
+              "Minutes an admin break-glass sign-in token stays valid; must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "60", false, false, VISIBILITY_ADMIN),
+          def("auth.token.emailVerifyTtlMinutes", "Email verify token TTL (minutes)",
+              "Minutes an email-verification token stays valid; must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "30", false, false, VISIBILITY_ADMIN),
+          def("auth.token.passwordResetTtlMinutes", "Password reset token TTL (minutes)",
+              "Minutes a password-reset token stays valid; must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "20", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: auth rate limits (#9119) ---
+          def("auth.rateLimit.forgotUsernamePerIpPerHour", "Forgot-username limit per IP per hour",
+              "Maximum forgot-username requests per source IP per hour; must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "15", false, false, VISIBILITY_ADMIN),
+          def("auth.rateLimit.forgotUsernamePerEmailPerHour", "Forgot-username limit per email per hour",
+              "Maximum forgot-username requests per email address per hour; must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "5", false, false, VISIBILITY_ADMIN),
+          def("auth.rateLimit.emailVerifyResendPerUserPerHour", "Email-verify resend limit per user per hour",
+              "Maximum email-verification resends per user per hour; must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "5", false, false, VISIBILITY_ADMIN),
+          def("auth.rateLimit.mfaVerifyPerIpPerMinute", "MFA verify limit per IP per minute",
+              "Maximum MFA verification attempts per source IP per minute; must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "20", false, false, VISIBILITY_ADMIN),
+          def("auth.rateLimit.mfaVerifyPerUserPerMinute", "MFA verify limit per user per minute",
+              "Maximum MFA verification attempts per user per minute; must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "10", false, false, VISIBILITY_ADMIN),
+          def("auth.rateLimit.passwordResetPerIpPerHour", "Password-reset limit per IP per hour",
+              "Maximum password-reset requests per source IP per hour; must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "15", false, false, VISIBILITY_ADMIN),
+          def("auth.rateLimit.passwordResetPerAccountPerHour", "Password-reset limit per account per hour",
+              "Maximum password-reset requests per account per hour; must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "5", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: auth WebAuthn + SSO break-glass override (#9119) ---
+          def("auth.webauthn.rpId", "WebAuthn relying party ID",
+              "Explicit WebAuthn RP ID; empty derives it from the public base URL or the request host.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "", false, false, VISIBILITY_ADMIN),
+          def("auth.webauthn.rpName", "WebAuthn relying party name",
+              "Display name presented during passkey registration and sign-in.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "Percussion CMS", false, false, VISIBILITY_ADMIN),
+          def("auth.webauthn.allowedOrigins", "WebAuthn allowed origins",
+              "Comma-separated origins allowed for passkey (WebAuthn) ceremonies.",
+              "Security", SOURCE_SERVER_PROPERTIES, "list", "", false, false, VISIBILITY_ADMIN),
+          def("auth.webauthn.userVerification", "WebAuthn user verification",
+              "required, preferred, or discouraged user-verification requirement for passkeys.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "preferred", false, false, VISIBILITY_ADMIN),
+          def("auth.sso.breakGlassLocalAdminEnabled", "Break-glass local admin override",
+              "Emergency override of the per-provider break-glass flags: true/false wins over every provider flag, empty defers to the provider flags (stored default true).",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", null, false, false, VISIBILITY_ADMIN),
+          // --- server.properties: HTTP security headers (#9119; cached by PSSecurityUtility at startup) ---
+          def("allowedHeaders", "Allowed CORS headers",
+              "Comma-separated request headers allowed for cross-origin requests (CORS).",
+              "Security", SOURCE_SERVER_PROPERTIES, "list", "Content-Type, Access-Control-Allow-Origin, Access-Control-Allow-Headers, Authorization, X-Requested-With, X-UA-Compatible, OWASP-CSRFTOKEN,User-Agent", false, true, VISIBILITY_ADMIN),
+          def("requireContentSecurityPolicy", "Require Content-Security-Policy header",
+              "True adds the Content-Security-Policy header to responses.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, true, VISIBILITY_ADMIN),
+          def("contentSecurityPolicy", "Content-Security-Policy value",
+              "Content-Security-Policy header value sent when the CSP header is required.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "default-src * data: http: https: *.percussion.com *.percussion.marketing *.percussion.services blob:;object-src * 'self' data\\: blob\\: http\\: https\\: 'unsafe-inline' 'unsafe-eval'; img-src * 'self' data: blob: http: https: 'unsafe-inline' 'unsafe-eval'; font-src * 'unsafe-inline' 'unsafe-eval' data: blob:; script-src * 'unsafe-inline' 'unsafe-eval' *.siteimprove.net data: blob:; style-src * 'unsafe-inline' 'unsafe-eval' data: blob:; frame-src * 'self' data: blob: https: http: *.percussion.com *.percussion.marketing *.percussion.services 'unsafe-inline' 'unsafe-eval'; frame-ancestors * 'self'  ;", false, true, VISIBILITY_ADMIN),
+          def("requireStrictTransportSecurity", "Require Strict-Transport-Security",
+              "True adds the Strict-Transport-Security header to HTTPS responses.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, true, VISIBILITY_ADMIN),
+          def("stricttransportsecuritymaxage", "Strict-Transport-Security max-age (seconds)",
+              "max-age value (seconds) of the Strict-Transport-Security header.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "300", false, true, VISIBILITY_ADMIN),
+          def("requireXContentTypeOptions", "Require X-Content-Type-Options header",
+              "True adds the X-Content-Type-Options header to responses.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, true, VISIBILITY_ADMIN),
+          def("xContentTypeOptions", "X-Content-Type-Options value",
+              "X-Content-Type-Options header value sent when the header is required.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "nosniff", false, true, VISIBILITY_ADMIN),
+          def("requireXFrameOptions", "Require X-Frame-Options header",
+              "True adds the X-Frame-Options header to prevent external framing of server URLs.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, true, VISIBILITY_ADMIN),
+          def("xFrameOptions", "X-Frame-Options value",
+              "X-Frame-Options header value (DENY or SAMEORIGIN) sent when the header is required.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "SAMEORIGIN", false, true, VISIBILITY_ADMIN),
+          def("requireXXSSProtection", "Require X-XSS-Protection header",
+              "True adds the X-XSS-Protection header to responses.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, true, VISIBILITY_ADMIN),
+          def("xXSSProtection", "X-XSS-Protection value",
+              "X-XSS-Protection header value sent when the header is required.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "1; mode=block", false, true, VISIBILITY_ADMIN),
+          def("sendErrorStackToClient", "Send error stack to client",
+              "True returns server stack traces in REST error responses; debugging only, keep off in production.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, true, VISIBILITY_ADMIN),
           // --- config.xml ---
           def("requestRoot", "Request root",
               "Web application context / request root from config.xml (e.g. Rhythmyx).",
@@ -441,7 +592,15 @@ final class ConfigurationCatalog {
         }
       }
       case "requestTimeMax", "consoleColumns", "fileCopyBufferSize", "auth.password.minLength",
-          "maxIndexWriterRamBeforeFlush" -> {
+          "maxIndexWriterRamBeforeFlush", "auth.mail.connectTimeoutMs",
+          "auth.mail.socketTimeoutMs", "auth.mfa.maxFailedAttempts",
+          "auth.mfa.challengeTtlMinutes", "auth.token.adminBreakGlassTtlMinutes",
+          "auth.token.emailVerifyTtlMinutes", "auth.token.passwordResetTtlMinutes",
+          "auth.rateLimit.emailVerifyResendPerUserPerHour",
+          "auth.rateLimit.forgotUsernamePerEmailPerHour",
+          "auth.rateLimit.forgotUsernamePerIpPerHour", "auth.rateLimit.mfaVerifyPerIpPerMinute",
+          "auth.rateLimit.mfaVerifyPerUserPerMinute", "auth.rateLimit.passwordResetPerAccountPerHour",
+          "auth.rateLimit.passwordResetPerIpPerHour" -> {
         if (parsed < 1) {
           throw invalid(key, "must be at least 1");
         }
@@ -451,7 +610,9 @@ final class ConfigurationCatalog {
           throw invalid(key, "must be at least 10");
         }
       }
-      case "userThreadMin", "userThreadMax", "userThreadTimeout", "userSessionTimeout" -> {
+      case "userThreadMin", "userThreadMax", "userThreadTimeout", "userSessionTimeout",
+          "auth.mfa.totpAllowedDriftSteps", "auth.mfa.lockoutMinutes",
+          "auth.mfa.stepUpWindowMinutes", "stricttransportsecuritymaxage" -> {
         if (parsed < 0) {
           throw invalid(key, "must be 0 or greater");
         }
@@ -467,6 +628,20 @@ final class ConfigurationCatalog {
   }
 
   private static String validateBoolean(String key, String value) {
+    // The break-glass override (#9119) is tri-state: empty clears the server-property
+    // override so the per-provider flags govern again (consumer treats blank as unset),
+    // and only true/false are honored by SsoLoginPolicyService.parseOverride (yes/no
+    // would silently parse as unset), so they are rejected for this key only.
+    if ("auth.sso.breakGlassLocalAdminEnabled".equals(key)) {
+      String lower = value.toLowerCase(Locale.ROOT);
+      if (lower.isEmpty()) {
+        return "";
+      }
+      if (lower.equals("true") || lower.equals("false")) {
+        return lower;
+      }
+      throw invalid(key, "must be true, false, or empty to defer to the provider flags");
+    }
     String lower = value.toLowerCase(Locale.ROOT);
     if (lower.equals("true") || lower.equals("false") || lower.equals("yes") || lower.equals("no")) {
       return lower;
@@ -496,6 +671,29 @@ final class ConfigurationCatalog {
         if (!value.equalsIgnoreCase("None") && !value.equalsIgnoreCase("Strict")
             && !value.equalsIgnoreCase("Lax")) {
           throw invalid(key, "must be None, Strict, or Lax");
+        }
+      }
+      case "auth.mfa.mode" -> {
+        String lower = value.toLowerCase(Locale.ROOT);
+        if (!lower.equals("off") && !lower.equals("disabled") && !lower.equals("optional")
+            && !lower.equals("cohort") && !lower.equals("required")) {
+          throw invalid(key, "must be off, disabled, optional, cohort, or required");
+        }
+      }
+      case "auth.webauthn.userVerification" -> {
+        String lower = value.toLowerCase(Locale.ROOT);
+        if (!lower.equals("required") && !lower.equals("preferred") && !lower.equals("discouraged")) {
+          throw invalid(key, "must be required, preferred, or discouraged");
+        }
+      }
+      case "xFrameOptions" -> {
+        if (!value.equalsIgnoreCase("DENY") && !value.equalsIgnoreCase("SAMEORIGIN")) {
+          throw invalid(key, "must be DENY or SAMEORIGIN");
+        }
+      }
+      case "xContentTypeOptions" -> {
+        if (!value.equalsIgnoreCase("nosniff")) {
+          throw invalid(key, "must be nosniff");
         }
       }
       case "loginAutoComplete" -> {

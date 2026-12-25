@@ -288,6 +288,54 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
   });
 
+  it("auth/security keys render with Admin badges and per-key restart semantics (#9119)", async () => {
+    const MFA_MODE = {
+      key: "auth.mfa.mode",
+      displayName: "MFA mode",
+      category: "Security",
+      sourceFile: "server.properties",
+      dataType: "string",
+      defaultValue: "optional",
+      currentValue: "optional",
+      secret: false,
+      restartRequired: false,
+      visibility: "ADMIN",
+      modifiedFromDefault: false,
+    };
+    const XFRAME = {
+      key: "requireXFrameOptions",
+      displayName: "Require X-Frame-Options header",
+      category: "Security",
+      sourceFile: "server.properties",
+      dataType: "boolean",
+      defaultValue: "false",
+      currentValue: "false",
+      secret: false,
+      restartRequired: true,
+      visibility: "ADMIN",
+      modifiedFromDefault: false,
+    };
+    mockedList.mockResolvedValue([MFA_MODE, XFRAME]);
+    mockedGet.mockResolvedValue(MFA_MODE);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-auth.mfa.mode");
+    expect(screen.getByTestId("config-visibility-auth.mfa.mode").textContent).toMatch(/Admin/);
+    expect(screen.getByTestId("config-current-auth.mfa.mode").textContent).toContain("optional");
+    expect(screen.getByTestId("config-visibility-requireXFrameOptions").textContent).toMatch(
+      /Admin/,
+    );
+    expect(screen.getByTestId("config-restart-requireXFrameOptions").textContent).toMatch(
+      /Restart required/,
+    );
+    expect(screen.queryByTestId("config-restart-auth.mfa.mode")?.textContent ?? "").not.toMatch(
+      /Restart required/,
+    );
+
+    fireEvent.click(screen.getByTestId("config-inspect-auth.mfa.mode"));
+    await screen.findByTestId("config-detail");
+    expect(screen.getByTestId("config-detail").textContent).toMatch(/Live-reload/);
+  });
+
   it("visibility filter narrows visible rows client-side to the chosen visibility (#9067)", async () => {
     mockedList.mockResolvedValue([PORT, CONSOLE_COLUMNS]);
     render(<ConfigurationCatalogSection />);

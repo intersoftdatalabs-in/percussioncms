@@ -190,6 +190,47 @@ containing read-only entries round-trips cleanly through preview. Read-only
 entries are included in redacted exports with the same masking (the JDBC URL
 appears only as its host summary).
 
+## Authentication, mail, and security-header keys (#9119)
+
+The catalog now also maps the remaining high-value authentication and HTTP
+security-header keys from `server.properties` (all **Admin-visible**, category
+**Security**):
+
+- **Auth mail** — sender address/name, username, STARTTLS/SSL toggles and
+  certificate-identity check, connect/socket timeouts, and the workflow-SMTP
+  fallback switch (the mail password itself remains the long-standing masked
+  secret entry).
+- **Directory & account email** — trusting directory-verified email, requiring
+  an email address, and requiring unique emails for recovery.
+- **MFA** — mode (`off`, `disabled`, `optional`, `cohort`, or `required`),
+  required cohorts (comma-separated role/cohort names used in `cohort` mode),
+  TOTP issuer label, allowed clock-drift steps, failed-attempt limit and
+  lockout minutes, challenge TTL, and step-up window.
+- **Token lifetimes** — email-verification, password-reset, and admin
+  break-glass token TTLs (minutes).
+- **Rate limits** — per-IP/per-email/per-user/per-account request ceilings
+  (all must be at least 1; a non-positive value would silently fall back to
+  the shipped default).
+- **WebAuthn (passkeys)** — relying-party ID/name, allowed origins, and the
+  user-verification requirement (`required`, `preferred`, or `discouraged`).
+- **SSO break-glass override** — `auth.sso.breakGlassLocalAdminEnabled` is a
+  tri-state emergency override of the per-provider break-glass flags:
+  `true`/`false` wins over every provider flag, while an empty value (the
+  shipped, commented-out state) defers to the provider flags (stored default
+  `true`). Values other than `true`/`false`/empty are rejected.
+- **HTTP security headers** — CORS allowed headers, the
+  `Content-Security-Policy` toggle and value, `Strict-Transport-Security`
+  toggle and max-age, `X-Content-Type-Options`, `X-Frame-Options` (`DENY` or
+  `SAMEORIGIN`), `X-XSS-Protection`, and `sendErrorStackToClient`.
+
+Restart behavior is split by how the server reads each key: the auth keys
+(mail send, MFA policy, token lifetimes, rate limits, WebAuthn) are read
+live per request, so edits apply immediately with **no restart**; the HTTP
+security-header keys are cached by the security filter at startup, so edits
+are flagged **Restart required**. TTLs and rate limits are ordinary policy
+knobs, not secrets, and are shown unmasked; the mail password stays masked
+as before.
+
 ## Who can edit
 
 Saving and importing require the **Admin** role (HTTP 403 otherwise,
@@ -216,6 +257,8 @@ password as a defect and report it.
 | Security | HTTPS enforcement, CSRF check, enabled TLS ciphers, auth mail |
 | CORS / proxy / cookie (#9067) | `allowedOrigins`, `allowedMethods`, `allowCredentials`, `sameSiteCookieMode`, `proxyProtocol`, `publicCmsHostname` |
 | Auth | `auth.publicBaseUrl`, auth mail host/port/password |
+| Auth mail / MFA / tokens / rate limits / WebAuthn (#9119) | `auth.mail.*`, `auth.directory.*`, `auth.email.*`, `auth.mfa.*`, `auth.token.*`, `auth.rateLimit.*`, `auth.webauthn.*`, `auth.sso.breakGlassLocalAdminEnabled` |
+| HTTP security headers (#9119) | `allowedHeaders`, `contentSecurityPolicy` (+ toggles), `stricttransportsecuritymaxage`, `xContentTypeOptions`, `xFrameOptions`, `xXSSProtection`, `sendErrorStackToClient` |
 | Folder & workflow security (#9067) | `disableFolderItemSecurity`, `folderSecurityOverridesWorkflowSecurity`, `allowItemValidationOnPublicItems`, `loginAutoComplete` |
 | Search (#9067) | `maxIndexWriterRamBeforeFlush`, full-text search settings |
 | Diagnostics (#9067) | `enableDebugTools`, `enableEstimateStatistics`, `enablePagination`, `domain` |
