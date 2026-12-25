@@ -323,80 +323,26 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       PSSsoSamlLoginState pendingState,
       String baseUrl)
       throws PSSsoSamlException {
-    if (pendingState == null
-        || StringUtils.isBlank(pendingState.providerId())
-        || !StringUtils.equals(StringUtils.trimToEmpty(providerId), pendingState.providerId())) {
-      throw new PSSsoSamlException(ErrorCode.INVALID_STATE, "Pending login state mismatch");
-    }
+    requireMatchingPendingState(providerId, pendingState);
     Instant now = clock.instant();
-    long createdAt = pendingState.createdAtEpochMs();
     long nowMs = now.toEpochMilli();
-    if (nowMs - createdAt > IPSSsoSamlLoginService.LOGIN_STATE_TTL_MILLIS
-        || createdAt - nowMs > IPSSsoSamlLoginService.CLOCK_SKEW_MILLIS) {
-      throw new PSSsoSamlException(ErrorCode.INVALID_STATE, "Pending login state expired");
-    }
-    if (StringUtils.isBlank(pendingState.requestId())
-        || !REQUEST_ID.matcher(pendingState.requestId()).matches()
-        || StringUtils.isBlank(pendingState.relayState())
-        || !RELAY_STATE.matcher(pendingState.relayState()).matches()) {
-      throw new PSSsoSamlException(ErrorCode.INVALID_STATE, "Pending login state is incomplete");
-    }
-    if (StringUtils.isBlank(providerId)) {
-      throw new PSSsoSamlException(ErrorCode.PROVIDER_NOT_FOUND, "Provider id is required");
-    }
+    requirePendingStateFreshness(pendingState, nowMs);
+    requirePendingStateIdentifiers(pendingState);
+    requireNonBlankProviderId(providerId);
     SsoIdpConfig cfg = requireUsableSamlProvider(providerId, true);
-    PSSsoSamlSpEndpoints endpoints;
-    try {
-      endpoints = PSSsoSamlSpEndpoints.forProvider(baseUrl, cfg.getId());
-    } catch (IllegalArgumentException e) {
-      throw new PSSsoSamlException(ErrorCode.CONFIG_ERROR, e.getMessage(), e);
-    }
-    X509Certificate idpCert;
-    try {
-      idpCert = parseCertificate(cfg.getIdpCertificate());
-    } catch (CertificateException | IllegalArgumentException e) {
-      throw new PSSsoSamlException(
-          ErrorCode.CONFIG_ERROR, "IdP signing certificate is not a valid X.509 certificate", e);
-    }
+    PSSsoSamlSpEndpoints endpoints = resolveSpEndpoints(baseUrl, cfg);
+    X509Certificate idpCert = requireIdpCertificate(cfg);
 
-    byte[] xmlBytes =
-        decodeBase64Limited(
-            samlResponse,
-            MAX_BASE64_CHARS,
-            MAX_XML_BYTES,
-            ErrorCode.INVALID_RESPONSE);
-    Document doc = parseSecureXml(xmlBytes);
+    Document doc =
+        parseSecureXml(
+            decodeBase64Limited(
+                samlResponse,
+                MAX_BASE64_CHARS,
+                MAX_XML_BYTES,
+                ErrorCode.INVALID_RESPONSE));
     Element response = doc.getDocumentElement();
-    if (!isElement(response, NS_SAML_PROTOCOL, "Response")) {
-      throw new PSSsoSamlException(ErrorCode.INVALID_RESPONSE, "SAML payload is not a Response");
-    }
-    if (!"2.0".equals(StringUtils.trimToEmpty(response.getAttribute("Version")))) {
-      throw new PSSsoSamlException(ErrorCode.INVALID_RESPONSE, "Unsupported SAML version");
-    }
-    if (!endpoints.acsUrl().equals(StringUtils.trimToEmpty(response.getAttribute("Destination")))) {
-      throw new PSSsoSamlException(ErrorCode.INVALID_DESTINATION, "SAML Destination mismatch");
-    }
-    String responseInResponseTo =
-        StringUtils.trimToNull(response.getAttribute("InResponseTo"));
-    if (responseInResponseTo != null
-        && !constantTimeEquals(responseInResponseTo, pendingState.requestId())) {
-      throw new PSSsoSamlException(
-          ErrorCode.INVALID_IN_RESPONSE_TO, "SAML Response InResponseTo mismatch");
-    }
-    requireSuccessStatus(response);
-
-    List<Element> assertions = childElements(response, NS_SAML_ASSERTION, "Assertion");
-    NodeList allAssertions = doc.getElementsByTagNameNS(NS_SAML_ASSERTION, "Assertion");
-    if (assertions.size() != 1 || allAssertions.getLength() != 1) {
-      throw new PSSsoSamlException(
-          ErrorCode.INVALID_RESPONSE, "SAML Response must contain exactly one Assertion");
-    }
-    if (!childElements(response, NS_SAML_ASSERTION, "EncryptedAssertion").isEmpty()) {
-      throw new PSSsoSamlException(
-          ErrorCode.INVALID_RESPONSE, "Encrypted SAML assertions are not supported");
-    }
-    rejectDuplicateIds(doc);
-    Element assertion = assertions.get(0);
+    requireValidResponseEnvelope(response, endpoints, pendingState);
+    Element assertion = requireSingleAssertion(doc, response);
 
     verifySignatures(doc, response, assertion, idpCert);
 
@@ -407,10 +353,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     long conditionsExpiryMs = validateConditions(assertion, endpoints, now);
     long expiryMs = Math.max(assertionExpiryMs, conditionsExpiryMs);
     long cappedExpiry = Math.min(expiryMs, nowMs + 24L * 60L * 60L * 1000L);
-    String assertionId = StringUtils.trimToEmpty(assertion.getAttribute("ID"));
-    if (assertionId.isEmpty()) {
-      throw new PSSsoSamlException(ErrorCode.INVALID_RESPONSE, "SAML Assertion ID is missing");
-    }
+    String assertionId = requireAssertionId(assertion);
     if (replayCache.isReplayOrRecord(assertionId, cappedExpiry, nowMs)) {
       throw new PSSsoSamlException(ErrorCode.REPLAY_DETECTED, "SAML Assertion was replayed");
     }
@@ -422,6 +365,104 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     String linkedUserName = resolveLinkedUserName(cfg, userName);
     String effectiveUserName = linkedUserName != null ? linkedUserName : userName;
     return mapIdentity(cfg, effectiveUserName, attributes, userName, sessionIndex);
+  }
+
+  private static void requireMatchingPendingState(
+      String providerId, PSSsoSamlLoginState pendingState) throws PSSsoSamlException {
+    if (pendingState == null
+        || StringUtils.isBlank(pendingState.providerId())
+        || !StringUtils.equals(StringUtils.trimToEmpty(providerId), pendingState.providerId())) {
+      throw new PSSsoSamlException(ErrorCode.INVALID_STATE, "Pending login state mismatch");
+    }
+  }
+
+  private static void requirePendingStateFreshness(
+      PSSsoSamlLoginState pendingState, long nowMs) throws PSSsoSamlException {
+    long createdAt = pendingState.createdAtEpochMs();
+    if (nowMs - createdAt > IPSSsoSamlLoginService.LOGIN_STATE_TTL_MILLIS
+        || createdAt - nowMs > IPSSsoSamlLoginService.CLOCK_SKEW_MILLIS) {
+      throw new PSSsoSamlException(ErrorCode.INVALID_STATE, "Pending login state expired");
+    }
+  }
+
+  private static void requirePendingStateIdentifiers(PSSsoSamlLoginState pendingState)
+      throws PSSsoSamlException {
+    if (StringUtils.isBlank(pendingState.requestId())
+        || !REQUEST_ID.matcher(pendingState.requestId()).matches()
+        || StringUtils.isBlank(pendingState.relayState())
+        || !RELAY_STATE.matcher(pendingState.relayState()).matches()) {
+      throw new PSSsoSamlException(ErrorCode.INVALID_STATE, "Pending login state is incomplete");
+    }
+  }
+
+  private static void requireNonBlankProviderId(String providerId) throws PSSsoSamlException {
+    if (StringUtils.isBlank(providerId)) {
+      throw new PSSsoSamlException(ErrorCode.PROVIDER_NOT_FOUND, "Provider id is required");
+    }
+  }
+
+  private static PSSsoSamlSpEndpoints resolveSpEndpoints(String baseUrl, SsoIdpConfig cfg)
+      throws PSSsoSamlException {
+    try {
+      return PSSsoSamlSpEndpoints.forProvider(baseUrl, cfg.getId());
+    } catch (IllegalArgumentException e) {
+      throw new PSSsoSamlException(ErrorCode.CONFIG_ERROR, e.getMessage(), e);
+    }
+  }
+
+  private static X509Certificate requireIdpCertificate(SsoIdpConfig cfg)
+      throws PSSsoSamlException {
+    try {
+      return parseCertificate(cfg.getIdpCertificate());
+    } catch (CertificateException | IllegalArgumentException e) {
+      throw new PSSsoSamlException(
+          ErrorCode.CONFIG_ERROR, "IdP signing certificate is not a valid X.509 certificate", e);
+    }
+  }
+
+  private static void requireValidResponseEnvelope(
+      Element response, PSSsoSamlSpEndpoints endpoints, PSSsoSamlLoginState pendingState)
+      throws PSSsoSamlException {
+    if (!isElement(response, NS_SAML_PROTOCOL, "Response")) {
+      throw new PSSsoSamlException(ErrorCode.INVALID_RESPONSE, "SAML payload is not a Response");
+    }
+    if (!"2.0".equals(StringUtils.trimToEmpty(response.getAttribute("Version")))) {
+      throw new PSSsoSamlException(ErrorCode.INVALID_RESPONSE, "Unsupported SAML version");
+    }
+    if (!endpoints.acsUrl().equals(StringUtils.trimToEmpty(response.getAttribute("Destination")))) {
+      throw new PSSsoSamlException(ErrorCode.INVALID_DESTINATION, "SAML Destination mismatch");
+    }
+    String responseInResponseTo = StringUtils.trimToNull(response.getAttribute("InResponseTo"));
+    if (responseInResponseTo != null
+        && !constantTimeEquals(responseInResponseTo, pendingState.requestId())) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_IN_RESPONSE_TO, "SAML Response InResponseTo mismatch");
+    }
+    requireSuccessStatus(response);
+  }
+
+  private static Element requireSingleAssertion(Document doc, Element response)
+      throws PSSsoSamlException {
+    List<Element> assertions = childElements(response, NS_SAML_ASSERTION, "Assertion");
+    NodeList allAssertions = doc.getElementsByTagNameNS(NS_SAML_ASSERTION, "Assertion");
+    if (assertions.size() != 1 || allAssertions.getLength() != 1) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_RESPONSE, "SAML Response must contain exactly one Assertion");
+    }
+    if (!childElements(response, NS_SAML_ASSERTION, "EncryptedAssertion").isEmpty()) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_RESPONSE, "Encrypted SAML assertions are not supported");
+    }
+    rejectDuplicateIds(doc);
+    return assertions.get(0);
+  }
+
+  private static String requireAssertionId(Element assertion) throws PSSsoSamlException {
+    String assertionId = StringUtils.trimToEmpty(assertion.getAttribute("ID"));
+    if (assertionId.isEmpty()) {
+      throw new PSSsoSamlException(ErrorCode.INVALID_RESPONSE, "SAML Assertion ID is missing");
+    }
+    return assertionId;
   }
 
   private static String extractSessionIndex(Element assertion) {
@@ -659,46 +700,90 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   private static void validateAlgorithmsAndReferences(
       XMLSignature signature, Element signedRoot, String rootName, String rootId)
       throws PSSsoSamlException {
+    SignedInfo signedInfo = requireSignedInfo(signature);
+    requireAllowedSignatureMethod(signedInfo);
+    for (Reference reference : requireReferences(signedInfo)) {
+      validateReference(reference, signedRoot, rootName, rootId);
+    }
+  }
+
+  private static SignedInfo requireSignedInfo(XMLSignature signature) throws PSSsoSamlException {
     SignedInfo signedInfo = signature.getSignedInfo();
     if (signedInfo == null) {
       throw new PSSsoSamlException(ErrorCode.INVALID_SIGNATURE, "SAML signature has no SignedInfo");
     }
+    return signedInfo;
+  }
+
+  private static void requireAllowedSignatureMethod(SignedInfo signedInfo)
+      throws PSSsoSamlException {
     if (!ALLOWED_SIGNATURE_METHODS.contains(signedInfo.getSignatureMethod().getAlgorithm())) {
       throw new PSSsoSamlException(
           ErrorCode.INVALID_SIGNATURE, "SAML signature algorithm is not allowed");
     }
+  }
+
+  private static List<Reference> requireReferences(SignedInfo signedInfo)
+      throws PSSsoSamlException {
     List<Reference> references = signedInfo.getReferences();
     if (references == null || references.isEmpty()) {
       throw new PSSsoSamlException(ErrorCode.INVALID_SIGNATURE, "SAML signature has no reference");
     }
-    for (Reference reference : references) {
-      if (!ALLOWED_DIGEST_METHODS.contains(reference.getDigestMethod().getAlgorithm())) {
+    return references;
+  }
+
+  private static void validateReference(
+      Reference reference, Element signedRoot, String rootName, String rootId)
+      throws PSSsoSamlException {
+    requireAllowedDigestMethod(reference);
+    requireAllowedTransforms(reference);
+    validateReferenceUri(reference, signedRoot, rootName, rootId);
+  }
+
+  private static void requireAllowedDigestMethod(Reference reference)
+      throws PSSsoSamlException {
+    if (!ALLOWED_DIGEST_METHODS.contains(reference.getDigestMethod().getAlgorithm())) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_SIGNATURE, "SAML digest algorithm is not allowed");
+    }
+  }
+
+  private static void requireAllowedTransforms(Reference reference) throws PSSsoSamlException {
+    List<?> transforms = reference.getTransforms();
+    if (transforms == null) {
+      return;
+    }
+    for (Object transformObj : transforms) {
+      if (!(transformObj instanceof Transform transform)
+          || !ALLOWED_TRANSFORMS.contains(transform.getAlgorithm())) {
         throw new PSSsoSamlException(
-            ErrorCode.INVALID_SIGNATURE, "SAML digest algorithm is not allowed");
-      }
-      List<?> transforms = reference.getTransforms();
-      if (transforms != null) {
-        for (Object transformObj : transforms) {
-          if (!(transformObj instanceof Transform transform)
-              || !ALLOWED_TRANSFORMS.contains(transform.getAlgorithm())) {
-            throw new PSSsoSamlException(
-                ErrorCode.INVALID_SIGNATURE, "SAML signature transform is not allowed");
-          }
-        }
-      }
-      String uri = StringUtils.defaultString(reference.getURI());
-      if ("Assertion".equals(rootName)) {
-        if (!uri.equals("#" + rootId)) {
-          throw new PSSsoSamlException(
-              ErrorCode.INVALID_SIGNATURE, "SAML Assertion signature reference mismatch");
-        }
-      } else if (!(uri.isEmpty()
-          || uri.equals("#" + rootId)
-          || (signedRoot != null && uri.equals("#" + signedRoot.getAttribute("ID"))))) {
-        throw new PSSsoSamlException(
-            ErrorCode.INVALID_SIGNATURE, "SAML Response signature reference mismatch");
+            ErrorCode.INVALID_SIGNATURE, "SAML signature transform is not allowed");
       }
     }
+  }
+
+  private static void validateReferenceUri(
+      Reference reference, Element signedRoot, String rootName, String rootId)
+      throws PSSsoSamlException {
+    String uri = StringUtils.defaultString(reference.getURI());
+    if ("Assertion".equals(rootName)) {
+      if (!uri.equals("#" + rootId)) {
+        throw new PSSsoSamlException(
+            ErrorCode.INVALID_SIGNATURE, "SAML Assertion signature reference mismatch");
+      }
+      return;
+    }
+    if (!isValidResponseReferenceUri(uri, signedRoot, rootId)) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_SIGNATURE, "SAML Response signature reference mismatch");
+    }
+  }
+
+  private static boolean isValidResponseReferenceUri(
+      String uri, Element signedRoot, String rootId) {
+    return uri.isEmpty()
+        || uri.equals("#" + rootId)
+        || (signedRoot != null && uri.equals("#" + signedRoot.getAttribute("ID")));
   }
 
   private static void validateIssuer(
