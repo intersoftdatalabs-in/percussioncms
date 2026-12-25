@@ -360,7 +360,7 @@ RequireJS/Knockout contributor sources remain.
 **Bridge**: `window.PercModernUI.mount(elementId, componentName, props)` — legacy debt only; no
 product page mounts new bridge islands (SPA entries live in `app/routes.tsx` / `allowlists.ts`).
 
-**Registered components (31, `registry.ts:27-116`)**: `HelloWorld`, `Dashboard`,
+**Registered components (31, `registry.ts:26-118`)**: `HelloWorld`, `Dashboard`,
 `WorkflowStatusWidget`, `ActivityWidget`, `ProcessMonitorWidget`, `EffectivenessWidget`,
 `AssetsStatusWidget`, `BulkUploadWidget`, `ReportsWidget`, `TrafficWidget`, `HomeShell`,
 `PublishingShell`, `WidgetBuilderApp`, `ContentExplorerShell`,

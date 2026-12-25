@@ -6,7 +6,7 @@
 | **Supersedes**           | Track A (Dojo→jQuery as product strategy), Track B dual-mode / soft cutover, bridge-first hybrid, dual production modes, “carry jQuery into React” |
 | **Canonical SPA design** | [`#000-pure-react-spa/design.md`](../#000-pure-react-spa/design.md) (infra PRs 1–9)                                                                |
 | **Module**               | `WebUI/` (React + TypeScript + Vite)                                                                                                               |
-| **Stack**                | React 19, TypeScript 5.8, Vite, Jetty WAR under `/cm/`                                                                                             |
+| **Stack**                | React 19, TypeScript ^6.0.3, Vite, Jetty WAR under `/cm/`                                                                                             |
 
 ---
 
@@ -17,7 +17,7 @@
    - SPA / modern bundle (`perc-modern-ui.js`) and all of `src/main/ts/**` are **jQuery-free**.
    - No `import` of jQuery, no `window.$`, no jQuery UI / FancyTree / plugins from React.
    - Reimplement needed behavior with React + typed REST (`api/*`).
-   - jQuery remaining in the WAR or in `frontend/package.json` is **only** for packing residual legacy pages (`build:legacy`) until those pages are deleted after SPA acceptance.
+   - jQuery remaining in the WAR or in `WebUI/src/main/frontend/package.json` is **only** for packing residual legacy pages (`build:legacy`) until those pages are deleted after SPA acceptance.
    - **Forbidden:** wrapping jQuery widgets in React, calling legacy `$.perc_*` from TS, or loading jQuery on `spa.jsp` / login for “convenience.”
 3. **No dual mode.** No feature flag that keeps classic and modern as peer production UIs for the same feature. Rollback = git revert / redeploy.
 4. **No new bridges.** `PercModernUI.mount` is **legacy debt**, not a pattern for new work. Do not add mounts for product navigation. Prefer SPA routes (and SPA dialogs when openers are ready).
@@ -35,7 +35,7 @@ SPA program PR-1…PR-9 built the **front door and shell**:
 |-----------|----------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------|
 | Login     | React `LoginPage` on `rxlogin.jsp`                                               | **Shipped** — CSRF/errors/return wired (`auth`/`login` modules)                                                      |
 | App shell | TopNav, bootstrap, 401→login, BrowserRouter + filter                             | **Shipped** (`app/layout`, `app/routes.tsx`)                                                                         |
-| Routes    | SPA entries `home`, `publish`, `workflow`, `admin`, `widget-builder`, `developer`, `design`, `architecture`, `explorer`, `profile`, `assembly`, `editor`, `actionpage` | **Shipped shells** — registry lists `HomeShell`, `PublishingShell`, `WidgetBuilderApp`, `ContentExplorerShell`, `ContentBrowser`, `ClipboardPanel`, `SiteCopyWizard`, `SiteCreateWizard`, `SubfolderCopyWizard`, `DependencyViewer`, `RelationshipsView`, `SearchPanel`, `FolderSecurityPanel`, `ActionToolbar`, `ContextMenu`, `WorkflowAdminShell` (redirect → Admin), `AdminShell`, `DeveloperShell`, `DesignShell`, `ArchitectureShell`, `ActionPageHost`, `Dashboard` + widgets — functional depth varies |
+| Routes    | SPA entries `home`, `publish`, `workflow`, `admin`, `widget-builder`, `developer`, `design`, `architecture`, `explorer`, `profile`, `assembly`, `editor`, `actionpage`, `unavailable` | **Shipped shells** — registry lists `HomeShell`, `PublishingShell`, `WidgetBuilderApp`, `ContentExplorerShell`, `ContentBrowser`, `ClipboardPanel`, `SiteCopyWizard`, `SiteCreateWizard`, `SubfolderCopyWizard`, `DependencyViewer`, `RelationshipsView`, `SearchPanel`, `FolderSecurityPanel`, `ActionToolbar`, `ContextMenu`, `WorkflowAdminShell` (redirect → Admin), `AdminShell`, `DeveloperShell`, `DesignShell`, `ArchitectureShell`, `ActionPageHost`, `Dashboard` + widgets — functional depth varies |
 | Cutover   | `index.jsp` → SPA for modern views; obsolete `*Modern.jsp` product hosts deleted | **Routing done**                                                                                                     |
 | Gadgets   | React gadgets section on Home (`Dashboard` + widget set)                         | **Compose done** — each gadget is interactive (no `UnavailableGadgetShell` stubs remain)                             |
 

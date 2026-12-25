@@ -94,6 +94,69 @@ override block lives here).
   response) and are never modified by an override save; the parent Page
   Template is untouched.
 
+## Pages (`/rest/pages`)
+
+Full page document and page lifecycle operations (`PagesResource`) are exposed
+under `/rest/pages` and produce `application/json` unless noted otherwise. The
+full page document operations (`GET /pages/{id}`, `GET /pages/by-path/{pagepath}`,
+`PUT /pages/by-path/{pagepath}`) remain administrator-only; the scoped
+layout/style pairs above and the widget-asset operations below instead require
+page edit permission. Prefer the generated OpenAPI schema as the integration
+source of truth.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/rest/pages/{id}` | Load the full page document by id (`Page` wire type, including region editability flags) |
+| `GET` | `/rest/pages/by-path/{pagepath}` | Load a page by site, folder path, and page name; `{pagepath}` is the site-to-page path (URL-decode) |
+| `PUT` | `/rest/pages/by-path/{pagepath}` | Create or update the page document at that path from a `Page` body; omit `id` when creating, and do not try to change the template or page name here (use rename / change-template) |
+| `GET` | `/rest/pages/{id}/layout-style-overrides` | Author-scoped override load described in [Page layout and style overrides](#page-layout-and-style-overrides-author-authorized) above |
+| `PUT` | `/rest/pages/{id}/layout-style-overrides` | Author-scoped override save described above |
+| `POST` | `/rest/pages/{id}/widgets/{widgetId}/asset/promote` | Copy a widget's local asset to a shared asset at the requested name/folder and re-point the widget at the shared copy (page edit permission required) |
+| `POST` | `/rest/pages/{id}/widgets/{widgetId}/asset/detach` | Copy a widget's shared asset to a new local asset and re-point only this widget at the copy; the shared original is left untouched (page edit permission required) |
+| `GET` | `/rest/pages/{id}/widgets/{widgetId}/asset/usage` | List the pages and templates referencing the widget's asset (its site impact) before editing a shared asset (page edit permission required) |
+| `POST` | `/rest/pages/rename/{pagepath}/{name}` | Rename/move the page at `{pagepath}` to the new page name |
+| `DELETE` | `/rest/pages/by-path/{pagepath}` | Delete the page at that site/folder/page path (returns a `Status` body) |
+| `POST` | `/rest/pages/approve-all/{folderPath}` | Approve every non-archived page in the folder subtree, overriding checkouts; the `Status` message reports the count approved |
+| `POST` | `/rest/pages/submit-all/{folderPath}` | Submit every page in the folder subtree to Review, overriding checkouts; the `Status` message reports the count submitted |
+| `POST` | `/rest/pages/archive-all/{folderPath}` | Archive every page in the folder subtree, overriding checkouts; the `Status` message reports the count archived |
+| `POST` | `/rest/pages/change-template` | Change the template of the page posted in the `Page` body |
+| `GET` | `/rest/pages/reports/all-pages/{siteFolderPath}` | CSV download (`application/octet-stream`, attachment) listing all pages under the site folder path |
+
+### Pages status codes
+
+| Status | Typical meaning |
+|--------|-----------------|
+| `200` | Load / create / update / lifecycle success |
+| `400` | Invalid page or widget id, missing promote/detach fields (`widgetType`, and for promote `name`/`folderPath`), or a `PUT` override with neither `body` nor `head` |
+| `403` | Caller lacks page edit permission (layout-style overrides and widget asset operations) |
+| `404` | Page, widget, or asset not found; report path not found |
+| `409` | Page checked out by another user, promote of an asset that is not local, promote target already exists, or detach of an asset that is not shared |
+| `500` | Unexpected server failure |
+
+Path mismatches on the by-path operations (the body's name, folder path, or
+site differing from the path segments) are rejected instead of being silently
+applied to a different page.
+
+## Users (`/rest/users`)
+
+User administration operations (`UsersResource`) are exposed under
+`/rest/users` and produce `application/json`. User names in the path are
+URL-decoded by the server.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/rest/users/{userName}` | Load one user by user name (`User` wire type) |
+| `PUT` | `/rest/users/{userName}` | Create or update the user named in the path from the `User` body; returns the resulting user |
+| `DELETE` | `/rest/users/{userName}` | Delete the named user and return a `Status` body. For a directory-based user only the link to the directory is removed; the remote directory account is not deleted |
+| `GET` | `/rest/users/list/{pattern}` | List matching user names (a JSON array of strings). Use `%` as the wildcard, URL-encoded as `%25` |
+| `GET` | `/rest/users/directory/status` | Check the Active Directory / LDAP connection status (`Status` body; a body code of `404` means no directory connection is configured) |
+| `GET` | `/rest/users/directory/list/{pattern}` | Search external-directory users by name pattern (at most 200 results); check the directory status first. URL-encode `%` as `%25` |
+
+For `DELETE`, `GET /directory/status`, and the list endpoints, read the
+returned `Status` body code/message rather than relying on the HTTP status
+alone: the resource reports outcomes such as `404` Not Found and `500` inside
+the body. Unknown users on the load endpoint return HTTP `404`.
+
 ## Workbench-replacement APIs
 
 Developer-module (Workbench replacement) endpoints should map design operations through clean REST
@@ -3998,6 +4061,43 @@ Example convert body:
 - Convert returns the converted variant summaries with final template names and any
   per-variant errors; check `processed` and `errors` per row rather than treating **200**
   alone as full success.
+
+## Legacy definition-XML migration status (`/services/migration`)
+
+Operator migration-readiness reporting for legacy widget/page/gadget
+definition XML is exposed under `/services/migration` and backed by the
+`ILegacyDefinitionXmlMigrationAdaptor` apibridge implementation
+(`LegacyDefinitionXmlMigrationResource`). The surface is **read-only: it never
+migrates anything.** It reports the fail-open detector state the server already
+holds, so operators can check upgrade readiness without scraping server logs
+or re-running the installer.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/services/migration/legacy-definition-xml/status?rescan=false\|true` | **Admin.** Report legacy definition-XML migration readiness. Without `rescan`, the last detector poll result is reused; `rescan=true` forces a fresh scan |
+
+### Request / response shape
+
+The response is a `LegacyDefinitionXmlStatus` object (fields include
+`generatedAt`, `detectionRan`, `detectionSource` — `LAST_POLL`, `ON_DEMAND`, or
+`UNAVAILABLE` — `stale`, `clean`, the `legacyFileCount` / `malformedFileCount`
+totals, per-kind `widgetCount` / `pageCount` / `gadgetCount` / `otherXmlCount`,
+`guidanceDocIds` naming the product-docs pages carrying the operator upgrade
+procedure, a human-readable `summary`, a bounded `findings` list, and
+`findingsTruncated` when that list was cut). `clean` is true when no legacy or
+malformed definition XML was found. When a forced rescan fails, the status
+falls back to the last-known report with `stale=true` (fail-open; retry with
+`rescan=true`) rather than failing the request.
+
+### Status codes and authorization
+
+| Status | Typical meaning |
+|--------|-----------------|
+| `200` | Status report returned (check `clean`, `stale`, and the counts in the body) |
+| `400` | Invalid request argument |
+| `403` | Caller is not an administrator (Admin role required) |
+| `500` | Unexpected server failure while evaluating the status |
+| `503` | Migration status adaptor not configured (deployment miswire) |
 
 ## Searches catalog and execute
 
