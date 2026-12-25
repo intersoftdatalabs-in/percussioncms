@@ -84,7 +84,7 @@ public class TestPSXDTextCleanup {
             + " 😀</b></div>");
     psXdTextCleanup.preProcessRequest(params, context);
     assertEquals(
-        "<div class=\"rxbodyfield\"><p>test</p><b>from 2nd div ��</b></div>",
+        "<div class=\"rxbodyfield\"><p>test</p><b>from 2nd div 😀</b></div>",
         context.getParameter("postBody"));
   }
 
