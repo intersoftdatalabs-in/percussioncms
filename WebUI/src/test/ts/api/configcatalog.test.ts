@@ -92,6 +92,21 @@ describe("configcatalog api", () => {
     expect(url.endsWith("/configcatalog")).toBe(true);
   });
 
+  it("readOnly is coerced from the wire for read-only domain entries (#9122)", () => {
+    const entry = asConfigurationCatalogEntry({
+      key: "log4j2.logger.com.percussion.level",
+      category: "Logging",
+      sourceFile: "log4j2.xml",
+      currentValue: "info",
+      secret: false,
+      readOnly: true,
+    });
+    expect(entry?.readOnly).toBe(true);
+    // Writable-domain entries carry readOnly=false (or absent on older payloads).
+    expect(asConfigurationCatalogEntry({ key: "bindPort", readOnly: false })?.readOnly).toBe(false);
+    expect(asConfigurationCatalogEntry({ key: "bindPort" })?.readOnly).toBeUndefined();
+  });
+
   it("secret values are re-masked client-side even if the wire carried a raw value", () => {
     const entry = asConfigurationCatalogEntry({
       key: "auth.mail.password",

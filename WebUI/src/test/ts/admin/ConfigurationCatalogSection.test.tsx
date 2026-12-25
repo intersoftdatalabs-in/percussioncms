@@ -583,4 +583,118 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(await screen.findByTestId("config-catalog-forbidden")).toBeDefined();
     expect(screen.queryByTestId("config-catalog-table")).toBeNull();
   });
+
+  // Read-only domains (#9122): log4j2 logger levels and perc-datasources metadata.
+  const LOGGER_ENTRY = {
+    key: "log4j2.logger.com.percussion.level",
+    displayName: "Logger level: com.percussion",
+    category: "Logging",
+    sourceFile: "log4j2.xml",
+    dataType: "string",
+    currentValue: "info",
+    secret: false,
+    restartRequired: true,
+    visibility: "DEVELOPER",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const DS_PASSWORD_ENTRY = {
+    key: "datasources.password",
+    displayName: "Datasource password",
+    category: "Datasources",
+    sourceFile: "perc-datasources.properties",
+    dataType: "string",
+    currentValue: "********",
+    secret: true,
+    secretConfigured: true,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  it("renders a Read-only badge on read-only domain rows only (#9122)", async () => {
+    mockedList.mockResolvedValue([PORT, LOGGER_ENTRY, DS_PASSWORD_ENTRY]);
+    render(<ConfigurationCatalogSection />);
+
+    expect(
+      await screen.findByTestId("config-readonly-log4j2.logger.com.percussion.level"),
+    ).toBeDefined();
+    expect(screen.getByTestId("config-readonly-datasources.password")).toBeDefined();
+    expect(screen.queryByTestId("config-readonly-bindPort")).toBeNull();
+    // The datasource secret cell still renders only the mask.
+    expect(screen.getByTestId("config-current-datasources.password").textContent?.trim()).toBe(
+      "********",
+    );
+  });
+
+  it("offers Logging/Datasources categories and read-only source files in the filters (#9122)", async () => {
+    mockedList.mockResolvedValue([LOGGER_ENTRY]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-readonly-log4j2.logger.com.percussion.level");
+
+    const categoryOptions = Array.from(
+      (screen.getByTestId("config-category-filter") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(categoryOptions).toContain("Logging");
+    expect(categoryOptions).toContain("Datasources");
+
+    const sourceOptions = Array.from(
+      (screen.getByTestId("config-source-filter") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(sourceOptions).toContain("log4j2.xml");
+    expect(sourceOptions).toContain("perc-datasources.properties");
+    expect(sourceOptions).toContain("perc-datasources.xml");
+
+    fireEvent.change(screen.getByTestId("config-category-filter"), {
+      target: { value: "Logging" },
+    });
+    fireEvent.change(screen.getByTestId("config-source-filter"), {
+      target: { value: "log4j2.xml" },
+    });
+    fireEvent.click(screen.getByTestId("config-refresh"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenCalledWith(
+        expect.objectContaining({ category: "Logging", sourceFile: "log4j2.xml" }),
+      ),
+    );
+  });
+
+  it("disables edit/save/rollback for read-only entries with an explanation (#9122)", async () => {
+    mockedList.mockResolvedValue([LOGGER_ENTRY, DS_PASSWORD_ENTRY]);
+    mockedGet.mockResolvedValue(LOGGER_ENTRY);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(
+      await screen.findByTestId("config-inspect-log4j2.logger.com.percussion.level"),
+    );
+    await waitFor(() => expect(screen.getByTestId("config-detail-readonly")).toBeDefined());
+    expect(screen.getByTestId("config-detail-readonly").textContent).toMatch(/Yes/);
+    expect(screen.getByTestId("config-readonly-hint").textContent).toContain("log4j2.xml");
+    expect(
+      (screen.getByTestId("config-edit-input") as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("config-save-button") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("config-rollback-button") as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("writable entries keep enabled edit controls and no read-only hint (#9122)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await waitFor(() => expect(screen.getByTestId("config-detail-readonly")).toBeDefined());
+    expect(screen.getByTestId("config-detail-readonly").textContent).toMatch(/No/);
+    expect(screen.queryByTestId("config-readonly-hint")).toBeNull();
+    expect(
+      (screen.getByTestId("config-edit-input") as HTMLInputElement).disabled,
+    ).toBe(false);
+    expect(
+      (screen.getByTestId("config-save-button") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
 });

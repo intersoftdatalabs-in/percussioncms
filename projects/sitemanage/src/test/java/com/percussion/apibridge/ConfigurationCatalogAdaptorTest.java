@@ -357,11 +357,11 @@ class ConfigurationCatalogAdaptorTest {
     // Direct catalog-level pin for the defense-in-depth heuristic.
     ConfigurationCatalog.Definition credential = new ConfigurationCatalog.Definition(
         "smtpPassword", "SMTP password", "desc", "Security", "server.properties", "string", "",
-        false, true, "ADMIN");
+        false, true, "ADMIN", false);
     assertTrue(ConfigurationCatalog.isSecret(credential));
     ConfigurationCatalog.Definition ttl = new ConfigurationCatalog.Definition(
         "auth.token.passwordResetTtlMinutes", "Reset TTL", "desc", "Security",
-        "server.properties", "integer", "20", false, false, "ADMIN");
+        "server.properties", "integer", "20", false, false, "ADMIN", false);
     assertFalse(ConfigurationCatalog.isSecret(ttl));
   }
 }

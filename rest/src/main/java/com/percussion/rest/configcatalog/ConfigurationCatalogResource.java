@@ -43,7 +43,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 /**
  * Centralized configuration catalog (#9029): read browser (Slice 1) plus typed writes with
  * validation, audit, backup/rollback and restart indicators (Slice 2), the redacted JSON export
- * (Slice 3, #9068), Server/JVM domain ({@code server.properties} + {@code config.xml}). Secret
+ * (Slice 3, #9068), Server/JVM domain ({@code server.properties} + {@code config.xml}), and the
+ * discovered read-only domains (#9122: {@code log4j2.xml} + {@code perc-datasources} entries
+ * carry {@code readOnly=true}; PUT/rollback on them is 405 and import changes are INVALID). Secret
  * values are always masked by the adaptor; this
  * resource never adds raw values. Read requires Admin or Designer role; Designer-only callers
  * see only DEVELOPER-visibility entries (ADMIN entries are filtered from lists and return 404 on
@@ -289,6 +291,9 @@ public class ConfigurationCatalogResource {
         @ApiResponse(responseCode = "400", description = "Invalid typed value (nothing written)"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "404", description = "Configuration key not in the catalog"),
+        @ApiResponse(
+            responseCode = "405",
+            description = "Configuration key is read-only (log4j2.xml / perc-datasources); nothing written"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Write failed (backup restored)")
       })
@@ -330,6 +335,9 @@ public class ConfigurationCatalogResource {
                 @Content(schema = @Schema(implementation = ConfigurationCatalogEntry.class))),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "404", description = "Unknown key or no backup available"),
+        @ApiResponse(
+            responseCode = "405",
+            description = "Configuration key is read-only (log4j2.xml / perc-datasources)"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Rollback failed")
       })

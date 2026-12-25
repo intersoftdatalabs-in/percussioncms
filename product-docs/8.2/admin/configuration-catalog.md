@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, and backup/rollback
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, and backup/rollback, plus read-only logging (log4j2.xml) and datasource (perc-datasources) domains
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -27,13 +27,18 @@ default?", and "will changing this require a restart?".
 
 ## Scope
 
-The catalog covers the **Server/JVM domain only**: keys sourced from
+The catalog covers the **Server/JVM domain** — keys sourced from
 `rxconfig/Server/server.properties` and the `config.xml` server
-configuration (`PSXServerConfiguration`). Each entry carries typed
-metadata: key, display name, description, category (for example Server,
-Threading, Logging, Security), source file, data type, shipped default
-value, live configured value, secret flag, restart-required flag, primary
-visibility (Admin or Developer), and a modified-from-default indicator.
+configuration (`PSXServerConfiguration`) — plus two **read-only discovered domains**
+(#9122): `log4j2.xml` logger levels and appender file paths, and
+`perc-datasources` datasource definitions (driver, credential-free JDBC URL
+host summary, username/password masked, pool size, datasource/JNDI name).
+Each entry carries typed metadata: key, display name, description, category
+(for example Server, Threading, Logging, Security, Datasources), source
+file, data type, shipped default value, live configured value, secret flag,
+restart-required flag, primary visibility (Admin or Developer), a
+modified-from-default indicator, and a read-only flag for the discovered
+domains.
 
 ## Who can open it
 
@@ -147,11 +152,51 @@ Choose **Import JSON**, paste a redacted export (or pick the downloaded `.json` 
 - Malformed JSON, a missing `entries` array, duplicate keys, and unsupported schema versions are
   rejected cleanly (HTTP 400 / inline message) without modifying any file.
 
+## Read-only logging and datasource domains (#9122)
+
+The catalog also discovers entries from two files that are **inspect-only** in this
+screen — shown with a **Read-only** badge, with the editor, **Save**, and **Roll back
+last change** controls disabled and an explanation in the detail panel:
+
+- **Logging (`log4j2.xml`)** — one entry per configured logger level
+  (`log4j2.logger.<name>.level`, plus `log4j2.logger.root.level`) and per
+  appender file path / rolled-file pattern (`log4j2.appender.<name>.fileName` /
+  `.filePattern`), discovered from the deployed Jetty perc-logging `log4j2.xml`.
+  Loggers without an explicit level (they inherit) produce no entry. To change a
+  level, edit `log4j2.xml` and restart (or reload logging) as you would today.
+- **Datasources (`perc-datasources.properties` / `perc-datasources.xml`)** — the
+  JDBC driver class, a **credential-free JDBC URL summary** (subprotocol, host,
+  port, and database only — userinfo, credential parameters such as
+  `password=…`, and connection properties are stripped), the username and
+  password (**always masked**, exactly like other secrets: `********` plus a
+  *Configured (masked)* state), the maximum pool size, and the datasource
+  bean/JNDI name. Datasource entries are Admin-visible. When both the
+  properties file and the Spring-bean XML file are present, the properties
+  file wins for duplicate keys.
+
+These files are parsed with an XXE-hardened parser: a malformed or
+entity-bearing (DOCTYPE) file simply contributes no entries instead of
+failing the catalog. If a file is not deployed in the usual layout, its
+domain contributes no entries and the rest of the catalog is unaffected.
+
+Writes against read-only entries are rejected by the server without touching
+disk: `PUT /services/configcatalog/{key}` and
+`POST /services/configcatalog/{key}/rollback` return **HTTP 405** for a
+read-only key (Admin still required, so non-Admins get 403 first). In an
+import, a read-only row that restates the discovered value is `UNCHANGED`,
+a differing read-only value is `INVALID` (and blocks the apply), and a
+masked datasource password is `SKIPPED_SECRET` as usual — so an export
+containing read-only entries round-trips cleanly through preview. Read-only
+entries are included in redacted exports with the same masking (the JDBC URL
+appears only as its host summary).
+
 ## Who can edit
 
 Saving and importing require the **Admin** role (HTTP 403 otherwise,
 enforced by the server on every write, rollback, and import). Browsing and
-exporting remain Admin-or-Designer.
+exporting remain Admin-or-Designer. Read-only domain entries (#9122) cannot
+be saved, rolled back, or changed by import at any role (HTTP 405 /
+`INVALID`); edit their source files directly.
 
 ## Secrets are always masked
 
@@ -175,6 +220,8 @@ password as a defect and report it.
 | Search (#9067) | `maxIndexWriterRamBeforeFlush`, full-text search settings |
 | Diagnostics (#9067) | `enableDebugTools`, `enableEstimateStatistics`, `enablePagination`, `domain` |
 | Server XML (`config.xml`) | Request root, default application, session timeout, full-text search |
+| Logging XML (`log4j2.xml`, read-only #9122) | `log4j2.logger.<name>.level`, root level, appender `fileName`/`filePattern` |
+| Datasources (`perc-datasources`, read-only #9122) | `datasources.jdbcDriver`, `datasources.jdbcUrl` (host summary), `datasources.username`/`password` (masked), `maximumPoolSize`, datasource/JNDI name |
 
 See [Server Operations](id:admin-server-ops) for process control and the
 restart procedure. Prefer this screen (or the REST writes below) over
@@ -184,10 +231,13 @@ hand-editing the files: writes are validated, backed up, and audited.
 
 REST (secrets masked in every response):
 
-- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml>`
+- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml>`
   — Admin or Designer role required. Designer-only callers receive only
-  `DEVELOPER`-visibility entries; Admins receive both visibilities.
-- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml>`
+  `DEVELOPER`-visibility entries; Admins receive both visibilities. Discovered
+  read-only domain entries (#9122, categories `Logging`/`Datasources`) carry
+  `readOnly: true`; datasource usernames/passwords are masked and JDBC URLs
+  are credential-free host summaries.
+- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml>`
   — **redacted JSON download** of the filtered catalog as
   `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>", "entries": [...] }`
   for auditing/environment diffing (#9068). Same Admin-or-Designer RBAC, visibility filtering,
@@ -200,12 +250,13 @@ REST (secrets masked in every response):
   same as an unknown key.
 - `PUT /services/configcatalog/{key}` with `{ "value": "<typed value>" }` —
   **Admin only**. Invalid values return 400 with nothing written; unknown
-  keys return 404. For secret keys, `""` or `"********"` keeps the stored
-  secret. The response entry carries `pendingRestart: true` for
-  restart-required keys edited in the current server run.
+  keys return 404; **read-only keys (`log4j2.xml`/`perc-datasources`, #9122)
+  return 405** with nothing written. For secret keys, `""` or `"********"`
+  keeps the stored secret. The response entry carries `pendingRestart: true`
+  for restart-required keys edited in the current server run.
 - `POST /services/configcatalog/{key}/rollback` — **Admin only**; restores
   the latest `<file>.bak.<timestamp>` backup for the key's source file
-  (404 when no backup exists).
+  (404 when no backup exists; **405 for read-only keys**).
 - `POST /services/configcatalog/import` with
   `{ "schemaVersion": "1", "dryRun": true, "entries": [ { "key": "bindPort", "currentValue": "8080" } ] }`
   — **Admin only** (HTTP 403 before parsing for non-Admins; #9120). `entries` uses the redacted
@@ -218,7 +269,9 @@ REST (secrets masked in every response):
   secret is kept. `dryRun=false` rejects any payload with `INVALID`/`UNKNOWN_KEY` rows (HTTP 400,
   nothing written); otherwise it backs up each touched source file, applies atomically, audits
   masked changes, and marks restart-required keys pending restart. Malformed payloads
-  (missing `entries`, duplicate keys, unsupported `schemaVersion`) are HTTP 400.
+  (missing `entries`, duplicate keys, unsupported `schemaVersion`) are HTTP 400. Read-only
+  domain rows (#9122) that restate the discovered value are `UNCHANGED`; a differing read-only
+  value is `INVALID` and blocks the apply.
 
 Unknown keys return 404; callers without the role return 403 before any
 key lookup.

@@ -28,7 +28,10 @@ import org.apache.commons.lang3.StringUtils;
 
 /**
  * Static typed catalog for the Server/JVM configuration domain (#9029 Slice 1): keys sourced from
- * {@code rxconfig/Server/server.properties} and {@code rxconfig/Server/config.xml} only.
+ * {@code rxconfig/Server/server.properties} and {@code rxconfig/Server/config.xml}. Discovered
+ * read-only domains (#9122 — {@code log4j2.xml} logger/appender entries and {@code
+ * perc-datasources} definitions) are appended at read time by {@code ReadOnlyConfigDomains}
+ * with {@code readOnly=true}; they are never written through this catalog.
  *
  * <p>Pure and server-singleton-free so masking/search behavior is unit-testable: callers inject
  * the live-value lookup. Secret classification is defense-in-depth — an entry is secret when the
@@ -58,7 +61,11 @@ final class ConfigurationCatalog {
       Pattern.compile(
           "(?i)(minlength|maxlength|ttl|expire|expiry|policy|history|complexity|age|attempts)");
 
-  /** Catalog definition row. {@code defaultValue} is the shipped default (may be null). */
+  /**
+   * Catalog definition row. {@code defaultValue} is the shipped default (may be null).
+   * {@code readOnly} marks discovered read-only domain entries (#9122: {@code log4j2.xml} and
+   * {@code perc-datasources}); the static Server/JVM definitions are all writable.
+   */
   record Definition(
       String key,
       String displayName,
@@ -69,7 +76,8 @@ final class ConfigurationCatalog {
       String defaultValue,
       boolean secret,
       boolean restartRequired,
-      String visibility) {}
+      String visibility,
+      boolean readOnly) {}
 
   private static Definition def(
       String key,
@@ -84,7 +92,7 @@ final class ConfigurationCatalog {
       String visibility) {
     return new Definition(
         key, displayName, description, category, sourceFile, dataType, defaultValue, secret,
-        restartRequired, visibility);
+        restartRequired, visibility, false);
   }
 
   /** Server/JVM domain definitions (server.properties first, then config.xml). */
@@ -306,6 +314,7 @@ final class ConfigurationCatalog {
     String effective = rawCurrentValue != null ? rawCurrentValue : definition.defaultValue();
     entry.setModifiedFromDefault(!Objects.equals(effective, definition.defaultValue()));
     entry.setPendingRestart(Boolean.FALSE);
+    entry.setReadOnly(definition.readOnly());
     return entry;
   }
 
@@ -314,11 +323,21 @@ final class ConfigurationCatalog {
    * Catalog order is preserved.
    */
   static List<Definition> filter(String query, String category, String sourceFile) {
+    return filter(DEFINITIONS, query, category, sourceFile);
+  }
+
+  /**
+   * Filter a combined definition set (static Server/JVM definitions plus any discovered
+   * read-only definitions, #9122) by free text + exact category/source file (all
+   * case-insensitive). Input order is preserved.
+   */
+  static List<Definition> filter(
+      List<Definition> definitions, String query, String category, String sourceFile) {
     String q = StringUtils.trimToEmpty(query).toLowerCase(Locale.ROOT);
     String cat = StringUtils.trimToEmpty(category);
     String src = StringUtils.trimToEmpty(sourceFile);
     List<Definition> out = new ArrayList<>();
-    for (Definition d : DEFINITIONS) {
+    for (Definition d : definitions) {
       if (!cat.isEmpty() && !d.category().equalsIgnoreCase(cat)) {
         continue;
       }
@@ -356,6 +375,14 @@ final class ConfigurationCatalog {
   static String validateAndNormalize(Definition definition, String rawValue) {
     if (definition == null) {
       throw new IllegalArgumentException("Unknown configuration key");
+    }
+    if (definition.readOnly()) {
+      throw new IllegalArgumentException(
+          "Configuration key '"
+              + definition.key()
+              + "' is read-only ("
+              + definition.sourceFile()
+              + ") and cannot be modified");
     }
     String value = rawValue == null ? "" : rawValue.trim();
     String type = definition.dataType() == null ? "string" : definition.dataType().toLowerCase(Locale.ROOT);
@@ -493,10 +520,15 @@ final class ConfigurationCatalog {
   }
 
   static Definition findByKey(String key) {
-    if (key == null) {
+    return findByKey(DEFINITIONS, key);
+  }
+
+  /** Exact-key lookup over a combined definition set (static + discovered read-only, #9122). */
+  static Definition findByKey(List<Definition> definitions, String key) {
+    if (key == null || definitions == null) {
       return null;
     }
-    for (Definition d : DEFINITIONS) {
+    for (Definition d : definitions) {
       if (d.key().equals(key)) {
         return d;
       }

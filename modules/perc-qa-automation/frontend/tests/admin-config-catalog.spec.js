@@ -137,6 +137,36 @@ const PORT_ENTRY = {
   modifiedFromDefault: false,
 };
 
+// Read-only domain samples (#9122): discovered log4j2 + perc-datasources entries.
+const LOGGER_ENTRY = {
+  key: "log4j2.logger.com.percussion.level",
+  displayName: "Logger level: com.percussion",
+  category: "Logging",
+  sourceFile: "log4j2.xml",
+  dataType: "string",
+  currentValue: "info",
+  secret: false,
+  restartRequired: true,
+  visibility: "DEVELOPER",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const DS_PASSWORD_ENTRY = {
+  key: "datasources.password",
+  displayName: "Datasource password",
+  category: "Datasources",
+  sourceFile: "perc-datasources.properties",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
 test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   test("Admin can search the live catalog and inspect the restart flag", async ({
     page,
@@ -768,6 +798,142 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     // way a non-Admin POST can never import: assert a hard denial, never a 2xx/400.
     expect([403, 404]).toContain(result.status);
     expect(result.text).not.toContain("ConfigurationCatalogImportResult");
+  });
+
+  test("read-only domain entries render the badge and disable edit controls (#9122)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: read-only log4j2/datasource entries must show the Read-only
+    // badge, and the detail panel must disable the editor + Save + Roll back with an
+    // explanation naming the source file. Writable peers keep enabled controls.
+    const consoleErrors = watchConsole(page);
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const url = route.request().url();
+      const payload = url.includes("/configcatalog/log4j2.logger.com.percussion.level")
+        ? LOGGER_ENTRY
+        : url.includes("/configcatalog/bindPort")
+          ? PORT_ENTRY
+          : [PORT_ENTRY, LOGGER_ENTRY, DS_PASSWORD_ENTRY];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    await expect(
+      page.getByTestId("config-readonly-log4j2.logger.com.percussion.level"),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-readonly-datasources.password")).toBeVisible();
+    await expect(page.getByTestId("config-readonly-bindPort")).toHaveCount(0);
+    await expect(page.getByTestId("config-current-datasources.password")).toContainText(
+      "********",
+    );
+
+    // Category/source filters offer the read-only domains.
+    await expect(
+      page.locator('#perc-config-category option[value="Datasources"]'),
+    ).toHaveCount(1);
+    await expect(
+      page.locator('#perc-config-source option[value="log4j2.xml"]'),
+    ).toHaveCount(1);
+    await expect(
+      page.locator('#perc-config-source option[value="perc-datasources.properties"]'),
+    ).toHaveCount(1);
+
+    await page.getByTestId("config-inspect-log4j2.logger.com.percussion.level").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-detail-readonly")).toContainText("Yes");
+    await expect(page.getByTestId("config-readonly-hint")).toContainText("log4j2.xml");
+    await expect(page.getByTestId("config-edit-input")).toBeDisabled();
+    await expect(page.getByTestId("config-save-button")).toBeDisabled();
+    await expect(page.getByTestId("config-rollback-button")).toBeDisabled();
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9122-config-readonly.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live read-only entries reject PUT and rollback with 405 (#9122)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
+      timeout: 30_000,
+    });
+
+    const result = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const listResponse = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=log4j2.xml`,
+        { headers },
+      );
+      const listBody = JSON.parse(await listResponse.text());
+      const entries = Array.isArray(listBody)
+        ? listBody
+        : listBody.ConfigurationCatalogEntry || listBody.entries || [];
+      const first = entries[0];
+      if (!first?.key) {
+        return { entries: [] };
+      }
+      const encoded = encodeURIComponent(first.key);
+      const putResponse = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/${encoded}`,
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            ConfigurationValueUpdate: { value: "DEBUG" },
+          }),
+        },
+      );
+      const rollbackResponse = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/${encoded}/rollback`,
+        { method: "POST", headers },
+      );
+      return {
+        entries,
+        putStatus: putResponse.status,
+        rollbackStatus: rollbackResponse.status,
+      };
+    }, BASE_URL);
+
+    // Discovery depends on the deployed layout; when no log4j2.xml is discoverable on this
+    // cell the live assertion is skipped (unit tests pin discovery + 405 deterministically).
+    test.skip(
+      result.entries.length === 0,
+      "no log4j2.xml entries discovered on this cell layout",
+    );
+    expect(result.entries.length).toBeGreaterThan(0);
+    for (const entry of result.entries) {
+      expect(entry.readOnly).toBe(true);
+      expect(entry.sourceFile).toBe("log4j2.xml");
+    }
+    expect(result.putStatus).toBe(405);
+    expect(result.rollbackStatus).toBe(405);
   });
 
   test("non-Admin never mounts the configuration tab", async ({ page }) => {

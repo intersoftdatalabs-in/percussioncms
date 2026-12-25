@@ -674,4 +674,8 @@ export const ADMIN_MSG = {
   CONFIG_IMPORT_COL_ERROR: "perc.ui.admin.configcatalog@Validation",
   CONFIG_IMPORT_NO_ROWS: "perc.ui.admin.configcatalog@No entries found in the import payload.",
   CONFIG_IMPORT_BACKUPS: "perc.ui.admin.configcatalog@Backups: {0}",
+  CONFIG_READ_ONLY: "perc.ui.admin.configcatalog@Read-only",
+  CONFIG_READ_ONLY_HINT:
+    "perc.ui.admin.configcatalog@Read-only — discovered from {0}; edit that file and restart to change this value.",
+  CONFIG_FIELD_READ_ONLY: "perc.ui.admin.configcatalog@Read-only",
 } as const;
