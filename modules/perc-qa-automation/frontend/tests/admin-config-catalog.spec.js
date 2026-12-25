@@ -35,8 +35,8 @@ const { test, expect } = require("@playwright/test");
 const {
   loginAsAdmin,
   loginAsEditor,
+  login,
   BASE_URL,
-  basicAuthHeaders,
   adminBasicAuthHeaders,
 } = require("./helpers/auth");
 
@@ -983,23 +983,31 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   });
 
   test("Designer-only caller sees DEVELOPER keys only and cannot probe ADMIN keys (#9119)", async ({
+    page,
     request,
   }) => {
     // Live RBAC proof (#9067 visibility, #9119 auth keys): a throwaway user holding only
     // the Designer role lists DEVELOPER entries only, and probing the new ADMIN
     // auth/security keys by name is indistinguishable from an unknown key (404).
-    const designerName = `perc9119designer${Date.now()}`;
+    // PSUser validation: 4-20 alphanumeric characters (run3 server message).
+    const designerName = `p9119d${Date.now() % 100000}`;
     const designerPassword = "Perc9119!DesignerXyz";
-    const usersUrl = `${BASE_URL}/Rhythmyx/services/users/${designerName}`;
+    // PSUserService REST (bean "user" + @Path("/user/create")) is the create path that
+    // actually persists the password; the /services/users PUT adaptor never copies it.
+    const createUrl = `${BASE_URL}/Rhythmyx/services/user/user/create`;
+    const deleteUrl = `${BASE_URL}/Rhythmyx/services/user/user/delete/${designerName}`;
     const catalogUrl = `${BASE_URL}/Rhythmyx/services/configcatalog`;
-    const designerHeaders = basicAuthHeaders(designerName, designerPassword);
     try {
-      const create = await request.put(usersUrl, {
+      const create = await request.post(createUrl, {
         headers: adminBasicAuthHeaders(),
+        // CXF/JAXB expects the User root element wrapper, not a bare object.
         data: {
-          userName: designerName,
-          password: designerPassword,
-          roles: ["Designer"],
+          User: {
+            name: designerName,
+            password: designerPassword,
+            email: `${designerName}@example.com`,
+            roles: ["Designer"],
+          },
         },
       });
       expect(
@@ -1007,7 +1015,11 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
         `create designer user failed: ${create.status()} ${await create.text()}`,
       ).toBeTruthy();
 
-      const list = await request.get(catalogUrl, { headers: designerHeaders });
+      // Session auth as the Designer user: basic auth is not honored for non-Admin
+      // users by the REST auth filter (verified live: HTML 404), so log in via the
+      // UI helper and reuse the session cookies through page.request.
+      await login(page, designerName, designerPassword);
+      const list = await page.request.get(catalogUrl);
       expect(list.ok()).toBeTruthy();
       const body = await list.json();
       const entries = Array.isArray(body)
@@ -1027,13 +1039,11 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
         "auth.sso.breakGlassLocalAdminEnabled",
         "requireXFrameOptions",
       ]) {
-        const probe = await request.get(`${catalogUrl}/${adminKey}`, {
-          headers: designerHeaders,
-        });
+        const probe = await page.request.get(`${catalogUrl}/${adminKey}`);
         expect(probe.status(), `probe ${adminKey}`).toBe(404);
       }
     } finally {
-      await request.delete(usersUrl, { headers: adminBasicAuthHeaders() });
+      await request.delete(deleteUrl, { headers: adminBasicAuthHeaders() });
     }
   });
 
