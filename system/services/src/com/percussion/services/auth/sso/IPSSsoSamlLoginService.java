@@ -46,7 +46,10 @@ public interface IPSSsoSamlLoginService {
 
   /**
    * Start a SAML 2.0 SP-initiated login: build the AuthnRequest, a single-use request ID, and
-   * RelayState for HTTP-Redirect or HTTP-POST binding.
+   * RelayState for HTTP-Redirect or HTTP-POST binding. When the provider has an SP signing
+   * certificate/private key pair configured, the redirect query is signed ({@code
+   * SigAlg}/{@code Signature}) and the POST request carries an enveloped XML signature;
+   * without a signing pair the request stays unsigned (#9078).
    *
    * @param providerId configured SAML provider id
    * @param baseUrl external base URL of this CMS installation

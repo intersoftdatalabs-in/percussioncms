@@ -26,9 +26,9 @@ import java.util.Optional;
  *       with {@code id_token_hint} and {@code post_logout_redirect_uri}.
  *   <li>SAML: a redirect-binding {@code LogoutRequest} (deflated + Base64) to the provider's
  *       SingleLogoutService URL, with the session NameID/SessionIndex and the post-logout
- *       RelayState. Consistent with the existing unsigned AuthnRequest posture (#8980), the
- *       request is not signed; providers requiring signed logout requests must be configured
- *       accordingly at the IdP (follow-on hardening, tracked in product docs).
+ *       RelayState. When the provider has an SP signing certificate/private key pair
+ *       configured, the redirect query is signed per the SAML Bindings spec ({@code SigAlg} +
+ *       {@code Signature}); without a signing pair the request stays unsigned (#9078).
  * </ul>
  *
  * <p>The implementation lives in {@code projects/sitemanage} (bean {@code
@@ -46,4 +46,24 @@ public interface IPSSsoSingleLogoutService {
    * @return redirect URL, or empty when the provider offers no usable SLO endpoint
    */
   Optional<String> buildLogoutRedirect(PSSsoSessionIdentity identity, String postLogoutRedirectUri);
+
+  /**
+   * Verify an IdP-initiated SAML {@code LogoutRequest} before cross-session Single Logout
+   * (#9078). Redirect-binding requests must carry a valid {@code SigAlg}/{@code Signature}
+   * over the raw query string; POST-binding requests must carry a valid XML signature. The
+   * request Issuer must match the configured IdP entityID and, when present, Destination must
+   * match this SP's SLO URL.
+   *
+   * @param providerId provider id from the SLO endpoint path
+   * @param samlRequest {@code SAMLRequest} parameter value (may be null for redirect binding
+   *     when the value is read from the raw query string)
+   * @param rawQueryString raw request query string (redirect binding), may be {@code null}
+   * @param baseUrl external base URL of this CMS installation, may be {@code null}
+   * @return verified logout identity, or empty when the request is unsigned, invalid, or the
+   *     provider is unknown/disabled/misconfigured
+   */
+  default Optional<PSSsoSamlLogoutIdentity> verifySamlLogoutRequest(
+      String providerId, String samlRequest, String rawQueryString, String baseUrl) {
+    return Optional.empty();
+  }
 }

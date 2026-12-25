@@ -21,14 +21,18 @@ import com.percussion.security.PSRoleEntry;
 import com.percussion.security.PSUserEntry;
 import com.percussion.security.utils.PSRedirectValidation;
 import com.percussion.server.PSServer;
+import com.percussion.server.PSUserSession;
+import com.percussion.server.PSUserSessionManager;
 import com.percussion.services.PSBaseServiceLocator;
 import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.policy.PSLoginPolicyDecision;
 import com.percussion.services.auth.PSAuthServiceLocator;
 import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoSamlLoginService;
+import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
 import com.percussion.services.auth.sso.PSSsoSamlException;
 import com.percussion.services.auth.sso.PSSsoSamlLoginResult;
+import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
 import com.percussion.services.auth.sso.PSSsoSamlLoginStart;
 import com.percussion.services.auth.sso.PSSsoSamlLoginState;
 import com.percussion.services.auth.sso.PSSsoSamlSpEndpoints;
@@ -48,6 +52,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.security.auth.Subject;
@@ -85,6 +90,7 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
   private static final int MAX_PATH_LENGTH = 256;
   private static final long MAX_ACS_BODY_BYTES = 1024L * 1024L;
   static final String CORRELATION_COOKIE = "PERC_SAML_CORRELATION";
+  static final String ATTR_LOGOUT_REGISTRATION = "perc.sso.saml.logout.registration";
   private static final int CORRELATION_TOKEN_BYTES = 32;
   private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -148,6 +154,7 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
 
   private final transient IPSSsoSamlLoginService service;
   private transient IPSSsoAccountLinkService linkServiceOverride;
+  private transient IPSSsoSingleLogoutService singleLogoutServiceOverride;
   private final transient SessionFinalizer sessionFinalizer;
   private final transient PolicyEvaluator policyEvaluator;
   private final transient MfaChallengeStarter mfaChallengeStarter;
@@ -236,7 +243,7 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         response.sendError(HttpServletResponse.SC_NOT_FOUND);
         return;
       }
-      handleSlo(request, response);
+      handleSlo(request, response, providerId);
       return;
     }
     response.sendError(HttpServletResponse.SC_NOT_FOUND);
@@ -265,7 +272,7 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         response.sendError(HttpServletResponse.SC_NOT_FOUND);
         return;
       }
-      handleSlo(request, response);
+      handleSlo(request, response, providerId);
       return;
     }
     response.sendError(HttpServletResponse.SC_NOT_FOUND);
@@ -470,16 +477,23 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
   }
 
   /**
-   * SAML Single Logout endpoint (#8981). IdP-initiated {@code LogoutRequest}s (redirect or
-   * POST binding) and SP-initiated logout responses terminate <em>this browser's</em> CMS
-   * session only — the effect is bound to the caller's own session cookie, so an unsigned
-   * request can never terminate another user's session (no cross-session registry lookup by
-   * NameID is performed). When this session carries a stamped SSO identity, a mismatched
-   * NameID/SessionIndex is logged at debug level.
+   * SAML Single Logout endpoint (#8981, cross-session SLO #9078). The receiving browser's CMS
+   * session is always terminated. An IdP-initiated {@code LogoutRequest} additionally
+   * terminates other active CMS sessions for the same provider/NameID/SessionIndex — but only
+   * after {@link IPSSsoSingleLogoutService#verifySamlLogoutRequest} validated the IdP
+   * signature and Issuer against the configured IdP certificate; unsigned or unverifiable
+   * requests never trigger a cross-session registry lookup. When this session carries a
+   * stamped SSO identity, a mismatched NameID/SessionIndex is logged at debug level.
    */
-  private void handleSlo(HttpServletRequest request, HttpServletResponse response)
+  private void handleSlo(
+      HttpServletRequest request, HttpServletResponse response, String providerId)
       throws IOException {
     String[] logoutRequest = parseSamlLogoutRequest(request.getParameter("SAMLRequest"));
+    HttpSession session = request.getSession(false);
+    PSSsoSamlLogoutIdentity verified = verifyIdpLogoutRequest(providerId, request);
+    if (verified != null) {
+      terminateVerifiedSessions(verified, session);
+    }
     if (logoutRequest.length == 2
         && (StringUtils.isNotBlank(logoutRequest[0]) || StringUtils.isNotBlank(logoutRequest[1]))) {
       PSSsoSessionAttributes.read(request)
@@ -495,8 +509,8 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
                 }
               });
     }
-    HttpSession session = request.getSession(false);
     if (session != null) {
+      PSSsoSamlSessionRegistry.removeSession(session);
       try {
         String sessionId = (String) session.getAttribute(IPSHtmlParameters.SYS_SESSIONID);
         if (StringUtils.isNotBlank(sessionId)) {
@@ -513,6 +527,77 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
     }
     String sloReturnTarget = resolveSloReturnTarget(request);
     response.sendRedirect(sloReturnTarget); // codeql[java/unvalidated-url-redirection]
+  }
+
+  /** Verify an IdP-initiated LogoutRequest; {@code null} when unsigned/unverifiable. */
+  private PSSsoSamlLogoutIdentity verifyIdpLogoutRequest(
+      String providerId, HttpServletRequest request) {
+    String samlRequest = request.getParameter("SAMLRequest");
+    String rawQuery = request.getQueryString();
+    if (StringUtils.isBlank(samlRequest) && StringUtils.isBlank(rawQuery)) {
+      return null;
+    }
+    IPSSsoSingleLogoutService svc = resolveSingleLogoutService();
+    if (svc == null) {
+      return null;
+    }
+    try {
+      return svc.verifySamlLogoutRequest(
+              providerId, samlRequest, rawQuery, resolveBaseUrl(request))
+          .orElse(null);
+    } catch (RuntimeException e) {
+      log.debug("SAML IdP-initiated LogoutRequest verification unavailable: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  /** Terminate other registered sessions matching a verified IdP logout identity. */
+  private void terminateVerifiedSessions(
+      PSSsoSamlLogoutIdentity verified, HttpSession currentSession) {
+    List<HttpSession> targets =
+        PSSsoSamlSessionRegistry.findMatching(
+            verified.providerId(), verified.nameId(), verified.sessionIndex());
+    for (HttpSession target : targets) {
+      if (target == null || target == currentSession) {
+        continue;
+      }
+      PSSsoSamlSessionRegistry.removeSession(target);
+      try {
+        Object sessionId = target.getAttribute(IPSHtmlParameters.SYS_SESSIONID);
+        if (sessionId instanceof String sid && StringUtils.isNotBlank(sid)) {
+          PSUserSession rxSession = PSUserSessionManager.getUserSession(sid);
+          if (rxSession != null) {
+            PSUserSessionManager.releaseUserSession(rxSession);
+          }
+        }
+      } catch (RuntimeException e) {
+        log.debug("SAML SLO cross-session release skipped: {}", e.getMessage());
+      }
+      try {
+        target.invalidate();
+      } catch (IllegalStateException ignored) {
+        // Already invalidated.
+      } catch (RuntimeException e) {
+        log.debug("SAML SLO cross-session invalidation skipped: {}", e.getMessage());
+      }
+    }
+  }
+
+  private IPSSsoSingleLogoutService resolveSingleLogoutService() {
+    if (singleLogoutServiceOverride != null) {
+      return singleLogoutServiceOverride;
+    }
+    try {
+      return PSAuthServiceLocator.getSsoSingleLogoutService();
+    } catch (RuntimeException e) {
+      log.debug("SSO single-logout service unavailable: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  /** Package-visible test seam for IdP LogoutRequest verification (#9078). */
+  void setSingleLogoutService(IPSSsoSingleLogoutService singleLogoutService) {
+    this.singleLogoutServiceOverride = singleLogoutService;
   }
 
   /**

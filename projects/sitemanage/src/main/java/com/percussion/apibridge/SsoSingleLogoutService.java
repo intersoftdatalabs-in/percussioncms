@@ -19,29 +19,55 @@ package com.percussion.apibridge;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
+import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
 import com.percussion.services.auth.sso.PSSsoSamlSpEndpoints;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import com.percussion.system.utils.PSSiteManageBean;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.PublicKey;
 import java.security.SecureRandom;
+import java.security.Signature;
+import java.security.cert.X509Certificate;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.zip.Deflater;
+import java.util.zip.Inflater;
+import javax.xml.XMLConstants;
+import javax.xml.crypto.dsig.Reference;
+import javax.xml.crypto.dsig.SignedInfo;
+import javax.xml.crypto.dsig.Transform;
+import javax.xml.crypto.dsig.XMLSignature;
+import javax.xml.crypto.dsig.XMLSignatureFactory;
+import javax.xml.crypto.dsig.dom.DOMValidateContext;
+import javax.xml.parsers.DocumentBuilderFactory;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -69,8 +95,46 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
 
   private static final String NS_SAML_PROTOCOL = "urn:oasis:names:tc:SAML:2.0:protocol";
   private static final String NS_SAML_ASSERTION = "urn:oasis:names:tc:SAML:2.0:assertion";
+  private static final String NS_XMLDSIG = "http://www.w3.org/2000/09/xmldsig#";
   private static final String NAMEID_UNSPECIFIED =
       "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified";
+  private static final long MAX_REDIRECT_QUERY_LENGTH = 16 * 1024;
+  private static final long MAX_REQUEST_BASE64_LENGTH = 2_000_000;
+  private static final int MAX_XML_BYTES = 512 * 1024;
+  private static final int MAX_BASE64_DECODED_BYTES = 512 * 1024;
+  private static final long CLOCK_SKEW_MILLIS = 2L * 60L * 1000L;
+
+  private static final Pattern PROVIDER_ID = Pattern.compile("[A-Za-z][A-Za-z0-9_.-]{0,63}");
+
+  private static final Map<String, String> SAML_REDIRECT_SIG_ALGORITHMS =
+      Map.of(
+          "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256", "SHA256withRSA",
+          "http://www.w3.org/2001/04/xmldsig-more#rsa-sha384", "SHA384withRSA",
+          "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512", "SHA512withRSA",
+          "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256", "SHA256withECDSA",
+          "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384", "SHA384withECDSA",
+          "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha512", "SHA512withECDSA");
+
+  private static final java.util.Set<String> ALLOWED_XML_SIGNATURE_METHODS =
+      java.util.Set.of(
+          "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
+          "http://www.w3.org/2001/04/xmldsig-more#rsa-sha384",
+          "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512",
+          "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256",
+          "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384",
+          "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha512");
+
+  private static final java.util.Set<String> ALLOWED_XML_DIGEST_METHODS =
+      java.util.Set.of(
+          "http://www.w3.org/2001/04/xmlenc#sha256",
+          "http://www.w3.org/2001/04/xmldsig-more#sha384",
+          "http://www.w3.org/2001/04/xmlenc#sha512");
+
+  private static final java.util.Set<String> ALLOWED_XML_TRANSFORMS =
+      java.util.Set.of(
+          "http://www.w3.org/2000/09/xmldsig#enveloped-signature",
+          "http://www.w3.org/2001/10/xml-exc-c14n#",
+          "http://www.w3.org/TR/2001/REC-xml-c14n-20010315");
 
   private final SsoIdpConfigAdaptor configAdaptor;
   private final HttpClient httpClient;
@@ -245,13 +309,442 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
             requestId, clock.instant().toString(), sloUrl, endpoints.entityId(), subject, sessionIndex);
     String encodedRequest = urlEncode(deflateAndBase64(xml));
     String separator = sloUrl.indexOf('?') >= 0 ? "&" : "?";
-    return Optional.of(
-        sloUrl
-            + separator
-            + "SAMLRequest="
-            + encodedRequest
-            + "&RelayState="
-            + urlEncode(postLogoutRedirectUri));
+    String query =
+        "SAMLRequest=" + encodedRequest + "&RelayState=" + urlEncode(postLogoutRedirectUri);
+    SamlSpSigner spSigner;
+    try {
+      spSigner = SamlSpSigner.resolveForProvider(cfg, configAdaptor);
+      if (spSigner != null) {
+        query = spSigner.appendRedirectSignature(query);
+      }
+    } catch (RuntimeException e) {
+      log.debug("SAML LogoutRequest signing unavailable for provider {}: {}", cfg.getId(), e.getMessage());
+      return Optional.empty();
+    }
+    return Optional.of(sloUrl + separator + query);
+  }
+
+  // ---------------------------------------------------------------- IdP-initiated logout
+
+  @Override
+  public Optional<PSSsoSamlLogoutIdentity> verifySamlLogoutRequest(
+      String providerId, String samlRequest, String rawQueryString, String baseUrl) {
+    try {
+      return verifySamlLogoutRequestInternal(providerId, samlRequest, rawQueryString, baseUrl);
+    } catch (RuntimeException e) {
+      log.debug("SAML IdP-initiated LogoutRequest verification failed: {}", e.getMessage());
+      return Optional.empty();
+    }
+  }
+
+  private Optional<PSSsoSamlLogoutIdentity> verifySamlLogoutRequestInternal(
+      String providerId, String samlRequest, String rawQueryString, String baseUrl) {
+    String id = StringUtils.trimToNull(providerId);
+    if (id == null || !PROVIDER_ID.matcher(id).matches()) {
+      return Optional.empty();
+    }
+    SsoIdpConfig cfg;
+    try {
+      cfg = configAdaptor.findSamlConfigForLogin(id).orElse(null);
+    } catch (IllegalArgumentException e) {
+      return Optional.empty();
+    }
+    if (cfg == null
+        || cfg.getType() != SsoProviderType.SAML
+        || !Boolean.TRUE.equals(cfg.getEnabled())
+        || StringUtils.isBlank(cfg.getEntityId())
+        || StringUtils.isBlank(cfg.getIdpCertificate())) {
+      return Optional.empty();
+    }
+    X509Certificate idpCert = SamlSpSigner.parseX509Certificate(cfg.getIdpCertificate());
+    PublicKey idpKey = idpCert.getPublicKey();
+    if (idpKey == null) {
+      return Optional.empty();
+    }
+    PSSsoSamlSpEndpoints endpoints = resolveEndpoints(baseUrl, id);
+
+    boolean redirectSignatureVerified = false;
+    String requestPayload;
+    if (StringUtils.isNotBlank(rawQueryString) && hasQueryParam(rawQueryString, "Signature")) {
+      RedirectQuery redirect = parseSignedRedirectQuery(rawQueryString);
+      if (redirect == null
+          || !verifyRedirectSignature(
+              redirect.signedContent, redirect.sigAlgUri, redirect.signatureBase64, idpKey)) {
+        return Optional.empty();
+      }
+      redirectSignatureVerified = true;
+      requestPayload = redirect.samlRequest;
+    } else if (rawQueryString != null && hasQueryParam(rawQueryString, "SAMLRequest")) {
+      // Unsigned redirect-binding requests are never trusted for cross-session logout.
+      return Optional.empty();
+    } else {
+      requestPayload = StringUtils.trimToNull(samlRequest);
+    }
+    if (requestPayload == null) {
+      return Optional.empty();
+    }
+    Document doc = parseLogoutRequestXml(requestPayload);
+    if (doc == null) {
+      return Optional.empty();
+    }
+    Element root = doc.getDocumentElement();
+    if (!"LogoutRequest".equals(root.getLocalName())
+        || !NS_SAML_PROTOCOL.equals(root.getNamespaceURI())) {
+      return Optional.empty();
+    }
+    if (!redirectSignatureVerified && !verifyLogoutRequestXmlSignature(doc, root, idpKey)) {
+      return Optional.empty();
+    }
+    if (!validateLogoutRequestEnvelope(root, cfg.getEntityId().trim(), endpoints)) {
+      return Optional.empty();
+    }
+    String nameId = firstChildText(root, NS_SAML_ASSERTION, "NameID");
+    String sessionIndex = firstChildText(root, NS_SAML_PROTOCOL, "SessionIndex");
+    if (StringUtils.isBlank(nameId) && StringUtils.isBlank(sessionIndex)) {
+      return Optional.empty();
+    }
+    return Optional.of(new PSSsoSamlLogoutIdentity(id, nameId, sessionIndex));
+  }
+
+  private static PSSsoSamlSpEndpoints resolveEndpoints(String baseUrl, String providerId) {
+    if (StringUtils.isBlank(baseUrl)) {
+      return null;
+    }
+    try {
+      return PSSsoSamlSpEndpoints.forProvider(baseUrl, providerId);
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+  }
+
+  private boolean validateLogoutRequestEnvelope(
+      Element root, String expectedIssuer, PSSsoSamlSpEndpoints endpoints) {
+    List<Element> issuers = childElements(root, NS_SAML_ASSERTION, "Issuer");
+    if (issuers.isEmpty()
+        || !constantTimeEquals(StringUtils.trimToEmpty(issuers.get(0).getTextContent()), expectedIssuer)) {
+      return false;
+    }
+    if (endpoints != null) {
+      String destination = StringUtils.trimToEmpty(root.getAttribute("Destination"));
+      if (!destination.isEmpty() && !constantTimeEquals(destination, endpoints.sloUrl())) {
+        return false;
+      }
+    }
+    String notOnOrAfterRaw = StringUtils.trimToNull(root.getAttribute("NotOnOrAfter"));
+    if (notOnOrAfterRaw != null) {
+      try {
+        Instant notOnOrAfter = Instant.parse(notOnOrAfterRaw);
+        if (!clock.instant().isBefore(notOnOrAfter.plusMillis(CLOCK_SKEW_MILLIS))) {
+          return false;
+        }
+      } catch (DateTimeParseException e) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static String firstChildText(Element parent, String ns, String localName) {
+    List<Element> matches = childElements(parent, ns, localName);
+    if (matches.isEmpty()) {
+      return null;
+    }
+    return StringUtils.trimToNull(matches.get(0).getTextContent());
+  }
+
+  private static List<Element> childElements(Element parent, String ns, String localName) {
+    List<Element> out = new ArrayList<>();
+    if (parent == null) {
+      return out;
+    }
+    for (Node child = parent.getFirstChild(); child != null; child = child.getNextSibling()) {
+      if (child.getNodeType() == Node.ELEMENT_NODE) {
+        Element element = (Element) child;
+        if (ns.equals(element.getNamespaceURI()) && localName.equals(element.getLocalName())) {
+          out.add(element);
+        }
+      }
+    }
+    return out;
+  }
+
+  private static boolean constantTimeEquals(String left, String right) {
+    if (left == null || right == null) {
+      return false;
+    }
+    return MessageDigest.isEqual(
+        left.getBytes(StandardCharsets.UTF_8), right.getBytes(StandardCharsets.UTF_8));
+  }
+
+  // -------------------------------------------------- redirect-binding signature verification
+
+  private record RedirectQuery(String samlRequest, String signedContent, String sigAlgUri, String signatureBase64) {}
+
+  private static boolean hasQueryParam(String rawQuery, String name) {
+    if (rawQuery == null || rawQuery.isEmpty()) {
+      return false;
+    }
+    for (String segment : rawQuery.split("&", -1)) {
+      int eq = segment.indexOf('=');
+      String key = eq >= 0 ? segment.substring(0, eq) : segment;
+      String decoded;
+      try {
+        decoded = URLDecoder.decode(key, StandardCharsets.UTF_8);
+      } catch (IllegalArgumentException e) {
+        continue;
+      }
+      if (name.equals(decoded)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Parse and structurally validate a signed redirect-binding query string. */
+  private static RedirectQuery parseSignedRedirectQuery(String rawQuery) {
+    if (rawQuery == null
+        || rawQuery.isEmpty()
+        || rawQuery.length() > MAX_REDIRECT_QUERY_LENGTH
+        || rawQuery.chars().anyMatch(c -> c > 0x7f)) {
+      return null;
+    }
+    String[] segments = rawQuery.split("&", -1);
+    String samlRequest = null;
+    String sigAlg = null;
+    String signature = null;
+    String signedContent = null;
+    int samlRequestCount = 0;
+    int sigAlgCount = 0;
+    int signatureCount = 0;
+    int relayStateCount = 0;
+    for (int i = 0; i < segments.length; i++) {
+      String segment = segments[i];
+      int eq = segment.indexOf('=');
+      if (eq <= 0) {
+        return null;
+      }
+      String key;
+      String value;
+      try {
+        key = URLDecoder.decode(segment.substring(0, eq), StandardCharsets.UTF_8);
+        value = URLDecoder.decode(segment.substring(eq + 1), StandardCharsets.UTF_8);
+      } catch (IllegalArgumentException e) {
+        return null;
+      }
+      switch (key) {
+        case "SAMLRequest" -> {
+          samlRequestCount++;
+          samlRequest = value;
+        }
+        case "SigAlg" -> {
+          sigAlgCount++;
+          sigAlg = value;
+        }
+        case "RelayState" -> {
+          relayStateCount++;
+          if (relayStateCount > 1) {
+            return null;
+          }
+        }
+        case "Signature" -> {
+          signatureCount++;
+          signature = value;
+          if (i != segments.length - 1) {
+            // SAML Bindings §3.4.4.1: Signature is the final query parameter.
+            return null;
+          }
+          signedContent = String.join("&", java.util.Arrays.copyOf(segments, i));
+        }
+        default -> {
+          return null;
+        }
+      }
+    }
+    if (samlRequestCount != 1
+        || sigAlgCount != 1
+        || signatureCount != 1
+        || samlRequest == null
+        || sigAlg == null
+        || signature == null
+        || signedContent == null) {
+      return null;
+    }
+    return new RedirectQuery(samlRequest, signedContent, sigAlg, signature);
+  }
+
+  private static boolean verifyRedirectSignature(
+      String signedContent, String sigAlgUri, String signatureBase64, PublicKey key) {
+    String jcaAlgorithm = SAML_REDIRECT_SIG_ALGORITHMS.get(sigAlgUri);
+    if (jcaAlgorithm == null) {
+      return false;
+    }
+    byte[] signatureBytes;
+    try {
+      signatureBytes = Base64.getDecoder().decode(stripWhitespace(signatureBase64));
+    } catch (IllegalArgumentException e) {
+      return false;
+    }
+    if (signatureBytes.length == 0) {
+      return false;
+    }
+    try {
+      Signature verifier = Signature.getInstance(jcaAlgorithm);
+      verifier.initVerify(key);
+      verifier.update(signedContent.getBytes(StandardCharsets.US_ASCII));
+      return verifier.verify(signatureBytes);
+    } catch (GeneralSecurityException e) {
+      return false;
+    }
+  }
+
+  // --------------------------------------------------------- POST-binding XML signature
+
+  private static boolean verifyLogoutRequestXmlSignature(
+      Document doc, Element root, PublicKey idpKey) {
+    List<Element> signatures = childElements(root, NS_XMLDSIG, "Signature");
+    if (signatures.size() != 1) {
+      return false;
+    }
+    String rootId = StringUtils.trimToEmpty(root.getAttribute("ID"));
+    try {
+      DOMValidateContext context = new DOMValidateContext(idpKey, signatures.get(0));
+      context.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
+      registerIds(doc.getDocumentElement(), context);
+      XMLSignatureFactory factory = XMLSignatureFactory.getInstance("DOM");
+      XMLSignature signature = factory.unmarshalXMLSignature(context);
+      SignedInfo signedInfo = signature.getSignedInfo();
+      if (signedInfo == null
+          || !ALLOWED_XML_SIGNATURE_METHODS.contains(
+              signedInfo.getSignatureMethod().getAlgorithm())) {
+        return false;
+      }
+      List<Reference> references = signedInfo.getReferences();
+      if (references == null || references.isEmpty()) {
+        return false;
+      }
+      for (Reference reference : references) {
+        if (!ALLOWED_XML_DIGEST_METHODS.contains(reference.getDigestMethod().getAlgorithm())) {
+          return false;
+        }
+        List<?> transforms = reference.getTransforms();
+        if (transforms != null) {
+          for (Object transformObj : transforms) {
+            if (!(transformObj instanceof Transform transform)
+                || !ALLOWED_XML_TRANSFORMS.contains(transform.getAlgorithm())) {
+              return false;
+            }
+          }
+        }
+        String uri = StringUtils.defaultString(reference.getURI());
+        if (!uri.isEmpty() && !(rootId.length() > 0 && uri.equals("#" + rootId))) {
+          return false;
+        }
+      }
+      return signature.validate(context);
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private static void registerIds(Element element, DOMValidateContext context) {
+    if (element.hasAttribute("ID")) {
+      context.setIdAttributeNS(element, null, "ID");
+    }
+    for (Node child = element.getFirstChild(); child != null; child = child.getNextSibling()) {
+      if (child.getNodeType() == Node.ELEMENT_NODE) {
+        registerIds((Element) child, context);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------- LogoutRequest XML parsing
+
+  private static Document parseLogoutRequestXml(String base64Payload) {
+    if (base64Payload == null
+        || base64Payload.isBlank()
+        || base64Payload.length() > MAX_REQUEST_BASE64_LENGTH) {
+      return null;
+    }
+    String compact = stripWhitespace(base64Payload);
+    byte[] decoded;
+    try {
+      decoded = Base64.getDecoder().decode(compact);
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+    if (decoded.length == 0 || decoded.length > MAX_BASE64_DECODED_BYTES) {
+      return null;
+    }
+    byte[] xmlBytes = inflateBounded(decoded);
+    if (xmlBytes == null || xmlBytes.length == 0) {
+      xmlBytes = decoded;
+    }
+    if (xmlBytes.length > MAX_XML_BYTES) {
+      return null;
+    }
+    String text = new String(xmlBytes, StandardCharsets.UTF_8);
+    String upper = text.toUpperCase(Locale.ROOT);
+    if (upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY")) {
+      return null;
+    }
+    try {
+      DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+      factory.setNamespaceAware(true);
+      factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+      factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+      factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+      factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+      factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+      factory.setXIncludeAware(false);
+      factory.setExpandEntityReferences(false);
+      try {
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+      } catch (IllegalArgumentException ignored) {
+        // Alternate parser implementations may not support these attributes.
+      }
+      return factory.newDocumentBuilder().parse(new ByteArrayInputStream(xmlBytes));
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  private static byte[] inflateBounded(byte[] input) {
+    Inflater inflater = new Inflater(true);
+    try {
+      inflater.setInput(input);
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      byte[] buffer = new byte[512];
+      while (!inflater.finished()) {
+        int count;
+        try {
+          count = inflater.inflate(buffer);
+        } catch (java.util.zip.DataFormatException e) {
+          return null;
+        }
+        if (count == 0) {
+          break;
+        }
+        out.write(buffer, 0, count);
+        if (out.size() > MAX_XML_BYTES) {
+          return null;
+        }
+      }
+      return inflater.finished() ? out.toByteArray() : null;
+    } finally {
+      inflater.end();
+    }
+  }
+
+  private static String stripWhitespace(String value) {
+    StringBuilder out = new StringBuilder(value.length());
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (!Character.isWhitespace(c)) {
+        out.append(c);
+      }
+    }
+    return out.toString();
   }
 
   /** The post-logout URI is {@code {base}/logout} by the caller's contract; derive {@code {base}}. */

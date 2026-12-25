@@ -461,11 +461,19 @@ Absolute SP URLs use `auth.publicBaseUrl` from `rxconfig/Server/server.propertie
 (for example `https://cms.example.com/Rhythmyx`); otherwise they are derived from the incoming
 request scheme, host, and context path. After importing the metadata into the IdP, configure at
 least the IdP **Entity ID**, **SSO URL**, and **IdP Signing Certificate** (PEM or Base64 X.509) on
-the provider; optionally supply the SP signing certificate/private key pair so the certificate is
-published in the metadata. The `/auth/saml/{providerId}/acs` and `/slo` routes are exempted from
-the OWASP CSRFGuard token filter because IdP POSTs cannot carry a CMS CSRF token; they remain
-bound to the initiating browser by the single-use pending state and `SameSite=None` correlation
-cookie, plus signed-assertion and `InResponseTo` validation.
+the provider; optionally supply the SP signing certificate/private key pair. When an SP signing
+pair is configured, the certificate is published in the metadata
+(`AuthnRequestsSigned="true"`), SP-initiated **AuthnRequest** messages are signed (HTTP-Redirect
+binding signs the query string with `SigAlg`/`Signature`; HTTP-POST binding embeds an enveloped
+XML signature), and SP-initiated SAML **LogoutRequest** redirects are signed the same way.
+Without an SP signing pair, requests remain unsigned. Supported private-key encodings are PKCS#8
+PEM (a `PRIVATE KEY` PEM block) or Base64 and PKCS#1 RSA PEM (an `RSA PRIVATE KEY` PEM block);
+the private key is write-only and encrypted at rest, and an unusable or mismatched pair causes
+SAML sign-in start and SLO redirect to fail closed. The
+`/auth/saml/{providerId}/acs` and `/slo` routes are exempted from the OWASP CSRFGuard token filter
+because IdP POSTs cannot carry a CMS CSRF token; they remain bound to the initiating browser by
+the single-use pending state and `SameSite=None` correlation cookie, plus signed-assertion and
+`InResponseTo` validation.
 
 For each SAML sign-in the server builds an AuthnRequest with a unique request ID, single-use
 RelayState, and single-use pending login state (10-minute lifetime). On the ACS callback the
@@ -534,11 +542,15 @@ own links. Links persist in `rxconfig/SsoIdp/account-links.json`. Self-service R
 session when the provider offers it: OIDC providers redirect to their
 `end_session_endpoint` (configured override or discovery) with `id_token_hint` and
 `post_logout_redirect_uri`; SAML providers receive a redirect-binding `LogoutRequest`
-(NameID/SessionIndex) at their configured IdP SLO URL, consistent with the unsigned
-AuthnRequest posture of the SAML login flow. IdP-initiated SAML logout requests to
-`/auth/saml/{providerId}/slo` terminate the receiving browser's CMS session. Local-only
-sign-out (password/passkey sessions, or providers without an SLO endpoint) behaves as
-before and shows the signed-out page.
+(NameID/SessionIndex) at their configured IdP SLO URL, signed with the provider's SP
+signing key when one is configured (unsigned otherwise). IdP-initiated SAML logout
+requests to `/auth/saml/{providerId}/slo` always terminate the receiving browser's CMS
+session. When the request carries a valid IdP signature (redirect-binding query
+`SigAlg`/`Signature` or POST-binding XML signature) and a matching Issuer, the server
+also terminates every other active CMS session registered for the same provider and
+NameID/SessionIndex (cross-session single logout); unsigned or unverifiable requests
+never affect another user's session. Local-only sign-out (password/passkey sessions, or
+providers without an SLO endpoint) behaves as before and shows the signed-out page.
 
 ## Related
 

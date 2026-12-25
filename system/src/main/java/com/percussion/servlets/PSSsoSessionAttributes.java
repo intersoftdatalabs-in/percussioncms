@@ -44,7 +44,14 @@ final class PSSsoSessionAttributes {
       return;
     }
     try {
-      request.getSession(true).setAttribute(ATTR_IDENTITY, identity);
+      HttpSession session = request.getSession(true);
+      session.setAttribute(ATTR_IDENTITY, identity);
+      // Cross-session SLO registry (#9078): SAML sessions become eligible for IdP-initiated
+      // termination once an IdP-signed LogoutRequest verifies for this provider/NameID.
+      if ("SAML".equalsIgnoreCase(identity.providerType())) {
+        PSSsoSamlSessionRegistry.register(
+            session, identity.providerId(), identity.subject(), identity.sessionIndex());
+      }
     } catch (RuntimeException ignored) {
       // Session unavailable (isolated tests): SLO falls back to plain local logout.
     }

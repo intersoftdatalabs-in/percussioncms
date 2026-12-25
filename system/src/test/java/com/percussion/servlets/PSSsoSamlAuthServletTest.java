@@ -34,16 +34,20 @@ import com.percussion.services.auth.account.IPSAccountSecurityService;
 import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.policy.PSLoginPolicyDecision;
 import com.percussion.services.auth.sso.IPSSsoSamlLoginService;
+import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
 import com.percussion.services.auth.sso.PSSsoSamlException;
 import com.percussion.services.auth.sso.PSSsoSamlException.ErrorCode;
 import com.percussion.services.auth.sso.PSSsoSamlLoginResult;
 import com.percussion.services.auth.sso.PSSsoSamlLoginStart;
 import com.percussion.services.auth.sso.PSSsoSamlLoginState;
+import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
+import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import jakarta.servlet.http.Cookie;
 import javax.security.auth.Subject;
@@ -76,6 +80,7 @@ class PSSsoSamlAuthServletTest {
   @BeforeEach
   void setUp() {
     createdAt = System.currentTimeMillis();
+    PSSsoSamlSessionRegistry.clear();
     service = mock(IPSSsoSamlLoginService.class);
     finalizedSubject = new AtomicReference<>();
     mfaRedirects = new ArrayList<>();
@@ -419,6 +424,87 @@ class PSSsoSamlAuthServletTest {
     assertEquals(302, res.getStatus());
     assertEquals("/login", res.getRedirectedUrl());
     assertTrue(session.isInvalid());
+  }
+
+  private MockHttpSession registerSamlSession(
+      String providerId, String subject, String sessionIndex) {
+    MockHttpServletRequest registrationRequest = request("GET", "/saml/" + providerId + "/acs");
+    MockHttpSession session = new MockHttpSession();
+    registrationRequest.setSession(session);
+    PSSsoSessionAttributes.stamp(
+        registrationRequest,
+        new PSSsoSessionIdentity(providerId, "SAML", subject, sessionIndex, null));
+    assertNotNull(session.getAttribute(PSSsoSamlAuthServlet.ATTR_LOGOUT_REGISTRATION));
+    return session;
+  }
+
+  @Test
+  void verifiedIdpLogoutRequestTerminatesOnlyMatchingOtherSessions() throws Exception {
+    MockHttpSession matching = registerSamlSession("corp", "alice", "sess-9");
+    MockHttpSession differentSubject = registerSamlSession("corp", "bob", "sess-1");
+    MockHttpSession differentProvider = registerSamlSession("other", "alice", "sess-9");
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    when(slo.verifySamlLogoutRequest(eq("corp"), any(), any(), any()))
+        .thenReturn(
+            Optional.of(new PSSsoSamlLogoutIdentity("corp", "alice@idp", "sess-9")));
+    // Matching subject differs from registered subject -> no cross-session match.
+    MockHttpServletRequest req = request("GET", "/saml/corp/slo");
+    req.setParameter("SAMLRequest", "x");
+    MockHttpSession current = new MockHttpSession();
+    req.setSession(current);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.setSingleLogoutService(slo);
+
+    servlet.doGet(req, res);
+
+    assertEquals(302, res.getStatus());
+    assertTrue(current.isInvalid(), "receiving browser session still terminates");
+    assertFalse(matching.isInvalid(), "NameID must match the registered SAML subject");
+    assertFalse(differentSubject.isInvalid());
+    assertFalse(differentProvider.isInvalid());
+  }
+
+  @Test
+  void verifiedIdpLogoutRequestMatchesNameIdAndSessionIndex() throws Exception {
+    MockHttpSession matching = registerSamlSession("corp", "alice@idp", "sess-9");
+    MockHttpSession otherSessionIndex = registerSamlSession("corp", "alice@idp", "sess-other");
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    when(slo.verifySamlLogoutRequest(eq("corp"), any(), any(), any()))
+        .thenReturn(
+            Optional.of(new PSSsoSamlLogoutIdentity("corp", "alice@idp", "sess-9")));
+    MockHttpServletRequest req = request("GET", "/saml/corp/slo");
+    req.setParameter("SAMLRequest", "x");
+    MockHttpSession current = new MockHttpSession();
+    req.setSession(current);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.setSingleLogoutService(slo);
+
+    servlet.doGet(req, res);
+
+    assertEquals(302, res.getStatus());
+    assertTrue(current.isInvalid());
+    assertTrue(matching.isInvalid(), "matching provider/NameID/SessionIndex session is terminated");
+    assertFalse(otherSessionIndex.isInvalid(), "SessionIndex mismatch is not terminated");
+  }
+
+  @Test
+  void unverifiedIdpLogoutRequestNeverTerminatesOtherSessions() throws Exception {
+    MockHttpSession other = registerSamlSession("corp", "alice@idp", "sess-9");
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    when(slo.verifySamlLogoutRequest(eq("corp"), any(), any(), any()))
+        .thenReturn(Optional.empty());
+    MockHttpServletRequest req = request("GET", "/saml/corp/slo");
+    req.setParameter("SAMLRequest", "x");
+    MockHttpSession current = new MockHttpSession();
+    req.setSession(current);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.setSingleLogoutService(slo);
+
+    servlet.doGet(req, res);
+
+    assertEquals(302, res.getStatus());
+    assertTrue(current.isInvalid());
+    assertFalse(other.isInvalid(), "unsigned/unverified LogoutRequest must not end other sessions");
   }
 
   @Test

@@ -40,10 +40,12 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.Signature;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -51,6 +53,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.Inflater;
+import javax.xml.crypto.dsig.XMLSignature;
+import javax.xml.crypto.dsig.XMLSignatureFactory;
+import javax.xml.crypto.dsig.dom.DOMValidateContext;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
@@ -279,6 +284,132 @@ class SsoSamlLoginServiceTest {
     Element issuer =
         (Element) doc.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:assertion", "Issuer").item(0);
     assertEquals(SP_ENTITY, issuer.getTextContent().trim());
+  }
+
+  @Test
+  void signedRedirectAuthnRequestVerifiesAtMockIdpAndCompletesRoundTrip() throws Exception {
+    KeyMaterial spKey = SsoSamlTestSupport.newKeyMaterial();
+    String provider = "corp-signed";
+    SsoIdpConfig signedBody = samlBody(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    signedBody.setSigningCertificate(spKey.certificatePem());
+    signedBody.setSigningPrivateKey(spKey.privateKeyPkcs8Pem());
+    adaptor.saveConfig(provider, signedBody);
+
+    PSSsoSamlLoginStart start = service.startLogin(provider, BASE_URL, "/cm/app/", "en-us", null);
+    assertFalse(start.isPostBinding());
+    String rawQuery = URI.create(start.redirectUrl()).getRawQuery();
+    String sigAlg = queryParam(rawQuery, "SigAlg");
+    String signature = queryParam(rawQuery, "Signature");
+    assertEquals(SamlSpSigner.SIGALG_RSA_SHA256, sigAlg);
+    int signatureMarker = rawQuery.indexOf("&Signature=");
+    assertTrue(signatureMarker > 0);
+    String signedInput = rawQuery.substring(0, signatureMarker);
+    Signature verifier = Signature.getInstance("SHA256withRSA");
+    verifier.initVerify(spKey.certificate.getPublicKey());
+    verifier.update(signedInput.getBytes(StandardCharsets.US_ASCII));
+    assertTrue(
+        verifier.verify(Base64.getDecoder().decode(signature)),
+        "SP redirect signature must verify with the configured SP certificate");
+
+    String requestXml = inflateRedirectRequest(start.redirectUrl());
+    Document doc = SsoSamlTestSupport.parseXml(requestXml);
+    assertEquals(start.state().requestId(), doc.getDocumentElement().getAttribute("ID"));
+    assertFalse(requestXml.contains("<ds:Signature"), "redirect binding signs the query, not the XML");
+
+    // Mock IdP: verify the signed query, then issue a signed assertion bound to the request ID.
+    ResponseSpec spec = validSpec(start.state().requestId());
+    String acs = BASE_URL + "/auth/saml/" + provider + "/acs";
+    spec.destination = acs;
+    spec.recipient = acs;
+    spec.audience = BASE_URL + "/auth/saml/" + provider;
+    SignedResponse response = sign(spec);
+    PSSsoSamlLoginState pendingState =
+        new PSSsoSamlLoginState(
+            provider,
+            start.state().requestId(),
+            start.state().relayState(),
+            "/cm/app/",
+            "en-us",
+            NOW.toEpochMilli());
+    PSSsoSamlLoginResult result =
+        service.completeLogin(provider, response.base64, pendingState, BASE_URL);
+    assertEquals("alice", result.userName());
+  }
+
+  @Test
+  void signedPostAuthnRequestCarriesVerifiableEnvelopedXmlSignature() throws Exception {
+    KeyMaterial spKey = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig signedBody = samlBody(false, List.of());
+    signedBody.setSigningCertificate(spKey.certificatePem());
+    signedBody.setSigningPrivateKey(spKey.privateKeyPkcs8Pem());
+    adaptor.saveConfig("corp-signed-post", signedBody);
+
+    PSSsoSamlLoginStart start =
+        service.startLogin("corp-signed-post", BASE_URL, null, null, "POST");
+    assertTrue(start.isPostBinding());
+    String encoded = extractHiddenValue(start.postHtml(), "SAMLRequest");
+    String xml = new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8);
+    Document doc = SsoSamlTestSupport.parseXml(xml);
+    Element root = doc.getDocumentElement();
+    assertEquals(start.state().requestId(), root.getAttribute("ID"));
+    Element signature =
+        (Element)
+            doc.getElementsByTagNameNS("http://www.w3.org/2000/09/xmldsig#", "Signature").item(0);
+    assertTrue(signature != null, "POST AuthnRequest must be XML-signed");
+    DOMValidateContext context =
+        new DOMValidateContext(spKey.certificate.getPublicKey(), signature);
+    context.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
+    context.setIdAttributeNS(root, null, "ID");
+    XMLSignature xmlSignature =
+        XMLSignatureFactory.getInstance("DOM").unmarshalXMLSignature(context);
+    assertTrue(xmlSignature.validate(context));
+  }
+
+  @Test
+  void unsignedStartLoginCarriesNoSignatureParameters() throws Exception {
+    PSSsoSamlLoginStart start = service.startLogin(PROVIDER, BASE_URL, "/cm/app/", null, null);
+    String rawQuery = URI.create(start.redirectUrl()).getRawQuery();
+    assertNull(queryParam(rawQuery, "SigAlg"));
+    assertNull(queryParam(rawQuery, "Signature"));
+  }
+
+  @Test
+  void startLoginRejectsUnusableSigningKeyPair() {
+    SsoIdpConfig broken = samlBody(false, List.of());
+    broken.setSigningCertificate(key.certificatePem());
+    broken.setSigningPrivateKey("not-a-private-key");
+    adaptor.saveConfig("corp-broken-signing", broken);
+
+    PSSsoSamlException ex =
+        assertThrows(
+            PSSsoSamlException.class,
+            () -> service.startLogin("corp-broken-signing", BASE_URL, null, null, null));
+    assertEquals(ErrorCode.CONFIG_ERROR, ex.getErrorCode());
+  }
+
+  @Test
+  void metadataAdvertisesAuthnRequestsSignedOnlyWithSigningPair() throws Exception {
+    Document unsignedDoc =
+        SsoSamlTestSupport.parseXml(service.buildSpMetadata(PROVIDER, BASE_URL));
+    Element unsignedDescriptor =
+        (Element)
+            unsignedDoc
+                .getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:metadata", "SPSSODescriptor")
+                .item(0);
+    assertEquals("false", unsignedDescriptor.getAttribute("AuthnRequestsSigned"));
+
+    SsoIdpConfig signedBody = samlBody(false, List.of());
+    signedBody.setSigningCertificate(key.certificatePem());
+    signedBody.setSigningPrivateKey(key.privateKeyPkcs8Pem());
+    adaptor.saveConfig("corp-signed-metadata", signedBody);
+    Document signedDoc =
+        SsoSamlTestSupport.parseXml(service.buildSpMetadata("corp-signed-metadata", BASE_URL));
+    Element signedDescriptor =
+        (Element)
+            signedDoc
+                .getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:metadata", "SPSSODescriptor")
+                .item(0);
+    assertEquals("true", signedDescriptor.getAttribute("AuthnRequestsSigned"));
   }
 
   @Test
@@ -734,6 +865,20 @@ class SsoSamlLoginServiceTest {
                     BASE_URL));
     assertEquals(ErrorCode.INVALID_SIGNATURE, ex.getErrorCode());
     assertEquals(expectedMessage, ex.getMessage());
+  }
+
+  private static String queryParam(String rawQuery, String name) {
+    if (rawQuery == null) {
+      return null;
+    }
+    for (String pair : rawQuery.split("&")) {
+      int eq = pair.indexOf('=');
+      if (eq > 0
+          && name.equals(URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8))) {
+        return URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
+      }
+    }
+    return null;
   }
 
   private static String inflateRedirectRequest(String url) throws Exception {
