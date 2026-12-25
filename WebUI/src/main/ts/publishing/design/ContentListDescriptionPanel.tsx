@@ -98,13 +98,13 @@ export function ContentListDescriptionPanel({
     <div data-testid="contentlist-description-form">
       <h3>{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.CONTENT_LIST_DESCRIPTION)}</h3>
       <p>
-        Name:{" "}
+        {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.NAME)}:{" "}
         <span data-testid="contentlist-description-name">
           {contentList.name ?? ""}
         </span>
       </p>
       <p>
-        Type:{" "}
+        {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.TYPE)}:{" "}
         <span data-testid="contentlist-description-type">
           {contentList.listType ?? ""}
         </span>
@@ -114,7 +114,7 @@ export function ContentListDescriptionPanel({
         <span data-testid="contentlist-description-source">{sourceValue}</span>
       </p>
       <p>
-        Item filter:{" "}
+        {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.ITEM_FILTER)}:{" "}
         <span data-testid="contentlist-description-filter">
           {storedItemFilterLabel(contentList)}
         </span>
@@ -143,7 +143,7 @@ export function ContentListDescriptionPanel({
           disabled={saving}
           onClick={() => void handleSave()}
         >
-          Save description
+          {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.SAVE_DESCRIPTION)}
         </button>
         <button
           type="button"
@@ -152,7 +152,7 @@ export function ContentListDescriptionPanel({
           disabled={saving}
           onClick={onCancel}
         >
-          Cancel
+          {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.CANCEL)}
         </button>
       </div>
     </div>

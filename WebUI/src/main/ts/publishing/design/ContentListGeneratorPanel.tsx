@@ -117,25 +117,25 @@ export function ContentListGeneratorPanel({
     <div data-testid="contentlist-generator-form">
       <h3>{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.CONTENT_LIST_GENERATOR)}</h3>
       <p>
-        Name:{" "}
+        {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.NAME)}:{" "}
         <span data-testid="contentlist-generator-name">
           {contentList.name ?? ""}
         </span>
       </p>
       <p>
-        Description:{" "}
+        {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.DESCRIPTION)}:{" "}
         <span data-testid="contentlist-generator-description">
           {contentList.description ?? ""}
         </span>
       </p>
       <p>
-        Type:{" "}
+        {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.TYPE)}:{" "}
         <span data-testid="contentlist-generator-type">
           {contentList.listType ?? ""}
         </span>
       </p>
       <p>
-        Item filter:{" "}
+        {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.ITEM_FILTER)}:{" "}
         <span data-testid="contentlist-generator-filter">
           {storedItemFilterLabel(contentList)}
         </span>
@@ -170,7 +170,7 @@ export function ContentListGeneratorPanel({
           disabled={saving}
           onClick={() => void handleSave()}
         >
-          Save generator
+          {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.SAVE_GENERATOR)}
         </button>
         <button
           type="button"
@@ -179,7 +179,7 @@ export function ContentListGeneratorPanel({
           disabled={saving}
           onClick={onCancel}
         >
-          Cancel
+          {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.CANCEL)}
         </button>
       </div>
     </div>

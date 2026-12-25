@@ -769,7 +769,11 @@ export function EditionEditor({
   return (
     <div data-testid="edition-editor">
       {dialogs.element}
-      <h3>{edition?.editionId ? "Edit edition" : "Create edition"}</h3>
+      <h3>
+        {edition?.editionId
+          ? message(MSG.PUBLISH.DESIGN.EDITIONS.EDIT_EDITION)
+          : message(MSG.PUBLISH.DESIGN.EDITIONS.CREATE_EDITION)}
+      </h3>
       <div style={formRowStyle}>
         <label htmlFor="ed-name">* {message(MSG.PUBLISH.DESIGN.EDITIONS.NAME)}</label>
         <input
@@ -1175,7 +1179,7 @@ export function EditionEditor({
             disabled={saving}
             onClick={() => void handleCopy()}
           >
-            Copy edition
+            {message(MSG.PUBLISH.DESIGN.EDITIONS.COPY_EDITION)}
           </button>
         </div>
       )}
@@ -1206,7 +1210,7 @@ export function EditionEditor({
             disabled={saving}
             onClick={() => void handleDelete()}
           >
-            Delete
+            {message(MSG.PUBLISH.DESIGN.EDITIONS.DELETE)}
           </button>
         )}
       </div>

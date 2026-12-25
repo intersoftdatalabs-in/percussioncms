@@ -115,7 +115,7 @@ export function LogDetailsPanel({
     <div data-testid="publish-log-details" style={{ marginTop: 16 }}>
       <div style={toolbarStyle}>
         <h3 style={{ margin: 0, fontSize: "1rem" }}>
-          {message(MSG.PUBLISH_SECTION_LOGS)} details
+          {message(MSG.PUBLISH.LOGS_DETAILS.HEADING)}
         </h3>
         <button type="button" style={buttonStyle} onClick={onClose}>
           {message(MSG.PUBLISH_BACK)}
@@ -168,7 +168,7 @@ export function LogDetailsPanel({
       )}
 
       <p style={{ fontSize: "0.9rem" }}>
-        {items.length} publish item(s) attempted
+        {message(MSG.PUBLISH.LOGS_DETAILS.ITEMS_ATTEMPTED, [items.length])}
       </p>
 
       {items.length === 0 ? (
@@ -191,9 +191,9 @@ export function LogDetailsPanel({
             columns={[
               "",
               message(MSG.PUBLISH_SECTION_STATUS),
-              "Operation",
-              "Location",
-              "Elapsed",
+              message(MSG.PUBLISH.LOGS_DETAILS.OPERATION),
+              message(MSG.PUBLISH.LOGS_DETAILS.LOCATION),
+              message(MSG.PUBLISH.LOGS_DETAILS.ELAPSED),
             ]}
             rows={filtered.map((item, idx) => {
               const key = String(
@@ -209,7 +209,7 @@ export function LogDetailsPanel({
                     onClick={() => setSelected(item)}
                     aria-label={message(MSG.PUBLISH_LOG_ITEM_DETAILS_ARIA, [key])}
                   >
-                    view
+                    {message(MSG.PUBLISH.LOGS_DETAILS.VIEW)}
                   </button>,
                   item.status ?? "—",
                   item.operation ?? "—",

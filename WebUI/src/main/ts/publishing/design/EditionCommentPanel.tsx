@@ -76,11 +76,11 @@ export function EditionCommentPanel({
     <div data-testid="edition-comment-form">
       <h3>{message(MSG.PUBLISH.DESIGN.EDITIONS.COMMENT_HEADING)}</h3>
       <p>
-        Name:{" "}
+        {message(MSG.PUBLISH.DESIGN.EDITIONS.NAME)}:{" "}
         <span data-testid="edition-comment-name">{edition.name ?? ""}</span>
       </p>
       <p>
-        Priority:{" "}
+        {message(MSG.PUBLISH.DESIGN.EDITIONS.PRIORITY)}:{" "}
         <span data-testid="edition-comment-priority">{priorityLabel}</span>
       </p>
       <div style={formRowStyle}>
@@ -105,7 +105,7 @@ export function EditionCommentPanel({
           disabled={saving}
           onClick={() => void handleSave()}
         >
-          Save comment
+          {message(MSG.PUBLISH.DESIGN.EDITIONS.SAVE_COMMENT)}
         </button>
         <button
           type="button"
@@ -114,7 +114,7 @@ export function EditionCommentPanel({
           disabled={saving}
           onClick={onCancel}
         >
-          Cancel
+          {message(MSG.PUBLISH.DESIGN.EDITIONS.CANCEL)}
         </button>
       </div>
     </div>

@@ -494,7 +494,7 @@ export function SiteDesignPanel(): React.ReactElement {
       )}
       <div style={toolbarStyle}>
         <label>
-          Site{" "}
+          {message(MSG.PUBLISH.DESIGN.SITE.SITE)}{" "}
           <select
             data-testid="context-variable-site"
             value={selectedId}
@@ -526,8 +526,8 @@ export function SiteDesignPanel(): React.ReactElement {
       </div>
       {selected && (
         <div style={{ marginBottom: 12, color: "#555", fontSize: "0.9rem" }}>
-          <div>Folder root: {selected.folderRoot || "—"}</div>
-          <div>Base URL: {selected.baseUrl || "—"}</div>
+          <div>{message(MSG.PUBLISH.DESIGN.SITE.FOLDER_ROOT)}: {selected.folderRoot || "—"}</div>
+          <div>{message(MSG.PUBLISH.DESIGN.SITE.BASE_URL)}: {selected.baseUrl || "—"}</div>
           {selected.description && <div>{selected.description}</div>}
         </div>
       )}
@@ -548,7 +548,7 @@ export function SiteDesignPanel(): React.ReactElement {
               data-testid="context-variable-rename"
               onClick={() => openRename(p)}
             >
-              Rename
+              {message(MSG.PUBLISH.DESIGN.SITE.RENAME)}
             </button>
             <button
               type="button"
@@ -556,7 +556,7 @@ export function SiteDesignPanel(): React.ReactElement {
               data-testid="context-variable-change-value"
               onClick={() => openValueChange(p)}
             >
-              Change value
+              {message(MSG.PUBLISH.DESIGN.SITE.CHANGE_VALUE)}
             </button>
             <button
               type="button"
@@ -564,7 +564,7 @@ export function SiteDesignPanel(): React.ReactElement {
               data-testid="context-variable-clear"
               onClick={() => openClear(p)}
             >
-              Clear value
+              {message(MSG.PUBLISH.DESIGN.SITE.CLEAR_VALUE)}
             </button>
             <button
               type="button"
@@ -572,7 +572,7 @@ export function SiteDesignPanel(): React.ReactElement {
               data-testid="context-variable-delete"
               onClick={() => openDelete(p)}
             >
-              Delete
+              {message(MSG.PUBLISH.DESIGN.SITE.DELETE)}
             </button>
           </li>
         ))}
@@ -581,10 +581,10 @@ export function SiteDesignPanel(): React.ReactElement {
         <div data-testid="context-variable-delete-form">
           <h4>{message(MSG.PUBLISH.DESIGN.SITE.DELETE_CONTEXT_VARIABLE)}</h4>
           <p data-testid="context-variable-delete-fields-note">
-            Confirm removes only this name after the server accepts. Other variables stay.
+            {message(MSG.PUBLISH.DESIGN.SITE.NOTE_DELETE_NAME)}
           </p>
           <p>
-            Name: <span data-testid="context-variable-delete-name">{deleteName}</span>
+            {message(MSG.PUBLISH.DESIGN.SITE.NAME)}: <span data-testid="context-variable-delete-name">{deleteName}</span>
           </p>
           <ul data-testid="context-variable-delete-others" style={listStyle}>
             {deleteOthers.map((row) => (
@@ -606,7 +606,7 @@ export function SiteDesignPanel(): React.ReactElement {
               disabled={deleteSaving}
               onClick={() => void confirmDelete()}
             >
-              Delete variable
+              {message(MSG.PUBLISH.DESIGN.SITE.DELETE_VARIABLE)}
             </button>
             <button
               type="button"
@@ -615,7 +615,7 @@ export function SiteDesignPanel(): React.ReactElement {
               disabled={deleteSaving}
               onClick={closeDelete}
             >
-              Cancel
+              {message(MSG.PUBLISH.DESIGN.SITE.CANCEL)}
             </button>
           </div>
         </div>
@@ -624,13 +624,13 @@ export function SiteDesignPanel(): React.ReactElement {
         <div data-testid="context-variable-rename-form">
           <h4>{message(MSG.PUBLISH.DESIGN.SITE.RENAME_CONTEXT_VARIABLE)}</h4>
           <p data-testid="context-variable-rename-fields-note">
-            The value stays. Other variables stay.
+            {message(MSG.PUBLISH.DESIGN.SITE.NOTE_VALUE_STAYS)}
           </p>
           <p>
-            Name: <span data-testid="context-variable-rename-name">{renameName}</span>
+            {message(MSG.PUBLISH.DESIGN.SITE.NAME)}: <span data-testid="context-variable-rename-name">{renameName}</span>
           </p>
           <p>
-            Value: <span data-testid="context-variable-rename-value">{renameCurrent}</span>
+            {message(MSG.PUBLISH.DESIGN.SITE.VALUE)}: <span data-testid="context-variable-rename-value">{renameCurrent}</span>
           </p>
           <ul data-testid="context-variable-rename-others" style={listStyle}>
             {renameOthers.map((row) => (
@@ -661,7 +661,7 @@ export function SiteDesignPanel(): React.ReactElement {
               disabled={renameSaving}
               onClick={() => void saveRename()}
             >
-              Save name
+              {message(MSG.PUBLISH.DESIGN.SITE.SAVE_NAME)}
             </button>
             <button
               type="button"
@@ -670,7 +670,7 @@ export function SiteDesignPanel(): React.ReactElement {
               disabled={renameSaving}
               onClick={closeRename}
             >
-              Cancel
+              {message(MSG.PUBLISH.DESIGN.SITE.CANCEL)}
             </button>
           </div>
         </div>
@@ -679,14 +679,13 @@ export function SiteDesignPanel(): React.ReactElement {
         <div data-testid="context-variable-clear-form">
           <h4>{message(MSG.PUBLISH.DESIGN.SITE.CLEAR_CONTEXT_VARIABLE_VALUE)}</h4>
           <p data-testid="context-variable-clear-fields-note">
-            Confirm clears only this value. The name stays. Other variables stay. The change-value
-            form still requires a value.
+            {message(MSG.PUBLISH.DESIGN.SITE.NOTE_CLEAR_VALUE)}
           </p>
           <p>
-            Name: <span data-testid="context-variable-clear-name">{clearName}</span>
+            {message(MSG.PUBLISH.DESIGN.SITE.NAME)}: <span data-testid="context-variable-clear-name">{clearName}</span>
           </p>
           <p>
-            Current: <span data-testid="context-variable-clear-current">{clearCurrent}</span>
+            {message(MSG.PUBLISH.DESIGN.SITE.CURRENT)}: <span data-testid="context-variable-clear-current">{clearCurrent}</span>
           </p>
           <ul data-testid="context-variable-clear-others" style={listStyle}>
             {clearOthers.map((row) => (
@@ -708,7 +707,7 @@ export function SiteDesignPanel(): React.ReactElement {
               disabled={clearSaving}
               onClick={() => void confirmClear()}
             >
-              Clear value
+              {message(MSG.PUBLISH.DESIGN.SITE.CLEAR_VALUE)}
             </button>
             <button
               type="button"
@@ -717,7 +716,7 @@ export function SiteDesignPanel(): React.ReactElement {
               disabled={clearSaving}
               onClick={closeClear}
             >
-              Cancel
+              {message(MSG.PUBLISH.DESIGN.SITE.CANCEL)}
             </button>
           </div>
         </div>
@@ -726,13 +725,13 @@ export function SiteDesignPanel(): React.ReactElement {
         <div data-testid="context-variable-value-form">
           <h4>{message(MSG.PUBLISH.DESIGN.SITE.CHANGE_CONTEXT_VARIABLE_VALUE)}</h4>
           <p data-testid="context-variable-value-fields-note">
-            The name stays. Other variables stay.
+            {message(MSG.PUBLISH.DESIGN.SITE.NOTE_NAME_STAYS)}
           </p>
           <p>
-            Name: <span data-testid="context-variable-value-name">{valueName}</span>
+            {message(MSG.PUBLISH.DESIGN.SITE.NAME)}: <span data-testid="context-variable-value-name">{valueName}</span>
           </p>
           <p>
-            Current:{" "}
+            {message(MSG.PUBLISH.DESIGN.SITE.CURRENT)}:{" "}
             <span data-testid="context-variable-value-current">{valueCurrent}</span>
           </p>
           <ul data-testid="context-variable-value-others" style={listStyle}>
@@ -764,7 +763,7 @@ export function SiteDesignPanel(): React.ReactElement {
               disabled={valueSaving}
               onClick={() => void saveValue()}
             >
-              Save value
+              {message(MSG.PUBLISH.DESIGN.SITE.SAVE_VALUE)}
             </button>
             <button
               type="button"
@@ -773,7 +772,7 @@ export function SiteDesignPanel(): React.ReactElement {
               disabled={valueSaving}
               onClick={closeValueChange}
             >
-              Cancel
+              {message(MSG.PUBLISH.DESIGN.SITE.CANCEL)}
             </button>
           </div>
         </div>
@@ -804,7 +803,7 @@ export function SiteDesignPanel(): React.ReactElement {
           disabled={saving}
           onClick={() => void saveProp()}
         >
-          Save property
+          {message(MSG.PUBLISH.DESIGN.SITE.SAVE_PROPERTY)}
         </button>
       </div>
     </div>

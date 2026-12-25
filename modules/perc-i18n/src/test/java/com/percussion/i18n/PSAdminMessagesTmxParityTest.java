@@ -80,8 +80,11 @@ public class PSAdminMessagesTmxParityTest {
           "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
           "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
 
-  /** Total {@code perc.ui.admin*} TUs at #8892 (326), plus 1 added by #8950 (-- No Notification --). */
-  private static final int EXPECTED_TOTAL_COUNT = 327;
+  /**
+   * Total {@code perc.ui.admin*} TUs at #8892 (326), plus 1 added by #8950 (-- No Notification --)
+   * and 2 added by #9097 (Send Alerts, Task Type (Extension Class)).
+   */
+  private static final int EXPECTED_TOTAL_COUNT = 329;
 
   /** TUs backfilled by #8892 (incomplete on {@code main} at the slice start). */
   private static final int EXPECTED_BACKFILLED_COUNT = 289;

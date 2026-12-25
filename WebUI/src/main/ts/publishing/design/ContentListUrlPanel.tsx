@@ -97,23 +97,23 @@ export function ContentListUrlPanel({
     <div data-testid="contentlist-url-form">
       <h3>{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.LEGACY_CONTENT_LIST_URL)}</h3>
       <p>
-        Name:{" "}
+        {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.NAME)}:{" "}
         <span data-testid="contentlist-url-name">{contentList.name ?? ""}</span>
       </p>
       <p>
-        Description:{" "}
+        {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.DESCRIPTION)}:{" "}
         <span data-testid="contentlist-url-description">
           {contentList.description ?? ""}
         </span>
       </p>
       <p>
-        Type:{" "}
+        {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.TYPE)}:{" "}
         <span data-testid="contentlist-url-type">
           {contentList.listType ?? ""}
         </span>
       </p>
       <p>
-        Item filter:{" "}
+        {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.ITEM_FILTER)}:{" "}
         <span data-testid="contentlist-url-filter">
           {storedItemFilterLabel(contentList)}
         </span>
@@ -142,7 +142,7 @@ export function ContentListUrlPanel({
           disabled={saving}
           onClick={() => void handleSave()}
         >
-          Save legacy URL
+          {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.SAVE_LEGACY_URL)}
         </button>
         <button
           type="button"
@@ -151,7 +151,7 @@ export function ContentListUrlPanel({
           disabled={saving}
           onClick={onCancel}
         >
-          Cancel
+          {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.CANCEL)}
         </button>
       </div>
     </div>

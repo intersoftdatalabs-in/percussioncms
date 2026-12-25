@@ -238,7 +238,7 @@ public class PSHomeWorkflowWidgetBuilderMessagesTmxParityTest {
   @Test
   public void scopeKeys_haveExpectedCounts() throws Exception {
     Map<String, Map<String, String>> segsByTuid = loadScopeSegsByTuid();
-    assertEquals(214, segsByTuid.size(), "Home/Workflow/WidgetBuilder scope TU count changed (#8950: +1 workflowadmin dotted)");
+    assertEquals(215, segsByTuid.size(), "Home/Workflow/WidgetBuilder scope TU count changed (#8950: +1, #9097: +1 workflowadmin dotted)");
     long home =
         segsByTuid.keySet().stream()
             .filter(t -> t.startsWith("perc.ui.home@") || t.startsWith("perc.ui.home.modern@"))
@@ -261,7 +261,7 @@ public class PSHomeWorkflowWidgetBuilderMessagesTmxParityTest {
     assertEquals(73, home, "perc.ui.home* TU count changed (#8894)");
     assertEquals(74, workflow, "perc.ui.workflow* core TU count changed (#8894)");
     assertEquals(1, workflowAdminExact, "perc.ui.workflowAdmin@* TU count changed (#8894)");
-    assertEquals(10, workflowAdminDotted, "perc.ui.workflowadmin.* TU count changed (#8894; +1 #8950 site-assign select)");
+    assertEquals(11, workflowAdminDotted, "perc.ui.workflowadmin.* TU count changed (#8894; +1 #8950 site-assign select; +1 #9097 Or Subfolder Path)");
     assertEquals(5, workflowActions, "perc.ui.workflowactions.* TU count changed (#8894)");
     assertEquals(51, widgetBuilder, "perc.ui.widgetbuilder* TU count changed (#8894)");
     assertEquals(115, BACKFILLED_TUIDS.size(), "Backfilled TU pin changed (#8894)");

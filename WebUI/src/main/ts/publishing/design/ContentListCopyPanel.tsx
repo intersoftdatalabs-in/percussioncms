@@ -100,7 +100,7 @@ export function ContentListCopyPanel({
   return (
     <div data-testid="contentlist-copy">
       <h3>{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.COPY_CONTENT_LIST)}</h3>
-      <p>Source: {source.name ?? source.contentListId}</p>
+      <p>{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.SOURCE)}: {source.name ?? source.contentListId}</p>
       <div style={formRowStyle}>
         <label htmlFor="contentlist-copy-name">* {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.NEW_NAME)}</label>
         <input
@@ -127,7 +127,7 @@ export function ContentListCopyPanel({
           disabled={saving}
           onClick={() => void handleCopy()}
         >
-          Copy content list
+          {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.COPY_CONTENT_LIST)}
         </button>
         <button
           type="button"
@@ -136,7 +136,7 @@ export function ContentListCopyPanel({
           disabled={saving}
           onClick={handleCancel}
         >
-          Cancel
+          {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.CANCEL)}
         </button>
       </div>
     </div>

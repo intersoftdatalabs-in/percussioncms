@@ -77,6 +77,11 @@ export const ADMIN_MSG = {
     "perc.ui.admin.shell.task.option@Purge Expired Log",
   TASK_OPTION_CUSTOM: "perc.ui.admin.shell.task.option@Custom...",
   TASK_NO_NOTIFICATION: "perc.ui.admin.shell.task.option@-- No Notification --",
+  /** #9097 JSX externalization (multi-line/expression text). */
+  TASK_TYPE_EXTENSION_CLASS: "perc.ui.admin@Task Type (Extension Class)",
+  TASK_SEND_ALERTS: "perc.ui.admin@Send Alerts",
+  TASK_EDIT: "perc.ui.admin.shell.task@Edit",
+  TASK_DELETE: "perc.ui.admin.shell.task@Delete",
   
   TEMPLATE_NAME: "perc.ui.admin@Template Name",
   SUBJECT: "perc.ui.admin@Subject",

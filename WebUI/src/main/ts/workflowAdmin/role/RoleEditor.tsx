@@ -273,7 +273,7 @@ export const RoleEditor: React.FC<RoleEditorProps> = ({
                     }}
                     data-testid={`remove-user-${user}`}
                   >
-                    Remove
+                    {message(WF_ADMIN_MSG.ROLE_REMOVE)}
                   </button>
                 </li>
               ))
@@ -318,7 +318,7 @@ export const RoleEditor: React.FC<RoleEditorProps> = ({
                     }}
                     data-testid={`add-user-${user}`}
                   >
-                    Add
+                    {message(WF_ADMIN_MSG.ROLE_ADD)}
                   </button>
                 </li>
               ))
