@@ -424,7 +424,7 @@ export function ContentListEditor({
         {contentList?.contentListId ? "Edit content list" : "Create content list"}
       </h3>
       <div style={formRowStyle}>
-        <label htmlFor="cl-name">* Name</label>
+        <label htmlFor="cl-name">* {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.NAME)}</label>
         <input
           id="cl-name"
           value={name}
@@ -437,7 +437,7 @@ export function ContentListEditor({
         />
       </div>
       <div style={formRowStyle}>
-        <label htmlFor="cl-desc">Description</label>
+        <label htmlFor="cl-desc">{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.DESCRIPTION)}</label>
         <input
           id="cl-desc"
           value={description}
@@ -448,7 +448,7 @@ export function ContentListEditor({
         />
       </div>
       <div style={formRowStyle}>
-        <label htmlFor="cl-type">Type</label>
+        <label htmlFor="cl-type">{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.TYPE)}</label>
         <select
           id="cl-type"
           value={listType}
@@ -463,8 +463,8 @@ export function ContentListEditor({
               : undefined
           }
         >
-          <option value="modern">Modern</option>
-          <option value="legacy">Legacy</option>
+          <option value="modern">{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.TYPE_MODERN)}</option>
+          <option value="legacy">{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.TYPE_LEGACY)}</option>
         </select>
       </div>
       <div style={formRowStyle}>
@@ -542,7 +542,7 @@ export function ContentListEditor({
       </div>
       {legacy ? (
         <div style={formRowStyle}>
-          <label htmlFor="cl-url">Legacy URL / resource</label>
+          <label htmlFor="cl-url">{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.LEGACY_URL_RESOURCE)}</label>
           <input
             id="cl-url"
             value={url}
@@ -612,7 +612,7 @@ export function ContentListEditor({
       )}
       {!legacy && (
         <div style={formRowStyle}>
-          <label htmlFor="cl-item-filter">Item filter</label>
+          <label htmlFor="cl-item-filter">{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.ITEM_FILTER)}</label>
           <select
             id="cl-item-filter"
             data-testid="contentlist-item-filter"

@@ -18,7 +18,7 @@
 import React, { useState } from "react";
 import { updateEdition, type EditionSummary } from "../../api/publishing/designApi";
 import { validateScheduleDateRange } from "../../contentExplorer/itemScheduleDates";
-import { message } from "../../i18n/message";
+import { message, MSG } from "../../i18n/message";
 import {
   buildEditionScheduleBody,
   editionScheduleInputDefaults,
@@ -91,7 +91,7 @@ export function EditionSchedulePanel({
 
   return (
     <div data-testid="edition-schedule-form">
-      <h3>Edition schedule</h3>
+      <h3>{message(MSG.PUBLISH.DESIGN.EDITIONS.SCHEDULE_HEADING)}</h3>
       <p>
         Name:{" "}
         <span data-testid="edition-schedule-name">{edition.name ?? ""}</span>
@@ -119,7 +119,7 @@ export function EditionSchedulePanel({
         />
       </div>
       <div style={formRowStyle}>
-        <label htmlFor="edition-schedule-end-input">Expiry (until)</label>
+        <label htmlFor="edition-schedule-end-input">{message(MSG.PUBLISH.DESIGN.EDITIONS.EXPIRY_UNTIL)}</label>
         <input
           id="edition-schedule-end-input"
           type="datetime-local"

@@ -33,6 +33,7 @@ import {
   primaryButtonStyle,
   toolbarStyle,
 } from "../publishing.styles";
+import { message, MSG } from "../../i18n/message";
 import { isLegacyContentList } from "./designLegacyTypes";
 
 export interface ContentListDescriptionPanelProps {
@@ -56,7 +57,9 @@ export function ContentListDescriptionPanel({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const legacy = isLegacyContentList(contentList.listType);
-  const sourceLabel = legacy ? "Legacy URL" : "Generator";
+  const sourceLabel = legacy
+    ? message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.LEGACY_URL)
+    : message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.GENERATOR);
   const sourceValue = legacy
     ? (contentList.url ?? "")
     : (contentList.generator ?? "");
@@ -93,7 +96,7 @@ export function ContentListDescriptionPanel({
 
   return (
     <div data-testid="contentlist-description-form">
-      <h3>Content list description</h3>
+      <h3>{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.CONTENT_LIST_DESCRIPTION)}</h3>
       <p>
         Name:{" "}
         <span data-testid="contentlist-description-name">
@@ -117,7 +120,7 @@ export function ContentListDescriptionPanel({
         </span>
       </p>
       <div style={formRowStyle}>
-        <label htmlFor="contentlist-description-input">Description</label>
+        <label htmlFor="contentlist-description-input">{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.DESCRIPTION)}</label>
         <input
           id="contentlist-description-input"
           data-testid="contentlist-description-input"

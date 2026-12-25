@@ -252,14 +252,14 @@ export function LogsSection({
         data-testid="publish-logs-filters"
       >
         <div style={{ ...formRowStyle, marginBottom: 0, maxWidth: 200 }}>
-          <label htmlFor="logs-site">Site id</label>
+          <label htmlFor="logs-site">{message(MSG.PUBLISH.SECTIONS.LOGS.SITE_ID)}</label>
           <select
             id="logs-site"
             value={siteId}
             onChange={(e) => setSiteId(e.target.value)}
             data-testid="logs-filter-site"
           >
-            <option value="">All</option>
+            <option value="">{message(MSG.PUBLISH.SECTIONS.LOGS.FILTER_ALL)}</option>
             {sites.map((s) => {
               const id = String(s.siteId ?? s.id ?? s.name);
               return (
@@ -271,7 +271,7 @@ export function LogsSection({
           </select>
         </div>
         <div style={{ ...formRowStyle, marginBottom: 0, maxWidth: 160 }}>
-          <label htmlFor="logs-server">Server id</label>
+          <label htmlFor="logs-server">{message(MSG.PUBLISH.SECTIONS.LOGS.SERVER_ID)}</label>
           <input
             id="logs-server"
             value={pubServerId}
@@ -281,7 +281,7 @@ export function LogsSection({
           />
         </div>
         <div style={{ ...formRowStyle, marginBottom: 0, maxWidth: 120 }}>
-          <label htmlFor="logs-days">Days</label>
+          <label htmlFor="logs-days">{message(MSG.PUBLISH.SECTIONS.LOGS.DAYS)}</label>
           <select
             id="logs-days"
             value={days}
@@ -296,7 +296,7 @@ export function LogsSection({
           </select>
         </div>
         <div style={{ ...formRowStyle, marginBottom: 0, maxWidth: 120 }}>
-          <label htmlFor="logs-max">Show</label>
+          <label htmlFor="logs-max">{message(MSG.PUBLISH.SECTIONS.LOGS.SHOW)}</label>
           <select
             id="logs-max"
             value={maxcount}
@@ -311,7 +311,7 @@ export function LogsSection({
           </select>
         </div>
         <div style={{ ...formRowStyle, marginBottom: 0, maxWidth: 140 }}>
-          <label htmlFor="logs-status">Status</label>
+          <label htmlFor="logs-status">{message(MSG.PUBLISH.SECTIONS.LOGS.STATUS)}</label>
           <select
             id="logs-status"
             value={statusFilter}
@@ -320,13 +320,13 @@ export function LogsSection({
             }
             data-testid="logs-filter-status"
           >
-            <option value="all">All</option>
-            <option value="failed">Failed</option>
-            <option value="success">Success</option>
+            <option value="all">{message(MSG.PUBLISH.SECTIONS.LOGS.FILTER_ALL)}</option>
+            <option value="failed">{message(MSG.PUBLISH.SECTIONS.LOGS.STATUS_FAILED)}</option>
+            <option value="success">{message(MSG.PUBLISH.SECTIONS.LOGS.STATUS_SUCCESS)}</option>
           </select>
         </div>
         <div style={{ ...formRowStyle, marginBottom: 0, maxWidth: 220 }}>
-          <label htmlFor="logs-query">Search</label>
+          <label htmlFor="logs-query">{message(MSG.PUBLISH.SECTIONS.LOGS.SEARCH_LABEL)}</label>
           <input
             id="logs-query"
             type="search"

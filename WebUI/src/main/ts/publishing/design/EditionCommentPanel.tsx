@@ -29,6 +29,7 @@ import {
   primaryButtonStyle,
   toolbarStyle,
 } from "../publishing.styles";
+import { message, MSG } from "../../i18n/message";
 
 export interface EditionCommentPanelProps {
   edition: EditionSummary;
@@ -73,7 +74,7 @@ export function EditionCommentPanel({
 
   return (
     <div data-testid="edition-comment-form">
-      <h3>Edition comment</h3>
+      <h3>{message(MSG.PUBLISH.DESIGN.EDITIONS.COMMENT_HEADING)}</h3>
       <p>
         Name:{" "}
         <span data-testid="edition-comment-name">{edition.name ?? ""}</span>
@@ -83,7 +84,7 @@ export function EditionCommentPanel({
         <span data-testid="edition-comment-priority">{priorityLabel}</span>
       </p>
       <div style={formRowStyle}>
-        <label htmlFor="edition-comment-input">Comment</label>
+        <label htmlFor="edition-comment-input">{message(MSG.PUBLISH.DESIGN.EDITIONS.COMMENT)}</label>
         <input
           id="edition-comment-input"
           data-testid="edition-comment-input"

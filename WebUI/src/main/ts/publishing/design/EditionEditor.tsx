@@ -771,7 +771,7 @@ export function EditionEditor({
       {dialogs.element}
       <h3>{edition?.editionId ? "Edit edition" : "Create edition"}</h3>
       <div style={formRowStyle}>
-        <label htmlFor="ed-name">* Name</label>
+        <label htmlFor="ed-name">* {message(MSG.PUBLISH.DESIGN.EDITIONS.NAME)}</label>
         <input
           id="ed-name"
           value={name}
@@ -779,7 +779,7 @@ export function EditionEditor({
         />
       </div>
       <div style={formRowStyle}>
-        <label htmlFor="ed-comment">Comment</label>
+        <label htmlFor="ed-comment">{message(MSG.PUBLISH.DESIGN.EDITIONS.COMMENT)}</label>
         <input
           id="ed-comment"
           value={comment}
@@ -787,7 +787,7 @@ export function EditionEditor({
         />
       </div>
       <div style={formRowStyle}>
-        <label htmlFor="ed-priority">Priority (1–5)</label>
+        <label htmlFor="ed-priority">{message(MSG.PUBLISH.DESIGN.EDITIONS.PRIORITY_LABEL)}</label>
         <input
           id="ed-priority"
           type="number"
@@ -1145,9 +1145,9 @@ export function EditionEditor({
 
       {edition?.editionId && (
         <div style={{ marginTop: 16, borderTop: "1px solid #eee", paddingTop: 12 }}>
-          <h4>Copy to site</h4>
+          <h4>{message(MSG.PUBLISH.DESIGN.EDITIONS.COPY_TO_SITE_HEADING)}</h4>
           <div style={formRowStyle}>
-            <label htmlFor="copy-site">Target site</label>
+            <label htmlFor="copy-site">{message(MSG.PUBLISH.DESIGN.EDITIONS.TARGET_SITE)}</label>
             <select
               id="copy-site"
               value={copySiteId}
@@ -1161,7 +1161,7 @@ export function EditionEditor({
             </select>
           </div>
           <div style={formRowStyle}>
-            <label htmlFor="copy-name">New name (optional)</label>
+            <label htmlFor="copy-name">{message(MSG.PUBLISH.DESIGN.EDITIONS.NEW_NAME_OPTIONAL)}</label>
             <input
               id="copy-name"
               value={copyName}
