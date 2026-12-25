@@ -450,7 +450,7 @@
       <tuv xml:lang="hi"><seg>आईडी</seg></tuv>
       <tuv xml:lang="it"><seg>Id</seg></tuv>
       <tuv xml:lang="nl"><seg>Id</seg></tuv>
-      <tuv xml:lang="te"><seg>Id</seg></tuv>
+      <tuv xml:lang="te"><seg>ఐడీ</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>ID</seg></tuv>
     <tuv xml:lang="ru"><seg>Идентификатор</seg></tuv><tuv xml:lang="he"><seg>מזהה</seg></tuv><tuv xml:lang="uk"><seg>ID</seg></tuv><tuv xml:lang="lou"><seg>Id</seg></tuv><tuv xml:lang="pl"><seg>Id</seg></tuv><tuv xml:lang="tr"><seg>İD</seg></tuv><tuv xml:lang="de"><seg>ID</seg></tuv><tuv xml:lang="zh-cn"><seg>ID</seg></tuv><tuv xml:lang="ja-jp"><seg>ID</seg></tuv><tuv xml:lang="nb"><seg>ID</seg></tuv><tuv xml:lang="pt"><seg>Id</seg></tuv><tuv xml:lang="sv"><seg>Id</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Select a content type to view fields and edit label, description, enabled, field flags, workflows, and templates.">
@@ -2781,7 +2781,7 @@
       <tuv xml:lang="nl"><seg>Systeemdef</seg></tuv>
       <tuv xml:lang="te"><seg>సిస్టమ్ డెఫ్</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>系統定義</seg></tuv>
-    <tuv xml:lang="ru"><seg>Системная защита</seg></tuv><tuv xml:lang="he"><seg>מערכת Def</seg></tuv><tuv xml:lang="uk"><seg>System Def</seg></tuv><tuv xml:lang="lou"><seg>System Def</seg></tuv><tuv xml:lang="pl"><seg>Wartość systemowa</seg></tuv><tuv xml:lang="tr"><seg>Sistem Tanımı</seg></tuv><tuv xml:lang="de"><seg>Systemdef</seg></tuv><tuv xml:lang="zh-cn"><seg>系统定义</seg></tuv><tuv xml:lang="ja-jp"><seg>システム定義</seg></tuv><tuv xml:lang="nb"><seg>System Def</seg></tuv><tuv xml:lang="pt"><seg>Definição do sistema</seg></tuv><tuv xml:lang="sv"><seg>System Def</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Системная защита</seg></tuv><tuv xml:lang="he"><seg>מערכת Def</seg></tuv><tuv xml:lang="uk"><seg>Визначення системи</seg></tuv><tuv xml:lang="lou"><seg>System Def</seg></tuv><tuv xml:lang="pl"><seg>Wartość systemowa</seg></tuv><tuv xml:lang="tr"><seg>Sistem Tanımı</seg></tuv><tuv xml:lang="de"><seg>Systemdef</seg></tuv><tuv xml:lang="zh-cn"><seg>系统定义</seg></tuv><tuv xml:lang="ja-jp"><seg>システム定義</seg></tuv><tuv xml:lang="nb"><seg>Systemdefinisjon</seg></tuv><tuv xml:lang="pt"><seg>Definição do sistema</seg></tuv><tuv xml:lang="sv"><seg>Systemdefinition</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Loading system definition…">
       <tuv xml:lang="en-us"><seg>Loading system definition…</seg></tuv>
       <tuv xml:lang="ar"><seg>جارٍ تحميل تعريف النظام…</seg></tuv>
@@ -6214,7 +6214,7 @@
       <tuv xml:lang="it"><seg>Stringa</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>文字列</seg></tuv>
       <tuv xml:lang="lou"><seg>String</seg></tuv>
-      <tuv xml:lang="nb"><seg>String</seg></tuv>
+      <tuv xml:lang="nb"><seg>Streng</seg></tuv>
       <tuv xml:lang="nl"><seg>Tekenreeks</seg></tuv>
       <tuv xml:lang="pl"><seg>Ciąg znaków</seg></tuv>
       <tuv xml:lang="pt"><seg>Cadeia de caracteres</seg></tuv>
@@ -6227,7 +6227,7 @@
       <tuv xml:lang="zh-tw"><seg>字串</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Boolean">
-      <tuv xml:lang="en-us"><seg>Boolean</seg></tuv><tuv xml:lang="ar"><seg>منطقية</seg></tuv><tuv xml:lang="bn"><seg>বুলিয়ান</seg></tuv><tuv xml:lang="de"><seg>Boolescher Wert</seg></tuv><tuv xml:lang="es"><seg>Booleano</seg></tuv><tuv xml:lang="fr"><seg>Booléen</seg></tuv><tuv xml:lang="he"><seg>בוליאנית</seg></tuv><tuv xml:lang="hi"><seg>बूलियन</seg></tuv><tuv xml:lang="it"><seg>Booleano</seg></tuv><tuv xml:lang="ja-jp"><seg>ブール値</seg></tuv><tuv xml:lang="lou"><seg>Boolean</seg></tuv><tuv xml:lang="nb"><seg>boolsk</seg></tuv><tuv xml:lang="nl"><seg>Booleaans</seg></tuv><tuv xml:lang="pl"><seg>Wartość logiczna</seg></tuv><tuv xml:lang="pt"><seg>Booleano</seg></tuv><tuv xml:lang="ru"><seg>логическое значение</seg></tuv><tuv xml:lang="sv"><seg>Boolean</seg></tuv><tuv xml:lang="te"><seg>బూలియన్</seg></tuv><tuv xml:lang="tr"><seg>Boolean</seg></tuv><tuv xml:lang="uk"><seg>Логічний</seg></tuv><tuv xml:lang="zh-cn"><seg>布尔值</seg></tuv><tuv xml:lang="zh-tw"><seg>布爾值</seg></tuv></tu>
+      <tuv xml:lang="en-us"><seg>Boolean</seg></tuv><tuv xml:lang="ar"><seg>منطقية</seg></tuv><tuv xml:lang="bn"><seg>বুলিয়ান</seg></tuv><tuv xml:lang="de"><seg>Boolescher Wert</seg></tuv><tuv xml:lang="es"><seg>Booleano</seg></tuv><tuv xml:lang="fr"><seg>Booléen</seg></tuv><tuv xml:lang="he"><seg>בוליאנית</seg></tuv><tuv xml:lang="hi"><seg>बूलियन</seg></tuv><tuv xml:lang="it"><seg>Booleano</seg></tuv><tuv xml:lang="ja-jp"><seg>ブール値</seg></tuv><tuv xml:lang="lou"><seg>Boolean</seg></tuv><tuv xml:lang="nb"><seg>boolsk</seg></tuv><tuv xml:lang="nl"><seg>Booleaans</seg></tuv><tuv xml:lang="pl"><seg>Wartość logiczna</seg></tuv><tuv xml:lang="pt"><seg>Booleano</seg></tuv><tuv xml:lang="ru"><seg>логическое значение</seg></tuv><tuv xml:lang="sv"><seg>Boolesk</seg></tuv><tuv xml:lang="te"><seg>బూలియన్</seg></tuv><tuv xml:lang="tr"><seg>Boolean</seg></tuv><tuv xml:lang="uk"><seg>Логічний</seg></tuv><tuv xml:lang="zh-cn"><seg>布尔值</seg></tuv><tuv xml:lang="zh-tw"><seg>布爾值</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Literal">
       <tuv xml:lang="en-us"><seg>Literal</seg></tuv>
       <tuv xml:lang="ar"><seg>حرفي</seg></tuv>
@@ -6887,7 +6887,7 @@
       <tuv xml:lang="ar"><seg>التحويلات</seg></tuv>
       <tuv xml:lang="bn"><seg>রূপান্তর</seg></tuv>
       <tuv xml:lang="de"><seg>Transformationen</seg></tuv>
-      <tuv xml:lang="es"><seg>Transforms</seg></tuv>
+      <tuv xml:lang="es"><seg>Transformaciones</seg></tuv>
       <tuv xml:lang="fr"><seg>Transformations</seg></tuv>
       <tuv xml:lang="he"><seg>טרנספורמציות</seg></tuv>
       <tuv xml:lang="hi"><seg>रूपांतरण</seg></tuv>
@@ -8539,7 +8539,7 @@
       <tuv xml:lang="ar"><seg>دور</seg></tuv>
       <tuv xml:lang="bn"><seg>ভূমিকা</seg></tuv>
       <tuv xml:lang="de"><seg>Rolle</seg></tuv>
-      <tuv xml:lang="es"><seg>Role</seg></tuv>
+      <tuv xml:lang="es"><seg>Rol</seg></tuv>
       <tuv xml:lang="fr"><seg>Rôle</seg></tuv>
       <tuv xml:lang="he"><seg>תַפְקִיד</seg></tuv>
       <tuv xml:lang="hi"><seg>भूमिका</seg></tuv>
@@ -12418,7 +12418,7 @@
     <tuv xml:lang="ar"><seg>مخطط التمهيد</seg></tuv><tuv xml:lang="bn"><seg>বুটস্ট্র্যাপ স্কিমা</seg></tuv><tuv xml:lang="de"><seg>Bootstrap-Schema</seg></tuv><tuv xml:lang="es"><seg>Esquema de arranque</seg></tuv><tuv xml:lang="fr"><seg>Schéma d'amorçage</seg></tuv><tuv xml:lang="he"><seg>סכימת Bootstrap</seg></tuv><tuv xml:lang="hi"><seg>बूटस्ट्रैप स्कीमा</seg></tuv><tuv xml:lang="it"><seg>Schema di bootstrap</seg></tuv><tuv xml:lang="ja-jp"><seg>ブートストラップスキーマ</seg></tuv><tuv xml:lang="lou"><seg>Bootstrap schema</seg></tuv><tuv xml:lang="nb"><seg>Bootstrap-skjema</seg></tuv><tuv xml:lang="nl"><seg>Bootstrap-schema</seg></tuv><tuv xml:lang="pl"><seg>Schemat Bootstrapa</seg></tuv><tuv xml:lang="pt"><seg>Esquema de inicialização</seg></tuv><tuv xml:lang="ru"><seg>Схема начальной загрузки</seg></tuv><tuv xml:lang="sv"><seg>Bootstrap-schema</seg></tuv><tuv xml:lang="te"><seg>బూట్స్ట్రాప్ స్కీమా</seg></tuv><tuv xml:lang="tr"><seg>Önyükleme şeması</seg></tuv><tuv xml:lang="uk"><seg>Схема початкового завантаження</seg></tuv><tuv xml:lang="zh-cn"><seg>引导架构</seg></tuv><tuv xml:lang="zh-tw"><seg>引導架構</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Blank">
       <tuv xml:lang="en-us"><seg>Blank</seg></tuv>
-    <tuv xml:lang="ar"><seg>فارغ</seg></tuv><tuv xml:lang="bn"><seg>খালি</seg></tuv><tuv xml:lang="de"><seg>Leer</seg></tuv><tuv xml:lang="es"><seg>Blanco</seg></tuv><tuv xml:lang="fr"><seg>Vide</seg></tuv><tuv xml:lang="he"><seg>רֵיק</seg></tuv><tuv xml:lang="hi"><seg>खाली</seg></tuv><tuv xml:lang="it"><seg>Vuoto</seg></tuv><tuv xml:lang="ja-jp"><seg>空白</seg></tuv><tuv xml:lang="lou"><seg>Blank</seg></tuv><tuv xml:lang="nb"><seg>Blank</seg></tuv><tuv xml:lang="nl"><seg>Leeg</seg></tuv><tuv xml:lang="pl"><seg>Pusty</seg></tuv><tuv xml:lang="pt"><seg>Em branco</seg></tuv><tuv xml:lang="ru"><seg>Пустой</seg></tuv><tuv xml:lang="sv"><seg>Tom</seg></tuv><tuv xml:lang="te"><seg>ఖాళీ</seg></tuv><tuv xml:lang="tr"><seg>Boşluk</seg></tuv><tuv xml:lang="uk"><seg>Пустий</seg></tuv><tuv xml:lang="zh-cn"><seg>空白的</seg></tuv><tuv xml:lang="zh-tw"><seg>空白的</seg></tuv></tu>
+    <tuv xml:lang="ar"><seg>فارغ</seg></tuv><tuv xml:lang="bn"><seg>খালি</seg></tuv><tuv xml:lang="de"><seg>Leer</seg></tuv><tuv xml:lang="es"><seg>Blanco</seg></tuv><tuv xml:lang="fr"><seg>Vide</seg></tuv><tuv xml:lang="he"><seg>רֵיק</seg></tuv><tuv xml:lang="hi"><seg>खाली</seg></tuv><tuv xml:lang="it"><seg>Vuoto</seg></tuv><tuv xml:lang="ja-jp"><seg>空白</seg></tuv><tuv xml:lang="lou"><seg>Blank</seg></tuv><tuv xml:lang="nb"><seg>Tom</seg></tuv><tuv xml:lang="nl"><seg>Leeg</seg></tuv><tuv xml:lang="pl"><seg>Pusty</seg></tuv><tuv xml:lang="pt"><seg>Em branco</seg></tuv><tuv xml:lang="ru"><seg>Пустой</seg></tuv><tuv xml:lang="sv"><seg>Tom</seg></tuv><tuv xml:lang="te"><seg>ఖాళీ</seg></tuv><tuv xml:lang="tr"><seg>Boşluk</seg></tuv><tuv xml:lang="uk"><seg>Пустий</seg></tuv><tuv xml:lang="zh-cn"><seg>空白的</seg></tuv><tuv xml:lang="zh-tw"><seg>空白的</seg></tuv></tu>
     <tu tuid="perc.ui.developer@From JSON Schema">
       <tuv xml:lang="en-us"><seg>From JSON Schema</seg></tuv>
       <tuv xml:lang="ar"><seg>من JSON المخطط</seg></tuv>
@@ -12575,7 +12575,7 @@
     <tuv xml:lang="ar"><seg>(أي)</seg></tuv><tuv xml:lang="bn"><seg>(যে কোন)</seg></tuv><tuv xml:lang="de"><seg>(beliebig)</seg></tuv><tuv xml:lang="es"><seg>(cualquier)</seg></tuv><tuv xml:lang="fr"><seg>(n'importe lequel)</seg></tuv><tuv xml:lang="he"><seg>(כֹּל)</seg></tuv><tuv xml:lang="hi"><seg>(कोई भी)</seg></tuv><tuv xml:lang="it"><seg>(Qualunque)</seg></tuv><tuv xml:lang="ja-jp"><seg>（どれでも）</seg></tuv><tuv xml:lang="lou"><seg>(any)</seg></tuv><tuv xml:lang="nb"><seg>(noen)</seg></tuv><tuv xml:lang="nl"><seg>(elk)</seg></tuv><tuv xml:lang="pl"><seg>(każdy)</seg></tuv><tuv xml:lang="pt"><seg>(qualquer)</seg></tuv><tuv xml:lang="ru"><seg>(любой)</seg></tuv><tuv xml:lang="sv"><seg>(några)</seg></tuv><tuv xml:lang="te"><seg>(ఏదైనా)</seg></tuv><tuv xml:lang="tr"><seg>(herhangi)</seg></tuv><tuv xml:lang="uk"><seg>(будь-який)</seg></tuv><tuv xml:lang="zh-cn"><seg>（任何）</seg></tuv><tuv xml:lang="zh-tw"><seg>（任何）</seg></tuv></tu>
     <tu tuid="perc.ui.developer@(blank)">
       <tuv xml:lang="en-us"><seg>(blank)</seg></tuv>
-    <tuv xml:lang="ar"><seg>(فارغ)</seg></tuv><tuv xml:lang="bn"><seg>(খালি)</seg></tuv><tuv xml:lang="de"><seg>(leer)</seg></tuv><tuv xml:lang="es"><seg>(blanco)</seg></tuv><tuv xml:lang="fr"><seg>(vide)</seg></tuv><tuv xml:lang="he"><seg>(רֵיק)</seg></tuv><tuv xml:lang="hi"><seg>(खाली)</seg></tuv><tuv xml:lang="it"><seg>(vuoto)</seg></tuv><tuv xml:lang="ja-jp"><seg>（空白）</seg></tuv><tuv xml:lang="lou"><seg>(blank)</seg></tuv><tuv xml:lang="nb"><seg>(blank)</seg></tuv><tuv xml:lang="nl"><seg>(leeg)</seg></tuv><tuv xml:lang="pl"><seg>(pusty)</seg></tuv><tuv xml:lang="pt"><seg>(em branco)</seg></tuv><tuv xml:lang="ru"><seg>(пустой)</seg></tuv><tuv xml:lang="sv"><seg>(tom)</seg></tuv><tuv xml:lang="te"><seg>(ఖాళీ)</seg></tuv><tuv xml:lang="tr"><seg>(boşluk)</seg></tuv><tuv xml:lang="uk"><seg>(порожній)</seg></tuv><tuv xml:lang="zh-cn"><seg>（空白的）</seg></tuv><tuv xml:lang="zh-tw"><seg>（空白的）</seg></tuv></tu>
+    <tuv xml:lang="ar"><seg>(فارغ)</seg></tuv><tuv xml:lang="bn"><seg>(খালি)</seg></tuv><tuv xml:lang="de"><seg>(leer)</seg></tuv><tuv xml:lang="es"><seg>(blanco)</seg></tuv><tuv xml:lang="fr"><seg>(vide)</seg></tuv><tuv xml:lang="he"><seg>(רֵיק)</seg></tuv><tuv xml:lang="hi"><seg>(खाली)</seg></tuv><tuv xml:lang="it"><seg>(vuoto)</seg></tuv><tuv xml:lang="ja-jp"><seg>（空白）</seg></tuv><tuv xml:lang="lou"><seg>(blank)</seg></tuv><tuv xml:lang="nb"><seg>(tom)</seg></tuv><tuv xml:lang="nl"><seg>(leeg)</seg></tuv><tuv xml:lang="pl"><seg>(pusty)</seg></tuv><tuv xml:lang="pt"><seg>(em branco)</seg></tuv><tuv xml:lang="ru"><seg>(пустой)</seg></tuv><tuv xml:lang="sv"><seg>(tom)</seg></tuv><tuv xml:lang="te"><seg>(ఖాళీ)</seg></tuv><tuv xml:lang="tr"><seg>(boşluk)</seg></tuv><tuv xml:lang="uk"><seg>(порожній)</seg></tuv><tuv xml:lang="zh-cn"><seg>（空白的）</seg></tuv><tuv xml:lang="zh-tw"><seg>（空白的）</seg></tuv></tu>
     <tu tuid="perc.ui.developer@(none — choose category)">
       <tuv xml:lang="en-us"><seg>(none — choose category)</seg></tuv>
     <tuv xml:lang="ar"><seg>(لا شيء - اختر الفئة)</seg></tuv><tuv xml:lang="bn"><seg>(কোনটিই নয় - বিভাগ নির্বাচন করুন)</seg></tuv><tuv xml:lang="de"><seg>(keine – Kategorie wählen)</seg></tuv><tuv xml:lang="es"><seg>(ninguno – elija categoría)</seg></tuv><tuv xml:lang="fr"><seg>(aucun — choisissez la catégorie)</seg></tuv><tuv xml:lang="he"><seg>(ללא - בחר קטגוריה)</seg></tuv><tuv xml:lang="hi"><seg>(कोई नहीं - श्रेणी चुनें)</seg></tuv><tuv xml:lang="it"><seg>(nessuno: scegli la categoria)</seg></tuv><tuv xml:lang="ja-jp"><seg>(なし — カテゴリを選択してください)</seg></tuv><tuv xml:lang="lou"><seg>(anyen — choose category)</seg></tuv><tuv xml:lang="nb"><seg>(ingen – velg kategori)</seg></tuv><tuv xml:lang="nl"><seg>(geen — kies categorie)</seg></tuv><tuv xml:lang="pl"><seg>(brak — wybierz kategorię)</seg></tuv><tuv xml:lang="pt"><seg>(nenhum – escolha a categoria)</seg></tuv><tuv xml:lang="ru"><seg>(нет — выберите категорию)</seg></tuv><tuv xml:lang="sv"><seg>(ingen — välj kategori)</seg></tuv><tuv xml:lang="te"><seg>(ఏదీ కాదు - వర్గాన్ని ఎంచుకోండి)</seg></tuv><tuv xml:lang="tr"><seg>(yok — kategoriyi seçin)</seg></tuv><tuv xml:lang="uk"><seg>(немає — виберіть категорію)</seg></tuv><tuv xml:lang="zh-cn"><seg>（无 — 选择类别）</seg></tuv><tuv xml:lang="zh-tw"><seg>（無 — 選擇類別）</seg></tuv></tu>
@@ -13331,7 +13331,7 @@
     <tuv xml:lang="ar"><seg>العودة إلى قائمة القوالب</seg></tuv><tuv xml:lang="bn"><seg>টেমপ্লেট তালিকায় ফিরে যান</seg></tuv><tuv xml:lang="de"><seg>Zurück zur Vorlagenliste</seg></tuv><tuv xml:lang="es"><seg>Volver a la lista de plantillas</seg></tuv><tuv xml:lang="fr"><seg>Retour à la liste des modèles</seg></tuv><tuv xml:lang="he"><seg>חזרה לרשימת התבניות</seg></tuv><tuv xml:lang="hi"><seg>टेम्प्लेट सूची पर वापस जाएँ</seg></tuv><tuv xml:lang="it"><seg>Torna all'elenco dei modelli</seg></tuv><tuv xml:lang="ja-jp"><seg>テンプレートリストに戻る</seg></tuv><tuv xml:lang="lou"><seg>An aryè a modèl-yé list</seg></tuv><tuv xml:lang="nb"><seg>Tilbake til mallisten</seg></tuv><tuv xml:lang="nl"><seg>Terug naar de sjablonenlijst</seg></tuv><tuv xml:lang="pl"><seg>Powrót do listy szablonów</seg></tuv><tuv xml:lang="pt"><seg>Voltar à lista de modelos</seg></tuv><tuv xml:lang="ru"><seg>Вернуться к списку шаблонов</seg></tuv><tuv xml:lang="sv"><seg>Tillbaka till malllistan</seg></tuv><tuv xml:lang="te"><seg>టెంప్లేట్‌ల జాబితాకు తిరిగి వెళ్ళు</seg></tuv><tuv xml:lang="tr"><seg>Şablon listesine geri dön</seg></tuv><tuv xml:lang="uk"><seg>Назад до списку шаблонів</seg></tuv><tuv xml:lang="zh-cn"><seg>返回模板列表</seg></tuv><tuv xml:lang="zh-tw"><seg>返回模板列表</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Backend">
       <tuv xml:lang="en-us"><seg>Backend</seg></tuv>
-    <tuv xml:lang="ar"><seg>الخلفية</seg></tuv><tuv xml:lang="bn"><seg>ব্যাকএন্ড</seg></tuv><tuv xml:lang="de"><seg>Backend</seg></tuv><tuv xml:lang="es"><seg>backend</seg></tuv><tuv xml:lang="fr"><seg>Back-end</seg></tuv><tuv xml:lang="he"><seg>אחורי</seg></tuv><tuv xml:lang="hi"><seg>बैकएंड</seg></tuv><tuv xml:lang="it"><seg>Backend</seg></tuv><tuv xml:lang="ja-jp"><seg>バックエンド</seg></tuv><tuv xml:lang="lou"><seg>Backend</seg></tuv><tuv xml:lang="nb"><seg>Backend</seg></tuv><tuv xml:lang="nl"><seg>Achterkant</seg></tuv><tuv xml:lang="pl"><seg>Zaplecze</seg></tuv><tuv xml:lang="pt"><seg>Back-end</seg></tuv><tuv xml:lang="ru"><seg>Бэкэнд</seg></tuv><tuv xml:lang="sv"><seg>Backend</seg></tuv><tuv xml:lang="te"><seg>బ్యాకెండ్</seg></tuv><tuv xml:lang="tr"><seg>Arka uç</seg></tuv><tuv xml:lang="uk"><seg>Backend</seg></tuv><tuv xml:lang="zh-cn"><seg>后端</seg></tuv><tuv xml:lang="zh-tw"><seg>後端</seg></tuv></tu>
+    <tuv xml:lang="ar"><seg>الخلفية</seg></tuv><tuv xml:lang="bn"><seg>ব্যাকএন্ড</seg></tuv><tuv xml:lang="de"><seg>Backend</seg></tuv><tuv xml:lang="es"><seg>backend</seg></tuv><tuv xml:lang="fr"><seg>Back-end</seg></tuv><tuv xml:lang="he"><seg>אחורי</seg></tuv><tuv xml:lang="hi"><seg>बैकएंड</seg></tuv><tuv xml:lang="it"><seg>Backend</seg></tuv><tuv xml:lang="ja-jp"><seg>バックエンド</seg></tuv><tuv xml:lang="lou"><seg>Backend</seg></tuv><tuv xml:lang="nb"><seg>Backend</seg></tuv><tuv xml:lang="nl"><seg>Achterkant</seg></tuv><tuv xml:lang="pl"><seg>Zaplecze</seg></tuv><tuv xml:lang="pt"><seg>Back-end</seg></tuv><tuv xml:lang="ru"><seg>Бэкэнд</seg></tuv><tuv xml:lang="sv"><seg>Backend</seg></tuv><tuv xml:lang="te"><seg>బ్యాకెండ్</seg></tuv><tuv xml:lang="tr"><seg>Arka uç</seg></tuv><tuv xml:lang="uk"><seg>Бекенд</seg></tuv><tuv xml:lang="zh-cn"><seg>后端</seg></tuv><tuv xml:lang="zh-tw"><seg>後端</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Backend field">
       <tuv xml:lang="en-us"><seg>Backend field</seg></tuv>
     <tuv xml:lang="ar"><seg>حقل الخلفية</seg></tuv><tuv xml:lang="bn"><seg>ব্যাকএন্ড ক্ষেত্র</seg></tuv><tuv xml:lang="de"><seg>Backend-Feld</seg></tuv><tuv xml:lang="es"><seg>campo de fondo</seg></tuv><tuv xml:lang="fr"><seg>Champ back-end</seg></tuv><tuv xml:lang="he"><seg>שדה אחורי</seg></tuv><tuv xml:lang="hi"><seg>बैकएंड फ़ील्ड</seg></tuv><tuv xml:lang="it"><seg>Campo di back-end</seg></tuv><tuv xml:lang="ja-jp"><seg>バックエンドフィールド</seg></tuv><tuv xml:lang="lou"><seg>Backend field</seg></tuv><tuv xml:lang="nb"><seg>Backend-felt</seg></tuv><tuv xml:lang="nl"><seg>Backend-veld</seg></tuv><tuv xml:lang="pl"><seg>Pole backendu</seg></tuv><tuv xml:lang="pt"><seg>Campo de back-end</seg></tuv><tuv xml:lang="ru"><seg>Серверное поле</seg></tuv><tuv xml:lang="sv"><seg>Backend-fält</seg></tuv><tuv xml:lang="te"><seg>బ్యాకెండ్ ఫీల్డ్</seg></tuv><tuv xml:lang="tr"><seg>Arka uç alanı</seg></tuv><tuv xml:lang="uk"><seg>Поле серверної частини</seg></tuv><tuv xml:lang="zh-cn"><seg>后端字段</seg></tuv><tuv xml:lang="zh-tw"><seg>後端字段</seg></tuv></tu>
@@ -38692,7 +38692,7 @@
       <tuv xml:lang="pl"><seg>Wyszukaj href</seg></tuv>
       <tuv xml:lang="pt"><seg>Pesquisar href</seg></tuv>
       <tuv xml:lang="ru"><seg>Поиск по ссылке</seg></tuv>
-      <tuv xml:lang="sv"><seg>Lookup href</seg></tuv>
+      <tuv xml:lang="sv"><seg>Uppslag href</seg></tuv>
       <tuv xml:lang="te"><seg>చూడండి href</seg></tuv>
       <tuv xml:lang="tr"><seg>Arama href'i</seg></tuv>
       <tuv xml:lang="uk"><seg>Пошук href</seg></tuv>
@@ -43169,7 +43169,7 @@
       <tuv xml:lang="bn"><seg>বাতিলযোগ্য</seg></tuv>
       <tuv xml:lang="de"><seg>Nullbar</seg></tuv>
       <tuv xml:lang="es"><seg>Anulable</seg></tuv>
-      <tuv xml:lang="fr"><seg>Nullable</seg></tuv>
+      <tuv xml:lang="fr"><seg>Peut être nul</seg></tuv>
       <tuv xml:lang="he"><seg>ניתן לבטל</seg></tuv>
       <tuv xml:lang="hi"><seg>नल</seg></tuv>
       <tuv xml:lang="it"><seg>Nullabile</seg></tuv>
@@ -57338,7 +57338,7 @@
       <tuv xml:lang="nb"><seg>Maler og arbeidsflyter</seg></tuv>
       <tuv xml:lang="nl"><seg>Sjablonen &amp; Workflows</seg></tuv>
       <tuv xml:lang="pl"><seg>Szablony i przepływy pracy</seg></tuv>
-      <tuv xml:lang="pt"><seg>Templates &amp; Workflows</seg></tuv>
+      <tuv xml:lang="pt"><seg>Modelos e Fluxos de Trabalho</seg></tuv>
       <tuv xml:lang="ru"><seg>Шаблоны и рабочие процессы</seg></tuv>
       <tuv xml:lang="sv"><seg>Mallar &amp; arbetsfladen</seg></tuv>
       <tuv xml:lang="te"><seg>టెంప్లేట్లు &amp; వర్క్ ఫ్లోలు</seg></tuv>
@@ -57478,8 +57478,8 @@
       <tuv xml:lang="he"><seg>הפעלת מבחן</seg></tuv>
       <tuv xml:lang="hi"><seg>टेस्ट आह्वान</seg></tuv>
       <tuv xml:lang="it"><seg>Test invoke</seg></tuv>
-      <tuv xml:lang="ja-jp"><seg>Test invoke</seg></tuv>
-      <tuv xml:lang="nb"><seg>Test invoke</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>テスト呼び出し</seg></tuv>
+      <tuv xml:lang="nb"><seg>Testanrop</seg></tuv>
       <tuv xml:lang="nl"><seg>Test-aanroep</seg></tuv>
       <tuv xml:lang="pl"><seg>Wywołanie testu</seg></tuv>
       <tuv xml:lang="pt"><seg>Invocar o teste</seg></tuv>
@@ -57488,8 +57488,8 @@
       <tuv xml:lang="te"><seg>పరీక్ష పిలుపు</seg></tuv>
       <tuv xml:lang="tr"><seg>Test çağırma</seg></tuv>
       <tuv xml:lang="uk"><seg>Тестовий виклик</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>Test invoke</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>Test invoke</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>测试调用</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>測試調用</seg></tuv>
       <tuv xml:lang="lou"><seg>Test invoke</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Test invoke (read-only)">
@@ -61567,7 +61567,7 @@
       <tuv xml:lang="sv"><seg>Spåra</seg></tuv>
       <tuv xml:lang="te"><seg>ట్రేస్</seg></tuv>
       <tuv xml:lang="tr"><seg>İz</seg></tuv>
-      <tuv xml:lang="uk"><seg>Trace</seg></tuv>
+      <tuv xml:lang="uk"><seg>Трасування</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>追踪</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>追蹤</seg></tuv>
       <tuv xml:lang="lou"><seg>Trace</seg></tuv>
@@ -62010,13 +62010,13 @@
       <tuv xml:lang="bn"><seg>টাইপ আইডি</seg></tuv>
       <tuv xml:lang="de"><seg>Typ-ID</seg></tuv>
       <tuv xml:lang="es"><seg>ID de tipo</seg></tuv>
-      <tuv xml:lang="fr"><seg>Type id</seg></tuv>
+      <tuv xml:lang="fr"><seg>ID de type</seg></tuv>
       <tuv xml:lang="he"><seg>סוג מזהה</seg></tuv>
       <tuv xml:lang="hi"><seg>टाइप आईडी</seg></tuv>
       <tuv xml:lang="it"><seg>ID di tipo</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>タイプID</seg></tuv>
-      <tuv xml:lang="nb"><seg>Type id</seg></tuv>
-      <tuv xml:lang="nl"><seg>Type id</seg></tuv>
+      <tuv xml:lang="nb"><seg>Type-ID</seg></tuv>
+      <tuv xml:lang="nl"><seg>Type-id</seg></tuv>
       <tuv xml:lang="pl"><seg>ID typu</seg></tuv>
       <tuv xml:lang="pt"><seg>Tipo id</seg></tuv>
       <tuv xml:lang="ru"><seg>Идентификатор типа</seg></tuv>
@@ -62253,7 +62253,7 @@
       <tuv xml:lang="fr"><seg>Désassigner</seg></tuv>
       <tuv xml:lang="he"><seg>בטל הקצאה</seg></tuv>
       <tuv xml:lang="hi"><seg>असाइन करना बंद करना</seg></tuv>
-      <tuv xml:lang="it"><seg>Unassign</seg></tuv>
+      <tuv xml:lang="it"><seg>Annulla assegnazione</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>割り当て解除</seg></tuv>
       <tuv xml:lang="nb"><seg>Avtildel</seg></tuv>
       <tuv xml:lang="nl"><seg>Ontwijzen</seg></tuv>
@@ -62681,21 +62681,21 @@
       <tuv xml:lang="ar"><seg>غير معد</seg></tuv>
       <tuv xml:lang="bn"><seg>আনসেট</seg></tuv>
       <tuv xml:lang="de"><seg>Ungesetzt</seg></tuv>
-      <tuv xml:lang="es"><seg>Unset</seg></tuv>
+      <tuv xml:lang="es"><seg>No establecido</seg></tuv>
       <tuv xml:lang="fr"><seg>Non réglé</seg></tuv>
       <tuv xml:lang="he"><seg>לא להגדיר</seg></tuv>
       <tuv xml:lang="hi"><seg>असंतुलित</seg></tuv>
-      <tuv xml:lang="it"><seg>Unset</seg></tuv>
+      <tuv xml:lang="it"><seg>Non impostato</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>未設定</seg></tuv>
       <tuv xml:lang="nb"><seg>Usatt</seg></tuv>
       <tuv xml:lang="nl"><seg>Onset</seg></tuv>
       <tuv xml:lang="pl"><seg>Nieustawione</seg></tuv>
-      <tuv xml:lang="pt"><seg>Unset</seg></tuv>
-      <tuv xml:lang="ru"><seg>Unset</seg></tuv>
+      <tuv xml:lang="pt"><seg>Não definido</seg></tuv>
+      <tuv xml:lang="ru"><seg>Не задано</seg></tuv>
       <tuv xml:lang="sv"><seg>Oinställd</seg></tuv>
       <tuv xml:lang="te"><seg>అన్ సెట్</seg></tuv>
       <tuv xml:lang="tr"><seg>Ayarlanmamış</seg></tuv>
-      <tuv xml:lang="uk"><seg>Unset</seg></tuv>
+      <tuv xml:lang="uk"><seg>Не задано</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>未设置</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>未設置</seg></tuv>
       <tuv xml:lang="lou"><seg>Unset</seg></tuv>
