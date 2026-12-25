@@ -227,7 +227,9 @@ public class PSExplorerMessagesTmxParityTest {
    * list. Slice 3 (issue #8079, continuing the #8486 batch-A order) adds the next 60 keys in
    * document order through {@code Hide items}. Slice 4 (issue #8079) continues in document order
    * after {@code Hide items} with the next 60 keys missing {@code de}, through {@code This
-   * relationship has no slot for a snippet template}.
+   * relationship has no slot for a snippet template}. Slice 5 (issue #8486) continues in document
+   * order after that key with the next 60 keys missing {@code de}, through {@code Select a slot
+   * before creating a new item}.
    */
   private static final List<String> BATCH_A_8486_ENGLISH =
       List.of(
@@ -480,7 +482,67 @@ public class PSExplorerMessagesTmxParityTest {
           "Choose a different snippet template. The current template is not saved again",
           "Folder relationships do not have a snippet template",
           "Only an Active Assembly relationship can change its snippet template",
-          "This relationship has no slot for a snippet template");
+          "This relationship has no slot for a snippet template",
+          "That snippet template is not allowed for this slot",
+          "Could not change the snippet template",
+          "Slot",
+          "Move to slot",
+          "Move to another slot",
+          "Destination slot",
+          "Choose a different slot",
+          "Relationship moved to the other slot.",
+          "The relationship could not be moved to that slot (HTTP 400)",
+          "You are not allowed to move this relationship to that slot (HTTP 403)",
+          "This relationship could not be moved to that slot (HTTP 409)",
+          "Choose a different slot before moving.",
+          "Choose a different slot. The current slot is not saved again",
+          "Folder relationships are not moved to a slot",
+          "Only an Active Assembly relationship can move to another slot",
+          "This relationship has no slot to move from",
+          "This relationship has no snippet template to keep on the other slot",
+          "That slot is not on this page",
+          "Could not move the relationship to another slot",
+          "Link existing item",
+          "Link into slot",
+          "Link an existing item into this slot",
+          "Existing item id",
+          "Item linked into the slot.",
+          "The item could not be linked into that slot (HTTP 400)",
+          "You are not allowed to link an item into that slot (HTTP 403)",
+          "This item could not be linked into that slot (HTTP 409)",
+          "Enter the id of an existing page or asset.",
+          "That target is not an existing page or asset.",
+          "Select a slot before linking an existing item",
+          "Choose a snippet template before linking.",
+          "Could not link the item into the slot",
+          "Select row",
+          "Paste as link",
+          "Paste links into slot",
+          "Paste clipboard items as links into this slot",
+          "Items to link",
+          "Snippet template for the pasted links",
+          "Items pasted as links into the slot.",
+          "The items could not be pasted as links into that slot (HTTP 400)",
+          "You are not allowed to paste links into that slot (HTTP 403)",
+          "These items could not be pasted as links into that slot (HTTP 409)",
+          "Copy an item to the clipboard first, then paste it as a link.",
+          "Cut items cannot be pasted as links. Copy the item first.",
+          "Select a slot before pasting as a link",
+          "That slot has no snippet template for pasted links.",
+          "Could not paste the items as links into the slot",
+          "Create new item",
+          "Create in slot",
+          "Create a new item in this slot",
+          "Choose a content type",
+          "Created the item in the slot.",
+          "The item could not be created in that slot (HTTP 400)",
+          "You are not allowed to create an item in that slot (HTTP 403)",
+          "This item could not be created in that slot (HTTP 409)",
+          "Choose a content type before creating.",
+          "That content type is not allowed for this slot",
+          "Choose a folder before creating.",
+          "Choose a snippet template before creating.",
+          "Select a slot before creating a new item");
 
   /** Batch-A locales back-filled for issue #8486 (base tags; regionals inherit via lookup chain). */
   private static final List<String> BATCH_A_8486_LOCALES =
