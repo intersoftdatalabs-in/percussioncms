@@ -5303,4 +5303,350 @@ public class PSDeveloperMessagesTmxParityTest {
         .toList();
   }
 
+
+  /**
+   * Issue #9071 (parent #1690): every remaining {@code non-en == en-us} segment in the 20
+   * real non-en locales ({@code lou} excluded, tracked in #8942) after the genuine-gap
+   * back-fill. Entries are exactly the post-fix audit state (173 distinct en-us segments,
+   * 1,476 locale pairs): universal technical identities/acronyms/paths/code examples stay
+   * byte-identical in all 20 locales ({@link #NON_EN_20_SET_9071}), and the partial entries
+   * are cognate/loanword spellings that are legitimately identical in the listed locales
+   * only (for example French {@code Action}/{@code Date}, German {@code System}, Dutch
+   * {@code Update}, or the computing loanwords {@code Cookie}/{@code Slot}/{@code Tooltip})
+   * or product-attested literals (for example Portuguese {@code Download} in
+   * {@code perc.ui.editor@Download}, Norwegian {@code Base URL} in
+   * {@code perc.ui.publish.modern@Base URL}, Italian {@code Reset} in the CmsUi dashboard
+   * keys, and the {@code Test invoke} term the French/Italian sibling key {@code Test
+   * invoke (read-only)} already ships). Any future {@code non-en == en-us} segment outside
+   * this map fails {@link #nonEnSegmentsEqualToEn_areAllowlisted9071()}; a stale entry whose
+   * segment no longer matches en-us also fails there, so the allowlist cannot rot.
+   */
+  private static final List<String> NON_EN_20_LOCALES_9071 =
+      List.of(
+          "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "nb", "nl", "pl", "pt", "ru",
+          "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
+
+  private static final Set<String> NON_EN_20_SET_9071 = Set.copyOf(NON_EN_20_LOCALES_9071);
+
+  private static final Map<String, Set<String>> NON_EN_EQUALS_EN_ALLOWLIST_9071 =
+      new LinkedHashMap<>();
+
+  static {
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("$.data.items", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("../sys_cx/mainpage.html", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Action", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Action ($db.action)", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Adapter", Set.of("de", "nb", "nl", "pl", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Alias", Set.of("de", "es", "fr", "it", "nb", "nl", "pl", "pt", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Application", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Archive", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Assembler", Set.of("de", "nb", "nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("AsyncAPI YAML", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Backend", Set.of("de", "it", "nb", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Base URL", Set.of("nb"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Base locale", Set.of("fr", "it"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Boolean", Set.of("tr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("COMMUNITY (system)", Set.of("nb", "pl", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Code", Set.of("de", "fr", "nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Compact", Set.of("fr", "nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Conditions", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Content-Disposition", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Context", Set.of("nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Control", Set.of("es"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Cookie", Set.of("de", "es", "fr", "it", "nl", "pt", "ru", "sv", "uk", "zh-cn", "zh-tw"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("DISTINCT", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Database ($db.database)", Set.of("nb", "nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Date", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Date (ISO)", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Description", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Details", Set.of("nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Dimension", Set.of("de", "fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Direction", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Directory", Set.of("nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Download", Set.of("pt"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Effect", Set.of("nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Error", Set.of("es"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Expression", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Extension", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Extension FQN (Java/global/percussion/generic/sys_ToUpperCase)", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("FQN", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("File", Set.of("it"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Filter", Set.of("de", "nb", "nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Finder", Set.of("de"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Flat", Set.of("nb"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("GUID", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("General", Set.of("es", "nb"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Graph", Set.of("de"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("GraphQL SDL", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("HTTP", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("HTTP JSON", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Handler", Set.of("de", "nb"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("INLINE", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("IR version", Set.of("sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("ITEMS.NAME:asc", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Id", Set.of("it", "nl", "pl", "pt", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Image", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Interfaces", Set.of("es", "fr", "nl", "pt"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("JEXL", Set.of("bn", "de", "es", "fr", "he", "hi", "it", "nb", "nl", "pt", "sv", "te", "tr", "uk"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("JSON", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("JSON Schema", Set.of("de", "it", "nl", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Java/global/percussion/assembly/htmlAssembler", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Java/global/…", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("L.ID, X.ID", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Label", Set.of("nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Literal", Set.of("es", "pt"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Locale", Set.of("it"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("MIME", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Message", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Mode", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("NULL", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Name", Set.of("de"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("No", Set.of("es"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Notifications", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Occurrence", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("OpenAPI", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("OpenAPI YAML", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Operator", Set.of("de", "pl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("PK", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("PSXUserContext/User/Name", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Page", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Parameter", Set.of("de", "nb", "nl", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Parameters", Set.of("nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Parent", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Pipe", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Pipe IR", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Pipelines", Set.of("de", "fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Pos", Set.of("de", "fr", "he", "it", "nb", "nl", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Protocol", Set.of("nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("REGULAR", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("RSS / Atom", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Repository", Set.of("de"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Reset", Set.of("it"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Resource", Set.of("nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Robots.txt", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Roles", Set.of("es"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("SQL database", Set.of("nb", "nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("SQL type", Set.of("nb"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Schema", Set.of("de", "it", "nl", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Section", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Selector", Set.of("es", "nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Sitemap XML", Set.of("de", "nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Sites", Set.of("fr", "nl", "pt"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Slot", Set.of("de", "it", "nl", "pl", "pt"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Slots", Set.of("de", "es", "nl", "pt", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Source", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Standard", Set.of("de", "fr", "it", "nb", "pl", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Start", Set.of("de", "nb", "pl", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Status", Set.of("de", "nb", "nl", "pl", "pt", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Stop", Set.of("nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Stylesheet", Set.of("de"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Stylesheet URI", Set.of("de"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Stylesheet href", Set.of("de"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Stylesheets", Set.of("de"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("System", Set.of("de", "nb", "pl", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("TYPE == locale", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("TYPE, NAME", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Test HTML", Set.of("de", "es", "fr", "it", "nb", "nl", "pl", "pt", "sv", "tr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Test JSON", Set.of("de", "es", "fr", "it", "nb", "nl", "pl", "pt", "sv", "tr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Test XML", Set.of("de", "es", "fr", "it", "nb", "nl", "pl", "pt", "sv", "tr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Test invoke", Set.of("fr", "it"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Text", Set.of("de", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Tooltip", Set.of("de", "es", "it", "nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Trace", Set.of("de", "es", "fr", "it", "nl", "pl", "pt"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Transaction", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Transform", Set.of("sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Transition", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Transitions", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Type", Set.of("nb", "nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("UDFs", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("UI", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("URL", Set.of("bn", "de", "es", "fr", "it", "ja-jp", "nb", "nl", "pt", "sv", "te", "uk"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("USER (system)", Set.of("nb", "pl", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Update", Set.of("nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Updater", Set.of("de", "fr", "it", "nl"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Usage", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Validation", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Validations", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Variable", Set.of("de", "es", "fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Variant", Set.of("nb", "nl", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Version", Set.of("de", "fr", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("Visible", Set.of("es", "fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("XSL source", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("YAML", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("_config.yaml", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("cms", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("file:../sys_resources/stylesheets/activeEdit.xsl", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("http://127.0.0.1/pipeline-http-fixture", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("http://127.0.0.1/pipeline-webhook-fixture", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("http://localhost/schema/content.dtd", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("https://git.example.com/org/docs.git", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("iCalendar", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("id, orderId, customerName", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("in-xform", Set.of("ar", "de", "fr", "it", "te", "uk", "zh-cn", "zh-tw"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("items", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("llms.txt", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("ltr", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("main", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("mergeMaximumAccess", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("mergeMinimumAccess", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("minutes", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("my_pipeline_app", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("otherApp/otherResource", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("out-xform", Set.of("ar", "de", "he", "it", "pl", "pt"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("pipeline-binary-fixture", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("pipeline-xsl-result-fixture", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("qty > 5", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("rtl", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("schemas/item.json", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("system", Set.of("nb", "pl", "sv"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("useMaximumAccess", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("useMinimumAccess", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("validation", Set.of("fr"));
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}}}", NON_EN_20_SET_9071);
+    NON_EN_EQUALS_EN_ALLOWLIST_9071.put("{\"type\":\"object\",\"required\":[\"address\"]}", NON_EN_20_SET_9071);
+  }
+
+  /**
+   * Issue #9071 integrity guard: no non-en segment in the 20 real non-en locales may
+   * silently equal its en-us source. Every remaining equality must be an explicitly
+   * allowlisted technical identity or cognate/loanword spelling in
+   * {@link #NON_EN_EQUALS_EN_ALLOWLIST_9071} (and {@code lou} is out of scope here). The
+   * guard also fails on stale allowlist entries, and pins the exact audit counts
+   * (173 segments / 1,476 pairs) so a change in either direction is a conscious edit.
+   */
+  @Test
+  public void nonEnSegmentsEqualToEn_areAllowlisted9071() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> entry : segsByTuid.entrySet()) {
+      Map<String, String> byLang = entry.getValue();
+      String en = byLang.get("en-us");
+      if (en == null || en.isBlank()) {
+        continue;
+      }
+      Set<String> allowed = NON_EN_EQUALS_EN_ALLOWLIST_9071.get(en);
+      for (String lang : NON_EN_20_LOCALES_9071) {
+        String seg = byLang.get(lang);
+        if (seg == null || seg.isBlank() || !seg.trim().equals(en.trim())) {
+          continue;
+        }
+        if (allowed == null || !allowed.contains(lang)) {
+          offenders.add(entry.getKey() + " [" + lang + "] segment equals en-us: " + seg);
+        }
+      }
+    }
+    for (Map.Entry<String, Set<String>> entry : NON_EN_EQUALS_EN_ALLOWLIST_9071.entrySet()) {
+      Map<String, String> byLang = segsByTuid.get(PREFIX + entry.getKey());
+      if (byLang == null) {
+        offenders.add(PREFIX + entry.getKey() + " [missing TU for allowlist entry]");
+        continue;
+      }
+      String en = byLang.get("en-us");
+      for (String lang : entry.getValue()) {
+        String seg = byLang.get(lang);
+        if (seg == null || !seg.trim().equals(en == null ? "" : en.trim())) {
+          offenders.add(
+              PREFIX
+                  + entry.getKey()
+                  + " ["
+                  + lang
+                  + "] stale allowlist entry, segment no longer equals en-us: "
+                  + seg);
+        }
+      }
+    }
+    int allowlistPairs =
+        NON_EN_EQUALS_EN_ALLOWLIST_9071.values().stream().mapToInt(Set::size).sum();
+    assertEquals(
+        173,
+        NON_EN_EQUALS_EN_ALLOWLIST_9071.size(),
+        "Expected the 173 allowlisted en-us segments from the #9071 audit");
+    assertEquals(
+        1476,
+        allowlistPairs,
+        "Expected the 1,476 allowlisted non-en == en-us pairs from the #9071 audit");
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx has unallowlisted non-en == en-us segments (or stale #9071 "
+            + " allowlist entries): "
+            + offenders);
+  }
+
+  /**
+   * Issue #9071 genuine-gap back-fill: the 28 locale pairs whose shipped segment was
+   * untranslated English (for example Norwegian {@code Blank}/{@code String},
+   * Ukrainian {@code Backend}/{@code Trace}, Spanish {@code Role}/{@code Transforms},
+   * French {@code Nullable}/{@code Type id}) now ship the translations below, and the
+   * checked-in translate cache agrees en-by-en so a pipeline re-run cannot resurrect
+   * the English text. Renderings follow attested peers in this repo where they exist:
+   * {@code perc.ui.profile.modern@Not set} in CmsUi supplies the es/it/pt {@code Unset}
+   * forms, {@code perc.ui.publish.sections.site@Id} in CmsUi supplies the te {@code Id}
+   * form, the sibling {@code Test invoke (read-only)} key supplies the ja-jp/nb/zh-cn/zh-tw
+   * {@code Test invoke} forms, {@code Templates}/{@code Workflows} in this file supply the
+   * pt {@code Templates & Workflows} form, and Norwegian {@code streng} is attested
+   * throughout this file. The translate-shell engine returned empty responses for every
+   * locale during this run (verified with direct {@code trans} calls), so the segments
+   * were seeded through the same {@code i18n_translate_direct} cache/TmxFile write path
+   * and are pinned here for review.
+   */
+  @Test
+  public void genuineUntranslated9071Translations_matchTmxAndCache() throws Exception {
+    String[][] cases = {
+      {"(blank)", "nb", "(tom)"},
+      {"Backend", "uk", "Бекенд"},
+      {"Blank", "nb", "Tom"},
+      {"Boolean", "sv", "Boolesk"},
+      {"Id", "te", "ఐడీ"},
+      {"Lookup href", "sv", "Uppslag href"},
+      {"Nullable", "fr", "Peut être nul"},
+      {"Role", "es", "Rol"},
+      {"String", "nb", "Streng"},
+      {"System Def", "nb", "Systemdefinisjon"},
+      {"System Def", "sv", "Systemdefinition"},
+      {"System Def", "uk", "Визначення системи"},
+      {"Templates & Workflows", "pt", "Modelos e Fluxos de Trabalho"},
+      {"Test invoke", "ja-jp", "テスト呼び出し"},
+      {"Test invoke", "nb", "Testanrop"},
+      {"Test invoke", "zh-cn", "测试调用"},
+      {"Test invoke", "zh-tw", "測試調用"},
+      {"Trace", "uk", "Трасування"},
+      {"Transforms", "es", "Transformaciones"},
+      {"Type id", "fr", "ID de type"},
+      {"Type id", "nb", "Type-ID"},
+      {"Type id", "nl", "Type-id"},
+      {"Unassign", "it", "Annulla assegnazione"},
+      {"Unset", "es", "No establecido"},
+      {"Unset", "it", "Non impostato"},
+      {"Unset", "pt", "Não definido"},
+      {"Unset", "ru", "Не задано"},
+      {"Unset", "uk", "Не задано"},
+    };
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    for (String[] c : cases) {
+      String en = c[0];
+      String lang = c[1];
+      Map<String, String> byLang = segsByTuid.get(PREFIX + en);
+      assertNotNull(byLang, "DeveloperUi.tmx missing " + PREFIX + en);
+      assertEquals(en, byLang.get("en-us"), "DeveloperUi.tmx en-us segment for " + en);
+      assertEquals(
+          c[2],
+          byLang.get(lang),
+          "DeveloperUi.tmx #9071 genuine translation for " + en + " [" + lang + "]");
+      assertEquals(
+          c[2],
+          cached.get(translateCacheKey(en, lang)),
+          "i18n_translate.json #9071 cache entry for " + en + " [" + lang + "]");
+    }
+  }
 }
