@@ -71,12 +71,30 @@ import org.xml.sax.InputSource;
  *   <li>{@code u200e} (1 site, Hebrew): genuine left-to-right-mark bidi anchor before
  *       {@code .xml} in right-to-left text — replaced with real U+200E.</li>
  * </ul>
+ *
+ * <p>Issue #8949 adds the blank-segment guard ({@link
+ * #catalogSegments_haveNoBlankSeg()}): the 8 empty {@code <seg>} TUs it listed
+ * were populated by #8895 (PR #9031 cluster), and the guard now prevents any
+ * new blank segment from shipping.
  */
 public class PSTmxCatalogIntegrityTest {
 
   /** Canonical TMX bundles covered by the catalog-wide guards. */
   private static final List<String> CATALOG_FILES =
       List.of("CmsUi.tmx", "SystemResources.tmx", "DeveloperUi.tmx");
+
+  /**
+   * Blank-segment exemptions for {@link #catalogSegments_haveNoBlankSeg()} in
+   * {@code <file> :: <tuid> [<lang>]} form. Issue #8949 specified allowlisting
+   * only the three blank segments then tracked by open issues #8894/#8895
+   * (including {@code perc.ui.home.modern@Select} {@code ja-jp}); both issues
+   * have since closed and their segments shipped (PR #9004 and the #8895
+   * residual cluster PR #9031), and a catalog-wide audit at this change found
+   * zero blank {@code <seg>} elements, so the allowlist is intentionally
+   * empty. Add an entry here only for a blank segment owned by a named open
+   * issue, and remove it when that issue ships its translation.
+   */
+  private static final Set<String> ALLOWED_EMPTY_SEGS = Set.of();
 
   /**
    * Regression guard for issue #6173: no segment in any canonical bundle may contain
@@ -239,6 +257,50 @@ public class PSTmxCatalogIntegrityTest {
     assertTrue(
         undeclared.isEmpty(),
         "TMX body language(s) not declared in <header> supportedlanguage: " + undeclared);
+  }
+
+  /**
+   * Regression guard for issue #8949: no {@code <seg>} in any canonical bundle
+   * may be blank. An empty segment renders as a missing translation at runtime
+   * (the #8949 audit found 8 such TUs, e.g. {@code
+   * perc.ui.activity.gadget@Changes} {@code te} and {@code
+   * perc.ui.finder.view@The} {@code hi}/{@code ru}/{@code tr}, since populated
+   * by #8895). Exemptions live in {@link #ALLOWED_EMPTY_SEGS} and must name the
+   * open issue that owns the pending translation.
+   */
+  @Test
+  public void catalogSegments_haveNoBlankSeg() throws Exception {
+    List<String> offenders = new ArrayList<>();
+    for (String name : CATALOG_FILES) {
+      Path f = resolveCatalogTmx(name);
+      assertNotNull(f, name + " not found");
+      Document doc = parse(f);
+      NodeList tus = doc.getElementsByTagName("tu");
+      for (int i = 0; i < tus.getLength(); i++) {
+        collectBlankSegOffenders((Element) tus.item(i), name, offenders);
+      }
+    }
+    offenders.removeAll(ALLOWED_EMPTY_SEGS);
+    assertTrue(
+        offenders.isEmpty(),
+        "TMX catalog segments contain blank <seg> elements (#8949): " + offenders);
+  }
+
+  private static void collectBlankSegOffenders(
+      Element tu, String fileName, List<String> offenders) {
+    String tuid = tu.getAttribute("tuid");
+    NodeList tuvs = tu.getElementsByTagName("tuv");
+    for (int j = 0; j < tuvs.getLength(); j++) {
+      Element tuv = (Element) tuvs.item(j);
+      String lang = normalizeLang(readXmlLang(tuv));
+      NodeList segs = tuv.getElementsByTagName("seg");
+      for (int k = 0; k < segs.getLength(); k++) {
+        String seg = segs.item(k).getTextContent();
+        if (seg == null || seg.isBlank()) {
+          offenders.add(fileName + " :: " + tuid + " [" + lang + "]");
+        }
+      }
+    }
   }
 
   private static Set<String> collectHeaderLanguages(Document doc) {
