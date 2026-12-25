@@ -743,6 +743,12 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(page.getByTestId("config-import-diff-table")).toBeVisible({
       timeout: 20_000,
     });
+    // #9127: the import diff also renders through SimpleCatalogTable.
+    const diffHeaders = page
+      .getByTestId("config-import-diff-table")
+      .getByRole("columnheader");
+    await expect(diffHeaders).toHaveCount(7);
+    await expect(diffHeaders.nth(3)).toContainText("Proposed value");
     await expect(
       page.getByTestId("config-import-proposed-auth.mail.password"),
     ).toContainText("********");
@@ -981,6 +987,69 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     });
     assertQuietConsole(consoleErrors);
   });
+
+
+  test("catalog and import diff render through SimpleCatalogTable with accessible headers and keyboard inspect (#9127)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: one ADMIN (restart-required) and one DEVELOPER
+    // (live-reload) entry on the wire, plus the detail payload for bindPort.
+    const consoleErrors = watchConsole(page);
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const url = route.request().url();
+      const payload = url.includes("/configcatalog/bindPort")
+        ? { ...PORT_ENTRY }
+        : [{ ...PORT_ENTRY }, { ...CONSOLE_ENTRY }];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Shared-table chrome: a real <table> whose headers are columnheaders
+    // with the catalog's column names, and the visibility badges preserved.
+    const table = page.getByTestId("config-catalog-table");
+    await expect(table).toBeVisible({ timeout: 20_000 });
+    expect(await table.evaluate((el) => el.tagName)).toBe("TABLE");
+    const headers = table.getByRole("columnheader");
+    await expect(headers).toHaveCount(8);
+    await expect(headers.nth(0)).toContainText("Key");
+    await expect(headers.nth(1)).toContainText("Current value");
+    await expect(headers.nth(5)).toContainText("Visibility");
+    await expect(headers.nth(7)).toContainText("Modified");
+    await expect(page.getByTestId("config-visibility-bindPort")).toContainText("Admin");
+    await expect(page.getByTestId("config-visibility-consoleColumns")).toContainText(
+      "Developer",
+    );
+    await expect(page.getByTestId("config-restart-bindPort")).toContainText(
+      "Restart required",
+    );
+
+    // Keyboard row selection: focus the inspect button and activate with Enter.
+    await page.getByTestId("config-inspect-bindPort").focus();
+    await expect(page.getByTestId("config-inspect-bindPort")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-detail")).toContainText("bindPort");
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9127-config-catalog.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
 
   test("Designer-only caller sees DEVELOPER keys only and cannot probe ADMIN keys (#9119)", async ({
     page,

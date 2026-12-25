@@ -395,4 +395,39 @@ describe("SsoIdpSection", () => {
       expect(screen.getByTestId("sso-idp-notice").textContent).toMatch(/deleted/i),
     );
   });
+
+  it("renders through SimpleCatalogTable with accessible headers and keyboard-operable row actions (#9127)", async () => {
+    render(<SsoIdpSection />);
+
+    const table = await screen.findByTestId("sso-idp-list");
+    expect(table.tagName).toBe("TABLE");
+    expect(screen.getByTestId("sso-idp-row-okta").tagName).toBe("TR");
+    const headers = screen.getAllByRole("columnheader");
+    expect(headers.map((h) => h.textContent)).toEqual([
+      "Name",
+      "Type",
+      "Policy",
+      "Enabled",
+      "Secret",
+      "",
+    ]);
+    // The actions column carries its accessible name on the header cell.
+    expect(headers[5].getAttribute("aria-label")).toBe("Remove");
+
+    // Row actions stay native buttons (focusable + keyboard-activatable).
+    const edit = screen.getByTestId("sso-idp-edit-okta") as HTMLButtonElement;
+    edit.focus();
+    expect(document.activeElement).toBe(edit);
+    expect(screen.getByTestId("sso-idp-test-okta")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-test-live-okta")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-delete-okta")).toBeDefined();
+  });
+
+  it("shows the empty state instead of the shared table when no providers exist (#9127)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([]);
+    render(<SsoIdpSection />);
+
+    expect(await screen.findByTestId("sso-idp-empty")).toBeDefined();
+    expect(screen.queryByTestId("sso-idp-list")).toBeNull();
+  });
 });
