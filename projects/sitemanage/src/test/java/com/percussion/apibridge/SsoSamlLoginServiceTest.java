@@ -401,6 +401,43 @@ class SsoSamlLoginServiceTest {
   }
 
   @Test
+  void linkedNameIdResolvesToLinkedUserAndExposesSubject() throws Exception {
+    // #8981: a linked NameID subject resolves to its CMS user even when the NameID
+    // itself is not a CMS user name (JIT off would otherwise reject it).
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    links.link(PROVIDER, "SAML", "alice-idp-subject", "alice");
+    configure(false, List.of(new ClaimRoleMapping("groups", null, "Editor")));
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Viewer")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "alice-idp-subject";
+
+    PSSsoSamlLoginResult result = complete(sign(spec));
+
+    assertEquals("alice", result.userName());
+    assertEquals("alice-idp-subject", result.subject());
+    assertEquals(List.of("Viewer", "Editor"), result.roles());
+  }
+
+  @Test
+  void nameIdSignInAutoLinksSubjectToResolvedUser() throws Exception {
+    // #8981: NameID is the authenticated subject (email attributes never select a user),
+    // so a successful subject sign-in records the link.
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    configure(false, List.of(new ClaimRoleMapping("groups", null, "Editor")));
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Viewer")));
+
+    PSSsoSamlLoginResult result = complete(sign(validSpec(REQUEST_ID)));
+
+    assertEquals("alice", result.userName());
+    assertEquals("alice", result.subject());
+    assertEquals("alice", links.resolveLinkedUserName(PROVIDER, "alice").orElseThrow());
+  }
+
+  @Test
   void unknownUserWithoutJitIsRejectedAndNothingProvisioned() throws Exception {
     configure(false, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
     ResponseSpec spec = validSpec(REQUEST_ID);

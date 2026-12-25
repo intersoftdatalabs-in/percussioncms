@@ -24,7 +24,11 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
 
 import com.percussion.content.IPSMimeContentTypes;
 import com.percussion.services.audit.PSSystemAuditLogger;
+import com.percussion.services.auth.PSAuthServiceLocator;
 import com.percussion.services.auth.policy.PSLoginPolicyDecision;
+import com.percussion.services.auth.sso.IPSSsoLoginPolicyService;
+import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
+import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import com.percussion.services.security.PSServletRequestWrapper;
 import com.percussion.i18n.PSI18nUtils;
 import com.intsof.percussioncms.auditlog.codes.SecurityErrorCodes;
@@ -53,6 +57,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import javax.security.auth.Subject;
@@ -168,10 +173,22 @@ public class PSLoginServlet extends HttpServlet {
     String logoutLocale = resolveLogoutLocale(request);
     request.setAttribute(LOGOUT_LOCALE_REQUEST_ATTR, logoutLocale);
 
+    // Single Logout (#8981): capture the SSO identity + post-logout URI before the local
+    // session is torn down; the IdP redirect happens after local logout completes.
+    Optional<PSSsoSessionIdentity> ssoIdentity = PSSsoSessionAttributes.read(request);
+    String postLogoutUri = buildPostLogoutUri(request);
+
     HttpSession session = request.getSession(false);
     if (session != null) {
       PSSecurityFilter.logout(
           request, (String) session.getAttribute(IPSHtmlParameters.SYS_SESSIONID));
+    }
+
+    Optional<String> sloRedirect =
+        resolveSloRedirect(resolveSingleLogoutService(), ssoIdentity, postLogoutUri);
+    if (sloRedirect.isPresent()) {
+      response.sendRedirect(sloRedirect.get());
+      return;
     }
 
     // return logout page
@@ -231,6 +248,85 @@ public class PSLoginServlet extends HttpServlet {
    * @param locale BCP-47 tag from {@link #resolveLogoutLocale}; may be {@code null}
    * @return relative href such as {@code login?j_locale=fr-fr}, never {@code null}
    */
+  /**
+   * Absolute post-logout URI for IdP Single Logout redirects (#8981): request-derived
+   * {@code scheme://host[:port]{context}/logout} (proxy proto honored, mirroring the SSO
+   * callback URL derivation).
+   */
+  static String buildPostLogoutUri(HttpServletRequest request) {
+    String scheme = StringUtils.trimToEmpty(request.getHeader("X-Forwarded-Proto"));
+    if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+      scheme = StringUtils.defaultIfBlank(request.getScheme(), "http");
+    }
+    scheme = scheme.toLowerCase(Locale.ROOT);
+    StringBuilder sb = new StringBuilder();
+    sb.append(scheme).append("://").append(StringUtils.defaultString(request.getServerName(), "localhost"));
+    int port = request.getServerPort();
+    boolean defaultPort =
+        ("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443);
+    if (port > 0 && !defaultPort) {
+      sb.append(':').append(port);
+    }
+    sb.append(StringUtils.defaultString(request.getContextPath()));
+    sb.append("/logout");
+    return sb.toString();
+  }
+
+  /** SLO redirect for one stamped SSO identity; empty (plain local logout) on any failure. */
+  static Optional<String> resolveSloRedirect(
+      IPSSsoSingleLogoutService service,
+      Optional<PSSsoSessionIdentity> identity,
+      String postLogoutUri) {
+    if (service == null || identity == null || identity.isEmpty() || StringUtils.isBlank(postLogoutUri)) {
+      return Optional.empty();
+    }
+    try {
+      return service.buildLogoutRedirect(identity.get(), postLogoutUri);
+    } catch (RuntimeException e) {
+      log.debug("SSO SLO redirect unavailable: {}", e.getMessage());
+      return Optional.empty();
+    }
+  }
+
+  /**
+   * SSO_ONLY / break-glass gate for local sign-in (#8981), evaluated only after the caller
+   * has verified credentials. Fail-open (local sign-in allowed) when the policy service is
+   * unavailable — an IdP misconfiguration must never lock local admins out.
+   */
+  static boolean ssoPolicyAllowsLocalSignIn(String userName) {
+    return ssoPolicyAllowsLocalSignIn(resolveLoginPolicyService(), userName);
+  }
+
+  static boolean ssoPolicyAllowsLocalSignIn(IPSSsoLoginPolicyService service, String userName) {
+    if (service == null) {
+      return true;
+    }
+    try {
+      return service.isLocalPasswordAllowedFor(userName);
+    } catch (RuntimeException e) {
+      log.debug("SSO local-login policy unavailable, allowing local sign-in: {}", e.getMessage());
+      return true;
+    }
+  }
+
+  private static IPSSsoLoginPolicyService resolveLoginPolicyService() {
+    try {
+      return PSAuthServiceLocator.getSsoLoginPolicyService();
+    } catch (RuntimeException e) {
+      log.debug("SSO login policy service unavailable: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  private static IPSSsoSingleLogoutService resolveSingleLogoutService() {
+    try {
+      return PSAuthServiceLocator.getSsoSingleLogoutService();
+    } catch (RuntimeException e) {
+      log.debug("SSO single-logout service unavailable: {}", e.getMessage());
+      return null;
+    }
+  }
+
   public static String buildLogoutLoginHref(String locale) {
     String normalized = firstNonBlankLocale(locale);
     if (normalized == null) {
@@ -528,6 +624,18 @@ public class PSLoginServlet extends HttpServlet {
       Subject sub = PSSecurityFilter.verifyPrimaryCredentials(request, uid, pwd);
       PSServletRequestWrapper roleReq = new PSServletRequestWrapper(request, sub);
       String resolvedUser = PSSecurityFilter.extractSubjectUserName(roleReq, sub);
+      // SSO_ONLY policy (#8981): credentials are verified above; under SSO_ONLY only
+      // break-glass admins (Admin role, break-glass enabled) may complete a local sign-in.
+      // Rejection flows through the generic authentication-failure page (no policy leak).
+      String policyUser = StringUtils.isNotBlank(resolvedUser) ? resolvedUser : uid;
+      if (!ssoPolicyAllowsLocalSignIn(policyUser)) {
+        try {
+          PSSystemAuditLogger.loginFailure(request, uid, "SSO_ONLY_LOCAL_PASSWORD_DENIED");
+        } catch (Exception auditEx) {
+          log.debug("SSO_ONLY denial audit skipped: {}", auditEx.getMessage());
+        }
+        throw new LoginException("Local sign-in denied by SSO-only policy");
+      }
       PSLoginPolicyDecision decision =
           PSSecurityFilter.evaluateInteractivePolicy(roleReq, resolvedUser, false);
       String safeRedirect = resolveSafePostLoginRedirect(request, redirect);

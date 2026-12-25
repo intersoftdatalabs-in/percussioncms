@@ -303,6 +303,25 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return out;
   }
 
+  /**
+   * Non-admin internal seam for the login page (#8981): enabled providers of <em>both</em>
+   * types (OIDC + SAML), secrets redacted, sorted by id, so the login page can render a
+   * protocol-correct sign-in button per provider. Disabled providers are never offered.
+   *
+   * @return enabled provider configurations, never {@code null}
+   */
+  public List<SsoIdpConfig> listEnabledProvidersForLogin() {
+    List<SsoIdpConfig> out = new ArrayList<>();
+    for (Map.Entry<String, StoredIdp> e : readRegistry().entrySet()) {
+      StoredIdp stored = e.getValue();
+      if (stored.enabled()) {
+        out.add(toWire(e.getKey(), stored));
+      }
+    }
+    out.sort(Comparator.comparing(SsoIdpConfig::getId, String.CASE_INSENSITIVE_ORDER));
+    return out;
+  }
+
   @Override
   public SsoIdpConfig saveConfig(String id, SsoIdpConfig body) {
     requireAdmin(ADMIN_REQUIRED_WRITE);

@@ -618,6 +618,17 @@ public class PSAuthServlet extends HttpServlet {
             "Your account has no assigned CMS role. Contact your administrator.");
         return;
       }
+      // SSO_ONLY policy (#8981): a passkey is a local credential — under SSO_ONLY only
+      // break-glass admins may complete first-factor passkey sign-in.
+      if (!PSLoginServlet.ssoPolicyAllowsLocalSignIn(userName)) {
+        auditLoginFailure(request, userName, "SSO_ONLY_LOCAL_PASSWORD_DENIED");
+        writeErrorJson(
+            response,
+            HttpServletResponse.SC_FORBIDDEN,
+            "SSO_ONLY_LOCAL_DENIED",
+            "Local sign-in is not available for this account. Use single sign-on.");
+        return;
+      }
       Subject subject = buildSubjectForUser(userName, roles);
       String locale = PSLoginServlet.firstNonBlankLocale(params.get("j_locale"));
       String safeRedirect =

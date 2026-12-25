@@ -8,6 +8,9 @@
 <%@ page import="com.percussion.i18n.PSLocaleLoginSelection" %>
 <%@ page import="com.percussion.i18n.PSLocaleFormat" %>
 <%@ page import="com.percussion.i18n.PSLocaleFormatCatalog" %>
+<%@ page import="com.percussion.services.auth.PSAuthServiceLocator" %>
+<%@ page import="com.percussion.services.auth.sso.IPSSsoLoginPolicyService" %>
+<%@ page import="com.percussion.services.auth.sso.PSSsoLocalLoginPolicy" %>
 <%@ taglib uri="http://www.owasp.org/index.php/Category:OWASP_CSRFGuard_Project/Owasp.CsrfGuard.tld" prefix="csrf" %>
 <%--
   React Login SPA host (product front door).
@@ -132,6 +135,24 @@
 
     // Session-bound CSRF token for public /auth/* POST endpoints (passkey sign-in).
     String authCsrfToken = new PSAuthCsrfGuard().ensureSessionToken(request);
+
+    // SSO_ONLY / break-glass policy for the React login page (#8981). Fail-soft: any
+    // policy-service failure renders the hybrid default (local form offered), so an IdP
+    // misconfiguration can never hide the break-glass admin route. The server still
+    // enforces the policy after credential verification (PSLoginServlet).
+    boolean ssoOnly = false;
+    boolean breakGlassAdminAvailable = true;
+    try {
+        IPSSsoLoginPolicyService ssoPolicy = PSAuthServiceLocator.getSsoLoginPolicyService();
+        PSSsoLocalLoginPolicy localPolicy = ssoPolicy.publicLoginPolicy();
+        if (localPolicy != null) {
+            ssoOnly = localPolicy.ssoOnly();
+            breakGlassAdminAvailable = localPolicy.breakGlassAdminAllowed();
+        }
+    } catch (Exception ignored) {
+        // Hybrid default stands.
+    }
+    boolean breakGlassRoute = "1".equals(request.getParameter("percBreakGlass"));
 %>
 <!DOCTYPE html>
 <html lang="<%= locale %>" dir="<%= textDir %>">
@@ -182,6 +203,9 @@
   "csrfTokenValue":"",
   "authCsrfToken":<%= jsonString(authCsrfToken) %>,
   "formAction":"login",
+  "ssoOnly":<%= ssoOnly %>,
+  "breakGlassAdminAvailable":<%= breakGlassAdminAvailable %>,
+  "breakGlassRoute":<%= breakGlassRoute %>,
   "localeFormat":<%= formatJson.toString() %>
 }</script>
 <div id="perc-login-root" data-testid="perc-login-root"></div>

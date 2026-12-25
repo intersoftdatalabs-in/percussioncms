@@ -181,6 +181,25 @@
   word-break: break-word;
 }
 
+.breakGlassHint {
+  margin-top: 0.75rem;
+  font-size: 0.875rem;
+  color: var(--color-text-muted, #64748b);
+  word-break: break-word;
+}
+
+.ssoOnlyNotice {
+  margin-top: 1rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 6px;
+  background: var(--color-surface-alt, #f5f7fb);
+  border: 1px solid var(--color-border, #d8dee9);
+  color: var(--color-brand-900, #0b224a);
+  font-size: 0.875rem;
+  font-weight: 600;
+  word-break: break-word;
+}
+
 .ssoSection {
   margin-top: 1rem;
   display: flex;

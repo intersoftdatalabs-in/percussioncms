@@ -65,6 +65,23 @@ public interface IPSSsoSamlLoginService {
       throws PSSsoSamlException;
 
   /**
+   * Linking-aware login start (#8981): when {@code linkingUserName} is non-blank, the pending
+   * state records it so the ACS callback links the validated NameID subject to that already
+   * authenticated CMS user instead of signing in as the NameID-mapped user. Defaults to plain
+   * login for back-compat.
+   */
+  default PSSsoSamlLoginStart startLogin(
+      String providerId,
+      String baseUrl,
+      String postLoginRedirect,
+      String locale,
+      String binding,
+      String linkingUserName)
+      throws PSSsoSamlException {
+    return startLogin(providerId, baseUrl, postLoginRedirect, locale, binding);
+  }
+
+  /**
    * Complete a SAML 2.0 login from an ACS callback: verify the XML signature, XXE-safe parse,
    * Destination, Status, Issuer, Conditions, AudienceRestriction, SubjectConfirmationData
    * (Recipient, InResponseTo, NotOnOrAfter), replay protection, then map NameID and attributes to

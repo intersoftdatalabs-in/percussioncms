@@ -18,9 +18,17 @@
 package com.percussion.services.auth.sso;
 
 /**
- * Public sign-in page summary of one enabled OIDC provider (#8979).
+ * Public sign-in page summary of one enabled SSO provider (#8979 OIDC; #8981 adds SAML).
  *
  * @param id stable provider id (safe path/token characters)
  * @param displayName human label shown on the login page button
+ * @param type provider protocol ({@code OIDC} or {@code SAML}); the login page builds the
+ *     protocol-specific login-start href from it. Never {@code null} from production listing.
  */
-public record PSSsoProviderSummary(String id, String displayName) {}
+public record PSSsoProviderSummary(String id, String displayName, String type) {
+
+  /** Back-compat constructor for OIDC-only callers/tests predating the SAML listing (#8981). */
+  public PSSsoProviderSummary(String id, String displayName) {
+    this(id, displayName, "OIDC");
+  }
+}

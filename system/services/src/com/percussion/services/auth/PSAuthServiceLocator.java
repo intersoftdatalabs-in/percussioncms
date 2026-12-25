@@ -27,7 +27,10 @@ import com.percussion.services.auth.policy.IPSAuthPolicyService;
 import com.percussion.services.auth.ratelimit.IPSAuthRateLimiter;
 import com.percussion.services.auth.readiness.IPSAuthReadinessService;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
+import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
+import com.percussion.services.auth.sso.IPSSsoLoginPolicyService;
 import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
+import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
 import com.percussion.services.auth.token.IPSAuthTokenService;
 
 /** Service locator for authentication, MFA, mail, and readiness Spring beans. */
@@ -100,5 +103,26 @@ public final class PSAuthServiceLocator extends PSBaseServiceLocator {
   public static IPSSsoOidcLoginService getSsoOidcLoginService()
       throws PSMissingBeanConfigurationException {
     return (IPSSsoOidcLoginService) getBean("sys_ssoOidcLoginService");
+  }
+
+  /**
+   * SSO account-linking store (#8981). The implementation lives in {@code projects/sitemanage}
+   * and is published in the shared Rhythmyx application context.
+   */
+  public static IPSSsoAccountLinkService getSsoAccountLinkService()
+      throws PSMissingBeanConfigurationException {
+    return (IPSSsoAccountLinkService) getBean("sys_ssoAccountLinkService");
+  }
+
+  /** SSO_ONLY / break-glass local-login policy (#8981); implementation in {@code sitemanage}. */
+  public static IPSSsoLoginPolicyService getSsoLoginPolicyService()
+      throws PSMissingBeanConfigurationException {
+    return (IPSSsoLoginPolicyService) getBean("sys_ssoLoginPolicyService");
+  }
+
+  /** Single Logout redirect builder (#8981); implementation in {@code sitemanage}. */
+  public static IPSSsoSingleLogoutService getSsoSingleLogoutService()
+      throws PSMissingBeanConfigurationException {
+    return (IPSSsoSingleLogoutService) getBean("sys_ssoSingleLogoutService");
   }
 }

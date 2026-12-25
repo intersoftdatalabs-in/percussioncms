@@ -98,6 +98,9 @@ export function readLoginBootstrap(): LoginBootstrap {
         ? raw.formAction
         : "login",
     localeFormat: parseLocaleFormat(raw?.localeFormat),
+    ssoOnly: raw?.ssoOnly === true,
+    breakGlassAdminAvailable: raw?.breakGlassAdminAvailable === true,
+    breakGlassRoute: raw?.breakGlassRoute === true,
   };
 }
 

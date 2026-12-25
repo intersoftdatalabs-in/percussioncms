@@ -39,5 +39,18 @@ public record PSSsoSamlLoginState(
     String relayState,
     String postLoginRedirect,
     String locale,
-    long createdAtEpochMs)
-    implements Serializable {}
+    long createdAtEpochMs,
+    String linkingUserName)
+    implements Serializable {
+
+  /** Back-compat constructor for plain (non-linking) login starts predating #8981. */
+  public PSSsoSamlLoginState(
+      String providerId,
+      String requestId,
+      String relayState,
+      String postLoginRedirect,
+      String locale,
+      long createdAtEpochMs) {
+    this(providerId, requestId, relayState, postLoginRedirect, locale, createdAtEpochMs, null);
+  }
+}

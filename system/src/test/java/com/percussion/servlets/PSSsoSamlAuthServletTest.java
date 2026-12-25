@@ -459,6 +459,64 @@ class PSSsoSamlAuthServletTest {
   }
 
   @Test
+  void logoutRequestParsingExtractsNameIdAndSessionIndex() throws Exception {
+    String xml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            + "<samlp:LogoutRequest xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\""
+            + " xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_1\" Version=\"2.0\">"
+            + "<saml:Issuer>https://idp.example.com/saml</saml:Issuer>"
+            + "<saml:NameID>alice@idp</saml:NameID>"
+            + "<samlp:SessionIndex>sess-9</samlp:SessionIndex></samlp:LogoutRequest>";
+    // Redirect binding: raw-DEFLATE + Base64. POST binding: plain Base64 XML. Both parse.
+    java.util.zip.Deflater deflater = new java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true);
+    deflater.setInput(xml.getBytes(StandardCharsets.UTF_8));
+    deflater.finish();
+    byte[] buf = new byte[512];
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    while (!deflater.finished()) {
+      out.write(buf, 0, deflater.deflate(buf));
+    }
+    deflater.end();
+
+    String[] redirected =
+        PSSsoSamlAuthServlet.parseSamlLogoutRequest(
+            java.util.Base64.getEncoder().encodeToString(out.toByteArray()));
+    assertEquals("alice@idp", redirected[0]);
+    assertEquals("sess-9", redirected[1]);
+
+    String[] posted =
+        PSSsoSamlAuthServlet.parseSamlLogoutRequest(
+            java.util.Base64.getEncoder().encodeToString(xml.getBytes(StandardCharsets.UTF_8)));
+    assertEquals("alice@idp", posted[0]);
+    assertEquals("sess-9", posted[1]);
+
+    // XXE / garbage payloads fail closed to empty identity.
+    String xxe =
+        "<?xml version=\"1.0\"?><!DOCTYPE r [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>"
+            + "<samlp:LogoutRequest xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\">"
+            + "<samlp:NameID>&xxe;</samlp:NameID></samlp:LogoutRequest>";
+    String[] rejected =
+        PSSsoSamlAuthServlet.parseSamlLogoutRequest(
+            java.util.Base64.getEncoder().encodeToString(xxe.getBytes(StandardCharsets.UTF_8)));
+    assertEquals("", rejected[0]);
+  }
+
+  @Test
+  void sloReturnTargetHonorsOnlyInternalRelayState() {
+    MockHttpServletRequest internal = request("GET", "/saml/corp/slo");
+    internal.setParameter("RelayState", "/cm/app/spa.jsp?entry=home");
+    assertEquals("/cm/app/spa.jsp?entry=home", PSSsoSamlAuthServlet.resolveSloReturnTarget(internal));
+
+    MockHttpServletRequest external = request("GET", "/saml/corp/slo");
+    external.setParameter("RelayState", "https://evil.example.com/phish");
+    assertEquals("/login", PSSsoSamlAuthServlet.resolveSloReturnTarget(external));
+
+    MockHttpServletRequest traversal = request("GET", "/saml/corp/slo");
+    traversal.setParameter("RelayState", "/../secret");
+    assertEquals("/login", PSSsoSamlAuthServlet.resolveSloReturnTarget(traversal));
+  }
+
+  @Test
   void providerIdParsingRejectsTraversalAndBadSuffixes() {
     assertEquals("corp", PSSsoSamlAuthServlet.providerIdFromPath("/saml/corp/metadata", "/metadata"));
     assertEquals(null, PSSsoSamlAuthServlet.providerIdFromPath("/saml/../metadata", "/metadata"));

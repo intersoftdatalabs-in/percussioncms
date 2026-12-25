@@ -487,6 +487,51 @@ are created only when **Provision new users on first SSO sign-in (JIT)** is enab
 one CMS role maps. Break-glass local administrator sign-in remains governed by the provider's
 policy toggle.
 
+### Login-page SSO buttons, account linking, break-glass, and single logout
+
+The sign-in page renders one button per **enabled** SSO provider (OIDC and SAML), labeled
+with the provider's display name. Selecting a button starts that provider's handshake
+(`GET /auth/sso/{id}/login` for OIDC, `GET /auth/saml/{id}/login` for SAML) and returns the
+user to the originally requested page after sign-in. If the provider list cannot be loaded,
+the local sign-in form remains available.
+
+**Login policy (`SSO only`) and break-glass.** When any enabled provider uses the
+**SSO only** login policy, the local password form is hidden and local password (and
+first-factor passkey) sign-in is rejected by the server after credential verification —
+except for **break-glass administrators**: users holding the CMS `Admin` role while
+break-glass is enabled. Break-glass is enabled by default and can be turned off per
+provider (**Allow break-glass local admin sign-in**), or overridden for emergencies with
+`auth.sso.breakGlassLocalAdminEnabled=true|false` in `rxconfig/Server/server.properties`
+(the server property wins over provider flags). On the sign-in page, administrators reach
+the local form through the **Local administrator sign-in (break-glass)** button, or directly
+via `/login?percBreakGlass=1`. Without an enabled SSO-only provider (the default `Hybrid`
+policy), local sign-in is unchanged. If SSO configuration is unreadable, sign-in falls back
+to hybrid behavior so administrators are never locked out by an IdP misconfiguration.
+
+**Account linking.** Users can explicitly link an external identity
+(`provider + subject` — the OIDC `sub` or SAML NameID) to their existing CMS account from
+**Profile → Security → Linked identity providers**. Linking starts an IdP handshake from
+the signed-in profile session: the server links the validated subject to that CMS account
+and returns to the profile; no new session is issued for a claim-mapped account. A subject
+already linked to a different CMS account cannot be re-linked. At SSO sign-in, a linked
+subject resolves to its linked CMS account. A link is also recorded automatically when an
+OIDC sign-in carries a **verified** email (`email_verified=true`); an unverified email
+claim never creates a link and never selects an existing account. Unlinking is available
+from the same profile section (with confirmation) and affects only the signed-in user's
+own links. Links persist in `rxconfig/SsoIdp/account-links.json`. Self-service REST:
+`GET /services/sso/account-links` and
+`DELETE /services/sso/account-links/{providerId}?subject=...`.
+
+**Single logout (SLO).** Ending an SSO-authenticated CMS session also ends the IdP
+session when the provider offers it: OIDC providers redirect to their
+`end_session_endpoint` (configured override or discovery) with `id_token_hint` and
+`post_logout_redirect_uri`; SAML providers receive a redirect-binding `LogoutRequest`
+(NameID/SessionIndex) at their configured IdP SLO URL, consistent with the unsigned
+AuthnRequest posture of the SAML login flow. IdP-initiated SAML logout requests to
+`/auth/saml/{providerId}/slo` terminate the receiving browser's CMS session. Local-only
+sign-out (password/passkey sessions, or providers without an SLO endpoint) behaves as
+before and shows the signed-out page.
+
 ## Related
 
 - [Users, roles & security](id:admin-users-roles)

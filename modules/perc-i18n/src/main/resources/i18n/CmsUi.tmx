@@ -28825,6 +28825,37 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.profile.modern@Your account uses directory or single sign-on authentication. Change your password with your identity provider or IT administrator — it cannot be updated from this profile.">
       <tuv xml:lang="en-us"><seg>Your account uses directory or single sign-on authentication. Change your password with your identity provider or IT administrator — it cannot be updated from this profile.</seg></tuv>
     <tuv xml:lang="hi"><seg>आपका खाता निर्देशिका या एकल साइन-ऑन प्रमाणीकरण का उपयोग करता है। अपने पहचान प्रदाता या आईटी व्यवस्थापक के साथ अपना पासवर्ड बदलें - इसे इस प्रोफ़ाइल से अपडेट नहीं किया जा सकता है।</seg></tuv><tuv xml:lang="bn"><seg>আপনার অ্যাকাউন্ট ডিরেক্টরি বা একক সাইন-অন প্রমাণীকরণ ব্যবহার করে। আপনার পরিচয় প্রদানকারী বা আইটি অ্যাডমিনিস্ট্রেটরের সাথে আপনার পাসওয়ার্ড পরিবর্তন করুন — এটি এই প্রোফাইল থেকে আপডেট করা যাবে না।</seg></tuv><tuv xml:lang="te"><seg>మీ ఖాతా డైరెక్టరీ లేదా సింగిల్ సైన్-ఆన్ ప్రమాణీకరణను ఉపయోగిస్తుంది. మీ గుర్తింపు ప్రదాత లేదా IT అడ్మినిస్ట్రేటర్‌తో మీ పాస్‌వర్డ్‌ను మార్చండి - ఈ ప్రొఫైల్ నుండి ఇది నవీకరించబడదు.</seg></tuv><tuv xml:lang="tr"><seg>Hesabınız dizin veya tek oturum açma kimlik doğrulamasını kullanıyor. Şifrenizi kimlik sağlayıcınız veya BT yöneticinizle değiştirin; şifreniz bu profilden güncellenemez.</seg></tuv><tuv xml:lang="es"><seg>Su cuenta utiliza directorio o autenticación de inicio de sesión único. Cambie su contraseña con su proveedor de identidad o administrador de TI; no se puede actualizar desde este perfil.</seg></tuv><tuv xml:lang="fr"><seg>Votre compte utilise l'authentification par annuaire ou par authentification unique. Modifiez votre mot de passe avec votre fournisseur d'identité ou votre administrateur informatique : il ne peut pas être mis à jour à partir de ce profil.</seg></tuv><tuv xml:lang="de"><seg>Ihr Konto verwendet eine Verzeichnis- oder Single-Sign-On-Authentifizierung. Ändern Sie Ihr Passwort bei Ihrem Identitätsanbieter oder IT-Administrator – es kann von diesem Profil aus nicht aktualisiert werden.</seg></tuv><tuv xml:lang="zh-cn"><seg>您的帐户使用目录或单点登录身份验证。请与您的身份提供商或 IT 管理员一起更改您的密码 - 无法从此配置文件中更新密码。</seg></tuv><tuv xml:lang="ar"><seg>يستخدم حسابك مصادقة الدليل أو تسجيل الدخول الأحادي. قم بتغيير كلمة المرور الخاصة بك باستخدام موفر الهوية أو مسؤول تكنولوجيا المعلومات - لا يمكن تحديثها من ملف التعريف هذا.</seg></tuv><tuv xml:lang="he"><seg>החשבון שלך משתמש באימות ספרייה או כניסה יחידה. שנה את הסיסמה שלך עם ספק הזהות שלך או עם מנהל ה-IT - לא ניתן לעדכן אותה מהפרופיל הזה.</seg></tuv><tuv xml:lang="it"><seg>Il tuo account utilizza la directory o l'autenticazione Single Sign-On. Cambia la tua password con il tuo provider di identità o amministratore IT: non può essere aggiornata da questo profilo.</seg></tuv><tuv xml:lang="ja-jp"><seg>アカウントではディレクトリ認証またはシングル サインオン認証が使用されます。 ID プロバイダーまたは IT 管理者に相談してパスワードを変更します。このプロファイルからは更新できません。</seg></tuv><tuv xml:lang="nb"><seg>Kontoen din bruker katalog- eller enkel påloggingsautentisering. Endre passordet ditt med din identitetsleverandør eller IT-administrator – det kan ikke oppdateres fra denne profilen.</seg></tuv><tuv xml:lang="nl"><seg>Uw account maakt gebruik van directory- of eenmalige aanmeldingsverificatie. Wijzig uw wachtwoord bij uw identiteitsprovider of IT-beheerder. Het kan niet worden bijgewerkt vanuit dit profiel.</seg></tuv><tuv xml:lang="pl"><seg>Twoje konto korzysta z uwierzytelniania katalogowego lub pojedynczego logowania. Zmień hasło u swojego dostawcy tożsamości lub administratora IT — nie można go zaktualizować z poziomu tego profilu.</seg></tuv><tuv xml:lang="pt"><seg>Sua conta usa autenticação de diretório ou logon único. Altere sua senha com seu provedor de identidade ou administrador de TI — ela não pode ser atualizada neste perfil.</seg></tuv><tuv xml:lang="ru"><seg>В вашей учетной записи используется аутентификация по каталогу или единый вход. Измените свой пароль у своего поставщика удостоверений или у ИТ-администратора — его невозможно обновить из этого профиля.</seg></tuv><tuv xml:lang="sv"><seg>Ditt konto använder katalog- eller enkel inloggningsautentisering. Ändra ditt lösenord med din identitetsleverantör eller IT-administratör – det kan inte uppdateras från den här profilen.</seg></tuv><tuv xml:lang="zh-tw"><seg>您的帳戶使用目錄或單點登入身份驗證。請與您的身份提供商或 IT 管理員一起更改您的密碼 - 無法從此配置檔案中更新密碼。</seg></tuv><tuv xml:lang="uk"><seg>Ваш обліковий запис використовує автентифікацію за каталогом або систему єдиного входу. Змініть свій пароль у свого постачальника ідентифікаційної інформації або ІТ-адміністратора — його неможливо оновити з цього профілю.</seg></tuv><tuv xml:lang="lou"><seg>To account uses directory oswa single sign-on authentication. Change to mo d pas épi to identity provider oswa IT administrator — li cannot été miz a jou dépi sa-a profile.</seg></tuv></tu>
+    <!-- SSO account linking (#8981) — en-us source + lou -->
+    <tu tuid="perc.ui.profile.modern@Linked identity providers">
+      <tuv xml:lang="en-us"><seg>Linked identity providers</seg></tuv>
+    <tuv xml:lang="lou"><seg>Founisè idantite ki lye yo</seg></tuv></tu>
+    <tu tuid="perc.ui.profile.modern@Connect your identity-provider account to this CMS account, or remove a connection. Linking starts from this page and requires you to sign in at the provider.">
+      <tuv xml:lang="en-us"><seg>Connect your identity-provider account to this CMS account, or remove a connection. Linking starts from this page and requires you to sign in at the provider.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Konekte kont founisè idantite ou a ak kont CMS sa a, oswa retire yon koneksyon. Liyaj la kòmanse sou paj sa a epi li mande ou konekte kay founisè a.</seg></tuv></tu>
+    <tu tuid="perc.ui.profile.modern@Loading linked providers…">
+      <tuv xml:lang="en-us"><seg>Loading linked providers…</seg></tuv>
+    <tuv xml:lang="lou"><seg>N ap chaje founisè ki lye yo…</seg></tuv></tu>
+    <tu tuid="perc.ui.profile.modern@Could not load your linked identity providers.">
+      <tuv xml:lang="en-us"><seg>Could not load your linked identity providers.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Pa t ka chaje founisè idantite ki lye ou yo.</seg></tuv></tu>
+    <tu tuid="perc.ui.profile.modern@No identity provider is linked to this account yet.">
+      <tuv xml:lang="en-us"><seg>No identity provider is linked to this account yet.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Okenn founisè idantite poko lye ak kont sa a.</seg></tuv></tu>
+    <tu tuid="perc.ui.profile.modern@Link">
+      <tuv xml:lang="en-us"><seg>Link</seg></tuv>
+    <tuv xml:lang="lou"><seg>Lye</seg></tuv></tu>
+    <tu tuid="perc.ui.profile.modern@Unlink">
+      <tuv xml:lang="en-us"><seg>Unlink</seg></tuv>
+    <tuv xml:lang="lou"><seg>Deliye</seg></tuv></tu>
+    <tu tuid="perc.ui.profile.modern@Confirm unlink">
+      <tuv xml:lang="en-us"><seg>Confirm unlink</seg></tuv>
+    <tuv xml:lang="lou"><seg>Konfime delyaj</seg></tuv></tu>
+    <tu tuid="perc.ui.profile.modern@Unable to update your linked identity providers. Try again.">
+      <tuv xml:lang="en-us"><seg>Unable to update your linked identity providers. Try again.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Pa ka mete ajou founisè ki lye ou yo. Eseye ankò.</seg></tuv></tu>
+    <tu tuid="perc.ui.profile.modern@Linked {0}">
+      <tuv xml:lang="en-us"><seg>Linked {0}</seg></tuv>
+    <tuv xml:lang="lou"><seg>Lye {0}</seg></tuv></tu>
     <!-- Security Audit Log Admin UI (Phase 4 / #2619) — en-us source + lou -->
     <tu tuid="perc.ui.admin@System Tools">
       <tuv xml:lang="en-us"><seg>System Tools</seg></tuv>
@@ -37997,6 +38028,15 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.login.modern@Too many failed sign-in attempts. Your account is temporarily locked. Try again later or use your password.">
       <tuv xml:lang="en-us"><seg>Too many failed sign-in attempts. Your account is temporarily locked. Try again later or use your password.</seg></tuv>
     <tuv xml:lang="lou"><seg>Twòp tantativ koneksyon ki echwe. Kont ou a fèmen tanporèman. Eseye pi ta oswa sèvi ak modpas ou.</seg></tuv></tu>
+    <tu tuid="perc.ui.login.modern@This system uses single sign-on. Use one of the sign-in options above.">
+      <tuv xml:lang="en-us"><seg>This system uses single sign-on. Use one of the sign-in options above.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Sistèm sa a sèvi ak koneksyon senkronize. Sèvi ak youn nan opsyon koneksyon ki pi wo yo.</seg></tuv></tu>
+    <tu tuid="perc.ui.login.modern@Local administrator sign-in (break-glass)">
+      <tuv xml:lang="en-us"><seg>Local administrator sign-in (break-glass)</seg></tuv>
+    <tuv xml:lang="lou"><seg>Koneksyon administratè lokal (ijans)</seg></tuv></tu>
+    <tu tuid="perc.ui.login.modern@For administrators only, when single sign-on is unavailable.">
+      <tuv xml:lang="en-us"><seg>For administrators only, when single sign-on is unavailable.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Pou administratè yo sèlman, lè koneksyon senkronize a pa disponib.</seg></tuv></tu>
     <tu tuid="perc.ui.contentBrowser@Cancel">
       <tuv xml:lang="en-us"><seg>Cancel</seg></tuv>
     <tuv xml:lang="lou"><seg>Anulé</seg></tuv>
