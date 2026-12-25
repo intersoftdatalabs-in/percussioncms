@@ -93,6 +93,23 @@ public final class SsoSamlTestSupport {
           + certificateBase64()
           + "\n-----END CERTIFICATE-----";
     }
+
+    public String privateKeyPkcs8Base64() {
+      return Base64.getEncoder().encodeToString(privateKey.getEncoded());
+    }
+
+    public String privateKeyPkcs8Pem() {
+      String dashes = "-----";
+      return dashes
+          + "BEGIN PRIVATE KEY"
+          + dashes
+          + "\n"
+          + privateKeyPkcs8Base64()
+          + "\n"
+          + dashes
+          + "END PRIVATE KEY"
+          + dashes;
+    }
   }
 
   public static KeyMaterial newKeyMaterial() throws Exception {

@@ -17,27 +17,46 @@
 package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
+import com.percussion.services.auth.sso.SsoSamlTestSupport;
+import com.percussion.services.auth.sso.SsoSamlTestSupport.KeyMaterial;
 import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.Signature;
 import java.util.Base64;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.Inflater;
+import javax.xml.crypto.dsig.CanonicalizationMethod;
+import javax.xml.crypto.dsig.DigestMethod;
+import javax.xml.crypto.dsig.Reference;
+import javax.xml.crypto.dsig.SignedInfo;
+import javax.xml.crypto.dsig.Transform;
+import javax.xml.crypto.dsig.XMLSignature;
+import javax.xml.crypto.dsig.XMLSignatureFactory;
+import javax.xml.crypto.dsig.dom.DOMSignContext;
+import javax.xml.crypto.dsig.spec.C14NMethodParameterSpec;
+import javax.xml.crypto.dsig.spec.TransformParameterSpec;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
 
 /** Single Logout redirect building: OIDC end-session + SAML LogoutRequest (#8981). */
 @Tag("UnitTest")
@@ -95,16 +114,74 @@ class SsoSingleLogoutServiceTest {
     adaptor.saveConfig(id, body);
   }
 
-  private void saveSaml(String id, String sloServiceUrl) {
+  private SsoIdpConfig samlBody(String sloServiceUrl) {
     SsoIdpConfig body = new SsoIdpConfig();
     body.setType(SsoProviderType.SAML);
-    body.setDisplayName(id);
+    body.setDisplayName("corp");
     body.setEnabled(true);
     body.setEntityId("https://idp.example.com/saml");
     body.setSsoServiceUrl("https://idp.example.com/saml/sso");
     body.setSloServiceUrl(sloServiceUrl);
     body.setIdpCertificate("unused-for-slo");
+    return body;
+  }
+
+  private void saveSaml(String id, String sloServiceUrl) {
+    SsoIdpConfig body = samlBody(sloServiceUrl);
+    body.setDisplayName(id);
     adaptor.saveConfig(id, body);
+  }
+
+  private void saveSamlWithIdpCertificate(String id, String sloServiceUrl, String idpCertificatePem) {
+    SsoIdpConfig body = samlBody(sloServiceUrl);
+    body.setDisplayName(id);
+    body.setIdpCertificate(idpCertificatePem);
+    adaptor.saveConfig(id, body);
+  }
+
+  private static String urlEncode(String value) {
+    return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+  }
+
+  private static String signIdpRedirectQuery(KeyMaterial idpKey, String baseQuery) throws Exception {
+    String sigAlg = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
+    String signedInput = baseQuery + "&SigAlg=" + urlEncode(sigAlg);
+    Signature signer = Signature.getInstance("SHA256withRSA");
+    signer.initSign(idpKey.privateKey);
+    signer.update(signedInput.getBytes(StandardCharsets.US_ASCII));
+    return signedInput
+        + "&Signature="
+        + urlEncode(Base64.getEncoder().encodeToString(signer.sign()));
+  }
+
+  private static String signLogoutRequestXml(String xml, String requestId, KeyMaterial idpKey)
+      throws Exception {
+    Document doc = SsoSamlTestSupport.parseXml(xml);
+    Element root = doc.getDocumentElement();
+    XMLSignatureFactory factory = XMLSignatureFactory.getInstance("DOM");
+    Reference reference =
+        factory.newReference(
+            "#" + requestId,
+            factory.newDigestMethod(DigestMethod.SHA256, null),
+            List.of(
+                factory.newTransform(Transform.ENVELOPED, (TransformParameterSpec) null),
+                factory.newTransform(
+                    CanonicalizationMethod.EXCLUSIVE, (TransformParameterSpec) null)),
+            null,
+            null);
+    SignedInfo signedInfo =
+        factory.newSignedInfo(
+            factory.newCanonicalizationMethod(
+                CanonicalizationMethod.EXCLUSIVE, (C14NMethodParameterSpec) null),
+            factory.newSignatureMethod("http://www.w3.org/2001/04/xmldsig-more#rsa-sha256", null),
+            List.of(reference));
+    XMLSignature signature = factory.newXMLSignature(signedInfo, null);
+    DOMSignContext signContext = new DOMSignContext(idpKey.privateKey, root);
+    signContext.setDefaultNamespacePrefix("ds");
+    signContext.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
+    signContext.setIdAttributeNS(root, null, "ID");
+    signature.sign(signContext);
+    return SsoSamlTestSupport.serialize(doc);
   }
 
   private static String queryParam(String url, String name) {
@@ -213,12 +290,168 @@ class SsoSingleLogoutServiceTest {
     assertTrue(redirect.isPresent());
     assertTrue(redirect.get().startsWith("https://idp.example.com/saml/slo?"));
     assertEquals(POST_LOGOUT, queryParam(redirect.get(), "RelayState"));
+    assertNull(queryParam(redirect.get(), "SigAlg"));
+    assertNull(queryParam(redirect.get(), "Signature"));
     String xml = inflateBase64(queryParam(redirect.get(), "SAMLRequest"));
     assertTrue(xml.contains("<samlp:LogoutRequest"), xml);
     assertTrue(xml.contains("Destination=\"https://idp.example.com/saml/slo\""), xml);
     assertTrue(xml.contains("<saml:Issuer>https://cms.example.com/Rhythmyx/auth/saml/corp</saml:Issuer>"), xml);
     assertTrue(xml.contains(">alice@idp</saml:NameID>"), xml);
     assertTrue(xml.contains("<samlp:SessionIndex>sess-9</samlp:SessionIndex>"), xml);
+  }
+
+  @Test
+  void samlLogoutRequestSignedWhenSpSigningConfigured() throws Exception {
+    KeyMaterial spKey = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body = samlBody("https://idp.example.com/saml/slo");
+    body.setSigningCertificate(spKey.certificatePem());
+    body.setSigningPrivateKey(spKey.privateKeyPkcs8Pem());
+    adaptor.saveConfig("corp-signed", body);
+
+    Optional<String> redirect =
+        service.buildLogoutRedirect(
+            new PSSsoSessionIdentity("corp-signed", "SAML", "alice@idp", "sess-9", null),
+            POST_LOGOUT);
+
+    assertTrue(redirect.isPresent());
+    String rawQuery = URI.create(redirect.get()).getRawQuery();
+    assertEquals(SamlSpSigner.SIGALG_RSA_SHA256, queryParam(redirect.get(), "SigAlg"));
+    String signature = queryParam(redirect.get(), "Signature");
+    assertTrue(signature != null && !signature.isBlank());
+    int marker = rawQuery.indexOf("&Signature=");
+    assertTrue(marker > 0);
+    String signedInput = rawQuery.substring(0, marker);
+    Signature verifier = Signature.getInstance("SHA256withRSA");
+    verifier.initVerify(spKey.certificate.getPublicKey());
+    verifier.update(signedInput.getBytes(StandardCharsets.US_ASCII));
+    assertTrue(verifier.verify(Base64.getDecoder().decode(signature)));
+    String xml = inflateBase64(queryParam(redirect.get(), "SAMLRequest"));
+    assertTrue(xml.contains(">alice@idp</saml:NameID>"), xml);
+  }
+
+  @Test
+  void samlLogoutSigningFailureYieldsLocalLogoutOnly() {
+    SsoIdpConfig body = samlBody("https://idp.example.com/saml/slo");
+    body.setSigningCertificate("not-a-cert");
+    body.setSigningPrivateKey("not-a-key");
+    adaptor.saveConfig("corp-broken", body);
+
+    Optional<String> redirect =
+        service.buildLogoutRedirect(
+            new PSSsoSessionIdentity("corp-broken", "SAML", "alice@idp", "sess-9", null),
+            POST_LOGOUT);
+    assertTrue(redirect.isEmpty());
+  }
+
+  @Test
+  void verifySamlLogoutRequestAcceptsValidSignedRedirectBinding() throws Exception {
+    KeyMaterial idpKey = SsoSamlTestSupport.newKeyMaterial();
+    saveSamlWithIdpCertificate("corp", "https://idp.example.com/saml/slo", idpKey.certificatePem());
+    String sloUrl = "https://cms.example.com/Rhythmyx/auth/saml/corp/slo";
+    String xml =
+        SsoSingleLogoutService.buildSamlLogoutRequestXml(
+            "_logout1234567890abcdefgh",
+            "2026-12-25T00:00:00Z",
+            sloUrl,
+            "https://idp.example.com/saml",
+            "alice@idp",
+            "sess-9");
+    String baseQuery =
+        "SAMLRequest="
+            + urlEncode(SsoSingleLogoutService.deflateAndBase64(xml))
+            + "&RelayState=relay-state";
+    String signedQuery = signIdpRedirectQuery(idpKey, baseQuery);
+
+    Optional<PSSsoSamlLogoutIdentity> identity =
+        service.verifySamlLogoutRequest("corp", null, signedQuery, "https://cms.example.com/Rhythmyx");
+
+    assertTrue(identity.isPresent());
+    assertEquals("corp", identity.get().providerId());
+    assertEquals("alice@idp", identity.get().nameId());
+    assertEquals("sess-9", identity.get().sessionIndex());
+  }
+
+  @Test
+  void verifySamlLogoutRequestRejectsUnsignedTamperedOrWrongKeyRequests() throws Exception {
+    KeyMaterial idpKey = SsoSamlTestSupport.newKeyMaterial();
+    KeyMaterial otherKey = SsoSamlTestSupport.newKeyMaterial();
+    saveSamlWithIdpCertificate("corp", "https://idp.example.com/saml/slo", idpKey.certificatePem());
+    String sloUrl = "https://cms.example.com/Rhythmyx/auth/saml/corp/slo";
+    String xml =
+        SsoSingleLogoutService.buildSamlLogoutRequestXml(
+            "_logout1234567890abcdefgh",
+            "2026-12-25T00:00:00Z",
+            sloUrl,
+            "https://idp.example.com/saml",
+            "alice@idp",
+            "sess-9");
+    String baseQuery =
+        "SAMLRequest="
+            + urlEncode(SsoSingleLogoutService.deflateAndBase64(xml))
+            + "&RelayState=relay-state";
+    String signedQuery = signIdpRedirectQuery(idpKey, baseQuery);
+    String tampered = signedQuery.replace("RelayState=relay-state", "RelayState=other-state");
+
+    assertTrue(
+        service
+            .verifySamlLogoutRequest("corp", null, baseQuery, "https://cms.example.com/Rhythmyx")
+            .isEmpty(),
+        "unsigned redirect request must not verify");
+    assertTrue(
+        service
+            .verifySamlLogoutRequest(
+                "corp", null, signIdpRedirectQuery(otherKey, baseQuery), "https://cms.example.com/Rhythmyx")
+            .isEmpty(),
+        "signature from an unknown key must not verify");
+    assertTrue(
+        service
+            .verifySamlLogoutRequest("corp", null, tampered, "https://cms.example.com/Rhythmyx")
+            .isEmpty(),
+        "tampered signed query must not verify");
+  }
+
+  @Test
+  void verifySamlLogoutRequestAcceptsSignedPostBindingXml() throws Exception {
+    KeyMaterial idpKey = SsoSamlTestSupport.newKeyMaterial();
+    saveSamlWithIdpCertificate("corp", "https://idp.example.com/saml/slo", idpKey.certificatePem());
+    String sloUrl = "https://cms.example.com/Rhythmyx/auth/saml/corp/slo";
+    String xml =
+        SsoSingleLogoutService.buildSamlLogoutRequestXml(
+            "_logout1234567890abcdefgh",
+            "2026-12-25T00:00:00Z",
+            sloUrl,
+            "https://idp.example.com/saml",
+            "alice@idp",
+            "sess-9");
+    String signedXml = signLogoutRequestXml(xml, "_logout1234567890abcdefgh", idpKey);
+    String base64 = Base64.getEncoder().encodeToString(signedXml.getBytes(StandardCharsets.UTF_8));
+
+    Optional<PSSsoSamlLogoutIdentity> identity =
+        service.verifySamlLogoutRequest("corp", base64, null, "https://cms.example.com/Rhythmyx");
+
+    assertTrue(identity.isPresent());
+    assertEquals("alice@idp", identity.get().nameId());
+    assertEquals("sess-9", identity.get().sessionIndex());
+
+    String unsignedBase64 =
+        Base64.getEncoder().encodeToString(xml.getBytes(StandardCharsets.UTF_8));
+    assertTrue(
+        service
+            .verifySamlLogoutRequest(
+                "corp", unsignedBase64, null, "https://cms.example.com/Rhythmyx")
+            .isEmpty(),
+        "unsigned POST LogoutRequest must not verify");
+    String tamperedSigned =
+        signedXml.replace(">alice@idp</saml:NameID>", ">bob@idp</saml:NameID>");
+    String tamperedBase64 =
+        Base64.getEncoder()
+            .encodeToString(tamperedSigned.getBytes(StandardCharsets.UTF_8));
+    assertTrue(
+        service
+            .verifySamlLogoutRequest(
+                "corp", tamperedBase64, null, "https://cms.example.com/Rhythmyx")
+            .isEmpty(),
+        "tampered signed LogoutRequest must not verify");
   }
 
   @Test

@@ -217,7 +217,10 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         .append("\" entityID=\"")
         .append(escapeXml(endpoints.entityId()))
         .append("\">\n");
-    sb.append("  <md:SPSSODescriptor AuthnRequestsSigned=\"false\" WantAssertionsSigned=\"true\"")
+    String authnRequestsSigned = hasSpSigningPair(cfg) ? "true" : "false";
+    sb.append("  <md:SPSSODescriptor AuthnRequestsSigned=\"")
+        .append(authnRequestsSigned)
+        .append("\" WantAssertionsSigned=\"true\"")
         .append(" protocolSupportEnumeration=\"")
         .append(NS_SAML_PROTOCOL)
         .append("\">\n");
@@ -296,14 +299,28 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       throw new PSSsoSamlException(ErrorCode.INVALID_BINDING, "Unsupported SAML binding");
     }
 
+    SamlSpSigner spSigner = resolveSpSigner(cfg);
+
     String requestId = "_" + randomToken(24);
     String relayState = randomToken(32);
     String issueInstant = clock.instant().toString();
     String authnRequest =
         buildAuthnRequestXml(requestId, issueInstant, ssoUrl, endpoints);
 
-    String redirect = postBinding ? null : buildRedirectUrl(ssoUrl, authnRequest, relayState);
-    String html = postBinding ? buildPostFormHtml(ssoUrl, authnRequest, relayState) : null;
+    String redirect = null;
+    String html = null;
+    try {
+      if (postBinding) {
+        String postXml =
+            spSigner == null ? authnRequest : spSigner.signAuthnRequestXml(authnRequest);
+        html = buildPostFormHtml(ssoUrl, postXml, relayState);
+      } else {
+        redirect = buildRedirectUrl(ssoUrl, authnRequest, relayState, spSigner);
+      }
+    } catch (RuntimeException e) {
+      throw new PSSsoSamlException(
+          ErrorCode.CONFIG_ERROR, "SAML AuthnRequest signing failed", e);
+    }
     PSSsoSamlLoginState state =
         new PSSsoSamlLoginState(
             cfg.getId(),
@@ -552,14 +569,33 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   }
 
   private static String buildRedirectUrl(
-      String ssoUrl, String authnRequestXml, String relayState) {
+      String ssoUrl, String authnRequestXml, String relayState, SamlSpSigner spSigner) {
     String encodedRequest =
         URLEncoder.encode(deflateAndBase64(authnRequestXml), StandardCharsets.UTF_8)
             .replace("+", "%20");
     String encodedRelay =
         URLEncoder.encode(relayState, StandardCharsets.UTF_8).replace("+", "%20");
     String separator = ssoUrl.indexOf('?') >= 0 ? "&" : "?";
-    return ssoUrl + separator + "SAMLRequest=" + encodedRequest + "&RelayState=" + encodedRelay;
+    String query = "SAMLRequest=" + encodedRequest + "&RelayState=" + encodedRelay;
+    if (spSigner != null) {
+      query = spSigner.appendRedirectSignature(query);
+    }
+    return ssoUrl + separator + query;
+  }
+
+  private static boolean hasSpSigningPair(SsoIdpConfig cfg) {
+    return StringUtils.isNotBlank(cfg.getSigningCertificate())
+        && Boolean.TRUE.equals(cfg.getSigningPrivateKeyConfigured());
+  }
+
+  /** Resolve the SP request signer; {@code null} keeps the unsigned posture when unconfigured. */
+  private SamlSpSigner resolveSpSigner(SsoIdpConfig cfg) throws PSSsoSamlException {
+    try {
+      return SamlSpSigner.resolveForProvider(cfg, configAdaptor);
+    } catch (IllegalArgumentException e) {
+      throw new PSSsoSamlException(
+          ErrorCode.CONFIG_ERROR, "SP signing key pair is not usable", e);
+    }
   }
 
   private static String deflateAndBase64(String xml) {
