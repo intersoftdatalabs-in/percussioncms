@@ -326,6 +326,11 @@ public class PSEditorNZMessagesTmxParityTest {
    * character that cannot be saved.} corrected by #9028 (residual of #9017/#9022): "character"
    * is a text character, so zh-cn uses 字符 and zh-tw uses 字元 (consistent with the #9022
    * "That choice" fix), never 角色 (role/persona) or 拯救 (rescue for "cannot be saved").
+   *
+   * <p>#9049 (residual of #9028) extends the same pin to ar/bn/hi/ja-jp/te on that TU,
+   * aligning each to the text-character/save sense of the sibling {@code That text ...}
+   * key: ar حرف not شخصية, bn অক্ষর not চরিত্র, hi वर्ण/सहेजा not चरित्र/बचाया, ja-jp
+   * 保存できない文字 not 救えないキャラクター, te అక్షరం not పాత్రను.
    */
   private static final Map<String, Map<String, String>> PINNED_SENSE =
       Map.ofEntries(
@@ -356,6 +361,11 @@ public class PSEditorNZMessagesTmxParityTest {
           Map.entry(
               "perc.ui.editor@That community contains a character that cannot be saved.",
               Map.ofEntries(
+                  Map.entry("ar", "يحتوي هذا المجتمع على حرف لا يمكن حفظه."),
+                  Map.entry("bn", "সেই সম্প্রদায়টিতে একটি অক্ষর রয়েছে যা সংরক্ষণ করা যাবে না।"),
+                  Map.entry("hi", "उस समुदाय में एक ऐसा वर्ण है जिसे सहेजा नहीं जा सकता."),
+                  Map.entry("ja-jp", "そのコミュニティには保存できない文字が含まれています。"),
+                  Map.entry("te", "ఆ సంఘంలో సేవ్ చేయలేని అక్షరం ఉంది."),
                   Map.entry("zh-cn", "该社区包含无法保存的字符。"),
                   Map.entry("zh-tw", "該社區包含無法保存的字元。"))));
 
@@ -575,7 +585,8 @@ public class PSEditorNZMessagesTmxParityTest {
     }
     assertTrue(
         offenders.isEmpty(),
-        "CmsUi.tmx perc.ui.editor product-sense pins failed (#8993, #9028): " + offenders);
+        "CmsUi.tmx perc.ui.editor product-sense pins failed (#8993, #9028, #9049): "
+            + offenders);
   }
 
   /**
