@@ -35,6 +35,7 @@
  * survives a trip to Layout or Style and back.</p>
  */
 
+import { isExplorerPageType } from "../editor/pageTemplates";
 import {
   AUTOSAVE_STORAGE_KEY_PREFIX,
   type AutosaveStorage,
@@ -78,29 +79,72 @@ export function assemblyEditorModeFromParam(
   return isAssemblyEditorMode(raw) ? raw : "content";
 }
 
+/**
+ * Modes offered for an item (spec 998 FR-011 / T021, #8970). Layout and
+ * Style edit page-level regions/CSS overrides, so only CM1 page items get
+ * all three modes; non-page Rhythmyx items (assets, snippets, generic
+ * content types) keep Content and Layout (slot authoring) but never the
+ * page-only Style tab. While the item's content type is still unknown the
+ * full tab set stays available (no flash on load).
+ */
+export function availableAssemblyEditorModes(
+  contentType: string | null | undefined,
+): readonly AssemblyEditorMode[] {
+  const type = String(contentType ?? "").trim();
+  if (!type) {
+    return ASSEMBLY_EDITOR_MODES;
+  }
+  return isExplorerPageType(type)
+    ? ASSEMBLY_EDITOR_MODES
+    : (["content", "layout"] as const);
+}
+
+/**
+ * Coerce a requested mode onto the modes the item supports: a deep link to
+ * {@code ?mode=style} for a non-page item lands on Content instead of an
+ * unavailable page-style panel.
+ */
+export function normalizeAssemblyEditorModeForItem(
+  mode: AssemblyEditorMode,
+  contentType: string | null | undefined,
+): AssemblyEditorMode {
+  const available = availableAssemblyEditorModes(contentType);
+  return available.includes(mode) ? mode : "content";
+}
+
+/** Next mode for tablist arrow/Home/End travel within {@code modes}. */
+export function assemblyEditorModeForTabKeyIn(
+  current: AssemblyEditorMode,
+  key: string,
+  modes: readonly AssemblyEditorMode[],
+): AssemblyEditorMode {
+  const available = modes.length > 0 ? modes : ASSEMBLY_EDITOR_MODES;
+  const index = available.indexOf(current);
+  const at = index < 0 ? 0 : index;
+  switch (key) {
+    case "ArrowRight":
+      return available[
+        (at + 1) % available.length
+      ] as AssemblyEditorMode;
+    case "ArrowLeft":
+      return available[
+        (at + available.length - 1) % available.length
+      ] as AssemblyEditorMode;
+    case "Home":
+      return available[0] as AssemblyEditorMode;
+    case "End":
+      return available[available.length - 1] as AssemblyEditorMode;
+    default:
+      return current;
+  }
+}
+
 /** Next mode for tablist arrow/Home/End travel; other keys keep the mode. */
 export function assemblyEditorModeForTabKey(
   current: AssemblyEditorMode,
   key: string,
 ): AssemblyEditorMode {
-  const index = ASSEMBLY_EDITOR_MODES.indexOf(current);
-  const at = index < 0 ? 0 : index;
-  switch (key) {
-    case "ArrowRight":
-      return ASSEMBLY_EDITOR_MODES[
-        (at + 1) % ASSEMBLY_EDITOR_MODES.length
-      ] as AssemblyEditorMode;
-    case "ArrowLeft":
-      return ASSEMBLY_EDITOR_MODES[
-        (at + ASSEMBLY_EDITOR_MODES.length - 1) % ASSEMBLY_EDITOR_MODES.length
-      ] as AssemblyEditorMode;
-    case "Home":
-      return "content";
-    case "End":
-      return "style";
-    default:
-      return current;
-  }
+  return assemblyEditorModeForTabKeyIn(current, key, ASSEMBLY_EDITOR_MODES);
 }
 
 /**

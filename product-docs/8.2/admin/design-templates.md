@@ -310,6 +310,19 @@ releases it (unlocked or stolen lock is **409**). Success and validation errors 
 the editor. Use **Templates** to return to the library. **Delete** on the editor asks
 for confirmation, then returns you to the refreshed library.
 
+The header also shows the template's **Output format** (Page, Global,
+Snippet, Binary, or Database), and the editor routes by template class:
+
+- **Snippet** and **Velocity** templates edit template source, JEXL
+  bindings, assembler, and slots in this source editor.
+- **Binary** templates show a note in place of the source box: binary
+  output is assembled from the `$sys.binary` and `$sys.mimetype` bindings,
+  so there is no text source to edit, and saving bindings never overwrites
+  the stored binary template source.
+- **Page** and **Global** templates belong to the layout-template family —
+  the visual layout editor is in **Page templates** below — while this
+  source editor still opens them for assembler, bindings, and slots.
+
 ### Slot-mapping validation errors
 
 Before the PUT, the editor validates each mapped slot row and reports problems

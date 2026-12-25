@@ -37,8 +37,8 @@ import { message } from "../i18n/message";
 import { itemPublishPaths } from "../publishing/itemPublishPaths";
 import { mapPublishResponse } from "../publishing/publishActions";
 import type { EditorHostMode } from "./editorHostUrl";
+import { classifyContentItem } from "./itemTemplateRouting";
 import { EDITOR_MSG } from "./messages";
-import { isExplorerPageType } from "./pageTemplates";
 
 export type EditorPublishKind = "page" | "asset" | "none";
 
@@ -48,39 +48,14 @@ function foldType(name: string | null | undefined): string {
     .toLowerCase();
 }
 
-/** FastForward / CM1 page types that do not include the word "page". */
-const PAGE_TYPE_NAMES: ReadonlySet<string> = new Set([
-  "percpage",
-  "page",
-  "percblogpost",
-  "percevent",
-  "percpressrelease",
-  "percgenericpage",
-  "percnavon",
-]);
-
-/** Shared asset widgets whose type names omit "asset". */
-const ASSET_TYPE_NAMES: ReadonlySet<string> = new Set([
-  "percrichtext",
-  "percfile",
-  "percimage",
-  "percflash",
-  "percform",
-  "perccalendar",
-  "percperson",
-  "percnavimage",
-  "percsimpletext",
-  "percfileasset",
-  "percimageasset",
-]);
-
 /**
  * Whether the open editor item can demand-publish as a page or asset.
  *
- * <p>Templates, folders, and missing ids stay {@code none}. Content types
- * with allowed page templates (or percPage / *page*) are pages. Remaining
- * named types on this host are assets (Explorer uses path; the editor only
- * opens pages and assets).</p>
+ * <p>Templates, folders, and missing ids stay {@code none}. CM1 / stock
+ * page types (with allowed page templates) are pages, stock asset types are
+ * assets, and generic Rhythmyx items (non-page, non-asset custom types)
+ * route through the page/render endpoint affinity — the same fallback
+ * Explorer applies to an item with no page/asset affinity (T021 / #8970).</p>
  */
 export function resolveEditorPublishKind(
   contentType: string | null | undefined,
@@ -97,18 +72,17 @@ export function resolveEditorPublishKind(
   if (token === "folder" || token === "site" || token.includes("template")) {
     return "none";
   }
-  if (token.includes("asset") || ASSET_TYPE_NAMES.has(token)) {
+  const itemClass = classifyContentItem({ contentType });
+  if (itemClass === "asset") {
     return "asset";
   }
-  if (
-    token.includes("page") ||
-    isExplorerPageType(contentType) ||
-    PAGE_TYPE_NAMES.has(token) ||
-    (extras?.allowedTemplateCount ?? 0) > 0
-  ) {
+  if (itemClass === "page" || (extras?.allowedTemplateCount ?? 0) > 0) {
     return "page";
   }
-  return "asset";
+  if (itemClass === "generic") {
+    return "page";
+  }
+  return "none";
 }
 
 /** Edit mode + page/asset only. View / promote stay read-only. */

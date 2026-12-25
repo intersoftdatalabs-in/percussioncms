@@ -9,7 +9,8 @@ tags: [admin, content editor, ui, rich text, tiptap, workflow]
 
 # Content Editor
 
-The **Content Editor** is the React editor host for a single page or asset.
+The **Content Editor** is the React editor host for a single page, asset,
+or generic Rhythmyx content item.
 It renders the fields of the item's content type, checks the item out to
 you, and saves edits back through the itemmanagement services. It replaces
 the leftover classic editor pages (`?view=editor`, `editAsset.jsp`,
@@ -52,6 +53,20 @@ template. **Edit Metadata** on a page opens this same host with the page
 metadata fields grouped under **Page Summary**, **SEO**, **Tags And
 Categories**, **Calendar**, and **Additional Code**, plus a **Site Impact**
 section listing pages and templates that reference the page.
+
+### Generic Rhythmyx items
+
+A workflowed item that is neither a CM1 Page (`percPage`) nor a shared
+asset opens in this same React editor host. Nothing assumes `percPage`
+fields exist: the page-template picker, grouped page metadata, and Site
+Impact section are page-only and stay hidden, while the content type's
+fields, child tables, workflow, revisions, and translations work as for
+any item. **Preview**, **Publish Now**, **Stage**, and **Take Down** for a
+generic item go to the page/render endpoint affinity — the same fallback
+Explorer uses for an item with no page or asset endpoint — so a generic
+item never invents an `/Assets/...` view URL. Design templates are not
+content items; edit them in [Design templates](id:admin-design-templates)
+instead. No legacy `?view=editor` form is used for any of these classes.
 
 ## Checkout, save, and close
 

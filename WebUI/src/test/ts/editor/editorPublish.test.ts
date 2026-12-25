@@ -61,6 +61,17 @@ describe("resolveEditorPublishKind", () => {
     ).toBe("page");
   });
 
+  it("routes generic Rhythmyx items through the page/render endpoint affinity", () => {
+    // Non-page, non-asset custom content types are generic items; Explorer
+    // defaults an item with no page/asset affinity to the page endpoint, so
+    // the editor host does the same instead of fabricating an asset URL.
+    expect(resolveEditorPublishKind("acmeJobPosting", { id: "55" })).toBe(
+      "page",
+    );
+    expect(resolveEditorPublishKind("rffImage", { id: "56" })).toBe("asset");
+    expect(resolveEditorPublishKind("rffFile", { id: "57" })).toBe("asset");
+  });
+
   it("returns none without an id, content type, or for templates", () => {
     expect(resolveEditorPublishKind("percPage", { id: "" })).toBe("none");
     expect(resolveEditorPublishKind("", { id: "42" })).toBe("none");

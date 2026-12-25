@@ -22,12 +22,15 @@ import {
   assemblyAutosaveStorage,
   assemblyDirtyFieldNames,
   assemblyEditorModeForTabKey,
+  assemblyEditorModeForTabKeyIn,
   assemblyEditorModeFromParam,
   assemblyLockErrorReason,
   assemblySaveErrorReason,
   assemblySessionIsDirty,
+  availableAssemblyEditorModes,
   draftEditKeys,
   isAssemblyEditorMode,
+  normalizeAssemblyEditorModeForItem,
   overlayDraftFromEdits,
   overlayEditsFromDraft,
   shouldGuardAssemblyUnload,
@@ -68,6 +71,56 @@ describe("assembly editor modes", () => {
     expect(assemblyEditorModeForTabKey("content", "End")).toBe("style");
     expect(assemblyEditorModeForTabKey("layout", "Enter")).toBe("layout");
     expect(assemblyEditorModeForTabKey("layout", "a")).toBe("layout");
+  });
+
+  it("offers all three modes only to CM1 page items and Content+Layout to non-page items", () => {
+    expect([...availableAssemblyEditorModes("percPage")]).toEqual([
+      "content",
+      "layout",
+      "style",
+    ]);
+    expect([...availableAssemblyEditorModes("acmeJobPosting")]).toEqual([
+      "content",
+      "layout",
+    ]);
+    expect([...availableAssemblyEditorModes("percRichText")]).toEqual([
+      "content",
+      "layout",
+    ]);
+    // Unknown content type while loading keeps the full tab set (no flash).
+    expect([...availableAssemblyEditorModes(undefined)]).toEqual([
+      "content",
+      "layout",
+      "style",
+    ]);
+  });
+
+  it("coerces a page-only Style deep link to Content for a non-page item", () => {
+    expect(normalizeAssemblyEditorModeForItem("style", "acmeJobPosting")).toBe(
+      "content",
+    );
+    expect(normalizeAssemblyEditorModeForItem("layout", "acmeJobPosting")).toBe(
+      "layout",
+    );
+    expect(normalizeAssemblyEditorModeForItem("style", "percPage")).toBe(
+      "style",
+    );
+  });
+
+  it("cycles tab travel within the modes offered for the item", () => {
+    const nonPage = availableAssemblyEditorModes("acmeJobPosting");
+    expect(assemblyEditorModeForTabKeyIn("content", "ArrowRight", nonPage)).toBe(
+      "layout",
+    );
+    expect(assemblyEditorModeForTabKeyIn("layout", "ArrowRight", nonPage)).toBe(
+      "content",
+    );
+    expect(assemblyEditorModeForTabKeyIn("content", "End", nonPage)).toBe(
+      "layout",
+    );
+    expect(assemblyEditorModeForTabKeyIn("layout", "Home", nonPage)).toBe(
+      "content",
+    );
   });
 });
 
