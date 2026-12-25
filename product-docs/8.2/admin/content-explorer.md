@@ -106,6 +106,19 @@ folder icon (open when that row is the current selection). Click the folder icon
 double-click the row, to browse into the folder. Multi-select **checkboxes** remain in a
 separate column when you are selecting several items; they do not replace the folder icon.
 
+**Shared vs. local assets and visual editing.** Assets under **Assets**
+(`//Folders/$System$/Assets`) are shared assets. Drag an asset row onto an
+unlocked page region in [Active Assembly](id:admin-active-assembly) **Layout**
+mode to place it as a widget (the keyboard equivalent is **Browse shared
+assets** in the region row). In Layout mode each widget asset carries a
+Shared/Local badge with **Promote** (copy a local asset into `Assets/`),
+**Detach to local** (copy a shared asset for this page only), and **Usage**
+(list referencing pages and templates). The **Design** root holds page
+templates and themes; edit CM1 page template regions, widgets, theme/CSS, and
+responsive preview in the **Page templates** tab of
+[Design templates](id:admin-design-templates). The form-based single-item
+editor is [Content Editor](id:admin-content-editor).
+
 Below the folder roots, Explorer lists a **Views** system category. Expand **Views**
 to see the same four groups as Desktop Content Explorer:
 
@@ -2165,6 +2178,7 @@ URL that embeds Explorer without the SPA shell.
 
 - [Content Editor](id:admin-content-editor)
 - [Active Assembly](id:admin-active-assembly)
+- [Design templates](id:admin-design-templates)
 - [Sites & content structure](id:admin-sites)
 - [Users, roles & security](id:admin-users-roles)
 - [Publishing](id:admin-publishing)

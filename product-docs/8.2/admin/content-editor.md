@@ -228,9 +228,29 @@ copy** switches the editor to that variant; creating a target locale
 **403** and **409** (locale already exists) stay in the translations
 panel and do not blank the editor.
 
+## Visual page editing and asset workflows
+
+This form host edits the item's own fields, metadata, workflow, and revisions.
+For **visual page editing**, open the page in
+[Active Assembly](id:admin-active-assembly): its **Content**, **Layout**, and
+**Style** modes cover inline widget/field editing, page-level region and CSS
+overrides in unlocked template regions, metadata/SEO chrome, workflow,
+revision compare, and **Publish Now**. Layout mode also owns the shared vs.
+local asset workflow — Shared/Local badges on each widget asset, **Promote**
+to copy a local asset into `Assets/`, **Detach to local** to copy a shared
+asset for this page only, and **Usage** to list the pages and templates
+referencing a shared asset. Shared assets are browsable in
+[Content Explorer](id:admin-content-explorer) and can be dragged onto an
+unlocked page region.
+
+To change a page template's own layout (regions, widgets, theme/CSS,
+responsive preview, undo/redo, HTML metadata), use the **Page templates** tab
+of [Design templates](id:admin-design-templates), not this single-item form.
+
 ## Related
 
 - [Content Explorer](id:admin-content-explorer)
 - [Active Assembly](id:admin-active-assembly)
+- [Design templates](id:admin-design-templates)
 - [Action Page](id:admin-action-page)
 - [Publishing](id:admin-publishing)

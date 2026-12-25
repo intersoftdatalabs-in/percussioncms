@@ -28,4 +28,16 @@ describe("SitewideFrameworkWidget", () => {
     });
     expect(screen.getByText("perc-default")).toBeDefined();
   });
+
+  it("links Open Design to the canonical SPA route, not legacy view=design", async () => {
+    vi.mocked(api.fetchThemeSummaries).mockResolvedValue([]);
+    render(<SitewideFrameworkWidget refreshInterval={0} />);
+    const link = (await screen.findByTestId(
+      "sitewide-open-design",
+    )) as HTMLAnchorElement;
+    const href = link.getAttribute("href") ?? "";
+    expect(href).toBe("/cm/app/design");
+    expect(href).not.toContain("view=design");
+    expect(link.textContent).toMatch(/Open Design/i);
+  });
 });
