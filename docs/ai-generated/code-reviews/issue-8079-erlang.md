@@ -2078,3 +2078,43 @@ Reviewed `git diff origin/main...HEAD` (commit `37ba04c09c`, 3 files in `modules
 
 Verification:
 - `cd modules/perc-i18n && ../../mvnw test -Dtest=PSExplorerMessagesTmxParityTest` — passed (`Tests run: 13, Failures: 0, Errors: 0, Skipped: 0`).
+
+## Batch-A slice 4 (#8079, head 174aca3d0b)
+
+## Summary
+
+Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode)
+
+## Scope
+
+- Base: origin/main
+- Head: HEAD
+- Files: 1 analyzed
+- Persona: erlang 0.1.1
+- Persona source: ~/.local/share/mkd/agents/erlang
+
+## Recommendation
+
+approve
+
+## Gate
+
+- Blocking bugs: 0
+- May commit/push: yes
+
+## Issues
+
+_No issues._
+
+### Codex review
+
+codex unavailable: usage limit hit (retry Dec 27 2026 per CLI message, attempted at head 174aca3d0b); fell back to agy.
+
+### LLM review (agy / gemini-helium-low)
+
+No actionable regressions.
+
+Reviewed `git diff origin/main...HEAD` (commit `174aca3d0b`, 3 files):
+- [i18n_translate.json](modules/perc-i18n/scripts/cache/i18n_translate.json) — +540 cache entries (60 keys × 9 locales); valid JSON.
+- [CmsUi.tmx](modules/perc-i18n/src/main/resources/i18n/CmsUi.tmx) — +60/−60 lines updating the 60 `<tu>` entries; valid XML.
+- [PSExplorerMessagesTmxParityTest.java](modules/perc-i18n/src/test/java/com/percussion/i18n/PSExplorerMessagesTmxParityTest.java#L225-L483) — extends `BATCH_A_8486_ENGLISH` with the same 60 slice-4 keys and updates the Javadoc comment.
