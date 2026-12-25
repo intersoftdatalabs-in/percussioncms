@@ -513,7 +513,7 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
     response.sendRedirect(resolveSloReturnTarget(request));
   }
 
-  /** Internal RelayState paths are honored; same-origin absolute returns land on the login page. */
+  /** Internal RelayState paths are honored; absolute returns land on the login page. */
   static String resolveSloReturnTarget(HttpServletRequest request) {
     String ctxPath = StringUtils.trimToEmpty(request.getContextPath());
     String relayState = StringUtils.trimToNull(request.getParameter("RelayState"));
@@ -525,12 +525,8 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         && relayState.length() <= 2048) {
       return ctxPath + relayState;
     }
-    if (relayState != null && (relayState.startsWith("http://") || relayState.startsWith("https://"))) {
-      String baseUrl = resolveBaseUrl(request);
-      if (baseUrl != null && relayState.startsWith(baseUrl)) {
-        return ctxPath + "/login";
-      }
-    }
+    // Absolute RelayState values (our SP-initiated post-logout URI) land on the login page;
+    // the path component is never honored cross-origin.
     return ctxPath + "/login";
   }
 
