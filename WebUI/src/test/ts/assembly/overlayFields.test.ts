@@ -41,6 +41,7 @@ import {
   keywordContainsNul,
   linkContainsNul,
   longTextContainsNul,
+  mapAssembledFieldElements,
   nulHtmlFieldNames,
   nulKeywordFieldNames,
   nulLinkFieldNames,
@@ -60,6 +61,7 @@ import {
   setPreviewOnly,
   singleLineText,
   stripLeftoverAaChrome,
+  type OverlayField,
   wholeNumberText,
   yesNoText,
 } from "../../../main/ts/assembly/overlayFields";
@@ -705,6 +707,125 @@ describe("applyFieldOverlay", () => {
       { name: "description", control: "sys_default_richtext_editor" },
     ]);
     expect(applyFieldOverlay(root, fields, "42")).toEqual([]);
+  });
+});
+
+describe("mapAssembledFieldElements", () => {
+  const baseField = {
+    readOnly: false,
+    required: false,
+  };
+
+  it("prefers an explicit marker over a classic AA object id on the same node", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<div class="PsAaField" id='${aaId("42", "displaytitle")}' data-perc-field="sys_title">Home</div>`;
+    const fields: OverlayField[] = [
+      { ...baseField, name: "sys_title", value: "Home", label: "Title", kind: "text" },
+      {
+        ...baseField,
+        name: "displaytitle",
+        value: "Welcome",
+        label: "Display title",
+        kind: "text",
+      },
+    ];
+    const hits = mapAssembledFieldElements(root, fields, "42");
+    expect(
+      hits.map((hit) => ({
+        name: hit.name,
+        contentId: hit.contentId,
+        source: hit.source,
+      })),
+    ).toEqual([{ name: "sys_title", contentId: "42", source: "marker" }]);
+  });
+
+  it("uses a trimmed marker content id and falls back to the owner when blank", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `
+      <h1 data-perc-field="displaytitle" data-assembly-content-id=" 7 ">Welcome</h1>
+      <p data-perc-field="description" data-assembly-content-id="   ">About the site</p>
+    `;
+    const fields: OverlayField[] = [
+      {
+        ...baseField,
+        name: "displaytitle",
+        value: "Welcome",
+        label: "Display title",
+        kind: "text",
+      },
+      {
+        ...baseField,
+        name: "description",
+        value: "About the site",
+        label: "Description",
+        kind: "text",
+      },
+    ];
+    const hits = mapAssembledFieldElements(root, fields, "42");
+    expect(
+      hits.map((hit) => ({ name: hit.name, contentId: hit.contentId })),
+    ).toEqual([
+      { name: "displaytitle", contentId: "7" },
+      { name: "description", contentId: "42" },
+    ]);
+  });
+
+  it("matches single-character link and datetime values and plain HTML text", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `
+      <a href="x">One-link</a>
+      <span>y</span>
+      <p>Plain body</p>
+    `;
+    const fields: OverlayField[] = [
+      {
+        ...baseField,
+        name: "blanklink",
+        value: "  ",
+        label: "Blank link",
+        kind: "link",
+      },
+      {
+        ...baseField,
+        name: "blankat",
+        value: "  ",
+        label: "Blank datetime",
+        kind: "datetime",
+      },
+      {
+        ...baseField,
+        name: "pagelink",
+        value: "x",
+        label: "Page link",
+        kind: "link",
+      },
+      {
+        ...baseField,
+        name: "event_at",
+        value: "y",
+        label: "Event at",
+        kind: "datetime",
+      },
+      {
+        ...baseField,
+        name: "description",
+        value: " Plain body ",
+        label: "Body",
+        kind: "html",
+      },
+    ];
+    const hits = mapAssembledFieldElements(root, fields, "42");
+    expect(
+      hits.map((hit) => ({
+        name: hit.name,
+        source: hit.source,
+        tag: hit.element.tagName,
+      })),
+    ).toEqual([
+      { name: "pagelink", source: "value", tag: "A" },
+      { name: "event_at", source: "value", tag: "SPAN" },
+      { name: "description", source: "value", tag: "P" },
+    ]);
   });
 });
 
