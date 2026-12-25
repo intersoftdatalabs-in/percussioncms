@@ -1094,4 +1094,23 @@ describe("SearchDetailPanel", () => {
     );
     expect(screen.getByTestId("developer-sr-copy-dialog")).toBeTruthy();
   });
+
+  it("pins client-only localEditMode: /services/searches has no lock endpoint (#9072)", async () => {
+    getSearchDetail.mockResolvedValue(sampleDetail);
+    render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-sr-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_UNLOCKED_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
+    expect(screen.getByTestId("developer-sr-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_LOCAL_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-sr-lock-icon"));
+    expect(screen.getByTestId("developer-sr-lock-toast").textContent).toContain(
+      DEV_MSG.LOCK_TOAST_LOCAL_TITLE,
+    );
+  });
 });

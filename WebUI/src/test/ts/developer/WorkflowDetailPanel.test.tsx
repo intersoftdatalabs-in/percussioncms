@@ -1072,4 +1072,24 @@ describe("WorkflowDetailPanel", () => {
     expect(acl.getAttribute("data-object-kind")).toBe("workflow");
     expect(acl.getAttribute("data-object-guid")).toBe("0-23-42");
   });
+
+  it("pins client-only localEditMode: /services/workflows has no lock endpoint (#9072)", async () => {
+    getWorkflowDetail.mockResolvedValue(sampleDetail);
+    getWorkflowAllowedContentTypes.mockResolvedValue([]);
+    render(<WorkflowDetailPanel name="Simple Workflow" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-wf-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_UNLOCKED_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
+    expect(screen.getByTestId("developer-wf-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_LOCAL_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-wf-lock-icon"));
+    expect(screen.getByTestId("developer-wf-lock-toast").textContent).toContain(
+      DEV_MSG.LOCK_TOAST_LOCAL_TITLE,
+    );
+  });
 });

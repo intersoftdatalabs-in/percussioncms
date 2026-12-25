@@ -1538,6 +1538,9 @@ export function SharedFieldGroupDetailPanel({
       prefix="developer-sf"
       toolbarLabel={DEV_MSG.SF_LOCK_TOOLBAR}
       locked={heldLock}
+      // #9072 audit: /services/sharedfields exposes no lock/unlock endpoint;
+      // each write acquires and releases the shared-def lock in the request
+      // (409 on conflict). Keep client-only localEditMode (test-pinned).
       localEditMode
       lockInfo={lockInfo}
       conflict={lockConflict}

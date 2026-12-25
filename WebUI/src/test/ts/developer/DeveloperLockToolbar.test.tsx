@@ -142,6 +142,7 @@ describe("DeveloperLockToolbar", () => {
       formatDateTime: (iso: string) => iso,
     });
     const icon = screen.getByTestId("developer-ct-lock-icon");
+    expect(icon.getAttribute("aria-label")).toBe(DEV_MSG.LOCK_ICON_LOCAL_LABEL);
     expect(icon.getAttribute("title")).toBe(
       "Local edit mode by Admin at 2026-12-10T04:00:00Z (lock checked on save)",
     );

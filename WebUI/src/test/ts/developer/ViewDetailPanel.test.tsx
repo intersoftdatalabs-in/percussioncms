@@ -1272,4 +1272,23 @@ describe("ViewDetailPanel", () => {
     expect(screen.queryByTestId("developer-vw-copy-dialog")).toBeNull();
     expect(copyView).not.toHaveBeenCalled();
   });
+
+  it("pins client-only localEditMode: /services/views has no lock endpoint (#9072)", async () => {
+    getViewDetail.mockResolvedValue(sampleDetail);
+    render(<ViewDetailPanel idOrName="MyView" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-vw-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_UNLOCKED_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
+    expect(screen.getByTestId("developer-vw-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_LOCAL_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-vw-lock-icon"));
+    expect(screen.getByTestId("developer-vw-lock-toast").textContent).toContain(
+      DEV_MSG.LOCK_TOAST_LOCAL_TITLE,
+    );
+  });
 });

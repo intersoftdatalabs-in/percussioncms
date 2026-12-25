@@ -46,8 +46,11 @@ export interface DeveloperLockToolbarProps {
   /** True while the current user holds the server lock (or is in local edit mode). */
   locked: boolean;
   /**
-   * True when the panel uses local edit mode (no backend lock endpoint is
-   * acquired on Edit; server-side lock conflicts are checked on Save).
+   * True only when the panel's backend object type exposes no persistent
+   * lock/unlock REST endpoint, so no server design-session lock can be held
+   * across Edit → Save. The toolbar then renders local-edit copy and Save
+   * detects lock conflicts (HTTP 409). Audited per object type in #9072:
+   * callers keep the audit rationale inline and pin this mode with a test.
    */
   localEditMode?: boolean;
   /** Ownership snapshot shown on the icon tooltip / toast. */

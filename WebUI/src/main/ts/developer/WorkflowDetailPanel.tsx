@@ -728,6 +728,9 @@ function renderWorkflowLockToolbar(args: WorkflowLockToolbarArgs): React.ReactEl
       prefix="developer-wf"
       toolbarLabel={DEV_MSG.WF_LOCK_TOOLBAR}
       locked={args.heldLock}
+      // #9072 audit: /services/workflows exposes no lock/unlock endpoint; PUT
+      // and graph writes acquire/release the workflow design lock per request
+      // (409 on conflict). Keep client-only localEditMode (test-pinned).
       localEditMode
       lockInfo={args.lockInfo}
       conflict={args.conflict}

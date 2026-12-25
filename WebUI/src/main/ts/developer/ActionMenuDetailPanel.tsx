@@ -1844,6 +1844,9 @@ function hasFollowUpUi03(
       prefix="developer-am"
       toolbarLabel={DEV_MSG.AM_LOCK_TOOLBAR}
       locked={heldLock}
+      // #9072 audit: /services/actions exposes no lock/unlock endpoint; PUT
+      // /actions/{idOrName} holds the design locks only for the request and
+      // returns 409 on conflict. Keep client-only localEditMode (test-pinned).
       localEditMode
       lockInfo={lockInfo}
       conflict={lockConflict}

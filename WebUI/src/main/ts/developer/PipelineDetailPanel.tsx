@@ -8988,6 +8988,9 @@ export function PipelineDetailPanel({
           prefix="developer-pipe"
           toolbarLabel={DEV_MSG.PIPE_LOCK_TOOLBAR}
           locked={heldLock}
+          // #9072 audit: /services/pipelines exposes no lock/unlock endpoint;
+          // each PUT acquires and releases the object-store design lock in
+          // the request (409 on conflict). Keep client-only localEditMode.
           localEditMode
           lockInfo={lockInfo}
           conflict={lockConflict}

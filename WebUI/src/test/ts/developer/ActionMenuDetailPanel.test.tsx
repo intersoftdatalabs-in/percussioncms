@@ -1358,4 +1358,24 @@ describe("ActionMenuDetailPanel", () => {
       DEV_MSG.LOCK_EDIT_DISCARDED_LOCAL,
     );
   });
+
+  it("pins client-only localEditMode: /services/actions has no lock endpoint (#9072)", async () => {
+    listActionMenusMock.mockResolvedValue([sampleDetail]);
+    getActionMenuDetailMock.mockResolvedValue(sampleDetail);
+    render(<ActionMenuDetailPanel idOrName="MyMenu" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-am-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-am-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_UNLOCKED_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-am-lock-edit"));
+    expect(screen.getByTestId("developer-am-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_LOCAL_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-am-lock-icon"));
+    expect(screen.getByTestId("developer-am-lock-toast").textContent).toContain(
+      DEV_MSG.LOCK_TOAST_LOCAL_TITLE,
+    );
+  });
 });

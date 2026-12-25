@@ -1066,4 +1066,23 @@ describe("SharedFieldGroupDetailPanel", () => {
       });
     });
   });
+
+  it("pins client-only localEditMode: /services/sharedfields has no lock endpoint (#9072)", async () => {
+    getSharedFieldGroupDetail.mockResolvedValue(sampleDetail);
+    render(<SharedFieldGroupDetailPanel name="shared" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sf-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-sf-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_UNLOCKED_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
+    expect(screen.getByTestId("developer-sf-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_LOCAL_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-sf-lock-icon"));
+    expect(screen.getByTestId("developer-sf-lock-toast").textContent).toContain(
+      DEV_MSG.LOCK_TOAST_LOCAL_TITLE,
+    );
+  });
 });

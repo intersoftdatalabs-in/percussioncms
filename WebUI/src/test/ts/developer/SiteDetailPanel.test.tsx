@@ -565,4 +565,19 @@ describe("SiteDetailPanel", () => {
       (screen.getByTestId("developer-site-templates-input") as HTMLInputElement).disabled,
     ).toBe(true);
   });
+
+  it("pins client-only localEditMode: /services/sites has no lock endpoint (#9072)", () => {
+    render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
+    expect(screen.getByTestId("developer-site-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_UNLOCKED_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    expect(screen.getByTestId("developer-site-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_LOCAL_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-site-lock-icon"));
+    expect(screen.getByTestId("developer-site-lock-toast").textContent).toContain(
+      DEV_MSG.LOCK_TOAST_LOCAL_TITLE,
+    );
+  });
 });

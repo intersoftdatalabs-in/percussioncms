@@ -6540,4 +6540,23 @@ describe("PipelineDetailPanel", () => {
       });
     });
   });
+
+  it("pins client-only localEditMode: /services/pipelines has no lock endpoint (#9072)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-pipe-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_UNLOCKED_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    expect(screen.getByTestId("developer-pipe-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_LOCAL_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-icon"));
+    expect(screen.getByTestId("developer-pipe-lock-toast").textContent).toContain(
+      DEV_MSG.LOCK_TOAST_LOCAL_TITLE,
+    );
+  });
 });

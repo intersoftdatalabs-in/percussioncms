@@ -999,4 +999,23 @@ describe("RelationshipTypeDetailPanel", () => {
     });
     expect(screen.getByTestId("developer-rt-label")).toBeDisabled();
   });
+
+  it("pins client-only localEditMode: /services/relationshiptypes has no lock endpoint (#9072)", async () => {
+    getRelationshipTypeDetail.mockResolvedValue(sampleUserDetail);
+    render(<RelationshipTypeDetailPanel idOrName="MyUserRel" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-rt-lock-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-rt-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_UNLOCKED_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-rt-lock-edit"));
+    expect(screen.getByTestId("developer-rt-lock-icon").getAttribute("aria-label")).toBe(
+      DEV_MSG.LOCK_ICON_LOCAL_LABEL,
+    );
+    fireEvent.click(screen.getByTestId("developer-rt-lock-icon"));
+    expect(screen.getByTestId("developer-rt-lock-toast").textContent).toContain(
+      DEV_MSG.LOCK_TOAST_LOCAL_TITLE,
+    );
+  });
 });

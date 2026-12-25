@@ -421,6 +421,9 @@ export function SiteDetailPanel({
       prefix="developer-site"
       toolbarLabel={DEV_MSG.SITE_LOCK_TOOLBAR}
       locked={heldLock}
+      // #9072 audit: /services/sites exposes no lock/unlock endpoint and no
+      // design-session lock contract (409 is only a template-association
+      // conflict). Keep client-only localEditMode (test-pinned).
       localEditMode
       lockInfo={lockInfo}
       conflict={lockConflict}
