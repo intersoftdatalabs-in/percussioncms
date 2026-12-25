@@ -708,6 +708,8 @@ public class PSLoginServlet extends HttpServlet {
    */
   private String getErrorPage() {
     File errorPage = new File(getUserDirectory(), ERROR_PAGE);
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9090, same as
+    // #8477/#6759) — "/" is the HTTP URL path delimiter for RequestDispatcher, not an OS path.
     if (errorPage.exists()) return "/" + USER_DIR + "/" + ERROR_PAGE;
 
     return getLoginPage();
@@ -720,6 +722,8 @@ public class PSLoginServlet extends HttpServlet {
    */
   private String getLoginPage() {
     File loginPage = new File(getUserDirectory(), LOGIN_PAGE);
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9090, same as
+    // #8477/#6759) — "/" is the HTTP URL path delimiter for RequestDispatcher, not an OS path.
     if (loginPage.exists()) return "/" + USER_DIR + "/" + LOGIN_PAGE;
 
     return "/rxlogin.jsp";
@@ -732,6 +736,8 @@ public class PSLoginServlet extends HttpServlet {
    */
   private String getLogoutPage() {
     File logoutPage = new File(getUserDirectory(), LOGOUT_PAGE);
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9090, same as
+    // #8477/#6759) — "/" is the HTTP URL path delimiter for RequestDispatcher, not an OS path.
     if (logoutPage.exists()) return USER_DIR + "/" + LOGOUT_PAGE;
 
     return "rxlogout.jsp";
