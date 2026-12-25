@@ -2385,6 +2385,8 @@ public class PSDeveloperMessagesTmxParityTest {
    * Issue #8932 (Batch 4, parent #1690): all C Developer keys have non-blank segments in all 21
    * ship-matrix locales (570 missing-all-21 keys back-filled; all 666 C keys complete after
    * backfill, including the two lowercase-initial {@code cms}/{@code content types} keys).
+   * Issue #9128 added one further complete C key ({@code Catalog...}), so the backfilled scope
+   * is 571 and the C scope is 667.
    */
   @Test
   public void batch4DeveloperTranslations_haveAll21ShipLocales() throws Exception {
@@ -2395,13 +2397,14 @@ public class PSDeveloperMessagesTmxParityTest {
 
     List<String> scope = resolveBatch4Scope8932(segsByTuid.keySet());
     assertTrue(
-        scope.size() >= 666,
-        "Expected at least 666 C Developer keys (570 missing-all + 96 already complete), got "
+        scope.size() >= 667,
+        "Expected at least 667 C Developer keys (571 missing-all + 96 already complete), got "
             + scope.size());
     assertEquals(
-        570,
+        571,
         resolveBatch4BackfilledScope8932(segsByTuid.keySet()).size(),
-        "Expected exactly 570 Batch 4 C backfilled keys (666 C scope minus 96 pre-existing)");
+        "Expected exactly 571 Batch 4 C backfilled keys (667 C scope minus 96 pre-existing;"
+            + " 570 from #8932 plus Catalog... added complete by #9128)");
 
     List<String> gaps = new ArrayList<>();
     for (String tuid : scope) {
@@ -2594,8 +2597,8 @@ public class PSDeveloperMessagesTmxParityTest {
    * Issue #8932 pre-existing C-range keys that were already 21-locale complete on origin/main
    * (96 keys: status labels, validation messages, and C-scope strings already translated by
    * earlier feature slices). Excluded from the Batch 4 backfill guards (which cover exactly the
-   * 570 missing-all-21 keys this batch translated); the coverage guard still verifies all 666 C
-   * keys.
+   * 570 missing-all-21 keys this batch translated, plus {@code Catalog...} added complete by
+   * #9128); the coverage guard still verifies all 667 C keys.
    */
   private static final Set<String> BATCH4_PREEXISTING_COMPLETE_C_KEYS =
       Set.of(
@@ -2696,7 +2699,10 @@ public class PSDeveloperMessagesTmxParityTest {
       PREFIX + "Currency",
       PREFIX + "Custom");
 
-  /** The 570 C keys back-filled by issue #8932 (Batch 4): C scope minus pre-existing keys. */
+  /**
+   * The C keys back-filled by issue #8932 (Batch 4) plus {@code Catalog...} (#9128): C scope
+   * minus pre-existing keys (571 keys).
+   */
   private static List<String> resolveBatch4BackfilledScope8932(Set<String> developerTuids) {
     return resolveBatch4Scope8932(developerTuids).stream()
         .filter(tuid -> !BATCH4_PREEXISTING_COMPLETE_C_KEYS.contains(tuid))

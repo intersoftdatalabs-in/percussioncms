@@ -154,6 +154,17 @@ describe("AuthReadinessPanel", () => {
       expect(screen.getByTestId("auth-readiness-mail-test-input")).toBeDefined();
     });
 
+    // #9128 adjudication: the example-address placeholder is intentionally NOT
+    // localized (language-neutral token; an @-bearing TMX key suffix would
+    // truncate under the no-TMX fallback — see AuthReadinessPanel.tsx #8823).
+    expect(
+      (
+        screen.getByTestId(
+          "auth-readiness-mail-test-input",
+        ) as HTMLInputElement
+      ).placeholder,
+    ).toBe("admin@example.com");
+
     fireEvent.change(screen.getByTestId("auth-readiness-mail-test-input"), {
       target: { value: "ops@example.com" },
     });

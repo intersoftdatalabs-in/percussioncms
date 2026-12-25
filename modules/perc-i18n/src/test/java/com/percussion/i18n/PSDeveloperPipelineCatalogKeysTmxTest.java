@@ -65,7 +65,10 @@ public class PSDeveloperPipelineCatalogKeysTmxTest {
           "Resource name",
           "Created resource from table",
           "Could not create resource from table.",
-          "Append sort column from catalog");
+          "Append sort column from catalog",
+          // #9128: CatalogPickSelect empty-option placeholder, externalized from
+          // PipelineCatalogPicker.tsx into DEV_MSG.
+          "Catalog...");
 
   @Test
   public void pipelineCatalogKeys_areRegisteredWithEnglishFallback() throws Exception {

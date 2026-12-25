@@ -1861,6 +1861,7 @@ export const DEV_MSG_KEYS = {
   PIPE_CATALOG_TABLE_PICK: "perc.ui.developer@Pick table",
   PIPE_CATALOG_COLUMN_PICK: "perc.ui.developer@Pick column",
   PIPE_CATALOG_SCHEMA_PICK: "perc.ui.developer@Pick schema file",
+  PIPE_CATALOG_PICK_PLACEHOLDER: "perc.ui.developer@Catalog...",
   PIPE_MAPPER_BACKEND_PICK: "perc.ui.developer@Pick backend column",
   PIPE_MAPPER_GUESS_FIELDS:
     "perc.ui.developer@Document fields for Guess (comma-separated)",

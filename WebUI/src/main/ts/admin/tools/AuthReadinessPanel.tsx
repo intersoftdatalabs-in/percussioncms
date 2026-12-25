@@ -336,8 +336,10 @@ export const AuthReadinessPanel: React.FC = () => {
                 <label htmlFor="auth-mail-test-recipient" style={{ fontSize: 12, fontWeight: 600 }}>
                   {message(ADMIN_MSG.AUTH_READINESS_MAIL_TEST_LABEL)}
                 </label>
-                {/* #8823: intentionally NOT localized - language-neutral example address;
-                    an @-bearing TMX key suffix would truncate under the no-TMX fallback. */}
+                {/* #8823, re-adjudicated by #9128: intentionally NOT localized -
+                    language-neutral example address; an @-bearing TMX key suffix
+                    would truncate under the no-TMX fallback. Pinned by
+                    AuthReadinessPanel.test.tsx. */}
                 <input
                   id="auth-mail-test-recipient"
                   type="email"
