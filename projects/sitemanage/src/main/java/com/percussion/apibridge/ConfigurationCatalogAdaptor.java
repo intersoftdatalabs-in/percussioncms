@@ -124,6 +124,19 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   private record PendingWrite(
       String sourceFile, Path target, Path backup, byte[] priorBytes, byte[] newBytes) {}
 
+  /** Status tallies and apply partitions derived from the planned import rows. */
+  private record ImportSummary(
+      int changed,
+      int unchanged,
+      int invalid,
+      int skipped,
+      List<String> restartRequiredKeys,
+      List<ImportPlan> applicable,
+      List<String> blockingKeys) {}
+
+  /** Outcome of the apply gate: backup file names (empty on dry-run) and applied row count. */
+  private record ImportApplyOutcome(List<String> backupFileNames, int appliedCount) {}
+
   private final BooleanSupplier readChecker;
   private final BooleanSupplier adminChecker;
   private final Function<String, String> propertyLookup;
@@ -227,6 +240,33 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     if (request == null) {
       throw new IllegalArgumentException("Import payload is required");
     }
+    String schemaVersion = requireImportSchemaVersion(request);
+    List<ConfigurationCatalogEntry> entries = request.getEntries();
+    if (entries == null) {
+      throw new IllegalArgumentException("Import payload must include entries");
+    }
+    boolean dryRun = request.isDryRunEnabled();
+    List<ImportPlan> plans = planImportEntries(entries, configXmlLookup.get());
+    ImportSummary summary = summarizeImportPlans(plans);
+    ImportApplyOutcome outcome = applyImportIfAllowed(dryRun, summary);
+
+    ConfigurationCatalogImportResult result = new ConfigurationCatalogImportResult();
+    result.setDryRun(dryRun);
+    result.setSchemaVersion(schemaVersion);
+    result.setApplied(!dryRun);
+    result.setChangedCount(summary.changed());
+    result.setUnchangedCount(summary.unchanged());
+    result.setInvalidCount(summary.invalid());
+    result.setSkippedCount(summary.skipped());
+    result.setAppliedCount(outcome.appliedCount());
+    result.setRestartRequiredKeys(summary.restartRequiredKeys());
+    result.setBackupFileNames(outcome.backupFileNames());
+    result.setRows(plans.stream().map(ImportPlan::row).toList());
+    return result;
+  }
+
+  /** Default a blank schema version and reject any unsupported published schema. */
+  private static String requireImportSchemaVersion(ConfigurationCatalogImportRequest request) {
     String schemaVersion =
         StringUtils.isBlank(request.getSchemaVersion())
             ? ConfigurationCatalogExport.SCHEMA_VERSION
@@ -238,12 +278,12 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
               + "': expected "
               + ConfigurationCatalogExport.SCHEMA_VERSION);
     }
-    List<ConfigurationCatalogEntry> entries = request.getEntries();
-    if (entries == null) {
-      throw new IllegalArgumentException("Import payload must include entries");
-    }
-    boolean dryRun = request.isDryRunEnabled();
-    Map<String, String> xmlValues = configXmlLookup.get();
+    return schemaVersion;
+  }
+
+  /** Plan every imported entry, rejecting missing and duplicate keys before any row is built. */
+  private List<ImportPlan> planImportEntries(
+      List<ConfigurationCatalogEntry> entries, Map<String, String> xmlValues) {
     List<ImportPlan> plans = new ArrayList<>(entries.size());
     Set<String> seenKeys = new HashSet<>();
     for (ConfigurationCatalogEntry entry : entries) {
@@ -257,7 +297,11 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       }
       plans.add(planImportRow(key, entry.getCurrentValue(), xmlValues));
     }
+    return plans;
+  }
 
+  /** Tally planned rows by status and partition CHANGED rows from apply-blocking rows. */
+  private static ImportSummary summarizeImportPlans(List<ImportPlan> plans) {
     int changed = 0;
     int unchanged = 0;
     int invalid = 0;
@@ -283,32 +327,24 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         blockingKeys.add(plan.row().getKey());
       }
     }
+    return new ImportSummary(
+        changed, unchanged, invalid, skipped, restartRequiredKeys, applicable, blockingKeys);
+  }
 
-    List<String> backupFileNames = List.of();
-    int appliedCount = 0;
-    if (!dryRun) {
-      // All-or-nothing apply: any invalid/unknown row rejects the whole payload (nothing written).
-      if (!blockingKeys.isEmpty()) {
-        throw new IllegalArgumentException(
-            "Import rejected: invalid entries for " + String.join(", ", blockingKeys));
-      }
-      backupFileNames = applyImport(applicable);
-      appliedCount = applicable.size();
+  /**
+   * All-or-nothing apply gate: a dry-run writes nothing, and any invalid/unknown row rejects the
+   * whole payload (nothing written) before the applicable rows are staged.
+   */
+  private ImportApplyOutcome applyImportIfAllowed(boolean dryRun, ImportSummary summary) {
+    if (dryRun) {
+      return new ImportApplyOutcome(List.of(), 0);
     }
-
-    ConfigurationCatalogImportResult result = new ConfigurationCatalogImportResult();
-    result.setDryRun(dryRun);
-    result.setSchemaVersion(schemaVersion);
-    result.setApplied(!dryRun);
-    result.setChangedCount(changed);
-    result.setUnchangedCount(unchanged);
-    result.setInvalidCount(invalid);
-    result.setSkippedCount(skipped);
-    result.setAppliedCount(appliedCount);
-    result.setRestartRequiredKeys(restartRequiredKeys);
-    result.setBackupFileNames(backupFileNames);
-    result.setRows(plans.stream().map(ImportPlan::row).toList());
-    return result;
+    if (!summary.blockingKeys().isEmpty()) {
+      throw new IllegalArgumentException(
+          "Import rejected: invalid entries for " + String.join(", ", summary.blockingKeys()));
+    }
+    return new ImportApplyOutcome(
+        applyImport(summary.applicable()), summary.applicable().size());
   }
 
   /** Validate one imported key and build its diff/validation row (never leaks raw secrets). */
