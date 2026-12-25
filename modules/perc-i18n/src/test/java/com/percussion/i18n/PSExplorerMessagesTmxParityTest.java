@@ -532,8 +532,9 @@ public class PSExplorerMessagesTmxParityTest {
    * {@code zh-cn}, {@code zh-tw} via {@code i18n_translate_direct.py} (zh-tw converted with
    * OpenCC {@code s2tw}). Slice 2 continues in document order with the next 60 keys missing
    * {@code ar} after {@code Purged {count} item(s)} (through {@code Compact}), back-filled the
-   * same way. Later #8487 slices continue in document order after {@code Compact} and extend
-   * this list.
+   * same way. Slice 3 adds the next 60 keys in document order after {@code Compact} (through
+   * {@code No pages or assets were moved}). Later #8487 slices continue in document order after
+   * that key and extend this list.
    */
   private static final List<String> BATCH_B_8487_ENGLISH =
       List.of(
@@ -658,7 +659,68 @@ public class PSExplorerMessagesTmxParityTest {
           "Clear filter",
           "No items match the current filter",
           "Comfortable",
-          "Compact");
+          "Compact",
+          "Refresh the current folder list",
+          "Preview is not available for this item",
+          "Select a page to open assembler preview",
+          "This item has no assembler preview target",
+          "Could not open preview",
+          "Create Folder",
+          "The destination folder was not found",
+          "Could not create the folder (name in use or destination is not a folder)",
+          "Enter a folder name without path separators",
+          "That folder name contains a character that cannot be stored",
+          "Create Page",
+          "Page name",
+          "Content type",
+          "Enter a page name",
+          "Choose a page content type",
+          "No page content type is available",
+          "Enter a page name without path separators",
+          "Could not create the page (name in use or folder is not writable)",
+          "This page type has no template",
+          "Create Asset",
+          "Enter an asset name",
+          "Choose an asset type",
+          "No asset type is available",
+          "Enter an asset name without path separators",
+          "Could not create the asset (name in use or folder is not writable)",
+          "Could not rename the item (name in use, locked, or not an item)",
+          "That name is not valid",
+          "That item name contains a character that cannot be stored",
+          "Rename folder",
+          "A folder with that name is already in this folder",
+          "Use Rename Site to rename a site. Folder Rename does not rename sites.",
+          "Move to folder",
+          "Destination folder path",
+          "That destination path contains a character that cannot be stored",
+          "Enter a destination folder path",
+          "The selected item or destination folder was not found",
+          "Could not move the item to that folder (destination conflict)",
+          "Copy",
+          "Copy to folder",
+          "Clone",
+          "Clone to folder",
+          "New item name",
+          "Enter a new item name",
+          "That name contains a character that cannot be stored",
+          "That name is not valid (single segment, no slashes)",
+          "An item named {name} already exists in that folder",
+          "Could not list the destination folder {path}",
+          "Retry rename",
+          "Could not clone {name} to that folder (destination conflict)",
+          "Could not rename the cloned copy of {name} to {newName}; the copy remains at"
+              + " {copy}. Retry the rename or open the destination folder to find it.",
+          "Copy selected to folder",
+          "Copied {count} item(s) to {path}",
+          "Copied {count} item(s) to {path}; some copies failed and were not rolled back",
+          "No checked items were copied",
+          "Copy failed for: {details}",
+          "Copied: {names}",
+          "Move selected to folder",
+          "Moved {count} item(s) to {path}",
+          "Moved {count} item(s) to {path}; some moves failed and were not rolled back",
+          "No pages or assets were moved");
 
   /** Batch-B locales back-filled for issue #8487 (base/regional tags as shipped). */
   private static final List<String> BATCH_B_8487_LOCALES =
