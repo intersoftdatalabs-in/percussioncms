@@ -67,6 +67,34 @@ const SECRET_ENTRY = {
   modifiedFromDefault: true,
 };
 
+const ORIGINS_ENTRY = {
+  key: "allowedOrigins",
+  displayName: "Allowed CORS origins",
+  category: "Security",
+  sourceFile: "server.properties",
+  dataType: "list",
+  defaultValue: "*",
+  currentValue: "*",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+};
+
+const CONSOLE_ENTRY = {
+  key: "consoleColumns",
+  displayName: "Console columns",
+  category: "Server",
+  sourceFile: "server.properties",
+  dataType: "integer",
+  defaultValue: "110",
+  currentValue: "110",
+  secret: false,
+  restartRequired: false,
+  visibility: "DEVELOPER",
+  modifiedFromDefault: false,
+};
+
 const PORT_ENTRY = {
   key: "bindPort",
   displayName: "Bind port",
@@ -245,6 +273,70 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(page.getByTestId("config-edit-input")).toHaveValue(initial, {
       timeout: 20_000,
     });
+  });
+
+  test("Admin sees the new live allowedOrigins key with an Admin visibility badge (#9067)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    await page.getByTestId("config-search-input").fill("allowedOrigins");
+    await page.getByTestId("config-refresh").click();
+
+    await expect(page.getByTestId("config-row-allowedOrigins")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-visibility-allowedOrigins")).toContainText("Admin");
+    await expect(page.getByTestId("config-current-allowedOrigins")).toContainText("*");
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9067-config-visibility.png",
+      ),
+    });
+  });
+
+  test("visibility badges render and the visibility filter narrows rows (#9067)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: one ADMIN and one DEVELOPER entry on the wire.
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const url = route.request().url();
+      const payload = url.includes("/configcatalog/consoleColumns")
+        ? { ...CONSOLE_ENTRY }
+        : [{ ...ORIGINS_ENTRY }, { ...CONSOLE_ENTRY }];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    await expect(page.getByTestId("config-row-allowedOrigins")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-visibility-allowedOrigins")).toContainText("Admin");
+    await expect(page.getByTestId("config-visibility-consoleColumns")).toContainText(
+      "Developer",
+    );
+
+    await page.getByTestId("config-visibility-filter").selectOption("DEVELOPER");
+    await expect(page.getByTestId("config-row-allowedOrigins")).toHaveCount(0);
+    await expect(page.getByTestId("config-row-consoleColumns")).toBeVisible();
+
+    await page.getByTestId("config-visibility-filter").selectOption("ADMIN");
+    await expect(page.getByTestId("config-row-consoleColumns")).toHaveCount(0);
+    await expect(page.getByTestId("config-row-allowedOrigins")).toBeVisible();
   });
 
   test("non-Admin never mounts the configuration tab", async ({ page }) => {

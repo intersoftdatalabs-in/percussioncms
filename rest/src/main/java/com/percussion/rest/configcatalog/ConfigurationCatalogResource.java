@@ -43,8 +43,9 @@ import org.springframework.beans.factory.annotation.Autowired;
  * Centralized configuration catalog (#9029): read browser (Slice 1) plus typed writes with
  * validation, audit, backup/rollback and restart indicators (Slice 2), Server/JVM domain ({@code
  * server.properties} + {@code config.xml}). Secret values are always masked by the adaptor; this
- * resource never adds raw values. Read requires Admin or Designer role; writes require Admin
- * (403 otherwise, enforced in sitemanage).
+ * resource never adds raw values. Read requires Admin or Designer role; Designer-only callers
+ * see only DEVELOPER-visibility entries (ADMIN entries are filtered from lists and return 404 on
+ * single-key reads, #9067); writes require Admin (403 otherwise, enforced in sitemanage).
  */
 @PSSiteManageBean(value = "restConfigurationCatalogResource")
 @Path("/configcatalog")
@@ -78,7 +79,8 @@ public class ConfigurationCatalogResource {
       description =
           "Lists Server/JVM catalog entries (server.properties + config.xml) filtered by free"
               + " text, category, and source file. Secret current values are always masked"
-              + " (********). Admin or Designer role required.",
+              + " (********). Admin or Designer role required; non-Admin Designer callers only"
+              + " receive DEVELOPER-visibility entries.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -114,7 +116,8 @@ public class ConfigurationCatalogResource {
       summary = "Inspect one configuration catalog entry",
       description =
           "Returns one catalog entry by exact key (e.g. bindPort or auth.mail.password)."
-              + " Secret values are always masked. Unknown keys are 404.",
+              + " Secret values are always masked. Unknown keys are 404; ADMIN-visibility keys"
+              + " are also 404 for non-Admin Designer callers.",
       responses = {
         @ApiResponse(
             responseCode = "200",

@@ -67,9 +67,12 @@ import org.w3c.dom.NodeList;
  * secret values are masked inside {@link ConfigurationCatalog#toEntry} and never returned.
  *
  * <p>Read RBAC: Admin or Designer (Developer) — checked before any lookup so non-privileged
- * callers get 403 without an existence oracle for keys. Write RBAC (#9062) is stricter — Admin
- * only, because these files are server-global (the {@code ServerConfigAdaptor} peer gates its
- * file-body PUT the same way).
+ * callers get 403 without an existence oracle for keys. Visibility (#9067): Designer-only
+ * (non-Admin) callers see only {@code DEVELOPER} entries — {@code ADMIN} entries are filtered out
+ * of list responses and single-key lookups return {@code null} (404 at the resource, exactly like
+ * an unknown key, so Admin keys cannot be probed). Admin callers see both visibilities. Write
+ * RBAC (#9062) is stricter — Admin only, because these files are server-global (the {@code
+ * ServerConfigAdaptor} peer gates its file-body PUT the same way).
  *
  * <p>Writes validate against the catalog type/rules before any file write, back up the prior file,
  * replace it atomically (restoring the backup on failure), update the live in-memory value, mark
@@ -171,10 +174,13 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   public List<ConfigurationCatalogEntry> listEntries(
       String query, String category, String sourceFile) {
     requireReadAccess();
+    boolean admin = canSeeAdminEntries();
     Map<String, String> xmlValues = configXmlLookup.get();
     List<ConfigurationCatalogEntry> entries =
         ConfigurationCatalog.toEntries(
-            ConfigurationCatalog.filter(query, category, sourceFile),
+            ConfigurationCatalog.filter(query, category, sourceFile).stream()
+                .filter(d -> isVisibleToCaller(d, admin))
+                .toList(),
             key -> rawValue(key, xmlValues));
     entries.forEach(this::enrich);
     return entries;
@@ -187,8 +193,27 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     if (definition == null) {
       return null;
     }
+    // #9067: non-Admin Designer callers get the same null (404) as an unknown key, so an
+    // ADMIN key's existence cannot be probed through this endpoint.
+    if (!isVisibleToCaller(definition, canSeeAdminEntries())) {
+      return null;
+    }
     return enrich(
         ConfigurationCatalog.toEntry(definition, rawValue(key, configXmlLookup.get())));
+  }
+
+  /** Fail-closed Admin check for visibility: any checker failure hides ADMIN entries. */
+  private boolean canSeeAdminEntries() {
+    try {
+      return adminChecker.getAsBoolean();
+    } catch (RuntimeException e) {
+      log.debug("Configuration catalog visibility check failed; hiding ADMIN entries: {}", e.getMessage());
+      return false;
+    }
+  }
+
+  private static boolean isVisibleToCaller(ConfigurationCatalog.Definition definition, boolean admin) {
+    return admin || !ConfigurationCatalog.VISIBILITY_ADMIN.equals(definition.visibility());
   }
 
   @Override

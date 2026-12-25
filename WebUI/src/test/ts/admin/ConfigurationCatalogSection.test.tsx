@@ -57,6 +57,20 @@ const PORT = {
   modifiedFromDefault: true,
 };
 
+const CONSOLE_COLUMNS = {
+  key: "consoleColumns",
+  displayName: "Console columns",
+  category: "Server",
+  sourceFile: "server.properties",
+  dataType: "integer",
+  defaultValue: "110",
+  currentValue: "110",
+  secret: false,
+  restartRequired: false,
+  visibility: "DEVELOPER",
+  modifiedFromDefault: false,
+};
+
 const MAIL_SECRET = {
   key: "auth.mail.password",
   displayName: "Auth mail password",
@@ -252,6 +266,45 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.getByTestId("config-detail").textContent).toMatch(/No restart required/);
     expect(screen.getByTestId("config-detail").textContent).toMatch(/Live-reload/);
     expect(screen.queryByTestId("config-pending-restart-banner")).toBeNull();
+  });
+
+  it("rows show Admin vs Developer visibility badges and detail labels them (#9067)", async () => {
+    mockedList.mockResolvedValue([PORT, CONSOLE_COLUMNS]);
+    mockedGet.mockResolvedValue(CONSOLE_COLUMNS);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-consoleColumns");
+    expect(screen.getByTestId("config-visibility-bindPort").textContent).toMatch(/Admin/);
+    expect(screen.getByTestId("config-visibility-consoleColumns").textContent).toMatch(
+      /Developer/,
+    );
+
+    fireEvent.click(screen.getByTestId("config-inspect-consoleColumns"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-visibility").textContent).toMatch(/Developer/),
+    );
+  });
+
+  it("visibility filter narrows visible rows client-side to the chosen visibility (#9067)", async () => {
+    mockedList.mockResolvedValue([PORT, CONSOLE_COLUMNS]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    fireEvent.change(screen.getByTestId("config-visibility-filter"), {
+      target: { value: "DEVELOPER" },
+    });
+    expect(screen.queryByTestId("config-row-bindPort")).toBeNull();
+    expect(screen.getByTestId("config-row-consoleColumns")).toBeDefined();
+
+    fireEvent.change(screen.getByTestId("config-visibility-filter"), {
+      target: { value: "ADMIN" },
+    });
+    expect(screen.getByTestId("config-row-bindPort")).toBeDefined();
+    expect(screen.queryByTestId("config-row-consoleColumns")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("config-visibility-filter"), {
+      target: { value: "" },
+    });
+    expect(screen.getByTestId("config-row-consoleColumns")).toBeDefined();
   });
 
   it("403 shows the forbidden message and no table", async () => {

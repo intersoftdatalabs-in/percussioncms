@@ -41,8 +41,22 @@ class ConfigurationCatalogAdaptorTest {
   private static final String RAW_SECRET = "s3cr3t-mail-password-value";
 
   private static ConfigurationCatalogAdaptor adaptor(Map<String, String> props) {
+    return adaptor(props, true);
+  }
+
+  /** Admin caller sees both visibilities; {@code admin=false} models a Designer-only caller. */
+  private static ConfigurationCatalogAdaptor adaptor(Map<String, String> props, boolean admin) {
     return new ConfigurationCatalogAdaptor(
-        () -> true, props::get, () -> Map.of("requestRoot", "Rhythmyx", "userSessionTimeout", "900"));
+        () -> true,
+        () -> admin,
+        props::get,
+        () -> Map.of("requestRoot", "Rhythmyx", "userSessionTimeout", "900"),
+        null,
+        null,
+        null,
+        null,
+        null,
+        null);
   }
 
   private static ConfigurationCatalogEntry byKey(
@@ -158,6 +172,87 @@ class ConfigurationCatalogAdaptorTest {
         adaptor.listEntries(null, null, "CONFIG.XML");
     assertTrue(xml.stream().allMatch(e -> "config.xml".equals(e.getSourceFile())));
     assertTrue(adaptor.listEntries(null, "NoSuchCategory", null).isEmpty());
+  }
+
+  @Test
+  void catalogContainsSixteenLiveKeysWithAccurateMetadata() {
+    // #9067: keys read by production code from server.properties, pinned against the shipped
+    // server.properties values / code defaults in system/config/server.properties.
+    List<ConfigurationCatalogEntry> all = adaptor(Map.of()).listEntries(null, null, null);
+    assertTrue(all.size() >= 53, "37 Server/JVM keys + 16 live keys, was " + all.size());
+    String[][] expected =
+        {
+          {"allowedOrigins", "list", "*"},
+          {"allowedMethods", "list", "GET,POST,OPTIONS,HEAD,PUT,DELETE,PATCH"},
+          {"allowCredentials", "boolean", "false"},
+          {"sameSiteCookieMode", "string", "Lax"},
+          {"proxyProtocol", "string", null},
+          {"publicCmsHostname", "string", ""},
+          {"auth.publicBaseUrl", "string", ""},
+          {"disableFolderItemSecurity", "boolean", "false"},
+          {"folderSecurityOverridesWorkflowSecurity", "boolean", "true"},
+          {"loginAutoComplete", "string", "off"},
+          {"allowItemValidationOnPublicItems", "boolean", "false"},
+          {"maxIndexWriterRamBeforeFlush", "integer", null},
+          {"enableDebugTools", "boolean", "false"},
+          {"enableEstimateStatistics", "boolean", "true"},
+          {"enablePagination", "boolean", "false"},
+          {"domain", "string", null},
+        };
+    for (String[] row : expected) {
+      ConfigurationCatalogEntry entry = byKey(all, row[0]);
+      assertEquals(row[1], entry.getDataType(), row[0] + " dataType");
+      assertEquals(row[2], entry.getDefaultValue(), row[0] + " defaultValue");
+      assertEquals("server.properties", entry.getSourceFile(), row[0] + " sourceFile");
+      assertFalse(entry.getSecret(), row[0] + " must not be secret");
+      assertNotNull(entry.getCategory(), row[0] + " category");
+      assertNotNull(entry.getVisibility(), row[0] + " visibility");
+    }
+    // CORS filter is initialized once at startup; the rest are read live per request.
+    assertTrue(byKey(all, "allowedOrigins").getRestartRequired());
+    assertTrue(byKey(all, "allowCredentials").getRestartRequired());
+    assertFalse(byKey(all, "sameSiteCookieMode").getRestartRequired());
+    assertFalse(byKey(all, "publicCmsHostname").getRestartRequired());
+    assertFalse(byKey(all, "enableDebugTools").getRestartRequired());
+    // Visibility split: security/CORS/proxy keys are ADMIN, search/diagnostics tuning DEVELOPER.
+    assertEquals("ADMIN", byKey(all, "allowedOrigins").getVisibility());
+    assertEquals("ADMIN", byKey(all, "auth.publicBaseUrl").getVisibility());
+    assertEquals("DEVELOPER", byKey(all, "maxIndexWriterRamBeforeFlush").getVisibility());
+    assertEquals("DEVELOPER", byKey(all, "enableDebugTools").getVisibility());
+  }
+
+  @Test
+  void designerOnlyCallerSeesOnlyDeveloperEntriesAndCannotProbeAdminKeys() {
+    ConfigurationCatalogAdaptor designer = adaptor(Map.of("bindPort", "8080"), false);
+    List<ConfigurationCatalogEntry> visible = designer.listEntries(null, null, null);
+    assertFalse(visible.isEmpty());
+    assertTrue(
+        visible.stream().allMatch(e -> "DEVELOPER".equals(e.getVisibility())),
+        "Designer list must contain only DEVELOPER entries: " + visible.stream().map(ConfigurationCatalogEntry::getKey).toList());
+    assertTrue(visible.stream().anyMatch(e -> "consoleColumns".equals(e.getKey())));
+    assertTrue(visible.stream().anyMatch(e -> "maxIndexWriterRamBeforeFlush".equals(e.getKey())));
+    assertTrue(visible.stream().noneMatch(e -> "bindPort".equals(e.getKey())));
+    assertTrue(visible.stream().noneMatch(e -> "allowedOrigins".equals(e.getKey())));
+    // Probing an ADMIN key by name is indistinguishable from an unknown key (404 at resource).
+    assertNull(designer.findEntryByKey("bindPort"));
+    assertNull(designer.findEntryByKey("allowedOrigins"));
+    assertNull(designer.findEntryByKey("auth.publicBaseUrl"));
+    assertNull(designer.findEntryByKey("no.such.key"));
+    assertNotNull(designer.findEntryByKey("consoleColumns"));
+    assertNotNull(designer.findEntryByKey("enableDebugTools"));
+  }
+
+  @Test
+  void adminCallerSeesBothAdminAndDeveloperEntries() {
+    ConfigurationCatalogAdaptor admin = adaptor(Map.of(), true);
+    assertNotNull(admin.findEntryByKey("bindPort"));
+    assertEquals("ADMIN", admin.findEntryByKey("bindPort").getVisibility());
+    assertNotNull(admin.findEntryByKey("allowedOrigins"));
+    assertNotNull(admin.findEntryByKey("consoleColumns"));
+    assertTrue(admin.listEntries(null, null, null).stream()
+        .anyMatch(e -> "ADMIN".equals(e.getVisibility())));
+    assertTrue(admin.listEntries(null, null, null).stream()
+        .anyMatch(e -> "DEVELOPER".equals(e.getVisibility())));
   }
 
   @Test
