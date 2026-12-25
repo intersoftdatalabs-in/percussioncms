@@ -64,9 +64,12 @@ import org.springframework.context.annotation.Lazy;
  * rest in {@link ScimConfigStore}, constant-time compared); disabled or unconfigured provisioning
  * rejects every request with SCIM 401.
  *
- * <p>Deactivation ({@code active=false} on replace/patch) and deletion bump the target user's
- * {@code SESSION_VERSION} via {@link IPSAuthSecurityDao#incrementSessionVersion(String)}, which
- * invalidates live CMS sessions on their next request. DELETE additionally deletes the CMS user.
+ * <p>Deactivation ({@code active=false} on create/replace/patch) and deletion bump the target
+ * user's {@code SESSION_VERSION} via {@link IPSAuthSecurityDao#incrementSessionVersion(String)},
+ * which invalidates live CMS sessions on their next request. Because the CMS user has no disabled
+ * flag, the SCIM deactivated state is persisted in {@link ScimDeactivationStore} so {@code GET},
+ * list, and {@code active eq} filters report {@code active: false} until the IdP reactivates the
+ * user ({@code active=true}, which clears the record). DELETE additionally deletes the CMS user.
  * Passwords are write-only: creates without a SCIM password get a generated random CMS password.
  */
 @PSSiteManageBean
@@ -83,29 +86,55 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   private static final int MAX_PAGE_COUNT = 1000;
 
   private final ScimConfigStore store;
+  private final ScimDeactivationStore deactivations;
   private final Consumer<String> sessionVersionBumper;
 
   @Autowired private IPSUserService userService;
   @Autowired private PSRoleService roleService;
 
   public ScimProvisioningAdaptor() {
-    this(ScimConfigStore.production(), null, null, null);
+    this(ScimConfigStore.production(), ScimDeactivationStore.production(), null, null, null);
   }
 
   ScimProvisioningAdaptor(
       ScimConfigStore store, IPSUserService userService, PSRoleService roleService,
       Consumer<String> sessionVersionBumper) {
+    this(store, ScimDeactivationStore.production(), userService, roleService, sessionVersionBumper);
+  }
+
+  ScimProvisioningAdaptor(
+      Supplier<Path> registryFile, IPSUserService userService, PSRoleService roleService,
+      Consumer<String> sessionVersionBumper) {
+    this(
+        new ScimConfigStore(registryFile),
+        deactivationStoreFor(registryFile),
+        userService,
+        roleService,
+        sessionVersionBumper);
+  }
+
+  private ScimProvisioningAdaptor(
+      ScimConfigStore store, ScimDeactivationStore deactivations,
+      IPSUserService userService, PSRoleService roleService,
+      Consumer<String> sessionVersionBumper) {
     this.store = store != null ? store : ScimConfigStore.production();
+    this.deactivations =
+        deactivations != null ? deactivations : ScimDeactivationStore.production();
     this.userService = userService;
     this.roleService = roleService;
     this.sessionVersionBumper =
         sessionVersionBumper != null ? sessionVersionBumper : ScimProvisioningAdaptor::bumpSessionVersion;
   }
 
-  ScimProvisioningAdaptor(
-      Supplier<Path> registryFile, IPSUserService userService, PSRoleService roleService,
-      Consumer<String> sessionVersionBumper) {
-    this(new ScimConfigStore(registryFile), userService, roleService, sessionVersionBumper);
+  /** Derive the deactivation registry beside the SCIM config file (same {@code rxconfig/Scim}). */
+  private static ScimDeactivationStore deactivationStoreFor(Supplier<Path> registryFile) {
+    return new ScimDeactivationStore(
+        () -> {
+          Path configFile = registryFile == null ? null : registryFile.get();
+          return configFile == null
+              ? null
+              : configFile.resolveSibling(ScimDeactivationStore.REGISTRY_FILE_NAME);
+        });
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -132,8 +161,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   @Override
   public ScimUserListResponse listUsers(String filter, int startIndex, int count) {
     List<ScimUser> all = new ArrayList<>();
+    Set<String> deactivated = deactivations.deactivatedUserNames();
     for (String name : userNames()) {
-      all.add(toScimUser(loadUser(name)));
+      all.add(toScimUser(loadUser(name), deactivated));
     }
     List<ScimUser> filtered = filterUsers(all, filter);
     return page(filtered, startIndex, count, ScimUserListResponse::new, (r, items) -> r.setResources(items));
@@ -169,6 +199,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     PSUser created = loadUser(userName);
     if (Boolean.FALSE.equals(body.getActive())) {
       sessionVersionBumper.accept(created.getName());
+      deactivations.markDeactivated(created.getName());
+    } else {
+      clearDeactivationQuietly(created.getName());
     }
     return toScimUser(created);
   }
@@ -194,6 +227,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     applyPassword(existing.getName(), safeBody.getPassword());
     if (Boolean.FALSE.equals(safeBody.getActive())) {
       sessionVersionBumper.accept(existing.getName());
+      deactivations.markDeactivated(existing.getName());
+    } else {
+      deactivations.clearDeactivated(existing.getName());
     }
     return toScimUser(loadUser(existing.getName()));
   }
@@ -241,6 +277,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     } catch (PSDataServiceException e) {
       throw new ScimException(500, null, "Unable to delete user: " + rootMessage(e));
     }
+    clearDeactivationQuietly(existing.getName());
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -396,11 +433,16 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   // ---------------------------------------------------------------------------------------------
 
   private ScimUser toScimUser(PSUser user) {
+    return toScimUser(user, deactivations.deactivatedUserNames());
+  }
+
+  private ScimUser toScimUser(PSUser user, Set<String> deactivatedUserNames) {
     ScimUser out = new ScimUser();
     out.setId(user.getName());
     out.setUserName(user.getName());
     out.setDisplayName(user.getName());
-    out.setActive(Boolean.TRUE);
+    out.setActive(
+        !deactivatedUserNames.contains(ScimDeactivationStore.normalizeName(user.getName())));
     if (StringUtils.isNotBlank(user.getEmail())) {
       out.setEmails(List.of(new ScimEmail(user.getEmail(), "work", Boolean.TRUE)));
     }
@@ -844,6 +886,19 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       if (!wasInited) {
         PSRequestInfo.resetRequestInfo();
       }
+    }
+  }
+
+  /**
+   * Best-effort deactivation-record cleanup (create with active=true, or DELETE): a stale entry is
+   * harmless because {@code createUser} clears it on re-create, so a read-back-only registry
+   * failure must not fail an already-applied user delete.
+   */
+  private void clearDeactivationQuietly(String userName) {
+    try {
+      deactivations.clearDeactivated(userName);
+    } catch (IllegalStateException e) {
+      log.warn("Unable to clear SCIM deactivation state for {}: {}", userName, e.getMessage());
     }
   }
 
