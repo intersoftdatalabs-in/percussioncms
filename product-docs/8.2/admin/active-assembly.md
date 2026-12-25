@@ -1,7 +1,7 @@
 ---
 id: admin-active-assembly
 title: Active Assembly
-description: React Active Assembly — preview-first page assembly with Content/Layout/Style modes over one editing session, in-canvas slot selection, drag-and-drop reordering, inline field editing (including image alt text and choice fields), autosave draft recovery, RichTextToolbar, preview-only mode, and Assembly Compare
+description: React Active Assembly — preview-first page assembly with Content/Layout/Style modes over one editing session, in-canvas slot selection, drag-and-drop reordering, inline field editing (including image alt text and choice fields), page metadata/SEO chrome, workflow transitions, autosave draft recovery, RichTextToolbar, preview-only mode, embedded Assembly Compare, and Publish Now
 version: "8.2"
 order: 43
 tags: [admin, active assembly, assembling, slots, ui, preview]
@@ -138,6 +138,26 @@ server, an override save is refused while Content edits are unsaved —
 save or discard the field edits first; after a successful override save
 the host refreshes the check-out state so the workflow bar stays honest.
 
+## Page metadata and SEO
+
+For a Page (`percPage`), the chrome carries a **Metadata** toggle that
+opens the same grouped metadata panel the Content Editor uses.
+Groups follow the classic page dialog — **Page Summary**, **SEO**, **Tags
+And Categories**, **Calendar**, and **Additional Code** — with the first
+group open and the rest collapsed. The header row of a group toggles its
+body; a group holding a refused field expands automatically.
+
+The panel edits the page's metadata fields directly from the visual editor:
+**Browser title**, **Description**, the **No index** yes/no selector, and
+the other grouped page fields. Edits join the unified editing session — the
+session strip counts them as **Unsaved changes**, they mirror into the same
+autosave draft, and **Save fields** persists them through the same
+itemmanagement fields PUT as inline edits (the **Save fields** and
+**Cancel** actions stay enabled while any metadata row is present). A
+required field edited to blank, or any edited value containing a character
+that cannot be saved, is refused before anything is written and the field
+shows its error. Items that are not pages do not show the metadata toggle.
+
 ## Inline field editing
 
 Known scalar fields on the assembled item edit inline on the preview (or
@@ -193,17 +213,41 @@ Content Editor — see [Content Editor](id:admin-content-editor).)
 
 The host chrome carries the page's workflow bar even while you assemble:
 the current **State**, the transitions that state allows, and the
-check-out controls. **Check Out** / **Check In** manage the checkout
+check-out controls. The **Workflow** panel above the session strip is the
+same reusable workflow panel the Content Editor shows: allowed transitions
+render as buttons, **requires comment** marks transitions that need a
+comment, and the **Transition comment** box feeds the selected run. A
+missing comment blocks the run with an explanation, and a comment
+containing a character that cannot be saved is refused before the call.
+**Check Out** / **Check In** manage the checkout
 (**Checked out to** names the owner, **Not checked out** when free);
 checking out an item another user holds, or checking in an item that is
 not checked out to you, shows a conflict message instead of succeeding,
 and a permission refusal says so directly. **Check In** first asks you to
 save or discard unsaved field edits (see
 [Content, Layout, and Style modes](#content-layout-and-style-modes)).
-Comment-required transitions are marked **requires comment** and a
-missing comment blocks the run with an explanation. A completed
-transition shows **Workflow transition completed** and refreshes the
-state; failures stay in the bar and change nothing.
+A completed transition shows **Workflow transition completed** and
+refreshes the state; failures stay in the bar and change nothing.
+
+## Compare revisions and Publish Now
+
+The session strip carries **Compare revisions** and **Publish Now** next
+to **Save fields** and **Cancel**:
+
+- **Compare revisions** opens the assembly-aware side-by-side compare
+  (fields, slot contents, and rendered previews of two revisions) inside
+  the editor chrome without leaving the page you are editing, so unsaved
+  edits survive the trip. **Close compare** returns to the editor. The
+  standalone compare window and deep link are described in
+  [Assembly Compare](#assembly-compare) below.
+- **Publish Now** opens a confirmation dialog that demand-publishes the
+  current page (or asset) through the sitemanage publish endpoint.
+  **Cancel** sends nothing; **Publish** reports **Publish started.** when
+  the request is accepted, and a refusal (HTTP 400/403/409 or a publish
+  preflight failure) stays on the dialog with the reason instead of
+  claiming success. **Publish Now** is offered for saved pages and assets —
+  not templates, folders, or unsaved items — and is unavailable while a
+  field save is in flight.
 
 ## Assembly Compare
 

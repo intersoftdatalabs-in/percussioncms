@@ -232,4 +232,11 @@ describe("EditorWorkflowPanel (#4539)", () => {
     expect(screen.queryByTestId("editor-workflow-change")).toBeNull();
     expect(screen.queryByTestId("editor-workflow-picker")).toBeNull();
   });
+
+  it("hides the ad-hoc assignee editor when showAssignees is false (#8968)", () => {
+    renderPanel({ showAssignees: false });
+    expect(screen.queryByTestId("editor-workflow-assignees")).toBeNull();
+    expect(screen.queryByTestId("editor-workflow-assignee-input")).toBeNull();
+    expect(screen.queryByTestId("editor-workflow-assignee-add")).toBeNull();
+  });
 });

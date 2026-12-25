@@ -25,6 +25,10 @@
  *
  * <p>Tags: {@code @assembly-editor-modes} {@code @explorer-active-assembly}</p>
  *
+ * <p>Spec 998 T016–T017 (#8968) adds chrome coverage for page metadata/SEO
+ * updates, workflow transitions through the shared workflow panel, embedded
+ * revision compare, and Publish Now.</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -47,6 +51,10 @@ const FIELD_ROWS = [
   { name: "heroImage", value: "hero.jpg" },
   { name: "heroImage_alt", value: "Team photo" },
   { name: "layoutKind", value: "narrow" },
+  { name: "sys_title", value: "Home" },
+  { name: "page_title", value: "Home page" },
+  { name: "page_description", value: "Welcome to the home page" },
+  { name: "page_noindex", value: "no" },
 ];
 
 function fieldsBody() {
@@ -76,6 +84,8 @@ function previewHtml() {
 async function installAssemblyRoutes(page) {
   const puts = [];
   const pagePuts = [];
+  const workflowTransitions = [];
+  const publishes = [];
   await page.route("**/services/actions/find/templates/**", async (route) => {
     await route.fulfill({
       status: 200,
@@ -157,6 +167,15 @@ async function installAssemblyRoutes(page) {
           },
           { name: "heroImage_alt", label: "Hero image", control: "sys_EditBox" },
           { name: "layoutKind", label: "Layout", control: "sys_DropDownSingle" },
+          { name: "sys_title", label: "Title", control: "sys_EditBox", required: true },
+          { name: "page_title", label: "Browser title", control: "sys_EditBox", required: true },
+          { name: "page_description", label: "Description", control: "sys_TextArea" },
+          {
+            name: "page_noindex",
+            label: "No index",
+            control: "sys_SingleCheckBox",
+            dataType: "boolean",
+          },
         ],
       }),
     });
@@ -232,7 +251,82 @@ async function installAssemblyRoutes(page) {
   await page.route("**/pagemanagement/widget**", async (route) => {
     await route.fulfill({ status: 404, body: "{}" });
   });
-  return { fieldPuts: puts, pagePuts };
+  // Spec 998 T016-T017 (#8968): workflow transition, demand publish, and
+  // revision compare endpoints behind the visual editor chrome.
+  await page.route(
+    "**/itemmanagement/workflow/transitionWithComments/**",
+    async (route) => {
+      workflowTransitions.push(route.request().url());
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: "{}",
+      });
+    },
+  );
+  await page.route("**/sitemanage/publish/page/**", async (route) => {
+    publishes.push(route.request().url());
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: "{}",
+    });
+  });
+  await page.route("**/itemmanagement/item/revisions/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        restorable: true,
+        currentRevision: 2,
+        revisions: [
+          {
+            revId: 1,
+            lastModifiedDate: "2026-12-01T00:00:00Z",
+            lastModifier: "Admin",
+            status: "Draft",
+          },
+          {
+            revId: 2,
+            lastModifiedDate: "2026-12-02T00:00:00Z",
+            lastModifier: "Admin",
+            status: "Draft",
+          },
+        ],
+        comments: [],
+      }),
+    });
+  });
+  await page.route("**/assembly/revision-compare**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        contentId: 42,
+        templateId: 7,
+        rev1: 1,
+        rev2: 2,
+        leftPreviewUrl: "",
+        rightPreviewUrl: "",
+        fields: [
+          {
+            name: "sys_title",
+            label: "Title",
+            leftValue: "Home",
+            rightValue: "Home v2",
+            changed: true,
+          },
+        ],
+        slots: [],
+      }),
+    });
+  });
+  return {
+    fieldPuts: puts,
+    pagePuts,
+    workflowTransitions,
+    publishes,
+  };
 }
 
 function watchConsole(page) {
@@ -467,6 +561,92 @@ test.describe("assembly host editor modes and unified session", () => {
 
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="assembly-mode-tabs"]',
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "visual editor chrome manages metadata/SEO, workflow, compare, and Publish Now (#8968)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      const { fieldPuts, workflowTransitions, publishes } =
+        await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-overlay-field-displaytitle"]'),
+      ).toBeVisible({ timeout: 15_000 });
+
+      // Page metadata/SEO panel: shared grouped panel; save persists the
+      // edited browser title through the same itemmanagement fields PUT.
+      await page.locator('[data-testid="assembly-metadata-toggle"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-metadata-panel"]'),
+      ).toBeVisible();
+      await page.locator('[data-testid="editor-metadata-group-toggle-seo"]').click();
+      const browserTitle = page.locator(
+        '[data-testid="assembly-metadata-field-page_title"]',
+      );
+      await expect(browserTitle).toHaveValue("Home page");
+      await browserTitle.fill("SEO home title");
+      await expect(page.locator('[data-testid="assembly-session-dirty"]')).toBeVisible({
+        timeout: 10_000,
+      });
+      await page.locator('[data-testid="assembly-field-save"]').click();
+      await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(
+        /saved/i,
+        { timeout: 10_000 },
+      );
+      expect(fieldPuts.some((body) => body.includes("SEO home title"))).toBeTruthy();
+
+      // Workflow transition through the shared EditorWorkflowPanel.
+      await page.locator('[data-testid="editor-workflow-comment"]').fill("Ready for review");
+      await page.locator('[data-testid="editor-workflow-trigger-Submit"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-workflow-notice"]'),
+      ).toContainText(/completed/i, { timeout: 10_000 });
+      expect(
+        workflowTransitions.some(
+          (url) => url.includes("/Submit") && url.includes("Ready%20for%20review"),
+        ),
+      ).toBeTruthy();
+
+      // Embedded AssemblyCompareHost opens from chrome and closes back.
+      await page.locator('[data-testid="assembly-compare-open"]').click();
+      await expect(page.locator('[data-testid="assembly-compare-overlay"]')).toBeVisible();
+      await expect(page.locator('[data-testid="assembly-compare-fields"]')).toBeVisible({
+        timeout: 15_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-compare-field-sys_title"]'),
+      ).toBeVisible();
+      await page.locator('[data-testid="assembly-compare-close"]').click();
+      await expect(page.locator('[data-testid="assembly-compare-overlay"]')).toHaveCount(0);
+
+      // Publish Now confirms through EditorPublishNowDialog then demand-publishes.
+      await page.locator('[data-testid="assembly-publish-now"]').click();
+      await expect(
+        page.locator('[data-testid="editor-publish-now-dialog"]'),
+      ).toBeVisible();
+      await page.locator('[data-testid="editor-publish-now-confirm"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-publish-notice"]'),
+      ).toContainText(/publish started/i, { timeout: 10_000 });
+      expect(publishes.some((url) => url.includes("/sitemanage/publish/page/42"))).toBeTruthy();
+
+      // C5 Live Proof (#8968): committed copy under
+      // docs/ai-generated/proofs/issue-8968-page-editor-chrome.png
+      await page.screenshot({
+        path: "test-results/live-proof-8968-page-editor-chrome.png",
+        fullPage: true,
+      });
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-session-bar"]',
       });
       assertQuietConsole(consoleErrors);
     },

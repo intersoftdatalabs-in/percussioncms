@@ -41,6 +41,12 @@ export interface EditorWorkflowPanelProps {
   onAssigneeDraftChange?: (value: string) => void;
   onAddAssignee?: () => void;
   onRemoveAssignee?: (name: string) => void;
+  /**
+   * Whether the ad-hoc assignee editor renders (default true). Hosts without
+   * an assignee picker — the Active Assembly visual page editor chrome — pass
+   * false so no dead add/remove controls appear.
+   */
+  showAssignees?: boolean;
   assigneeRequiredTriggers?: readonly string[] | null;
   onTransition: (trigger: string) => void;
   busy?: boolean;
@@ -89,6 +95,7 @@ export function EditorWorkflowPanel({
   onAssigneeDraftChange,
   onAddAssignee,
   onRemoveAssignee,
+  showAssignees = true,
   assigneeRequiredTriggers,
   onTransition,
   busy = false,
@@ -223,52 +230,54 @@ export function EditorWorkflowPanel({
           onChange={(e) => onCommentChange(e.target.value)}
         />
       </label>
-      <div data-testid="editor-workflow-assignees">
-        {assignees.length > 0 ? (
-          <ul className={styles.workflowActions}>
-            {assignees.map((name) => (
-              <li key={name} data-testid={`editor-workflow-assignee-${name}`}>
-                {name}
-                <button
-                  type="button"
-                  className={styles.button}
-                  data-testid={`editor-workflow-assignee-remove-${name}`}
-                  disabled={busy}
-                  aria-label={message(EDITOR_MSG.WORKFLOW_ASSIGNEE_REMOVE)}
-                  onClick={() => onRemoveAssignee?.(name)}
-                >
-                  {message(EDITOR_MSG.WORKFLOW_ASSIGNEE_REMOVE)}
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        <label className={styles.field}>
-          <span className={styles.label}>{message(EDITOR_MSG.WORKFLOW_ASSIGNEES)}</span>
-          <input
-            className={styles.input}
-            data-testid="editor-workflow-assignee-input"
-            value={assigneeDraft}
+      {showAssignees ? (
+        <div data-testid="editor-workflow-assignees">
+          {assignees.length > 0 ? (
+            <ul className={styles.workflowActions}>
+              {assignees.map((name) => (
+                <li key={name} data-testid={`editor-workflow-assignee-${name}`}>
+                  {name}
+                  <button
+                    type="button"
+                    className={styles.button}
+                    data-testid={`editor-workflow-assignee-remove-${name}`}
+                    disabled={busy}
+                    aria-label={message(EDITOR_MSG.WORKFLOW_ASSIGNEE_REMOVE)}
+                    onClick={() => onRemoveAssignee?.(name)}
+                  >
+                    {message(EDITOR_MSG.WORKFLOW_ASSIGNEE_REMOVE)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <label className={styles.field}>
+            <span className={styles.label}>{message(EDITOR_MSG.WORKFLOW_ASSIGNEES)}</span>
+            <input
+              className={styles.input}
+              data-testid="editor-workflow-assignee-input"
+              value={assigneeDraft}
+              disabled={busy}
+              onChange={(e) => onAssigneeDraftChange?.(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  onAddAssignee?.();
+                }
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className={styles.button}
+            data-testid="editor-workflow-assignee-add"
             disabled={busy}
-            onChange={(e) => onAssigneeDraftChange?.(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                onAddAssignee?.();
-              }
-            }}
-          />
-        </label>
-        <button
-          type="button"
-          className={styles.button}
-          data-testid="editor-workflow-assignee-add"
-          disabled={busy}
-          onClick={() => onAddAssignee?.()}
-        >
-          {message(EDITOR_MSG.WORKFLOW_ASSIGNEE_ADD)}
-        </button>
-      </div>
+            onClick={() => onAddAssignee?.()}
+          >
+            {message(EDITOR_MSG.WORKFLOW_ASSIGNEE_ADD)}
+          </button>
+        </div>
+      ) : null}
       {workflowChoices.length > 0 ? (
         <div className={styles.workflowActions} data-testid="editor-workflow-change">
           <label className={styles.field}>

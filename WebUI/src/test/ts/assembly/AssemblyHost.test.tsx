@@ -5713,9 +5713,9 @@ describe("AssemblyHost in-canvas authoring actions (#8172)", () => {
       runWorkflowTransition,
     });
     await waitFor(() => {
-      expect(screen.getByTestId("assembly-workflow-trigger-Approve")).toBeTruthy();
+      expect(screen.getByTestId("editor-workflow-trigger-Approve")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("assembly-workflow-trigger-Approve"));
+    fireEvent.click(screen.getByTestId("editor-workflow-trigger-Approve"));
     await waitFor(() => {
       expect(runWorkflowTransition).toHaveBeenCalledWith("42", "Approve", "");
     });
@@ -5745,9 +5745,9 @@ describe("AssemblyHost in-canvas authoring actions (#8172)", () => {
       runWorkflowTransition,
     });
     await waitFor(() => {
-      expect(screen.getByTestId("assembly-workflow-trigger-Reject")).toBeTruthy();
+      expect(screen.getByTestId("editor-workflow-trigger-Reject")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("assembly-workflow-trigger-Reject"));
+    fireEvent.click(screen.getByTestId("editor-workflow-trigger-Reject"));
     await waitFor(() => {
       expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
         /enter a comment/i,
@@ -5756,10 +5756,10 @@ describe("AssemblyHost in-canvas authoring actions (#8172)", () => {
     expect(runWorkflowTransition).not.toHaveBeenCalled();
 
     const comment = screen.getByTestId(
-      "assembly-workflow-comment",
+      "editor-workflow-comment",
     ) as HTMLTextAreaElement;
     fireEvent.change(comment, { target: { value: "bad\u0000comment" } });
-    fireEvent.click(screen.getByTestId("assembly-workflow-trigger-Reject"));
+    fireEvent.click(screen.getByTestId("editor-workflow-trigger-Reject"));
     await waitFor(() => {
       expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
         /cannot be saved/i,
@@ -5768,7 +5768,7 @@ describe("AssemblyHost in-canvas authoring actions (#8172)", () => {
     expect(runWorkflowTransition).not.toHaveBeenCalled();
 
     fireEvent.change(comment, { target: { value: "Rework" } });
-    fireEvent.click(screen.getByTestId("assembly-workflow-trigger-Reject"));
+    fireEvent.click(screen.getByTestId("editor-workflow-trigger-Reject"));
     await waitFor(() => {
       expect(runWorkflowTransition).toHaveBeenCalledWith(
         "42",
@@ -5887,9 +5887,9 @@ describe("AssemblyHost in-canvas authoring actions (#8172)", () => {
       runWorkflowTransition,
     });
     await waitFor(() => {
-      expect(screen.getByTestId("assembly-workflow-trigger-Approve")).toBeTruthy();
+      expect(screen.getByTestId("editor-workflow-trigger-Approve")).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId("assembly-workflow-trigger-Approve"));
+    fireEvent.click(screen.getByTestId("editor-workflow-trigger-Approve"));
     await waitFor(() => {
       expect(screen.getByTestId("assembly-workflow-notice").textContent).toMatch(
         /could not run this workflow transition/i,

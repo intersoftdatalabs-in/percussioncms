@@ -59,6 +59,14 @@ export interface AssemblyCompareHostProps {
   loadTemplates?: (contentId: number) => Promise<MenuAction[]>;
   loadRevisions?: (contentId: number) => Promise<ItemRevisionsSummary>;
   onClose?: () => void;
+  /**
+   * Embedded in the page visual editor chrome (spec 998 T016): explicit ids
+   * win over the URL query and the host keeps the page editor's document
+   * title. {@code onClose} closes the embedded panel instead of a window.
+   */
+  embedded?: boolean;
+  contentId?: number | null;
+  templateId?: number | null;
 }
 
 function defaultLoadRevisions(contentId: number): Promise<ItemRevisionsSummary> {
@@ -322,10 +330,16 @@ export function AssemblyCompareHost({
   loadTemplates = loadAssemblyTemplates,
   loadRevisions = defaultLoadRevisions,
   onClose = defaultClose,
+  embedded = false,
+  contentId: contentIdProp,
+  templateId: templateIdProp,
 }: AssemblyCompareHostProps = {}): React.ReactElement {
   const [params] = useSearchParams();
-  const contentId = parsePositiveInt(params.get("contentId"));
-  const requestedTemplateId = parsePositiveInt(params.get("templateId"));
+  const urlContentId = parsePositiveInt(params.get("contentId"));
+  const urlTemplateId = parsePositiveInt(params.get("templateId"));
+  const contentId = contentIdProp !== undefined ? contentIdProp : urlContentId;
+  const requestedTemplateId =
+    templateIdProp !== undefined ? templateIdProp : urlTemplateId;
   const requestedRev1 = parsePositiveInt(params.get("rev1"));
   const requestedRev2 = parsePositiveInt(params.get("rev2"));
 
@@ -344,8 +358,10 @@ export function AssemblyCompareHost({
   const [compareError, setCompareError] = useState<string | null>(null);
 
   useEffect(() => {
-    document.title = message(ASSEMBLY_MSG.COMPARE_TITLE);
-  }, []);
+    if (!embedded) {
+      document.title = message(ASSEMBLY_MSG.COMPARE_TITLE);
+    }
+  }, [embedded]);
 
   useEffect(() => {
     if (contentId == null) {
