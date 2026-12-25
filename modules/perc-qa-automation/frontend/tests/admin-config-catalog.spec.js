@@ -187,6 +187,66 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(page.getByTestId("config-catalog-table")).toHaveCount(0);
   });
 
+  test("Admin can save a typed live-reload edit, sees validation errors, and rolls back", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // responseCloseDelay is a live-reload integer key (catalog minimum 10) — safe to edit
+    // on the QA cell and to restore via rollback at the end of the test.
+    await page.getByTestId("config-search-input").fill("responseCloseDelay");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-responseCloseDelay")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-inspect-responseCloseDelay").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    const initial = await page.getByTestId("config-edit-input").inputValue();
+    const edited = initial === "25" ? "30" : "25";
+
+    await page.getByTestId("config-edit-input").fill(edited);
+    await page.getByTestId("config-save-button").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-detail-current")).toContainText(edited);
+    // Live-reload key: no pending-restart banner may appear for this edit.
+    await expect(page.getByTestId("config-pending-restart-banner")).toHaveCount(0);
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9062-config-edit.png",
+      ),
+    });
+
+    // Invalid typed value: server 400 surfaces inline; the stored value is unchanged.
+    await page.getByTestId("config-edit-input").fill("not-a-number");
+    await page.getByTestId("config-save-button").click();
+    await expect(page.getByTestId("config-edit-error")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-edit-error")).toContainText(
+      "responseCloseDelay",
+    );
+    await expect(page.getByTestId("config-detail-current")).toContainText(edited);
+
+    // Rollback restores the backup taken before the successful save.
+    await page.getByTestId("config-rollback-button").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-edit-input")).toHaveValue(initial, {
+      timeout: 20_000,
+    });
+  });
+
   test("non-Admin never mounts the configuration tab", async ({ page }) => {
     await loginAsEditor(page);
     await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });

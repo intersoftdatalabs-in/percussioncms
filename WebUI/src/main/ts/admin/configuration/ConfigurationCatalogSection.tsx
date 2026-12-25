@@ -19,8 +19,11 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CONFIG_CATALOG_MASKED_VALUE,
   ConfigurationCatalogForbiddenError,
+  ConfigurationCatalogValidationError,
   getConfigurationCatalogEntry,
   listConfigurationCatalog,
+  rollbackConfigurationCatalogEntry,
+  updateConfigurationCatalogEntry,
   type ConfigurationCatalogEntry,
 } from "../../api/configcatalog";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
@@ -83,10 +86,32 @@ function yesNo(value: boolean | undefined): string {
   return value ? message(ADMIN_MSG.CONFIG_YES) : message(ADMIN_MSG.CONFIG_NO);
 }
 
+/** Boolean vocab for an entry: yes/no keys keep yes/no so server semantics are preserved. */
+function booleanOptions(entry: ConfigurationCatalogEntry): string[] {
+  const basis = (entry.currentValue ?? entry.defaultValue ?? "").toLowerCase();
+  return basis === "yes" || basis === "no" ? ["yes", "no"] : ["true", "false"];
+}
+
+/** Initial editor value: secrets start blank (keep stored); booleans normalize to their vocab. */
+function initialEditValue(entry: ConfigurationCatalogEntry): string {
+  if (entry.secret) {
+    return "";
+  }
+  const raw = entry.currentValue ?? entry.defaultValue ?? "";
+  if (entry.dataType === "boolean") {
+    const options = booleanOptions(entry);
+    return options.includes(raw.toLowerCase()) ? raw.toLowerCase() : options[0];
+  }
+  return raw;
+}
+
 /**
- * Read-only Admin/Developer Configuration browser (#9029 Slice 1, Server/JVM domain).
+ * Admin/Developer Configuration browser with typed edits (#9029 Slices 1–2, Server/JVM domain).
  * Search/filter server-side (`q`/`category`/`sourceFile`), inspect via the detail endpoint,
- * modified-from-default applied client-side over the returned rows. Editing ships in Slice 2.
+ * modified-from-default applied client-side over the returned rows. The detail panel carries an
+ * inline typed editor: saves are validated server-side (400 surfaces inline, nothing written),
+ * secret fields start blank meaning "keep the stored secret", and restart-required edits raise a
+ * pending-restart banner distinguishing them from live-reload keys.
  */
 export const ConfigurationCatalogSection: React.FC = () => {
   const [query, setQuery] = useState("");
@@ -100,6 +125,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [selected, setSelected] = useState<ConfigurationCatalogEntry | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [editValue, setEditValue] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [rollingBack, setRollingBack] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editSuccess, setEditSuccess] = useState<string | null>(null);
+  const [pendingRestartKeys, setPendingRestartKeys] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -112,6 +143,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
         sourceFile: sourceFile || undefined,
       });
       setEntries(result);
+      setPendingRestartKeys(
+        result.filter((e) => e.pendingRestart && e.key).map((e) => e.key as string),
+      );
     } catch (err) {
       if (isSessionRedirectError(err)) {
         return;
@@ -148,6 +182,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
     try {
       const detail = await getConfigurationCatalogEntry(key);
       setSelected(detail);
+      setEditValue(initialEditValue(detail));
+      setEditError(null);
+      setEditSuccess(null);
     } catch (err) {
       if (isSessionRedirectError(err)) {
         return;
@@ -161,6 +198,74 @@ export const ConfigurationCatalogSection: React.FC = () => {
       setDetailLoading(false);
     }
   }, []);
+
+  const applyUpdatedEntry = useCallback((updated: ConfigurationCatalogEntry) => {
+    setSelected(updated);
+    setEntries((prev) =>
+      prev.map((e) => (e.key === updated.key ? { ...e, ...updated } : e)),
+    );
+    if (updated.pendingRestart && updated.key) {
+      setPendingRestartKeys((prev) =>
+        prev.includes(updated.key as string) ? prev : [...prev, updated.key as string],
+      );
+    }
+    // Secrets always return to the blank "keep stored" state after any save/rollback.
+    setEditValue(updated.secret ? "" : initialEditValue(updated));
+  }, []);
+
+  const handleEditFailure = useCallback((err: unknown) => {
+    if (isSessionRedirectError(err)) {
+      return;
+    }
+    if (err instanceof ConfigurationCatalogValidationError) {
+      setEditError(err.message);
+    } else if (err instanceof ConfigurationCatalogForbiddenError) {
+      // Write 403 (non-Admin) must not hide the readable catalog — surface it in the editor.
+      setEditError(message(ADMIN_MSG.CONFIG_EDIT_FORBIDDEN));
+    } else {
+      setEditError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+    }
+  }, []);
+
+  const saveEdit = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!selected?.key) {
+        return;
+      }
+      setSaving(true);
+      setEditError(null);
+      setEditSuccess(null);
+      try {
+        const updated = await updateConfigurationCatalogEntry(selected.key, editValue);
+        applyUpdatedEntry(updated);
+        setEditSuccess(message(ADMIN_MSG.CONFIG_SAVE_OK));
+      } catch (err) {
+        handleEditFailure(err);
+      } finally {
+        setSaving(false);
+      }
+    },
+    [selected, editValue, applyUpdatedEntry, handleEditFailure],
+  );
+
+  const rollbackEdit = useCallback(async () => {
+    if (!selected?.key) {
+      return;
+    }
+    setRollingBack(true);
+    setEditError(null);
+    setEditSuccess(null);
+    try {
+      const updated = await rollbackConfigurationCatalogEntry(selected.key);
+      applyUpdatedEntry(updated);
+      setEditSuccess(message(ADMIN_MSG.CONFIG_ROLLBACK_OK));
+    } catch (err) {
+      handleEditFailure(err);
+    } finally {
+      setRollingBack(false);
+    }
+  }, [selected, applyUpdatedEntry, handleEditFailure]);
 
   if (forbidden) {
     return (
@@ -187,6 +292,23 @@ export const ConfigurationCatalogSection: React.FC = () => {
       <p style={{ color: "#475569", margin: "0 0 12px" }}>
         {message(ADMIN_MSG.CONFIG_DESCRIPTION)}
       </p>
+
+      {pendingRestartKeys.length > 0 && (
+        <p
+          role="status"
+          data-testid="config-pending-restart-banner"
+          style={{
+            background: "#fffbeb",
+            border: "1px solid #f59e0b",
+            borderRadius: 6,
+            color: "#92400e",
+            padding: "8px 12px",
+            margin: "0 0 12px",
+          }}
+        >
+          {message(ADMIN_MSG.CONFIG_RESTART_PENDING_BANNER, [pendingRestartKeys.join(", ")])}
+        </p>
+      )}
 
       <form
         style={{
@@ -354,6 +476,19 @@ export const ConfigurationCatalogSection: React.FC = () => {
                           ? message(ADMIN_MSG.CONFIG_RESTART_REQUIRED)
                           : message(ADMIN_MSG.CONFIG_RESTART_NOT_REQUIRED)}
                       </span>
+                      {entry.pendingRestart && (
+                        <span
+                          data-testid={`config-pending-${key}`}
+                          style={{ display: "block", color: "#92400e", fontWeight: 600 }}
+                        >
+                          {message(ADMIN_MSG.CONFIG_PENDING_RESTART)}
+                        </span>
+                      )}
+                      {!entry.restartRequired && (
+                        <span style={{ display: "block", color: "#64748b", fontSize: 12 }}>
+                          {message(ADMIN_MSG.CONFIG_LIVE_RELOAD)}
+                        </span>
+                      )}
                     </td>
                     <td style={tdStyle}>{yesNo(entry.modifiedFromDefault)}</td>
                   </tr>
@@ -423,10 +558,101 @@ export const ConfigurationCatalogSection: React.FC = () => {
               {selected.restartRequired
                 ? message(ADMIN_MSG.CONFIG_RESTART_REQUIRED)
                 : message(ADMIN_MSG.CONFIG_RESTART_NOT_REQUIRED)}
+              {selected.pendingRestart && (
+                <span
+                  data-testid="config-detail-pending"
+                  style={{ display: "block", color: "#92400e", fontWeight: 600 }}
+                >
+                  {message(ADMIN_MSG.CONFIG_PENDING_RESTART)}
+                </span>
+              )}
+              {!selected.restartRequired && (
+                <span style={{ display: "block", color: "#64748b", fontSize: 12 }}>
+                  {message(ADMIN_MSG.CONFIG_LIVE_RELOAD)}
+                </span>
+              )}
             </dd>
             <dt>{message(ADMIN_MSG.CONFIG_COL_MODIFIED)}</dt>
             <dd style={{ margin: 0 }}>{yesNo(selected.modifiedFromDefault)}</dd>
           </dl>
+
+          <form
+            onSubmit={(e) => void saveEdit(e)}
+            style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "end", marginTop: 8 }}
+          >
+            <div>
+              <label htmlFor="perc-config-edit-value" style={{ display: "block", fontSize: 12 }}>
+                {message(ADMIN_MSG.CONFIG_EDIT_VALUE_LABEL)}
+              </label>
+              {selected.dataType === "boolean" && !selected.secret ? (
+                <select
+                  id="perc-config-edit-value"
+                  data-testid="config-edit-input"
+                  style={inputStyle}
+                  value={editValue}
+                  onChange={(e) => setEditValue(e.target.value)}
+                >
+                  {booleanOptions(selected).map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id="perc-config-edit-value"
+                  data-testid="config-edit-input"
+                  style={{ ...inputStyle, minWidth: 260 }}
+                  type={selected.secret ? "password" : "text"}
+                  inputMode={selected.dataType === "integer" ? "numeric" : undefined}
+                  value={editValue}
+                  onChange={(e) => setEditValue(e.target.value)}
+                  placeholder={
+                    selected.secret
+                      ? message(
+                          selected.secretConfigured
+                            ? ADMIN_MSG.CONFIG_SECRET_CONFIGURED
+                            : ADMIN_MSG.CONFIG_SECRET_NOT_CONFIGURED,
+                        )
+                      : undefined
+                  }
+                  autoComplete="off"
+                />
+              )}
+              {selected.secret && (
+                <div
+                  data-testid="config-secret-keep-hint"
+                  style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}
+                >
+                  {message(ADMIN_MSG.CONFIG_SECRET_KEEP_HINT)}
+                </div>
+              )}
+            </div>
+            <button type="submit" data-testid="config-save-button" style={buttonStyle} disabled={saving}>
+              {saving ? message(ADMIN_MSG.CONFIG_SAVING) : message(ADMIN_MSG.CONFIG_SAVE)}
+            </button>
+            <button
+              type="button"
+              data-testid="config-rollback-button"
+              style={buttonStyle}
+              disabled={rollingBack || saving}
+              onClick={() => void rollbackEdit()}
+            >
+              {rollingBack
+                ? message(ADMIN_MSG.CONFIG_ROLLING_BACK)
+                : message(ADMIN_MSG.CONFIG_ROLLBACK)}
+            </button>
+          </form>
+          {editError && (
+            <p role="alert" data-testid="config-edit-error" style={{ color: "#b91c1c" }}>
+              {editError}
+            </p>
+          )}
+          {editSuccess && (
+            <p role="status" data-testid="config-edit-success" style={{ color: "#15803d" }}>
+              {editSuccess}
+            </p>
+          )}
         </section>
       )}
     </div>

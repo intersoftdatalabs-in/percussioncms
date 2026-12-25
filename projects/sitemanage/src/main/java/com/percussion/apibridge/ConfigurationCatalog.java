@@ -253,6 +253,7 @@ final class ConfigurationCatalog {
     // Compare raw values internally only; the boolean result cannot leak a secret.
     String effective = rawCurrentValue != null ? rawCurrentValue : definition.defaultValue();
     entry.setModifiedFromDefault(!Objects.equals(effective, definition.defaultValue()));
+    entry.setPendingRestart(Boolean.FALSE);
     return entry;
   }
 
@@ -290,6 +291,135 @@ final class ConfigurationCatalog {
 
   private static boolean containsLower(String value, String lowerQuery) {
     return value != null && value.toLowerCase(Locale.ROOT).contains(lowerQuery);
+  }
+
+  /**
+   * Validate a typed write (#9062) and return its normalized persisted form. Runs entirely before
+   * any file write: invalid input throws {@link IllegalArgumentException} (resource maps to 400).
+   * Booleans accept {@code true/false/yes/no} (stored lower-cased as entered, so {@code yes/no}
+   * keys such as {@code communities_enabled} keep their semantics); integers are canonicalized;
+   * strings/paths/lists reject CR/LF so a value can never inject extra properties lines or XML
+   * content.
+   */
+  static String validateAndNormalize(Definition definition, String rawValue) {
+    if (definition == null) {
+      throw new IllegalArgumentException("Unknown configuration key");
+    }
+    String value = rawValue == null ? "" : rawValue.trim();
+    String type = definition.dataType() == null ? "string" : definition.dataType().toLowerCase(Locale.ROOT);
+    switch (type) {
+      case "integer":
+        return validateInteger(definition.key(), value);
+      case "boolean":
+        return validateBoolean(definition.key(), value);
+      case "list":
+        if (value.chars().anyMatch(c -> c == '\n' || c == '\r')) {
+          throw invalid(definition.key(), "must be a single comma-separated list without line breaks");
+        }
+        if (!value.isEmpty()) {
+          for (String token : value.split(",", -1)) {
+            if (token.isBlank()) {
+              throw invalid(definition.key(), "list entries must not be blank");
+            }
+          }
+        }
+        return value;
+      case "path":
+        if (value.isEmpty()) {
+          throw invalid(definition.key(), "must not be blank");
+        }
+        rejectLineBreaks(definition.key(), value);
+        return value;
+      default:
+        rejectLineBreaks(definition.key(), value);
+        validateEnum(definition.key(), value);
+        return value;
+    }
+  }
+
+  private static String validateInteger(String key, String value) {
+    if (value.isEmpty()) {
+      throw invalid(key, "must be an integer value");
+    }
+    final long parsed;
+    try {
+      parsed = Long.parseLong(value);
+    } catch (NumberFormatException e) {
+      throw invalid(key, "must be an integer value");
+    }
+    if (parsed < Integer.MIN_VALUE || parsed > Integer.MAX_VALUE) {
+      throw invalid(key, "integer value out of range");
+    }
+    switch (key) {
+      case "bindPort", "proxyPort", "auth.mail.port" -> {
+        if (parsed < 1 || parsed > 65535) {
+          throw invalid(key, "must be a port number between 1 and 65535");
+        }
+      }
+      case "requestQueueDepthMax", "maxSearchResult" -> {
+        if (parsed < -1) {
+          throw invalid(key, "must be -1 or greater");
+        }
+      }
+      case "requestTimeMax", "consoleColumns", "fileCopyBufferSize", "auth.password.minLength" -> {
+        if (parsed < 1) {
+          throw invalid(key, "must be at least 1");
+        }
+      }
+      case "responseCloseDelay" -> {
+        if (parsed < 10) {
+          throw invalid(key, "must be at least 10");
+        }
+      }
+      case "userThreadMin", "userThreadMax", "userThreadTimeout", "userSessionTimeout" -> {
+        if (parsed < 0) {
+          throw invalid(key, "must be 0 or greater");
+        }
+      }
+      default -> {
+        // Generic integer keys: any in-range integer is accepted.
+      }
+    }
+    if ("auth.password.minLength".equals(key) && parsed > 128) {
+      throw invalid(key, "must be at most 128");
+    }
+    return Long.toString(parsed);
+  }
+
+  private static String validateBoolean(String key, String value) {
+    String lower = value.toLowerCase(Locale.ROOT);
+    if (lower.equals("true") || lower.equals("false") || lower.equals("yes") || lower.equals("no")) {
+      return lower;
+    }
+    throw invalid(key, "must be true, false, yes, or no");
+  }
+
+  private static void validateEnum(String key, String value) {
+    switch (key) {
+      case "logTo" -> {
+        if (!value.equalsIgnoreCase("FILE") && !value.equalsIgnoreCase("DBMS")) {
+          throw invalid(key, "must be FILE or DBMS");
+        }
+      }
+      case "proxyScheme" -> {
+        if (!value.equalsIgnoreCase("http") && !value.equalsIgnoreCase("https")) {
+          throw invalid(key, "must be http or https");
+        }
+      }
+      default -> {
+        // Free-form string keys: no enum constraint beyond line-break rejection.
+      }
+    }
+  }
+
+  private static void rejectLineBreaks(String key, String value) {
+    if (value.chars().anyMatch(c -> c == '\n' || c == '\r' || c == '\0')) {
+      throw invalid(key, "must not contain line breaks");
+    }
+  }
+
+  private static IllegalArgumentException invalid(String key, String rule) {
+    return new IllegalArgumentException("Invalid value for '" + key + "': " + rule);
   }
 
   static Definition findByKey(String key) {

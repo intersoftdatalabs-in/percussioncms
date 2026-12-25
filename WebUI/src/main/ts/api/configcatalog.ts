@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { extractRestErrorMessage, get, isApiError } from "./client";
+import { extractRestErrorMessage, get, isApiError, post, put } from "./client";
 import { PATHS } from "./paths";
 
 /** Wire DTO for one configuration catalog entry (#9029 Slice 1). Secret values are masked. */
@@ -33,6 +33,8 @@ export type ConfigurationCatalogEntry = {
   restartRequired?: boolean;
   visibility?: string;
   modifiedFromDefault?: boolean;
+  /** True when edited this server run and a restart is needed to take effect (#9062). */
+  pendingRestart?: boolean;
 };
 
 /** The only value a secret entry may ever carry across the wire. */
@@ -64,7 +66,21 @@ export type ConfigurationCatalogFilters = {
   sourceFile?: string;
 };
 
+/** Thrown when a typed write value fails server validation (HTTP 400; nothing was written). */
+export class ConfigurationCatalogValidationError extends Error {
+  readonly status = 400;
+  constructor(message = "Invalid configuration value") {
+    super(message);
+    this.name = "ConfigurationCatalogValidationError";
+  }
+}
+
 function rethrowMapped(err: unknown): never {
+  if (isApiError(err) && err.status === 400) {
+    throw new ConfigurationCatalogValidationError(
+      extractRestErrorMessage(err.body) ?? "Invalid configuration value",
+    );
+  }
   if (isApiError(err) && err.status === 403) {
     throw new ConfigurationCatalogForbiddenError(
       extractRestErrorMessage(err.body) ??
@@ -136,6 +152,7 @@ export function asConfigurationCatalogEntry(
     restartRequired: boolField(body.restartRequired),
     visibility: textField(body.visibility),
     modifiedFromDefault: boolField(body.modifiedFromDefault),
+    pendingRestart: boolField(body.pendingRestart),
   };
 }
 
@@ -208,6 +225,61 @@ export async function getConfigurationCatalogEntry(
   try {
     const payload = await get<unknown>(
       `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}`,
+    );
+    const entry = asConfigurationCatalogEntry(payload);
+    if (!entry?.key) {
+      throw new ConfigurationCatalogNotFoundError();
+    }
+    return entry;
+  } catch (err) {
+    rethrowMapped(err);
+  }
+}
+
+/**
+ * Typed write (#9062): {@code PUT /services/configcatalog/{key}} with {@code {value}}.
+ * Admin required server-side (403 → {@link ConfigurationCatalogForbiddenError}); invalid typed
+ * values are 400 and nothing was written ({@link ConfigurationCatalogValidationError}). For secret
+ * entries the caller passes blank to keep the stored secret — the mask is never a real value.
+ */
+export async function updateConfigurationCatalogEntry(
+  key: string,
+  value: string,
+): Promise<ConfigurationCatalogEntry> {
+  const trimmed = (key ?? "").trim();
+  if (!trimmed) {
+    throw new ConfigurationCatalogNotFoundError();
+  }
+  try {
+    // Root-wrapped body: CXF/Jackson UNWRAP_ROOT_VALUE binding expects the
+    // @XmlRootElement name around the payload (peer pattern: ServerConfig PUT).
+    const payload = await put<unknown>(`${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}`, {
+      ConfigurationValueUpdate: { value },
+    });
+    const entry = asConfigurationCatalogEntry(payload);
+    if (!entry?.key) {
+      throw new ConfigurationCatalogNotFoundError();
+    }
+    return entry;
+  } catch (err) {
+    rethrowMapped(err);
+  }
+}
+
+/**
+ * Roll back the latest backup for a key's source file (#9062):
+ * {@code POST /services/configcatalog/{key}/rollback}. Admin required; 404 when no backup exists.
+ */
+export async function rollbackConfigurationCatalogEntry(
+  key: string,
+): Promise<ConfigurationCatalogEntry> {
+  const trimmed = (key ?? "").trim();
+  if (!trimmed) {
+    throw new ConfigurationCatalogNotFoundError();
+  }
+  try {
+    const payload = await post<unknown>(
+      `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/rollback`,
     );
     const entry = asConfigurationCatalogEntry(payload);
     if (!entry?.key) {

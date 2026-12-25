@@ -537,7 +537,7 @@ export const ADMIN_MSG = {
   TAB_CONFIGURATION: "perc.ui.admin.configcatalog@Configuration",
   CONFIG_TITLE: "perc.ui.admin.configcatalog@Configuration",
   CONFIG_DESCRIPTION:
-    "perc.ui.admin.configcatalog@Search and inspect Server and JVM configuration (server.properties and config.xml) in one catalog. Read-only in this release; secret values are always masked and never shown.",
+    "perc.ui.admin.configcatalog@Search, inspect, and edit Server and JVM configuration (server.properties and config.xml) in one catalog. Secret values are write-only: always masked, never shown; leaving a secret blank keeps the stored value. Admin role is required to save changes.",
   CONFIG_SEARCH_LABEL: "perc.ui.admin.configcatalog@Search configuration",
   CONFIG_SEARCH_PLACEHOLDER:
     "perc.ui.admin.configcatalog@Search by key, name, or description...",
@@ -573,4 +573,19 @@ export const ADMIN_MSG = {
   CONFIG_SECRET_NOT_CONFIGURED: "perc.ui.admin.configcatalog@Not configured",
   CONFIG_YES: "perc.ui.admin.configcatalog@Yes",
   CONFIG_NO: "perc.ui.admin.configcatalog@No",
+  CONFIG_EDIT_VALUE_LABEL: "perc.ui.admin.configcatalog@New value",
+  CONFIG_SAVE: "perc.ui.admin.configcatalog@Save",
+  CONFIG_SAVING: "perc.ui.admin.configcatalog@Saving...",
+  CONFIG_ROLLBACK: "perc.ui.admin.configcatalog@Roll back last change",
+  CONFIG_ROLLING_BACK: "perc.ui.admin.configcatalog@Rolling back...",
+  CONFIG_SAVE_OK: "perc.ui.admin.configcatalog@Configuration value saved.",
+  CONFIG_ROLLBACK_OK: "perc.ui.admin.configcatalog@Rolled back to the previous backup.",
+  CONFIG_EDIT_FORBIDDEN:
+    "perc.ui.admin.configcatalog@Admin role is required to change server configuration.",
+  CONFIG_SECRET_KEEP_HINT:
+    "perc.ui.admin.configcatalog@Leave blank to keep the currently stored secret.",
+  CONFIG_RESTART_PENDING_BANNER:
+    "perc.ui.admin.configcatalog@Restart required: edited settings marked pending-restart take full effect only after a CMS restart: {0}",
+  CONFIG_PENDING_RESTART: "perc.ui.admin.configcatalog@Pending restart",
+  CONFIG_LIVE_RELOAD: "perc.ui.admin.configcatalog@Live-reload (no restart)",
 } as const;

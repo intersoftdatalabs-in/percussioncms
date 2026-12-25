@@ -59,6 +59,8 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
     mailPassword.setRestartRequired(true);
     mailPassword.setVisibility("ADMIN");
     mailPassword.setModifiedFromDefault(true);
+    port.setPendingRestart(false);
+    mailPassword.setPendingRestart(false);
     return List.of(port, mailPassword);
   }
 
@@ -71,5 +73,24 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
         .filter(e -> e.getKey().equals(key))
         .findFirst()
         .orElse(null);
+  }
+
+  @Override
+  public ConfigurationCatalogEntry updateValue(String key, String newValue) {
+    ConfigurationCatalogEntry entry = findEntryByKey(key);
+    if (entry == null) {
+      return null;
+    }
+    // Test stub: echo the typed value for non-secrets; secrets stay masked (never raw).
+    if (!Boolean.TRUE.equals(entry.getSecret()) && newValue != null) {
+      entry.setCurrentValue(newValue);
+    }
+    entry.setPendingRestart(entry.getRestartRequired());
+    return entry;
+  }
+
+  @Override
+  public ConfigurationCatalogEntry rollback(String key) {
+    return findEntryByKey(key);
   }
 }
