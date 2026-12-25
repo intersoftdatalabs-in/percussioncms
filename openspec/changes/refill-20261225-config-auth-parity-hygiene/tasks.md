@@ -1,0 +1,45 @@
+# Tasks — `refill-20261225-config-auth-parity-hygiene`
+
+All 12 tasks below map 1:1 to filed GitHub issues (`backlog-refill`, `p2`, milestone `8.2`, unassigned, unblocked). Issue numbers are recorded in `analysis.md` after filing.
+
+- [ ] 1. **Map Remaining Auth/Mail/MFA/RateLimit/Token/WebAuthn & Security-Header `server.properties` Keys + `perc.ui.admin.configcatalog@*` TMX Parity** (Parent: `#9029`, Issue: `#9119`)
+  - Register unmapped Auth/Mail (10), Auth/MFA (8), Auth/RateLimit (7), Auth/Token (3), Auth/WebAuthn (4), Auth/Directory+Email (3), `auth.sso.breakGlassLocalAdminEnabled`, and HTTP Security Header (11) keys from `system/config/server.properties` into `ConfigurationCatalog.java`.
+  - Add all 57+ `perc.ui.admin.configcatalog@*` keys from `WebUI/src/main/ts/admin/messages.ts` to `modules/perc-i18n/src/main/resources/i18n/CmsUi.tmx` across 21 ship-matrix locales + `PSAdminConfigCatalogMessagesTmxParityTest.java`.
+  - Update `ConfigurationCatalogAdaptorTest.java`, `ConfigurationCatalogSection.test.tsx`, `admin-config-catalog.spec.js` (add Designer-only visibility test), and `product-docs/8.2/admin/configuration-catalog.md`.
+- [ ] 2. **Add Redacted Configuration Catalog Import (`POST /configcatalog/import` Dry-Run Diff & Apply)** (Parent: `#9029`, Issue: `#9120`)
+  - Add Admin-only `POST /configcatalog/import` (dry-run diff preview + apply skipping masked secret sentinels, atomic backup, masked audit log) across `rest` and `sitemanage`.
+  - Add client helper in `WebUI/src/main/ts/api/configcatalog.ts` and Import/Diff modal in `ConfigurationCatalogSection.tsx`.
+  - Add unit, Vitest, Playwright (`admin-config-catalog.spec.js`), and `product-docs/8.2/admin/configuration-catalog.md` updates.
+- [ ] 3. **Add Configuration Backup History, Key-Level Diff & Targeted Rollback** (Parent: `#9029`, Issue: `#9121`)
+  - Extend `ConfigurationCatalogFileStore.java` to list/read timestamped backups with bounded retention.
+  - Add `GET /configcatalog/{key}/history` (masked diffs) and optional `backupId` parameter on `POST /configcatalog/{key}/rollback`.
+  - Add History/Diff drawer in `ConfigurationCatalogSection.tsx`, unit/Vitest/Playwright tests, and `product-docs/8.2/admin/configuration-catalog.md` updates.
+- [ ] 4. **Add Multi-File Read-Only Masked Config Domains (`log4j2.xml` & `perc-datasources`)** (Parent: `#9029`, Issue: `#9122`)
+  - Discover and expose read-only, secret-masked metadata for Jetty/CMS `log4j2.xml` logger levels and `perc-datasources` entries in `ConfigurationCatalog` / `ConfigurationCatalogAdaptor`.
+  - Update sourceFile/category filters and read-only badges in `ConfigurationCatalogSection.tsx`, unit/Vitest/Playwright tests, and `product-docs/8.2/admin/configuration-catalog.md`.
+- [ ] 5. **SAML SP Metadata Download UI, SSRF-Safe Live IdP Connectivity Test, Mock-IdP SAML E2E & Stale Doc Fix** (Parent: `#8977`, Issue: `#9123`)
+  - Add SP metadata download link/button in `SsoIdpSection.tsx` using existing `GET /auth/saml/{providerId}/metadata` (`PSSsoSamlAuthServlet.java:70,98,296`).
+  - Add SSRF-safe `?live=true` mode on `POST /services/sso/idp-configs/{id}/test` (OIDC discovery / SAML metadata fetch honoring HTTPS/no-redirect rules).
+  - Add mock-IdP SAML Playwright spec `modules/perc-qa-automation/frontend/tests/login-sso-saml.spec.js` and fix stale contradiction in `product-docs/8.2/admin/authentication-mfa.md:440-441`.
+- [ ] 6. **SCIM 2.0 User/Group Provisioning & Deprovisioning (`/services/scim/v2/*`)** (Parent: `#8977`, Issue: `#9124`)
+  - Add bearer-token-authenticated SCIM 2.0 `Users` & `Groups` endpoints in `rest` + `sitemanage` with `SESSION_VERSION` invalidation on deprovision.
+  - Add Admin SCIM token/toggle UI in `SsoIdpSection.tsx` + TMX keys.
+  - Add unit, integration, Playwright E2E, and `product-docs/8.2/admin/authentication-mfa.md` updates.
+- [ ] 7. **Spec 998 Legacy Route Link Cleanup, Cross-Link Docs (`T023`) & Parity Matrix Refresh** (Parent: `#8960`, Issue: `#9125`)
+  - Replace `WebUI/src/main/ts/dashboard/SitewideFrameworkWidget.tsx:135` (`/cm/app/?view=design`) with canonical SPA route.
+  - Update `product-docs/8.2/admin/content-editor.md` and `content-explorer.md` cross-links/workflow notes for Spec 998 (`T023`).
+  - Refresh the 6 stale `Missing` rows in `specs/998-visual-page-template-editor/checklists/cm1-parity-gap-matrix.md` to reflect shipped T005–T021 (leaving `T024` human sign-off open in `#8971`); run `scripts/ci-smoke-product-docs.sh`, Vitest, and dashboard Playwright verification.
+- [ ] 8. **Replace Last Native `window.confirm` in `PageTemplateLayoutEditor.tsx` with In-App Confirm Dialog** (Parent: `#4530`, Issue: `#9126`)
+  - Migrate `WebUI/src/main/ts/design/PageTemplateLayoutEditor.tsx:381` to the shared in-app confirmation dialog.
+  - Update Vitest + `design-page-template-layout.spec.js` to assert zero native browser dialogs fire on dirty-back navigation.
+- [ ] 9. **Convert Remaining 2 Admin Raw `<table>` Listings to `SimpleCatalogTable`** (Parent: `#4530`, Issue: `#9127`)
+  - Migrate `WebUI/src/main/ts/admin/configuration/ConfigurationCatalogSection.tsx:516` and `WebUI/src/main/ts/admin/sso/SsoIdpSection.tsx:412` to `SimpleCatalogTable`.
+  - Verify Vitest + `admin-config-catalog.spec.js` and `admin-sso-idp.spec.js`.
+- [ ] 10. **Add Direct Behavioral Tests for `TaskNotifications.tsx` & 3 Untested API Modules + Externalize 2 Fallback Strings** (Parent: `#4530`, Issue: `#9128`)
+  - Add Vitest suites for `WebUI/src/main/ts/admin/TaskNotifications.tsx`, `api/categoryTree.ts`, `api/sso/ssoAccountLinksApi.ts`, and `api/sso/ssoProviders.ts`.
+  - Externalize `WebUI/src/main/ts/developer/PipelineCatalogPicker.tsx:56` (`placeholder || "Catalog..."`) and `WebUI/src/main/ts/admin/tools/AuthReadinessPanel.tsx:346` (`placeholder="admin@example.com"`).
+- [ ] 11. **Adjudicate & Restore 8 `@Disabled` `rest`/`web/service` Tests in `projects/sitemanage` (excl. `#9074`)** (Parent: `#4530`, Issue: `#9129`)
+  - Restore or retire `PSAssetRestServiceTest`, `PSPageRestServiceTest`, `PSMaintenanceManagerRestServiceTest`, `PSMonitorServiceTest`, `PSRecentRestServiceTest`, `PSAsyncJobStatusRestServiceTest`, `PSSteppedWorkflowRestServiceTest`, and `PSDashboardServiceTest` with green JUnit 5/Mockito assertions or documented dead-SUT retirement.
+- [ ] 12. **Backfill 3 New `perc.ui.login.modern@*` SSO/Break-Glass Keys Across 20 Ship-Matrix Locales in `CmsUi.tmx`** (Parent: `#4530`, Issue: `#9130`)
+  - Translate the 3 SSO/break-glass keys added after `#9070` (`This system uses single sign-on. Use one of the sign-in options above.`, `Local administrator sign-in (break-glass)`, `For administrators only, when single sign-on is unavailable.`) across all 20 missing locales.
+  - Extend `PSShellDashboardLoginContentBrowserMessagesTmxParityTest.java` to pin parity.
