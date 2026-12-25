@@ -431,6 +431,45 @@ class ScimProvisioningAdaptorTest {
   }
 
   @Test
+  void replaceGroupRemovingLastRoleKeepsDefaultRole() {
+    // alice has Editors as her only role; a group PUT that drops her from Editors
+    // must not persist an empty role list (@NotEmpty on PSUser.roles) — the
+    // default-role fallback used by create/replace applies here too.
+    ScimGroup body = new ScimGroup();
+    body.setDisplayName("Editors");
+    body.setMembers(List.of(new ScimGroupRef("bob")));
+
+    adaptor.replaceGroup("Editors", body);
+
+    assertEquals(List.of("Default"), users.get("alice").getRoles());
+  }
+
+  @Test
+  void patchGroupRemovingLastRoleKeepsDefaultRole() {
+    ScimPatchOp remove = new ScimPatchOp();
+    remove.setOp("remove");
+    remove.setPath("members");
+    remove.setValue(List.of(Map.of("value", "alice")));
+
+    adaptor.patchGroup("Editors", List.of(remove));
+
+    assertEquals(List.of("Default"), users.get("alice").getRoles());
+  }
+
+  @Test
+  void groupRemovalOfNonLastRoleRemovesNormally() {
+    roles.add("Authors");
+    seedUser("carol", "carol@example.com", List.of("Editors", "Authors"));
+    ScimGroup body = new ScimGroup();
+    body.setDisplayName("Editors");
+    body.setMembers(List.of());
+
+    adaptor.replaceGroup("Editors", body);
+
+    assertEquals(List.of("Authors"), users.get("carol").getRoles());
+  }
+
+  @Test
   void deleteGroupRejectsSystemRolesAndUnknownGroups() {
     assertEquals(
         400, assertThrows(ScimException.class, () -> adaptor.deleteGroup("System")).getHttpStatus());

@@ -579,7 +579,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     PSUser user = loadUser(userName);
     List<String> roles = user.getRoles() == null ? new ArrayList<>() : new ArrayList<>(user.getRoles());
     roles.removeIf(r -> r != null && r.equalsIgnoreCase(role));
-    user.setRoles(roles);
+    // @NotEmpty on PSUser.roles: group-sync removal of the last role must fall
+    // back to the default role, exactly like createUser/replaceUser.
+    user.setRoles(new ArrayList<>(withDefaultRoleIfEmpty(roles)));
     updateUser(user);
   }
 
