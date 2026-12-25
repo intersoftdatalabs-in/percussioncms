@@ -97,11 +97,9 @@ test.describe("Widget asset promote/detach live copy semantics (#9099)", () => {
       page.on("pageerror", (err) => consoleErrors.push(String(err)));
 
       await loginAsAdmin(page);
-      // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #9099,
-      // same precedent as #5946) — best-effort SPA mount for the CSRF meta tags; login already
-      // authenticated, and token extraction below fails loudly if the shell never mounted.
       await page.goto(`${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=home`, {
         waitUntil: "domcontentloaded",
+        // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #9099, same precedent as #5946) — best-effort SPA mount for CSRF meta tags; token extraction below fails loudly if the shell never mounted.
       }).catch(() => {});
       await page.waitForTimeout(1500);
       const tokenInfo = await page.evaluate(() => {
