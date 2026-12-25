@@ -150,6 +150,16 @@ public class PSPathUtilsTest {
   }
 
   @Test
+  public void testGetBasePathSingleSegmentBelowSite() {
+    // #9099: a page directly in a one-level subfolder (no trailing slash)
+    // crashed substring(first+1, last) with first == last.
+    assertEquals("Pages", PSPathUtils.getBaseFolderFromPath("//Sites/mysite/Pages"));
+    assertEquals("Pages", PSPathUtils.getBaseFolderFromPath("/Sites/mysite/Pages/"));
+    assertEquals("", PSPathUtils.getBaseFolderFromPath("//Sites/mysite/"));
+    assertEquals("mysite", PSPathUtils.getBaseFolderFromPath("//Sites/mysite"));
+  }
+
+  @Test
   public void testChopTrailingSlash() {
     var trailing = "/Sites/mysite/";
     var doubleTrail = "/Sites/mysite//";

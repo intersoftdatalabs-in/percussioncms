@@ -1456,7 +1456,13 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
           "Widget asset on page " + pageId + " is not a local asset.", Response.Status.CONFLICT);
     }
     String name = request.getName().trim();
-    String folderPath = request.getFolderPath().trim();
+    // Finder form without a leading slash (for example "Assets/SiteA/shared").
+    // The Assets segment must survive into shareLocalContent: copyAsset builds
+    // the copy folder as getFolderPath("/" + path), which only maps to the
+    // Assets repository root when the path still starts with "Assets/".
+    // Stripping the first segment here (previous substringAfter form) produced
+    // "//<folder>" and newCopies failed live (#9099).
+    String folderPath = StringUtils.stripStart(request.getFolderPath().trim(), "/");
     // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8969, same as
     // #9066/#8758) — CMS logical repository path for IPSPathService.find, not an OS filesystem
     // path; '/' joins folderPath and name in finder form on every platform.
@@ -1475,8 +1481,7 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
         new PSAssetWidgetRelationship(pageId, widgetIdLong, request.getWidgetType(), ctx.assetId, 0);
     String newAssetId;
     try {
-      newAssetId =
-          assetService.shareLocalContent(name, StringUtils.substringAfter(folderPath, "/"), awRel);
+      newAssetId = assetService.shareLocalContent(name, folderPath, awRel);
     } catch (PSDataServiceException e) {
       throw new BackendException(e.getMessage(), e);
     }

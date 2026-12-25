@@ -250,7 +250,13 @@ export async function savePageLayoutStyleOverrides(
     ...(overrides.body !== undefined ? { body: overrides.body } : {}),
     ...(overrides.head !== undefined ? { head: overrides.head } : {}),
   };
-  const res = await put<unknown>(layoutStyleOverridesPath(id), payload);
+  // The CXF/Jackson stack on /rest/pages binds @XmlRootElement DTOs by root
+  // name (WRAP/UNWRAP_ROOT_VALUE): a flat body is rejected live with a JAXB
+  // "unexpected element" 400 (#9099 live-cell proof). Wrap like
+  // itemCreateApi's ItemCreateRequest envelope.
+  const res = await put<unknown>(layoutStyleOverridesPath(id), {
+    PageLayoutStyleOverrides: payload,
+  });
   return unwrapPageLayoutStyleOverrides(res);
 }
 
@@ -342,24 +348,36 @@ function widgetAssetPath(pageId: number | string, widgetId: number | string): st
   return `${PATHS.PAGES}/${encodeURIComponent(String(pageId))}/widgets/${encodeURIComponent(String(widgetId))}/asset`;
 }
 
-/** POST promote: copy the widget local asset to the requested shared name/folder. */
+/**
+ * POST promote: copy the widget local asset to the requested shared name/folder.
+ *
+ * <p>Body is root-wrapped ({@code WidgetAssetPromoteRequest}) for the same
+ * CXF/JAXB reason as {@link savePageLayoutStyleOverrides} (#9099).</p>
+ */
 export async function promotePageWidgetAsset(
   pageId: number | string,
   widgetId: number | string,
   request: WidgetAssetPromoteRequestWire,
 ): Promise<WidgetAssetScopeChangeWire> {
-  const res = await post<unknown>(`${widgetAssetPath(pageId, widgetId)}/promote`, request);
+  const res = await post<unknown>(`${widgetAssetPath(pageId, widgetId)}/promote`, {
+    WidgetAssetPromoteRequest: request,
+  });
   return unwrapWidgetAssetScopeChange(res);
 }
 
-/** POST detach: copy the widget shared asset to a new local asset for this widget only. */
+/**
+ * POST detach: copy the widget shared asset to a new local asset for this widget only.
+ *
+ * <p>Body is root-wrapped ({@code WidgetAssetDetachRequest}); see
+ * {@link promotePageWidgetAsset} (#9099).</p>
+ */
 export async function detachPageWidgetAsset(
   pageId: number | string,
   widgetId: number | string,
   widgetType: string,
 ): Promise<WidgetAssetScopeChangeWire> {
   const res = await post<unknown>(`${widgetAssetPath(pageId, widgetId)}/detach`, {
-    widgetType,
+    WidgetAssetDetachRequest: { widgetType },
   });
   return unwrapWidgetAssetScopeChange(res);
 }

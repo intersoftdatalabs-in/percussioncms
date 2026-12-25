@@ -35,7 +35,9 @@ import com.percussion.pagemanagement.data.PSWidgetItem;
 import com.percussion.pagemanagement.service.IPSWidgetService;
 import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.services.error.PSNotFoundException;
+import com.percussion.services.guidmgr.data.PSLegacyGuid;
 import com.percussion.share.service.IPSIdMapper;
+import com.percussion.utils.guid.IPSGuid;
 import com.percussion.share.service.exception.PSDataServiceException;
 import java.util.*;
 import org.apache.commons.lang3.StringUtils;
@@ -99,7 +101,7 @@ public class PSWidgetContentFinderUtils {
    */
   private static List<PSRelationship> getAssetRelationships(String id, String relationshipName) {
     notEmpty(id, "id may not be empty");
-    var guid = getIdMapper().getItemGuid(id);
+    var guid = resolveOwnerGuid(id, getIdMapper());
 
     var rels = getFinder().findRelationshipByOwner(guid);
     if (relationshipName == null) {
@@ -114,6 +116,25 @@ public class PSWidgetContentFinderUtils {
       }
     }
     return new ArrayList<>(sortSet);
+  }
+
+  /**
+   * Resolves the owner guid for relationship lookup. Template (and other non-legacy-content) ids
+   * cannot use {@link IPSIdMapper#getItemGuid(String)}: it delegates to {@code
+   * PSContentDesignWs.getItemGuid}, which only accepts {@code PSLegacyGuid} (LEGACY_CONTENT /
+   * LEGACY_CHILD), while template guids carry the TEMPLATE type (4). The relationship finder casts
+   * the owner to {@code PSLegacyGuid} and queries by (contentId, revision), so fall back to an
+   * equivalent legacy guid with undefined revision (-1 = tip/current) instead of failing the
+   * lookup (#9099 live-cell verification: every PageAdaptor widget-asset and layout-override read
+   * routes here via {@code PSPreviewPageUtils}).
+   */
+  static IPSGuid resolveOwnerGuid(String id, IPSIdMapper idMapper) {
+    try {
+      return idMapper.getItemGuid(id);
+    } catch (IllegalArgumentException e) {
+      var parsed = idMapper.getGuid(id);
+      return new PSLegacyGuid((int) parsed.getUUID(), -1);
+    }
   }
 
   /**

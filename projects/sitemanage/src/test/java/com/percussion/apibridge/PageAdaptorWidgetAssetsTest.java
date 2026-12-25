@@ -215,7 +215,7 @@ class PageAdaptorWidgetAssetsTest {
     when(idMapper.getString(any(PSLocator.class))).thenReturn(LOCAL_ASSET_ID);
     when(pathService.find(anyString())).thenReturn(null);
     when(assetService.shareLocalContent(
-            eq("shared-hero"), eq("SiteA/shared"), any(PSAssetWidgetRelationship.class)))
+            eq("shared-hero"), eq("Assets/SiteA/shared"), any(PSAssetWidgetRelationship.class)))
         .thenReturn(SHARED_ASSET_ID);
     when(assetService.load(SHARED_ASSET_ID)).thenReturn(loadedAsset("shared-hero", "percImageAsset"));
 
@@ -231,7 +231,7 @@ class PageAdaptorWidgetAssetsTest {
 
     ArgumentCaptor<PSAssetWidgetRelationship> captor =
         ArgumentCaptor.forClass(PSAssetWidgetRelationship.class);
-    verify(assetService).shareLocalContent(eq("shared-hero"), eq("SiteA/shared"), captor.capture());
+    verify(assetService).shareLocalContent(eq("shared-hero"), eq("Assets/SiteA/shared"), captor.capture());
     PSAssetWidgetRelationship awRel = captor.getValue();
     assertEquals(PAGE_ID, awRel.getOwnerId());
     assertEquals(100L, awRel.getWidgetId());

@@ -17,7 +17,9 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  detachPageWidgetAsset,
   fetchPageLayoutStyleOverrides,
+  promotePageWidgetAsset,
   savePageLayoutStyleOverrides,
   unwrapPageLayoutStyleOverrides,
   unwrapPageRegion,
@@ -33,6 +35,7 @@ vi.mock("../../../../main/ts/api/client", async () => {
     ...actual,
     get: vi.fn(),
     put: vi.fn(),
+    post: vi.fn(),
   };
 });
 
@@ -154,7 +157,10 @@ describe("pagesApi scoped layout-style-overrides client (#9052)", () => {
       body,
     });
     const out = await savePageLayoutStyleOverrides(42, { body });
-    expect(client.put).toHaveBeenCalledWith(overridesPath, { body });
+    // Root-wrapped for the CXF/JAXB binder on /rest/pages (#9099 live proof).
+    expect(client.put).toHaveBeenCalledWith(overridesPath, {
+      PageLayoutStyleOverrides: { body },
+    });
     expect(out.body).toEqual(body);
     expect(out.head).toBe("<meta>");
   });
@@ -166,7 +172,43 @@ describe("pagesApi scoped layout-style-overrides client (#9052)", () => {
       body: [],
     });
     const out = await savePageLayoutStyleOverrides("42", { head: "" });
-    expect(client.put).toHaveBeenCalledWith(overridesPath, { head: "" });
+    expect(client.put).toHaveBeenCalledWith(overridesPath, {
+      PageLayoutStyleOverrides: { head: "" },
+    });
     expect(out.head).toBe("");
+  });
+
+  it("root-wraps promote and detach bodies (#9099: flat bodies are JAXB-rejected live)", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      WidgetAssetScopeChange: { assetId: "0-101-99", scope: "shared", name: "shared-hero" },
+    });
+    const promoted = await promotePageWidgetAsset(42, 7, {
+      widgetType: "heroDef",
+      name: "shared-hero",
+      folderPath: "Assets/SiteA/shared",
+    });
+    expect(client.post).toHaveBeenCalledWith(
+      `${PATHS.PAGES}/42/widgets/7/asset/promote`,
+      {
+        WidgetAssetPromoteRequest: {
+          widgetType: "heroDef",
+          name: "shared-hero",
+          folderPath: "Assets/SiteA/shared",
+        },
+      },
+    );
+    expect(promoted.scope).toBe("shared");
+
+    vi.mocked(client.post).mockResolvedValue({
+      assetId: "0-101-55",
+      scope: "local",
+      name: "local-copy-1",
+    });
+    const detached = await detachPageWidgetAsset(42, 7, "heroDef");
+    expect(client.post).toHaveBeenCalledWith(
+      `${PATHS.PAGES}/42/widgets/7/asset/detach`,
+      { WidgetAssetDetachRequest: { widgetType: "heroDef" } },
+    );
+    expect(detached.scope).toBe("local");
   });
 });
