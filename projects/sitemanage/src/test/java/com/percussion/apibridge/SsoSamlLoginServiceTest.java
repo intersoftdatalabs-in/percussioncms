@@ -649,6 +649,93 @@ class SsoSamlLoginServiceTest {
     assertEquals(ErrorCode.NO_ROLES, rejection(sign(noMatch)));
   }
 
+  @Test
+  void malformedPendingStateIdentifiersAreRejected() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    SignedResponse signed = sign(validSpec(REQUEST_ID));
+
+    PSSsoSamlException badRequestId =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    PROVIDER,
+                    signed.base64,
+                    new PSSsoSamlLoginState(
+                        PROVIDER,
+                        "not-a-request-id",
+                        RELAY_STATE,
+                        null,
+                        null,
+                        NOW.toEpochMilli()),
+                    BASE_URL));
+    assertEquals(ErrorCode.INVALID_STATE, badRequestId.getErrorCode());
+
+    PSSsoSamlException badRelayState =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    PROVIDER,
+                    signed.base64,
+                    new PSSsoSamlLoginState(
+                        PROVIDER, REQUEST_ID, "short", null, null, NOW.toEpochMilli()),
+                    BASE_URL));
+    assertEquals(ErrorCode.INVALID_STATE, badRelayState.getErrorCode());
+  }
+
+  @Test
+  void disallowedSignatureDigestAndTransformAreRejected() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    SignedResponse signed = sign(validSpec(REQUEST_ID));
+
+    SignedResponse weakSignatureAlgorithm =
+        SsoSamlTestSupport.responseFromXml(
+            signed.xml.replace(
+                "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
+                "http://www.w3.org/2000/09/xmldsig#rsa-sha1"));
+    SignedResponse weakDigestAlgorithm =
+        SsoSamlTestSupport.responseFromXml(
+            signed.xml.replace(
+                "http://www.w3.org/2001/04/xmlenc#sha256",
+                "http://www.w3.org/2000/09/xmldsig#sha1"));
+    SignedResponse disallowedTransform =
+        SsoSamlTestSupport.responseFromXml(
+            signed.xml.replace(
+                "http://www.w3.org/2000/09/xmldsig#enveloped-signature",
+                "http://www.w3.org/TR/1999/REC-xpath-19991116"));
+
+    assertEquals(ErrorCode.INVALID_SIGNATURE, rejection(weakSignatureAlgorithm));
+    assertEquals(ErrorCode.INVALID_SIGNATURE, rejection(weakDigestAlgorithm));
+    assertEquals(ErrorCode.INVALID_SIGNATURE, rejection(disallowedTransform));
+  }
+
+  @Test
+  void mismatchedAssertionReferenceUriIsRejected() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    SignedResponse signed = sign(spec);
+
+    assertSignatureRejectionMessage(
+        signed.xml.replace("URI=\"#" + spec.assertionId + "\"", "URI=\"#_otherAssertion\""),
+        "SAML Assertion signature reference mismatch");
+  }
+
+  private void assertSignatureRejectionMessage(String xml, String expectedMessage)
+      throws Exception {
+    PSSsoSamlException ex =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    PROVIDER,
+                    SsoSamlTestSupport.base64(xml),
+                    pending(NOW.toEpochMilli()),
+                    BASE_URL));
+    assertEquals(ErrorCode.INVALID_SIGNATURE, ex.getErrorCode());
+    assertEquals(expectedMessage, ex.getMessage());
+  }
+
   private static String inflateRedirectRequest(String url) throws Exception {
     URI uri = URI.create(url);
     String query = uri.getRawQuery();
