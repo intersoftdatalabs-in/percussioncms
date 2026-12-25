@@ -27,7 +27,6 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
@@ -395,10 +394,5 @@ final class SsoLiveIdpProbe {
     }
     String value = node.get(field).stringValue();
     return value == null || value.isBlank() ? null : value;
-  }
-
-  /** Convenience for callers collecting several probe messages. */
-  static List<String> asList(Outcome outcome) {
-    return new ArrayList<>(outcome.messages());
   }
 }
