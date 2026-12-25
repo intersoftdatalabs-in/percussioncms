@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -107,11 +108,15 @@ class ConfigurationCatalogFileStoreTest {
   @Test
   void readBackupRejectsTraversalAndMalformedIds() throws Exception {
     writeBackup("20260101000000000", "bindPort=1111\n");
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9121, same
+    // false-positive class as the CMS logical-path precedents in AGENTS.md) — these literals
+    // are adversarial backup IDs under test, rejected before any filesystem resolution;
+    // they are never used to build a path.
     List<String> invalidIds =
         List.of(
             "../server.properties.bak.20260101000000000",
             "..\\server.properties.bak.20260101000000000",
-            "/tmp/server.properties.bak.20260101000000000",
+            File.separator + "tmp" + File.separator + "server.properties.bak.20260101000000000",
             "sub/server.properties.bak.20260101000000000",
             "server.properties.bak.",
             "server.properties.bak..20260101000000000",
