@@ -10,7 +10,7 @@ tags: [admin, active assembly, assembling, slots, ui, preview]
 # Active Assembly
 
 **Active Assembly** is the preview-first assembly window: it renders the
-selected page or snippet template in an iframe and layers slot and field
+selected page, snippet, generic Rhythmyx item, or snippet template in an iframe and layers slot and field
 editing over the assembled result. Changes save through the same
 itemmanagement and slot-relationship services as the
 [Content Editor](id:admin-content-editor) — there is no separate draft
@@ -116,6 +116,23 @@ switching tabs never loses an unsaved edit):
   only — the template is untouched. CSS carrying script-breakout
   constructs is refused with an explanation before anything is saved.
   Clearing the CSS and saving removes the override block.
+
+### Non-page items: slots without page-only controls
+
+The mode tabs follow the item class. A CM1 Page (`percPage`) gets
+**Content**, **Layout**, and **Style**. A non-page item — a shared asset, a
+snippet item, or a generic Rhythmyx content type — gets **Content** and
+**Layout** only:
+
+- **Layout** keeps the slot bar (select, add, create, arrange, change
+  template, remove) and any snippet slot authoring, but never renders
+  **Page regions** or calls the page layout-style override REST read.
+- **Style**, the **Metadata** toggle, and page-region overrides are
+  page-only and are not offered for a non-page item; a deep link with
+  `&mode=style` lands on **Content**.
+- A generic Rhythmyx item opens here the same way as a page or asset —
+  nothing assumes `percPage` fields exist, and no legacy Active Assembly
+  dialog is invoked.
 
 ### Shared and local assets in Layout mode
 

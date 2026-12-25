@@ -112,6 +112,7 @@ const KEYS = {
   FIELD_ASSEMBLER: "perc.ui.design.modern@Assembler",
   FIELD_MIME: "perc.ui.design.modern@MIME type",
   FIELD_TYPE: "perc.ui.design.modern@Template type",
+  FIELD_OUTPUT_FORMAT: "perc.ui.design.modern@Output format",
   FIELD_BINDINGS: "perc.ui.design.modern@Bindings",
   FIELD_SLOTS: "perc.ui.design.modern@Slots",
   FIELD_GAPS: "perc.ui.design.modern@Design gaps",
@@ -127,6 +128,8 @@ const KEYS = {
   EDITOR_SOURCE: "perc.ui.design.modern@Template source",
   EDITOR_SOURCE_HINT:
     "perc.ui.design.modern@Velocity / assembler source text for this template.",
+  EDITOR_BINARY_SOURCE_NOTE:
+    "perc.ui.design.modern@Binary template: assembled output comes from bindings ($sys.binary and $sys.mimetype), so there is no text source to edit here. Edit the bindings below and save.",
   EDITOR_BINDINGS: "perc.ui.design.modern@JEXL bindings",
   EDITOR_BINDINGS_HINT:
     "perc.ui.design.modern@JEXL bindings executed in order. Add, edit, or remove rows, then save (full replace).",

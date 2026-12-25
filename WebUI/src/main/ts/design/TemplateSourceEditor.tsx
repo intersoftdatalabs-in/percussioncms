@@ -44,6 +44,12 @@ import { AssemblerPicker } from "./AssemblerPicker";
 import { DeleteTemplateDialog } from "./DeleteTemplateDialog";
 import { DESIGN_MSG } from "./messages";
 import {
+  classifyTemplate,
+  isBinaryTemplate,
+  isVelocityTemplate,
+  resolveTemplateHost,
+} from "../editor/itemTemplateRouting";
+import {
   getMigrationStatus,
   type MigrationStatus,
 } from "../api/developer/migrationStatusApi";
@@ -224,6 +230,14 @@ export function TemplateSourceEditor({
       !bindingsEqual(bindings, initialBindings) ||
       slotRowsDirty(slotRows));
   const templateKey = detail?.name || idOrName;
+  const routingDetail = {
+    outputFormat: detail?.outputFormat,
+    assembler: assembler || detail?.assembler,
+  };
+  const templateClass = classifyTemplate(routingDetail);
+  const binaryTemplate = isBinaryTemplate(routingDetail);
+  const velocityTemplate = isVelocityTemplate(routingDetail);
+  const templateHost = resolveTemplateHost(routingDetail);
 
   // While assembly-affecting edits are dirty, the published output is stale
   // until the next save + republish (#6478). The session mark lets the
@@ -371,7 +385,10 @@ export function TemplateSourceEditor({
       await lockTemplate(idOrName);
       acquiredLock = true;
       const saved = await updateTemplateDetail(idOrName, {
-        templateSource: source,
+        // Binary output templates assemble from their $sys.binary /
+        // $sys.mimetype bindings, not template source text: omit the source
+        // field so a save never overwrites it with UTF-8 text (T021 / #8970).
+        ...(binaryTemplate ? {} : { templateSource: source }),
         assembler: assembler.trim(),
         bindings: normalizeBindingsForSave(bindings),
       });
@@ -477,7 +494,13 @@ export function TemplateSourceEditor({
   }
 
   return (
-    <div data-testid="design-tpl-editor">
+    <div
+      data-testid="design-tpl-editor"
+      data-template-class={templateClass}
+      data-template-host={templateHost}
+      data-template-binary={binaryTemplate ? "true" : undefined}
+      data-template-velocity={velocityTemplate ? "true" : undefined}
+    >
       <button
         type="button"
         onClick={onBack}
@@ -677,6 +700,15 @@ export function TemplateSourceEditor({
               <dd style={{ margin: 0, ...monoCell }} data-testid="design-tpl-editor-type">
                 {dash(detail.templateType)}
               </dd>
+              <dt style={{ color: catalogColors.muted }}>
+                {DESIGN_MSG.FIELD_OUTPUT_FORMAT}
+              </dt>
+              <dd
+                style={{ margin: 0, ...monoCell }}
+                data-testid="design-tpl-editor-output-format"
+              >
+                {dash(detail.outputFormat)}
+              </dd>
               <dt style={{ color: catalogColors.muted }}>{DESIGN_MSG.FIELD_SLOTS}</dt>
               <dd style={{ margin: 0 }} data-testid="design-tpl-editor-slots">
                 {detail.slots?.length ?? 0}
@@ -805,22 +837,33 @@ export function TemplateSourceEditor({
 
           <section style={{ marginBottom: "16px" }} data-testid="design-tpl-editor-source">
             <h3 style={{ fontSize: "1rem" }}>{DESIGN_MSG.EDITOR_SOURCE}</h3>
-            <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-              {DESIGN_MSG.EDITOR_SOURCE_HINT}
-            </p>
-            <textarea
-              data-testid="design-tpl-editor-source-edit"
-              aria-label={DESIGN_MSG.EDITOR_SOURCE}
-              style={sourceArea}
-              value={source}
-              disabled={busy}
-              spellCheck={false}
-              onChange={(e) => {
-                setSource(e.target.value);
-                setNotice(null);
-                setValidationError(null);
-              }}
-            />
+            {binaryTemplate ? (
+              <p
+                data-testid="design-tpl-editor-binary-note"
+                style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
+              >
+                {DESIGN_MSG.EDITOR_BINARY_SOURCE_NOTE}
+              </p>
+            ) : (
+              <>
+                <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                  {DESIGN_MSG.EDITOR_SOURCE_HINT}
+                </p>
+                <textarea
+                  data-testid="design-tpl-editor-source-edit"
+                  aria-label={DESIGN_MSG.EDITOR_SOURCE}
+                  style={sourceArea}
+                  value={source}
+                  disabled={busy}
+                  spellCheck={false}
+                  onChange={(e) => {
+                    setSource(e.target.value);
+                    setNotice(null);
+                    setValidationError(null);
+                  }}
+                />
+              </>
+            )}
           </section>
 
           {detail?.templateId != null ? (

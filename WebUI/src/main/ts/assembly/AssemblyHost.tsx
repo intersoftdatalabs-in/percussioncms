@@ -144,6 +144,10 @@ import {
 } from "../editor/editorPublish";
 import { EDITOR_MSG } from "../editor/messages";
 import { isExplorerPageType } from "../editor/pageTemplates";
+import {
+  classifyContentItem,
+  resolveContentItemHost,
+} from "../editor/itemTemplateRouting";
 import { keywordChoicesForField } from "../editor/widgets/KeywordFieldWidget";
 import { message } from "../i18n/message";
 import {
@@ -154,10 +158,12 @@ import {
   ASSEMBLY_EDITOR_MODES,
   assemblyAutosaveStorage,
   assemblyDirtyFieldNames,
-  assemblyEditorModeForTabKey,
+  assemblyEditorModeForTabKeyIn,
   assemblyEditorModeFromParam,
   assemblyLockErrorReason,
   assemblySaveErrorReason,
+  availableAssemblyEditorModes,
+  normalizeAssemblyEditorModeForItem,
   overlayDraftFromEdits,
   shouldGuardAssemblyUnload,
   shouldOfferAssemblyAutosaveRestore,
@@ -1542,6 +1548,31 @@ export function AssemblyHost({
   /** Page metadata/SEO panel model (T016), built only for page items. */
   const isPageMetadata =
     fieldPayload != null && isExplorerPageType(fieldPayload.contentType);
+  /**
+   * Non-page Rhythmyx items (snippet, asset, generic content type) keep the
+   * slot Layout mode but never page-only Style mode or page-region overrides
+   * (spec 998 FR-011 / T021, #8970). Content type is unknown while loading:
+   * the full tab set stays until the payload lands.
+   */
+  const isPageItem = isPageMetadata;
+  const availableModes = availableAssemblyEditorModes(fieldPayload?.contentType);
+  const itemClass = classifyContentItem({ contentType: fieldPayload?.contentType });
+  const itemHost = resolveContentItemHost(
+    { contentType: fieldPayload?.contentType },
+    "assembly",
+  );
+  useEffect(() => {
+    if (fieldPayload == null) {
+      return;
+    }
+    const normalized = normalizeAssemblyEditorModeForItem(
+      editorMode,
+      fieldPayload.contentType,
+    );
+    if (normalized !== editorMode) {
+      setEditorMode(normalized);
+    }
+  }, [fieldPayload, editorMode]);
   const pageMetadataPanel = useMemo(
     () =>
       isPageMetadata ? buildPageMetadataPanel(fieldPayload, schemaFields) : null,
@@ -1905,7 +1936,7 @@ export function AssemblyHost({
    * needs no page document — keeps working.
    */
   useEffect(() => {
-    if (contentId == null) {
+    if (contentId == null || !isPageItem) {
       setPageOverrideContext(null);
       setPageRegions([]);
       setPageRegionsBaseline([]);
@@ -1945,7 +1976,7 @@ export function AssemblyHost({
     return () => {
       cancelled = true;
     };
-  }, [contentId, loadPageOverrides]);
+  }, [contentId, isPageItem, loadPageOverrides]);
 
   /** Widget catalog for Layout add pickers; loaded only when a page context exists. */
   useEffect(() => {
@@ -3126,7 +3157,7 @@ export function AssemblyHost({
     event: React.KeyboardEvent,
     current: AssemblyEditorMode,
   ): void {
-    const next = assemblyEditorModeForTabKey(current, event.key);
+    const next = assemblyEditorModeForTabKeyIn(current, event.key, availableModes);
     if (next === current) {
       return;
     }
@@ -3242,7 +3273,12 @@ export function AssemblyHost({
   }
 
   return (
-    <div className={styles.root} data-testid="assembly-host">
+    <div
+      className={styles.root}
+      data-testid="assembly-host"
+      data-item-class={itemClass}
+      data-item-host={itemHost}
+    >
       <header className={styles.bar} data-testid="assembly-overlay">
         <span className={styles.title}>{message(ASSEMBLY_MSG.TITLE)}</span>
         <span className={styles.badge}>{message(ASSEMBLY_MSG.BADGE_PREVIEW)}</span>
@@ -3543,13 +3579,14 @@ export function AssemblyHost({
           ) : null}
         </section>
       ) : null}
-      <div
-        className={styles.modeTabs}
-        role="tablist"
-        aria-label={message(ASSEMBLY_MSG.MODE_TABS_LABEL)}
-        data-testid="assembly-mode-tabs"
-      >
-        {ASSEMBLY_EDITOR_MODES.map((mode) => (
+      {availableModes.length > 1 ? (
+        <div
+          className={styles.modeTabs}
+          role="tablist"
+          aria-label={message(ASSEMBLY_MSG.MODE_TABS_LABEL)}
+          data-testid="assembly-mode-tabs"
+        >
+          {availableModes.map((mode) => (
           <button
             key={mode}
             type="button"
@@ -3574,7 +3611,8 @@ export function AssemblyHost({
             )}
           </button>
         ))}
-      </div>
+        </div>
+      ) : null}
       <div
         role="tabpanel"
         id="assembly-mode-panel-layout"
@@ -3784,8 +3822,9 @@ export function AssemblyHost({
           </span>
         ) : null}
       </div>
-      <PageRegionOverridesPanel
-        regions={pageOverrideContext ? pageRegions : null}
+      {isPageItem ? (
+        <PageRegionOverridesPanel
+          regions={pageOverrideContext ? pageRegions : null}
         widgetOptions={layoutWidgetOptions}
         saving={savingPageOverrides}
         dirty={layoutOverridesDirty}
@@ -3833,6 +3872,7 @@ export function AssemblyHost({
             : "Assets/shared"
         }
       />
+      ) : null}
       </div>
       <div
         role="tabpanel"

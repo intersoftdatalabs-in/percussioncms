@@ -289,6 +289,10 @@ import {
   type EditorPublishKind,
   type EditorStageOutcome,
 } from "./editorPublish";
+import {
+  classifyContentItem,
+  resolveContentItemHost,
+} from "./itemTemplateRouting";
 import { ScheduleDatesDialog } from "../contentExplorer/ScheduleDatesDialog";
 import type { ItemScheduleDates } from "../contentExplorer/itemScheduleDates";
 import { EditorClearScheduleDialog } from "./EditorClearScheduleDialog";
@@ -7548,6 +7552,11 @@ export function EditorHost({
     id: contentId != null ? String(contentId) : "",
     allowedTemplateCount,
   });
+  const itemClass = classifyContentItem({ contentType: payload?.contentType });
+  const itemHost = resolveContentItemHost(
+    { contentType: payload?.contentType },
+    "edit",
+  );
   const showPublish = canPublishFromEditor(mode, publishKind);
   const showIncrementalApprove =
     mode === "edit" && contentId != null && payload != null;
@@ -7593,7 +7602,12 @@ export function EditorHost({
   const showCreate = canCreateFromEditor(mode);
 
   return (
-    <div className={styles.root} data-testid="editor-host">
+    <div
+      className={styles.root}
+      data-testid="editor-host"
+      data-item-class={itemClass}
+      data-item-host={itemHost}
+    >
       {editorConfirmDialogs.element}
       <header className={styles.bar} data-testid="editor-overlay">
         <span className={styles.title}>{message(EDITOR_MSG.TITLE)}</span>
