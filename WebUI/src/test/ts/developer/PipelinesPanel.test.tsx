@@ -163,7 +163,7 @@ describe("PipelinesPanel", () => {
           description: "CE",
         },
       ],
-      designGaps: ["IR write / graph editor not exposed"],
+      designGaps: [{ message: "IR write / graph editor not exposed" }],
     });
 
     render(<PipelinesPanel />);

@@ -352,9 +352,9 @@ describe("content-type Jackson list helpers (#3712)", () => {
     expect(normalizeContentTypeControlProperties({ empty: true })).toEqual([]);
   });
 
-  it("wraps a lone legacy designGaps string", () => {
+  it("wraps a lone legacy designGaps string as { message } (#9073)", () => {
     expect(normalizeContentTypeDesignGaps("legacy free-text gap")).toEqual([
-      "legacy free-text gap",
+      { message: "legacy free-text gap" },
     ]);
   });
 });

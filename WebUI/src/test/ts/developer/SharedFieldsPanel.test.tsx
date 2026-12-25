@@ -77,7 +77,7 @@ describe("SharedFieldsPanel", () => {
           occurrence: "required",
         },
       ],
-      designGaps: ["control properties not in this chrome"],
+      designGaps: [{ message: "control properties not in this chrome" }],
     });
 
     render(<SharedFieldsPanel />);

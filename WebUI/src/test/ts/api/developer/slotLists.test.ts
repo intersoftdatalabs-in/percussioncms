@@ -152,8 +152,14 @@ describe("normalizeSlotDesignGaps", () => {
   it("returns [] for empty beans and non-object payloads", () => {
     expect(normalizeSlotDesignGaps({ empty: true })).toEqual([]);
     expect(normalizeSlotDesignGaps({ unrelated: true })).toEqual([]);
-    expect(normalizeSlotDesignGaps("legacy string")).toEqual([]);
     expect(normalizeSlotDesignGaps(null)).toEqual([]);
+  });
+
+  it("coerces legacy strings to { message } at the wire boundary (#9073)", () => {
+    expect(normalizeSlotDesignGaps("legacy string")).toEqual([{ message: "legacy string" }]);
+    expect(normalizeSlotDesignGaps(["legacy", gap])).toEqual([{ message: "legacy" }, gap]);
+    expect(normalizeSlotDesignGaps({ DesignGap: "legacy" })).toEqual([{ message: "legacy" }]);
+    expect(normalizeSlotDesignGaps("   ")).toEqual([]);
   });
 });
 

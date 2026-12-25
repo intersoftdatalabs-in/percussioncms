@@ -141,12 +141,12 @@ describe("shared field group detail wire wrap", () => {
           designGaps: gap,
         },
       }).designGaps,
-    ).toEqual([gap]);
+    ).toEqual([{ message: gap }]);
     expect(
       unwrapSharedFieldGroupDetail({
         SharedFieldGroupDetail: { name: "queryfields", designGaps: [gap] },
       }).designGaps,
-    ).toEqual([gap]);
+    ).toEqual([{ message: gap }]);
     expect(unwrapSharedFieldGroupDetail({ name: "queryfields" }).designGaps).toBeUndefined();
   });
 

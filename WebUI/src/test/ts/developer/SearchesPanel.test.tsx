@@ -59,7 +59,7 @@ const sampleDetail = {
   name: "All Content",
   label: "All Content",
   fields: [{ fieldName: "sys_title", operator: "=", fieldValue: "*" }],
-  designGaps: ["gap"],
+  designGaps: [{ message: "gap" }],
 };
 
 describe("SearchesPanel", () => {

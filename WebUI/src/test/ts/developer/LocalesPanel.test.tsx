@@ -145,7 +145,7 @@ describe("LocalesPanel", () => {
         datePattern: "MM/dd/yyyy",
         currencyCode: "USD",
       },
-      designGaps: ["write not supported"],
+      designGaps: [{ message: "write not supported" }],
     });
 
     render(<LocalesPanel />);

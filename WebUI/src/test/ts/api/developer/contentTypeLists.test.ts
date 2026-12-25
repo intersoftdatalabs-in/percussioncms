@@ -28,8 +28,8 @@ import {
 describe("normalizeContentTypeDesignGaps", () => {
   const gap = { code: "CT_READ_ONLY", message: "read only" };
 
-  it("wraps a single legacy string unless it is blank", () => {
-    expect(normalizeContentTypeDesignGaps("legacy gap")).toEqual(["legacy gap"]);
+  it("wraps a single legacy string as { message } unless it is blank (#9073)", () => {
+    expect(normalizeContentTypeDesignGaps("legacy gap")).toEqual([{ message: "legacy gap" }]);
     expect(normalizeContentTypeDesignGaps("  ")).toEqual([]);
     expect(normalizeContentTypeDesignGaps("")).toEqual([]);
   });
@@ -42,6 +42,14 @@ describe("normalizeContentTypeDesignGaps", () => {
     expect(normalizeContentTypeDesignGaps(gap)).toEqual([gap]);
     expect(normalizeContentTypeDesignGaps({ code: "ONLY_CODE" })).toEqual([
       { code: "ONLY_CODE" },
+    ]);
+    // Legacy strings inside arrays/envelopes coerce to { message } (#9073).
+    expect(normalizeContentTypeDesignGaps(["legacy", gap])).toEqual([
+      { message: "legacy" },
+      gap,
+    ]);
+    expect(normalizeContentTypeDesignGaps({ DesignGap: "legacy" })).toEqual([
+      { message: "legacy" },
     ]);
   });
 

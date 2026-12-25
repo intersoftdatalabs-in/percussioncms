@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import type { DesignGapWire } from "./designGaps";
+import { normalizeDesignGapList, type DesignGap } from "./designGaps";
 import type { SlotAssociationSummary, SlotDetail } from "./types";
 
 /**
@@ -82,13 +82,13 @@ export function normalizeSlotAssociations(raw: unknown): SlotAssociationSummary[
   );
 }
 
-/** Slot {@code designGaps} — array, JAXB envelope, single {@code {code,message}}, or empty bean. */
-export function normalizeSlotDesignGaps(raw: unknown): DesignGapWire[] {
-  return asJacksonArray<DesignGapWire>(
-    raw,
-    ["DesignGap", "designGap", "designGaps"],
-    (o) => "code" in o || "message" in o,
-  );
+/**
+ * Slot {@code designGaps} — array, JAXB envelope, single {@code {code,message}}
+ * or legacy string, or empty bean. Structured {@link DesignGap} out; legacy
+ * strings are coerced to `{ message }` only here at the wire boundary (#9073).
+ */
+export function normalizeSlotDesignGaps(raw: unknown): DesignGap[] {
+  return normalizeDesignGapList(raw);
 }
 
 function stringifyMapValue(val: unknown): string {

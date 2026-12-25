@@ -37,7 +37,7 @@ vi.mock("../../../main/ts/api/developer/applicationFilesApi", () => ({
   moveApplicationPath: vi.fn(),
   lockApplicationFile: vi.fn(),
   unlockApplicationFile: vi.fn(),
-  APPLICATION_FILE_DESIGN_GAPS: ["gap-binary"],
+  APPLICATION_FILE_DESIGN_GAPS: [{ message: "gap-binary" }],
 }));
 
 const listApplications = pipelinesApi.listApplications as ReturnType<typeof vi.fn>;
@@ -101,14 +101,14 @@ describe("ApplicationFilesPanel", () => {
       path: "ApplicationFiles/style.css",
       name: "style.css",
       content: "body{}",
-      designGaps: ["gap-lock"],
+      designGaps: [{ message: "gap-lock" }],
     });
     updateApplicationFile.mockResolvedValue({
       applicationName: "sys_resources",
       path: "ApplicationFiles/style.css",
       name: "style.css",
       content: "body{color:red}",
-      designGaps: ["gap-lock"],
+      designGaps: [{ message: "gap-lock" }],
     });
 
     renderAdmin(<ApplicationFilesPanel />);

@@ -16,7 +16,7 @@
  */
 
 import { asJacksonArray } from "./slotLists";
-import type { DesignGapWire } from "./designGaps";
+import { normalizeDesignGapList, type DesignGap } from "./designGaps";
 import type {
   ContentTypeControlProperty,
   ContentTypeFieldSetDetail,
@@ -26,20 +26,15 @@ import type {
 
 /**
  * Content-type {@code designGaps} — array, JAXB envelope, single
- * {@code {code,message}}, or empty-collection bean.
+ * {@code {code,message}} or legacy string, or empty-collection bean.
+ * Structured {@link DesignGap} out; legacy strings are coerced to
+ * `{ message }` only here at the wire boundary (#9073).
  *
  * <p>Truthy non-arrays must not reach {@code (x || []).map} — that TypeError
  * unmounts Developer Content Types (#3712 / #3554 / #2908).
  */
-export function normalizeContentTypeDesignGaps(raw: unknown): DesignGapWire[] {
-  if (typeof raw === "string") {
-    return raw.trim() ? [raw] : [];
-  }
-  return asJacksonArray<DesignGapWire>(
-    raw,
-    ["DesignGap", "designGap", "designGaps"],
-    (o) => "code" in o || "message" in o,
-  );
+export function normalizeContentTypeDesignGaps(raw: unknown): DesignGap[] {
+  return normalizeDesignGapList(raw);
 }
 
 /** Content-type {@code fields} — array, JAXB envelope, single field, or empty bean. */

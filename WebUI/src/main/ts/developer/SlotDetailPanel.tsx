@@ -49,7 +49,7 @@ import {
   designGapCode,
   designGapKey,
   formatDesignGap,
-  type DesignGapWire,
+  type DesignGap,
 } from "../api/developer/designGaps";
 import type { SlotAssociationSummary, SlotDetail } from "../api/developer/types";
 import { catalogColors, backButton, errorAlert, metaGrid, monoCell } from "./catalogStyles";
@@ -126,7 +126,7 @@ function assocRefFromInput(raw: string): Pick<SlotAssociationSummary, "contentTy
   return { contentTypeName: trimmed };
 }
 
-function slotDesignGaps(list: unknown): DesignGapWire[] {
+function slotDesignGaps(list: unknown): DesignGap[] {
   return normalizeSlotDesignGaps(list);
 }
 

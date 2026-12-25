@@ -19,7 +19,7 @@ import { get, put } from "../client";
 import { PATHS } from "../paths";
 import { asJacksonArray } from "./slotLists";
 import { normalizeContentTypeDesignGaps } from "./contentTypeLists";
-import type { DesignGapWire } from "./designGaps";
+import type { DesignGap } from "./designGaps";
 
 /** Jackson {@code WRAP_ROOT_VALUE} root for {@code ContentTypeFieldRuleExpressions}. */
 export const CONTENT_TYPE_FIELD_RULE_EXPRESSIONS_ROOT = "ContentTypeFieldRuleExpressions";
@@ -81,7 +81,7 @@ export interface ContentTypeFieldRuleExpressions {
   visibilityExpression?: string;
   inputTranslationExpression?: string;
   outputTranslationExpression?: string;
-  designGaps?: DesignGapWire[];
+  designGaps?: DesignGap[];
 }
 
 /** Operator-facing text for the five rule lists plus field-validation apply-when. */

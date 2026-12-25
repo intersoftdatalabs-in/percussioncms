@@ -26,7 +26,7 @@ vi.mock("../../../main/ts/api/developer/applicationFilesApi", () => ({
   unlockApplicationFile: vi.fn(),
   getApplicationFileBytes: vi.fn(),
   replaceApplicationFileBytes: vi.fn(),
-  APPLICATION_FILE_DESIGN_GAPS: ["gap-binary"],
+  APPLICATION_FILE_DESIGN_GAPS: [{ message: "gap-binary" }],
 }));
 
 const getApplicationFileDetail = appFilesApi.getApplicationFileDetail as ReturnType<
@@ -161,7 +161,7 @@ describe("ApplicationFileDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-appfile-gaps")).toBeTruthy();
     });
-    // The mocked fallback constant is the legacy string entry "gap-binary".
+    // The mocked fallback constant carries the entry { message: "gap-binary" }.
     expect(screen.getByTestId("developer-appfile-gaps").textContent).toContain("gap-binary");
   });
 
@@ -185,7 +185,7 @@ describe("ApplicationFileDetailPanel", () => {
       path: "ApplicationFiles/a.css",
       name: "a.css",
       content: "body{}",
-      designGaps: ["gap-lock"],
+      designGaps: [{ message: "gap-lock" }],
     });
     updateApplicationFile.mockRejectedValue({
       status: 403,
@@ -219,7 +219,7 @@ describe("ApplicationFileDetailPanel", () => {
       path: "ApplicationFiles/a.css",
       name: "a.css",
       content: "body{}",
-      designGaps: ["gap-lock"],
+      designGaps: [{ message: "gap-lock" }],
     });
     updateApplicationFile.mockRejectedValue({
       status: 500,
@@ -253,7 +253,7 @@ describe("ApplicationFileDetailPanel", () => {
       path: "ApplicationFiles/a.css",
       name: "a.css",
       content: "body{}",
-      designGaps: ["gap-lock"],
+      designGaps: [{ message: "gap-lock" }],
     });
     renderDetail(false);
     await waitFor(() => {
@@ -275,7 +275,7 @@ describe("ApplicationFileDetailPanel", () => {
       name: "big.bin",
       content: "x",
       contentLength: 3 * 1024 * 1024,
-      designGaps: ["gap-lock"],
+      designGaps: [{ message: "gap-lock" }],
     });
     renderDetail(true, "ApplicationFiles/big.bin");
     await waitFor(() => {
@@ -293,14 +293,14 @@ describe("ApplicationFileDetailPanel", () => {
       path: "ApplicationFiles/a.xml",
       name: "a.xml",
       content: "<root/>",
-      designGaps: ["gap-lock"],
+      designGaps: [{ message: "gap-lock" }],
     });
     updateApplicationFile.mockResolvedValue({
       applicationName: "sys_resources",
       path: "ApplicationFiles/a.xml",
       name: "a.xml",
       content: "<root><unclosed>",
-      designGaps: ["gap-lock"],
+      designGaps: [{ message: "gap-lock" }],
     });
     renderDetail(true, "ApplicationFiles/a.xml");
     await waitFor(() => {
@@ -376,7 +376,7 @@ describe("ApplicationFileDetailPanel", () => {
         path: "ApplicationFiles/a.xml",
         name: "a.xml",
         content: "<root/>",
-        designGaps: ["gap-lock"],
+        designGaps: [{ message: "gap-lock" }],
       });
       renderDetail(true, "ApplicationFiles/a.xml");
       await waitFor(() => {
@@ -417,7 +417,7 @@ describe("ApplicationFileDetailPanel", () => {
       path: "ApplicationFiles/a.css",
       name: "a.css",
       content: "body{}",
-      designGaps: ["gap-binary"],
+      designGaps: [{ message: "gap-binary" }],
     });
     renderDetail(true, "ApplicationFiles/a.css", onBack);
     await waitFor(() => {
@@ -484,14 +484,14 @@ describe("ApplicationFileDetailPanel", () => {
       path: "ApplicationFiles/a.css",
       name: "a.css",
       content: "body{}",
-      designGaps: ["gap-binary"],
+      designGaps: [{ message: "gap-binary" }],
     });
     updateApplicationFile.mockResolvedValue({
       applicationName: "sys_resources",
       path: "ApplicationFiles/a.css",
       name: "a.css",
       content: "body{color:red}",
-      designGaps: ["gap-binary"],
+      designGaps: [{ message: "gap-binary" }],
     });
     renderDetail(true);
     await waitFor(() => {
@@ -537,7 +537,7 @@ describe("ApplicationFileDetailPanel", () => {
       path: "ApplicationFiles/a.css",
       name: "a.css",
       content: "body{}",
-      designGaps: ["gap-binary"],
+      designGaps: [{ message: "gap-binary" }],
     });
     renderDetail(true);
     await waitFor(() => {
@@ -859,7 +859,7 @@ describe("ApplicationFileDetailPanel", () => {
       path: "ApplicationFiles/a.css",
       name: "a.css",
       content: "body{}",
-      designGaps: ["gap-binary"],
+      designGaps: [{ message: "gap-binary" }],
     });
     lockApplicationFile
       .mockRejectedValueOnce({
@@ -897,7 +897,7 @@ describe("ApplicationFileDetailPanel", () => {
       path: "ApplicationFiles/a.css",
       name: "a.css",
       content: "body{}",
-      designGaps: ["gap-binary"],
+      designGaps: [{ message: "gap-binary" }],
     });
     lockApplicationFile.mockResolvedValue({
       locker: "Admin",
@@ -909,7 +909,7 @@ describe("ApplicationFileDetailPanel", () => {
       path: "ApplicationFiles/a.css",
       name: "a.css",
       content: "body{color:red}",
-      designGaps: ["gap-binary"],
+      designGaps: [{ message: "gap-binary" }],
     });
     renderDetail(true);
     await waitFor(() => {
@@ -963,14 +963,14 @@ describe("ApplicationFileDetailPanel", () => {
       path: "ApplicationFiles/a.css",
       name: "a.css",
       content: "body{}",
-      designGaps: ["gap-binary"],
+      designGaps: [{ message: "gap-binary" }],
     });
     updateApplicationFile.mockResolvedValue({
       applicationName: "sys_resources",
       path: "ApplicationFiles/a.css",
       name: "a.css",
       content: "body{color:red}",
-      designGaps: ["gap-binary"],
+      designGaps: [{ message: "gap-binary" }],
     });
     unlockApplicationFile.mockRejectedValueOnce({
       status: 404,
@@ -1007,14 +1007,14 @@ describe("ApplicationFileDetailPanel", () => {
       path: "ApplicationFiles/a.css",
       name: "a.css",
       content: "body{}",
-      designGaps: ["gap-binary"],
+      designGaps: [{ message: "gap-binary" }],
     });
     updateApplicationFile.mockResolvedValue({
       applicationName: "sys_resources",
       path: "ApplicationFiles/a.css",
       name: "a.css",
       content: "body{color:red}",
-      designGaps: ["gap-binary"],
+      designGaps: [{ message: "gap-binary" }],
     });
     unlockApplicationFile.mockRejectedValueOnce({
       status: 500,
