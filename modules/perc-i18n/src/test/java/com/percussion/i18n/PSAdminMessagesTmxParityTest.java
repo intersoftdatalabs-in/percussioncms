@@ -84,9 +84,11 @@ public class PSAdminMessagesTmxParityTest {
    * Total {@code perc.ui.admin*} TUs at #8892 (326), plus 1 added by #8950 (-- No Notification --)
    * and 2 added by #9097 (Send Alerts, Task Type (Extension Class)), plus 17 added by #9124
    * ({@code perc.ui.admin.scim@*} SCIM provisioning panel; en-us shipped, other locales at en-us
-   * fallback pending the nightly i18n refresh).
+   * fallback pending the nightly i18n refresh), plus 76 added by #9119
+   * ({@code perc.ui.admin.configcatalog@*} Configuration Catalog strings, full
+   * 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 346;
+  private static final int EXPECTED_TOTAL_COUNT = 422;
 
   /** TUs backfilled by #8892 (incomplete on {@code main} at the slice start). */
   private static final int EXPECTED_BACKFILLED_COUNT = 289;

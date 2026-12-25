@@ -207,6 +207,74 @@ class ConfigurationCatalogAdaptorWriteTest {
   }
 
   @Test
+  void authAndSecurityValidationRules9119() throws Exception {
+    byte[] before = Files.readAllBytes(propsPath);
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+
+    // Enum domains pinned to the production consumers.
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("auth.mfa.mode", "sometimes"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.updateValue("auth.webauthn.userVerification", "maybe"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("xFrameOptions", "ALLOW"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("xContentTypeOptions", "json"));
+    // Positive-only numerics: mail timeouts, TTLs, and rate limits fall back to defaults
+    // in their consumers at <= 0, so the catalog rejects misleading zero/negative values.
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("auth.mail.connectTimeoutMs", "0"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.updateValue("auth.token.passwordResetTtlMinutes", "0"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.updateValue("auth.rateLimit.mfaVerifyPerIpPerMinute", "0"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("auth.mfa.lockoutMinutes", "-1"));
+    // Break-glass override: only true/false (or empty-clear) are honored by the consumer.
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.updateValue("auth.sso.breakGlassLocalAdminEnabled", "yes"));
+
+    assertEquals(new String(before, StandardCharsets.UTF_8), Files.readString(propsPath, StandardCharsets.UTF_8));
+    assertEquals(0, backupCount(), "rejected writes must not create backups");
+    assertTrue(audits.isEmpty(), "rejected writes must not be audited as changes");
+  }
+
+  @Test
+  void authKeyWritesAreLiveReloadAndHeaderWritesPendRestart9119() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+
+    ConfigurationCatalogEntry mfa = adaptor.updateValue("auth.mfa.mode", "COHORT");
+    assertEquals("COHORT", mfa.getCurrentValue());
+    assertFalse(mfa.getPendingRestart(), "auth keys are read live per sign-in");
+    assertEquals("COHORT", persistedProp("auth.mfa.mode"));
+
+    ConfigurationCatalogEntry frame = adaptor.updateValue("requireXFrameOptions", "true");
+    assertTrue(frame.getPendingRestart(), "header values are cached at startup");
+    assertEquals("true", persistedProp("requireXFrameOptions"));
+  }
+
+  @Test
+  void breakGlassOverrideTriState9119() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+
+    assertEquals(
+        "true",
+        adaptor.updateValue("auth.sso.breakGlassLocalAdminEnabled", "TRUE").getCurrentValue());
+    assertEquals("true", persistedProp("auth.sso.breakGlassLocalAdminEnabled"));
+
+    // Empty clears the override so the per-provider flags govern again.
+    ConfigurationCatalogEntry cleared =
+        adaptor.updateValue("auth.sso.breakGlassLocalAdminEnabled", "");
+    assertEquals("", cleared.getCurrentValue());
+    assertEquals("", persistedProp("auth.sso.breakGlassLocalAdminEnabled"));
+    assertFalse(cleared.getPendingRestart());
+  }
+
+  @Test
   void secretWriteIsMaskedEverywhereAndBlankKeepsStoredSecret() throws Exception {
     ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
 

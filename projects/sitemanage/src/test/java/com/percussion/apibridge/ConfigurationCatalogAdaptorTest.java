@@ -226,6 +226,98 @@ class ConfigurationCatalogAdaptorTest {
   }
 
   @Test
+  void catalogCoversAuthAndSecurityKeysWithAccurateMetadata() {
+    // #9119: the remaining high-value Auth/Mail/MFA/RateLimit/Token/WebAuthn and HTTP
+    // security-header keys from the shipped server.properties, pinned against the shipped
+    // values in system/config/server.properties. Auth keys are read live per request/mail
+    // send (no restart); header values are cached by PSSecurityUtility at startup (restart).
+    List<ConfigurationCatalogEntry> all = adaptor(Map.of()).listEntries(null, null, null);
+    assertTrue(all.size() >= 101, "53 prior definitions + 48 auth/security keys, was " + all.size());
+    String[][] expected =
+        {
+          {"auth.mail.username", "string", "", "false"},
+          {"auth.mail.from", "string", "", "false"},
+          {"auth.mail.fromName", "string", "Percussion CMS", "false"},
+          {"auth.mail.startTls", "boolean", "true", "false"},
+          {"auth.mail.startTlsRequired", "boolean", "true", "false"},
+          {"auth.mail.ssl", "boolean", "false", "false"},
+          {"auth.mail.sslCheckServerIdentity", "boolean", "true", "false"},
+          {"auth.mail.connectTimeoutMs", "integer", "10000", "false"},
+          {"auth.mail.socketTimeoutMs", "integer", "10000", "false"},
+          {"auth.mail.fallbackWorkflowSmtp", "boolean", "true", "false"},
+          {"auth.directory.trustEmailVerified", "boolean", "false", "false"},
+          {"auth.email.required", "boolean", "true", "false"},
+          {"auth.email.uniqueForRecovery", "boolean", "false", "false"},
+          {"auth.mfa.mode", "string", "optional", "false"},
+          {"auth.mfa.requiredCohorts", "list", "", "false"},
+          {"auth.mfa.issuer", "string", "Percussion CMS", "false"},
+          {"auth.mfa.totpAllowedDriftSteps", "integer", "1", "false"},
+          {"auth.mfa.maxFailedAttempts", "integer", "5", "false"},
+          {"auth.mfa.lockoutMinutes", "integer", "15", "false"},
+          {"auth.mfa.challengeTtlMinutes", "integer", "10", "false"},
+          {"auth.mfa.stepUpWindowMinutes", "integer", "5", "false"},
+          {"auth.token.adminBreakGlassTtlMinutes", "integer", "60", "false"},
+          {"auth.token.emailVerifyTtlMinutes", "integer", "30", "false"},
+          {"auth.token.passwordResetTtlMinutes", "integer", "20", "false"},
+          {"auth.rateLimit.forgotUsernamePerIpPerHour", "integer", "15", "false"},
+          {"auth.rateLimit.forgotUsernamePerEmailPerHour", "integer", "5", "false"},
+          {"auth.rateLimit.emailVerifyResendPerUserPerHour", "integer", "5", "false"},
+          {"auth.rateLimit.mfaVerifyPerIpPerMinute", "integer", "20", "false"},
+          {"auth.rateLimit.mfaVerifyPerUserPerMinute", "integer", "10", "false"},
+          {"auth.rateLimit.passwordResetPerIpPerHour", "integer", "15", "false"},
+          {"auth.rateLimit.passwordResetPerAccountPerHour", "integer", "5", "false"},
+          {"auth.webauthn.rpId", "string", "", "false"},
+          {"auth.webauthn.rpName", "string", "Percussion CMS", "false"},
+          {"auth.webauthn.allowedOrigins", "list", "", "false"},
+          {"auth.webauthn.userVerification", "string", "preferred", "false"},
+          {"auth.sso.breakGlassLocalAdminEnabled", "boolean", null, "false"},
+          {"allowedHeaders", "list",
+              "Content-Type, Access-Control-Allow-Origin, Access-Control-Allow-Headers,"
+                  + " Authorization, X-Requested-With, X-UA-Compatible, OWASP-CSRFTOKEN,User-Agent",
+              "true"},
+          {"requireContentSecurityPolicy", "boolean", "true", "true"},
+          {"requireStrictTransportSecurity", "boolean", "false", "true"},
+          {"stricttransportsecuritymaxage", "integer", "300", "true"},
+          {"requireXContentTypeOptions", "boolean", "true", "true"},
+          {"xContentTypeOptions", "string", "nosniff", "true"},
+          {"requireXFrameOptions", "boolean", "false", "true"},
+          {"xFrameOptions", "string", "SAMEORIGIN", "true"},
+          {"requireXXSSProtection", "boolean", "true", "true"},
+          {"xXSSProtection", "string", "1; mode=block", "true"},
+          {"sendErrorStackToClient", "boolean", "false", "true"},
+        };
+    for (String[] row : expected) {
+      ConfigurationCatalogEntry entry = byKey(all, row[0]);
+      assertEquals(row[1], entry.getDataType(), row[0] + " dataType");
+      assertEquals(row[2], entry.getDefaultValue(), row[0] + " defaultValue");
+      assertEquals("server.properties", entry.getSourceFile(), row[0] + " sourceFile");
+      assertEquals(Boolean.valueOf(row[3]), entry.getRestartRequired(), row[0] + " restartRequired");
+      assertEquals("ADMIN", entry.getVisibility(), row[0] + " visibility");
+      assertEquals("Security", entry.getCategory(), row[0] + " category");
+      assertFalse(entry.getSecret(), row[0] + " must not be secret");
+    }
+    // The shipped CSP is long; pin its shape instead of duplicating the whole literal.
+    ConfigurationCatalogEntry csp = byKey(all, "contentSecurityPolicy");
+    assertEquals("string", csp.getDataType());
+    assertTrue(csp.getDefaultValue().startsWith("default-src * data: http: https:"));
+    assertTrue(csp.getDefaultValue().contains("frame-ancestors * 'self'"));
+    // The shipped file escapes colons in object-src (data\\:); Properties.load unescapes
+    // them, so the catalog default must be the loaded form or stock installs would
+    // falsely report modified-from-default (#9119 agy review).
+    assertTrue(csp.getDefaultValue().contains("object-src * 'self' data: blob: http: https:"));
+    assertFalse(csp.getDefaultValue().contains("\\:"));
+    assertTrue(csp.getRestartRequired());
+    assertEquals("ADMIN", csp.getVisibility());
+    assertFalse(csp.getSecret());
+    // Live values surface verbatim (and flag modified-from-default) for the new keys.
+    ConfigurationCatalogAdaptor live =
+        adaptor(Map.of("auth.mfa.mode", "required", "auth.mail.connectTimeoutMs", "5000"));
+    assertEquals("required", live.findEntryByKey("auth.mfa.mode").getCurrentValue());
+    assertTrue(live.findEntryByKey("auth.mfa.mode").getModifiedFromDefault());
+    assertEquals("5000", live.findEntryByKey("auth.mail.connectTimeoutMs").getCurrentValue());
+  }
+
+  @Test
   void designerOnlyCallerSeesOnlyDeveloperEntriesAndCannotProbeAdminKeys() {
     ConfigurationCatalogAdaptor designer = adaptor(Map.of("bindPort", "8080"), false);
     List<ConfigurationCatalogEntry> visible = designer.listEntries(null, null, null);
@@ -241,6 +333,14 @@ class ConfigurationCatalogAdaptorTest {
     assertNull(designer.findEntryByKey("bindPort"));
     assertNull(designer.findEntryByKey("allowedOrigins"));
     assertNull(designer.findEntryByKey("auth.publicBaseUrl"));
+    // #9119: the new ADMIN auth/security keys are equally unprobeable.
+    assertNull(designer.findEntryByKey("auth.mfa.mode"));
+    assertNull(designer.findEntryByKey("auth.mail.username"));
+    assertNull(designer.findEntryByKey("auth.sso.breakGlassLocalAdminEnabled"));
+    assertNull(designer.findEntryByKey("requireXFrameOptions"));
+    assertTrue(
+        visible.stream().noneMatch(e -> e.getKey().startsWith("auth.")),
+        "Designer list must not contain any auth.* ADMIN keys");
     assertNull(designer.findEntryByKey("no.such.key"));
     assertNotNull(designer.findEntryByKey("consoleColumns"));
     assertNotNull(designer.findEntryByKey("enableDebugTools"));
@@ -363,5 +463,11 @@ class ConfigurationCatalogAdaptorTest {
         "auth.token.passwordResetTtlMinutes", "Reset TTL", "desc", "Security",
         "server.properties", "integer", "20", false, false, "ADMIN", false);
     assertFalse(ConfigurationCatalog.isSecret(ttl));
+    // #9119: rate-limit counters mention "password" (passwordResetPer*) but are public
+    // integer policy knobs, not credentials.
+    ConfigurationCatalog.Definition rateLimit = new ConfigurationCatalog.Definition(
+        "auth.rateLimit.passwordResetPerIpPerHour", "Reset limit", "desc", "Security",
+        "server.properties", "integer", "15", false, false, "ADMIN", false);
+    assertFalse(ConfigurationCatalog.isSecret(rateLimit));
   }
 }

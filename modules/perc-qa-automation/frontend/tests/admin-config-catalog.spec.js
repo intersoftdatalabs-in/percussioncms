@@ -32,7 +32,13 @@
 const fs = require("fs");
 const path = require("path");
 const { test, expect } = require("@playwright/test");
-const { loginAsAdmin, loginAsEditor, BASE_URL } = require("./helpers/auth");
+const {
+  loginAsAdmin,
+  loginAsEditor,
+  login,
+  BASE_URL,
+  adminBasicAuthHeaders,
+} = require("./helpers/auth");
 
 function adminConfigurationUrl() {
   return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=configuration&_=${Date.now()}`;
@@ -934,6 +940,111 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     }
     expect(result.putStatus).toBe(405);
     expect(result.rollbackStatus).toBe(405);
+  });
+
+  test("Admin sees the new auth/security catalog keys live (#9119)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    await page.getByTestId("config-search-input").fill("auth.mfa.mode");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-auth.mfa.mode")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      page.getByTestId("config-visibility-auth.mfa.mode"),
+    ).toContainText("Admin");
+    await expect(page.getByTestId("config-current-auth.mfa.mode")).toContainText(
+      "optional",
+    );
+
+    await page.getByTestId("config-search-input").fill("requireXFrameOptions");
+    await page.getByTestId("config-refresh").click();
+    await expect(
+      page.getByTestId("config-row-requireXFrameOptions"),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.getByTestId("config-restart-requireXFrameOptions"),
+    ).toContainText(/Restart required/);
+
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9119-auth-security-catalog.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("Designer-only caller sees DEVELOPER keys only and cannot probe ADMIN keys (#9119)", async ({
+    page,
+    request,
+  }) => {
+    // Live RBAC proof (#9067 visibility, #9119 auth keys): a throwaway user holding only
+    // the Designer role lists DEVELOPER entries only, and probing the new ADMIN
+    // auth/security keys by name is indistinguishable from an unknown key (404).
+    // PSUser validation: 4-20 alphanumeric characters (run3 server message).
+    const designerName = `p9119d${Date.now() % 100000}`;
+    const designerPassword = "Perc9119!DesignerXyz";
+    // PSUserService REST (bean "user" + @Path("/user/create")) is the create path that
+    // actually persists the password; the /services/users PUT adaptor never copies it.
+    const createUrl = `${BASE_URL}/Rhythmyx/services/user/user/create`;
+    const deleteUrl = `${BASE_URL}/Rhythmyx/services/user/user/delete/${designerName}`;
+    const catalogUrl = `${BASE_URL}/Rhythmyx/services/configcatalog`;
+    try {
+      const create = await request.post(createUrl, {
+        headers: adminBasicAuthHeaders(),
+        // CXF/JAXB expects the User root element wrapper, not a bare object.
+        data: {
+          User: {
+            name: designerName,
+            password: designerPassword,
+            email: `${designerName}@example.com`,
+            roles: ["Designer"],
+          },
+        },
+      });
+      expect(
+        create.ok(),
+        `create designer user failed: ${create.status()} ${await create.text()}`,
+      ).toBeTruthy();
+
+      // Session auth as the Designer user: basic auth is not honored for non-Admin
+      // users by the REST auth filter (verified live: HTML 404), so log in via the
+      // UI helper and reuse the session cookies through page.request.
+      await login(page, designerName, designerPassword);
+      const list = await page.request.get(catalogUrl);
+      expect(list.ok()).toBeTruthy();
+      const body = await list.json();
+      const entries = Array.isArray(body)
+        ? body
+        : (Object.values(body).find((v) => Array.isArray(v)) ?? []);
+      expect(entries.length).toBeGreaterThan(0);
+      for (const entry of entries) {
+        expect(entry.visibility).toBe("DEVELOPER");
+      }
+      expect(entries.some((e) => e.key === "consoleColumns")).toBeTruthy();
+      expect(entries.some((e) => e.key === "auth.mfa.mode")).toBeFalsy();
+      expect(entries.some((e) => e.key === "requireXFrameOptions")).toBeFalsy();
+
+      for (const adminKey of [
+        "auth.mfa.mode",
+        "auth.mail.from",
+        "auth.sso.breakGlassLocalAdminEnabled",
+        "requireXFrameOptions",
+      ]) {
+        const probe = await page.request.get(`${catalogUrl}/${adminKey}`);
+        expect(probe.status(), `probe ${adminKey}`).toBe(404);
+      }
+    } finally {
+      await request.delete(deleteUrl, { headers: adminBasicAuthHeaders() });
+    }
   });
 
   test("non-Admin never mounts the configuration tab", async ({ page }) => {
