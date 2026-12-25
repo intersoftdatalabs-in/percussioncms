@@ -1483,7 +1483,11 @@ export function ContextsPanel(): React.ReactElement {
   if (mode.kind === "context-edit") {
     return (
       <div data-testid="context-editor">
-        <h3>{mode.context ? "Edit context" : "Add context"}</h3>
+        <h3>
+          {mode.context
+            ? message(MSG.PUBLISH.DESIGN.CONTEXTS.EDIT_CONTEXT)
+            : message(MSG.PUBLISH.DESIGN.CONTEXTS.ADD_CONTEXT)}
+        </h3>
         <div style={formRowStyle}>
           <label htmlFor="ctx-name">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}</label>
           <input
@@ -1534,11 +1538,11 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="context-describe-form">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.CONTEXT_DESCRIPTION)}</h3>
         <p>
-          Name:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}:{" "}
           <span data-testid="context-describe-name">{mode.source.name ?? ""}</span>
         </p>
         <p data-testid="context-describe-schemes-note">
-          Location schemes stay on this context.
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.SCHEMES_STAY_CONTEXT)}
         </p>
         <ul data-testid="context-describe-schemes" style={listStyle}>
           {schemes.map((s) => (
@@ -1571,7 +1575,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void saveContextDescription()}
           >
-            Save description
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.SAVE_DESCRIPTION)}
           </button>
           <button
             type="button"
@@ -1580,7 +1584,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeContextDescribe}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -1592,13 +1596,13 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="context-rename-form">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.RENAME_CONTEXT)}</h3>
         <p>
-          Description:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}:{" "}
           <span data-testid="context-rename-description">
             {mode.source.description ?? ""}
           </span>
         </p>
         <p data-testid="context-rename-schemes-note">
-          Location schemes stay on this context.
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.SCHEMES_STAY_CONTEXT)}
         </p>
         <div style={formRowStyle}>
           <label htmlFor="context-rename-name">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}</label>
@@ -1624,7 +1628,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void renameContext()}
           >
-            Rename context
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.RENAME_CONTEXT)}
           </button>
           <button
             type="button"
@@ -1633,7 +1637,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeContextRename}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -1644,15 +1648,15 @@ export function ContextsPanel(): React.ReactElement {
     return (
       <div data-testid="context-copy-form">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.COPY_CONTEXT)}</h3>
-        <p>Source: {mode.source.name ?? mode.source.contextId}</p>
+        <p>{message(MSG.PUBLISH.DESIGN.CONTEXTS.SOURCE)}: {mode.source.name ?? mode.source.contextId}</p>
         <p>
-          Description:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}:{" "}
           <span data-testid="context-copy-description">
             {mode.source.description ?? ""}
           </span>
         </p>
         <p data-testid="context-copy-schemes-note">
-          Location schemes stay on the source context.
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.SCHEMES_STAY_SOURCE)}
         </p>
         <div style={formRowStyle}>
           <label htmlFor="context-copy-name">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.NEW_NAME)}</label>
@@ -1678,7 +1682,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void copyContext()}
           >
-            Copy context
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.COPY_CONTEXT)}
           </button>
           <button
             type="button"
@@ -1687,7 +1691,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeContextCopy}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -1697,7 +1701,11 @@ export function ContextsPanel(): React.ReactElement {
   if (mode.kind === "scheme-edit") {
     return (
       <div data-testid="scheme-editor">
-        <h3>{mode.scheme?.schemeId ? "Edit location scheme" : "Add location scheme"}</h3>
+        <h3>
+          {mode.scheme?.schemeId
+            ? message(MSG.PUBLISH.DESIGN.CONTEXTS.EDIT_LOCATION_SCHEME)
+            : message(MSG.PUBLISH.DESIGN.CONTEXTS.ADD_LOCATION_SCHEME)}
+        </h3>
         <div style={formRowStyle}>
           <label htmlFor="sch-name">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}</label>
           <input
@@ -1759,7 +1767,7 @@ export function ContextsPanel(): React.ReactElement {
                 style={buttonStyle}
                 onClick={() => setParams((prev) => prev.filter((_, j) => j !== i))}
               >
-                Remove
+                {message(MSG.PUBLISH.DESIGN.CONTEXTS.REMOVE)}
               </button>
             </li>
           ))}
@@ -1780,7 +1788,7 @@ export function ContextsPanel(): React.ReactElement {
             onChange={(e) => setParamValue(e.target.value)}
           />
           <button type="button" style={buttonStyle} onClick={addParam}>
-            Add param
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.ADD_PARAM)}
           </button>
         </div>
         <div style={{ marginTop: 12 }}>
@@ -1789,7 +1797,9 @@ export function ContextsPanel(): React.ReactElement {
             style={buttonStyle}
             onClick={() => setShowBrowser((v) => !v)}
           >
-            {showBrowser ? "Hide" : "Show"} site root / path browser
+            {showBrowser
+              ? message(MSG.PUBLISH.DESIGN.CONTEXTS.HIDE_SITE_ROOT_BROWSER)
+              : message(MSG.PUBLISH.DESIGN.CONTEXTS.SHOW_SITE_ROOT_BROWSER)}
           </button>
           {showBrowser && (
             <SiteRootBrowser
@@ -1827,28 +1837,27 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="scheme-rename">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.RENAME_LOCATION_SCHEME)}</h3>
         <p>
-          Generator:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.GENERATOR)}:{" "}
           <span data-testid="scheme-rename-generator">{source.generator ?? ""}</span>
         </p>
         <p>
-          Description:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}:{" "}
           <span data-testid="scheme-rename-description">{source.description ?? ""}</span>
         </p>
         <p>
-          Content type:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.CONTENT_TYPE)}:{" "}
           <span data-testid="scheme-rename-content-type">
             {source.contentTypeId != null ? String(source.contentTypeId) : ""}
           </span>
         </p>
         <p>
-          Template:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.TEMPLATE)}:{" "}
           <span data-testid="scheme-rename-template">
             {source.templateId != null ? String(source.templateId) : ""}
           </span>
         </p>
         <p data-testid="scheme-rename-parameters-note">
-          Generator, description, content type, template, and parameters stay on this
-          scheme.
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NOTE_STAY_RENAME)}
         </p>
         <ul data-testid="scheme-rename-parameters" style={listStyle}>
           {(source.parameters ?? []).map((p, i) => (
@@ -1881,7 +1890,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void renameScheme()}
           >
-            Rename scheme
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.RENAME_SCHEME)}
           </button>
           <button
             type="button"
@@ -1890,7 +1899,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeSchemeRename}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -1903,26 +1912,26 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="scheme-generator">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.LOCATION_SCHEME_GENERATOR)}</h3>
         <p>
-          Name: <span data-testid="scheme-generator-name">{source.name ?? ""}</span>
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}: <span data-testid="scheme-generator-name">{source.name ?? ""}</span>
         </p>
         <p>
-          Description:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}:{" "}
           <span data-testid="scheme-generator-description">{source.description ?? ""}</span>
         </p>
         <p>
-          Content type:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.CONTENT_TYPE)}:{" "}
           <span data-testid="scheme-generator-content-type">
             {source.contentTypeId != null ? String(source.contentTypeId) : ""}
           </span>
         </p>
         <p>
-          Template:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.TEMPLATE)}:{" "}
           <span data-testid="scheme-generator-template">
             {source.templateId != null ? String(source.templateId) : ""}
           </span>
         </p>
         <p data-testid="scheme-generator-parameters-note">
-          Name, description, content type, template, and parameters stay on this scheme.
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NOTE_STAY_GENERATOR)}
         </p>
         <ul data-testid="scheme-generator-parameters" style={listStyle}>
           {(source.parameters ?? []).map((p, i) => (
@@ -1955,7 +1964,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void saveSchemeGenerator()}
           >
-            Save generator
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.SAVE_GENERATOR)}
           </button>
           <button
             type="button"
@@ -1964,7 +1973,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeSchemeGenerator}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -1977,26 +1986,26 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="scheme-description">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.LOCATION_SCHEME_DESCRIPTION)}</h3>
         <p>
-          Name: <span data-testid="scheme-description-name">{source.name ?? ""}</span>
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}: <span data-testid="scheme-description-name">{source.name ?? ""}</span>
         </p>
         <p>
-          Generator:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.GENERATOR)}:{" "}
           <span data-testid="scheme-description-generator">{source.generator ?? ""}</span>
         </p>
         <p>
-          Content type:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.CONTENT_TYPE)}:{" "}
           <span data-testid="scheme-description-content-type">
             {source.contentTypeId != null ? String(source.contentTypeId) : ""}
           </span>
         </p>
         <p>
-          Template:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.TEMPLATE)}:{" "}
           <span data-testid="scheme-description-template">
             {source.templateId != null ? String(source.templateId) : ""}
           </span>
         </p>
         <p data-testid="scheme-description-parameters-note">
-          Name, generator, content type, template, and parameters stay on this scheme.
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NOTE_STAY_DESCRIPTION)}
         </p>
         <ul data-testid="scheme-description-parameters" style={listStyle}>
           {(source.parameters ?? []).map((p, i) => (
@@ -2029,7 +2038,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void saveSchemeDescription()}
           >
-            Save description
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.SAVE_DESCRIPTION)}
           </button>
           <button
             type="button"
@@ -2038,7 +2047,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeSchemeDescribe}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -2051,26 +2060,26 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="scheme-content-type">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.LOCATION_SCHEME_CONTENT_TYPE)}</h3>
         <p>
-          Name: <span data-testid="scheme-content-type-name">{source.name ?? ""}</span>
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}: <span data-testid="scheme-content-type-name">{source.name ?? ""}</span>
         </p>
         <p>
-          Generator:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.GENERATOR)}:{" "}
           <span data-testid="scheme-content-type-generator">{source.generator ?? ""}</span>
         </p>
         <p>
-          Description:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}:{" "}
           <span data-testid="scheme-content-type-description">
             {source.description ?? ""}
           </span>
         </p>
         <p>
-          Template:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.TEMPLATE)}:{" "}
           <span data-testid="scheme-content-type-template">
             {source.templateId != null ? String(source.templateId) : ""}
           </span>
         </p>
         <p data-testid="scheme-content-type-parameters-note">
-          Name, generator, description, template, and parameters stay on this scheme.
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NOTE_STAY_CONTENT_TYPE)}
         </p>
         <ul data-testid="scheme-content-type-parameters" style={listStyle}>
           {(source.parameters ?? []).map((p, i) => (
@@ -2103,7 +2112,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void saveSchemeContentType()}
           >
-            Save content type
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.SAVE_CONTENT_TYPE)}
           </button>
           <button
             type="button"
@@ -2112,7 +2121,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeSchemeContentType}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -2125,24 +2134,24 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="scheme-template">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.LOCATION_SCHEME_TEMPLATE)}</h3>
         <p>
-          Name: <span data-testid="scheme-template-name">{source.name ?? ""}</span>
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}: <span data-testid="scheme-template-name">{source.name ?? ""}</span>
         </p>
         <p>
-          Generator:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.GENERATOR)}:{" "}
           <span data-testid="scheme-template-generator">{source.generator ?? ""}</span>
         </p>
         <p>
-          Description:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}:{" "}
           <span data-testid="scheme-template-description">{source.description ?? ""}</span>
         </p>
         <p>
-          Content type:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.CONTENT_TYPE)}:{" "}
           <span data-testid="scheme-template-content-type">
             {source.contentTypeId != null ? String(source.contentTypeId) : ""}
           </span>
         </p>
         <p data-testid="scheme-template-parameters-note">
-          Name, generator, description, content type, and parameters stay on this scheme.
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NOTE_STAY_TEMPLATE)}
         </p>
         <ul data-testid="scheme-template-parameters" style={listStyle}>
           {(source.parameters ?? []).map((p, i) => (
@@ -2175,7 +2184,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void saveSchemeTemplate()}
           >
-            Save template
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.SAVE_TEMPLATE)}
           </button>
           <button
             type="button"
@@ -2184,7 +2193,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeSchemeTemplate}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -2197,34 +2206,34 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="scheme-add-parameter">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.ADD_LOCATION_SCHEME_PARAMETER)}</h3>
         <p>
-          Name: <span data-testid="scheme-add-parameter-name">{source.name ?? ""}</span>
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}: <span data-testid="scheme-add-parameter-name">{source.name ?? ""}</span>
         </p>
         <p>
-          Generator:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.GENERATOR)}:{" "}
           <span data-testid="scheme-add-parameter-generator">
             {source.generator ?? ""}
           </span>
         </p>
         <p>
-          Description:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}:{" "}
           <span data-testid="scheme-add-parameter-description">
             {source.description ?? ""}
           </span>
         </p>
         <p>
-          Content type:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.CONTENT_TYPE)}:{" "}
           <span data-testid="scheme-add-parameter-content-type">
             {source.contentTypeId != null ? String(source.contentTypeId) : ""}
           </span>
         </p>
         <p>
-          Template:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.TEMPLATE)}:{" "}
           <span data-testid="scheme-add-parameter-template">
             {source.templateId != null ? String(source.templateId) : ""}
           </span>
         </p>
         <p data-testid="scheme-add-parameter-fields-note">
-          Name, generator, description, content type, and template stay on this scheme.
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NOTE_STAY_ADD_PARAMETER)}
         </p>
         <ul data-testid="scheme-add-parameter-existing" style={listStyle}>
           {(source.parameters ?? []).map((p, i) => (
@@ -2282,7 +2291,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void saveSchemeAddParameter()}
           >
-            Add parameter
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.ADD_PARAMETER)}
           </button>
           <button
             type="button"
@@ -2291,7 +2300,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeSchemeAddParameter}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -2308,33 +2317,32 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="scheme-parameter-value">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.CHANGE_LOCATION_SCHEME_PARAMETER_VALUE)}</h3>
         <p>
-          Name: <span data-testid="scheme-parameter-value-name">{source.name ?? ""}</span>
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}: <span data-testid="scheme-parameter-value-name">{source.name ?? ""}</span>
         </p>
         <p>
-          Generator:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.GENERATOR)}:{" "}
           <span data-testid="scheme-parameter-value-generator">{source.generator ?? ""}</span>
         </p>
         <p>
-          Description:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}:{" "}
           <span data-testid="scheme-parameter-value-description">
             {source.description ?? ""}
           </span>
         </p>
         <p>
-          Content type:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.CONTENT_TYPE)}:{" "}
           <span data-testid="scheme-parameter-value-content-type">
             {source.contentTypeId != null ? String(source.contentTypeId) : ""}
           </span>
         </p>
         <p>
-          Template:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.TEMPLATE)}:{" "}
           <span data-testid="scheme-parameter-value-template">
             {source.templateId != null ? String(source.templateId) : ""}
           </span>
         </p>
         <p data-testid="scheme-parameter-value-fields-note">
-          Name, generator, description, content type, and template stay on this scheme.
-          This parameter name, type, and sequence stay. Other parameters stay.
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NOTE_STAY_PARAMETER_VALUE)}
         </p>
         <p data-testid="scheme-parameter-value-target">
           <span data-testid="scheme-parameter-value-parameter-name">{targetName}</span>
@@ -2378,7 +2386,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void saveSchemeParameterValue()}
           >
-            Save value
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.SAVE_VALUE)}
           </button>
           <button
             type="button"
@@ -2387,7 +2395,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeSchemeParameterValue}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -2406,33 +2414,32 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="scheme-parameter-type">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.CHANGE_LOCATION_SCHEME_PARAMETER_TYPE)}</h3>
         <p>
-          Name: <span data-testid="scheme-parameter-type-name">{source.name ?? ""}</span>
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}: <span data-testid="scheme-parameter-type-name">{source.name ?? ""}</span>
         </p>
         <p>
-          Generator:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.GENERATOR)}:{" "}
           <span data-testid="scheme-parameter-type-generator">{source.generator ?? ""}</span>
         </p>
         <p>
-          Description:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}:{" "}
           <span data-testid="scheme-parameter-type-description">
             {source.description ?? ""}
           </span>
         </p>
         <p>
-          Content type:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.CONTENT_TYPE)}:{" "}
           <span data-testid="scheme-parameter-type-content-type">
             {source.contentTypeId != null ? String(source.contentTypeId) : ""}
           </span>
         </p>
         <p>
-          Template:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.TEMPLATE)}:{" "}
           <span data-testid="scheme-parameter-type-template">
             {source.templateId != null ? String(source.templateId) : ""}
           </span>
         </p>
         <p data-testid="scheme-parameter-type-fields-note">
-          Name, generator, description, content type, and template stay on this scheme.
-          This parameter name, value, and sequence stay. Other parameters stay.
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NOTE_STAY_PARAMETER_TYPE)}
         </p>
         <p data-testid="scheme-parameter-type-target">
           <span data-testid="scheme-parameter-type-parameter-name">{targetName}</span>
@@ -2483,7 +2490,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void saveSchemeParameterType()}
           >
-            Save type
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.SAVE_TYPE)}
           </button>
           <button
             type="button"
@@ -2492,7 +2499,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeSchemeParameterType}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -2511,37 +2518,35 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="scheme-parameter-sequence">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.CHANGE_LOCATION_SCHEME_PARAMETER_SEQUENCE)}</h3>
         <p>
-          Name:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}:{" "}
           <span data-testid="scheme-parameter-sequence-name">{source.name ?? ""}</span>
         </p>
         <p>
-          Generator:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.GENERATOR)}:{" "}
           <span data-testid="scheme-parameter-sequence-generator">
             {source.generator ?? ""}
           </span>
         </p>
         <p>
-          Description:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}:{" "}
           <span data-testid="scheme-parameter-sequence-description">
             {source.description ?? ""}
           </span>
         </p>
         <p>
-          Content type:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.CONTENT_TYPE)}:{" "}
           <span data-testid="scheme-parameter-sequence-content-type">
             {source.contentTypeId != null ? String(source.contentTypeId) : ""}
           </span>
         </p>
         <p>
-          Template:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.TEMPLATE)}:{" "}
           <span data-testid="scheme-parameter-sequence-template">
             {source.templateId != null ? String(source.templateId) : ""}
           </span>
         </p>
         <p data-testid="scheme-parameter-sequence-fields-note">
-          Name, generator, description, content type, and template stay on this scheme.
-          This parameter name, type, and value stay. Other parameters stay, including
-          their sequences.
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NOTE_STAY_PARAMETER_SEQUENCE)}
         </p>
         <p data-testid="scheme-parameter-sequence-target">
           <span data-testid="scheme-parameter-sequence-parameter-name">{targetName}</span>
@@ -2588,7 +2593,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void saveSchemeParameterSequence()}
           >
-            Save sequence
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.SAVE_SEQUENCE)}
           </button>
           <button
             type="button"
@@ -2597,7 +2602,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeSchemeParameterSequence}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -2614,33 +2619,32 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="scheme-parameter-name">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.RENAME_LOCATION_SCHEME_PARAMETER)}</h3>
         <p>
-          Name: <span data-testid="scheme-parameter-name-name">{source.name ?? ""}</span>
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}: <span data-testid="scheme-parameter-name-name">{source.name ?? ""}</span>
         </p>
         <p>
-          Generator:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.GENERATOR)}:{" "}
           <span data-testid="scheme-parameter-name-generator">{source.generator ?? ""}</span>
         </p>
         <p>
-          Description:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}:{" "}
           <span data-testid="scheme-parameter-name-description">
             {source.description ?? ""}
           </span>
         </p>
         <p>
-          Content type:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.CONTENT_TYPE)}:{" "}
           <span data-testid="scheme-parameter-name-content-type">
             {source.contentTypeId != null ? String(source.contentTypeId) : ""}
           </span>
         </p>
         <p>
-          Template:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.TEMPLATE)}:{" "}
           <span data-testid="scheme-parameter-name-template">
             {source.templateId != null ? String(source.templateId) : ""}
           </span>
         </p>
         <p data-testid="scheme-parameter-name-fields-note">
-          Name, generator, description, content type, and template stay on this scheme.
-          This parameter type, value, and sequence stay. Other parameters stay.
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NOTE_STAY_PARAMETER_NAME)}
         </p>
         <p data-testid="scheme-parameter-name-target">
           <span data-testid="scheme-parameter-name-current">{targetName}</span>
@@ -2685,7 +2689,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void saveSchemeParameterName()}
           >
-            Save name
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.SAVE_NAME)}
           </button>
           <button
             type="button"
@@ -2694,7 +2698,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeSchemeParameterName}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -2711,35 +2715,34 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="scheme-remove-parameter">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.REMOVE_LOCATION_SCHEME_PARAMETER)}</h3>
         <p>
-          Name: <span data-testid="scheme-remove-parameter-name">{source.name ?? ""}</span>
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}: <span data-testid="scheme-remove-parameter-name">{source.name ?? ""}</span>
         </p>
         <p>
-          Generator:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.GENERATOR)}:{" "}
           <span data-testid="scheme-remove-parameter-generator">
             {source.generator ?? ""}
           </span>
         </p>
         <p>
-          Description:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}:{" "}
           <span data-testid="scheme-remove-parameter-description">
             {source.description ?? ""}
           </span>
         </p>
         <p>
-          Content type:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.CONTENT_TYPE)}:{" "}
           <span data-testid="scheme-remove-parameter-content-type">
             {source.contentTypeId != null ? String(source.contentTypeId) : ""}
           </span>
         </p>
         <p>
-          Template:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.TEMPLATE)}:{" "}
           <span data-testid="scheme-remove-parameter-template">
             {source.templateId != null ? String(source.templateId) : ""}
           </span>
         </p>
         <p data-testid="scheme-remove-parameter-fields-note">
-          Name, generator, description, content type, and template stay on this scheme.
-          Other parameters stay. Removing the last parameter does not delete the scheme.
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.NOTE_REMOVE_PARAMETER)}
         </p>
         <p data-testid="scheme-remove-parameter-target">
           {targetName} ({mode.parameter.type ?? ""}): {mode.parameter.value ?? ""}
@@ -2764,7 +2767,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void saveSchemeRemoveParameter()}
           >
-            Remove parameter
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.REMOVE_PARAMETER)}
           </button>
           <button
             type="button"
@@ -2773,7 +2776,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeSchemeRemoveParameter}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -2785,7 +2788,7 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="scheme-copy">
         <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.COPY_LOCATION_SCHEME)}</h3>
         <p>
-          Source: {mode.source.name ?? mode.source.schemeId}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.SOURCE)}: {mode.source.name ?? mode.source.schemeId}
         </p>
         <div style={formRowStyle}>
           <label htmlFor="scheme-copy-name">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.NEW_NAME)}</label>
@@ -2811,7 +2814,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={() => void copyScheme()}
           >
-            Copy scheme
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.COPY_SCHEME)}
           </button>
           <button
             type="button"
@@ -2820,7 +2823,7 @@ export function ContextsPanel(): React.ReactElement {
             disabled={saving}
             onClick={closeSchemeCopy}
           >
-            Cancel
+            {message(MSG.PUBLISH.DESIGN.CONTEXTS.CANCEL)}
           </button>
         </div>
       </div>
@@ -2857,7 +2860,7 @@ export function ContextsPanel(): React.ReactElement {
           data-testid="design-add-context"
           onClick={() => openContextEdit(null)}
         >
-          Add context
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.ADD_CONTEXT)}
         </button>
         {selected && (
           <>
@@ -2870,7 +2873,7 @@ export function ContextsPanel(): React.ReactElement {
                 openContextEdit(c);
               }}
             >
-              Edit context
+              {message(MSG.PUBLISH.DESIGN.CONTEXTS.EDIT_CONTEXT)}
             </button>
             <button
               type="button"
@@ -2879,7 +2882,7 @@ export function ContextsPanel(): React.ReactElement {
               disabled={saving}
               onClick={openContextRename}
             >
-              Rename context
+              {message(MSG.PUBLISH.DESIGN.CONTEXTS.RENAME_CONTEXT)}
             </button>
             <button
               type="button"
@@ -2888,7 +2891,7 @@ export function ContextsPanel(): React.ReactElement {
               disabled={saving}
               onClick={openContextDescribe}
             >
-              Description
+              {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}
             </button>
             <button
               type="button"
@@ -2897,7 +2900,7 @@ export function ContextsPanel(): React.ReactElement {
               disabled={saving}
               onClick={openContextCopy}
             >
-              Copy context
+              {message(MSG.PUBLISH.DESIGN.CONTEXTS.COPY_CONTEXT)}
             </button>
             <button
               type="button"
@@ -2906,7 +2909,7 @@ export function ContextsPanel(): React.ReactElement {
               disabled={saving}
               onClick={() => void removeContext(selected)}
             >
-              Delete context
+              {message(MSG.PUBLISH.DESIGN.CONTEXTS.DELETE_CONTEXT)}
             </button>
             <button
               type="button"
@@ -2914,7 +2917,7 @@ export function ContextsPanel(): React.ReactElement {
               data-testid="design-add-location-scheme"
               onClick={() => void openSchemeEdit(null, selected)}
             >
-              Add scheme
+              {message(MSG.PUBLISH.DESIGN.CONTEXTS.ADD_SCHEME)}
             </button>
           </>
         )}
@@ -2924,7 +2927,7 @@ export function ContextsPanel(): React.ReactElement {
       )}
       {selected && (
         <p>
-          Description:{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}:{" "}
           <span data-testid={`context-description-${selected}`}>
             {contexts.find((row) => String(row.contextId ?? "") === selected)?.description ??
               ""}
@@ -2988,7 +2991,7 @@ export function ContextsPanel(): React.ReactElement {
                         disabled={saving}
                         onClick={() => void openSchemeParameterValue(s, p)}
                       >
-                        Value
+                        {message(MSG.PUBLISH.DESIGN.CONTEXTS.VALUE)}
                       </button>
                       <button
                         type="button"
@@ -2997,7 +3000,7 @@ export function ContextsPanel(): React.ReactElement {
                         disabled={saving}
                         onClick={() => void openSchemeParameterType(s, p)}
                       >
-                        Type
+                        {message(MSG.PUBLISH.DESIGN.CONTEXTS.TYPE)}
                       </button>
                       <button
                         type="button"
@@ -3006,7 +3009,7 @@ export function ContextsPanel(): React.ReactElement {
                         disabled={saving}
                         onClick={() => void openSchemeParameterSequence(s, p)}
                       >
-                        Sequence
+                        {message(MSG.PUBLISH.DESIGN.CONTEXTS.SEQUENCE)}
                       </button>
                       <button
                         type="button"
@@ -3015,7 +3018,7 @@ export function ContextsPanel(): React.ReactElement {
                         disabled={saving}
                         onClick={() => void openSchemeParameterName(s, p)}
                       >
-                        Name
+                        {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}
                       </button>
                       <button
                         type="button"
@@ -3024,7 +3027,7 @@ export function ContextsPanel(): React.ReactElement {
                         disabled={saving}
                         onClick={() => void openSchemeRemoveParameter(s, p)}
                       >
-                        Remove
+                        {message(MSG.PUBLISH.DESIGN.CONTEXTS.REMOVE)}
                       </button>
                     </span>
                   ))}
@@ -3039,7 +3042,7 @@ export function ContextsPanel(): React.ReactElement {
                     disabled={saving}
                     onClick={() => void openSchemeRename(s)}
                   >
-                    Rename
+                    {message(MSG.PUBLISH.DESIGN.CONTEXTS.RENAME)}
                   </button>
                   <button
                     type="button"
@@ -3048,7 +3051,7 @@ export function ContextsPanel(): React.ReactElement {
                     disabled={saving}
                     onClick={() => void openSchemeGenerator(s)}
                   >
-                    Generator
+                    {message(MSG.PUBLISH.DESIGN.CONTEXTS.GENERATOR)}
                   </button>
                   <button
                     type="button"
@@ -3057,7 +3060,7 @@ export function ContextsPanel(): React.ReactElement {
                     disabled={saving}
                     onClick={() => void openSchemeDescribe(s)}
                   >
-                    Description
+                    {message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}
                   </button>
                   <button
                     type="button"
@@ -3066,7 +3069,7 @@ export function ContextsPanel(): React.ReactElement {
                     disabled={saving}
                     onClick={() => void openSchemeContentType(s)}
                   >
-                    Content type
+                    {message(MSG.PUBLISH.DESIGN.CONTEXTS.CONTENT_TYPE)}
                   </button>
                   <button
                     type="button"
@@ -3075,7 +3078,7 @@ export function ContextsPanel(): React.ReactElement {
                     disabled={saving}
                     onClick={() => void openSchemeTemplate(s)}
                   >
-                    Template
+                    {message(MSG.PUBLISH.DESIGN.CONTEXTS.TEMPLATE)}
                   </button>
                   <button
                     type="button"
@@ -3084,7 +3087,7 @@ export function ContextsPanel(): React.ReactElement {
                     disabled={saving}
                     onClick={() => void openSchemeAddParameter(s)}
                   >
-                    Add parameter
+                    {message(MSG.PUBLISH.DESIGN.CONTEXTS.ADD_PARAMETER)}
                   </button>
                   <button
                     type="button"
@@ -3092,7 +3095,7 @@ export function ContextsPanel(): React.ReactElement {
                     data-testid="location-scheme-copy"
                     onClick={() => openSchemeCopy(s)}
                   >
-                    Copy
+                    {message(MSG.PUBLISH.DESIGN.CONTEXTS.COPY)}
                   </button>
                   <button
                     type="button"
@@ -3101,7 +3104,7 @@ export function ContextsPanel(): React.ReactElement {
                     disabled={saving}
                     onClick={() => void removeScheme(s.schemeId!)}
                   >
-                    Delete
+                    {message(MSG.PUBLISH.DESIGN.CONTEXTS.DELETE)}
                   </button>
                 </>
               )}

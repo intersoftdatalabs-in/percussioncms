@@ -347,7 +347,7 @@ export function LogsSection({
             onChange={(e) => setShowOnlyFailures(e.target.checked)}
             data-testid="logs-filter-failures"
           />{" "}
-          Failures only (server)
+          {message(MSG.PUBLISH_SITE_HISTORY_FAILURES_ONLY)}
         </label>
       </div>
 
@@ -366,7 +366,7 @@ export function LogsSection({
           onClick={onExportFiltered}
           data-testid="logs-export-filtered"
         >
-          Export
+          {message(MSG.PUBLISH_SITE_HISTORY_EXPORT)}
         </button>
         <button
           type="button"
@@ -436,7 +436,7 @@ export function LogsSection({
                     style={buttonStyle}
                     onClick={() => void onDetails(log)}
                   >
-                    details
+                    {message(MSG.PUBLISH.LOGS_DETAILS.DETAILS)}
                   </button>
                 ) : null,
               ],

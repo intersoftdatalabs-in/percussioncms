@@ -84,11 +84,11 @@ export function EditionPriorityPanel({
     <div data-testid="edition-priority-form">
       <h3>{message(MSG.PUBLISH.DESIGN.EDITIONS.PRIORITY_HEADING)}</h3>
       <p>
-        Name:{" "}
+        {message(MSG.PUBLISH.DESIGN.EDITIONS.NAME)}:{" "}
         <span data-testid="edition-priority-name">{edition.name ?? ""}</span>
       </p>
       <p>
-        Comment:{" "}
+        {message(MSG.PUBLISH.DESIGN.EDITIONS.COMMENT)}:{" "}
         <span data-testid="edition-priority-comment">{edition.comment ?? ""}</span>
       </p>
       <div style={formRowStyle}>
@@ -114,7 +114,7 @@ export function EditionPriorityPanel({
           disabled={saving}
           onClick={() => void handleSave()}
         >
-          Save priority
+          {message(MSG.PUBLISH.DESIGN.EDITIONS.SAVE_PRIORITY)}
         </button>
         <button
           type="button"
@@ -123,7 +123,7 @@ export function EditionPriorityPanel({
           disabled={saving}
           onClick={onCancel}
         >
-          Cancel
+          {message(MSG.PUBLISH.DESIGN.EDITIONS.CANCEL)}
         </button>
       </div>
     </div>

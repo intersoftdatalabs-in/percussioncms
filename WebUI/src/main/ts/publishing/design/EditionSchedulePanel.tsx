@@ -93,22 +93,22 @@ export function EditionSchedulePanel({
     <div data-testid="edition-schedule-form">
       <h3>{message(MSG.PUBLISH.DESIGN.EDITIONS.SCHEDULE_HEADING)}</h3>
       <p>
-        Name:{" "}
+        {message(MSG.PUBLISH.DESIGN.EDITIONS.NAME)}:{" "}
         <span data-testid="edition-schedule-name">{edition.name ?? ""}</span>
       </p>
       <p>
-        Priority:{" "}
+        {message(MSG.PUBLISH.DESIGN.EDITIONS.PRIORITY)}:{" "}
         <span data-testid="edition-schedule-priority">{priorityLabel}</span>
       </p>
       <p>
-        Comment:{" "}
+        {message(MSG.PUBLISH.DESIGN.EDITIONS.COMMENT)}:{" "}
         <span data-testid="edition-schedule-comment">
           {edition.comment ?? ""}
         </span>
       </p>
       <div style={formRowStyle}>
         <label htmlFor="edition-schedule-start-input">
-          Embargo (publish from)
+          {message(MSG.PUBLISH.DESIGN.EDITIONS.EMBARGO)}
         </label>
         <input
           id="edition-schedule-start-input"
@@ -145,7 +145,7 @@ export function EditionSchedulePanel({
             setError(null);
           }}
         >
-          Clear
+          {message(MSG.PUBLISH.DESIGN.EDITIONS.CLEAR)}
         </button>
         <button
           type="button"
@@ -154,7 +154,7 @@ export function EditionSchedulePanel({
           disabled={saving}
           onClick={() => void handleSave()}
         >
-          Save schedule
+          {message(MSG.PUBLISH.DESIGN.EDITIONS.SAVE_SCHEDULE)}
         </button>
         <button
           type="button"
@@ -163,7 +163,7 @@ export function EditionSchedulePanel({
           disabled={saving}
           onClick={onCancel}
         >
-          Cancel
+          {message(MSG.PUBLISH.DESIGN.EDITIONS.CANCEL)}
         </button>
       </div>
     </div>

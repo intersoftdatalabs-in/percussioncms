@@ -421,7 +421,9 @@ export function ContentListEditor({
     <div data-testid="contentlist-editor">
       {dialogs.element}
       <h3>
-        {contentList?.contentListId ? "Edit content list" : "Create content list"}
+        {contentList?.contentListId
+          ? message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.EDIT_CONTENT_LIST)
+          : message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.CREATE_CONTENT_LIST)}
       </h3>
       <div style={formRowStyle}>
         <label htmlFor="cl-name">* {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.NAME)}</label>
@@ -459,7 +461,7 @@ export function ContentListEditor({
           disabled={Boolean(contentList?.contentListId)}
           title={
             contentList?.contentListId
-              ? "Content list type cannot be changed"
+              ? message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.TYPE_IMMUTABLE)
               : undefined
           }
         >
@@ -632,7 +634,7 @@ export function ContentListEditor({
             ))}
           </select>
           <p data-testid="contentlist-stored-item-filter">
-            Saved item filter: {storedItemFilterLabel(contentList)}
+            {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.SAVED_ITEM_FILTER)}: {storedItemFilterLabel(contentList)}
           </p>
           {filtersNote && <p data-testid="contentlist-item-filter-note">{filtersNote}</p>}
         </div>
@@ -663,7 +665,7 @@ export function ContentListEditor({
             disabled={saving}
             onClick={() => void handleDelete()}
           >
-            Delete
+            {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.DELETE)}
           </button>
         )}
       </div>

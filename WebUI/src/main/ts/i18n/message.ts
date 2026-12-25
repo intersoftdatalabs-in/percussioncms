@@ -1617,6 +1617,18 @@ GADGET_DESC_DASHBOARD_CONFIG:
         SCHEDULE_HEADING: "perc.ui.publish.design.editions@Edition schedule",
         PRIORITY_HEADING: "perc.ui.publish.design.editions@Edition priority",
         EXPIRY_UNTIL: "perc.ui.editor@Expiry (until)",
+        /** #9097 JSX externalization (multi-line/expression text). */
+        PRIORITY: "perc.ui.publish.design.editions@Priority",
+        SAVE_COMMENT: "perc.ui.publish.design.editions@Save comment",
+        SAVE_SCHEDULE: "perc.ui.publish.design.editions@Save schedule",
+        SAVE_PRIORITY: "perc.ui.publish.design.editions@Save priority",
+        EDIT_EDITION: "perc.ui.publish.design.editions@Edit edition",
+        CREATE_EDITION: "perc.ui.publish.design.editions@Create edition",
+        COPY_EDITION: "perc.ui.publish.design.editions@Copy edition",
+        EMBARGO: "perc.ui.editor@Embargo (publish from)",
+        CLEAR: "perc.ui.editor@Clear",
+        CANCEL: "perc.ui.publish.modern@Cancel",
+        DELETE: "perc.ui.publish.modern@Delete",
       },
       CONTENT_LISTS: {
         DESCRIPTION: "perc.ui.publish.design.contentLists@Description",
@@ -1654,6 +1666,19 @@ GADGET_DESC_DASHBOARD_CONFIG:
           "perc.ui.publish.design.contentLists@Legacy content list URL",
         LEGACY_URL: "perc.ui.publish.design.contentLists@Legacy URL",
         COPY_CONTENT_LIST: "perc.ui.publish.design.contentLists@Copy content list",
+        /** #9097 JSX externalization (multi-line/expression text). */
+        SAVE_GENERATOR: "perc.ui.publish.design.contentLists@Save generator",
+        SAVE_LEGACY_URL: "perc.ui.publish.design.contentLists@Save legacy URL",
+        SAVED_ITEM_FILTER: "perc.ui.publish.design.contentLists@Saved item filter",
+        TYPE_IMMUTABLE:
+          "perc.ui.publish.design.contentLists@Content list type cannot be changed",
+        EDIT_CONTENT_LIST: "perc.ui.publish.design.contentLists@Edit content list",
+        CREATE_CONTENT_LIST:
+          "perc.ui.publish.design.contentLists@Create content list",
+        SAVE_DESCRIPTION: "perc.ui.developer@Save description",
+        SOURCE: "perc.ui.developer@Source",
+        CANCEL: "perc.ui.publish.modern@Cancel",
+        DELETE: "perc.ui.publish.modern@Delete",
       },
       CONTEXTS: {
         DESCRIPTION: "perc.ui.publish.design.contexts@Description",
@@ -1714,6 +1739,65 @@ GADGET_DESC_DASHBOARD_CONFIG:
         REMOVE_LOCATION_SCHEME_PARAMETER:
           "perc.ui.publish.design.contexts@Remove location scheme parameter",
         COPY_LOCATION_SCHEME: "perc.ui.publish.design.contexts@Copy location scheme",
+        /** #9097 JSX externalization (multi-line/expression text). */
+        EDIT_CONTEXT: "perc.ui.publish.design.contexts@Edit context",
+        ADD_CONTEXT: "perc.ui.publish.design.contexts@Add context",
+        EDIT_LOCATION_SCHEME:
+          "perc.ui.publish.design.contexts@Edit location scheme",
+        ADD_LOCATION_SCHEME: "perc.ui.publish.design.contexts@Add location scheme",
+        SCHEMES_STAY_CONTEXT:
+          "perc.ui.publish.design.contexts@Location schemes stay on this context.",
+        SCHEMES_STAY_SOURCE:
+          "perc.ui.publish.design.contexts@Location schemes stay on the source context.",
+        NOTE_STAY_RENAME:
+          "perc.ui.publish.design.contexts@Generator, description, content type, template, and parameters stay on this scheme.",
+        NOTE_STAY_GENERATOR:
+          "perc.ui.publish.design.contexts@Name, description, content type, template, and parameters stay on this scheme.",
+        NOTE_STAY_DESCRIPTION:
+          "perc.ui.publish.design.contexts@Name, generator, content type, template, and parameters stay on this scheme.",
+        NOTE_STAY_CONTENT_TYPE:
+          "perc.ui.publish.design.contexts@Name, generator, description, template, and parameters stay on this scheme.",
+        NOTE_STAY_TEMPLATE:
+          "perc.ui.publish.design.contexts@Name, generator, description, content type, and parameters stay on this scheme.",
+        NOTE_STAY_ADD_PARAMETER:
+          "perc.ui.publish.design.contexts@Name, generator, description, content type, and template stay on this scheme.",
+        NOTE_STAY_PARAMETER_VALUE:
+          "perc.ui.publish.design.contexts@Name, generator, description, content type, and template stay on this scheme. This parameter name, type, and sequence stay. Other parameters stay.",
+        NOTE_STAY_PARAMETER_TYPE:
+          "perc.ui.publish.design.contexts@Name, generator, description, content type, and template stay on this scheme. This parameter name, value, and sequence stay. Other parameters stay.",
+        NOTE_STAY_PARAMETER_SEQUENCE:
+          "perc.ui.publish.design.contexts@Name, generator, description, content type, and template stay on this scheme. This parameter name, type, and value stay. Other parameters stay, including their sequences.",
+        NOTE_STAY_PARAMETER_NAME:
+          "perc.ui.publish.design.contexts@Name, generator, description, content type, and template stay on this scheme. This parameter type, value, and sequence stay. Other parameters stay.",
+        NOTE_REMOVE_PARAMETER:
+          "perc.ui.publish.design.contexts@Name, generator, description, content type, and template stay on this scheme. Other parameters stay. Removing the last parameter does not delete the scheme.",
+        HIDE_SITE_ROOT_BROWSER:
+          "perc.ui.publish.design.contexts@Hide site root / path browser",
+        SHOW_SITE_ROOT_BROWSER:
+          "perc.ui.publish.design.contexts@Show site root / path browser",
+        ADD_PARAM: "perc.ui.publish.design.contexts@Add param",
+        RENAME_SCHEME: "perc.ui.publish.design.contexts@Rename scheme",
+        SAVE_GENERATOR: "perc.ui.publish.design.contentLists@Save generator",
+        SAVE_TYPE: "perc.ui.publish.design.contexts@Save type",
+        COPY_SCHEME: "perc.ui.publish.design.contexts@Copy scheme",
+        DELETE_CONTEXT: "perc.ui.publish.design.contexts@Delete context",
+        ADD_SCHEME: "perc.ui.publish.design.contexts@Add scheme",
+        SAVE_DESCRIPTION: "perc.ui.developer@Save description",
+        SAVE_CONTENT_TYPE: "perc.ui.developer@Save content type",
+        SAVE_TEMPLATE: "perc.ui.developer@Save template",
+        SAVE_VALUE: "perc.ui.developer@Save value",
+        SAVE_SEQUENCE: "perc.ui.developer@Save sequence",
+        SAVE_NAME: "perc.ui.publish.modern@Save name",
+        CONTENT_TYPE: "perc.ui.developer@Content type",
+        TEMPLATE: "perc.ui.developer@Template",
+        SOURCE: "perc.ui.developer@Source",
+        RENAME: "perc.ui.publish.modern@Rename",
+        COPY: "perc.ui.publish.modern@Copy",
+        REMOVE: "perc.ui.publish.design.editions@Remove",
+        ADD_PARAMETER: "perc.ui.publish.design.editions@Add parameter",
+        REMOVE_PARAMETER: "perc.ui.publish.design.editions@Remove parameter",
+        CANCEL: "perc.ui.publish.modern@Cancel",
+        DELETE: "perc.ui.publish.modern@Delete",
       },
       DELIVERY_TYPES: {
         DESCRIPTION: "perc.ui.publish.design.deliveryTypes@Description",
@@ -1723,6 +1807,37 @@ GADGET_DESC_DASHBOARD_CONFIG:
         BEAN_NAME: "perc.ui.publish.design.deliveryTypes@Bean name",
         UNPUBLISH_ASSEMBLY_HEADING:
           "perc.ui.publish.design.deliveryTypes@Delivery type unpublish assembly",
+        /** #9097 JSX externalization (multi-line/expression text). */
+        UNPUBLISHING_REQUIRES_ASSEMBLY:
+          "perc.ui.publish.design.deliveryTypes@Unpublishing requires assembly",
+        SAVE_ASSEMBLY:
+          "perc.ui.publish.design.deliveryTypes@Save unpublish assembly",
+        SAVE_BEAN_NAME:
+          "perc.ui.publish.design.deliveryTypes@Save bean name",
+        RENAME_DELIVERY_TYPE:
+          "perc.ui.publish.design.deliveryTypes@Rename delivery type",
+        COPY_DELIVERY_TYPE:
+          "perc.ui.publish.design.deliveryTypes@Copy delivery type",
+        BEAN_NAME_HEADING:
+          "perc.ui.publish.design.deliveryTypes@Delivery type bean name",
+        DESCRIPTION_HEADING:
+          "perc.ui.publish.design.deliveryTypes@Delivery type description",
+        UNPUBLISH_ASSEMBLY:
+          "perc.ui.publish.design.deliveryTypes@Unpublish assembly",
+        EDIT_DELIVERY_TYPE:
+          "perc.ui.publish.design.deliveryTypes@Edit delivery type",
+        ADD_DELIVERY_TYPE:
+          "perc.ui.publish.design.deliveryTypes@Add delivery type",
+        SAVE_DESCRIPTION: "perc.ui.developer@Save description",
+        SAVE_NAME: "perc.ui.publish.modern@Save name",
+        NEW_NAME: "perc.ui.developer@New name",
+        SOURCE: "perc.ui.developer@Source",
+        ADD: "perc.ui.dashboard.modern@Add",
+        REFRESH: "perc.ui.publish.sections.runtime@Refresh",
+        RENAME: "perc.ui.publish.modern@Rename",
+        COPY: "perc.ui.publish.modern@Copy",
+        DELETE: "perc.ui.publish.modern@Delete",
+        CANCEL: "perc.ui.publish.modern@Cancel",
       },
       SITE: {
         PICKER_ARIA: "perc.ui.publish.design.site@Design site",
@@ -1745,6 +1860,28 @@ GADGET_DESC_DASHBOARD_CONFIG:
           "perc.ui.publish.design.site@Clear context variable value",
         CHANGE_CONTEXT_VARIABLE_VALUE:
           "perc.ui.publish.design.site@Change context variable value",
+        /** #9097 JSX externalization (multi-line/expression text). */
+        CLEAR_VALUE: "perc.ui.publish.design.site@Clear value",
+        DELETE_VARIABLE: "perc.ui.publish.design.site@Delete variable",
+        SAVE_PROPERTY: "perc.ui.publish.design.site@Save property",
+        CURRENT: "perc.ui.publish.design.site@Current",
+        NOTE_DELETE_NAME:
+          "perc.ui.publish.design.site@Confirm removes only this name after the server accepts. Other variables stay.",
+        NOTE_VALUE_STAYS:
+          "perc.ui.publish.design.site@The value stays. Other variables stay.",
+        NOTE_NAME_STAYS:
+          "perc.ui.publish.design.site@The name stays. Other variables stay.",
+        NOTE_CLEAR_VALUE:
+          "perc.ui.publish.design.site@Confirm clears only this value. The name stays. Other variables stay. The change-value form still requires a value.",
+        CHANGE_VALUE: "perc.ui.developer@Change value",
+        SAVE_NAME: "perc.ui.publish.modern@Save name",
+        SAVE_VALUE: "perc.ui.developer@Save value",
+        RENAME: "perc.ui.publish.modern@Rename",
+        DELETE: "perc.ui.publish.modern@Delete",
+        CANCEL: "perc.ui.publish.modern@Cancel",
+        SITE: "perc.ui.publish.title@Site",
+        FOLDER_ROOT: "perc.ui.publish.modern@Folder root",
+        BASE_URL: "perc.ui.publish.modern@Base URL",
       },
       SITE_ROOT: {
         EMPTY: "perc.ui.publish.design.siteRoot@Empty folder or path not found",
@@ -1788,6 +1925,12 @@ GADGET_DESC_DASHBOARD_CONFIG:
       REVISION: "perc.ui.publish.logs.details@Revision",
       TEMPLATE: "perc.ui.publish.logs.details@Template",
       STATUS: "perc.ui.publish.title@Status",
+      /** #9097 JSX externalization (multi-line/expression text). */
+      HEADING: "perc.ui.publish.logs.details@Logs details",
+      ITEMS_ATTEMPTED:
+        "perc.ui.publish.logs.details@{0} publish item(s) attempted",
+      VIEW: "perc.ui.developer@View",
+      DETAILS: "perc.ui.publish.title@Details",
     },
   },
 

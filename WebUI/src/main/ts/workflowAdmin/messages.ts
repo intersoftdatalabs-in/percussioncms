@@ -151,4 +151,9 @@ export const WF_ADMIN_MSG = {
   /** Read-only system category lock indicator tooltip (#8846); key already cataloged. */
   SYSTEM_LOCK_TITLE:
     "perc.ui.workflowadmin.categories.system_lock_title@System Category (Read-Only)",
+  /** #9097 JSX externalization (multi-line/expression text). */
+  SITE_ASSIGN_SUBFOLDER_LABEL:
+    "perc.ui.workflowadmin.workflow.siteassign@Or Subfolder Path",
+  ROLE_REMOVE: "perc.ui.explorer@Remove",
+  ROLE_ADD: "perc.ui.dashboard.modern@Add",
 } as const;

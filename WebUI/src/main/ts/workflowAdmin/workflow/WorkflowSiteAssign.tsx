@@ -217,7 +217,7 @@ export const WorkflowSiteAssign: React.FC<WorkflowSiteAssignProps> = ({
 
             <div style={{ marginBottom: "12px" }}>
               <label style={{ display: "block", fontWeight: 600, marginBottom: "4px" }}>
-                Or Subfolder Path
+                {message(WF_ADMIN_MSG.SITE_ASSIGN_SUBFOLDER_LABEL)}
               </label>
               <input
                 type="text"

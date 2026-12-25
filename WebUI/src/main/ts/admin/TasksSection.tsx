@@ -229,7 +229,7 @@ export const TasksSection: React.FC = () => {
                 style={{ padding: "4px 8px", fontSize: "12px" }}
                 data-testid={`edit-task-${task.id}`}
               >
-                Edit
+                {message(ADMIN_MSG.TASK_EDIT)}
               </button>
               <button
                 type="button"
@@ -238,7 +238,7 @@ export const TasksSection: React.FC = () => {
                 style={{ padding: "4px 8px", fontSize: "12px", color: "#ef4444", borderColor: "#fecaca" }}
                 data-testid={`delete-task-${task.id}`}
               >
-                Delete
+                {message(ADMIN_MSG.TASK_DELETE)}
               </button>
             </div>
           </div>
@@ -295,7 +295,7 @@ export const TasksSection: React.FC = () => {
 
             <div style={{ marginBottom: "12px" }}>
               <label style={{ display: "block", fontWeight: 600, marginBottom: "4px" }}>
-                {message(ADMIN_MSG.TASK_TYPE)} (Extension Class)
+                {message(ADMIN_MSG.TASK_TYPE_EXTENSION_CLASS)}
               </label>
               <select
                 value={
@@ -370,7 +370,7 @@ export const TasksSection: React.FC = () => {
                   onChange={(e) => setEditingTask((prev) => ({ ...prev, notify: e.target.checked }))}
                   data-testid="task-notify-input"
                 />
-                Send Alerts
+                {message(ADMIN_MSG.TASK_SEND_ALERTS)}
               </label>
             </div>
 

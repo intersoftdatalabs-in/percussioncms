@@ -173,7 +173,7 @@ function DeliveryTypeTextFieldForm({
     <div data-testid={testId}>
       <h3>{heading}</h3>
       {sourceId !== undefined && (
-        <p>Source: {sourceName ?? sourceId}</p>
+        <p>{message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.SOURCE)}: {sourceName ?? sourceId}</p>
       )}
       {infoLines.map((line) => (
         <DeliveryTypeInfoLine key={line.testId} {...line} />
@@ -191,7 +191,7 @@ function DeliveryTypeTextFieldForm({
         submitTestId={submitTestId}
         submitLabel={submitLabel}
         cancelTestId={cancelTestId}
-        cancelLabel="Cancel"
+        cancelLabel={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.CANCEL)}
         saving={saving}
         disableCancel={true}
         onSubmit={onSubmit}
@@ -224,17 +224,17 @@ function DeliveryTypeAssemblyForm({
     <div data-testid="delivery-type-assembly-form">
       <h3>{message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.UNPUBLISH_ASSEMBLY_HEADING)}</h3>
       <DeliveryTypeInfoLine
-        label="Name"
+        label={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.NAME)}
         testId="delivery-type-assembly-form-name"
         value={item.name}
       />
       <DeliveryTypeInfoLine
-        label="Bean name"
+        label={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.BEAN_NAME)}
         testId="delivery-type-assembly-form-bean"
         value={item.beanName}
       />
       <DeliveryTypeInfoLine
-        label="Description"
+        label={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.DESCRIPTION)}
         testId="delivery-type-assembly-form-description"
         value={item.description}
       />
@@ -247,15 +247,15 @@ function DeliveryTypeAssemblyForm({
             checked={assemblyFlag}
             onChange={(e) => onFlagChange(e.target.checked)}
           />{" "}
-          Unpublishing requires assembly
+          {message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.UNPUBLISHING_REQUIRES_ASSEMBLY)}
         </label>
       </div>
       <DeliveryTypeFormError error={error} />
       <DeliveryTypeFormToolbar
         submitTestId="delivery-type-assembly-submit"
-        submitLabel="Save unpublish assembly"
+        submitLabel={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.SAVE_ASSEMBLY)}
         cancelTestId="delivery-type-assembly-cancel"
-        cancelLabel="Cancel"
+        cancelLabel={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.CANCEL)}
         saving={saving}
         disableCancel={true}
         onSubmit={onSubmit}
@@ -294,7 +294,11 @@ function DeliveryTypeEditorForm({
 }: DeliveryTypeEditorFormProps): React.ReactElement {
   return (
     <div data-testid="delivery-type-editor">
-      <h3>{editingItem ? "Edit delivery type" : "Add delivery type"}</h3>
+      <h3>
+        {editingItem
+          ? message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.EDIT_DELIVERY_TYPE)
+          : message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.ADD_DELIVERY_TYPE)}
+      </h3>
       <div style={formRowStyle}>
         <label htmlFor="dt-name">* {message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.NAME)}</label>
         <input
@@ -376,10 +380,10 @@ function DeliveryTypeList({
           data-testid="design-add-delivery-type"
           onClick={onAdd}
         >
-          Add
+          {message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.ADD)}
         </button>
         <button type="button" style={buttonStyle} onClick={onRefresh}>
-          Refresh
+          {message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.REFRESH)}
         </button>
       </div>
       {loading && <p>{message(MSG.PUBLISH_LOADING)}</p>}
@@ -425,7 +429,7 @@ function DeliveryTypeList({
                   data-testid="delivery-type-rename"
                   onClick={() => onRename(t)}
                 >
-                  Rename
+                  {message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.RENAME)}
                 </button>
                 <button
                   type="button"
@@ -433,7 +437,7 @@ function DeliveryTypeList({
                   data-testid="delivery-type-describe"
                   onClick={() => onDescribe(t)}
                 >
-                  Description
+                  {message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.DESCRIPTION)}
                 </button>
                 <button
                   type="button"
@@ -441,7 +445,7 @@ function DeliveryTypeList({
                   data-testid="delivery-type-set-bean"
                   onClick={() => onSetBean(t)}
                 >
-                  Bean name
+                  {message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.BEAN_NAME)}
                 </button>
                 <button
                   type="button"
@@ -449,7 +453,7 @@ function DeliveryTypeList({
                   data-testid="delivery-type-set-assembly"
                   onClick={() => onSetAssembly(t)}
                 >
-                  Unpublish assembly
+                  {message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.UNPUBLISH_ASSEMBLY)}
                 </button>
                 <button
                   type="button"
@@ -457,7 +461,7 @@ function DeliveryTypeList({
                   data-testid="delivery-type-copy"
                   onClick={() => onCopy(t)}
                 >
-                  Copy
+                  {message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.COPY)}
                 </button>
                 <button
                   type="button"
@@ -466,7 +470,7 @@ function DeliveryTypeList({
                   disabled={saving}
                   onClick={() => onDelete(t.deliveryTypeId!)}
                 >
-                  Delete
+                  {message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.DELETE)}
                 </button>
               </>
             )}
@@ -714,20 +718,20 @@ export function DeliveryTypesPanel(): React.ReactElement {
     return (
       <DeliveryTypeTextFieldForm
         testId="delivery-type-bean-form"
-        heading="Delivery type bean name"
+        heading={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.BEAN_NAME_HEADING)}
         infoLines={[
-          { label: "Name", testId: "delivery-type-bean-form-name", value: beanEditing.name },
+          { label: message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.NAME), testId: "delivery-type-bean-form-name", value: beanEditing.name },
           {
-            label: "Description",
+            label: message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.DESCRIPTION),
             testId: "delivery-type-bean-form-description",
             value: beanEditing.description,
           },
         ]}
         inputId="delivery-type-bean-name"
-        inputLabel="* Bean name"
+        inputLabel={`* ${message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.BEAN_NAME)}`}
         value={beanText}
         submitTestId="delivery-type-bean-submit"
-        submitLabel="Save bean name"
+        submitLabel={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.SAVE_BEAN_NAME)}
         cancelTestId="delivery-type-bean-cancel"
         error={error}
         saving={saving}
@@ -745,20 +749,20 @@ export function DeliveryTypesPanel(): React.ReactElement {
     return (
       <DeliveryTypeTextFieldForm
         testId="delivery-type-describe-form"
-        heading="Delivery type description"
+        heading={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.DESCRIPTION_HEADING)}
         infoLines={[
-          { label: "Name", testId: "delivery-type-describe-name", value: describing.name },
+          { label: message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.NAME), testId: "delivery-type-describe-name", value: describing.name },
           {
-            label: "Bean name",
+            label: message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.BEAN_NAME),
             testId: "delivery-type-describe-bean",
             value: describing.beanName,
           },
         ]}
         inputId="delivery-type-describe-description"
-        inputLabel="Description"
+        inputLabel={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.DESCRIPTION)}
         value={describeText}
         submitTestId="delivery-type-describe-submit"
-        submitLabel="Save description"
+        submitLabel={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.SAVE_DESCRIPTION)}
         cancelTestId="delivery-type-describe-cancel"
         error={error}
         saving={saving}
@@ -776,24 +780,24 @@ export function DeliveryTypesPanel(): React.ReactElement {
     return (
       <DeliveryTypeTextFieldForm
         testId="delivery-type-rename-form"
-        heading="Rename delivery type"
+        heading={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.RENAME_DELIVERY_TYPE)}
         infoLines={[
           {
-            label: "Bean name",
+            label: message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.BEAN_NAME),
             testId: "delivery-type-rename-bean",
             value: renaming.beanName,
           },
           {
-            label: "Description",
+            label: message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.DESCRIPTION),
             testId: "delivery-type-rename-description",
             value: renaming.description,
           },
         ]}
         inputId="delivery-type-rename-name"
-        inputLabel="* Name"
+        inputLabel={`* ${message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.NAME)}`}
         value={renameName}
         submitTestId="delivery-type-rename-submit"
-        submitLabel="Rename delivery type"
+        submitLabel={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.RENAME_DELIVERY_TYPE)}
         cancelTestId="delivery-type-rename-cancel"
         error={error}
         saving={saving}
@@ -811,15 +815,15 @@ export function DeliveryTypesPanel(): React.ReactElement {
     return (
       <DeliveryTypeTextFieldForm
         testId="delivery-type-copy-form"
-        heading="Copy delivery type"
+        heading={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.COPY_DELIVERY_TYPE)}
         infoLines={[
           {
-            label: "Bean name",
+            label: message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.BEAN_NAME),
             testId: "delivery-type-copy-bean",
             value: copying.beanName,
           },
           {
-            label: "Description",
+            label: message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.DESCRIPTION),
             testId: "delivery-type-copy-description",
             value: copying.description,
           },
@@ -827,10 +831,10 @@ export function DeliveryTypesPanel(): React.ReactElement {
         sourceName={copying.name}
         sourceId={copying.deliveryTypeId}
         inputId="delivery-type-copy-name"
-        inputLabel="* New name"
+        inputLabel={`* ${message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.NEW_NAME)}`}
         value={copyName}
         submitTestId="delivery-type-copy-submit"
-        submitLabel="Copy delivery type"
+        submitLabel={message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.COPY_DELIVERY_TYPE)}
         cancelTestId="delivery-type-copy-cancel"
         error={error}
         saving={saving}

@@ -115,6 +115,20 @@ describe("ContentListCopyPanel", () => {
     expect(copyMock).not.toHaveBeenCalled();
   });
 
+  it("asks before discarding a typed name on Escape", async () => {
+    const { onCancel } = renderPanel();
+    fireEvent.change(screen.getByLabelText(/New name/i), {
+      target: { value: "RenamedCopy" },
+    });
+    fireEvent.keyDown(screen.getByLabelText(/New name/i), { key: "Escape" });
+    expect(await screen.findByTestId("publishing-dirty-confirm")).toBeTruthy();
+    expect(screen.getByTestId("contentlist-copy")).toBeTruthy();
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("publishing-dirty-confirm-ok"));
+    await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
+    expect(copyMock).not.toHaveBeenCalled();
+  });
+
   it("rejects a blank or overlong name before calling the server", async () => {
     renderPanel();
     fireEvent.change(screen.getByLabelText(/New name/i), {
