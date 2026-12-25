@@ -555,6 +555,29 @@ export const ADMIN_MSG = {
   SSO_TEST_LIVE_TITLE: "perc.ui.admin.sso@Live Connectivity Test",
   SSO_METADATA_DOWNLOAD: "perc.ui.admin.sso@Download SP Metadata",
 
+  /** SCIM 2.0 provisioning panel (#9124, parent #8977) */
+  SCIM_TITLE: "perc.ui.admin.scim@SCIM Provisioning",
+  SCIM_DESCRIPTION:
+    "perc.ui.admin.scim@Allow identity providers to provision and deprovision users and groups automatically over SCIM 2.0. Requires the Admin role; the bearer token is stored hashed and shown only once.",
+  SCIM_ENABLED: "perc.ui.admin.scim@Enable SCIM provisioning",
+  SCIM_BASE_URL: "perc.ui.admin.scim@SCIM base URL",
+  SCIM_TOKEN_STATUS: "perc.ui.admin.scim@Bearer token",
+  SCIM_TOKEN_CONFIGURED: "perc.ui.admin.scim@Configured",
+  SCIM_TOKEN_MISSING: "perc.ui.admin.scim@Not configured",
+  SCIM_TOKEN_CREATED: "perc.ui.admin.scim@Created {0}",
+  SCIM_GENERATE_TOKEN: "perc.ui.admin.scim@Generate token",
+  SCIM_ROTATE_TOKEN: "perc.ui.admin.scim@Rotate token",
+  SCIM_REVOKE_TOKEN: "perc.ui.admin.scim@Revoke token",
+  SCIM_REVOKE_PROMPT:
+    "perc.ui.admin.scim@Revoke the current bearer token? Provisioning clients will stop working until a new token is issued.",
+  SCIM_TOKEN_SHOWN_ONCE:
+    "perc.ui.admin.scim@Copy this token now. It will not be shown again.",
+  SCIM_SAVED: "perc.ui.admin.scim@SCIM provisioning saved.",
+  SCIM_TOKEN_GENERATED: "perc.ui.admin.scim@New bearer token generated.",
+  SCIM_TOKEN_REVOKED: "perc.ui.admin.scim@Bearer token revoked.",
+  SCIM_FORBIDDEN:
+    "perc.ui.admin.scim@You do not have permission to manage SCIM provisioning.",
+
   /** Configuration catalog tab & browser (#9029 Slice 1, read-only Server/JVM domain) */
   TAB_CONFIGURATION: "perc.ui.admin.configcatalog@Configuration",
   CONFIG_TITLE: "perc.ui.admin.configcatalog@Configuration",

@@ -29,6 +29,7 @@ import { RolesSection } from "../workflowAdmin/role/RolesSection";
 import { UsersSection } from "../workflowAdmin/user/UsersSection";
 import { CategoriesSection } from "../workflowAdmin/category/CategoriesSection";
 import { SsoIdpSection } from "./sso/SsoIdpSection";
+import { ScimProvisioningSection } from "./sso/ScimProvisioningSection";
 import { ConfigurationCatalogSection } from "./configuration/ConfigurationCatalogSection";
 import styles from "./AdminChrome.module.css";
 
@@ -286,7 +287,14 @@ export const AdminShell: React.FC<AdminShellProps> = ({
         {activeTab === "users" && tabPanel("users", <UsersSection />)}
         {activeTab === "categories" &&
           tabPanel("categories", <CategoriesSection />)}
-        {activeTab === "sso" && tabPanel("sso", <SsoIdpSection />)}
+        {activeTab === "sso" &&
+          tabPanel(
+            "sso",
+            <>
+              <SsoIdpSection />
+              <ScimProvisioningSection />
+            </>,
+          )}
         {activeTab === "configuration" &&
           tabPanel("configuration", <ConfigurationCatalogSection />)}
       </main>

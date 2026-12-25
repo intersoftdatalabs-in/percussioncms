@@ -957,6 +957,13 @@ public class PSSecurityFilter implements Filter {
     if (request.getPathInfo() != null) url = url + request.getPathInfo();
     if (url.startsWith("/Rhythmyx")) url = StringUtils.substringAfter(url, "/Rhythmyx");
 
+    // SCIM 2.0 provisioning (#9124): bearer-token authenticated by the SCIM resources
+    // themselves (hashed token, SCIM error schema on 401), never by a CMS session. Let
+    // /services/scim/v2/* pass with an anonymous subject so IdP provisioning clients
+    // (which send only an Authorization header) can reach the resources; every other
+    // /services/* path keeps the configured session authentication.
+    if (isScimProvisioningRequest(url)) return AuthType.ANONYMOUS;
+
     String method = request.getMethod();
     boolean isSys = isSystemRequest(url);
     for (SecurityEntry entry : m_configuredEntries) {
@@ -967,6 +974,18 @@ public class PSSecurityFilter implements Filter {
     }
 
     return AuthType.FORM;
+  }
+
+  /**
+   * Whether the (context-stripped) request URL targets the SCIM 2.0 provisioning endpoints
+   * ({@code /services/scim/v2/*}, issue #9124). Package-visible for unit testing.
+   *
+   * @param url servlet path plus path info with any {@code /Rhythmyx} prefix already stripped,
+   *     may be {@code null}
+   * @return {@code true} only for the SCIM v2 provisioning subtree
+   */
+  static boolean isScimProvisioningRequest(String url) {
+    return url != null && (url.equals("/services/scim/v2") || url.startsWith("/services/scim/v2/"));
   }
 
   /**

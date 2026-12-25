@@ -1,0 +1,244 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.rest.scim;
+
+import com.percussion.system.utils.PSSiteManageBean;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.DefaultValue;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.HeaderParam;
+import jakarta.ws.rs.PATCH;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.UriInfo;
+import jakarta.xml.bind.annotation.XmlRootElement;
+import java.net.URI;
+import org.springframework.beans.factory.annotation.Autowired;
+
+/**
+ * SCIM 2.0 Groups provisioning (#9124, parent #8977): {@code /services/scim/v2/Groups}. A group
+ * is a CMS role; bearer-token authenticated exactly like {@link ScimUsersResource}.
+ */
+@PSSiteManageBean(value = "restScimGroupsResource")
+@Path("/scim/v2/Groups")
+@XmlRootElement
+@Tag(
+    name = "SCIM 2.0 provisioning",
+    description = "SCIM 2.0 user and group provisioning (Bearer token; SCIM error schema)")
+public class ScimGroupsResource {
+
+  private final IScimProvisioningAdaptor adaptor;
+
+  @Context private UriInfo uriInfo;
+
+  public ScimGroupsResource() {
+    this.adaptor = null;
+  }
+
+  @Autowired
+  public ScimGroupsResource(IScimProvisioningAdaptor adaptor) {
+    this.adaptor = adaptor;
+  }
+
+  @GET
+  @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List SCIM groups",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "OK"),
+        @ApiResponse(responseCode = "400", description = "Invalid filter"),
+        @ApiResponse(responseCode = "401", description = "Bearer token required")
+      })
+  public Response listGroups(
+      @HeaderParam("Authorization") String authorization,
+      @QueryParam("filter") String filter,
+      @QueryParam("startIndex") @DefaultValue("1") int startIndex,
+      @QueryParam("count") @DefaultValue("100") int count) {
+    try {
+      IScimProvisioningAdaptor a = requireAdaptor();
+      a.authenticate(authorization);
+      return Response.ok(a.listGroups(filter, startIndex, count), ScimResponses.WIRE_JSON).build();
+    } catch (ScimException e) {
+      return ScimResponses.error(e);
+    } catch (RuntimeException e) {
+      return ScimResponses.serverError(e);
+    }
+  }
+
+  @GET
+  @Path("/{id}")
+  @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Get one SCIM group",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "OK"),
+        @ApiResponse(responseCode = "401", description = "Bearer token required"),
+        @ApiResponse(responseCode = "404", description = "Group not found")
+      })
+  public Response getGroup(
+      @HeaderParam("Authorization") String authorization, @PathParam("id") String id) {
+    try {
+      IScimProvisioningAdaptor a = requireAdaptor();
+      a.authenticate(authorization);
+      return Response.ok(a.getGroup(id), ScimResponses.WIRE_JSON).build();
+    } catch (ScimException e) {
+      return ScimResponses.error(e);
+    } catch (RuntimeException e) {
+      return ScimResponses.serverError(e);
+    }
+  }
+
+  @POST
+  @Consumes({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
+  @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Create a SCIM group",
+      responses = {
+        @ApiResponse(responseCode = "201", description = "Created"),
+        @ApiResponse(responseCode = "400", description = "Invalid group"),
+        @ApiResponse(responseCode = "401", description = "Bearer token required"),
+        @ApiResponse(responseCode = "409", description = "Duplicate group")
+      })
+  public Response createGroup(
+      @HeaderParam("Authorization") String authorization, ScimGroup group) {
+    try {
+      IScimProvisioningAdaptor a = requireAdaptor();
+      a.authenticate(authorization);
+      ScimGroup created = a.createGroup(group);
+      Response.ResponseBuilder builder =
+          Response.status(201).entity(created).type(ScimResponses.WIRE_JSON);
+      URI location = location(created.getId());
+      if (location != null) {
+        builder.location(location);
+      }
+      return builder.build();
+    } catch (ScimException e) {
+      return ScimResponses.error(e);
+    } catch (RuntimeException e) {
+      return ScimResponses.serverError(e);
+    }
+  }
+
+  @PUT
+  @Path("/{id}")
+  @Consumes({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
+  @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Replace a SCIM group's membership",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "OK"),
+        @ApiResponse(responseCode = "400", description = "Invalid group"),
+        @ApiResponse(responseCode = "401", description = "Bearer token required"),
+        @ApiResponse(responseCode = "404", description = "Group not found")
+      })
+  public Response replaceGroup(
+      @HeaderParam("Authorization") String authorization,
+      @PathParam("id") String id,
+      ScimGroup group) {
+    try {
+      IScimProvisioningAdaptor a = requireAdaptor();
+      a.authenticate(authorization);
+      return Response.ok(a.replaceGroup(id, group), ScimResponses.WIRE_JSON).build();
+    } catch (ScimException e) {
+      return ScimResponses.error(e);
+    } catch (RuntimeException e) {
+      return ScimResponses.serverError(e);
+    }
+  }
+
+  @PATCH
+  @Path("/{id}")
+  @Consumes({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
+  @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Patch a SCIM group's membership",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "OK"),
+        @ApiResponse(responseCode = "400", description = "Invalid patch"),
+        @ApiResponse(responseCode = "401", description = "Bearer token required"),
+        @ApiResponse(responseCode = "404", description = "Group not found")
+      })
+  public Response patchGroup(
+      @HeaderParam("Authorization") String authorization,
+      @PathParam("id") String id,
+      ScimPatchRequest body) {
+    try {
+      IScimProvisioningAdaptor a = requireAdaptor();
+      a.authenticate(authorization);
+      return Response.ok(a.patchGroup(id, body == null ? null : body.getOperations()), ScimResponses.WIRE_JSON).build();
+    } catch (ScimException e) {
+      return ScimResponses.error(e);
+    } catch (RuntimeException e) {
+      return ScimResponses.serverError(e);
+    }
+  }
+
+  @DELETE
+  @Path("/{id}")
+  @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Delete a SCIM group",
+      responses = {
+        @ApiResponse(responseCode = "204", description = "Deleted"),
+        @ApiResponse(responseCode = "400", description = "System group"),
+        @ApiResponse(responseCode = "401", description = "Bearer token required"),
+        @ApiResponse(responseCode = "404", description = "Group not found")
+      })
+  public Response deleteGroup(
+      @HeaderParam("Authorization") String authorization, @PathParam("id") String id) {
+    try {
+      IScimProvisioningAdaptor a = requireAdaptor();
+      a.authenticate(authorization);
+      a.deleteGroup(id);
+      return Response.noContent().build();
+    } catch (ScimException e) {
+      return ScimResponses.error(e);
+    } catch (RuntimeException e) {
+      return ScimResponses.serverError(e);
+    }
+  }
+
+  private URI location(String id) {
+    if (uriInfo == null || id == null) {
+      return null;
+    }
+    try {
+      return uriInfo.getBaseUri().resolve("scim/v2/Groups/" + id);
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
+  private IScimProvisioningAdaptor requireAdaptor() {
+    if (adaptor == null) {
+      throw new ScimException(503, null, "SCIM provisioning adaptor not configured");
+    }
+    return adaptor;
+  }
+}

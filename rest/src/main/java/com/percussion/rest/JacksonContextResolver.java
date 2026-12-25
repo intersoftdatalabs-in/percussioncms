@@ -54,10 +54,27 @@ public class JacksonContextResolver implements ContextResolver<ObjectMapper> {
           .enable(DeserializationFeature.UNWRAP_ROOT_VALUE)
           .build();
 
+  /**
+   * SCIM 2.0 mapper (#9124): identity-provider payloads are flat JSON (no root wrapper) and
+   * routinely carry attributes this server does not model, so root wrap/unwrap is off and unknown
+   * properties are ignored. Every non-SCIM type keeps the shared mapper above.
+   */
+  private static final ObjectMapper scimObjectMapper =
+      JsonMapper.builder()
+          .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+          .disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS)
+          .disable(SerializationFeature.WRAP_ROOT_VALUE)
+          .enable(DeserializationFeature.ACCEPT_EMPTY_STRING_AS_NULL_OBJECT)
+          .disable(DeserializationFeature.UNWRAP_ROOT_VALUE)
+          .build();
+
   @Override
   public ObjectMapper getContext(Class<?> objectType) {
-    // Only use this configuration for classes in same package and subpackages
     var pkgName = objectType.getPackage().getName();
+    if (pkgName.startsWith("com.percussion.rest.scim")) {
+      return scimObjectMapper;
+    }
+    // Only use this configuration for classes in same package and subpackages
     return (pkgName.startsWith(JacksonContextResolver.class.getPackage().getName()))
         ? objectMapper
         : null;

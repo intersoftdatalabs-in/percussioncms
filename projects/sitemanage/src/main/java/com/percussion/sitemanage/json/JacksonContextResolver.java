@@ -67,12 +67,41 @@ public class JacksonContextResolver implements ContextResolver<ObjectMapper> {
           .disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS)
           .build();
 
+  /**
+   * SCIM 2.0 mapper (#9124): identity-provider payloads are flat JSON (no root wrapper) and
+   * routinely carry attributes this server does not model, so root wrap/unwrap is off and unknown
+   * properties are ignored. Mirrors {@code MAPPER} otherwise; every non-SCIM type keeps {@code
+   * MAPPER}.
+   */
+  private static final ObjectMapper SCIM_MAPPER =
+      JsonMapper.builder()
+          .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+          .enable(SerializationFeature.INDENT_OUTPUT)
+          .changeDefaultPropertyInclusion(
+              incl -> incl.withValueInclusion(JsonInclude.Include.NON_NULL))
+          .disable(SerializationFeature.WRAP_ROOT_VALUE)
+          .disable(DeserializationFeature.UNWRAP_ROOT_VALUE)
+          .disable(DeserializationFeature.UNWRAP_SINGLE_VALUE_ARRAYS)
+          .enable(DeserializationFeature.ACCEPT_EMPTY_STRING_AS_NULL_OBJECT)
+          .enable(EnumFeature.READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE)
+          .changeDefaultVisibility(
+              vc -> vc.withFieldVisibility(JsonAutoDetect.Visibility.PUBLIC_ONLY))
+          .annotationIntrospector(
+              AnnotationIntrospector.pair(
+                  new JakartaXmlBindAnnotationIntrospector(), new JacksonAnnotationIntrospector()))
+          .disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS)
+          .build();
+
   public JacksonContextResolver() {
     // Default constructor
   }
 
   @Override
   public ObjectMapper getContext(Class<?> objectType) {
+    if (objectType != null
+        && "com.percussion.rest.scim".equals(objectType.getPackage().getName())) {
+      return SCIM_MAPPER;
+    }
     return MAPPER;
   }
 }

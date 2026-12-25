@@ -1,0 +1,860 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.apibridge;
+
+import com.percussion.role.data.PSRole;
+import com.percussion.rest.scim.IScimProvisioningAdaptor;
+import com.percussion.rest.scim.ScimEmail;
+import com.percussion.rest.scim.ScimException;
+import com.percussion.rest.scim.ScimGroup;
+import com.percussion.rest.scim.ScimGroupListResponse;
+import com.percussion.rest.scim.ScimGroupRef;
+import com.percussion.rest.scim.ScimPatchOp;
+import com.percussion.rest.scim.ScimUser;
+import com.percussion.rest.scim.ScimUserListResponse;
+import com.percussion.role.service.impl.PSRoleService;
+import com.percussion.security.PSThreadRequestUtils;
+import com.percussion.server.PSServer;
+import com.percussion.services.auth.IPSAuthSecurityDao;
+import com.percussion.services.auth.PSAuthServiceLocator;
+import com.percussion.utils.request.PSRequestInfo;
+import com.percussion.share.data.PSStringWrapper;
+import com.percussion.share.service.exception.PSDataServiceException;
+import com.percussion.system.utils.PSSiteManageBean;
+import com.percussion.user.data.PSUser;
+import com.percussion.user.data.PSUserProviderType;
+import com.percussion.user.service.IPSUserService;
+import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
+
+/**
+ * SCIM 2.0 provisioning adaptor (#9124, parent #8977), backed by the CMS user/role services. A
+ * SCIM user id is the CMS user name; a SCIM group is a CMS role (id/displayName = role name,
+ * members = role user names). Authentication is the Admin-issued bearer token (SHA-256 hashed at
+ * rest in {@link ScimConfigStore}, constant-time compared); disabled or unconfigured provisioning
+ * rejects every request with SCIM 401.
+ *
+ * <p>Deactivation ({@code active=false} on replace/patch) and deletion bump the target user's
+ * {@code SESSION_VERSION} via {@link IPSAuthSecurityDao#incrementSessionVersion(String)}, which
+ * invalidates live CMS sessions on their next request. DELETE additionally deletes the CMS user.
+ * Passwords are write-only: creates without a SCIM password get a generated random CMS password.
+ */
+@PSSiteManageBean
+@Lazy
+public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
+
+  private static final Logger log = LogManager.getLogger(ScimProvisioningAdaptor.class);
+
+  private static final Pattern FILTER_RE =
+      Pattern.compile("^\\s*([A-Za-z][A-Za-z0-9_.]*)\\s+(eq|co|sw)\\s+\"([^\"]*)\"\\s*$");
+  private static final Pattern BEARER_RE = Pattern.compile("(?i)^Bearer\\s+(\\S+)\\s*$");
+
+  private static final int GENERATED_PASSWORD_BYTES = 24;
+  private static final int MAX_PAGE_COUNT = 1000;
+
+  private final ScimConfigStore store;
+  private final Consumer<String> sessionVersionBumper;
+
+  @Autowired private IPSUserService userService;
+  @Autowired private PSRoleService roleService;
+
+  public ScimProvisioningAdaptor() {
+    this(ScimConfigStore.production(), null, null, null);
+  }
+
+  ScimProvisioningAdaptor(
+      ScimConfigStore store, IPSUserService userService, PSRoleService roleService,
+      Consumer<String> sessionVersionBumper) {
+    this.store = store != null ? store : ScimConfigStore.production();
+    this.userService = userService;
+    this.roleService = roleService;
+    this.sessionVersionBumper =
+        sessionVersionBumper != null ? sessionVersionBumper : ScimProvisioningAdaptor::bumpSessionVersion;
+  }
+
+  ScimProvisioningAdaptor(
+      Supplier<Path> registryFile, IPSUserService userService, PSRoleService roleService,
+      Consumer<String> sessionVersionBumper) {
+    this(new ScimConfigStore(registryFile), userService, roleService, sessionVersionBumper);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Authentication
+  // ---------------------------------------------------------------------------------------------
+
+  @Override
+  public void authenticate(String authorizationHeader) {
+    ScimConfigStore.Config config = store.load();
+    if (!config.enabled() || config.tokenHashHex() == null || config.tokenHashHex().isBlank()) {
+      throw ScimException.unauthenticated();
+    }
+    Matcher matcher =
+        authorizationHeader == null ? null : BEARER_RE.matcher(authorizationHeader.trim());
+    if (matcher == null || !matcher.matches() || !store.tokenMatches(matcher.group(1))) {
+      throw ScimException.unauthenticated();
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Users
+  // ---------------------------------------------------------------------------------------------
+
+  @Override
+  public ScimUserListResponse listUsers(String filter, int startIndex, int count) {
+    List<ScimUser> all = new ArrayList<>();
+    for (String name : userNames()) {
+      all.add(toScimUser(loadUser(name)));
+    }
+    List<ScimUser> filtered = filterUsers(all, filter);
+    return page(filtered, startIndex, count, ScimUserListResponse::new, (r, items) -> r.setResources(items));
+  }
+
+  @Override
+  public ScimUser getUser(String id) {
+    return toScimUser(loadUser(id));
+  }
+
+  @Override
+  public ScimUser createUser(ScimUser body) {
+    if (body == null || StringUtils.isBlank(body.getUserName())) {
+      throw ScimException.invalidValue("userName is required");
+    }
+    String userName = body.getUserName().trim();
+    if (findCanonicalUserName(userName) != null) {
+      throw ScimException.uniqueness("User already exists: " + userName);
+    }
+    List<String> roles = withDefaultRoleIfEmpty(resolveRoles(groupValues(body.getGroups())));
+    PSUser cms = new PSUser();
+    cms.setName(userName);
+    cms.setPassword(
+        StringUtils.isBlank(body.getPassword()) ? generatedPassword() : body.getPassword());
+    cms.setEmail(primaryEmail(body));
+    cms.setRoles(new ArrayList<>(roles));
+    cms.setProviderType(PSUserProviderType.INTERNAL);
+    try {
+      runPrivileged(() -> userService.create(cms));
+    } catch (PSDataServiceException e) {
+      throw ScimException.invalidValue("Unable to create user: " + rootMessage(e));
+    }
+    PSUser created = loadUser(userName);
+    if (Boolean.FALSE.equals(body.getActive())) {
+      sessionVersionBumper.accept(created.getName());
+    }
+    return toScimUser(created);
+  }
+
+  @Override
+  public ScimUser replaceUser(String id, ScimUser body) {
+    PSUser existing = loadUser(id);
+    if (body != null
+        && StringUtils.isNotBlank(body.getUserName())
+        && !existing.getName().equalsIgnoreCase(body.getUserName().trim())) {
+      throw ScimException.invalidValue("userName in body must match the path id");
+    }
+    ScimUser safeBody = body == null ? new ScimUser() : body;
+    List<String> roles = withDefaultRoleIfEmpty(resolveRoles(groupValues(safeBody.getGroups())));
+    PSUser updated = loadUser(existing.getName());
+    updated.setEmail(primaryEmail(safeBody));
+    updated.setRoles(new ArrayList<>(roles));
+    try {
+      runPrivileged(() -> userService.update(updated));
+    } catch (PSDataServiceException e) {
+      throw ScimException.invalidValue("Unable to update user: " + rootMessage(e));
+    }
+    applyPassword(existing.getName(), safeBody.getPassword());
+    if (Boolean.FALSE.equals(safeBody.getActive())) {
+      sessionVersionBumper.accept(existing.getName());
+    }
+    return toScimUser(loadUser(existing.getName()));
+  }
+
+  @Override
+  public ScimUser patchUser(String id, List<ScimPatchOp> ops) {
+    PSUser existing = loadUser(id);
+    if (ops == null || ops.isEmpty()) {
+      throw ScimException.invalidValue("At least one PATCH operation is required");
+    }
+    ScimUser working = toScimUser(existing);
+    String newPassword = null;
+    for (ScimPatchOp op : ops) {
+      PatchOperation patch = validatedPatchOperation(op);
+      switch (patch.path()) {
+        case "active" -> working.setActive(activeValue(op));
+        case "displayName" -> working.setDisplayName(stringValue(op.getValue()));
+        case "emails" ->
+            working.setEmails(parseEmails(op.getValue(), patch.kind().equals("remove")));
+        case "groups" -> applyUserGroupsPatch(working, patch.kind(), refValues(op.getValue()));
+        case "password" -> {
+          if (patch.kind().equals("remove")) {
+            throw ScimException.invalidValue("password cannot be removed via PATCH");
+          }
+          newPassword = stringValue(op.getValue());
+        }
+        default -> throw ScimException.invalidPath("Unsupported user PATCH path: " + patch.path());
+      }
+    }
+    // replaceUser applies the working state (including the active=false session bump);
+    // the PATCH password is applied afterwards so it is never echoed back.
+    ScimUser replaced = replaceUser(existing.getName(), working);
+    if (newPassword != null) {
+      applyPassword(existing.getName(), newPassword);
+    }
+    return replaced;
+  }
+
+  @Override
+  public void deleteUser(String id) {
+    PSUser existing = loadUser(id);
+    sessionVersionBumper.accept(existing.getName());
+    try {
+      runPrivileged(() -> userService.delete(existing.getName()));
+    } catch (PSDataServiceException e) {
+      throw new ScimException(500, null, "Unable to delete user: " + rootMessage(e));
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Groups
+  // ---------------------------------------------------------------------------------------------
+
+  @Override
+  public ScimGroupListResponse listGroups(String filter, int startIndex, int count) {
+    List<ScimGroup> all = new ArrayList<>();
+    for (String role : roleNames()) {
+      all.add(toScimGroup(role));
+    }
+    List<ScimGroup> filtered = filterGroups(all, filter);
+    return page(filtered, startIndex, count, ScimGroupListResponse::new, (r, items) -> r.setResources(items));
+  }
+
+  @Override
+  public ScimGroup getGroup(String id) {
+    return toScimGroup(canonicalRole(id));
+  }
+
+  @Override
+  public ScimGroup createGroup(ScimGroup body) {
+    if (body == null || StringUtils.isBlank(body.getDisplayName())) {
+      throw ScimException.invalidValue("displayName is required");
+    }
+    String name = body.getDisplayName().trim();
+    if (findCanonicalRole(name) != null) {
+      throw ScimException.uniqueness("Group already exists: " + name);
+    }
+    requireRoleService();
+    PSRole role = new PSRole();
+    role.setName(name);
+    try {
+      runPrivileged(() -> roleService.create(role));
+    } catch (PSDataServiceException e) {
+      throw ScimException.invalidValue("Unable to create group: " + rootMessage(e));
+    }
+    syncMembers(name, memberValues(body.getMembers()));
+    return toScimGroup(name);
+  }
+
+  @Override
+  public ScimGroup replaceGroup(String id, ScimGroup body) {
+    String role = canonicalRole(id);
+    if (body != null
+        && StringUtils.isNotBlank(body.getDisplayName())
+        && !role.equalsIgnoreCase(body.getDisplayName().trim())) {
+      throw ScimException.invalidValue("displayName in body must match the path id (roles cannot be renamed)");
+    }
+    syncMembers(role, body == null ? List.of() : memberValues(body.getMembers()));
+    return toScimGroup(role);
+  }
+
+  @Override
+  public ScimGroup patchGroup(String id, List<ScimPatchOp> ops) {
+    String role = canonicalRole(id);
+    if (ops == null || ops.isEmpty()) {
+      throw ScimException.invalidValue("At least one PATCH operation is required");
+    }
+    Set<String> members = new LinkedHashSet<>(memberValues(toScimGroup(role).getMembers()));
+    for (ScimPatchOp op : ops) {
+      PatchOperation patch = validatedPatchOperation(op);
+      switch (patch.path()) {
+        case "members" -> {
+          List<String> values = refValues(op.getValue());
+          if (patch.kind().equals("replace")) {
+            members = new LinkedHashSet<>(values);
+          } else if (patch.kind().equals("add")) {
+            members.addAll(values);
+          } else {
+            members.removeIf(m -> containsIgnoreCase(values, m));
+          }
+        }
+        case "displayName" -> {
+          String value = stringValue(op.getValue());
+          if (value != null && !role.equalsIgnoreCase(value.trim())) {
+            throw ScimException.invalidValue("displayName cannot be changed (roles cannot be renamed)");
+          }
+        }
+        default -> throw ScimException.invalidPath("Unsupported group PATCH path: " + patch.path());
+      }
+    }
+    syncMembers(role, new ArrayList<>(members));
+    return toScimGroup(role);
+  }
+
+  @Override
+  public void deleteGroup(String id) {
+    String role = canonicalRole(id);
+    if (PSRoleService.SYSTEM_ROLES.contains(role)) {
+      throw ScimException.invalidValue("System groups cannot be deleted: " + role);
+    }
+    requireRoleService();
+    try {
+      runPrivileged(() -> roleService.delete(new PSStringWrapper(role)));
+    } catch (PSDataServiceException e) {
+      throw new ScimException(409, "uniqueness", "Unable to delete group: " + rootMessage(e));
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // PATCH helpers
+  // ---------------------------------------------------------------------------------------------
+
+  /** Validated (kind, path) pair for one PATCH operation. */
+  private record PatchOperation(String kind, String path) {}
+
+  private static PatchOperation validatedPatchOperation(ScimPatchOp op) {
+    String kind =
+        op == null || op.getOp() == null ? "" : op.getOp().trim().toLowerCase(Locale.ROOT);
+    String path = op == null || op.getPath() == null ? "" : op.getPath().trim();
+    if (!kind.equals("add") && !kind.equals("replace") && !kind.equals("remove")) {
+      throw ScimException.invalidValue(
+          "Unsupported PATCH op: " + (op == null ? null : op.getOp()));
+    }
+    return new PatchOperation(kind, path);
+  }
+
+  private static Boolean activeValue(ScimPatchOp op) {
+    if (!(op.getValue() instanceof Boolean active)) {
+      throw ScimException.invalidValue("active value must be a boolean");
+    }
+    return active;
+  }
+
+  private static void applyUserGroupsPatch(ScimUser working, String kind, List<String> values) {
+    if (kind.equals("remove")) {
+      List<ScimGroupRef> kept = new ArrayList<>();
+      for (ScimGroupRef ref : working.getGroups()) {
+        if (!containsIgnoreCase(values, ref.getValue())) {
+          kept.add(ref);
+        }
+      }
+      working.setGroups(kept);
+    } else if (kind.equals("add")) {
+      // SCIM add merges into the existing memberships (RFC 7644 section 3.5.2);
+      // replacing here would silently drop roles the IdP did not mention.
+      List<ScimGroupRef> merged = new ArrayList<>(working.getGroups());
+      for (String value : values) {
+        if (merged.stream().noneMatch(r -> r.getValue().equalsIgnoreCase(value))) {
+          merged.add(new ScimGroupRef(value));
+        }
+      }
+      working.setGroups(merged);
+    } else {
+      working.setGroups(values.stream().map(ScimGroupRef::new).toList());
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Mapping helpers
+  // ---------------------------------------------------------------------------------------------
+
+  private ScimUser toScimUser(PSUser user) {
+    ScimUser out = new ScimUser();
+    out.setId(user.getName());
+    out.setUserName(user.getName());
+    out.setDisplayName(user.getName());
+    out.setActive(Boolean.TRUE);
+    if (StringUtils.isNotBlank(user.getEmail())) {
+      out.setEmails(List.of(new ScimEmail(user.getEmail(), "work", Boolean.TRUE)));
+    }
+    List<ScimGroupRef> groups = new ArrayList<>();
+    if (user.getRoles() != null) {
+      for (String role : user.getRoles()) {
+        if (groups.stream().noneMatch(g -> g.getValue().equalsIgnoreCase(role))) {
+          groups.add(new ScimGroupRef(role));
+        }
+      }
+    }
+    out.setGroups(groups);
+    return out;
+  }
+
+  private ScimGroup toScimGroup(String roleName) {
+    ScimGroup out = new ScimGroup();
+    out.setId(roleName);
+    out.setDisplayName(roleName);
+    List<ScimGroupRef> members = new ArrayList<>();
+    try {
+      for (String member : userService.getUsersByRole(roleName).getUsers()) {
+        members.add(new ScimGroupRef(member));
+      }
+    } catch (PSDataServiceException e) {
+      log.debug("Unable to list members of SCIM group {}: {}", roleName, e.getMessage());
+    }
+    out.setMembers(members);
+    return out;
+  }
+
+  private PSUser loadUser(String id) {
+    String canonical = findCanonicalUserName(id);
+    if (canonical == null) {
+      throw ScimException.notFound("User not found: " + id);
+    }
+    try {
+      return userService.find(canonical);
+    } catch (PSDataServiceException e) {
+      throw ScimException.notFound("User not found: " + id);
+    }
+  }
+
+  private String canonicalRole(String id) {
+    String canonical = findCanonicalRole(id);
+    if (canonical == null) {
+      throw ScimException.notFound("Group not found: " + id);
+    }
+    return canonical;
+  }
+
+  private String findCanonicalUserName(String id) {
+    if (id == null || id.isBlank()) {
+      return null;
+    }
+    String wanted = id.trim();
+    for (String name : userNames()) {
+      if (name != null && name.equalsIgnoreCase(wanted)) {
+        return name;
+      }
+    }
+    return null;
+  }
+
+  private String findCanonicalRole(String id) {
+    if (id == null || id.isBlank()) {
+      return null;
+    }
+    String wanted = id.trim();
+    for (String role : roleNames()) {
+      if (role != null && role.equalsIgnoreCase(wanted)) {
+        return role;
+      }
+    }
+    return null;
+  }
+
+  private List<String> userNames() {
+    try {
+      var list = userService.getUsers();
+      return list == null || list.getUsers() == null ? List.of() : new ArrayList<>(list.getUsers());
+    } catch (PSDataServiceException e) {
+      throw new ScimException(500, null, "Unable to list users: " + rootMessage(e));
+    }
+  }
+
+  private List<String> roleNames() {
+    try {
+      var list = userService.getRoles();
+      return list == null || list.getRoles() == null ? List.of() : new ArrayList<>(list.getRoles());
+    } catch (PSDataServiceException e) {
+      throw new ScimException(500, null, "Unable to list roles: " + rootMessage(e));
+    }
+  }
+
+  /**
+   * CMS users must belong to at least one role ({@code @NotEmpty} on {@code PSUser.roles}), while
+   * SCIM users may legitimately have no groups. Group-less provisioning falls back to the {@code
+   * Default} role when the install defines one (fresh installs may not); otherwise the
+   * alphabetically first non-Admin, non-system role is used so creation satisfies the invariant
+   * without ever granting Admin. IdPs can correct membership immediately via group sync.
+   */
+  private List<String> withDefaultRoleIfEmpty(List<String> roles) {
+    if (!roles.isEmpty()) {
+      return roles;
+    }
+    String defaultRole = findCanonicalRole("Default");
+    if (defaultRole != null) {
+      return List.of(defaultRole);
+    }
+    List<String> candidates = new ArrayList<>();
+    for (String role : roleNames()) {
+      if (role != null && !role.equalsIgnoreCase("Admin") && !PSRoleService.SYSTEM_ROLES.contains(role)) {
+        candidates.add(role);
+      }
+    }
+    if (candidates.isEmpty()) {
+      throw ScimException.invalidValue("At least one group (CMS role) is required");
+    }
+    candidates.sort(String.CASE_INSENSITIVE_ORDER);
+    return List.of(candidates.get(0));
+  }
+
+  private List<String> resolveRoles(List<String> requested) {
+    List<String> roles = new ArrayList<>();
+    for (String value : requested) {
+      String canonical = findCanonicalRole(value);
+      if (canonical == null) {
+        throw ScimException.invalidValue("Unknown group (CMS role): " + value);
+      }
+      if (!roles.contains(canonical)) {
+        roles.add(canonical);
+      }
+    }
+    return roles;
+  }
+
+  private void syncMembers(String role, List<String> desiredUsers) {
+    Set<String> desired = new LinkedHashSet<>();
+    for (String value : desiredUsers) {
+      String canonical = findCanonicalUserName(value);
+      if (canonical == null) {
+        throw ScimException.invalidValue("Unknown member user: " + value);
+      }
+      desired.add(canonical);
+    }
+    Set<String> current = new LinkedHashSet<>();
+    try {
+      current.addAll(userService.getUsersByRole(role).getUsers());
+    } catch (PSDataServiceException e) {
+      throw new ScimException(500, null, "Unable to read group members: " + rootMessage(e));
+    }
+    for (String userName : desired) {
+      if (!containsIgnoreCase(current, userName)) {
+        addRoleToUser(userName, role);
+      }
+    }
+    for (String userName : current) {
+      if (!containsIgnoreCase(desired, userName)) {
+        removeRoleFromUser(userName, role);
+      }
+    }
+  }
+
+  private void addRoleToUser(String userName, String role) {
+    PSUser user = loadUser(userName);
+    List<String> roles = user.getRoles() == null ? new ArrayList<>() : new ArrayList<>(user.getRoles());
+    if (!containsIgnoreCase(roles, role)) {
+      roles.add(role);
+    }
+    user.setRoles(roles);
+    updateUser(user);
+  }
+
+  private void removeRoleFromUser(String userName, String role) {
+    PSUser user = loadUser(userName);
+    List<String> roles = user.getRoles() == null ? new ArrayList<>() : new ArrayList<>(user.getRoles());
+    roles.removeIf(r -> r != null && r.equalsIgnoreCase(role));
+    // @NotEmpty on PSUser.roles: group-sync removal of the last role must fall
+    // back to the default role, exactly like createUser/replaceUser.
+    user.setRoles(new ArrayList<>(withDefaultRoleIfEmpty(roles)));
+    updateUser(user);
+  }
+
+  private void updateUser(PSUser user) {
+    try {
+      runPrivileged(() -> userService.update(user));
+    } catch (PSDataServiceException e) {
+      throw new ScimException(500, null, "Unable to update user membership: " + rootMessage(e));
+    }
+  }
+
+  private void applyPassword(String userName, String password) {
+    if (StringUtils.isBlank(password)) {
+      return;
+    }
+    PSUser change = new PSUser();
+    change.setName(userName);
+    change.setPassword(password);
+    try {
+      runPrivileged(() -> userService.changePassword(change));
+    } catch (PSDataServiceException e) {
+      throw ScimException.invalidValue("Unable to set password: " + rootMessage(e));
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Filter / pagination
+  // ---------------------------------------------------------------------------------------------
+
+  private List<ScimUser> filterUsers(List<ScimUser> users, String filter) {
+    if (StringUtils.isBlank(filter)) {
+      return users;
+    }
+    Matcher matcher = FILTER_RE.matcher(filter);
+    if (!matcher.matches()) {
+      throw ScimException.invalidFilter("Unsupported filter: " + filter);
+    }
+    String attr = matcher.group(1).toLowerCase(Locale.ROOT);
+    String op = matcher.group(2);
+    String value = matcher.group(3);
+    List<ScimUser> out = new ArrayList<>();
+    for (ScimUser user : users) {
+      String candidate =
+          switch (attr) {
+            case "username", "id" -> user.getUserName();
+            case "displayname" -> user.getDisplayName();
+            case "emails.value" -> primaryEmail(user);
+            case "active" -> {
+              if (!op.equals("eq")) {
+                throw ScimException.invalidFilter("active supports only eq");
+              }
+              yield String.valueOf(Boolean.TRUE.equals(user.getActive()));
+            }
+            default -> throw ScimException.invalidFilter("Unsupported user filter attribute: " + attr);
+          };
+      if (matches(candidate, op, value)) {
+        out.add(user);
+      }
+    }
+    return out;
+  }
+
+  private List<ScimGroup> filterGroups(List<ScimGroup> groups, String filter) {
+    if (StringUtils.isBlank(filter)) {
+      return groups;
+    }
+    Matcher matcher = FILTER_RE.matcher(filter);
+    if (!matcher.matches()) {
+      throw ScimException.invalidFilter("Unsupported filter: " + filter);
+    }
+    String attr = matcher.group(1).toLowerCase(Locale.ROOT);
+    String op = matcher.group(2);
+    String value = matcher.group(3);
+    List<ScimGroup> out = new ArrayList<>();
+    for (ScimGroup group : groups) {
+      String candidate =
+          switch (attr) {
+            case "displayname", "id" -> group.getDisplayName();
+            default -> throw ScimException.invalidFilter("Unsupported group filter attribute: " + attr);
+          };
+      if (matches(candidate, op, value)) {
+        out.add(group);
+      }
+    }
+    return out;
+  }
+
+  private static boolean matches(String candidate, String op, String value) {
+    if (candidate == null) {
+      return false;
+    }
+    return switch (op) {
+      case "eq" -> candidate.equalsIgnoreCase(value);
+      case "co" -> candidate.toLowerCase(Locale.ROOT).contains(value.toLowerCase(Locale.ROOT));
+      case "sw" -> candidate.toLowerCase(Locale.ROOT).startsWith(value.toLowerCase(Locale.ROOT));
+      default -> false;
+    };
+  }
+
+  private <T, R extends com.percussion.rest.scim.ScimListResponse<T>> R page(
+      List<T> all, int startIndex, int count, Supplier<R> factory,
+      java.util.function.BiConsumer<R, List<T>> setter) {
+    if (startIndex < 1) {
+      throw ScimException.invalidValue("startIndex must be >= 1");
+    }
+    if (count < 0) {
+      throw ScimException.invalidValue("count must be >= 0");
+    }
+    int effectiveCount = count == 0 ? all.size() : Math.min(count, MAX_PAGE_COUNT);
+    int from = Math.min(startIndex - 1, all.size());
+    int to = Math.min(from + effectiveCount, all.size());
+    R response = factory.get();
+    response.setTotalResults(all.size());
+    response.setStartIndex(startIndex);
+    List<T> items = new ArrayList<>(all.subList(from, to));
+    response.setItemsPerPage(items.size());
+    setter.accept(response, items);
+    return response;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // PATCH value parsing (Jackson decodes values as Maps/Lists/scalars)
+  // ---------------------------------------------------------------------------------------------
+
+  private List<ScimEmail> parseEmails(Object value, boolean remove) {
+    if (remove || value == null) {
+      return List.of();
+    }
+    List<ScimEmail> out = new ArrayList<>();
+    for (Object item : asList(value)) {
+      if (item instanceof Map<?, ?> map) {
+        Object v = map.get("value");
+        if (v != null) {
+          out.add(new ScimEmail(String.valueOf(v), stringValue(map.get("type")), Boolean.TRUE.equals(map.get("primary"))));
+        }
+      } else if (item != null) {
+        out.add(new ScimEmail(String.valueOf(item), "work", Boolean.TRUE));
+      }
+    }
+    return out;
+  }
+
+  private List<String> refValues(Object value) {
+    List<String> out = new ArrayList<>();
+    for (Object item : asList(value)) {
+      if (item instanceof Map<?, ?> map) {
+        Object v = map.get("value");
+        if (v != null && StringUtils.isNotBlank(String.valueOf(v))) {
+          out.add(String.valueOf(v).trim());
+        }
+      } else if (item != null && StringUtils.isNotBlank(String.valueOf(item))) {
+        out.add(String.valueOf(item).trim());
+      }
+    }
+    return out;
+  }
+
+  private static List<Object> asList(Object value) {
+    if (value instanceof List<?> list) {
+      return new ArrayList<>(list);
+    }
+    if (value == null) {
+      return List.of();
+    }
+    return List.of(value);
+  }
+
+  private static String stringValue(Object value) {
+    return value == null ? null : String.valueOf(value);
+  }
+
+  private static String primaryEmail(ScimUser user) {
+    if (user == null || user.getEmails() == null) {
+      return null;
+    }
+    ScimEmail primary = null;
+    for (ScimEmail email : user.getEmails()) {
+      if (email == null || StringUtils.isBlank(email.getValue())) {
+        continue;
+      }
+      if (primary == null) {
+        primary = email;
+      }
+      if (Boolean.TRUE.equals(email.getPrimary())) {
+        return email.getValue().trim();
+      }
+    }
+    return primary == null ? null : primary.getValue().trim();
+  }
+
+  private static List<String> groupValues(List<ScimGroupRef> groups) {
+    List<String> out = new ArrayList<>();
+    if (groups != null) {
+      for (ScimGroupRef ref : groups) {
+        if (ref != null && StringUtils.isNotBlank(ref.getValue())) {
+          out.add(ref.getValue().trim());
+        }
+      }
+    }
+    return out;
+  }
+
+  private static List<String> memberValues(List<ScimGroupRef> members) {
+    return groupValues(members);
+  }
+
+  private static boolean containsIgnoreCase(Iterable<String> values, String wanted) {
+    for (String value : values) {
+      if (value != null && value.equalsIgnoreCase(wanted)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private void requireRoleService() {
+    if (roleService == null) {
+      throw new ScimException(503, null, "Role service not configured");
+    }
+  }
+
+  private static String generatedPassword() {
+    byte[] raw = new byte[GENERATED_PASSWORD_BYTES];
+    new SecureRandom().nextBytes(raw);
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+  }
+
+  private static String rootMessage(Throwable e) {
+    Throwable cause = e;
+    while (cause.getCause() != null) {
+      cause = cause.getCause();
+    }
+    return cause.getMessage() != null ? cause.getMessage() : e.getMessage();
+  }
+
+  @FunctionalInterface
+  private interface PrivilegedTask {
+    void run() throws PSDataServiceException;
+  }
+
+  /**
+   * Run a user/role write on the internal (rxserver) request context, restoring the caller's
+   * request info afterwards. Role-configuration writes ACL-check for an authenticated
+   * server-config editor ({@code PSBackEndRoleMgr.getRoleConfig ->
+   * checkCanEditServerConfig}); SCIM bearer requests carry no CMS subject, so writes must run
+   * internally — same pattern as {@code PsSsoRoleDirectory.runPrivileged} /
+   * {@code PSAccountSecurityService.runPrivilegedRoleUpdate} (#9124).
+   */
+  private static void runPrivileged(PrivilegedTask task) throws PSDataServiceException {
+    if (!PSServer.isInitialized()) {
+      task.run();
+      return;
+    }
+    boolean wasInited = PSRequestInfo.isInited();
+    PSThreadRequestUtils.changeToInternalRequest(true);
+    try {
+      task.run();
+    } finally {
+      PSThreadRequestUtils.restoreOriginalRequest();
+      if (!wasInited) {
+        PSRequestInfo.resetRequestInfo();
+      }
+    }
+  }
+
+  private static void bumpSessionVersion(String userName) {
+    try {
+      IPSAuthSecurityDao dao = PSAuthServiceLocator.getAuthSecurityDao();
+      if (dao != null) {
+        dao.incrementSessionVersion(userName);
+      }
+    } catch (RuntimeException ex) {
+      log.debug("Session version bump skipped for SCIM deprovisioning of {}: {}", userName, ex.getMessage());
+    }
+  }
+}
