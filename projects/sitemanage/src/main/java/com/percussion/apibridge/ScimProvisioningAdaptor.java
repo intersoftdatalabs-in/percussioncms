@@ -71,6 +71,14 @@ import org.springframework.context.annotation.Lazy;
  * list, and {@code active eq} filters report {@code active: false} until the IdP reactivates the
  * user ({@code active=true}, which clears the record). DELETE additionally deletes the CMS user.
  * Passwords are write-only: creates without a SCIM password get a generated random CMS password.
+ *
+ * <p>A failed session-version bump is <em>not</em> swallowed: it is logged at error level and
+ * surfaces as a SCIM 500 (#9148), because reporting deprovisioning success while the user's live
+ * CMS sessions survive is a security defect, not a best-effort nicety. Retrying is safe: DELETE
+ * bumps before it deletes (so the user still exists to retry against), PUT/PATCH re-apply the
+ * same desired state on retry, and a failed inactive create is rolled back (the just-created
+ * user is deleted) so a POST retry can complete the requested inactive state instead of hitting
+ * 409 uniqueness on an {@code active=true} ghost.
  */
 @PSSiteManageBean
 @Lazy
@@ -198,8 +206,21 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     }
     PSUser created = loadUser(userName);
     if (Boolean.FALSE.equals(body.getActive())) {
-      sessionVersionBumper.accept(created.getName());
-      deactivations.markDeactivated(created.getName());
+      // Order matters (#9148 re-review): the user is already persisted, so record the
+      // deactivation BEFORE the session bump and roll the creation back if either step
+      // fails. A bare bump failure here would skip markDeactivated, leaving a SCIM-active
+      // ghost (GET reports active=true) whose POST retry only returns 409 uniqueness.
+      // Rolling back deletes the just-created user, so a POST retry can complete the
+      // requested inactive create; if the rollback delete itself fails, the deactivation
+      // record written first still leaves the user reporting active=false (see
+      // rollbackFailedInactiveCreate).
+      try {
+        deactivations.markDeactivated(created.getName());
+        bumpSessionVersionOrFail(created.getName());
+      } catch (RuntimeException ex) {
+        rollbackFailedInactiveCreate(created.getName(), ex);
+        throw ex;
+      }
     } else {
       clearDeactivationQuietly(created.getName());
     }
@@ -226,7 +247,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     }
     applyPassword(existing.getName(), safeBody.getPassword());
     if (Boolean.FALSE.equals(safeBody.getActive())) {
-      sessionVersionBumper.accept(existing.getName());
+      bumpSessionVersionOrFail(existing.getName());
       deactivations.markDeactivated(existing.getName());
     } else {
       deactivations.clearDeactivated(existing.getName());
@@ -271,7 +292,10 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   @Override
   public void deleteUser(String id) {
     PSUser existing = loadUser(id);
-    sessionVersionBumper.accept(existing.getName());
+    // Bump before deleting: if the bump fails the request surfaces a 500 and the
+    // user still exists, so the IdP can retry the DELETE instead of the user
+    // being gone while their sessions live on (#9148).
+    bumpSessionVersionOrFail(existing.getName());
     try {
       runPrivileged(() -> userService.delete(existing.getName()));
     } catch (PSDataServiceException e) {
@@ -902,14 +926,58 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     }
   }
 
-  private static void bumpSessionVersion(String userName) {
+  /**
+   * Compensating rollback for a failed inactive create (#9148): deletes the just-created user so
+   * an IdP POST retry is not stranded by a 409 uniqueness error on a partially-committed user.
+   * If the delete itself fails, the user is left in place but the deactivation record (written
+   * before the bump, and re-attempted here in case that write was the failure) keeps {@code GET}
+   * reporting {@code active=false} instead of an {@code active=true} ghost; both failures are
+   * logged at error level and the original failure still propagates to the caller.
+   */
+  private void rollbackFailedInactiveCreate(String userName, RuntimeException failure) {
     try {
-      IPSAuthSecurityDao dao = PSAuthServiceLocator.getAuthSecurityDao();
-      if (dao != null) {
-        dao.incrementSessionVersion(userName);
+      runPrivileged(() -> userService.delete(userName));
+    } catch (PSDataServiceException | RuntimeException rollbackFailure) {
+      try {
+        deactivations.markDeactivated(userName);
+      } catch (RuntimeException markFailure) {
+        rollbackFailure.addSuppressed(markFailure);
       }
-    } catch (RuntimeException ex) {
-      log.debug("Session version bump skipped for SCIM deprovisioning of {}: {}", userName, ex.getMessage());
+      log.error(
+          "Failed to roll back inactive SCIM create for {}; user left deactivated after: {}",
+          userName,
+          failure.getMessage(),
+          rollbackFailure);
+      return;
     }
+    clearDeactivationQuietly(userName);
+  }
+
+  /**
+   * Invalidate the user's live CMS sessions, failing the SCIM request if that cannot be done
+   * (#9148). Deprovisioning must never report success while sessions survive: a bumper failure is
+   * logged at error level (with the stack trace, for operators) and surfaces as a SCIM 500 (for
+   * the IdP, which can then retry — see the class Javadoc). A {@link ScimException} from the
+   * bumper is preserved as-is rather than double-wrapped.
+   */
+  private void bumpSessionVersionOrFail(String userName) {
+    try {
+      sessionVersionBumper.accept(userName);
+    } catch (ScimException ex) {
+      log.error("Session version bump failed for SCIM deprovisioning of {}: {}", userName, ex.getMessage(), ex);
+      throw ex;
+    } catch (RuntimeException ex) {
+      log.error("Session version bump failed for SCIM deprovisioning of {}: {}", userName, ex.getMessage(), ex);
+      throw new ScimException(
+          500, null, "Unable to invalidate sessions for user: " + userName + ": " + rootMessage(ex));
+    }
+  }
+
+  private static void bumpSessionVersion(String userName) {
+    IPSAuthSecurityDao dao = PSAuthServiceLocator.getAuthSecurityDao();
+    if (dao == null) {
+      throw new IllegalStateException("Auth security DAO not available");
+    }
+    dao.incrementSessionVersion(userName);
   }
 }

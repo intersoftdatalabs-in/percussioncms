@@ -608,8 +608,11 @@ enable provisioning. Rotating or revoking a token takes effect immediately.
 immediately via a `SESSION_VERSION` bump; `GET` and list responses then report `active: false`
 and `filter=active eq "false"` matches, until the IdP sets `active=true` (PUT/PATCH), which
 clears the deactivation record. `DELETE` revokes sessions, deletes the CMS user, and clears its
-deactivation record. System groups (`System`, `Default`) cannot be deleted via SCIM. Admin
-configuration REST:
+deactivation record. If the session revocation fails, the request returns `500` in the SCIM
+error schema instead of a success response (`DELETE` leaves the user in place; a failed
+inactive create is rolled back, so a retried `POST` can complete it) — configure the
+IdP to retry deprovisioning requests that fail this way. System groups (`System`, `Default`)
+cannot be deleted via SCIM. Admin configuration REST:
 `GET`/`PUT /services/scim/admin/config` (enable/disable; Admin-only, session authenticated),
 `POST /services/scim/admin/token` (generate/rotate; plaintext returned once), and
 `DELETE /services/scim/admin/token` (revoke).
