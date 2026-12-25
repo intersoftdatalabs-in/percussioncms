@@ -46,4 +46,4 @@ No `[BLOCK]` findings — **no actionable regressions**.
 - [SitewideFrameworkWidget.test.tsx](WebUI/src/test/ts/dashboard/SitewideFrameworkWidget.test.tsx#L32-L42): Behavioral unit test asserts exact `href`, absence of `view=design`, and link text.
 - `product-docs/8.2/admin/content-editor.md`, `product-docs/8.2/admin/content-explorer.md`, `specs/998-visual-page-template-editor/*`: Consistent cross-links and status updates. No agent rule files touched.
 
-_Resolution note: the single [NON-BLOCKING] teardown observation was addressed in the final commit — the gadget cleanup now runs from a `finally` block._
+_Resolution note: the single [NON-BLOCKING] teardown observation was addressed — dashboard layout mutations are session-local React state (no server persist), so the post-navigation teardown was removed; the temporary gadget add is discarded by the full navigation to Design._

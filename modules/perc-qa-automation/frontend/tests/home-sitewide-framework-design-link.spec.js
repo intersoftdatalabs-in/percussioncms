@@ -82,66 +82,52 @@ test.describe("Sitewide Framework gadget -> canonical Design SPA route (#9125)",
       });
 
       // Sitewide Framework is an addable gadget, not in the default layout.
-      let addedGadget = false;
+      // Dashboard layout mutations are session-local React state (no server
+      // persist), so the temporary add is discarded when the Design link
+      // performs a full navigation.
       const tile = page.getByTestId("gadget-tile-sitewide-framework");
-      try {
-        if (!(await tile.isVisible().catch(() => false))) {
-          await page.getByTestId("dashboard-add-gadget").click();
-          const addBtn = page.getByTestId("add-gadget-add-sitewide-framework");
-          await expect(addBtn).toBeVisible({ timeout: 20_000 });
-          if (await addBtn.isDisabled().catch(() => true)) {
-            test.skip(
-              true,
-              "Sitewide Framework gadget is not addable on this cell",
-            );
-            return;
-          }
-          await addBtn.click();
-          addedGadget = true;
+      if (!(await tile.isVisible().catch(() => false))) {
+        await page.getByTestId("dashboard-add-gadget").click();
+        const addBtn = page.getByTestId("add-gadget-add-sitewide-framework");
+        await expect(addBtn).toBeVisible({ timeout: 20_000 });
+        if (await addBtn.isDisabled().catch(() => true)) {
+          test.skip(
+            true,
+            "Sitewide Framework gadget is not addable on this cell",
+          );
+          return;
         }
-        await expect(tile).toBeVisible({ timeout: 20_000 });
-
-        const link = page.getByTestId("sitewide-open-design");
-        await expect(link).toBeVisible({ timeout: 30_000 });
-        const href = await link.getAttribute("href");
-        expect(
-          href,
-          "Open Design must target the canonical SPA Design path route",
-        ).toMatch(/^(\/Rhythmyx)?\/cm\/app\/design$/);
-        expect(href).not.toContain("view=design");
-        expect(href).not.toContain("spa.jsp");
-        await proofScreenshot(tile, "issue-9125-dashboard-design-link.png");
-
-        await link.click();
-        await expect(page).toHaveURL(/\/cm\/app\/design(?:[?#]|$)/, {
-          timeout: 30_000,
-        });
-        await expect(page.getByTestId(TEST_IDS.shell)).toBeVisible({
-          timeout: 30_000,
-        });
-        await proofScreenshot(page, "issue-9125-design-route.png");
-        expect(
-          legacyRequests,
-          `legacy view=design requested: ${legacyRequests.join(" | ")}`,
-        ).toEqual([]);
-        expect(
-          filterConsoleNoise(consoleErrors),
-          `JS console errors: ${consoleErrors.join(" | ")}`,
-        ).toEqual([]);
-      } finally {
-        // Leave the cell layout as found (session-local dashboard prefs).
-        if (addedGadget) {
-          await page.goto(spaUrl({ entry: "home", section: "gadgets" }), {
-            waitUntil: "domcontentloaded",
-          });
-          await expect(page.getByTestId("dashboard-root")).toBeVisible({
-            timeout: 30_000,
-          });
-          await page.getByTestId("gadget-menu-sitewide-framework").click();
-          await page.getByTestId("gadget-remove-sitewide-framework").click();
-          await expect(tile).toBeHidden({ timeout: 20_000 });
-        }
+        await addBtn.click();
       }
+      await expect(tile).toBeVisible({ timeout: 20_000 });
+
+      const link = page.getByTestId("sitewide-open-design");
+      await expect(link).toBeVisible({ timeout: 30_000 });
+      const href = await link.getAttribute("href");
+      expect(
+        href,
+        "Open Design must target the canonical SPA Design path route",
+      ).toMatch(/^(\/Rhythmyx)?\/cm\/app\/design$/);
+      expect(href).not.toContain("view=design");
+      expect(href).not.toContain("spa.jsp");
+      await proofScreenshot(tile, "issue-9125-dashboard-design-link.png");
+
+      await link.click();
+      await expect(page).toHaveURL(/\/cm\/app\/design(?:[?#]|$)/, {
+        timeout: 30_000,
+      });
+      await expect(page.getByTestId(TEST_IDS.shell)).toBeVisible({
+        timeout: 30_000,
+      });
+      await proofScreenshot(page, "issue-9125-design-route.png");
+      expect(
+        legacyRequests,
+        `legacy view=design requested: ${legacyRequests.join(" | ")}`,
+      ).toEqual([]);
+      expect(
+        filterConsoleNoise(consoleErrors),
+        `JS console errors: ${consoleErrors.join(" | ")}`,
+      ).toEqual([]);
     },
   );
 });
