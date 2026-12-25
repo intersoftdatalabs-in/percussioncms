@@ -547,12 +547,31 @@ export function PageTemplateLayoutPanel({
                           "{0}",
                           label,
                         )}
+                        title={
+                          item.readOnly
+                            ? DESIGN_MSG.PT_SITES_READONLY_HINT
+                            : undefined
+                        }
+                        disabled={item.readOnly}
                         onClick={() => {
+                          // Read-only base templates are assembly-library
+                          // templates stored by a TEMPLATE-type GUID (0-4-N),
+                          // not a site-filed legacy content id. Site assignment
+                          // only applies to writable user templates: loading
+                          // assignments for a base template fails server-side
+                          // (PSItemSummaryService cannot load a non-legacy
+                          // GUID) and logs server ERRORs (#9105).
+                          if (item.readOnly) return;
                           setSitesTarget(item);
                           setSitesError(null);
                           void loadSites(item.id);
                         }}
-                        style={actionButtonStyle}
+                        style={{
+                          ...actionButtonStyle,
+                          ...(item.readOnly
+                            ? { opacity: 0.5, cursor: "not-allowed" }
+                            : {}),
+                        }}
                       >
                         {DESIGN_MSG.PT_SITES}
                       </button>

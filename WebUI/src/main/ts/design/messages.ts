@@ -449,6 +449,8 @@ const KEYS = {
   PT_SITES_EMPTY: "perc.ui.design.modern@No sites available for assignment.",
   PT_SITES_ERROR: "perc.ui.design.modern@Could not save site assignment.",
   PT_SITES_LOAD_ERROR: "perc.ui.design.modern@Could not load site assignment.",
+  PT_SITES_READONLY_HINT:
+    "perc.ui.design.modern@Read-only base templates are not assigned to sites. Clone the template to create an assignable copy.",
   PT_SITES_SAVED: "perc.ui.design.modern@Site assignment saved for {0}.",
   PT_METADATA: "perc.ui.design.modern@HTML metadata",
   PT_METADATA_ARIA: "perc.ui.design.modern@Edit HTML metadata for page template {0}",
