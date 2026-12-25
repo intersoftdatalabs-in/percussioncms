@@ -184,6 +184,9 @@ class ConfigurationCatalogAdaptorWriteTest {
     assertThrows(IllegalArgumentException.class, () -> adaptor.updateValue("requireHTTPS", "maybe"));
     assertThrows(
         IllegalArgumentException.class,
+        () -> adaptor.updateValue("enabledCiphers", "TLS_AES_256_GCM_SHA384,"));
+    assertThrows(
+        IllegalArgumentException.class,
         () -> adaptor.updateValue("auth.mail.host", "smtp.example.com\nbindPort=1"));
 
     assertEquals(

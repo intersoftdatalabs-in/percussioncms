@@ -317,7 +317,7 @@ final class ConfigurationCatalog {
           throw invalid(definition.key(), "must be a single comma-separated list without line breaks");
         }
         if (!value.isEmpty()) {
-          for (String token : value.split(",")) {
+          for (String token : value.split(",", -1)) {
             if (token.isBlank()) {
               throw invalid(definition.key(), "list entries must not be blank");
             }
