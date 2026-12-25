@@ -225,7 +225,9 @@ public class PSExplorerMessagesTmxParityTest {
    * through {@code That site name is not valid. Use letters, digits, spaces, hyphens, or
    * underscores.}. Later #8486 slices continue in document order after that key and extend this
    * list. Slice 3 (issue #8079, continuing the #8486 batch-A order) adds the next 60 keys in
-   * document order through {@code Hide items}.
+   * document order through {@code Hide items}. Slice 4 (issue #8079) continues in document order
+   * after {@code Hide items} with the next 60 keys missing {@code de}, through {@code This
+   * relationship has no slot for a snippet template}.
    */
   private static final List<String> BATCH_A_8486_ENGLISH =
       List.of(
@@ -418,7 +420,67 @@ public class PSExplorerMessagesTmxParityTest {
           "Dependency viewer panel",
           "Select a content item to view its dependencies.",
           "Show items",
-          "Hide items");
+          "Hide items",
+          "Loading dependency items…",
+          "Could not load dependency items",
+          "No items in this dimension.",
+          "You do not have permission to view these items.",
+          "These items were not found.",
+          "Reveal",
+          "IA Relationships",
+          "Client-side preview (full graph pending rest enhancement)",
+          "Loading IA relationships…",
+          "Could not load IA relationships",
+          "Show or hide IA relationships",
+          "IA relationships panel",
+          "Select a content item to view IA relationships.",
+          "Remove this relationship from the selected item?",
+          "Remove relationship",
+          "Relationship removed.",
+          "No removable relationships for this item.",
+          "The relationship could not be removed.",
+          "You do not have permission to remove this relationship.",
+          "This relationship cannot be removed.",
+          "Remove all relationships",
+          "Remove every owned relationship on the selected item? Folder relationships stay.",
+          "Relationships removed.",
+          "Add relationship",
+          "Target item id",
+          "Relationship type",
+          "Relationship added.",
+          "The relationship could not be added.",
+          "You do not have permission to add this relationship.",
+          "This relationship cannot be added.",
+          "Move this Active Assembly relationship up one position?",
+          "Move this Active Assembly relationship down one position?",
+          "Move relationship",
+          "Relationship moved.",
+          "The relationship could not be moved.",
+          "You do not have permission to move this relationship.",
+          "This relationship cannot be moved.",
+          "Open this related item in the editor?",
+          "Open related item",
+          "Opened the related item in the editor.",
+          "Folders are not opened in the editor",
+          "This relationship has no content id",
+          "You do not have permission to open this related item (HTTP 403)",
+          "This related item was not found (HTTP 404)",
+          "Could not open this related item",
+          "Preview snippet",
+          "Could not open the snippet preview",
+          "Change template",
+          "Change snippet template",
+          "Snippet template",
+          "Choose a snippet template",
+          "Snippet template changed.",
+          "The snippet template could not be changed (HTTP 400)",
+          "You are not allowed to change this snippet template (HTTP 403)",
+          "This snippet template could not be saved (HTTP 409)",
+          "Choose a snippet template before applying.",
+          "Choose a different snippet template. The current template is not saved again",
+          "Folder relationships do not have a snippet template",
+          "Only an Active Assembly relationship can change its snippet template",
+          "This relationship has no slot for a snippet template");
 
   /** Batch-A locales back-filled for issue #8486 (base tags; regionals inherit via lookup chain). */
   private static final List<String> BATCH_A_8486_LOCALES =
