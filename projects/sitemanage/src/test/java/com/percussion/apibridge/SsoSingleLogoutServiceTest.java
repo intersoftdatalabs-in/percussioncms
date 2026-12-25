@@ -156,12 +156,17 @@ class SsoSingleLogoutServiceTest {
 
   private static String signLogoutRequestXml(String xml, String requestId, KeyMaterial idpKey)
       throws Exception {
+    return signLogoutRequestXmlWithReference(xml, "#" + requestId, idpKey);
+  }
+
+  private static String signLogoutRequestXmlWithReference(
+      String xml, String referenceUri, KeyMaterial idpKey) throws Exception {
     Document doc = SsoSamlTestSupport.parseXml(xml);
     Element root = doc.getDocumentElement();
     XMLSignatureFactory factory = XMLSignatureFactory.getInstance("DOM");
     Reference reference =
         factory.newReference(
-            "#" + requestId,
+            referenceUri,
             factory.newDigestMethod(DigestMethod.SHA256, null),
             List.of(
                 factory.newTransform(Transform.ENVELOPED, (TransformParameterSpec) null),
@@ -182,6 +187,63 @@ class SsoSingleLogoutServiceTest {
     signContext.setIdAttributeNS(root, null, "ID");
     signature.sign(signContext);
     return SsoSamlTestSupport.serialize(doc);
+  }
+
+  /**
+   * Sign a reference to the {@code NameID} element ({@code #_otherId}) instead of the
+   * {@code LogoutRequest} root — a valid signature over a non-root target.
+   */
+  private static String signLogoutRequestXmlOverNameId(String xml, KeyMaterial idpKey)
+      throws Exception {
+    Document doc = SsoSamlTestSupport.parseXml(xml);
+    Element root = doc.getDocumentElement();
+    Element nameId =
+        (Element)
+            root.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:assertion", "NameID")
+                .item(0);
+    nameId.setAttribute("ID", "_otherId");
+    XMLSignatureFactory factory = XMLSignatureFactory.getInstance("DOM");
+    Reference reference =
+        factory.newReference(
+            "#_otherId",
+            factory.newDigestMethod(DigestMethod.SHA256, null),
+            List.of(
+                factory.newTransform(Transform.ENVELOPED, (TransformParameterSpec) null),
+                factory.newTransform(
+                    CanonicalizationMethod.EXCLUSIVE, (TransformParameterSpec) null)),
+            null,
+            null);
+    SignedInfo signedInfo =
+        factory.newSignedInfo(
+            factory.newCanonicalizationMethod(
+                CanonicalizationMethod.EXCLUSIVE, (C14NMethodParameterSpec) null),
+            factory.newSignatureMethod("http://www.w3.org/2001/04/xmldsig-more#rsa-sha256", null),
+            List.of(reference));
+    XMLSignature signature = factory.newXMLSignature(signedInfo, null);
+    DOMSignContext signContext = new DOMSignContext(idpKey.privateKey, root);
+    signContext.setDefaultNamespacePrefix("ds");
+    signContext.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
+    signContext.setIdAttributeNS(nameId, null, "ID");
+    signature.sign(signContext);
+    return SsoSamlTestSupport.serialize(doc);
+  }
+
+  private static String buildLogoutXml(String nameId, String sessionIndex) {
+    return SsoSingleLogoutService.buildSamlLogoutRequestXml(
+        "_logout1234567890abcdefgh",
+        "2026-12-25T00:00:00Z",
+        "https://cms.example.com/Rhythmyx/auth/saml/corp/slo",
+        "https://idp.example.com/saml",
+        nameId,
+        sessionIndex);
+  }
+
+  private static String signedRedirectQuery(KeyMaterial idpKey, String xml) throws Exception {
+    String baseQuery =
+        "SAMLRequest="
+            + urlEncode(SsoSingleLogoutService.deflateAndBase64(xml))
+            + "&RelayState=relay-state";
+    return signIdpRedirectQuery(idpKey, baseQuery);
   }
 
   private static String queryParam(String url, String name) {
@@ -462,6 +524,67 @@ class SsoSingleLogoutServiceTest {
         service.buildLogoutRedirect(
             new PSSsoSessionIdentity("corp", "SAML", null, null, null), POST_LOGOUT);
     assertTrue(redirect.isEmpty());
+  }
+
+  @Test
+  void verifySamlLogoutRequestRejectsInvalidOrUnknownProvider() throws Exception {
+    KeyMaterial idpKey = SsoSamlTestSupport.newKeyMaterial();
+    saveSamlWithIdpCertificate("corp", "https://idp.example.com/saml/slo", idpKey.certificatePem());
+    String signedQuery = signedRedirectQuery(idpKey, buildLogoutXml("alice@idp", "sess-9"));
+
+    assertTrue(
+        service
+            .verifySamlLogoutRequest("bad id!", null, signedQuery, "https://cms.example.com/Rhythmyx")
+            .isEmpty(),
+        "malformed provider id must not verify");
+    assertTrue(
+        service
+            .verifySamlLogoutRequest("missing", null, signedQuery, "https://cms.example.com/Rhythmyx")
+            .isEmpty(),
+        "unknown provider must not verify");
+  }
+
+  @Test
+  void verifySamlLogoutRequestRejectsRequestWithoutAnyIdentity() throws Exception {
+    KeyMaterial idpKey = SsoSamlTestSupport.newKeyMaterial();
+    saveSamlWithIdpCertificate("corp", "https://idp.example.com/saml/slo", idpKey.certificatePem());
+    String signedQuery = signedRedirectQuery(idpKey, buildLogoutXml(null, null));
+
+    assertTrue(
+        service
+            .verifySamlLogoutRequest("corp", null, signedQuery, "https://cms.example.com/Rhythmyx")
+            .isEmpty(),
+        "LogoutRequest with neither NameID nor SessionIndex must not verify");
+  }
+
+  @Test
+  void verifySamlLogoutRequestAcceptsWholeDocumentPostSignature() throws Exception {
+    KeyMaterial idpKey = SsoSamlTestSupport.newKeyMaterial();
+    saveSamlWithIdpCertificate("corp", "https://idp.example.com/saml/slo", idpKey.certificatePem());
+    String signedXml =
+        signLogoutRequestXmlWithReference(buildLogoutXml("alice@idp", "sess-9"), "", idpKey);
+    String base64 = Base64.getEncoder().encodeToString(signedXml.getBytes(StandardCharsets.UTF_8));
+
+    Optional<PSSsoSamlLogoutIdentity> identity =
+        service.verifySamlLogoutRequest("corp", base64, null, "https://cms.example.com/Rhythmyx");
+
+    assertTrue(identity.isPresent());
+    assertEquals("alice@idp", identity.get().nameId());
+    assertEquals("sess-9", identity.get().sessionIndex());
+  }
+
+  @Test
+  void verifySamlLogoutRequestRejectsPostSignatureOverNonRootElement() throws Exception {
+    KeyMaterial idpKey = SsoSamlTestSupport.newKeyMaterial();
+    saveSamlWithIdpCertificate("corp", "https://idp.example.com/saml/slo", idpKey.certificatePem());
+    String signedXml = signLogoutRequestXmlOverNameId(buildLogoutXml("alice@idp", "sess-9"), idpKey);
+    String base64 = Base64.getEncoder().encodeToString(signedXml.getBytes(StandardCharsets.UTF_8));
+
+    assertTrue(
+        service
+            .verifySamlLogoutRequest("corp", base64, null, "https://cms.example.com/Rhythmyx")
+            .isEmpty(),
+        "signature over a non-root element must not verify");
   }
 
   @Test

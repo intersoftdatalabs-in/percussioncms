@@ -337,62 +337,38 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
     }
   }
 
+  /** Payload admitted past transport authentication, plus how it was authenticated. */
+  private record VerifiedPayload(String payload, boolean redirectSignatureVerified) {}
+
   private Optional<PSSsoSamlLogoutIdentity> verifySamlLogoutRequestInternal(
       String providerId, String samlRequest, String rawQueryString, String baseUrl) {
     String id = StringUtils.trimToNull(providerId);
     if (id == null || !PROVIDER_ID.matcher(id).matches()) {
       return Optional.empty();
     }
-    SsoIdpConfig cfg;
-    try {
-      cfg = configAdaptor.findSamlConfigForLogin(id).orElse(null);
-    } catch (IllegalArgumentException e) {
+    SsoIdpConfig cfg = findUsableSamlConfig(id);
+    if (cfg == null) {
       return Optional.empty();
     }
-    if (cfg == null
-        || cfg.getType() != SsoProviderType.SAML
-        || !Boolean.TRUE.equals(cfg.getEnabled())
-        || StringUtils.isBlank(cfg.getEntityId())
-        || StringUtils.isBlank(cfg.getIdpCertificate())) {
-      return Optional.empty();
-    }
-    X509Certificate idpCert = SamlSpSigner.parseX509Certificate(cfg.getIdpCertificate());
-    PublicKey idpKey = idpCert.getPublicKey();
+    PublicKey idpKey = resolveIdpPublicKey(cfg);
     if (idpKey == null) {
       return Optional.empty();
     }
     PSSsoSamlSpEndpoints endpoints = resolveEndpoints(baseUrl, id);
-
-    boolean redirectSignatureVerified = false;
-    String requestPayload;
-    if (StringUtils.isNotBlank(rawQueryString) && hasQueryParam(rawQueryString, "Signature")) {
-      RedirectQuery redirect = parseSignedRedirectQuery(rawQueryString);
-      if (redirect == null
-          || !verifyRedirectSignature(
-              redirect.signedContent, redirect.sigAlgUri, redirect.signatureBase64, idpKey)) {
-        return Optional.empty();
-      }
-      redirectSignatureVerified = true;
-      requestPayload = redirect.samlRequest;
-    } else if (rawQueryString != null && hasQueryParam(rawQueryString, "SAMLRequest")) {
-      // Unsigned redirect-binding requests are never trusted for cross-session logout.
-      return Optional.empty();
-    } else {
-      requestPayload = StringUtils.trimToNull(samlRequest);
-    }
-    if (requestPayload == null) {
+    VerifiedPayload verified = resolveVerifiedPayload(samlRequest, rawQueryString, idpKey);
+    if (verified == null) {
       return Optional.empty();
     }
-    Document doc = parseLogoutRequestXml(requestPayload);
+    Document doc = parseLogoutRequestXml(verified.payload());
     if (doc == null) {
       return Optional.empty();
     }
     Element root = doc.getDocumentElement();
-    if (!"LogoutRequest".equals(root.getLocalName())
-        || !NS_SAML_PROTOCOL.equals(root.getNamespaceURI())) {
+    if (!isLogoutRequestRoot(root)) {
       return Optional.empty();
     }
-    if (!redirectSignatureVerified && !verifyLogoutRequestXmlSignature(doc, root, idpKey)) {
+    if (!verified.redirectSignatureVerified()
+        && !verifyLogoutRequestXmlSignature(doc, root, idpKey)) {
       return Optional.empty();
     }
     if (!validateLogoutRequestEnvelope(root, cfg.getEntityId().trim(), endpoints)) {
@@ -404,6 +380,60 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
       return Optional.empty();
     }
     return Optional.of(new PSSsoSamlLogoutIdentity(id, nameId, sessionIndex));
+  }
+
+  /** SAML config for {@code id}, or {@code null} when missing, disabled, or incomplete. */
+  private SsoIdpConfig findUsableSamlConfig(String id) {
+    SsoIdpConfig cfg;
+    try {
+      cfg = configAdaptor.findSamlConfigForLogin(id).orElse(null);
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+    return isUsableSamlConfig(cfg) ? cfg : null;
+  }
+
+  private static boolean isUsableSamlConfig(SsoIdpConfig cfg) {
+    return cfg != null
+        && cfg.getType() == SsoProviderType.SAML
+        && Boolean.TRUE.equals(cfg.getEnabled())
+        && StringUtils.isNotBlank(cfg.getEntityId())
+        && StringUtils.isNotBlank(cfg.getIdpCertificate());
+  }
+
+  private static PublicKey resolveIdpPublicKey(SsoIdpConfig cfg) {
+    X509Certificate idpCert = SamlSpSigner.parseX509Certificate(cfg.getIdpCertificate());
+    return idpCert.getPublicKey();
+  }
+
+  /**
+   * Admit the transport payload: a verified signed redirect query, or — when no redirect query
+   * is present — the POST {@code samlRequest} parameter (its embedded XML signature is checked
+   * later). An unsigned redirect query is never admitted. Returns {@code null} to reject.
+   */
+  private VerifiedPayload resolveVerifiedPayload(
+      String samlRequest, String rawQueryString, PublicKey idpKey) {
+    if (StringUtils.isNotBlank(rawQueryString) && hasQueryParam(rawQueryString, "Signature")) {
+      RedirectQuery redirect = parseSignedRedirectQuery(rawQueryString);
+      if (redirect == null
+          || !verifyRedirectSignature(
+              redirect.signedContent, redirect.sigAlgUri, redirect.signatureBase64, idpKey)) {
+        return null;
+      }
+      return new VerifiedPayload(redirect.samlRequest, true);
+    }
+    if (rawQueryString != null && hasQueryParam(rawQueryString, "SAMLRequest")) {
+      // Unsigned redirect-binding requests are never trusted for cross-session logout.
+      return null;
+    }
+    String payload = StringUtils.trimToNull(samlRequest);
+    return payload == null ? null : new VerifiedPayload(payload, false);
+  }
+
+  private static boolean isLogoutRequestRoot(Element root) {
+    return root != null
+        && "LogoutRequest".equals(root.getLocalName())
+        && NS_SAML_PROTOCOL.equals(root.getNamespaceURI());
   }
 
   private static PSSsoSamlSpEndpoints resolveEndpoints(String baseUrl, String providerId) {
@@ -609,51 +639,67 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
     try {
       DOMValidateContext context = new DOMValidateContext(idpKey, signatures.get(0));
       context.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
-      registerIds(doc.getDocumentElement(), context);
+      registerRootId(root, context);
       XMLSignatureFactory factory = XMLSignatureFactory.getInstance("DOM");
       XMLSignature signature = factory.unmarshalXMLSignature(context);
-      SignedInfo signedInfo = signature.getSignedInfo();
-      if (signedInfo == null
-          || !ALLOWED_XML_SIGNATURE_METHODS.contains(
-              signedInfo.getSignatureMethod().getAlgorithm())) {
-        return false;
-      }
-      List<Reference> references = signedInfo.getReferences();
-      if (references == null || references.isEmpty()) {
-        return false;
-      }
-      for (Reference reference : references) {
-        if (!ALLOWED_XML_DIGEST_METHODS.contains(reference.getDigestMethod().getAlgorithm())) {
-          return false;
-        }
-        List<?> transforms = reference.getTransforms();
-        if (transforms != null) {
-          for (Object transformObj : transforms) {
-            if (!(transformObj instanceof Transform transform)
-                || !ALLOWED_XML_TRANSFORMS.contains(transform.getAlgorithm())) {
-              return false;
-            }
-          }
-        }
-        String uri = StringUtils.defaultString(reference.getURI());
-        if (!uri.isEmpty() && !(rootId.length() > 0 && uri.equals("#" + rootId))) {
-          return false;
-        }
-      }
-      return signature.validate(context);
+      return hasAllowedSignedInfo(signature.getSignedInfo(), rootId) && signature.validate(context);
     } catch (Exception e) {
       return false;
     }
   }
 
-  private static void registerIds(Element element, DOMValidateContext context) {
-    if (element.hasAttribute("ID")) {
-      context.setIdAttributeNS(element, null, "ID");
+  private static boolean hasAllowedSignedInfo(SignedInfo signedInfo, String rootId) {
+    if (signedInfo == null
+        || !ALLOWED_XML_SIGNATURE_METHODS.contains(
+            signedInfo.getSignatureMethod().getAlgorithm())) {
+      return false;
     }
-    for (Node child = element.getFirstChild(); child != null; child = child.getNextSibling()) {
-      if (child.getNodeType() == Node.ELEMENT_NODE) {
-        registerIds((Element) child, context);
+    List<Reference> references = signedInfo.getReferences();
+    if (references == null || references.isEmpty()) {
+      return false;
+    }
+    for (Reference reference : references) {
+      if (!isAllowedReference(reference, rootId)) {
+        return false;
       }
+    }
+    return true;
+  }
+
+  /** A reference is allowed only when its digest, transforms, and target all pass. */
+  private static boolean isAllowedReference(Reference reference, String rootId) {
+    if (!ALLOWED_XML_DIGEST_METHODS.contains(reference.getDigestMethod().getAlgorithm())) {
+      return false;
+    }
+    if (!areAllowedTransforms(reference)) {
+      return false;
+    }
+    String uri = StringUtils.defaultString(reference.getURI());
+    return uri.isEmpty() || (rootId.length() > 0 && uri.equals("#" + rootId));
+  }
+
+  private static boolean areAllowedTransforms(Reference reference) {
+    List<?> transforms = reference.getTransforms();
+    if (transforms == null) {
+      return true;
+    }
+    for (Object transformObj : transforms) {
+      if (!(transformObj instanceof Transform transform)
+          || !ALLOWED_XML_TRANSFORMS.contains(transform.getAlgorithm())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Register only the root {@code ID}: {@link #hasAllowedSignedInfo} admits just the
+   * whole-document reference ({@code ""}) and {@code "#<rootId>"} before {@code validate()}
+   * runs, so no other element ID needs resolving.
+   */
+  private static void registerRootId(Element root, DOMValidateContext context) {
+    if (root.hasAttribute("ID")) {
+      context.setIdAttributeNS(root, null, "ID");
     }
   }
 
