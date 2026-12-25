@@ -978,11 +978,13 @@ public class PSSecurityFilter implements Filter {
 
   /**
    * Whether the (context-stripped) request URL targets the SCIM 2.0 provisioning endpoints
-   * ({@code /services/scim/v2/*}, issue #9124). Package-visible for unit testing.
+   * ({@code /services/scim/v2/*}, issue #9124). Package-visible for unit testing. Matching is
+   * case-sensitive, mirroring {@link PSRestApiAuthFilter#isScimProvisioningPath(String)} and the
+   * case-sensitive SCIM JAX-RS resource paths (issue #9149).
    *
    * @param url servlet path plus path info with any {@code /Rhythmyx} prefix already stripped,
    *     may be {@code null}
-   * @return {@code true} only for the SCIM v2 provisioning subtree
+   * @return {@code true} only for the lowercase SCIM v2 provisioning subtree
    */
   static boolean isScimProvisioningRequest(String url) {
     return url != null && (url.equals("/services/scim/v2") || url.startsWith("/services/scim/v2/"));

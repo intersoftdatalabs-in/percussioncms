@@ -46,10 +46,19 @@ public class PSRestApiAuthFilterScimExemptionTest {
     assertTrue(PSRestApiAuthFilter.isScimProvisioningPath("scim/v2"));
     assertTrue(PSRestApiAuthFilter.isScimProvisioningPath("scim/v2/Users"));
     assertTrue(PSRestApiAuthFilter.isScimProvisioningPath("/scim/v2/Groups"));
+    assertTrue(PSRestApiAuthFilter.isScimProvisioningPath("scim/v2/"));
     assertFalse(PSRestApiAuthFilter.isScimProvisioningPath("scim/v2x/Users"));
     assertFalse(PSRestApiAuthFilter.isScimProvisioningPath("scim/admin/config"));
     assertFalse(PSRestApiAuthFilter.isScimProvisioningPath("sso/idp-configs"));
     assertFalse(PSRestApiAuthFilter.isScimProvisioningPath(null));
+  }
+
+  @Test
+  public void scimPathDetectionIsCaseSensitive() {
+    // Aligned with PSSecurityFilter and the case-sensitive SCIM JAX-RS resource paths (#9149).
+    assertFalse(PSRestApiAuthFilter.isScimProvisioningPath("SCIM/v2/Users"));
+    assertFalse(PSRestApiAuthFilter.isScimProvisioningPath("/Scim/V2/Groups"));
+    assertFalse(PSRestApiAuthFilter.isScimProvisioningPath("scim/V2"));
   }
 
   private static ContainerRequestContext contextFor(String path) {
