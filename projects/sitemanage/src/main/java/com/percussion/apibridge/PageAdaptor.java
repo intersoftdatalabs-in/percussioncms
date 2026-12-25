@@ -1546,6 +1546,9 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     List<String> labels = new ArrayList<>();
     if (impact.getOwnerPages() != null) {
       for (PSItemProperties owner : impact.getOwnerPages()) {
+        if (owner == null) {
+          continue;
+        }
         String label = StringUtils.isNotBlank(owner.getName()) ? owner.getName() : owner.getPath();
         if (StringUtils.isNotBlank(label)) {
           labels.add(label);

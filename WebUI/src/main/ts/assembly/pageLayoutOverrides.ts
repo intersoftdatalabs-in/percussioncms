@@ -234,7 +234,7 @@ export function widgetAssetScope(
   }
   const folderPath = String(record.folderPath ?? record.FolderPath ?? "").trim();
   const assetName = String(record.name ?? record.Name ?? "").trim();
-  if (folderPath && isSharedAssetPath(folderPath) || isSharedAssetPath(`${folderPath}/${assetName}`)) {
+  if ((folderPath && isSharedAssetPath(folderPath)) || isSharedAssetPath(`${folderPath}/${assetName}`)) {
     return "shared";
   }
   return "local";
