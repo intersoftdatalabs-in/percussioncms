@@ -36,13 +36,15 @@ import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import java.time.Instant;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * Centralized configuration catalog (#9029): read browser (Slice 1) plus typed writes with
- * validation, audit, backup/rollback and restart indicators (Slice 2), Server/JVM domain ({@code
- * server.properties} + {@code config.xml}). Secret values are always masked by the adaptor; this
+ * validation, audit, backup/rollback and restart indicators (Slice 2), the redacted JSON export
+ * (Slice 3, #9068), Server/JVM domain ({@code server.properties} + {@code config.xml}). Secret
+ * values are always masked by the adaptor; this
  * resource never adds raw values. Read requires Admin or Designer role; Designer-only callers
  * see only DEVELOPER-visibility entries (ADMIN entries are filtered from lists and return 404 on
  * single-key reads, #9067); writes require Admin (403 otherwise, enforced in sitemanage).
@@ -102,6 +104,67 @@ public class ConfigurationCatalogResource {
       List<ConfigurationCatalogEntry> entries =
           requireAdaptor().listEntries(query, category, sourceFile);
       return entries != null ? entries : List.of();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Redacted export (#9068). The literal {@code export} segment wins over the {@code {key}}
+   * template (JAX-RS literal-over-template precedence; no catalog key is named {@code export}).
+   * The adaptor applies the same {@code q}/{@code category}/{@code sourceFile} filters, read RBAC,
+   * visibility filtering, and secret masking as the list endpoint; this handler only adds the
+   * download {@code Content-Disposition} and {@code Cache-Control: no-store} headers.
+   */
+  @GET
+  @Path("/export")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Export the redacted configuration catalog as JSON",
+      description =
+          "Downloads a JSON envelope {schemaVersion, exportedAt, entries} for auditing /"
+              + " environment diffing. Honors the same q, category, and sourceFile filters and"
+              + " Admin-or-Designer RBAC as the list endpoint; Designer-only callers receive only"
+              + " DEVELOPER-visibility entries. Secret values are always masked (******** or null),"
+              + " never raw. Sets Content-Disposition: attachment and Cache-Control: no-store.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK (JSON download)",
+            content =
+                @Content(
+                    schema = @Schema(implementation = ConfigurationCatalogExport.class))),
+        @ApiResponse(responseCode = "403", description = "Admin or Designer role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public Response exportEntries(
+      @QueryParam("q") String query,
+      @QueryParam("category") String category,
+      @QueryParam("sourceFile") String sourceFile) {
+    try {
+      ConfigurationCatalogExport export =
+          requireAdaptor().exportEntries(query, category, sourceFile);
+      if (export == null) {
+        // Defensive: the adaptor contract is never-null, but an empty envelope beats a 500
+        // for a stub/misconfigured bridge (mirrors the list endpoint's null-to-empty rule).
+        export =
+            new ConfigurationCatalogExport(
+                ConfigurationCatalogExport.SCHEMA_VERSION,
+                Instant.now().toString(),
+                List.of());
+      }
+      if (export.getEntries() == null) {
+        export.setEntries(List.of());
+      }
+      return Response.ok(export)
+          .header(
+              "Content-Disposition",
+              "attachment; filename=\"configuration-catalog-export.json\"")
+          .header("Cache-Control", "no-store")
+          .build();
     } catch (WebApplicationException e) {
       throw e;
     } catch (Exception e) {

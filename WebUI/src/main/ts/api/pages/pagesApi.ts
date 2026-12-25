@@ -17,24 +17,23 @@
 
 /**
  * Public Pages REST client ({@code PagesResource}, spec 998 T014–T015 /
- * #8967, gap G3).
+ * #8967, gap G3; scoped author contract #9030 / #9052).
  *
- * <p>The full-page {@code PUT /pages/by-path/{pagepath}} is the existing
- * contract for page-level layout overrides: {@code PageAdaptor
- * .updateRegionInfo} persists widget changes only in page-owned or
- * template-empty regions and ignores locked template regions, and
- * {@code Page.code.head} carries page-level head content (where the
- * page CSS override style block lives). No dedicated scoped operation
- * exists; this client round-trips the whole {@code Page} document that
- * {@code GET /pages/{id}} returned, with only the edited regions / head
- * changed by the caller.</p>
+ * <p>Layout/Style panels use the author-authorized scoped operations
+ * ({@code GET}/{@code PUT /pages/{id}/layout-style-overrides}): {@code
+ * PageAdaptor} authorizes page edit assignment (assignee/admin) and
+ * checkout ownership, merges only {@code body} regions and {@code head}
+ * into the current page document server-side, and re-enforces locked
+ * template regions. The full-page {@code GET /pages/{id}} and {@code
+ * PUT /pages/by-path/{pagepath}} remain administrator-only and are never
+ * called by the panels.</p>
  *
- * <p>Wire types mirror {@code rest/pages/{Page,Region,Widget,CodeInfo}
- * .java}: Jackson emits camel-case keys; capitalized variants are
+ * <p>Wire types mirror {@code rest/pages/{PageLayoutStyleOverrides,Region,
+ * Widget}.java}: Jackson emits camel-case keys; capitalized variants are
  * accepted on read so older payloads unwrap identically (peer:
- * {@code slotRelationshipApi}). Fields the visual editor does not edit
- * (seo, calendar, workflow, widget assets) are carried through verbatim
- * on save via the preserved unknown fields of the unwrapped page.</p>
+ * {@code slotRelationshipApi}). Other page metadata (name, folder,
+ * template, SEO, calendar, workflow) is server-owned and never sent by
+ * this client.</p>
  */
 
 import { get, post, put } from "../client";
@@ -60,26 +59,31 @@ export interface PageRegionWire {
   [key: string]: unknown;
 }
 
-/** Page head/body code ({@code CodeInfo} wire). */
-export interface PageCodeWire {
-  head?: string;
-  afterStart?: string;
-  beforeClose?: string;
-  [key: string]: unknown;
-}
-
-/** Full page document ({@code Page} wire) as returned by {@code GET /pages/{id}}. */
-export interface PageWire {
+/**
+ * Author-authorized page layout/style override payload
+ * ({@code PageLayoutStyleOverrides} wire) returned by
+ * {@code GET/PUT /pages/{id}/layout-style-overrides}.
+ */
+export interface PageLayoutStyleOverridesWire {
   id?: string;
   name?: string;
   siteName?: string;
   folderPath?: string;
-  displayName?: string;
   templateName?: string;
-  code?: PageCodeWire;
+  /** Page regions (same {@code Region} shape as {@code Page.body}); {@code editable=false} = locked. */
+  body: PageRegionWire[];
+  /** Page head content (same value as {@code Page.code.head}); normalized to "" when absent. */
+  head: string;
+}
+
+/**
+ * Scoped override save body ({@code PUT /pages/{id}/layout-style-overrides}).
+ * Omit {@code body} to leave regions unchanged and omit {@code head} to
+ * leave head content unchanged; an empty {@code head} clears it.
+ */
+export interface PageLayoutStyleOverridesUpdateWire {
   body?: PageRegionWire[];
-  /** Preserved verbatim (seo, calendar, workflow, ...) for lossless save. */
-  [key: string]: unknown;
+  head?: string;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -180,93 +184,74 @@ export function unwrapPageRegion(payload: unknown): PageRegionWire {
   };
 }
 
-/** Unwrap a {@code Page} payload (wrapper-tolerant, capitalized-variant tolerant). */
-export function unwrapPage(payload: unknown): PageWire {
-  const inner = unwrapInner(payload, ["Page", "page"]);
-  const page: PageWire = { ...inner };
-  const codeRaw = asRecord(inner.code ?? inner.Code);
-  const bodyRaw = inner.body ?? inner.Body;
-  delete page.code;
-  delete page.Code;
-  delete page.body;
-  delete page.Body;
-  for (const key of ["Id", "Name", "SiteName", "FolderPath", "DisplayName", "TemplateName"]) {
-    delete page[key];
-  }
-  const code: PageCodeWire | undefined = codeRaw
-    ? {
-        ...codeRaw,
-        head: String(codeRaw.head ?? codeRaw.Head ?? ""),
-        afterStart: String(codeRaw.afterStart ?? codeRaw.AfterStart ?? ""),
-        beforeClose: String(codeRaw.beforeClose ?? codeRaw.BeforeClose ?? ""),
-      }
-    : undefined;
-  // Normalized keys win over preserved duplicates for the modeled fields;
-  // absent values stay absent instead of clobbering a preserved variant.
-  const normalized: PageWire = {};
-  const modeled: Record<keyof PageWire, unknown> = {
-    id: optionalText(inner.id ?? inner.Id),
-    name: optionalText(inner.name ?? inner.Name),
-    siteName: optionalText(inner.siteName ?? inner.SiteName),
-    folderPath: optionalText(inner.folderPath ?? inner.FolderPath),
-    displayName: optionalText(inner.displayName ?? inner.DisplayName),
-    templateName: optionalText(inner.templateName ?? inner.TemplateName),
-    code: undefined,
-    body: undefined,
+/**
+ * Unwrap a {@code PageLayoutStyleOverrides} payload (wrapper-tolerant,
+ * capitalized-variant tolerant). Missing regions default to an empty
+ * list and missing/null head to "".
+ */
+export function unwrapPageLayoutStyleOverrides(
+  payload: unknown,
+): PageLayoutStyleOverridesWire {
+  const inner = unwrapInner(payload, [
+    "PageLayoutStyleOverrides",
+    "pageLayoutStyleOverrides",
+  ]);
+  const rawBody = inner.body ?? inner.Body;
+  const rawHead = inner.head ?? inner.Head;
+  const overrides: PageLayoutStyleOverridesWire = {
+    body: Array.isArray(rawBody) ? rawBody.map((row) => unwrapPageRegion(row)) : [],
+    head: typeof rawHead === "string" ? rawHead : "",
   };
-  for (const [key, value] of Object.entries(modeled)) {
-    if (value !== undefined) {
-      normalized[key] = value;
-    }
+  const id = optionalText(inner.id ?? inner.Id);
+  const name = optionalText(inner.name ?? inner.Name);
+  const siteName = optionalText(inner.siteName ?? inner.SiteName);
+  const folderPath = optionalText(inner.folderPath ?? inner.FolderPath);
+  const templateName = optionalText(inner.templateName ?? inner.TemplateName);
+  if (id) {
+    overrides.id = id;
   }
-  return {
-    ...page,
-    ...normalized,
-    ...(code ? { code } : {}),
-    body: Array.isArray(bodyRaw) ? bodyRaw.map((row) => unwrapPageRegion(row)) : [],
-  };
+  if (name) {
+    overrides.name = name;
+  }
+  if (siteName) {
+    overrides.siteName = siteName;
+  }
+  if (folderPath) {
+    overrides.folderPath = folderPath;
+  }
+  if (templateName) {
+    overrides.templateName = templateName;
+  }
+  return overrides;
+}
+
+function layoutStyleOverridesPath(id: number | string): string {
+  return `${PATHS.PAGES}/${encodeURIComponent(String(id))}/layout-style-overrides`;
+}
+
+/** GET /pages/{id}/layout-style-overrides — author-authorized regions + head. */
+export async function fetchPageLayoutStyleOverrides(
+  id: number | string,
+): Promise<PageLayoutStyleOverridesWire> {
+  const res = await get<unknown>(layoutStyleOverridesPath(id));
+  return unwrapPageLayoutStyleOverrides(res);
 }
 
 /**
- * Save path for {@code PUT /pages/by-path/{pagepath}}: site, folder
- * segments, then page name, each percent-encoded (URL path form — never
- * an OS filesystem join). Returns {@code null} when the page carries no
- * usable site/name identity instead of saving to a wrong path.
+ * PUT /pages/{id}/layout-style-overrides with only the submitted regions
+ * and/or head. The server preserves every other page field, re-enforces
+ * locked template regions, and returns the saved override document.
  */
-export function pagePathForSave(page: PageWire): string | null {
-  const site = (page.siteName ?? "").trim();
-  const name = (page.name ?? "").trim();
-  if (!site || !name) {
-    return null;
-  }
-  const folder = (page.folderPath ?? "")
-    .split("/")
-    .map((segment) => segment.trim())
-    .filter(Boolean);
-  const segments = [site, ...folder, name];
-  return segments.map((segment) => encodeURIComponent(segment)).join("/");
-}
-
-/** GET /pages/{id} — full page document including region editability flags. */
-export async function fetchPageById(id: number | string): Promise<PageWire> {
-  const res = await get<unknown>(`${PATHS.PAGES}/${encodeURIComponent(String(id))}`);
-  return unwrapPage(res);
-}
-
-/**
- * PUT /pages/by-path/{pagepath} with the full page document. The caller
- * supplies a page previously loaded via {@link fetchPageById} (or a
- * by-path GET) with only the intended edits applied, so untouched
- * regions — locked template regions included — round-trip unchanged;
- * the server additionally ignores widget edits in locked regions.
- */
-export async function savePageByPath(page: PageWire): Promise<PageWire> {
-  const path = pagePathForSave(page);
-  if (path == null) {
-    throw new Error("Page has no site/name identity to save by path");
-  }
-  const res = await put<unknown>(`${PATHS.PAGES}/by-path/${path}`, page);
-  return unwrapPage(res);
+export async function savePageLayoutStyleOverrides(
+  id: number | string,
+  overrides: PageLayoutStyleOverridesUpdateWire,
+): Promise<PageLayoutStyleOverridesWire> {
+  const payload: PageLayoutStyleOverridesUpdateWire = {
+    ...(overrides.body !== undefined ? { body: overrides.body } : {}),
+    ...(overrides.head !== undefined ? { head: overrides.head } : {}),
+  };
+  const res = await put<unknown>(layoutStyleOverridesPath(id), payload);
+  return unwrapPageLayoutStyleOverrides(res);
 }
 
 /**

@@ -101,13 +101,14 @@ switching tabs never loses an unsaved edit):
   page-level changes on the page itself. **Locked** regions — template
   regions with content — show a **Locked** badge and the read-only hint,
   list their widgets without edit controls, and are never changed by a
-  page save: page overrides never mutate the parent Page Template. This UI
-  saves through the public Pages REST full-page PUT, which is
-  administrator-only today; for other roles these two panels report as
-  unavailable while Content editing and slot arrangement keep working. API
-  clients with page edit permission can use the scoped
-  `GET`/`PUT /rest/pages/{id}/layout-style-overrides` contract for the same
-  region/head overrides (see [REST API](id:developer-rest)).
+  page save: page overrides never mutate the parent Page Template. The
+  Layout and Style panels load and save through the author-authorized
+  scoped `GET`/`PUT /rest/pages/{id}/layout-style-overrides` contract, so
+  any user with page edit permission (assignee or administrator workflow
+  assignment) can use them. Saves are refused while another user has the
+  page checked out (HTTP 409), locked template regions are re-enforced on
+  the server, and all other page metadata is preserved (see
+  [REST API](id:developer-rest)).
 - **Style** edits the page-level CSS override: type CSS, preview it live
   over the page template's theme at Desktop/Tablet/Mobile/Custom
   viewport widths (the override applies last, over the theme), then
@@ -191,7 +192,7 @@ HTTP **409** says the item changed since you opened it and asks you to
 reload before saving again. The mode can be deep-linked with
 `&mode=content|layout|style` on the assembly URL. Layout region and
 Style CSS edits persist through their own **Save layout overrides** /
-**Save style overrides** panel buttons (full-page save); they also count
+**Save style overrides** panel buttons (scoped override save); they also count
 as unsaved changes for the close-tab prompt and the check-in guard until
 saved or discarded. Because a page save also checks the page in on the
 server, an override save is refused while Content edits are unsaved —

@@ -23,8 +23,9 @@
  * design style-preview panel renders it (sanitized, applied last over
  * the page template theme) in an isolated srcDoc iframe at the chosen
  * viewport, sketching the page regions. Saving persists the CSS into
- * the marked style block of {@code Page.code.head} via the full-page
- * PUT — the Page Template itself is never changed. The host refuses
+ * the marked style block of the override {@code head} via the
+ * author-authorized scoped {@code PUT /pages/{id}/layout-style-overrides}
+ * (#9052) — the Page Template itself is never changed. The host refuses
  * sanitizer-blocked CSS before saving; the preview panel surfaces the
  * same block notice while editing.</p>
  */

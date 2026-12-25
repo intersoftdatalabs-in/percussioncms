@@ -35,6 +35,7 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     getConfigurationCatalogEntry: vi.fn(),
     updateConfigurationCatalogEntry: vi.fn(),
     rollbackConfigurationCatalogEntry: vi.fn(),
+    exportRedactedConfigurationCatalog: vi.fn(),
   };
 });
 
@@ -42,6 +43,7 @@ const mockedList = vi.mocked(configApi.listConfigurationCatalog);
 const mockedGet = vi.mocked(configApi.getConfigurationCatalogEntry);
 const mockedUpdate = vi.mocked(configApi.updateConfigurationCatalogEntry);
 const mockedRollback = vi.mocked(configApi.rollbackConfigurationCatalogEntry);
+const mockedExport = vi.mocked(configApi.exportRedactedConfigurationCatalog);
 
 const PORT = {
   key: "bindPort",
@@ -305,6 +307,64 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       target: { value: "" },
     });
     expect(screen.getByTestId("config-row-consoleColumns")).toBeDefined();
+  });
+
+  it("export button downloads with the current server filters and shows the entry count (#9068)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedExport.mockResolvedValue({
+      filename: "configuration-catalog-export.json",
+      json: "{}",
+      payload: {
+        schemaVersion: "1",
+        exportedAt: "2026-01-02T03:04:05Z",
+        entries: [PORT, MAIL_SECRET],
+      },
+    });
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    fireEvent.change(screen.getByTestId("config-search-input"), {
+      target: { value: "bind" },
+    });
+    fireEvent.change(screen.getByTestId("config-category-filter"), {
+      target: { value: "Server" },
+    });
+    fireEvent.change(screen.getByTestId("config-source-filter"), {
+      target: { value: "server.properties" },
+    });
+    fireEvent.click(screen.getByTestId("config-export-button"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("config-export-success").textContent).toMatch(/2 entries/),
+    );
+    expect(mockedExport).toHaveBeenCalledWith({
+      query: "bind",
+      category: "Server",
+      sourceFile: "server.properties",
+    });
+    expect(screen.queryByTestId("config-export-error")).toBeNull();
+    expect(
+      (screen.getByTestId("config-export-button") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("export failure surfaces inline, triggers no success state, and re-enables the button (#9068)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedExport.mockRejectedValue(new Error("Export exploded"));
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    fireEvent.click(screen.getByTestId("config-export-button"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("config-export-error").textContent).toMatch(/Export exploded/),
+    );
+    expect(screen.queryByTestId("config-export-success")).toBeNull();
+    expect(
+      (screen.getByTestId("config-export-button") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    // The browsable catalog stays mounted — an export failure must not blank the section.
+    expect(screen.getByTestId("config-catalog-table")).toBeDefined();
   });
 
   it("403 shows the forbidden message and no table", async () => {

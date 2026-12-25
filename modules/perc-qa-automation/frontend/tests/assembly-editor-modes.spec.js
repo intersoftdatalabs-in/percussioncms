@@ -39,7 +39,7 @@
  */
 
 const { test, expect } = require("@playwright/test");
-const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const { loginAsAdmin, loginAsEditor, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
 
 function assemblySpaUrl(baseUrl, query = "") {
@@ -88,6 +88,9 @@ function previewHtml() {
 async function installAssemblyRoutes(page) {
   const puts = [];
   const pagePuts = [];
+  const overrideGets = [];
+  const adminPageRequests = [];
+  let savedHead = '<meta name="generator" content="perc">';
   const workflowTransitions = [];
   const publishes = [];
   // Spec 998 Phase 4 (#8969): stateful widget asset scopes so promote /
@@ -266,11 +269,50 @@ async function installAssemblyRoutes(page) {
   await page.route("**/assembler/render**", async (route) => {
     await route.fulfill({ status: 200, contentType: "text/html", body: previewHtml() });
   });
-  // Spec 998 T014–T015 (#8967): public Pages REST for page region
-  // overrides + style head. GET returns one locked template region
-  // (Header) and one unlocked page region (Main); PUT echoes the saved
-  // document so the host adopts it as the new baseline.
+  // Spec 998 T014–T015 (#8967) + author-authorized scoped contract (#9052):
+  // Layout/Style panels load/save through
+  // GET/PUT /rest/pages/{id}/layout-style-overrides. The administrator-only
+  // full-page endpoints are trapped so any regression fails the assertions.
   await page.route("**/rest/pages/42", async (route) => {
+    adminPageRequests.push(`${route.request().method()} ${route.request().url()}`);
+    await route.fulfill({
+      status: 403,
+      contentType: "application/json",
+      body: JSON.stringify({ message: "Administrator permission required" }),
+    });
+  });
+  await page.route("**/rest/pages/by-path/**", async (route) => {
+    adminPageRequests.push(`${route.request().method()} ${route.request().url()}`);
+    await route.fulfill({
+      status: 403,
+      contentType: "application/json",
+      body: JSON.stringify({ message: "Administrator permission required" }),
+    });
+  });
+  await page.route("**/rest/pages/42/layout-style-overrides", async (route) => {
+    if (route.request().method() === "GET") {
+      overrideGets.push(route.request().url());
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          id: "42",
+          name: "Home",
+          siteName: "SiteA",
+          folderPath: "/About/",
+          templateName: "Generic",
+          body: pageBody(),
+          head: savedHead,
+        }),
+      });
+      return;
+    }
+    const raw = route.request().postData() || "";
+    pagePuts.push(raw);
+    const payload = JSON.parse(raw);
+    if (typeof payload.head === "string") {
+      savedHead = payload.head;
+    }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -280,19 +322,10 @@ async function installAssemblyRoutes(page) {
         siteName: "SiteA",
         folderPath: "/About/",
         templateName: "Generic",
-        code: {
-          head: '<meta name="generator" content="perc">',
-          afterStart: "",
-          beforeClose: "",
-        },
-        body: pageBody(),
+        body: Array.isArray(payload.body) ? payload.body : pageBody(),
+        head: savedHead,
       }),
     });
-  });
-  await page.route("**/rest/pages/by-path/**", async (route) => {
-    const body = route.request().postData() || "";
-    pagePuts.push(body);
-    await route.fulfill({ status: 200, contentType: "application/json", body });
   });
   // Template theme + widget catalog chains are best-effort in the host;
   // 404s keep the preview CSS-only and the add pickers empty here
@@ -429,6 +462,8 @@ async function installAssemblyRoutes(page) {
   return {
     fieldPuts: puts,
     pagePuts,
+    overrideGets,
+    adminPageRequests,
     workflowTransitions,
     publishes,
     promoteBodies,
@@ -594,7 +629,8 @@ test.describe("assembly host editor modes and unified session", () => {
     { tag: ["@assembly-editor-modes", "@explorer"] },
     async ({ page }) => {
       const consoleErrors = watchConsole(page);
-      const { pagePuts } = await installAssemblyRoutes(page);
+      const { pagePuts, overrideGets, adminPageRequests } =
+        await installAssemblyRoutes(page);
       await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
       await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
         timeout: 20_000,
@@ -623,7 +659,8 @@ test.describe("assembly host editor modes and unified session", () => {
       ).toContainText("Hero");
 
       // Reorder Text above Hero in the unlocked region and save: the
-      // full-page PUT carries the new order and the untouched locked region.
+      // scoped body-only PUT carries the new order and the untouched locked
+      // region, without touching head or server-owned metadata.
       await page
         .locator('[data-testid="assembly-region-widget-move-up-Main-1"]')
         .click();
@@ -636,6 +673,7 @@ test.describe("assembly host editor modes and unified session", () => {
       ).toContainText(/saved/i, { timeout: 10_000 });
       expect(pagePuts).toHaveLength(1);
       const layoutPut = JSON.parse(pagePuts[0]);
+      expect(layoutPut.head).toBeUndefined();
       const mainRegion = layoutPut.body.find((r) => r.name === "Main");
       const headerRegion = layoutPut.body.find((r) => r.name === "Header");
       expect(mainRegion.widgets.map((w) => w.name)).toEqual(["Text", "Hero"]);
@@ -656,9 +694,12 @@ test.describe("assembly host editor modes and unified session", () => {
       ).toContainText(/saved/i, { timeout: 10_000 });
       expect(pagePuts).toHaveLength(2);
       const stylePut = JSON.parse(pagePuts[1]);
-      expect(stylePut.code.head).toContain("data-perc-page-css-override");
-      expect(stylePut.code.head).toContain(".hero { color: red; }");
-      expect(stylePut.code.head).toContain('name="generator"');
+      expect(stylePut.body).toBeUndefined();
+      expect(stylePut.head).toContain("data-perc-page-css-override");
+      expect(stylePut.head).toContain(".hero { color: red; }");
+      expect(stylePut.head).toContain('name="generator"');
+      expect(overrideGets.length).toBeGreaterThan(0);
+      expect(adminPageRequests).toEqual([]);
 
       // C5 Live Proof (#8967): committed copy under
       // docs/ai-generated/proofs/issue-8967-page-overrides.png
@@ -870,6 +911,106 @@ test.describe("assembly host editor modes and unified session", () => {
         fullPage: true,
       });
 
+      assertQuietConsole(consoleErrors);
+    },
+  );
+});
+
+test.describe("assembly host author layout/style overrides (non-admin)", () => {
+  test(
+    "author loads and saves Layout/Style overrides through the scoped endpoints (#9052)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      test.setTimeout(120_000);
+      const consoleErrors = watchConsole(page);
+      const { pagePuts, overrideGets, adminPageRequests } =
+        await installAssemblyRoutes(page);
+      // Non-admin author (Editor role) — the scoped override contract
+      // authorizes page edit assignment; the admin-only full-page
+      // endpoints stay trapped and must never be called.
+      await loginAsEditor(page);
+      await page.evaluate(() => localStorage.clear());
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-overlay-field-displaytitle"]'),
+      ).toBeVisible({ timeout: 15_000 });
+
+      // Layout: scoped GET loads the regions (locked Header, unlocked Main).
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-region-Header"]'),
+      ).toHaveAttribute("data-locked", "true");
+      await expect(
+        page.locator('[data-testid="assembly-region-Header-locked"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="assembly-region-Main-unlocked"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Hero");
+
+      // Reorder and save: scoped body-only PUT carries the new order.
+      await page
+        .locator('[data-testid="assembly-region-widget-move-up-Main-1"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Text");
+      await page.locator('[data-testid="assembly-layout-override-save"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText(/saved/i, { timeout: 10_000 });
+      expect(pagePuts).toHaveLength(1);
+      const layoutPut = JSON.parse(pagePuts[0]);
+      expect(layoutPut.head).toBeUndefined();
+      expect(
+        layoutPut.body
+          .find((r) => r.name === "Main")
+          .widgets.map((w) => w.name),
+      ).toEqual(["Text", "Hero"]);
+      expect(
+        layoutPut.body
+          .find((r) => r.name === "Header")
+          .widgets.map((w) => w.name),
+      ).toEqual(["Nav"]);
+
+      // Style: scoped head-only PUT persists the marked CSS block.
+      await page.locator('[data-testid="assembly-mode-tab-style"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-style-preview-frame"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await page
+        .locator('[data-testid="assembly-style-css"]')
+        .fill(".hero { color: red; }");
+      await page.locator('[data-testid="assembly-style-save"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-style-notice"]'),
+      ).toContainText(/saved/i, { timeout: 10_000 });
+      expect(pagePuts).toHaveLength(2);
+      const stylePut = JSON.parse(pagePuts[1]);
+      expect(stylePut.body).toBeUndefined();
+      expect(stylePut.head).toContain("data-perc-page-css-override");
+      expect(stylePut.head).toContain(".hero { color: red; }");
+      expect(stylePut.head).toContain('name="generator"');
+
+      // Both load and save went through the scoped author endpoints only.
+      expect(overrideGets.length).toBeGreaterThan(0);
+      expect(adminPageRequests).toEqual([]);
+
+      // C5 Live Proof (#9052): committed copy under
+      // docs/ai-generated/proofs/issue-9052-author-overrides.png
+      await page.screenshot({
+        path: "test-results/live-proof-9052-author-overrides.png",
+        fullPage: true,
+      });
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-mode-tabs"]',
+      });
       assertQuietConsole(consoleErrors);
     },
   );

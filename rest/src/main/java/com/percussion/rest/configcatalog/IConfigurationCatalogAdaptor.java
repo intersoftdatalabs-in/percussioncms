@@ -39,6 +39,19 @@ public interface IConfigurationCatalogAdaptor {
   List<ConfigurationCatalogEntry> listEntries(String query, String category, String sourceFile);
 
   /**
+   * Redacted export snapshot (#9068). Same filters, RBAC, visibility filtering, and secret masking
+   * as {@link #listEntries(String, String, String)} — implementations must delegate to that path
+   * (or an equivalent one) and never build entries from raw values. The envelope carries the
+   * schema version and an ISO-8601 {@code exportedAt} instant from the adaptor clock.
+   *
+   * @param query free text filter, as for {@link #listEntries(String, String, String)}
+   * @param category exact category filter (case-insensitive); blank/null matches all
+   * @param sourceFile exact source-file filter (case-insensitive); blank/null matches all
+   * @return the export envelope with masked entries, never {@code null}
+   */
+  ConfigurationCatalogExport exportEntries(String query, String category, String sourceFile);
+
+  /**
    * @param key exact catalog key (case-sensitive)
    * @return the entry, or {@code null} when the key is not in the Server/JVM catalog
    */

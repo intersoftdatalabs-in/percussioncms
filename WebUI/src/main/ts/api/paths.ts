@@ -547,9 +547,9 @@ export const PATHS = {
     return `${REST_ROOT}/folders/move/item`;
   },
   /**
-   * Public Pages REST ({@code PagesResource}): {@code GET /pages/{id}} and
-   * {@code PUT /pages/by-path/{pagepath}} (spec 998 G3 — the full-page PUT
-   * is the page-level layout-override save contract).
+   * Public Pages REST ({@code PagesResource}): the author-authorized scoped
+   * override pair ({@code GET}/{@code PUT /pages/{id}/layout-style-overrides},
+   * spec 998 T014–T015 / #8967 / #9052) plus the widget asset operations.
    */
   get PAGES() {
     return `${REST_ROOT}/pages`;

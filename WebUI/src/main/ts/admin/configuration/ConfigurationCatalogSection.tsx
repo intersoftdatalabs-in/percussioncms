@@ -20,6 +20,7 @@ import {
   CONFIG_CATALOG_MASKED_VALUE,
   ConfigurationCatalogForbiddenError,
   ConfigurationCatalogValidationError,
+  exportRedactedConfigurationCatalog,
   getConfigurationCatalogEntry,
   listConfigurationCatalog,
   rollbackConfigurationCatalogEntry,
@@ -120,7 +121,8 @@ function initialEditValue(entry: ConfigurationCatalogEntry): string {
 }
 
 /**
- * Admin/Developer Configuration browser with typed edits (#9029 Slices 1–2, Server/JVM domain).
+ * Admin/Developer Configuration browser with typed edits (#9029 Slices 1–2, Server/JVM domain)
+ * plus the redacted JSON export button (Slice 3, #9068).
  * Search/filter server-side (`q`/`category`/`sourceFile`), inspect via the detail endpoint,
  * modified-from-default applied client-side over the returned rows. The detail panel carries an
  * inline typed editor: saves are validated server-side (400 surfaces inline, nothing written),
@@ -145,6 +147,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [rollingBack, setRollingBack] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [editSuccess, setEditSuccess] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportSuccess, setExportSuccess] = useState<string | null>(null);
   const [pendingRestartKeys, setPendingRestartKeys] = useState<string[]>([]);
 
   const load = useCallback(async () => {
@@ -267,6 +272,36 @@ export const ConfigurationCatalogSection: React.FC = () => {
     },
     [selected, editValue, applyUpdatedEntry, handleEditFailure],
   );
+
+  // Redacted export (#9068): server filters only (q/category/sourceFile) — the client-side
+  // visibility/modified browse filters do not narrow the audit snapshot; server RBAC and
+  // visibility filtering still apply. Errors surface inline and never trigger a download.
+  const handleExport = useCallback(async () => {
+    setExporting(true);
+    setExportError(null);
+    setExportSuccess(null);
+    try {
+      const downloaded = await exportRedactedConfigurationCatalog({
+        query,
+        category: category || undefined,
+        sourceFile: sourceFile || undefined,
+      });
+      setExportSuccess(
+        message(ADMIN_MSG.CONFIG_EXPORT_OK, [downloaded.payload.entries.length]),
+      );
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof ConfigurationCatalogForbiddenError) {
+        setForbidden(true);
+      } else {
+        setExportError(formatApiError(err, message(ADMIN_MSG.CONFIG_EXPORT_ERROR)));
+      }
+    } finally {
+      setExporting(false);
+    }
+  }, [query, category, sourceFile]);
 
   const rollbackEdit = useCallback(async () => {
     if (!selected?.key) {
@@ -439,7 +474,27 @@ export const ConfigurationCatalogSection: React.FC = () => {
         >
           {message(ADMIN_MSG.CONFIG_REFRESH)}
         </button>
+        <button
+          type="button"
+          data-testid="config-export-button"
+          style={buttonStyle}
+          disabled={exporting}
+          onClick={() => void handleExport()}
+        >
+          {exporting ? message(ADMIN_MSG.CONFIG_EXPORTING) : message(ADMIN_MSG.CONFIG_EXPORT)}
+        </button>
       </form>
+
+      {exportError && (
+        <p role="alert" data-testid="config-export-error" style={{ color: "#b91c1c" }}>
+          {exportError}
+        </p>
+      )}
+      {exportSuccess && (
+        <p role="status" data-testid="config-export-success" style={{ color: "#15803d" }}>
+          {exportSuccess}
+        </p>
+      )}
 
       {error && (
         <p role="alert" data-testid="config-catalog-error" style={{ color: "#b91c1c" }}>
