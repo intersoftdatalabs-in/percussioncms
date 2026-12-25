@@ -16,6 +16,7 @@
  */
 
 import React from "react";
+import { DEV_MSG } from "./messages";
 import type { CatalogPickerOption } from "./pipelineCatalog";
 
 /**
@@ -53,7 +54,7 @@ export function CatalogPickSelect({
       disabled={disabled}
       style={{ maxWidth: "16rem", ...(style || {}) }}
     >
-      <option value="">{placeholder || "Catalog..."}</option>
+      <option value="">{placeholder || DEV_MSG.PIPE_CATALOG_PICK_PLACEHOLDER}</option>
       {!hasCurrent && value ? <option value={value}>{value}</option> : null}
       {list.map((opt) => (
         <option key={opt.value} value={opt.value}>
