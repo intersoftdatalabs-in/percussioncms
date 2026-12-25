@@ -52,6 +52,25 @@ public interface IConfigurationCatalogAdaptor {
   ConfigurationCatalogExport exportEntries(String query, String category, String sourceFile);
 
   /**
+   * Redacted import with dry-run diff and explicit apply (#9120, Slice 3 of #9029). Admin role
+   * required — fail-closed 403 before the payload is parsed or any key is looked up. Accepts the
+   * redacted export envelope shape ({@code schemaVersion}, {@code entries}) plus a {@code dryRun}
+   * flag (default {@code true}).
+   *
+   * <p>Every key is validated against the catalog: unknown keys, validation failures, and
+   * duplicate keys are reported as typed rows (or 400 for malformed payloads). Secret entries
+   * whose proposed value is blank or the mask {@code ********} are skipped — a masked sentinel
+   * can never overwrite a stored secret. {@code dryRun=true} never touches backing files; {@code
+   * dryRun=false} rejects any payload containing invalid/unknown rows with 400 (nothing written),
+   * otherwise backs up each touched source file, applies all changes atomically, audit-logs the
+   * masked diff per key, and records restart-required keys pending-restart.
+   *
+   * @param request the import payload and dry-run flag; null is 400 after the RBAC check
+   * @return typed per-key diff/validation rows and summary counts, never {@code null}
+   */
+  ConfigurationCatalogImportResult importEntries(ConfigurationCatalogImportRequest request);
+
+  /**
    * @param key exact catalog key (case-sensitive)
    * @return the entry, or {@code null} when the key is not in the Server/JVM catalog
    */

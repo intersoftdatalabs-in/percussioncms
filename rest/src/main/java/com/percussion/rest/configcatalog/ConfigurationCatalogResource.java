@@ -172,6 +172,68 @@ public class ConfigurationCatalogResource {
     }
   }
 
+  /**
+   * Redacted import with dry-run diff and explicit apply (#9120). The literal {@code import}
+   * segment is a POST-only path and cannot collide with the {@code GET /{key}} or {@code POST
+   * /{key}/rollback} templates. Admin only: the adaptor runs the fail-closed RBAC check before the
+   * payload is parsed, so a non-Admin caller always receives 403. {@code dryRun} defaults to
+   * {@code true} (preview only, no file writes); set {@code dryRun=false} to apply valid changes
+   * after a timestamped backup. Secrets are never echoed: masked secret sentinels are skipped and
+   * all row values are masked.
+   */
+  @POST
+  @Path("/import")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Import a redacted configuration catalog JSON (dry-run diff, then apply)",
+      description =
+          "Admin only. Accepts a redacted export payload {schemaVersion, entries} plus dryRun"
+              + " (default true). Every key is validated against the catalog and diffed into"
+              + " typed rows (key, sourceFile, currentValue, proposedValue, status,"
+              + " restartRequired, validationError). dryRun=true never modifies backing files."
+              + " dryRun=false rejects invalid payloads with 400 (nothing written), skips masked"
+              + " secret sentinels so stored secrets are never overwritten, takes a timestamped"
+              + " backup of each touched source file, applies atomically, audits masked changes,"
+              + " and records restart-required keys as pending restart. Non-Admin callers get 403.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK (diff rows, or applied result when dryRun=false)",
+            content =
+                @Content(
+                    schema = @Schema(implementation = ConfigurationCatalogImportResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid payload or invalid entries"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Import failed")
+      })
+  public ConfigurationCatalogImportResult importCatalog(ConfigurationCatalogImportRequest request) {
+    try {
+      ConfigurationCatalogImportResult result = requireAdaptor().importEntries(request);
+      if (result == null) {
+        throw new WebApplicationException(
+            "Configuration import returned no result", Response.Status.INTERNAL_SERVER_ERROR);
+      }
+      if (result.getRows() == null) {
+        result.setRows(List.of());
+      }
+      if (result.getRestartRequiredKeys() == null) {
+        result.setRestartRequiredKeys(List.of());
+      }
+      if (result.getBackupFileNames() == null) {
+        result.setBackupFileNames(List.of());
+      }
+      return result;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   @GET
   @Path("/{key}")
   @Produces({MediaType.APPLICATION_JSON})

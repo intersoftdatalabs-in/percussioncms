@@ -53,6 +53,46 @@ export type ConfigurationCatalogExport = {
   entries: ConfigurationCatalogEntry[];
 };
 
+/** Import row status values emitted by {@code POST /configcatalog/import} (#9120). */
+export const CONFIG_CATALOG_IMPORT_STATUS_CHANGED = "CHANGED";
+export const CONFIG_CATALOG_IMPORT_STATUS_UNCHANGED = "UNCHANGED";
+export const CONFIG_CATALOG_IMPORT_STATUS_INVALID = "INVALID";
+export const CONFIG_CATALOG_IMPORT_STATUS_SKIPPED_SECRET = "SKIPPED_SECRET";
+export const CONFIG_CATALOG_IMPORT_STATUS_UNKNOWN_KEY = "UNKNOWN_KEY";
+
+/** One per-key diff/validation row from {@code POST /configcatalog/import} (#9120). */
+export type ConfigurationCatalogImportRow = {
+  key?: string;
+  sourceFile?: string;
+  currentValue?: string;
+  proposedValue?: string;
+  status?: string;
+  restartRequired?: boolean;
+  validationError?: string;
+};
+
+/** Diff/apply result of {@code POST /configcatalog/import} (#9120). */
+export type ConfigurationCatalogImportResult = {
+  dryRun: boolean;
+  schemaVersion?: string;
+  applied: boolean;
+  changedCount: number;
+  unchangedCount: number;
+  invalidCount: number;
+  skippedCount: number;
+  appliedCount: number;
+  restartRequiredKeys: string[];
+  backupFileNames: string[];
+  rows: ConfigurationCatalogImportRow[];
+};
+
+/** Export-shaped import payload: entries carry the proposed value in {@code currentValue}. */
+export type ConfigurationCatalogImportPayload = {
+  schemaVersion?: string;
+  exportedAt?: string;
+  entries: Array<Pick<ConfigurationCatalogEntry, "key" | "currentValue">>;
+};
+
 /** Thrown when the caller lacks Admin/Designer read access (HTTP 403). */
 export class ConfigurationCatalogForbiddenError extends Error {
   readonly status = 403;
@@ -334,6 +374,179 @@ export async function exportRedactedConfigurationCatalog(
   const json = buildConfigurationCatalogExportJson(payload);
   downloadConfigurationCatalogExportJson(json);
   return { filename: CONFIG_CATALOG_EXPORT_FILENAME, json, payload };
+}
+
+/** Coerce one wire row of the import result (never throws on junk). */
+function asConfigurationCatalogImportRow(
+  value: unknown,
+): ConfigurationCatalogImportRow | undefined {
+  const body = asRecord(value);
+  if (!body) {
+    return undefined;
+  }
+  return {
+    key: textField(body.key),
+    sourceFile: textField(body.sourceFile),
+    currentValue: textField(body.currentValue),
+    proposedValue: textField(body.proposedValue),
+    status: textField(body.status),
+    restartRequired: boolField(body.restartRequired),
+    validationError: textField(body.validationError),
+  };
+}
+
+function numberField(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return undefined;
+}
+
+function stringList(value: unknown): string[] {
+  // CXF/Jackson can unwrap a single-element list to a scalar string; tolerate both shapes.
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  return Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === "string")
+    : [];
+}
+
+/**
+ * Coerce a wire payload to the import result (never throws on junk). Tolerates the CXF/Jackson
+ * root wrap ({@code ConfigurationCatalogImportResult}); summary counts fall back to derived row
+ * counts when omitted.
+ */
+export function asConfigurationCatalogImportResult(
+  value: unknown,
+): ConfigurationCatalogImportResult {
+  const rec = asRecord(value);
+  const inner =
+    (rec &&
+      (asRecord(rec.ConfigurationCatalogImportResult) ??
+        asRecord(rec.configurationCatalogImportResult))) ??
+    rec;
+  const rawRowsValue = inner?.rows;
+  const rawRows = Array.isArray(rawRowsValue)
+    ? rawRowsValue
+    : rawRowsValue != null && typeof rawRowsValue === "object"
+      ? [rawRowsValue]
+      : [];
+  const rows = rawRows
+    .map(asConfigurationCatalogImportRow)
+    .filter((r): r is ConfigurationCatalogImportRow => r != null);
+  const countStatus = (status: string) =>
+    rows.filter((r) => r.status === status).length;
+  const dryRun = inner ? boolField(inner.dryRun) ?? false : false;
+  const changedCount =
+    (inner && numberField(inner.changedCount)) ??
+    countStatus(CONFIG_CATALOG_IMPORT_STATUS_CHANGED);
+  const invalidCount =
+    (inner && numberField(inner.invalidCount)) ??
+    countStatus(CONFIG_CATALOG_IMPORT_STATUS_INVALID) +
+      countStatus(CONFIG_CATALOG_IMPORT_STATUS_UNKNOWN_KEY);
+  return {
+    dryRun,
+    schemaVersion: inner ? textField(inner.schemaVersion) : undefined,
+    applied: (inner && boolField(inner.applied)) ?? false,
+    changedCount,
+    unchangedCount:
+      (inner && numberField(inner.unchangedCount)) ??
+      countStatus(CONFIG_CATALOG_IMPORT_STATUS_UNCHANGED),
+    invalidCount,
+    skippedCount:
+      (inner && numberField(inner.skippedCount)) ??
+      countStatus(CONFIG_CATALOG_IMPORT_STATUS_SKIPPED_SECRET),
+    appliedCount: (inner && numberField(inner.appliedCount)) ?? 0,
+    restartRequiredKeys: inner ? stringList(inner.restartRequiredKeys) : [],
+    backupFileNames: inner ? stringList(inner.backupFileNames) : [],
+    rows,
+  };
+}
+
+/**
+ * Parse pasted/uploaded export JSON into the import payload (#9120). Accepts the redacted export
+ * envelope shape (bare or CXF root-wrapped); rejects malformed JSON, non-object payloads, payloads
+ * without an {@code entries} array, and entries missing a key with a validation error. Entries are
+ * coerced through {@link asConfigurationCatalogEntry} so a secret raw value is re-masked
+ * defense-in-depth before it can be proposed back to the server.
+ */
+export function parseConfigurationCatalogImportJson(
+  text: string,
+): ConfigurationCatalogImportPayload {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new ConfigurationCatalogValidationError("Import payload is not valid JSON");
+  }
+  const rec = asRecord(parsed);
+  if (!rec) {
+    throw new ConfigurationCatalogValidationError("Import payload must be a JSON object");
+  }
+  const inner =
+    asRecord(rec.ConfigurationCatalogExport) ??
+    asRecord(rec.configurationCatalogExport) ??
+    rec;
+  if (!Array.isArray(inner.entries)) {
+    throw new ConfigurationCatalogValidationError(
+      "Import payload must include an entries array",
+    );
+  }
+  const entries: Array<Pick<ConfigurationCatalogEntry, "key" | "currentValue">> = [];
+  for (const raw of inner.entries) {
+    const entry = asConfigurationCatalogEntry(raw);
+    if (!entry?.key) {
+      throw new ConfigurationCatalogValidationError(
+        "Import payload contains an entry without a key",
+      );
+    }
+    entries.push({ key: entry.key, currentValue: entry.currentValue });
+  }
+  return {
+    schemaVersion: textField(inner.schemaVersion),
+    exportedAt: textField(inner.exportedAt),
+    entries,
+  };
+}
+
+/**
+ * Import a redacted configuration snapshot (#9120):
+ * {@code POST /services/configcatalog/import} with the export-shaped entries and a {@code dryRun}
+ * flag. Admin required server-side (403 → {@link ConfigurationCatalogForbiddenError}). With
+ * {@code dryRun=true} the server returns typed per-key diff/validation rows and never modifies
+ * files; with {@code dryRun=false} it applies valid changes atomically (invalid payloads are 400 →
+ * {@link ConfigurationCatalogValidationError}). Masked secret sentinels are skipped server-side.
+ */
+export async function importConfigurationCatalog(
+  payload: ConfigurationCatalogImportPayload,
+  dryRun: boolean,
+): Promise<ConfigurationCatalogImportResult> {
+  const request = {
+    schemaVersion: payload.schemaVersion ?? CONFIG_CATALOG_EXPORT_SCHEMA_VERSION,
+    ...(payload.exportedAt ? { exportedAt: payload.exportedAt } : {}),
+    dryRun,
+    entries: (payload.entries ?? []).map((e) => ({
+      key: e.key,
+      currentValue: e.currentValue ?? null,
+    })),
+  };
+  try {
+    // Root-wrapped body: CXF/Jackson UNWRAP_ROOT_VALUE binding expects the @XmlRootElement name.
+    const wire = await post<unknown>(`${PATHS.CONFIG_CATALOG}/import`, {
+      ConfigurationCatalogImportRequest: request,
+    });
+    return asConfigurationCatalogImportResult(wire);
+  } catch (err) {
+    rethrowMapped(err);
+  }
 }
 
 /** Inspect one catalog entry by exact key (e.g. {@code bindPort}, {@code auth.mail.password}). */

@@ -22,10 +22,13 @@ import {
   ConfigurationCatalogValidationError,
   exportRedactedConfigurationCatalog,
   getConfigurationCatalogEntry,
+  importConfigurationCatalog,
   listConfigurationCatalog,
+  parseConfigurationCatalogImportJson,
   rollbackConfigurationCatalogEntry,
   updateConfigurationCatalogEntry,
   type ConfigurationCatalogEntry,
+  type ConfigurationCatalogImportResult,
 } from "../../api/configcatalog";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import { message } from "../../i18n/message";
@@ -150,6 +153,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportSuccess, setExportSuccess] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importResult, setImportResult] = useState<ConfigurationCatalogImportResult | null>(null);
+  const [importPreviewing, setImportPreviewing] = useState(false);
+  const [importApplying, setImportApplying] = useState(false);
+  const [importConfirming, setImportConfirming] = useState(false);
+  const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [pendingRestartKeys, setPendingRestartKeys] = useState<string[]>([]);
 
   const load = useCallback(async () => {
@@ -302,6 +313,119 @@ export const ConfigurationCatalogSection: React.FC = () => {
       setExporting(false);
     }
   }, [query, category, sourceFile]);
+
+  const resetImportState = useCallback(() => {
+    setImportText("");
+    setImportError(null);
+    setImportResult(null);
+    setImportConfirming(false);
+    setImportSuccess(null);
+  }, []);
+
+  const toggleImport = useCallback(() => {
+    setImportOpen((prev) => {
+      if (prev) {
+        resetImportState();
+      }
+      return !prev;
+    });
+  }, [resetImportState]);
+
+  const handleImportTextChange = useCallback((value: string) => {
+    setImportText(value);
+    // Any edit to the pasted payload invalidates the previous dry-run diff; the admin must
+    // preview again before the apply button can appear.
+    setImportResult(null);
+    setImportConfirming(false);
+    setImportSuccess(null);
+    setImportError(null);
+  }, []);
+
+  const handleImportFile = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) {
+      return;
+    }
+    try {
+      const text = await file.text();
+      setImportText(text);
+      setImportError(null);
+      setImportResult(null);
+      setImportConfirming(false);
+      setImportSuccess(null);
+    } catch {
+      setImportError(message(ADMIN_MSG.CONFIG_IMPORT_ERROR));
+    }
+  }, []);
+
+  // Import preview (#9120): parse the pasted/uploaded export JSON client-side, then ask the
+  // server for a dry-run diff (dryRun=true). No backing file is touched by a preview.
+  const previewImport = useCallback(async () => {
+    setImportPreviewing(true);
+    setImportError(null);
+    setImportSuccess(null);
+    setImportConfirming(false);
+    try {
+      const payload = parseConfigurationCatalogImportJson(importText);
+      const result = await importConfigurationCatalog(payload, true);
+      setImportResult(result);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      setImportResult(null);
+      if (err instanceof ConfigurationCatalogValidationError) {
+        setImportError(err.message);
+      } else if (err instanceof ConfigurationCatalogForbiddenError) {
+        setImportError(message(ADMIN_MSG.CONFIG_EDIT_FORBIDDEN));
+      } else {
+        setImportError(formatApiError(err, message(ADMIN_MSG.CONFIG_IMPORT_ERROR)));
+      }
+    } finally {
+      setImportPreviewing(false);
+    }
+  }, [importText]);
+
+  // Apply (#9120): explicit second confirmation; sends dryRun=false so the server rejects
+  // invalid payloads, skips masked secret sentinels, backs up, and applies atomically.
+  const applyImport = useCallback(async () => {
+    setImportApplying(true);
+    setImportError(null);
+    setImportSuccess(null);
+    try {
+      const payload = parseConfigurationCatalogImportJson(importText);
+      const result = await importConfigurationCatalog(payload, false);
+      setImportResult(result);
+      setImportConfirming(false);
+      setImportSuccess(message(ADMIN_MSG.CONFIG_IMPORT_APPLIED, [result.appliedCount]));
+      await load();
+      if (result.restartRequiredKeys.length > 0) {
+        setPendingRestartKeys((prev) => {
+          const next = [...prev];
+          for (const key of result.restartRequiredKeys) {
+            if (!next.includes(key)) {
+              next.push(key);
+            }
+          }
+          return next;
+        });
+      }
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      setImportConfirming(false);
+      if (err instanceof ConfigurationCatalogValidationError) {
+        setImportError(err.message);
+      } else if (err instanceof ConfigurationCatalogForbiddenError) {
+        setImportError(message(ADMIN_MSG.CONFIG_EDIT_FORBIDDEN));
+      } else {
+        setImportError(formatApiError(err, message(ADMIN_MSG.CONFIG_IMPORT_ERROR)));
+      }
+    } finally {
+      setImportApplying(false);
+    }
+  }, [importText, load]);
 
   const rollbackEdit = useCallback(async () => {
     if (!selected?.key) {
@@ -483,7 +607,223 @@ export const ConfigurationCatalogSection: React.FC = () => {
         >
           {exporting ? message(ADMIN_MSG.CONFIG_EXPORTING) : message(ADMIN_MSG.CONFIG_EXPORT)}
         </button>
+        <button
+          type="button"
+          data-testid="config-import-button"
+          style={buttonStyle}
+          aria-expanded={importOpen}
+          onClick={toggleImport}
+        >
+          {message(ADMIN_MSG.CONFIG_IMPORT)}
+        </button>
       </form>
+
+      {importOpen && (
+        <section
+          aria-labelledby="config-import-heading"
+          data-testid="config-import-panel"
+          style={{
+            marginBottom: 12,
+            border: "1px solid #e2e8f0",
+            borderRadius: 8,
+            padding: 12,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <h3 id="config-import-heading" style={{ margin: 0 }}>
+              {message(ADMIN_MSG.CONFIG_IMPORT_TITLE)}
+            </h3>
+            <button
+              type="button"
+              data-testid="config-import-close"
+              style={buttonStyle}
+              disabled={importPreviewing || importApplying}
+              onClick={toggleImport}
+            >
+              {message(ADMIN_MSG.CONFIG_IMPORT_CLOSE)}
+            </button>
+          </div>
+          <p style={{ color: "#475569" }}>{message(ADMIN_MSG.CONFIG_IMPORT_HINT)}</p>
+          <div style={{ marginBottom: 8 }}>
+            <label htmlFor="perc-config-import-file" style={{ display: "block", fontSize: 12 }}>
+              {message(ADMIN_MSG.CONFIG_IMPORT_FILE_LABEL)}
+            </label>
+            <input
+              id="perc-config-import-file"
+              data-testid="config-import-file"
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleImportFile(e)}
+              disabled={importPreviewing || importApplying}
+            />
+          </div>
+          <label htmlFor="perc-config-import-text" style={{ display: "block", fontSize: 12 }}>
+            {message(ADMIN_MSG.CONFIG_IMPORT_PASTE_LABEL)}
+          </label>
+          <textarea
+            id="perc-config-import-text"
+            data-testid="config-import-textarea"
+            value={importText}
+            onChange={(e) => handleImportTextChange(e.target.value)}
+            placeholder={message(ADMIN_MSG.CONFIG_IMPORT_PLACEHOLDER)}
+            rows={6}
+            disabled={importPreviewing || importApplying}
+            style={{
+              width: "100%",
+              boxSizing: "border-box",
+              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+              fontSize: 12,
+              padding: 8,
+              border: "1px solid #cbd5e1",
+              borderRadius: 6,
+            }}
+          />
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+            <button
+              type="button"
+              data-testid="config-import-preview-button"
+              style={buttonStyle}
+              disabled={importPreviewing || importApplying || importText.trim() === ""}
+              onClick={() => void previewImport()}
+            >
+              {importPreviewing
+                ? message(ADMIN_MSG.CONFIG_IMPORT_PREVIEWING)
+                : message(ADMIN_MSG.CONFIG_IMPORT_PREVIEW)}
+            </button>
+            {importResult &&
+              importResult.dryRun &&
+              importResult.changedCount > 0 &&
+              importResult.invalidCount === 0 &&
+              !importConfirming && (
+                <button
+                  type="button"
+                  data-testid="config-import-apply-button"
+                  style={buttonStyle}
+                  disabled={importApplying || importPreviewing}
+                  onClick={() => setImportConfirming(true)}
+                >
+                  {message(ADMIN_MSG.CONFIG_IMPORT_APPLY)}
+                </button>
+              )}
+            {importConfirming && (
+              <>
+                <button
+                  type="button"
+                  data-testid="config-import-confirm-button"
+                  style={buttonStyle}
+                  disabled={importApplying}
+                  onClick={() => void applyImport()}
+                >
+                  {importApplying
+                    ? message(ADMIN_MSG.CONFIG_IMPORT_APPLYING)
+                    : message(ADMIN_MSG.CONFIG_IMPORT_CONFIRM)}
+                </button>
+                <button
+                  type="button"
+                  data-testid="config-import-cancel-button"
+                  style={buttonStyle}
+                  disabled={importApplying}
+                  onClick={() => setImportConfirming(false)}
+                >
+                  {message(ADMIN_MSG.CONFIG_IMPORT_CANCEL)}
+                </button>
+              </>
+            )}
+          </div>
+          {importConfirming && (
+            <p data-testid="config-import-confirm-hint" style={{ color: "#92400e" }}>
+              {message(ADMIN_MSG.CONFIG_IMPORT_CONFIRM_HINT)}
+            </p>
+          )}
+          {importError && (
+            <p role="alert" data-testid="config-import-error" style={{ color: "#b91c1c" }}>
+              {importError}
+            </p>
+          )}
+          {importSuccess && (
+            <p role="status" data-testid="config-import-success" style={{ color: "#15803d" }}>
+              {importSuccess}
+            </p>
+          )}
+          {importResult && (
+            <>
+              <p data-testid="config-import-summary" style={{ color: "#334155" }}>
+                {message(ADMIN_MSG.CONFIG_IMPORT_SUMMARY, [
+                  importResult.changedCount,
+                  importResult.unchangedCount,
+                  importResult.invalidCount,
+                  importResult.skippedCount,
+                ])}
+              </p>
+              {importResult.rows.length === 0 ? (
+                <p data-testid="config-import-no-rows">
+                  {message(ADMIN_MSG.CONFIG_IMPORT_NO_ROWS)}
+                </p>
+              ) : (
+                <div style={{ overflowX: "auto" }}>
+                  <table
+                    data-testid="config-import-diff-table"
+                    style={{ borderCollapse: "collapse", width: "100%" }}
+                  >
+                    <thead>
+                      <tr>
+                        <th style={thStyle}>{message(ADMIN_MSG.CONFIG_IMPORT_COL_KEY)}</th>
+                        <th style={thStyle}>{message(ADMIN_MSG.CONFIG_IMPORT_COL_SOURCE)}</th>
+                        <th style={thStyle}>{message(ADMIN_MSG.CONFIG_IMPORT_COL_CURRENT)}</th>
+                        <th style={thStyle}>{message(ADMIN_MSG.CONFIG_IMPORT_COL_PROPOSED)}</th>
+                        <th style={thStyle}>{message(ADMIN_MSG.CONFIG_IMPORT_COL_STATUS)}</th>
+                        <th style={thStyle}>{message(ADMIN_MSG.CONFIG_IMPORT_COL_RESTART)}</th>
+                        <th style={thStyle}>{message(ADMIN_MSG.CONFIG_IMPORT_COL_ERROR)}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {importResult.rows.map((row, index) => {
+                        const key = row.key ?? `row-${index}`;
+                        return (
+                          <tr key={`${key}-${index}`} data-testid={`config-import-row-${key}`}>
+                            <td style={tdStyle}>{row.key ?? ""}</td>
+                            <td style={tdStyle}>{row.sourceFile ?? ""}</td>
+                            <td style={tdStyle} data-testid={`config-import-current-${key}`}>
+                              {row.currentValue ?? message(ADMIN_MSG.CONFIG_NOT_SET)}
+                            </td>
+                            <td style={tdStyle} data-testid={`config-import-proposed-${key}`}>
+                              {row.proposedValue ?? message(ADMIN_MSG.CONFIG_NOT_SET)}
+                            </td>
+                            <td style={tdStyle} data-testid={`config-import-status-${key}`}>
+                              {row.status ?? ""}
+                            </td>
+                            <td style={tdStyle}>
+                              {row.restartRequired
+                                ? message(ADMIN_MSG.CONFIG_RESTART_REQUIRED)
+                                : message(ADMIN_MSG.CONFIG_RESTART_NOT_REQUIRED)}
+                            </td>
+                            <td style={tdStyle} data-testid={`config-import-validation-${key}`}>
+                              {row.validationError ?? ""}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {importResult.backupFileNames.length > 0 && (
+                <p data-testid="config-import-backups" style={{ color: "#475569", fontSize: 12 }}>
+                  {message(ADMIN_MSG.CONFIG_IMPORT_BACKUPS, [
+                    importResult.backupFileNames.join(", "),
+                  ])}
+                </p>
+              )}
+            </>
+          )}
+        </section>
+      )}
 
       {exportError && (
         <p role="alert" data-testid="config-export-error" style={{ color: "#b91c1c" }}>
