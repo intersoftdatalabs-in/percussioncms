@@ -105,6 +105,13 @@ async function deletePasskey(page, label) {
     .filter({ hasText: label });
   await expect(row).toBeVisible({ timeout: 20_000 });
   await row.locator('[data-testid^="perc-profile-passkey-delete-"]').click();
+  // #8983 added an inline delete confirmation before the step-up prompt;
+  // confirm it so the delete request actually reaches the server.
+  const confirmBtn = row.locator(
+    '[data-testid^="perc-profile-passkey-delete-confirm-"]',
+  );
+  await expect(confirmBtn).toBeVisible({ timeout: 10_000 });
+  await confirmBtn.click();
   const stepUpBtn = page.getByTestId("perc-profile-passkeys-stepup-passkey");
   const stepUpVisible = await stepUpBtn
     .waitFor({ state: "visible", timeout: 5_000 })
