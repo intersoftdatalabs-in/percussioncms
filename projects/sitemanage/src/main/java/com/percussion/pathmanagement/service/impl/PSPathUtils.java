@@ -458,12 +458,19 @@ public class PSPathUtils {
 
     if (StringUtils.isBlank(folderPath)) return null;
 
-    folderPath =
-        folderPath.indexOf("/") != -1
-            ? folderPath.substring(folderPath.indexOf("/") + 1, folderPath.lastIndexOf("/"))
-            : folderPath;
-
-    return folderPath;
+    int firstSlash = folderPath.indexOf("/");
+    if (firstSlash == -1) {
+      return folderPath;
+    }
+    int lastSlash = folderPath.lastIndexOf("/");
+    // Single segment below the site (for example a page directly in the
+    // site's Pages folder, no trailing slash): the segment after the site
+    // name is the whole result. The previous substring(first+1, last) form
+    // threw StringIndexOutOfBounds here because first == last (#9099).
+    if (firstSlash == lastSlash) {
+      return folderPath.substring(firstSlash + 1);
+    }
+    return folderPath.substring(firstSlash + 1, lastSlash);
   }
 
   /**

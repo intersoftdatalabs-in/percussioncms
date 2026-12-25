@@ -42,6 +42,17 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, loginAsEditor, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
 
+/**
+ * Captured layout-style-overrides PUT bodies are root-wrapped
+ * ({PageLayoutStyleOverrides:{body/head}}) since the #9099 client fix (the
+ * CXF/JAXB binder on /rest/pages rejects flat bodies live). Unwrap tolerantly
+ * so assertions read the logical payload either way.
+ */
+function unwrapOverridesPut(raw) {
+  const parsed = JSON.parse(raw);
+  return parsed?.PageLayoutStyleOverrides || parsed;
+}
+
 function assemblySpaUrl(baseUrl, query = "") {
   const root = String(baseUrl || "").replace(/\/$/, "");
   const q = query.startsWith("?") ? query : query ? `?${query}` : "";
@@ -309,7 +320,7 @@ async function installAssemblyRoutes(page) {
     }
     const raw = route.request().postData() || "";
     pagePuts.push(raw);
-    const payload = JSON.parse(raw);
+    const payload = unwrapOverridesPut(raw);
     if (typeof payload.head === "string") {
       savedHead = payload.head;
     }
@@ -672,7 +683,7 @@ test.describe("assembly host editor modes and unified session", () => {
         page.locator('[data-testid="assembly-layout-override-notice"]'),
       ).toContainText(/saved/i, { timeout: 10_000 });
       expect(pagePuts).toHaveLength(1);
-      const layoutPut = JSON.parse(pagePuts[0]);
+      const layoutPut = unwrapOverridesPut(pagePuts[0]);
       expect(layoutPut.head).toBeUndefined();
       const mainRegion = layoutPut.body.find((r) => r.name === "Main");
       const headerRegion = layoutPut.body.find((r) => r.name === "Header");
@@ -693,7 +704,7 @@ test.describe("assembly host editor modes and unified session", () => {
         page.locator('[data-testid="assembly-style-notice"]'),
       ).toContainText(/saved/i, { timeout: 10_000 });
       expect(pagePuts).toHaveLength(2);
-      const stylePut = JSON.parse(pagePuts[1]);
+      const stylePut = unwrapOverridesPut(pagePuts[1]);
       expect(stylePut.body).toBeUndefined();
       expect(stylePut.head).toContain("data-perc-page-css-override");
       expect(stylePut.head).toContain(".hero { color: red; }");
@@ -897,7 +908,7 @@ test.describe("assembly host editor modes and unified session", () => {
       await expect(
         page.locator('[data-testid="assembly-layout-override-notice"]'),
       ).toContainText(/saved/i, { timeout: 10_000 });
-      const saved = JSON.parse(pagePuts[pagePuts.length - 1]);
+      const saved = unwrapOverridesPut(pagePuts[pagePuts.length - 1]);
       const mainRegion = saved.body.find((r) => r.name === "Main");
       const placed = mainRegion.widgets.find((w) => w.name === "hero.jpg");
       expect(placed.scope).toBe("shared");
@@ -965,7 +976,7 @@ test.describe("assembly host author layout/style overrides (non-admin)", () => {
         page.locator('[data-testid="assembly-layout-override-notice"]'),
       ).toContainText(/saved/i, { timeout: 10_000 });
       expect(pagePuts).toHaveLength(1);
-      const layoutPut = JSON.parse(pagePuts[0]);
+      const layoutPut = unwrapOverridesPut(pagePuts[0]);
       expect(layoutPut.head).toBeUndefined();
       expect(
         layoutPut.body
@@ -991,7 +1002,7 @@ test.describe("assembly host author layout/style overrides (non-admin)", () => {
         page.locator('[data-testid="assembly-style-notice"]'),
       ).toContainText(/saved/i, { timeout: 10_000 });
       expect(pagePuts).toHaveLength(2);
-      const stylePut = JSON.parse(pagePuts[1]);
+      const stylePut = unwrapOverridesPut(pagePuts[1]);
       expect(stylePut.body).toBeUndefined();
       expect(stylePut.head).toContain("data-perc-page-css-override");
       expect(stylePut.head).toContain(".hero { color: red; }");
