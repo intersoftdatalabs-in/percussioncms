@@ -20,6 +20,7 @@ import type { PageRegionWire } from "../../../main/ts/api/pages/pagesApi";
 import {
   addPageRegionWidget,
   applyPageCssOverrideToHead,
+  compatibleWidgetOptionForAsset,
   extractPageCssOverride,
   isPageRegionLocked,
   isPageWidgetLocked,
@@ -28,8 +29,10 @@ import {
   pageRegionsDirty,
   pageRegionsForStylePreview,
   pageStyleDirty,
+  placeSharedAssetWidget,
   removePageRegionWidget,
   uniquePageWidgetName,
+  widgetAssetScope,
 } from "../../../main/ts/assembly/pageLayoutOverrides";
 
 function regions(): PageRegionWire[] {
@@ -301,5 +304,103 @@ describe("pageLayoutOverrides style head block (#8967 T015)", () => {
       { regionId: "Header", cssClass: "", depth: 0 },
       { regionId: "Main", cssClass: "", depth: 0 },
     ]);
+  });
+});
+
+describe("pageLayoutOverrides widget asset scope + shared placement (#8969 T019-T020)", () => {
+  const imageOption = { id: "imgDef", name: "Image", type: "image" };
+  const textOption = { id: "textDef", name: "Rich Text", type: "richtext" };
+  const imagePayload = {
+    assetId: "99-101-5",
+    assetPath: "Assets/SiteA/hero.jpg",
+    name: "hero.jpg",
+    type: "percImageAsset",
+  };
+
+  it("derives scope from the server scope field first (case-insensitive)", () => {
+    expect(widgetAssetScope({ scope: "shared", asset: {} })).toBe("shared");
+    expect(widgetAssetScope({ scope: "LOCAL", asset: { name: "x" } })).toBe("local");
+  });
+
+  it("derives shared from an Assets folder path and local from any other asset", () => {
+    expect(
+      widgetAssetScope({
+        asset: { name: "hero.jpg", folderPath: "Assets/SiteA" },
+      }),
+    ).toBe("shared");
+    expect(
+      widgetAssetScope({ asset: { fields: [{ name: "text", value: "hi" }] } }),
+    ).toBe("local");
+  });
+
+  it("returns null scope for widgets without an asset", () => {
+    expect(widgetAssetScope({ name: "Nav", type: "nav" })).toBeNull();
+    expect(widgetAssetScope({ asset: {} })).toBeNull();
+    expect(widgetAssetScope({ asset: null })).toBeNull();
+  });
+
+  it("matches catalog options by asset content type token", () => {
+    expect(
+      compatibleWidgetOptionForAsset(imagePayload, [textOption, imageOption])?.id,
+    ).toBe("imgDef");
+    expect(
+      compatibleWidgetOptionForAsset(
+        { ...imagePayload, type: "percRichTextAsset" },
+        [textOption, imageOption],
+      )?.id,
+    ).toBe("textDef");
+    expect(
+      compatibleWidgetOptionForAsset({ ...imagePayload, type: undefined }, [imageOption]),
+    ).toBeNull();
+    expect(compatibleWidgetOptionForAsset(imagePayload, [textOption])).toBeNull();
+  });
+
+  it("places a shared asset widget with shared asset wire into an unlocked region", () => {
+    const before = regions();
+    const result = placeSharedAssetWidget(before, "Main", imagePayload, [
+      textOption,
+      imageOption,
+    ]);
+    expect(result.placed).toBe(true);
+    expect(result.regions).not.toBe(before);
+    const main = result.regions.find((row) => row.name === "Main");
+    const placedWidget = main?.widgets[main.widgets.length - 1];
+    expect(placedWidget?.name).toBe("hero.jpg");
+    expect(placedWidget?.type).toBe("imgDef");
+    expect(placedWidget?.scope).toBe("shared");
+    expect(widgetAssetScope(placedWidget!)).toBe("shared");
+    expect(placedWidget?.asset).toMatchObject({
+      id: "99-101-5",
+      name: "hero.jpg",
+      folderPath: "Assets/SiteA",
+    });
+    // Placement is a working-copy edit: dirty detection sees the new widget.
+    expect(pageRegionsDirty(before, result.regions)).toBe(true);
+  });
+
+  it("refuses placement into locked regions and for incompatible assets", () => {
+    const before = regions();
+    expect(placeSharedAssetWidget(before, "Header", imagePayload, [imageOption])).toEqual({
+      regions: before,
+      placed: false,
+    });
+    expect(placeSharedAssetWidget(before, "Main", imagePayload, [textOption])).toEqual({
+      regions: before,
+      placed: false,
+    });
+    expect(placeSharedAssetWidget(before, "Nope", imagePayload, [imageOption]).placed).toBe(
+      false,
+    );
+  });
+
+  it("uniquifies names when placing the same shared asset twice", () => {
+    const once = placeSharedAssetWidget(regions(), "Main", imagePayload, [imageOption]);
+    const twice = placeSharedAssetWidget(once.regions, "Main", imagePayload, [imageOption]);
+    const names =
+      twice.regions
+        .find((row) => row.name === "Main")
+        ?.widgets.map((widget) => widget.name) ?? [];
+    expect(names).toContain("hero.jpg");
+    expect(names).toContain("hero.jpg 2");
   });
 });

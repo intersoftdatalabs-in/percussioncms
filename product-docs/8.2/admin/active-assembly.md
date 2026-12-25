@@ -117,6 +117,49 @@ switching tabs never loses an unsaved edit):
   constructs is refused with an explanation before anything is saved.
   Clearing the CSS and saving removes the override block.
 
+### Shared and local assets in Layout mode
+
+Widgets on a page can carry one of two kinds of asset, shown as a badge on
+the widget row in **Page regions**:
+
+- **Local asset** — content owned by this page alone, edited inline with
+  the widget. Changing it affects only this page.
+- **Shared asset** — a reusable item under the repository's `Assets/`
+  folders that this widget (and possibly other pages) references. Editing
+  it can affect every page that uses it, so the row offers **Usage** to
+  list the pages and templates referencing the asset first; when a shared
+  asset is used elsewhere the usage drawer warns about the impact.
+
+Two scope actions convert between the kinds. Both require page edit
+permission, refuse while another user has the page checked out (HTTP 409),
+and ask you to save or discard unsaved Layout edits first:
+
+- **Promote** (local assets): enter the shared asset name and folder
+  (for example `Assets/<site>/shared`). The server copies the local asset
+  to that shared location and re-points the widget at the shared copy.
+  Promotion is refused if a shared asset already exists at the target
+  path.
+- **Detach to local** (shared assets): the server copies the shared asset
+  to a new local asset for this widget only. The shared original is left
+  untouched for every other page that uses it.
+
+To place an existing shared asset on the page, drag it from the Content
+Browser / Explorer (rows under `Assets/`) onto an unlocked region, or use
+**Browse shared assets** in the region's add row and pick the asset — the
+keyboard equivalent of the drag. Placement creates an asset-backed widget
+in the region (matched to the asset type, for example an image asset gets
+an image widget) as part of your unsaved Layout edits; **Save layout
+overrides** persists it with the other region changes. Locked template
+regions refuse drops, and assets with no compatible widget are refused
+with an explanation.
+
+API clients use the scoped, author-authorized widget asset operations
+under the public Pages REST resource: `POST
+/rest/pages/{id}/widgets/{widgetId}/asset/promote`, `POST
+/rest/pages/{id}/widgets/{widgetId}/asset/detach`, and `GET
+/rest/pages/{id}/widgets/{widgetId}/asset/usage` (see
+[REST API](id:developer-rest)).
+
 The session strip above the tabs shows **Unsaved changes** (with a count)
 or **No unsaved changes**, and keeps **Save fields** and **Cancel**
 reachable from every mode. **Cancel** discards every unsaved edit and

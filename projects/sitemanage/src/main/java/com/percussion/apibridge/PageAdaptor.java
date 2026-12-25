@@ -33,6 +33,7 @@ import com.percussion.contentmigration.service.IPSContentMigrationService;
 import com.percussion.contentmigration.service.PSContentMigrationException;
 import com.percussion.design.objectstore.PSLocator;
 import com.percussion.design.objectstore.PSRelationship;
+import com.percussion.itemmanagement.data.PSAssetSiteImpact;
 import com.percussion.itemmanagement.data.PSItemStateTransition;
 import com.percussion.itemmanagement.service.IPSItemService;
 import com.percussion.itemmanagement.service.IPSItemWorkflowService;
@@ -78,6 +79,9 @@ import com.percussion.rest.pages.PageLayoutStyleOverrides;
 import com.percussion.rest.pages.Region;
 import com.percussion.rest.pages.SeoInfo;
 import com.percussion.rest.pages.Widget;
+import com.percussion.rest.pages.WidgetAssetPromoteRequest;
+import com.percussion.rest.pages.WidgetAssetScopeChange;
+import com.percussion.rest.pages.WidgetAssetUsage;
 import com.percussion.rest.pages.WorkflowInfo;
 import com.percussion.security.SecureStringUtils;
 import com.percussion.security.error.PSExceptionUtils;
@@ -1431,6 +1435,225 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
         }
       }
     }
+  }
+
+  @Override
+  public WidgetAssetScopeChange promotePageWidgetAsset(
+      URI baseUri, String pageId, String widgetId, WidgetAssetPromoteRequest request)
+      throws BackendException {
+    if (request == null
+        || StringUtils.isBlank(request.getWidgetType())
+        || StringUtils.isBlank(request.getName())
+        || StringUtils.isBlank(request.getFolderPath())) {
+      throw new WebApplicationException(
+          "widgetType, name and folderPath are required to promote a widget asset.",
+          Response.Status.BAD_REQUEST);
+    }
+    long widgetIdLong = parseWidgetId(widgetId);
+    WidgetAssetContext ctx = resolveWidgetAsset(pageId, widgetId, true);
+    if (!ctx.local) {
+      throw new WebApplicationException(
+          "Widget asset on page " + pageId + " is not a local asset.", Response.Status.CONFLICT);
+    }
+    String name = request.getName().trim();
+    String folderPath = request.getFolderPath().trim();
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8969, same as
+    // #9066/#8758) — CMS logical repository path for IPSPathService.find, not an OS filesystem
+    // path; '/' joins folderPath and name in finder form on every platform.
+    String fullPath = folderPath + "/" + name;
+    try {
+      PSPathItem existing = pathService.find(fullPath);
+      if (existing != null) {
+        throw new WebApplicationException(
+            "Cannot promote local asset to shared asset, asset already exists at " + fullPath,
+            Response.Status.CONFLICT);
+      }
+    } catch (IPSPathService.PSPathServiceException | PSDataServiceException e) {
+      // Not found at the target path: promotion may proceed (mirrors updateSharedAsset).
+    }
+    PSAssetWidgetRelationship awRel =
+        new PSAssetWidgetRelationship(pageId, widgetIdLong, request.getWidgetType(), ctx.assetId, 0);
+    String newAssetId;
+    try {
+      newAssetId =
+          assetService.shareLocalContent(name, StringUtils.substringAfter(folderPath, "/"), awRel);
+    } catch (PSDataServiceException e) {
+      throw new BackendException(e.getMessage(), e);
+    }
+    if (StringUtils.isBlank(newAssetId)) {
+      throw new BackendException("Promoting the local asset did not return a shared asset id.");
+    }
+    return buildScopeChange(newAssetId, WidgetAssetScopeChange.SCOPE_SHARED, name, folderPath);
+  }
+
+  @Override
+  public WidgetAssetScopeChange detachPageWidgetAsset(
+      URI baseUri, String pageId, String widgetId, String widgetType) throws BackendException {
+    if (StringUtils.isBlank(widgetType)) {
+      throw new WebApplicationException(
+          "widgetType is required to detach a widget asset.", Response.Status.BAD_REQUEST);
+    }
+    long widgetIdLong = parseWidgetId(widgetId);
+    WidgetAssetContext ctx = resolveWidgetAsset(pageId, widgetId, true);
+    if (ctx.local) {
+      throw new WebApplicationException(
+          "Widget asset on page " + pageId + " is not a shared asset.", Response.Status.CONFLICT);
+    }
+    PSAssetWidgetRelationship awRel =
+        new PSAssetWidgetRelationship(pageId, widgetIdLong, widgetType, ctx.assetId, 0);
+    awRel.setResourceType(PSAssetResourceType.shared);
+    String newAssetId;
+    try {
+      newAssetId = assetService.detachSharedContent(awRel);
+    } catch (PSDataServiceException e) {
+      throw new BackendException(e.getMessage(), e);
+    }
+    if (StringUtils.isBlank(newAssetId)) {
+      throw new BackendException("Detaching the shared asset did not return a local asset id.");
+    }
+    return buildScopeChange(newAssetId, WidgetAssetScopeChange.SCOPE_LOCAL, null, null);
+  }
+
+  @Override
+  public WidgetAssetUsage getPageWidgetAssetUsage(URI baseUri, String pageId, String widgetId)
+      throws BackendException {
+    parseWidgetId(widgetId);
+    WidgetAssetContext ctx = resolveWidgetAsset(pageId, widgetId, false);
+    if (itemService == null) {
+      throw new BackendException("Asset usage service is not available.");
+    }
+    List<PSAssetSiteImpact> impacts = itemService.getAssetSiteImpact(List.of(ctx.assetId));
+    WidgetAssetUsage usage = new WidgetAssetUsage();
+    usage.setAssetId(ctx.assetId);
+    usage.setScope(
+        ctx.local ? WidgetAssetScopeChange.SCOPE_LOCAL : WidgetAssetScopeChange.SCOPE_SHARED);
+    if (impacts != null && !impacts.isEmpty() && impacts.get(0) != null) {
+      PSAssetSiteImpact impact = impacts.get(0);
+      usage.setReferencingPages(usagePageLabels(impact));
+      usage.setReferencingTemplates(usageTemplateLabels(impact));
+    }
+    usage.setUsageCount(
+        usage.getReferencingPages().size() + usage.getReferencingTemplates().size());
+    WidgetAssetScopeChange loaded =
+        buildScopeChange(ctx.assetId, usage.getScope(), null, null);
+    usage.setName(loaded.getName());
+    usage.setFolderPath(loaded.getFolderPath());
+    return usage;
+  }
+
+  /** Referencing page labels for one asset impact (name, falling back to path). */
+  private static List<String> usagePageLabels(PSAssetSiteImpact impact) {
+    List<String> labels = new ArrayList<>();
+    if (impact.getOwnerPages() != null) {
+      for (PSItemProperties owner : impact.getOwnerPages()) {
+        if (owner == null) {
+          continue;
+        }
+        String label = StringUtils.isNotBlank(owner.getName()) ? owner.getName() : owner.getPath();
+        if (StringUtils.isNotBlank(label)) {
+          labels.add(label);
+        }
+      }
+    }
+    return labels;
+  }
+
+  /** Referencing template labels for one asset impact. */
+  private static List<String> usageTemplateLabels(PSAssetSiteImpact impact) {
+    List<String> labels = new ArrayList<>();
+    if (impact.getOwnerTemplates() != null) {
+      for (var owner : impact.getOwnerTemplates()) {
+        if (owner != null && StringUtils.isNotBlank(owner.getName())) {
+          labels.add(owner.getName());
+        }
+      }
+    }
+    return labels;
+  }
+
+  /** Parsed widget asset context: owning page/template plus the widget's asset relationship. */
+  private static class WidgetAssetContext {
+    private final String assetId;
+    private final boolean local;
+
+    private WidgetAssetContext(String assetId, boolean local) {
+      this.assetId = assetId;
+      this.local = local;
+    }
+  }
+
+  private static long parseWidgetId(String widgetId) {
+    if (StringUtils.isBlank(widgetId)) {
+      throw new WebApplicationException("Widget id is required.", Response.Status.BAD_REQUEST);
+    }
+    try {
+      return Long.parseLong(widgetId.trim());
+    } catch (NumberFormatException e) {
+      throw new WebApplicationException(
+          "Widget id must be numeric: " + widgetId, Response.Status.BAD_REQUEST);
+    }
+  }
+
+  /**
+   * Resolves the asset attached to one widget of a page under the same author gate as the
+   * layout/style override contract (assignee/admin; checkout conflict for writes). Missing page
+   * maps to 404 via {@link #loadPageForOverrides}; a widget without an asset maps to 404 too.
+   */
+  private WidgetAssetContext resolveWidgetAsset(String pageId, String widgetId, boolean write)
+      throws BackendException {
+    PSPage psPage = loadPageForOverrides(pageId);
+    checkPageOverridePermission(psPage);
+    if (write) {
+      checkPageOverrideCheckoutConflict(psPage);
+    }
+    PSTemplate template = loadTemplateForOverrides(psPage);
+    Map<String, PSRelationship> assetWidgets = getUsedPageAssets(psPage, template);
+    PSRelationship rel = assetWidgets == null ? null : assetWidgets.get(widgetId);
+    if (rel == null) {
+      throw new WebApplicationException(
+          "No asset is attached to widget " + widgetId + " on page " + pageId,
+          Response.Status.NOT_FOUND);
+    }
+    String assetId = idMapper.getString(rel.getDependent());
+    if (StringUtils.isBlank(assetId)) {
+      throw new WebApplicationException(
+          "No asset is attached to widget " + widgetId + " on page " + pageId,
+          Response.Status.NOT_FOUND);
+    }
+    boolean local =
+        rel.getConfig() != null && "LocalContent".equals(rel.getConfig().getName());
+    return new WidgetAssetContext(assetId, local);
+  }
+
+  /**
+   * Builds the scope-change response, enriching name/type/folder from the persisted asset when
+   * it can be loaded. Enrichment is best-effort: the promote fallback name/folder always
+   * describe the requested target even if the reload races a just-created item.
+   */
+  private WidgetAssetScopeChange buildScopeChange(
+      String assetId, String scope, String fallbackName, String fallbackFolderPath) {
+    WidgetAssetScopeChange change = new WidgetAssetScopeChange();
+    change.setAssetId(assetId);
+    change.setScope(scope);
+    change.setName(fallbackName);
+    change.setFolderPath(fallbackFolderPath);
+    try {
+      PSAsset loaded = assetService.load(assetId);
+      if (loaded != null) {
+        if (StringUtils.isNotBlank(loaded.getName())) {
+          change.setName(loaded.getName());
+        }
+        change.setType(loaded.getType());
+        if (loaded.getFolderPaths() != null && !loaded.getFolderPaths().isEmpty()) {
+          change.setFolderPath(
+              StringUtils.substring(
+                  PSPathUtils.getFinderPath(loaded.getFolderPaths().get(0)), 1));
+        }
+      }
+    } catch (Exception e) {
+      log.debug("Could not load asset {} to enrich scope-change response: {}", assetId, e.getMessage());
+    }
+    return change;
   }
 
   /** Loads the page for the scoped layout/style override contract, mapping missing to 404. */

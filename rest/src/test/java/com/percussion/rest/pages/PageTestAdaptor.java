@@ -118,4 +118,33 @@ public class PageTestAdaptor implements IPageAdaptor {
     }
     return overrides;
   }
+
+  @Override
+  public WidgetAssetScopeChange promotePageWidgetAsset(
+      URI baseUri, String pageId, String widgetId, WidgetAssetPromoteRequest request) {
+    var change = new WidgetAssetScopeChange();
+    change.setAssetId("test-shared-asset");
+    change.setName(request == null ? null : request.getName());
+    change.setFolderPath(request == null ? null : request.getFolderPath());
+    change.setScope(WidgetAssetScopeChange.SCOPE_SHARED);
+    return change;
+  }
+
+  @Override
+  public WidgetAssetScopeChange detachPageWidgetAsset(
+      URI baseUri, String pageId, String widgetId, String widgetType) {
+    var change = new WidgetAssetScopeChange();
+    change.setAssetId("test-local-asset");
+    change.setScope(WidgetAssetScopeChange.SCOPE_LOCAL);
+    return change;
+  }
+
+  @Override
+  public WidgetAssetUsage getPageWidgetAssetUsage(
+      URI baseUri, String pageId, String widgetId) {
+    var usage = new WidgetAssetUsage();
+    usage.setAssetId("test-asset");
+    usage.setScope(WidgetAssetScopeChange.SCOPE_SHARED);
+    return usage;
+  }
 }

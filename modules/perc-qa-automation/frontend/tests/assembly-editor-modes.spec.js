@@ -29,6 +29,10 @@
  * updates, workflow transitions through the shared workflow panel, embedded
  * revision compare, and Publish Now.</p>
  *
+ * <p>Spec 998 T018–T020 (#8969) adds shared vs. local asset badges,
+ * promote/detach, usage impact, and shared-asset drop placement in Layout
+ * mode (route-mocked Pages REST asset operations, stateful scopes).</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -86,6 +90,70 @@ async function installAssemblyRoutes(page) {
   const pagePuts = [];
   const workflowTransitions = [];
   const publishes = [];
+  // Spec 998 Phase 4 (#8969): stateful widget asset scopes so promote /
+  // detach reloads in the host observe the flipped badge.
+  const promoteBodies = [];
+  const detachUrls = [];
+  const assetState = { promoted: false, detached: false };
+  function pageBody() {
+    return [
+      {
+        name: "Header",
+        type: "TEMPLATE",
+        editable: false,
+        widgets: [{ id: "w1", name: "Nav", type: "nav", editable: false }],
+      },
+      {
+        name: "Main",
+        type: "PAGE",
+        editable: true,
+        widgets: [
+          assetState.promoted
+            ? {
+                id: "w2",
+                name: "Hero",
+                type: "hero",
+                editable: true,
+                scope: "shared",
+                asset: {
+                  id: "99",
+                  name: "shared-hero",
+                  folderPath: "Assets/SiteA/shared",
+                },
+              }
+            : {
+                id: "w2",
+                name: "Hero",
+                type: "hero",
+                editable: true,
+                scope: "local",
+                asset: { fields: [{ name: "text", value: "Hero copy" }] },
+              },
+          assetState.detached
+            ? {
+                id: "w3",
+                name: "Text",
+                type: "text",
+                editable: true,
+                scope: "local",
+                asset: { name: "text-local-copy" },
+              }
+            : {
+                id: "w3",
+                name: "Text",
+                type: "text",
+                editable: true,
+                scope: "shared",
+                asset: {
+                  id: "98",
+                  name: "shared-text",
+                  folderPath: "Assets/SiteA",
+                },
+              },
+        ],
+      },
+    ];
+  }
   await page.route("**/services/actions/find/templates/**", async (route) => {
     await route.fulfill({
       status: 200,
@@ -217,23 +285,7 @@ async function installAssemblyRoutes(page) {
           afterStart: "",
           beforeClose: "",
         },
-        body: [
-          {
-            name: "Header",
-            type: "TEMPLATE",
-            editable: false,
-            widgets: [{ id: "w1", name: "Nav", type: "nav", editable: false }],
-          },
-          {
-            name: "Main",
-            type: "PAGE",
-            editable: true,
-            widgets: [
-              { id: "w2", name: "Hero", type: "hero", editable: true },
-              { id: "w3", name: "Text", type: "text", editable: true },
-            ],
-          },
-        ],
+        body: pageBody(),
       }),
     });
   });
@@ -248,8 +300,61 @@ async function installAssemblyRoutes(page) {
   await page.route("**/pagemanagement/template/Generic**", async (route) => {
     await route.fulfill({ status: 404, body: "{}" });
   });
+  // Widget catalog now serves real options (image + richtext) so shared
+  // asset placement compatibility can resolve a definition in the drop test.
   await page.route("**/pagemanagement/widget**", async (route) => {
-    await route.fulfill({ status: 404, body: "{}" });
+    await route.fulfill({
+      status: 200,
+      contentType: "text/xml",
+      body:
+        "<WidgetSummaryList>" +
+        "<WidgetSummary><id>img-def</id><name>Image</name><label>Image</label><type>image</type></WidgetSummary>" +
+        "<WidgetSummary><id>text-def</id><name>Rich Text</name><label>Rich Text</label><type>richtext</type></WidgetSummary>" +
+        "</WidgetSummaryList>",
+    });
+  });
+  // Spec 998 Phase 4 (#8969): widget asset promote/detach/usage operations.
+  await page.route("**/rest/pages/42/widgets/w2/asset/promote", async (route) => {
+    promoteBodies.push(route.request().postData() || "");
+    assetState.promoted = true;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        assetId: "99",
+        name: "shared-hero",
+        folderPath: "Assets/SiteA/shared",
+        scope: "shared",
+      }),
+    });
+  });
+  await page.route("**/rest/pages/42/widgets/w3/asset/detach", async (route) => {
+    detachUrls.push(route.request().url());
+    assetState.detached = true;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        assetId: "100",
+        name: "text-local-copy",
+        scope: "local",
+      }),
+    });
+  });
+  await page.route("**/rest/pages/42/widgets/w3/asset/usage", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        assetId: "98",
+        name: "shared-text",
+        folderPath: "Assets/SiteA",
+        scope: "shared",
+        usageCount: 2,
+        referencingPages: ["Home"],
+        referencingTemplates: [],
+      }),
+    });
   });
   // Spec 998 T016-T017 (#8968): workflow transition, demand publish, and
   // revision compare endpoints behind the visual editor chrome.
@@ -326,6 +431,9 @@ async function installAssemblyRoutes(page) {
     pagePuts,
     workflowTransitions,
     publishes,
+    promoteBodies,
+    detachUrls,
+    assetState,
   };
 }
 
@@ -648,6 +756,120 @@ test.describe("assembly host editor modes and unified session", () => {
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="assembly-session-bar"]',
       });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "Layout mode shows shared/local badges, promotes/detaches assets, warns on usage, and accepts shared-asset drops (#8969)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      const { pagePuts, promoteBodies, detachUrls } = await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-overlay-field-displaytitle"]'),
+      ).toBeVisible({ timeout: 15_000 });
+
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await expect(page.locator('[data-testid="assembly-layout-panel"]')).toBeVisible();
+
+      // Badges: Hero is local, Text is shared (stateful fixture scopes).
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-scope-Main-0"]'),
+      ).toContainText(/Local asset/i);
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-scope-Main-1"]'),
+      ).toContainText(/Shared asset/i);
+
+      // Promote the local Hero asset to shared via the inline form.
+      await page
+        .locator('[data-testid="assembly-region-widget-asset-promote-Main-0"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-promote-form-Main-0"]'),
+      ).toBeVisible();
+      await page
+        .locator('[data-testid="assembly-region-widget-asset-promote-name-Main-0"]')
+        .fill("shared-hero");
+      await page
+        .locator('[data-testid="assembly-region-widget-asset-promote-folder-Main-0"]')
+        .fill("Assets/SiteA/shared");
+      await page
+        .locator('[data-testid="assembly-region-widget-asset-promote-confirm-Main-0"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-scope-Main-0"]'),
+      ).toContainText(/Shared asset/i, { timeout: 10_000 });
+      expect(promoteBodies).toHaveLength(1);
+      expect(promoteBodies[0]).toContain("shared-hero");
+      expect(promoteBodies[0]).toContain("Assets/SiteA/shared");
+
+      // Usage drawer on the shared Text asset warns about cross-page impact.
+      await page
+        .locator('[data-testid="assembly-region-widget-asset-usage-Main-1"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-usage-panel-Main-1"]'),
+      ).toContainText(/Home/, { timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-usage-panel-Main-1"]'),
+      ).toContainText(/used elsewhere/i);
+
+      // Detach the shared Text asset to a local copy.
+      await page
+        .locator('[data-testid="assembly-region-widget-asset-detach-Main-1"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-scope-Main-1"]'),
+      ).toContainText(/Local asset/i, { timeout: 10_000 });
+      expect(detachUrls).toHaveLength(1);
+
+      // Drop a shared asset payload onto the unlocked Main region: a new
+      // shared-asset widget appears in the working copy.
+      await page.evaluate(() => {
+        const region = document.querySelector('[data-testid="assembly-region-Main"]');
+        const payload = JSON.stringify({
+          assetId: "99-101-5",
+          assetPath: "Assets/SiteA/hero.jpg",
+          name: "hero.jpg",
+          type: "percImageAsset",
+        });
+        const transfer = new DataTransfer();
+        transfer.setData("application/x-perc-shared-asset", payload);
+        region.dispatchEvent(
+          new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }),
+        );
+      });
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-2"]'),
+      ).toContainText("hero.jpg", { timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-scope-Main-2"]'),
+      ).toContainText(/Shared asset/i);
+
+      // Saving persists the placed shared asset wire (folder/name/scope).
+      await page.locator('[data-testid="assembly-layout-override-save"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText(/saved/i, { timeout: 10_000 });
+      const saved = JSON.parse(pagePuts[pagePuts.length - 1]);
+      const mainRegion = saved.body.find((r) => r.name === "Main");
+      const placed = mainRegion.widgets.find((w) => w.name === "hero.jpg");
+      expect(placed.scope).toBe("shared");
+      expect(placed.asset.folderPath).toBe("Assets/SiteA");
+      expect(placed.asset.name).toBe("hero.jpg");
+
+      // C5 Live Proof (#8969): committed copy under
+      // docs/ai-generated/proofs/issue-8969-shared-assets.png
+      await page.screenshot({
+        path: "test-results/live-proof-8969-shared-assets.png",
+        fullPage: true,
+      });
+
       assertQuietConsole(consoleErrors);
     },
   );

@@ -1640,6 +1640,84 @@ public class PSAssetService extends PSAbstractFullDataService<PSAsset, PSAssetSu
     }
   }
 
+  /**
+   * Detach a shared widget asset to local content (Spec 998 Phase 4 / #8969, gap G2): the
+   * reverse of {@link #shareLocalContent}. The shared asset is copied (generated local content
+   * name, local-content workflow), only this relationship is cleared (for a shared
+   * ActiveAssembly relationship that deletes the relationship row only — the shared asset
+   * item itself is never removed), and the relationship is recreated against the copy as
+   * local content.
+   */
+  @Override
+  public String detachSharedContent(PSAssetWidgetRelationship awRel)
+      throws PSAssetServiceException {
+    try {
+      String methodName = "detachSharedContent";
+      validateParameters(methodName).rejectIfNull("src", awRel).throwIfInvalid();
+
+      if (log.isDebugEnabled()) log.debug("detachSharedContent: {}", awRel);
+
+      String assetId = awRel.getAssetId();
+      if (StringUtils.isEmpty(assetId)) {
+        validateParameters(methodName)
+            .rejectIfBlank("src.assetId", assetId)
+            .throwIfInvalid();
+      }
+      if (!PSAssetResourceType.shared.equals(awRel.getResourceType())) {
+        validateParameters(methodName)
+            .rejectField("src", "src must specify shared content", awRel)
+            .throwIfInvalid();
+      }
+
+      // copy the shared asset under a generated local content name (same private copy
+      // promoteAssetWidget uses for its template-level clone)
+      PSAsset newAsset = copy(assetId);
+      if (newAsset == null) {
+        throw new PSAssetServiceException(
+            "An error occurred while trying to detach the shared content: could not copy the"
+                + " shared asset.");
+      }
+      assignLocalWorkflow(newAsset.getId());
+
+      // clear only this shared relationship; the shared asset item stays for other pages
+      clearAssetWidgetRelationship(awRel);
+      awRel.setAssetId(newAsset.getId());
+      awRel.setResourceType(PSAssetResourceType.local);
+      createAssetWidgetRelationship(awRel);
+      return idMapper.getItemGuid(newAsset.getId()).toString();
+    } catch (PSAssetServiceException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error(e.getLocalizedMessage(), e);
+      throw new PSAssetServiceException(
+          "An error occurred while trying to detach the shared content.");
+    }
+  }
+
+  /** Places a freshly copied detach target on the local-content workflow (mirrors page local adds). */
+  private void assignLocalWorkflow(String assetId)
+      throws PSDataServiceException, PSItemWorkflowServiceException {
+    itemWorkflowService.checkOut(assetId);
+    try {
+      PSAsset localAsset = load(assetId);
+      localAsset
+          .getFields()
+          .put(
+              IPSHtmlParameters.SYS_WORKFLOWID,
+              "" + itemWorkflowService.getLocalContentWorkflowId());
+      save(localAsset);
+    } finally {
+      try {
+        itemWorkflowService.checkIn(assetId);
+      } catch (Exception checkInError) {
+        log.warn(
+            "Could not check in detached local asset {} after workflow assignment: {}",
+            assetId,
+            checkInError.getMessage());
+      }
+    }
+  }
+
   /* (non-Javadoc)
    * @see com.percussion.assetmanagement.service.IPSAssetService#convertHtmlIntoRichTextAsset(com.percussion.pagemanagement.data.PSConvertHtmlWidgetRequest)
    */

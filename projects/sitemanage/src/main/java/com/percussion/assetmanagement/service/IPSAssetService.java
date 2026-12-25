@@ -286,6 +286,21 @@ public interface IPSAssetService extends IPSDataService<PSAsset, PSAssetSummary,
       throws PSAssetServiceException;
 
   /**
+   * Copies a widget's shared asset to a new local asset and re-points only the supplied
+   * relationship at the local copy (Spec 998 Phase 4 / #8969, gap G2). This is the reverse of
+   * {@link #shareLocalContent}: the shared original asset and every other widget relationship
+   * referencing it are left untouched, the copy is placed on the local-content workflow, and
+   * the relationship is recreated with resource type {@code local} under a generated local
+   * content name.
+   *
+   * @param awRel The source asset-widget relationship, must specify shared content, not {@code
+   *     null}.
+   * @return The new local asset's item id. Eg: -1-101-709
+   * @throws PSAssetServiceException If there are any errors.
+   */
+  String detachSharedContent(PSAssetWidgetRelationship awRel) throws PSAssetServiceException;
+
+  /**
    * Creates an asset from a specified (source) asset. The type of the source asset may not be the
    * same as the created asset. Current implementation only support creating a Rich Text Asset from
    * a HTML asset.

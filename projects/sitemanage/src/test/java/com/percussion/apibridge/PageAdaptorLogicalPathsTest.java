@@ -179,7 +179,8 @@ class PageAdaptorLogicalPathsTest {
   void logicalPathSourceKeepsHardcodedSepAdjudicationMarkers() throws Exception {
     // Issue #9066: the two "/" joins are CMS logical repository paths, not OS paths; pin the
     // in-source suppression markers next to their sinks so a portability sweep cannot strip
-    // them and re-introduce the preexisting paths.hardcoded_sep rows.
+    // them and re-introduce the preexisting paths.hardcoded_sep rows. Issue #8969 adds the
+    // third join (promote target path) under the same adjudication.
     List<String> lines = Files.readAllLines(locateAdaptorSource());
     int markers = 0;
     for (int i = 0; i < lines.size(); i++) {
@@ -191,10 +192,11 @@ class PageAdaptorLogicalPathsTest {
       String window = String.join("\n", lines.subList(i, end));
       assertTrue(
           window.contains("asset.getFolderPath() + \"/\" + asset.getName()")
-              || window.contains("path + \"/\" + child.getName()"),
+              || window.contains("path + \"/\" + child.getName()")
+              || window.contains("folderPath + \"/\" + name"),
           "marker at line " + (i + 1) + " is not adjacent to a logical-path sink: " + window);
     }
-    assertEquals(2, markers, "both PageAdaptor logical-path joins must keep the marker");
+    assertEquals(3, markers, "all PageAdaptor logical-path joins must keep the marker");
   }
 
   private static Path locateAdaptorSource() {

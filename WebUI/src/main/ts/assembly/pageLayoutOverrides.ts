@@ -45,6 +45,12 @@ import type {
   PageRegionWire,
   PageWidgetWire,
 } from "../api/pages/pagesApi";
+import type { LayoutWidgetOption } from "../api/design/types";
+import {
+  isSharedAssetPath,
+  sharedAssetFolderPath,
+  type SharedAssetDragPayload,
+} from "../contentBrowser/sharedAssetDrag";
 import type { TemplatePreviewRegionInput } from "../design/pageTemplateStylePreview";
 
 /** Attribute marking the page-level CSS override block in {@code code.head}. */
@@ -176,7 +182,10 @@ export function uniquePageWidgetName(
 export function addPageRegionWidget(
   regions: readonly PageRegionWire[],
   regionName: string,
-  widget: Pick<PageWidgetWire, "name" | "type">,
+  widget: Pick<PageWidgetWire, "name" | "type"> & {
+    scope?: string;
+    asset?: PageWidgetWire[string];
+  },
 ): PageRegionWire[] {
   const region = regions.find((row) => row.name === regionName);
   if (region == null || isPageRegionLocked(region)) {
@@ -191,8 +200,142 @@ export function addPageRegionWidget(
     name: uniquePageWidgetName(region, name),
     type,
     editable: true,
+    ...(widget.scope ? { scope: widget.scope } : {}),
+    ...(widget.asset !== undefined ? { asset: widget.asset } : {}),
   };
   return withRegionWidgets(regions, regionName, [...region.widgets, next]);
+}
+
+/** Shared vs. local asset scope of one page widget (spec 998 T019 / #8969, FR-010). */
+export type PageWidgetAssetScope = "shared" | "local";
+
+/**
+ * Derives a widget's asset scope fail-closed: the server {@code scope}
+ * field wins (normalized case-insensitively); otherwise a wire
+ * {@code asset.folderPath} under the CMS {@code Assets/} root means
+ * shared, and any other present asset means local. Widgets without an
+ * asset (or with an empty asset record) have no scope ({@code null}) —
+ * callers render no badge and offer no promote/detach for them.
+ */
+export function widgetAssetScope(
+  widget: PageWidgetWire,
+): PageWidgetAssetScope | null {
+  const scope = String(widget.scope ?? "").trim().toLowerCase();
+  if (scope === "shared" || scope === "local") {
+    return scope;
+  }
+  const asset = widget.asset;
+  if (asset == null || typeof asset !== "object" || Array.isArray(asset)) {
+    return null;
+  }
+  const record = asset as Record<string, unknown>;
+  if (Object.keys(record).length === 0) {
+    return null;
+  }
+  const folderPath = String(record.folderPath ?? record.FolderPath ?? "").trim();
+  const assetName = String(record.name ?? record.Name ?? "").trim();
+  if ((folderPath && isSharedAssetPath(folderPath)) || isSharedAssetPath(`${folderPath}/${assetName}`)) {
+    return "shared";
+  }
+  return "local";
+}
+
+/** Catalog tokens an asset content type is compatible with (normalized, alphanumeric only). */
+const ASSET_TYPE_TOKENS: Record<string, string[]> = {
+  percimageasset: ["image"],
+  percfileasset: ["file", "attachment"],
+  percrichtextasset: ["richtext"],
+  percrawhtmlasset: ["html", "rawhtml"],
+  percsimpletextasset: ["text", "simpletext"],
+};
+
+function normalizeOptionToken(value: string | undefined): string {
+  return String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * First catalog widget compatible with a dragged shared asset, or
+ * {@code null}. Compatibility is by asset content type: an option
+ * matches when its type/name/label/id (normalized) equals the asset
+ * type or contains the asset type's catalog token (image / file /
+ * richtext / html / text). An asset without a known type never matches
+ * — placement fails closed rather than guessing a widget definition.
+ */
+export function compatibleWidgetOptionForAsset(
+  payload: SharedAssetDragPayload,
+  widgetOptions: readonly LayoutWidgetOption[],
+): LayoutWidgetOption | null {
+  const assetType = normalizeOptionToken(payload.type);
+  if (!assetType) {
+    return null;
+  }
+  const tokens = ASSET_TYPE_TOKENS[assetType] ?? [assetType];
+  for (const option of widgetOptions) {
+    const candidates = [option.type, option.name, option.label, option.id]
+      .map(normalizeOptionToken)
+      .filter((candidate) => candidate.length > 0);
+    const matches = candidates.some(
+      (candidate) =>
+        candidate === assetType ||
+        tokens.some(
+          (token) => candidate.includes(token) || (candidate.length >= 3 && token.includes(candidate)),
+        ),
+    );
+    if (matches) {
+      return option;
+    }
+  }
+  return null;
+}
+
+/** Outcome of placing a shared asset into a region. */
+export interface PageAssetPlacementResult {
+  regions: PageRegionWire[];
+  placed: boolean;
+}
+
+/**
+ * Places a dragged/picked shared asset into an unlocked region as a new
+ * asset-backed widget (spec 998 T020 / #8969): the widget definition is
+ * the catalog-compatible option for the asset type, and the asset wire
+ * carries the shared folder/name so the page save creates the shared
+ * relationship (existing {@code PageAdaptor.updateSharedAsset} path).
+ * Locked regions and incompatible assets return the input unchanged
+ * with {@code placed: false} (fail-closed, mirroring the add gate).
+ */
+export function placeSharedAssetWidget(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  payload: SharedAssetDragPayload,
+  widgetOptions: readonly LayoutWidgetOption[],
+): PageAssetPlacementResult {
+  const region = regions.find((row) => row.name === regionName);
+  if (region == null || isPageRegionLocked(region)) {
+    return { regions: regions as PageRegionWire[], placed: false };
+  }
+  const option = compatibleWidgetOptionForAsset(payload, widgetOptions);
+  if (option == null) {
+    return { regions: regions as PageRegionWire[], placed: false };
+  }
+  const asset: Record<string, unknown> = {
+    name: payload.name,
+    folderPath: sharedAssetFolderPath(payload),
+    scope: "shared",
+    ...(payload.assetId ? { id: payload.assetId } : {}),
+    ...(payload.type ? { type: payload.type } : {}),
+  };
+  return {
+    regions: addPageRegionWidget(regions, regionName, {
+      name: payload.name,
+      type: option.id,
+      scope: "shared",
+      asset,
+    }),
+    placed: true,
+  };
 }
 
 /**

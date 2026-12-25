@@ -287,6 +287,146 @@ public class PagesResource {
   }
 
   /**
+   * Promotes a page widget's local asset to a shared asset (Spec 998 Phase 4 / #8969, gap G1).
+   * Authorized by page edit assignment (assignee/admin) like the layout/style override contract,
+   * not the administrator-only full-page PUT.
+   */
+  @POST
+  @Path("{id}/widgets/{widgetId}/asset/promote")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Promote a page widget local asset to a shared asset",
+      description =
+          "Copies the widget's local asset to the requested shared name/folder and re-points"
+              + " the widget relationship at the shared copy. The caller must have page edit"
+              + " permission (assignee/admin) and must not conflict with another user's"
+              + " checkout (HTTP 409). The widget must currently carry a local asset and no"
+              + " shared asset may already exist at the target path.",
+      responses = {
+        @ApiResponse(responseCode = "400", description = "Invalid page/widget id or payload."),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Caller does not have page edit permission."),
+        @ApiResponse(responseCode = "404", description = "Page, widget or asset not found."),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "Page is checked out by another user, the asset is not local, or a shared"
+                    + " asset already exists at the target path."),
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = WidgetAssetScopeChange.class)))
+      })
+  public WidgetAssetScopeChange promotePageWidgetAsset(
+      @Parameter(description = "The page id.", name = "id") @PathParam("id") String id,
+      @Parameter(description = "The widget instance id.", name = "widgetId")
+          @PathParam("widgetId")
+          String widgetId,
+      @Parameter(description = "The body containing a JSON payload", name = "body")
+          WidgetAssetPromoteRequest request) {
+    if (request == null
+        || StringUtils.isBlank(request.getWidgetType())
+        || StringUtils.isBlank(request.getName())
+        || StringUtils.isBlank(request.getFolderPath())) {
+      throw new WebApplicationException(
+          "widgetType, name and folderPath are required to promote a widget asset.",
+          Response.Status.BAD_REQUEST);
+    }
+    try {
+      return pageAdaptor.promotePageWidgetAsset(uriInfo.getBaseUri(), id, widgetId, request);
+    } catch (BackendException e) {
+      throw new WebApplicationException(e);
+    }
+  }
+
+  /**
+   * Detaches a page widget's shared asset to a new local asset (Spec 998 Phase 4 / #8969, gap
+   * G2). The shared original is left untouched for every other referencing page.
+   */
+  @POST
+  @Path("{id}/widgets/{widgetId}/asset/detach")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Detach a page widget shared asset to a local asset",
+      description =
+          "Copies the widget's shared asset to a new local asset and re-points only this"
+              + " widget's relationship at the copy. The caller must have page edit permission"
+              + " (assignee/admin) and must not conflict with another user's checkout"
+              + " (HTTP 409). The widget must currently carry a shared asset; the shared"
+              + " original is not modified.",
+      responses = {
+        @ApiResponse(responseCode = "400", description = "Invalid page/widget id or payload."),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Caller does not have page edit permission."),
+        @ApiResponse(responseCode = "404", description = "Page, widget or asset not found."),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "Page is checked out by another user or the asset is not shared."),
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = WidgetAssetScopeChange.class)))
+      })
+  public WidgetAssetScopeChange detachPageWidgetAsset(
+      @Parameter(description = "The page id.", name = "id") @PathParam("id") String id,
+      @Parameter(description = "The widget instance id.", name = "widgetId")
+          @PathParam("widgetId")
+          String widgetId,
+      @Parameter(description = "The body containing a JSON payload", name = "body")
+          WidgetAssetDetachRequest request) {
+    if (request == null || StringUtils.isBlank(request.getWidgetType())) {
+      throw new WebApplicationException(
+          "widgetType is required to detach a widget asset.", Response.Status.BAD_REQUEST);
+    }
+    try {
+      return pageAdaptor.detachPageWidgetAsset(
+          uriInfo.getBaseUri(), id, widgetId, request.getWidgetType());
+    } catch (BackendException e) {
+      throw new WebApplicationException(e);
+    }
+  }
+
+  /**
+   * Returns cross-page usage/impact for a page widget's asset (Spec 998 Phase 4 / #8969, gap
+   * G6) so the visual editor can warn before editing a shared asset used elsewhere.
+   */
+  @GET
+  @Path("{id}/widgets/{widgetId}/asset/usage")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Get usage/impact of a page widget asset",
+      description =
+          "Returns the pages and templates referencing the widget's asset (its site impact)."
+              + " The caller must have page edit permission (assignee/admin).",
+      responses = {
+        @ApiResponse(responseCode = "400", description = "Invalid page/widget id."),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Caller does not have page edit permission."),
+        @ApiResponse(responseCode = "404", description = "Page, widget or asset not found."),
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = WidgetAssetUsage.class)))
+      })
+  public WidgetAssetUsage getPageWidgetAssetUsage(
+      @Parameter(description = "The page id.", name = "id") @PathParam("id") String id,
+      @Parameter(description = "The widget instance id.", name = "widgetId")
+          @PathParam("widgetId")
+          String widgetId) {
+    try {
+      return pageAdaptor.getPageWidgetAssetUsage(uriInfo.getBaseUri(), id, widgetId);
+    } catch (BackendException e) {
+      throw new WebApplicationException(e);
+    }
+  }
+
+  /**
    * Rename a Page
    *
    * @param path The Page to move.
