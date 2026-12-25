@@ -34,6 +34,7 @@ import {
   primaryButtonStyle,
   toolbarStyle,
 } from "../publishing.styles";
+import { message, MSG } from "../../i18n/message";
 import { isLegacyContentList } from "./designLegacyTypes";
 
 export interface ContentListUrlPanelProps {
@@ -94,7 +95,7 @@ export function ContentListUrlPanel({
 
   return (
     <div data-testid="contentlist-url-form">
-      <h3>Legacy content list URL</h3>
+      <h3>{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.LEGACY_CONTENT_LIST_URL)}</h3>
       <p>
         Name:{" "}
         <span data-testid="contentlist-url-name">{contentList.name ?? ""}</span>
@@ -118,7 +119,7 @@ export function ContentListUrlPanel({
         </span>
       </p>
       <div style={formRowStyle}>
-        <label htmlFor="contentlist-url-input">Legacy URL</label>
+        <label htmlFor="contentlist-url-input">{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.LEGACY_URL)}</label>
         <input
           id="contentlist-url-input"
           data-testid="contentlist-url-input"

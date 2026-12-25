@@ -34,6 +34,7 @@ import {
   primaryButtonStyle,
   toolbarStyle,
 } from "../publishing.styles";
+import { message, MSG } from "../../i18n/message";
 import { isLegacyContentList } from "./designLegacyTypes";
 
 export interface ContentListGeneratorPanelProps {
@@ -114,7 +115,7 @@ export function ContentListGeneratorPanel({
 
   return (
     <div data-testid="contentlist-generator-form">
-      <h3>Content list generator</h3>
+      <h3>{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.CONTENT_LIST_GENERATOR)}</h3>
       <p>
         Name:{" "}
         <span data-testid="contentlist-generator-name">
@@ -140,7 +141,7 @@ export function ContentListGeneratorPanel({
         </span>
       </p>
       <div style={formRowStyle}>
-        <label htmlFor="contentlist-generator-input">Generator</label>
+        <label htmlFor="contentlist-generator-input">{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.GENERATOR)}</label>
         <input
           id="contentlist-generator-input"
           data-testid="contentlist-generator-input"

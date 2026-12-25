@@ -1427,6 +1427,10 @@ GADGET_DESC_DASHBOARD_CONFIG:
         SELECT_LOG_ARIA: "perc.ui.publish.sections.logs@select log {0}",
         SERVER_ID: "perc.ui.publish.sections.logs@Server id",
         DAYS: "perc.ui.publish.sections.logs@Days",
+        STATUS: "perc.ui.publish.title@Status",
+        SEARCH_LABEL: "perc.ui.publish.modern@Search",
+        STATUS_FAILED: "perc.ui.publish.modern@Failed",
+        STATUS_SUCCESS: "perc.ui.publish.modern@Success",
         /** Purge-dialog prompt; {0} is the selected log count (#8921). */
         PURGE_CONFIRM_PROMPT:
           "perc.ui.publish.sections.logs@Confirm purge of {0} log(s)?",
@@ -1605,6 +1609,14 @@ GADGET_DESC_DASHBOARD_CONFIG:
         TASK_EXTENSION_REQUIRED:
           "perc.ui.publish.design.editions@Extension name is required",
         TASK_FAILED: "perc.ui.publish.design.editions@Could not save the edition task",
+        /** #8950 JSX externalization (single-line text nodes). */
+        NAME: "perc.ui.publish.modern@Name",
+        PRIORITY_LABEL: "perc.ui.publish.design.editions@Priority (1–5)",
+        NEW_NAME_OPTIONAL: "perc.ui.publish.design.editions@New name (optional)",
+        COMMENT_HEADING: "perc.ui.publish.design.editions@Edition comment",
+        SCHEDULE_HEADING: "perc.ui.publish.design.editions@Edition schedule",
+        PRIORITY_HEADING: "perc.ui.publish.design.editions@Edition priority",
+        EXPIRY_UNTIL: "perc.ui.editor@Expiry (until)",
       },
       CONTENT_LISTS: {
         DESCRIPTION: "perc.ui.publish.design.contentLists@Description",
@@ -1629,6 +1641,19 @@ GADGET_DESC_DASHBOARD_CONFIG:
         PARAM_VALUE: "perc.ui.publish.design.contentLists@Parameter value",
         ADD_PARAM: "perc.ui.publish.design.contentLists@Add parameter",
         REMOVE_PARAM: "perc.ui.publish.design.contentLists@Remove parameter",
+        /** #8950 JSX externalization (single-line text nodes). */
+        NAME: "perc.ui.publish.modern@Name",
+        NEW_NAME: "perc.ui.developer@New name",
+        LEGACY_URL_RESOURCE: "perc.ui.publish.design.contentLists@Legacy URL / resource",
+        ITEM_FILTER: "perc.ui.publish.design.contentLists@Item filter",
+        CONTENT_LIST_DESCRIPTION:
+          "perc.ui.publish.design.contentLists@Content list description",
+        CONTENT_LIST_GENERATOR:
+          "perc.ui.publish.design.contentLists@Content list generator",
+        LEGACY_CONTENT_LIST_URL:
+          "perc.ui.publish.design.contentLists@Legacy content list URL",
+        LEGACY_URL: "perc.ui.publish.design.contentLists@Legacy URL",
+        COPY_CONTENT_LIST: "perc.ui.publish.design.contentLists@Copy content list",
       },
       CONTEXTS: {
         DESCRIPTION: "perc.ui.publish.design.contexts@Description",
@@ -1653,10 +1678,51 @@ GADGET_DESC_DASHBOARD_CONFIG:
         SCHEMES_HEADING: "perc.ui.publish.design.contexts@Location schemes",
         SCHEMES_EMPTY:
           "perc.ui.publish.design.contexts@No schemes for this context",
+        /** #8950 JSX externalization (single-line text nodes). Generic
+         * one-word labels reuse already-catalogued publish/developer TUs. */
+        NAME: "perc.ui.publish.modern@Name",
+        GENERATOR: "perc.ui.publish.design.contentLists@Generator",
+        NEW_NAME: "perc.ui.developer@New name",
+        TYPE: "perc.ui.publish.title@Type",
+        VALUE: "perc.ui.developer@Value",
+        SEQUENCE: "perc.ui.developer@Sequence",
+        STRING_TYPE: "perc.ui.developer@String",
+        CONTEXT_DESCRIPTION: "perc.ui.publish.design.contexts@Context description",
+        RENAME_CONTEXT: "perc.ui.publish.design.contexts@Rename context",
+        COPY_CONTEXT: "perc.ui.publish.design.contexts@Copy context",
+        PARAMS_LEGACY: "perc.ui.publish.design.contexts@Parameters (legacy schemes)",
+        RENAME_LOCATION_SCHEME:
+          "perc.ui.publish.design.contexts@Rename location scheme",
+        LOCATION_SCHEME_GENERATOR:
+          "perc.ui.publish.design.contexts@Location scheme generator",
+        LOCATION_SCHEME_DESCRIPTION:
+          "perc.ui.publish.design.contexts@Location scheme description",
+        LOCATION_SCHEME_CONTENT_TYPE:
+          "perc.ui.publish.design.contexts@Location scheme content type",
+        LOCATION_SCHEME_TEMPLATE:
+          "perc.ui.publish.design.contexts@Location scheme template",
+        ADD_LOCATION_SCHEME_PARAMETER:
+          "perc.ui.publish.design.contexts@Add location scheme parameter",
+        CHANGE_LOCATION_SCHEME_PARAMETER_VALUE:
+          "perc.ui.publish.design.contexts@Change location scheme parameter value",
+        CHANGE_LOCATION_SCHEME_PARAMETER_TYPE:
+          "perc.ui.publish.design.contexts@Change location scheme parameter type",
+        CHANGE_LOCATION_SCHEME_PARAMETER_SEQUENCE:
+          "perc.ui.publish.design.contexts@Change location scheme parameter sequence",
+        RENAME_LOCATION_SCHEME_PARAMETER:
+          "perc.ui.publish.design.contexts@Rename location scheme parameter",
+        REMOVE_LOCATION_SCHEME_PARAMETER:
+          "perc.ui.publish.design.contexts@Remove location scheme parameter",
+        COPY_LOCATION_SCHEME: "perc.ui.publish.design.contexts@Copy location scheme",
       },
       DELIVERY_TYPES: {
         DESCRIPTION: "perc.ui.publish.design.deliveryTypes@Description",
         EMPTY: "perc.ui.publish.design.deliveryTypes@No delivery types",
+        /** #8950 JSX externalization (single-line text nodes). */
+        NAME: "perc.ui.publish.modern@Name",
+        BEAN_NAME: "perc.ui.publish.design.deliveryTypes@Bean name",
+        UNPUBLISH_ASSEMBLY_HEADING:
+          "perc.ui.publish.design.deliveryTypes@Delivery type unpublish assembly",
       },
       SITE: {
         PICKER_ARIA: "perc.ui.publish.design.site@Design site",
@@ -1666,6 +1732,19 @@ GADGET_DESC_DASHBOARD_CONFIG:
           "perc.ui.publish.design.site@Context variables",
         PROPERTY_NAME: "perc.ui.publish.design.site@Property Name",
         PROPERTY_VALUE: "perc.ui.publish.design.site@Property Value",
+        /** #8950 JSX externalization (single-line text nodes). */
+        NAME: "perc.ui.publish.modern@Name",
+        VALUE: "perc.ui.developer@Value",
+        NEW_NAME: "perc.ui.developer@New name",
+        NO_PROPERTIES: "perc.ui.publish.design.site@No properties for this site/context.",
+        DELETE_CONTEXT_VARIABLE:
+          "perc.ui.publish.design.site@Delete context variable",
+        RENAME_CONTEXT_VARIABLE:
+          "perc.ui.publish.design.site@Rename context variable",
+        CLEAR_CONTEXT_VARIABLE_VALUE:
+          "perc.ui.publish.design.site@Clear context variable value",
+        CHANGE_CONTEXT_VARIABLE_VALUE:
+          "perc.ui.publish.design.site@Change context variable value",
       },
       SITE_ROOT: {
         EMPTY: "perc.ui.publish.design.siteRoot@Empty folder or path not found",
@@ -1708,6 +1787,7 @@ GADGET_DESC_DASHBOARD_CONFIG:
       ELAPSED: "perc.ui.publish.logs.details@Elapsed",
       REVISION: "perc.ui.publish.logs.details@Revision",
       TEMPLATE: "perc.ui.publish.logs.details@Template",
+      STATUS: "perc.ui.publish.title@Status",
     },
   },
 

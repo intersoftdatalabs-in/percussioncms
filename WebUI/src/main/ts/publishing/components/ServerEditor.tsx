@@ -196,8 +196,8 @@ export function ServerEditor({
           value={model.serverType}
           onChange={(e) => patch({ serverType: e.target.value })}
         >
-          <option value="PRODUCTION">Production</option>
-          <option value="STAGING">Staging</option>
+          <option value="PRODUCTION">{message(MSG.PUBLISH.SERVER.EDITOR.SERVER_TYPE_PRODUCTION)}</option>
+          <option value="STAGING">{message(MSG.PUBLISH.SERVER.EDITOR.SERVER_TYPE_STAGING)}</option>
         </select>
       </div>
 
@@ -208,8 +208,8 @@ export function ServerEditor({
           value={model.type}
           onChange={(e) => onTypeChange(e.target.value)}
         >
-          <option value="File">File</option>
-          <option value="Database">Database</option>
+          <option value="File">{message(MSG.PUBLISH.SERVER.EDITOR.DELIVERY_TYPE_FILE)}</option>
+          <option value="Database">{message(MSG.PUBLISH.SERVER.EDITOR.DELIVERY_TYPE_DATABASE)}</option>
         </select>
       </div>
 

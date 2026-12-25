@@ -30,6 +30,7 @@ import {
   primaryButtonStyle,
   toolbarStyle,
 } from "../publishing.styles";
+import { message, MSG } from "../../i18n/message";
 
 export interface EditionPriorityPanelProps {
   edition: EditionSummary;
@@ -81,7 +82,7 @@ export function EditionPriorityPanel({
 
   return (
     <div data-testid="edition-priority-form">
-      <h3>Edition priority</h3>
+      <h3>{message(MSG.PUBLISH.DESIGN.EDITIONS.PRIORITY_HEADING)}</h3>
       <p>
         Name:{" "}
         <span data-testid="edition-priority-name">{edition.name ?? ""}</span>
@@ -91,7 +92,7 @@ export function EditionPriorityPanel({
         <span data-testid="edition-priority-comment">{edition.comment ?? ""}</span>
       </p>
       <div style={formRowStyle}>
-        <label htmlFor="edition-priority-input">Priority (1–5)</label>
+        <label htmlFor="edition-priority-input">{message(MSG.PUBLISH.DESIGN.EDITIONS.PRIORITY_LABEL)}</label>
         <input
           id="edition-priority-input"
           type="text"

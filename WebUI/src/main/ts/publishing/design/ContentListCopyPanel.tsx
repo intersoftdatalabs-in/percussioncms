@@ -33,6 +33,7 @@ import {
   primaryButtonStyle,
   toolbarStyle,
 } from "../publishing.styles";
+import { message, MSG } from "../../i18n/message";
 
 export interface ContentListCopyPanelProps {
   source: ContentListSummary;
@@ -98,10 +99,10 @@ export function ContentListCopyPanel({
 
   return (
     <div data-testid="contentlist-copy">
-      <h3>Copy content list</h3>
+      <h3>{message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.COPY_CONTENT_LIST)}</h3>
       <p>Source: {source.name ?? source.contentListId}</p>
       <div style={formRowStyle}>
-        <label htmlFor="contentlist-copy-name">* New name</label>
+        <label htmlFor="contentlist-copy-name">* {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.NEW_NAME)}</label>
         <input
           id="contentlist-copy-name"
           value={name}

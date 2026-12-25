@@ -63,6 +63,20 @@ export const ADMIN_MSG = {
   /** Custom task-class input placeholder; reuses the catalogued shell.task key (#8823). */
   TASK_CLASS_NAME_PLACEHOLDER:
     "perc.ui.admin.shell.task@Enter fully-qualified class name",
+  /** #8950 JSX externalization. Keys already catalogued except TASK_NO_NOTIFICATION, added by #8950. */
+  TASK_CRON_LABEL: "perc.ui.admin.shell.task@Cron:",
+  TASK_CLASS_LABEL: "perc.ui.admin.shell.task@Class:",
+  TASK_OPTION_PURGE_SCHEDULED_TASK_LOG:
+    "perc.ui.admin.shell.task.option@Purge Scheduled Task Log",
+  TASK_OPTION_RUN_EDITION: "perc.ui.admin.shell.task.option@Run Edition",
+  TASK_OPTION_PURGE_REVISIONS: "perc.ui.admin.shell.task.option@Purge Revisions",
+  TASK_OPTION_RUN_COMMAND: "perc.ui.admin.shell.task.option@Run Command",
+  TASK_OPTION_PURGE_PUBLISHING_LOG:
+    "perc.ui.admin.shell.task.option@Purge Publishing Log",
+  TASK_OPTION_PURGE_EXPIRED_LOG:
+    "perc.ui.admin.shell.task.option@Purge Expired Log",
+  TASK_OPTION_CUSTOM: "perc.ui.admin.shell.task.option@Custom...",
+  TASK_NO_NOTIFICATION: "perc.ui.admin.shell.task.option@-- No Notification --",
   
   TEMPLATE_NAME: "perc.ui.admin@Template Name",
   SUBJECT: "perc.ui.admin@Subject",

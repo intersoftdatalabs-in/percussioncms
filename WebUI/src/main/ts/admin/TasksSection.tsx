@@ -205,10 +205,10 @@ export const TasksSection: React.FC = () => {
             <div>
               <h3 style={{ margin: "0 0 8px 0", color: "#1e293b" }}>{task.name}</h3>
               <div style={{ fontSize: "13px", color: "#64748b", marginBottom: "8px" }}>
-                <strong>Cron:</strong> {task.cronSpecification}
+                <strong>{message(ADMIN_MSG.TASK_CRON_LABEL)}</strong> {task.cronSpecification}
               </div>
               <div style={{ fontSize: "13px", color: "#64748b", marginBottom: "8px" }}>
-                <strong>Class:</strong> {task.extensionName.split(".").pop()}
+                <strong>{message(ADMIN_MSG.TASK_CLASS_LABEL)}</strong> {task.extensionName.split(".").pop()}
               </div>
             </div>
 
@@ -310,13 +310,13 @@ export const TasksSection: React.FC = () => {
                 style={{ width: "100%", padding: "8px", borderRadius: "4px", border: "1px solid #cbd5e1", marginBottom: "8px" }}
                 data-testid="task-type-select"
               >
-                <option value="com.percussion.services.schedule.impl.PSPurgeScheduledTaskLog">Purge Scheduled Task Log</option>
-                <option value="com.percussion.services.schedule.impl.PSRunEdition">Run Edition</option>
-                <option value="com.percussion.services.schedule.impl.PSPurgeRevisions">Purge Revisions</option>
-                <option value="com.percussion.services.schedule.impl.PSRunCommand">Run Command</option>
-                <option value="com.percussion.services.schedule.impl.PSPurgePublishingLog">Purge Publishing Log</option>
-                <option value="com.percussion.services.schedule.impl.PSPurgeExpiredLog">Purge Expired Log</option>
-                <option value="custom">Custom...</option>
+                <option value="com.percussion.services.schedule.impl.PSPurgeScheduledTaskLog">{message(ADMIN_MSG.TASK_OPTION_PURGE_SCHEDULED_TASK_LOG)}</option>
+                <option value="com.percussion.services.schedule.impl.PSRunEdition">{message(ADMIN_MSG.TASK_OPTION_RUN_EDITION)}</option>
+                <option value="com.percussion.services.schedule.impl.PSPurgeRevisions">{message(ADMIN_MSG.TASK_OPTION_PURGE_REVISIONS)}</option>
+                <option value="com.percussion.services.schedule.impl.PSRunCommand">{message(ADMIN_MSG.TASK_OPTION_RUN_COMMAND)}</option>
+                <option value="com.percussion.services.schedule.impl.PSPurgePublishingLog">{message(ADMIN_MSG.TASK_OPTION_PURGE_PUBLISHING_LOG)}</option>
+                <option value="com.percussion.services.schedule.impl.PSPurgeExpiredLog">{message(ADMIN_MSG.TASK_OPTION_PURGE_EXPIRED_LOG)}</option>
+                <option value="custom">{message(ADMIN_MSG.TASK_OPTION_CUSTOM)}</option>
               </select>
               {(!["com.percussion.services.schedule.impl.PSPurgeScheduledTaskLog", "com.percussion.services.schedule.impl.PSRunEdition", "com.percussion.services.schedule.impl.PSPurgeRevisions", "com.percussion.services.schedule.impl.PSRunCommand", "com.percussion.services.schedule.impl.PSPurgePublishingLog", "com.percussion.services.schedule.impl.PSPurgeExpiredLog"].includes(editingTask.extensionName || "")) && (
                 <input
@@ -353,7 +353,7 @@ export const TasksSection: React.FC = () => {
                 style={{ width: "100%", padding: "8px", borderRadius: "4px", border: "1px solid #cbd5e1" }}
                 data-testid="task-template-input"
               >
-                <option value="">-- No Notification --</option>
+                <option value="">{message(ADMIN_MSG.TASK_NO_NOTIFICATION)}</option>
                 {templates.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}

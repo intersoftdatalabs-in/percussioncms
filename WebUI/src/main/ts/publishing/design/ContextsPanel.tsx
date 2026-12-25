@@ -1485,7 +1485,7 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="context-editor">
         <h3>{mode.context ? "Edit context" : "Add context"}</h3>
         <div style={formRowStyle}>
-          <label htmlFor="ctx-name">* Name</label>
+          <label htmlFor="ctx-name">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}</label>
           <input
             id="ctx-name"
             value={ctxName}
@@ -1496,7 +1496,7 @@ export function ContextsPanel(): React.ReactElement {
           />
         </div>
         <div style={formRowStyle}>
-          <label htmlFor="ctx-desc">Description</label>
+          <label htmlFor="ctx-desc">{message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}</label>
           <input
             id="ctx-desc"
             value={ctxDesc}
@@ -1532,7 +1532,7 @@ export function ContextsPanel(): React.ReactElement {
   if (mode.kind === "context-describe") {
     return (
       <div data-testid="context-describe-form">
-        <h3>Context description</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.CONTEXT_DESCRIPTION)}</h3>
         <p>
           Name:{" "}
           <span data-testid="context-describe-name">{mode.source.name ?? ""}</span>
@@ -1548,7 +1548,7 @@ export function ContextsPanel(): React.ReactElement {
           ))}
         </ul>
         <div style={formRowStyle}>
-          <label htmlFor="context-describe-description">Description</label>
+          <label htmlFor="context-describe-description">{message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}</label>
           <input
             id="context-describe-description"
             value={describeText}
@@ -1590,7 +1590,7 @@ export function ContextsPanel(): React.ReactElement {
   if (mode.kind === "context-rename") {
     return (
       <div data-testid="context-rename-form">
-        <h3>Rename context</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.RENAME_CONTEXT)}</h3>
         <p>
           Description:{" "}
           <span data-testid="context-rename-description">
@@ -1601,7 +1601,7 @@ export function ContextsPanel(): React.ReactElement {
           Location schemes stay on this context.
         </p>
         <div style={formRowStyle}>
-          <label htmlFor="context-rename-name">* Name</label>
+          <label htmlFor="context-rename-name">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}</label>
           <input
             id="context-rename-name"
             value={renameName}
@@ -1643,7 +1643,7 @@ export function ContextsPanel(): React.ReactElement {
   if (mode.kind === "context-copy") {
     return (
       <div data-testid="context-copy-form">
-        <h3>Copy context</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.COPY_CONTEXT)}</h3>
         <p>Source: {mode.source.name ?? mode.source.contextId}</p>
         <p>
           Description:{" "}
@@ -1655,7 +1655,7 @@ export function ContextsPanel(): React.ReactElement {
           Location schemes stay on the source context.
         </p>
         <div style={formRowStyle}>
-          <label htmlFor="context-copy-name">* New name</label>
+          <label htmlFor="context-copy-name">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.NEW_NAME)}</label>
           <input
             id="context-copy-name"
             value={copyName}
@@ -1699,7 +1699,7 @@ export function ContextsPanel(): React.ReactElement {
       <div data-testid="scheme-editor">
         <h3>{mode.scheme?.schemeId ? "Edit location scheme" : "Add location scheme"}</h3>
         <div style={formRowStyle}>
-          <label htmlFor="sch-name">* Name</label>
+          <label htmlFor="sch-name">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}</label>
           <input
             id="sch-name"
             value={schName}
@@ -1710,7 +1710,7 @@ export function ContextsPanel(): React.ReactElement {
           />
         </div>
         <div style={formRowStyle}>
-          <label htmlFor="sch-gen">* Generator</label>
+          <label htmlFor="sch-gen">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.GENERATOR)}</label>
           <input
             id="sch-gen"
             value={schGen}
@@ -1721,7 +1721,7 @@ export function ContextsPanel(): React.ReactElement {
           />
         </div>
         <div style={formRowStyle}>
-          <label htmlFor="sch-desc">Description</label>
+          <label htmlFor="sch-desc">{message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}</label>
           <input
             id="sch-desc"
             value={schDesc}
@@ -1732,7 +1732,7 @@ export function ContextsPanel(): React.ReactElement {
           />
         </div>
         <div style={formRowStyle}>
-          <label htmlFor="sch-ctype">Content type id</label>
+          <label htmlFor="sch-ctype">{message(MSG.PUBLISH.DESIGN.CONTEXTS.SCHEME_CONTENT_TYPE)}</label>
           <input
             id="sch-ctype"
             value={schCtype}
@@ -1740,14 +1740,14 @@ export function ContextsPanel(): React.ReactElement {
           />
         </div>
         <div style={formRowStyle}>
-          <label htmlFor="sch-tpl">Template id</label>
+          <label htmlFor="sch-tpl">{message(MSG.PUBLISH.DESIGN.CONTEXTS.SCHEME_TEMPLATE)}</label>
           <input
             id="sch-tpl"
             value={schTemplate}
             onChange={(e) => setSchTemplate(e.target.value)}
           />
         </div>
-        <h4>Parameters (legacy schemes)</h4>
+        <h4>{message(MSG.PUBLISH.DESIGN.CONTEXTS.PARAMS_LEGACY)}</h4>
         <ul style={listStyle}>
           {params.map((p, i) => (
             <li key={`${p.name}-${i}`} style={listItemStyle}>
@@ -1771,8 +1771,8 @@ export function ContextsPanel(): React.ReactElement {
             onChange={(e) => setParamName(e.target.value)}
           />
           <select value={paramType} onChange={(e) => setParamType(e.target.value)}>
-            <option value="String">String</option>
-            <option value="BackendColumn">BackendColumn</option>
+            <option value="String">{message(MSG.PUBLISH.DESIGN.CONTEXTS.STRING_TYPE)}</option>
+            <option value="BackendColumn">{message(MSG.PUBLISH.DESIGN.CONTEXTS.PARAM_TYPE_BACKEND_COLUMN)}</option>
           </select>
           <input
             placeholder={message(MSG.PUBLISH.DESIGN.CONTEXTS.PARAM_VALUE_INPUT_PLACEHOLDER)}
@@ -1825,7 +1825,7 @@ export function ContextsPanel(): React.ReactElement {
     const source = mode.source;
     return (
       <div data-testid="scheme-rename">
-        <h3>Rename location scheme</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.RENAME_LOCATION_SCHEME)}</h3>
         <p>
           Generator:{" "}
           <span data-testid="scheme-rename-generator">{source.generator ?? ""}</span>
@@ -1858,7 +1858,7 @@ export function ContextsPanel(): React.ReactElement {
           ))}
         </ul>
         <div style={formRowStyle}>
-          <label htmlFor="scheme-rename-name">* Name</label>
+          <label htmlFor="scheme-rename-name">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}</label>
           <input
             id="scheme-rename-name"
             value={renameName}
@@ -1901,7 +1901,7 @@ export function ContextsPanel(): React.ReactElement {
     const source = mode.source;
     return (
       <div data-testid="scheme-generator">
-        <h3>Location scheme generator</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.LOCATION_SCHEME_GENERATOR)}</h3>
         <p>
           Name: <span data-testid="scheme-generator-name">{source.name ?? ""}</span>
         </p>
@@ -1932,7 +1932,7 @@ export function ContextsPanel(): React.ReactElement {
           ))}
         </ul>
         <div style={formRowStyle}>
-          <label htmlFor="scheme-generator-input">* Generator</label>
+          <label htmlFor="scheme-generator-input">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.GENERATOR)}</label>
           <input
             id="scheme-generator-input"
             value={schemeGenerator}
@@ -1975,7 +1975,7 @@ export function ContextsPanel(): React.ReactElement {
     const source = mode.source;
     return (
       <div data-testid="scheme-description">
-        <h3>Location scheme description</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.LOCATION_SCHEME_DESCRIPTION)}</h3>
         <p>
           Name: <span data-testid="scheme-description-name">{source.name ?? ""}</span>
         </p>
@@ -2006,7 +2006,7 @@ export function ContextsPanel(): React.ReactElement {
           ))}
         </ul>
         <div style={formRowStyle}>
-          <label htmlFor="scheme-description-input">Description</label>
+          <label htmlFor="scheme-description-input">{message(MSG.PUBLISH.DESIGN.CONTEXTS.DESCRIPTION)}</label>
           <input
             id="scheme-description-input"
             value={schemeDescription}
@@ -2049,7 +2049,7 @@ export function ContextsPanel(): React.ReactElement {
     const source = mode.source;
     return (
       <div data-testid="scheme-content-type">
-        <h3>Location scheme content type</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.LOCATION_SCHEME_CONTENT_TYPE)}</h3>
         <p>
           Name: <span data-testid="scheme-content-type-name">{source.name ?? ""}</span>
         </p>
@@ -2080,7 +2080,7 @@ export function ContextsPanel(): React.ReactElement {
           ))}
         </ul>
         <div style={formRowStyle}>
-          <label htmlFor="scheme-content-type-input">* Content type id</label>
+          <label htmlFor="scheme-content-type-input">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.SCHEME_CONTENT_TYPE)}</label>
           <input
             id="scheme-content-type-input"
             value={schemeContentType}
@@ -2123,7 +2123,7 @@ export function ContextsPanel(): React.ReactElement {
     const source = mode.source;
     return (
       <div data-testid="scheme-template">
-        <h3>Location scheme template</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.LOCATION_SCHEME_TEMPLATE)}</h3>
         <p>
           Name: <span data-testid="scheme-template-name">{source.name ?? ""}</span>
         </p>
@@ -2152,7 +2152,7 @@ export function ContextsPanel(): React.ReactElement {
           ))}
         </ul>
         <div style={formRowStyle}>
-          <label htmlFor="scheme-template-input">* Template id</label>
+          <label htmlFor="scheme-template-input">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.SCHEME_TEMPLATE)}</label>
           <input
             id="scheme-template-input"
             value={schemeTemplate}
@@ -2195,7 +2195,7 @@ export function ContextsPanel(): React.ReactElement {
     const source = mode.source;
     return (
       <div data-testid="scheme-add-parameter">
-        <h3>Add location scheme parameter</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.ADD_LOCATION_SCHEME_PARAMETER)}</h3>
         <p>
           Name: <span data-testid="scheme-add-parameter-name">{source.name ?? ""}</span>
         </p>
@@ -2234,7 +2234,7 @@ export function ContextsPanel(): React.ReactElement {
           ))}
         </ul>
         <div style={formRowStyle}>
-          <label htmlFor="scheme-add-parameter-name-input">* Name</label>
+          <label htmlFor="scheme-add-parameter-name-input">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}</label>
           <input
             id="scheme-add-parameter-name-input"
             value={paramAddName}
@@ -2245,7 +2245,7 @@ export function ContextsPanel(): React.ReactElement {
           />
         </div>
         <div style={formRowStyle}>
-          <label htmlFor="scheme-add-parameter-type-input">* Type</label>
+          <label htmlFor="scheme-add-parameter-type-input">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.TYPE)}</label>
           <select
             id="scheme-add-parameter-type-input"
             value={paramAddType}
@@ -2254,12 +2254,12 @@ export function ContextsPanel(): React.ReactElement {
               setDirty(true);
             }}
           >
-            <option value="String">String</option>
-            <option value="BackendColumn">BackendColumn</option>
+            <option value="String">{message(MSG.PUBLISH.DESIGN.CONTEXTS.STRING_TYPE)}</option>
+            <option value="BackendColumn">{message(MSG.PUBLISH.DESIGN.CONTEXTS.PARAM_TYPE_BACKEND_COLUMN)}</option>
           </select>
         </div>
         <div style={formRowStyle}>
-          <label htmlFor="scheme-add-parameter-value-input">* Value</label>
+          <label htmlFor="scheme-add-parameter-value-input">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.VALUE)}</label>
           <input
             id="scheme-add-parameter-value-input"
             value={paramAddValue}
@@ -2306,7 +2306,7 @@ export function ContextsPanel(): React.ReactElement {
     );
     return (
       <div data-testid="scheme-parameter-value">
-        <h3>Change location scheme parameter value</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.CHANGE_LOCATION_SCHEME_PARAMETER_VALUE)}</h3>
         <p>
           Name: <span data-testid="scheme-parameter-value-name">{source.name ?? ""}</span>
         </p>
@@ -2355,7 +2355,7 @@ export function ContextsPanel(): React.ReactElement {
           ))}
         </ul>
         <div style={formRowStyle}>
-          <label htmlFor="scheme-parameter-value-input">* Value</label>
+          <label htmlFor="scheme-parameter-value-input">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.VALUE)}</label>
           <input
             id="scheme-parameter-value-input"
             value={paramValueDraft}
@@ -2404,7 +2404,7 @@ export function ContextsPanel(): React.ReactElement {
     );
     return (
       <div data-testid="scheme-parameter-type">
-        <h3>Change location scheme parameter type</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.CHANGE_LOCATION_SCHEME_PARAMETER_TYPE)}</h3>
         <p>
           Name: <span data-testid="scheme-parameter-type-name">{source.name ?? ""}</span>
         </p>
@@ -2453,7 +2453,7 @@ export function ContextsPanel(): React.ReactElement {
           ))}
         </ul>
         <div style={formRowStyle}>
-          <label htmlFor="scheme-parameter-type-input">* Type</label>
+          <label htmlFor="scheme-parameter-type-input">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.TYPE)}</label>
           <select
             id="scheme-parameter-type-input"
             value={paramTypeDraft}
@@ -2509,7 +2509,7 @@ export function ContextsPanel(): React.ReactElement {
     );
     return (
       <div data-testid="scheme-parameter-sequence">
-        <h3>Change location scheme parameter sequence</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.CHANGE_LOCATION_SCHEME_PARAMETER_SEQUENCE)}</h3>
         <p>
           Name:{" "}
           <span data-testid="scheme-parameter-sequence-name">{source.name ?? ""}</span>
@@ -2565,7 +2565,7 @@ export function ContextsPanel(): React.ReactElement {
           ))}
         </ul>
         <div style={formRowStyle}>
-          <label htmlFor="scheme-parameter-sequence-input">* Sequence</label>
+          <label htmlFor="scheme-parameter-sequence-input">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.SEQUENCE)}</label>
           <input
             id="scheme-parameter-sequence-input"
             value={paramSequenceDraft}
@@ -2612,7 +2612,7 @@ export function ContextsPanel(): React.ReactElement {
     );
     return (
       <div data-testid="scheme-parameter-name">
-        <h3>Rename location scheme parameter</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.RENAME_LOCATION_SCHEME_PARAMETER)}</h3>
         <p>
           Name: <span data-testid="scheme-parameter-name-name">{source.name ?? ""}</span>
         </p>
@@ -2662,7 +2662,7 @@ export function ContextsPanel(): React.ReactElement {
           ))}
         </ul>
         <div style={formRowStyle}>
-          <label htmlFor="scheme-parameter-name-input">* Name</label>
+          <label htmlFor="scheme-parameter-name-input">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.NAME)}</label>
           <input
             id="scheme-parameter-name-input"
             value={paramNameDraft}
@@ -2709,7 +2709,7 @@ export function ContextsPanel(): React.ReactElement {
     );
     return (
       <div data-testid="scheme-remove-parameter">
-        <h3>Remove location scheme parameter</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.REMOVE_LOCATION_SCHEME_PARAMETER)}</h3>
         <p>
           Name: <span data-testid="scheme-remove-parameter-name">{source.name ?? ""}</span>
         </p>
@@ -2783,12 +2783,12 @@ export function ContextsPanel(): React.ReactElement {
   if (mode.kind === "scheme-copy") {
     return (
       <div data-testid="scheme-copy">
-        <h3>Copy location scheme</h3>
+        <h3>{message(MSG.PUBLISH.DESIGN.CONTEXTS.COPY_LOCATION_SCHEME)}</h3>
         <p>
           Source: {mode.source.name ?? mode.source.schemeId}
         </p>
         <div style={formRowStyle}>
-          <label htmlFor="scheme-copy-name">* New name</label>
+          <label htmlFor="scheme-copy-name">* {message(MSG.PUBLISH.DESIGN.CONTEXTS.NEW_NAME)}</label>
           <input
             id="scheme-copy-name"
             value={copyName}
@@ -2920,7 +2920,7 @@ export function ContextsPanel(): React.ReactElement {
         )}
       </div>
       {!loading && contexts.length === 0 && (
-        <p style={emptyStyle}>No publishing contexts.</p>
+        <p style={emptyStyle}>{message(MSG.PUBLISH.DESIGN.CONTEXTS.EMPTY)}</p>
       )}
       {selected && (
         <p>
@@ -2931,9 +2931,9 @@ export function ContextsPanel(): React.ReactElement {
           </span>
         </p>
       )}
-      <h4>Location schemes</h4>
+      <h4>{message(MSG.PUBLISH.DESIGN.CONTEXTS.SCHEMES_HEADING)}</h4>
       {schemes.length === 0 ? (
-        <p style={emptyStyle}>No schemes for this context.</p>
+        <p style={emptyStyle}>{message(MSG.PUBLISH.DESIGN.CONTEXTS.SCHEMES_EMPTY)}</p>
       ) : (
         <ul style={listStyle}>
           {schemes.map((s) => (

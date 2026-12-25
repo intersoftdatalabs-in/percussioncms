@@ -56,7 +56,7 @@ import org.xml.sax.InputSource;
  * perc.ui.widgetbuilder*@*} carried at least one missing or blank ship-matrix segment (84 missing
  * all 21 locales and 31 partial; {@code perc.ui.home@Click on Site} was present only in {@code
  * lou} and is included to complete the namespace). This test pins that backfill: every TU in the
- * 213-TU namespace set must ship a non-blank segment for {@code en-us} and for each of the 21
+ * 214-TU namespace set (213 at #8894, +1 from #8950) must ship a non-blank segment for {@code en-us} and for each of the 21
  * ship-matrix non-en locales (same contract as {@code PSEditorAMMessagesTmxParityTest}), with
  * message placeholders preserved exactly, with {@code HTML}/{@code JS}/{@code CSS} identifiers in
  * the backfilled segments kept byte-identical and cleanly bounded, with the non-translatable
@@ -238,7 +238,7 @@ public class PSHomeWorkflowWidgetBuilderMessagesTmxParityTest {
   @Test
   public void scopeKeys_haveExpectedCounts() throws Exception {
     Map<String, Map<String, String>> segsByTuid = loadScopeSegsByTuid();
-    assertEquals(213, segsByTuid.size(), "Home/Workflow/WidgetBuilder scope TU count changed");
+    assertEquals(214, segsByTuid.size(), "Home/Workflow/WidgetBuilder scope TU count changed (#8950: +1 workflowadmin dotted)");
     long home =
         segsByTuid.keySet().stream()
             .filter(t -> t.startsWith("perc.ui.home@") || t.startsWith("perc.ui.home.modern@"))
@@ -261,7 +261,7 @@ public class PSHomeWorkflowWidgetBuilderMessagesTmxParityTest {
     assertEquals(73, home, "perc.ui.home* TU count changed (#8894)");
     assertEquals(74, workflow, "perc.ui.workflow* core TU count changed (#8894)");
     assertEquals(1, workflowAdminExact, "perc.ui.workflowAdmin@* TU count changed (#8894)");
-    assertEquals(9, workflowAdminDotted, "perc.ui.workflowadmin.* TU count changed (#8894)");
+    assertEquals(10, workflowAdminDotted, "perc.ui.workflowadmin.* TU count changed (#8894; +1 #8950 site-assign select)");
     assertEquals(5, workflowActions, "perc.ui.workflowactions.* TU count changed (#8894)");
     assertEquals(51, widgetBuilder, "perc.ui.widgetbuilder* TU count changed (#8894)");
     assertEquals(115, BACKFILLED_TUIDS.size(), "Backfilled TU pin changed (#8894)");

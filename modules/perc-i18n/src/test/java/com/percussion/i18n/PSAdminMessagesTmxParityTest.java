@@ -50,7 +50,7 @@ import org.xml.sax.InputSource;
  * (issue #8892, parent #4530).
  *
  * <p>Scope is every {@code perc.ui.admin} / {@code perc.ui.admin.*} translation unit
- * except {@code perc.ui.admin.sso.*}: 326 TUs. The 62 SSO TUs merged via #8996 are
+ * except {@code perc.ui.admin.sso.*}: 326 TUs at #8892 (+1 from #8950 = 327). The 62 SSO TUs merged via #8996 are
  * excluded deliberately; their 21-locale backfill (issue #9013) is guarded by
  * {@code PSAdminSsoMessagesTmxParityTest}. Including them here would
  * also break the unique-en-source assumption behind {@code SENSE_PINS} (e.g. SSO
@@ -80,8 +80,8 @@ public class PSAdminMessagesTmxParityTest {
           "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
           "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
 
-  /** Total {@code perc.ui.admin*} translation units in {@code CmsUi.tmx} at #8892. */
-  private static final int EXPECTED_TOTAL_COUNT = 326;
+  /** Total {@code perc.ui.admin*} TUs at #8892 (326), plus 1 added by #8950 (-- No Notification --). */
+  private static final int EXPECTED_TOTAL_COUNT = 327;
 
   /** TUs backfilled by #8892 (incomplete on {@code main} at the slice start). */
   private static final int EXPECTED_BACKFILLED_COUNT = 289;

@@ -531,9 +531,9 @@ export function SiteDesignPanel(): React.ReactElement {
           {selected.description && <div>{selected.description}</div>}
         </div>
       )}
-      <h4>Context variables</h4>
+      <h4>{message(MSG.PUBLISH.DESIGN.SITE.CONTEXT_VARIABLES_HEADING)}</h4>
       {!loading && props.length === 0 && (
-        <p style={emptyStyle}>No properties for this site/context.</p>
+        <p style={emptyStyle}>{message(MSG.PUBLISH.DESIGN.SITE.NO_PROPERTIES)}</p>
       )}
       <ul style={listStyle} data-testid="context-variable-list">
         {props.map((p) => (
@@ -579,7 +579,7 @@ export function SiteDesignPanel(): React.ReactElement {
       </ul>
       {deleteTarget && (
         <div data-testid="context-variable-delete-form">
-          <h4>Delete context variable</h4>
+          <h4>{message(MSG.PUBLISH.DESIGN.SITE.DELETE_CONTEXT_VARIABLE)}</h4>
           <p data-testid="context-variable-delete-fields-note">
             Confirm removes only this name after the server accepts. Other variables stay.
           </p>
@@ -622,7 +622,7 @@ export function SiteDesignPanel(): React.ReactElement {
       )}
       {renameTarget && (
         <div data-testid="context-variable-rename-form">
-          <h4>Rename context variable</h4>
+          <h4>{message(MSG.PUBLISH.DESIGN.SITE.RENAME_CONTEXT_VARIABLE)}</h4>
           <p data-testid="context-variable-rename-fields-note">
             The value stays. Other variables stay.
           </p>
@@ -640,7 +640,7 @@ export function SiteDesignPanel(): React.ReactElement {
             ))}
           </ul>
           <div style={formRowStyle}>
-            <label htmlFor="context-variable-rename-input">New name</label>
+            <label htmlFor="context-variable-rename-input">{message(MSG.PUBLISH.DESIGN.SITE.NEW_NAME)}</label>
             <input
               id="context-variable-rename-input"
               data-testid="context-variable-rename-input"
@@ -677,7 +677,7 @@ export function SiteDesignPanel(): React.ReactElement {
       )}
       {clearTarget && (
         <div data-testid="context-variable-clear-form">
-          <h4>Clear context variable value</h4>
+          <h4>{message(MSG.PUBLISH.DESIGN.SITE.CLEAR_CONTEXT_VARIABLE_VALUE)}</h4>
           <p data-testid="context-variable-clear-fields-note">
             Confirm clears only this value. The name stays. Other variables stay. The change-value
             form still requires a value.
@@ -724,7 +724,7 @@ export function SiteDesignPanel(): React.ReactElement {
       )}
       {valueTarget && (
         <div data-testid="context-variable-value-form">
-          <h4>Change context variable value</h4>
+          <h4>{message(MSG.PUBLISH.DESIGN.SITE.CHANGE_CONTEXT_VARIABLE_VALUE)}</h4>
           <p data-testid="context-variable-value-fields-note">
             The name stays. Other variables stay.
           </p>
@@ -743,7 +743,7 @@ export function SiteDesignPanel(): React.ReactElement {
             ))}
           </ul>
           <div style={formRowStyle}>
-            <label htmlFor="context-variable-value-input">Value</label>
+            <label htmlFor="context-variable-value-input">{message(MSG.PUBLISH.DESIGN.SITE.VALUE)}</label>
             <input
               id="context-variable-value-input"
               data-testid="context-variable-value-input"
@@ -780,7 +780,7 @@ export function SiteDesignPanel(): React.ReactElement {
       )}
       <div data-testid="context-variable-form">
         <div style={formRowStyle}>
-          <label htmlFor="prop-name">Name</label>
+          <label htmlFor="prop-name">{message(MSG.PUBLISH.DESIGN.SITE.NAME)}</label>
           <input
             id="prop-name"
             data-testid="context-variable-name"
@@ -789,7 +789,7 @@ export function SiteDesignPanel(): React.ReactElement {
           />
         </div>
         <div style={formRowStyle}>
-          <label htmlFor="prop-value">Value</label>
+          <label htmlFor="prop-value">{message(MSG.PUBLISH.DESIGN.SITE.VALUE)}</label>
           <input
             id="prop-value"
             data-testid="context-variable-value"

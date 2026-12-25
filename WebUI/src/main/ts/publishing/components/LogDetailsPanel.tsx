@@ -126,7 +126,7 @@ export function LogDetailsPanel({
         <dl style={{ fontSize: "0.9rem", marginBottom: 12 }}>
           {jobSummary.jobId != null && (
             <>
-              <dt style={{ fontWeight: 600 }}>Job ID</dt>
+              <dt style={{ fontWeight: 600 }}>{message(MSG.PUBLISH.LOGS_DETAILS.JOB_ID)}</dt>
               <dd>{String(jobSummary.jobId)}</dd>
             </>
           )}
@@ -176,7 +176,7 @@ export function LogDetailsPanel({
       ) : (
         <>
           <div style={formRowStyle}>
-            <label htmlFor="log-item-filter">Filter items</label>
+            <label htmlFor="log-item-filter">{message(MSG.PUBLISH.LOGS_DETAILS.FILTER_ITEMS)}</label>
             <input
               id="log-item-filter"
               data-testid="publish-log-item-filter"
@@ -262,25 +262,25 @@ export function LogDetailsPanel({
           }}
         >
           <p>
-            <strong>Content ID:</strong> {String(selected.contentid ?? "—")}
+            <strong>{message(MSG.PUBLISH.LOGS_DETAILS.CONTENT_ID)}:</strong> {String(selected.contentid ?? "—")}
           </p>
           <p>
-            <strong>Revision:</strong> {String(selected.revisionid ?? "—")}
+            <strong>{message(MSG.PUBLISH.LOGS_DETAILS.REVISION)}:</strong> {String(selected.revisionid ?? "—")}
           </p>
           <p>
-            <strong>Template:</strong> {String(selected.templateid ?? "—")}
+            <strong>{message(MSG.PUBLISH.LOGS_DETAILS.TEMPLATE)}:</strong> {String(selected.templateid ?? "—")}
           </p>
           <p>
-            <strong>Filename:</strong> {String(selected.fileName ?? "—")}
+            <strong>{message(MSG.PUBLISH.LOGS_DETAILS.FILENAME)}:</strong> {String(selected.fileName ?? "—")}
           </p>
           <p>
-            <strong>Location:</strong> {String(selected.fileLocation ?? "—")}
+            <strong>{message(MSG.PUBLISH.LOGS_DETAILS.LOCATION)}:</strong> {String(selected.fileLocation ?? "—")}
           </p>
           <p>
-            <strong>Operation:</strong> {String(selected.operation ?? "—")}
+            <strong>{message(MSG.PUBLISH.LOGS_DETAILS.OPERATION)}:</strong> {String(selected.operation ?? "—")}
           </p>
           <p>
-            <strong>Status:</strong> {String(selected.status ?? "—")}
+            <strong>{message(MSG.PUBLISH.LOGS_DETAILS.STATUS)}:</strong> {String(selected.status ?? "—")}
           </p>
           {openError && (
             <p role="alert" data-testid="publish-log-item-open-error">

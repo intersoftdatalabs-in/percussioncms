@@ -195,7 +195,7 @@ export const WorkflowSiteAssign: React.FC<WorkflowSiteAssignProps> = ({
         ) : (
           <div style={{ marginBottom: "16px" }}>
             <div style={{ marginBottom: "12px" }}>
-              <label style={{ display: "block", fontWeight: 600, marginBottom: "4px" }}>Site</label>
+              <label style={{ display: "block", fontWeight: 600, marginBottom: "4px" }}>{message(WF_ADMIN_MSG.SITE_ASSIGN_LABEL)}</label>
               <select
                 value={selectedPath}
                 disabled={jobState === "inProgress"}
@@ -206,7 +206,7 @@ export const WorkflowSiteAssign: React.FC<WorkflowSiteAssignProps> = ({
                 style={{ width: "100%", padding: "8px" }}
                 data-testid="site-select"
               >
-                <option value="">-- Select a Site --</option>
+                <option value="">{message(WF_ADMIN_MSG.SITE_ASSIGN_SELECT)}</option>
                 {sites.map((s) => (
                   <option key={s.id || s.name} value={s.folderPath || `//Sites/${s.name}`}>
                     {s.name}

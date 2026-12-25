@@ -97,8 +97,8 @@ public class PSPublishSubNamespacesMessagesTmxParityTest {
           "perc.ui.publish.drivers.file",
           "perc.ui.publish.view");
 
-  /** Total in-scope translation units at #8891 scope. */
-  private static final int EXPECTED_TOTAL_COUNT = 219;
+  /** Total in-scope TUs at #8891 scope (219), plus 35 added by #8950 JSX externalization. */
+  private static final int EXPECTED_TOTAL_COUNT = 254;
 
   /** TUs backfilled by #8891 (incomplete on {@code main}). */
   private static final int EXPECTED_BACKFILL_COUNT = 141;

@@ -183,7 +183,7 @@ export const RoleEditor: React.FC<RoleEditorProps> = ({
         </div>
 
         <div style={{ marginBottom: "16px" }}>
-          <label style={{ display: "block", fontWeight: 600, marginBottom: "6px" }}>Description</label>
+          <label style={{ display: "block", fontWeight: 600, marginBottom: "6px" }}>{message(WF_ADMIN_MSG.ROLE_DESCRIPTION)}</label>
           <textarea
             value={description}
             onChange={(e) => setDescription(e.target.value)}
@@ -246,7 +246,7 @@ export const RoleEditor: React.FC<RoleEditorProps> = ({
           </div>
           <ul style={{ listStyle: "none", padding: 0, margin: 0, maxHeight: "300px", overflowY: "auto" }} data-testid="assigned-users-list">
             {assignedUsers.length === 0 ? (
-              <li style={{ padding: "16px", color: "#94a3b8", textAlign: "center" }}>No users assigned</li>
+              <li style={{ padding: "16px", color: "#94a3b8", textAlign: "center" }}>{message(WF_ADMIN_MSG.ROLE_NO_USERS_ASSIGNED)}</li>
             ) : (
               assignedUsers.map((user) => (
                 <li
@@ -291,7 +291,7 @@ export const RoleEditor: React.FC<RoleEditorProps> = ({
           </div>
           <ul style={{ listStyle: "none", padding: 0, margin: 0, maxHeight: "300px", overflowY: "auto" }} data-testid="available-users-list">
             {availableUsers.length === 0 ? (
-              <li style={{ padding: "16px", color: "#94a3b8", textAlign: "center" }}>No available users</li>
+              <li style={{ padding: "16px", color: "#94a3b8", textAlign: "center" }}>{message(WF_ADMIN_MSG.ROLE_NO_AVAILABLE_USERS)}</li>
             ) : (
               availableUsers.map((user) => (
                 <li

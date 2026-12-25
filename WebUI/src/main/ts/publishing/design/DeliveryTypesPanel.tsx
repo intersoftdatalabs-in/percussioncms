@@ -222,7 +222,7 @@ function DeliveryTypeAssemblyForm({
 }: DeliveryTypeAssemblyFormProps): React.ReactElement {
   return (
     <div data-testid="delivery-type-assembly-form">
-      <h3>Delivery type unpublish assembly</h3>
+      <h3>{message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.UNPUBLISH_ASSEMBLY_HEADING)}</h3>
       <DeliveryTypeInfoLine
         label="Name"
         testId="delivery-type-assembly-form-name"
@@ -296,7 +296,7 @@ function DeliveryTypeEditorForm({
     <div data-testid="delivery-type-editor">
       <h3>{editingItem ? "Edit delivery type" : "Add delivery type"}</h3>
       <div style={formRowStyle}>
-        <label htmlFor="dt-name">* Name</label>
+        <label htmlFor="dt-name">* {message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.NAME)}</label>
         <input
           id="dt-name"
           value={name}
@@ -304,7 +304,7 @@ function DeliveryTypeEditorForm({
         />
       </div>
       <div style={formRowStyle}>
-        <label htmlFor="dt-bean">* Bean name</label>
+        <label htmlFor="dt-bean">* {message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.BEAN_NAME)}</label>
         <input
           id="dt-bean"
           value={beanName}
@@ -312,7 +312,7 @@ function DeliveryTypeEditorForm({
         />
       </div>
       <div style={formRowStyle}>
-        <label htmlFor="dt-desc">Description</label>
+        <label htmlFor="dt-desc">{message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.DESCRIPTION)}</label>
         <input
           id="dt-desc"
           value={description}
@@ -385,7 +385,7 @@ function DeliveryTypeList({
       {loading && <p>{message(MSG.PUBLISH_LOADING)}</p>}
       <DeliveryTypeFormError error={error} />
       {!loading && items.length === 0 && (
-        <p style={emptyStyle}>No delivery types.</p>
+        <p style={emptyStyle}>{message(MSG.PUBLISH.DESIGN.DELIVERY_TYPES.EMPTY)}</p>
       )}
       <ul style={listStyle}>
         {items.map((t) => (

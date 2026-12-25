@@ -138,6 +138,16 @@ export const WF_ADMIN_MSG = {
   SELECTABLE: "perc.ui.categories@Selectable",
   CATEGORY_TITLE: "perc.ui.categories@Title",
   CATEGORY_NAME_REQUIRED: "perc.ui.categories@Category name is required.",
+  /** #8950 JSX externalization; keys already catalogued in CmsUi.tmx. */
+  ROLE_DESCRIPTION: "perc.ui.workflowadmin.role.description@Description",
+  ROLE_NO_USERS_ASSIGNED:
+    "perc.ui.workflowadmin.role.no_users_assigned@No users assigned",
+  ROLE_NO_AVAILABLE_USERS:
+    "perc.ui.workflowadmin.role.no_available_users@No available users",
+  SITE_ASSIGN_LABEL:
+    "perc.ui.workflowadmin.workflow.siteassign.site_label@Site",
+  SITE_ASSIGN_SELECT:
+    "perc.ui.workflowadmin.workflow.siteassign@-- Select a Site --",
   /** Read-only system category lock indicator tooltip (#8846); key already cataloged. */
   SYSTEM_LOCK_TITLE:
     "perc.ui.workflowadmin.categories.system_lock_title@System Category (Read-Only)",
