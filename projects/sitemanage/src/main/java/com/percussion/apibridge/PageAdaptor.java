@@ -1144,6 +1144,9 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     // existing asset.
     PSPathItem pathItem = null;
     boolean pathNotFound = true;
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9066, same as
+    // #8758/#6325) — CMS logical repository path for IPSPathService.find, not an OS filesystem
+    // path; '/' joins folderPath and name in finder form on every platform.
     String fullPath = asset.getFolderPath() + "/" + asset.getName();
     try {
       pathItem = pathService.find(fullPath);
@@ -1582,6 +1585,9 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
 
       for (PSPathItem child : children) {
         if (child.isFolder()) {
+          // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9066, same as
+          // #8758/#6325) — CMS logical repository path for IPSPathService.find/findChildren,
+          // not an OS filesystem path; '/' joins parent and child name in finder form.
           ctr += recursivelyWorkflowAllPages(state, ctr, path + "/" + child.getName());
         } else if (child.isPage() && !wfHelper.isArchived(child.getId())) {
           this.itemWorkflowService.checkIn(child.getId());
