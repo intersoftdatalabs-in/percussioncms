@@ -186,6 +186,58 @@ final class ConfigurationCatalog {
           def("auth.password.minLength", "Password minimum length",
               "Minimum length enforced for account passwords.",
               "Security", SOURCE_SERVER_PROPERTIES, "integer", "12", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: CORS / proxy / cookie (#9067 live keys) ---
+          def("allowedOrigins", "Allowed CORS origins",
+              "Comma-separated origins allowed for cross-origin requests (CORS); * allows any origin.",
+              "Security", SOURCE_SERVER_PROPERTIES, "list", "*", false, true, VISIBILITY_ADMIN),
+          def("allowedMethods", "Allowed CORS methods",
+              "Comma-separated HTTP methods allowed for cross-origin requests (CORS).",
+              "Security", SOURCE_SERVER_PROPERTIES, "list", "GET,POST,OPTIONS,HEAD,PUT,DELETE,PATCH",
+              false, true, VISIBILITY_ADMIN),
+          def("allowCredentials", "Allow CORS credentials",
+              "True allows credentialed cross-origin requests; must be false when allowedOrigins is *.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, true, VISIBILITY_ADMIN),
+          def("sameSiteCookieMode", "SameSite cookie mode",
+              "SameSite mode for the session cookie: None, Strict, or Lax (None requires HTTPS).",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "Lax", false, false, VISIBILITY_ADMIN),
+          def("proxyProtocol", "Proxy protocol",
+              "URL scheme (http/https) of the fronting proxy when the CMS sits behind a proxy; unset when not proxied.",
+              "Server", SOURCE_SERVER_PROPERTIES, "string", null, false, false, VISIBILITY_ADMIN),
+          def("publicCmsHostname", "Public CMS hostname",
+              "Public host name used when generating CMS links (proxy host name when behind a proxy).",
+              "Server", SOURCE_SERVER_PROPERTIES, "string", "", false, false, VISIBILITY_ADMIN),
+          def("auth.publicBaseUrl", "Auth public base URL",
+              "Public base URL (including request root) used to build auth, recovery, and passkey links.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: security / permissions behavior (#9067 live keys) ---
+          def("disableFolderItemSecurity", "Disable folder item security",
+              "True disables folder-level item security checks for the current user.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, false, VISIBILITY_ADMIN),
+          def("folderSecurityOverridesWorkflowSecurity", "Folder security overrides workflow security",
+              "True forces folder permissions to override workflow assignee/admin permissions.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, false, VISIBILITY_ADMIN),
+          def("loginAutoComplete", "Login autocomplete",
+              "on allows the browser to offer to save login credentials; off suppresses the prompt.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "off", false, false, VISIBILITY_ADMIN),
+          def("allowItemValidationOnPublicItems", "Allow item validation on public items",
+              "True allows item validation for public items during workflow transitions.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: search / diagnostics (#9067 live keys) ---
+          def("maxIndexWriterRamBeforeFlush", "Max index writer RAM before flush (bytes)",
+              "RAM threshold in bytes at which the Lucene index writer flushes; unset applies no RAM threshold.",
+              "Search", SOURCE_SERVER_PROPERTIES, "integer", null, false, false, VISIBILITY_DEVELOPER),
+          def("enableDebugTools", "Enable debug tools",
+              "True exposes server debug/test tooling pages; keep disabled in production.",
+              "Diagnostics", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, false, VISIBILITY_DEVELOPER),
+          def("enableEstimateStatistics", "Enable estimate statistics",
+              "True uses estimated table statistics instead of querying live table/view statistics.",
+              "Diagnostics", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, false, VISIBILITY_DEVELOPER),
+          def("enablePagination", "Enable pagination",
+              "True loads all content assets in one response; false applies the asset pagination rule.",
+              "Diagnostics", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, false, VISIBILITY_DEVELOPER),
+          def("domain", "Domain suffix",
+              "Domain suffix appended to the server host name for fully-qualified host names; unset when not used.",
+              "Server", SOURCE_SERVER_PROPERTIES, "string", null, false, false, VISIBILITY_DEVELOPER),
           // --- config.xml ---
           def("requestRoot", "Request root",
               "Web application context / request root from config.xml (e.g. Rhythmyx).",
@@ -361,7 +413,8 @@ final class ConfigurationCatalog {
           throw invalid(key, "must be -1 or greater");
         }
       }
-      case "requestTimeMax", "consoleColumns", "fileCopyBufferSize", "auth.password.minLength" -> {
+      case "requestTimeMax", "consoleColumns", "fileCopyBufferSize", "auth.password.minLength",
+          "maxIndexWriterRamBeforeFlush" -> {
         if (parsed < 1) {
           throw invalid(key, "must be at least 1");
         }
@@ -404,6 +457,23 @@ final class ConfigurationCatalog {
       case "proxyScheme" -> {
         if (!value.equalsIgnoreCase("http") && !value.equalsIgnoreCase("https")) {
           throw invalid(key, "must be http or https");
+        }
+      }
+      case "proxyProtocol" -> {
+        // Unset (empty) is the shipped state when no fronting proxy is used.
+        if (!value.isEmpty() && !value.equalsIgnoreCase("http") && !value.equalsIgnoreCase("https")) {
+          throw invalid(key, "must be http or https, or empty when not behind a proxy");
+        }
+      }
+      case "sameSiteCookieMode" -> {
+        if (!value.equalsIgnoreCase("None") && !value.equalsIgnoreCase("Strict")
+            && !value.equalsIgnoreCase("Lax")) {
+          throw invalid(key, "must be None, Strict, or Lax");
+        }
+      }
+      case "loginAutoComplete" -> {
+        if (!value.equalsIgnoreCase("on") && !value.equalsIgnoreCase("off")) {
+          throw invalid(key, "must be on or off");
         }
       }
       default -> {

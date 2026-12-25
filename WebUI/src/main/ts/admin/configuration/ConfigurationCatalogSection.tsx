@@ -30,7 +30,7 @@ import { formatApiError, isSessionRedirectError } from "../../api/client";
 import { message } from "../../i18n/message";
 import { ADMIN_MSG } from "../messages";
 
-/** Catalog categories shipped in the Server/JVM domain (#9029 Slice 1). */
+/** Catalog categories shipped in the Server/JVM domain (#9029 Slice 1; Diagnostics added #9067). */
 const CATEGORIES = [
   "Server",
   "Threading",
@@ -39,7 +39,21 @@ const CATEGORIES = [
   "Publishing",
   "Session",
   "Search",
+  "Diagnostics",
 ] as const;
+
+const VISIBILITY_OPTIONS = ["", "ADMIN", "DEVELOPER"] as const;
+
+/** Human label for a visibility value; unknown/absent values render as-is (or "Not set"). */
+function visibilityLabel(visibility: string | undefined): string {
+  if (visibility === "ADMIN") {
+    return message(ADMIN_MSG.CONFIG_VISIBILITY_ADMIN);
+  }
+  if (visibility === "DEVELOPER") {
+    return message(ADMIN_MSG.CONFIG_VISIBILITY_DEVELOPER);
+  }
+  return visibility ?? message(ADMIN_MSG.CONFIG_NOT_SET);
+}
 
 const SOURCE_FILES = ["server.properties", "config.xml"] as const;
 
@@ -118,6 +132,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [category, setCategory] = useState("");
   const [sourceFile, setSourceFile] = useState("");
   const [modifiedOnly, setModifiedOnly] = useState(false);
+  const [visibility, setVisibility] = useState("");
   const [entries, setEntries] = useState<ConfigurationCatalogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -168,12 +183,16 @@ export const ConfigurationCatalogSection: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Visibility filter is client-side over the returned rows: the server already withholds
+  // ADMIN entries from non-Admin Designer callers (#9067); for Admins it narrows the browse.
   const visibleEntries = useMemo(
     () =>
-      modifiedOnly
-        ? entries.filter((e) => e.modifiedFromDefault === true)
-        : entries,
-    [entries, modifiedOnly],
+      entries.filter(
+        (e) =>
+          (!modifiedOnly || e.modifiedFromDefault === true) &&
+          (!visibility || e.visibility === visibility),
+      ),
+    [entries, modifiedOnly, visibility],
   );
 
   const inspect = useCallback(async (key: string) => {
@@ -375,6 +394,25 @@ export const ConfigurationCatalogSection: React.FC = () => {
             ))}
           </select>
         </div>
+        <div>
+          <label htmlFor="perc-config-visibility" style={{ display: "block", fontSize: 12 }}>
+            {message(ADMIN_MSG.CONFIG_VISIBILITY_LABEL)}
+          </label>
+          <select
+            id="perc-config-visibility"
+            data-testid="config-visibility-filter"
+            style={inputStyle}
+            value={visibility}
+            onChange={(e) => setVisibility(e.target.value)}
+          >
+            <option value="">{message(ADMIN_MSG.CONFIG_VISIBILITY_ALL)}</option>
+            {VISIBILITY_OPTIONS.filter(Boolean).map((v) => (
+              <option key={v} value={v}>
+                {visibilityLabel(v)}
+              </option>
+            ))}
+          </select>
+        </div>
         <label
           style={{
             display: "flex",
@@ -428,6 +466,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
                 <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_CATEGORY2)}</th>
                 <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_SOURCE)}</th>
                 <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_TYPE)}</th>
+                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_VISIBILITY)}</th>
                 <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_RESTART)}</th>
                 <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_MODIFIED)}</th>
               </tr>
@@ -470,6 +509,23 @@ export const ConfigurationCatalogSection: React.FC = () => {
                     <td style={tdStyle}>{entry.category ?? ""}</td>
                     <td style={tdStyle}>{entry.sourceFile ?? ""}</td>
                     <td style={tdStyle}>{entry.dataType ?? ""}</td>
+                    <td style={tdStyle}>
+                      <span
+                        data-testid={`config-visibility-${key}`}
+                        style={{
+                          display: "inline-block",
+                          padding: "1px 8px",
+                          borderRadius: 999,
+                          border: "1px solid #cbd5e1",
+                          background: entry.visibility === "ADMIN" ? "#fef3c7" : "#e0f2fe",
+                          color: "#334155",
+                          fontSize: 12,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {visibilityLabel(entry.visibility)}
+                      </span>
+                    </td>
                     <td style={tdStyle}>
                       <span data-testid={`config-restart-${key}`}>
                         {entry.restartRequired
@@ -544,7 +600,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
             <dt>{message(ADMIN_MSG.CONFIG_COL_SOURCE)}</dt>
             <dd style={{ margin: 0 }}>{selected.sourceFile ?? ""}</dd>
             <dt>{message(ADMIN_MSG.CONFIG_FIELD_VISIBILITY)}</dt>
-            <dd style={{ margin: 0 }}>{selected.visibility ?? ""}</dd>
+            <dd data-testid="config-detail-visibility" style={{ margin: 0 }}>
+              {visibilityLabel(selected.visibility)}
+            </dd>
             <dt>{message(ADMIN_MSG.CONFIG_FIELD_SECRET)}</dt>
             <dd data-testid="config-detail-secret" style={{ margin: 0 }}>
               {selected.secret

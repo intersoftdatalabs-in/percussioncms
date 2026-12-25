@@ -17,7 +17,9 @@ through scattered files for day-two inspection and audit questions such as
 default?", and "will changing this require a restart?".
 
 > **Editing requires the Admin role.** Anyone with Admin or Designer role can
-> browse the catalog; only Admins can save changes. Every save is validated
+> browse the catalog, but visibility is enforced by the server: Admins see
+> both Admin-visible and Developer-visible entries, while Designer-only
+> callers see **Developer entries only**. Only Admins can save changes. Every save is validated
 > against the key's declared type before anything is written, the prior file
 > is backed up first, and the change is audit-logged. Keys marked *Restart
 > required* apply fully only after a CMS restart (the screen flags them
@@ -40,12 +42,32 @@ role. The server enforces this on every request (HTTP 403 otherwise) —
 the UI gate is convenience only. Non-privileged users cannot learn
 whether a given key exists from the API.
 
+Visibility is enforced server-side as well (#9067):
+
+- **Admin** callers see both `ADMIN` and `DEVELOPER` entries.
+- **Designer-only** callers see only `DEVELOPER` entries. Admin-visible
+  keys are omitted from list/search responses entirely, and asking for
+  one directly (for example `GET /services/configcatalog/bindPort`)
+  returns **404 — exactly the same response as an unknown key** — so a
+  Designer caller cannot probe whether an Admin key exists.
+- Security-sensitive keys expanded in this release — CORS origins and
+  methods, credentials, `SameSite` cookie mode, proxy protocol and
+  public host name, the auth public base URL, and folder/workflow
+  security switches — are Admin-visible. Search and diagnostics tuning
+  (index-writer RAM flush threshold, estimate statistics, pagination,
+  debug-tools toggle) is Developer-visible.
+
+Each row carries a visibility badge (**Admin** or **Developer**) and the
+detail panel repeats it, so you can see at a glance who can see a key.
+
 ## Searching and inspecting
 
 - **Search** matches key, display name, description, category, and source
-  file. **Category** and **Source file** filters narrow the list further;
-  **Modified from default only** shows only keys whose live value differs
-  from the shipped default.
+  file. **Category**, **Source file**, and **Visibility** (All / Admin /
+  Developer) filters narrow the list further; the visibility filter works
+  over the rows the server returned for your role (Designer callers never
+  receive Admin rows to filter). **Modified from default only** shows only
+  keys whose live value differs from the shipped default.
 - Select a key to inspect its detail: current and default values, data
   type, visibility, restart behavior, and secret state, and to edit it.
 - The **Restart** column flags each key as *Restart required* or *No
@@ -99,6 +121,11 @@ password as a defect and report it.
 | Server properties | `bindPort`, thread-pool sizes, request queue/time limits |
 | Logging | `logTo`, `logUrl` |
 | Security | HTTPS enforcement, CSRF check, enabled TLS ciphers, auth mail |
+| CORS / proxy / cookie (#9067) | `allowedOrigins`, `allowedMethods`, `allowCredentials`, `sameSiteCookieMode`, `proxyProtocol`, `publicCmsHostname` |
+| Auth | `auth.publicBaseUrl`, auth mail host/port/password |
+| Folder & workflow security (#9067) | `disableFolderItemSecurity`, `folderSecurityOverridesWorkflowSecurity`, `allowItemValidationOnPublicItems`, `loginAutoComplete` |
+| Search (#9067) | `maxIndexWriterRamBeforeFlush`, full-text search settings |
+| Diagnostics (#9067) | `enableDebugTools`, `enableEstimateStatistics`, `enablePagination`, `domain` |
 | Server XML (`config.xml`) | Request root, default application, session timeout, full-text search |
 
 See [Server Operations](id:admin-server-ops) for process control and the
@@ -110,10 +137,13 @@ hand-editing the files: writes are validated, backed up, and audited.
 REST (secrets masked in every response):
 
 - `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml>`
-  — Admin or Designer role required.
+  — Admin or Designer role required. Designer-only callers receive only
+  `DEVELOPER`-visibility entries; Admins receive both visibilities.
 - `GET /services/configcatalog/{key}` — for example
   `GET /services/configcatalog/auth.mail.password` returns
   `currentValue: "********"` when a password is set, never the password.
+  For a Designer-only caller, an `ADMIN`-visibility key returns 404, the
+  same as an unknown key.
 - `PUT /services/configcatalog/{key}` with `{ "value": "<typed value>" }` —
   **Admin only**. Invalid values return 400 with nothing written; unknown
   keys return 404. For secret keys, `""` or `"********"` keeps the stored
