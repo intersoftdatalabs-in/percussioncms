@@ -70,5 +70,7 @@ export interface SsoIdpConfigTestResult {
   id: string;
   type?: SsoProviderType;
   valid?: boolean;
+  /** True when a live IdP reachability probe (`?live=true`, #9123) was attempted. */
+  live?: boolean;
   messages?: string[];
 }

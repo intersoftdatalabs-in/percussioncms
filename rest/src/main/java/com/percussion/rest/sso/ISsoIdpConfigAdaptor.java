@@ -64,4 +64,31 @@ public interface ISsoIdpConfigAdaptor {
    * @return test outcome, or {@code null} when no provider with that id is stored
    */
   SsoIdpConfigTestResult testConfig(String id);
+
+  /**
+   * Validate one stored configuration, optionally probing the live IdP (#9123, parent #8977).
+   *
+   * <p>When {@code live} is {@code false} this is exactly {@link #testConfig(String)} (local
+   * checks only, no network). When {@code true}, the production adaptor additionally performs an
+   * SSRF-safe reachability probe of the <em>stored</em> provider endpoints only (OIDC discovery
+   * document for OIDC; the configured SAML SSO URL for SAML): strict https (http loopback for
+   * mock IdPs), no embedded credentials, redirects never followed, bounded connect/read timeouts
+   * and response size, and no secret or response-body echo in the result. The request can never
+   * supply an arbitrary URL — only the stored provider id selects the target.
+   *
+   * <p>The default implementation delegates to {@link #testConfig(String)} so existing test stubs
+   * keep compiling; the sitemanage production adaptor overrides this method.
+   *
+   * @param id provider id
+   * @param live when {@code true}, also probe the live IdP endpoints after local checks pass
+   * @return test outcome ({@code live} flag set accordingly), or {@code null} when no provider
+   *     with that id is stored
+   */
+  default SsoIdpConfigTestResult testConfig(String id, boolean live) {
+    SsoIdpConfigTestResult result = testConfig(id);
+    if (result != null) {
+      result.setLive(live);
+    }
+    return result;
+  }
 }

@@ -68,6 +68,16 @@ export function sanitizeSsoProviders(payload: unknown): LoginSsoProvider[] {
   return out;
 }
 
+/**
+ * SAML Service Provider metadata download path (#9123): {@code /auth/saml/{id}/metadata}.
+ * The endpoint answers with {@code Content-Disposition: attachment}, so an anchor with
+ * this href downloads the SP metadata XML without navigating away from Admin.
+ */
+export function ssoSamlSpMetadataPath(providerId: string): string {
+  const encoded = encodeURIComponent(providerId);
+  return withCmsContextPrefix(`/auth/saml/${encoded}/metadata`);
+}
+
 /** Protocol login-start path: OIDC {@code /auth/sso/{id}/login}, SAML {@code /auth/saml/{id}/login}. */
 export function ssoLoginStartPath(providerId: string, providerType?: string): string {
   const encoded = encodeURIComponent(providerId);

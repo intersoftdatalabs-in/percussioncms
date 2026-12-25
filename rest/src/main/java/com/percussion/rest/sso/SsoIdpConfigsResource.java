@@ -31,6 +31,7 @@ import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -194,8 +195,11 @@ public class SsoIdpConfigsResource {
       summary = "Test one stored SSO identity provider configuration",
       description =
           "Admin. Local configuration test: required fields, URL shape, secret presence, and"
-              + " claim-mapping sanity. No IdP network call is made; live OIDC/SAML sign-in"
-              + " handshakes are covered by the follow-on login slices.",
+              + " claim-mapping sanity. With ?live=true the stored provider endpoints are also"
+              + " probed SSRF-safely (OIDC discovery document / SAML SSO URL; https enforced,"
+              + " redirects never followed, bounded timeouts/size, no credential or body echo;"
+              + " the caller chooses only the stored provider id, never a URL). Live OIDC/SAML"
+              + " sign-in handshakes remain covered by the login slices.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -207,9 +211,10 @@ public class SsoIdpConfigsResource {
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
       })
-  public SsoIdpConfigTestResult testConfig(@PathParam("id") String id) {
+  public SsoIdpConfigTestResult testConfig(
+      @PathParam("id") String id, @QueryParam("live") boolean live) {
     try {
-      SsoIdpConfigTestResult result = requireAdaptor().testConfig(id);
+      SsoIdpConfigTestResult result = requireAdaptor().testConfig(id, live);
       if (result == null) {
         throw new WebApplicationException("Identity provider not found", 404);
       }
