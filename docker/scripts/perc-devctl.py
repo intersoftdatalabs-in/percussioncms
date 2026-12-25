@@ -1242,6 +1242,56 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     pqd.add_argument("--dry-run", action="store_true")
 
+    pqlc = sub.add_parser(
+        "qa-ldap-configure",
+        help=(
+            "Wire one QA CMS cell's LDAP configuration to the OpenLDAP "
+            "sidecar (issue #9059): upserts the DirectoryServices / "
+            "DirectorySet server config plus perc-secured-sections "
+            "properties for a cell started with qa-up --with-openldap, "
+            "then restarts Jetty in-cell detached. Suffix-scoped — "
+            "never touches another shard's cell. Default (flag absent "
+            "everywhere else) path is unchanged."
+        ),
+    )
+    pqlc.add_argument(
+        "--container",
+        default=None,
+        help=(
+            "CMS cell container to configure (default: QA CMS cell for "
+            f"the current cell suffix, i.e. {QA_CMS_CONTAINER} when "
+            f"{QA_CELL_SUFFIX_ENV} is unset)."
+        ),
+    )
+    pqlc.add_argument(
+        "--ldap-container",
+        default=None,
+        help=(
+            "OpenLDAP sidecar container the CMS cell should talk to "
+            "over the cell network (default: sidecar for the current "
+            "cell suffix). The CMS cell resolves it by container name, "
+            "not by the host-published port."
+        ),
+    )
+    pqlc.add_argument(
+        "--cell-suffix",
+        default=None,
+        help=(
+            "Isolate the cell for parallel shards (#6704): derives both "
+            "the CMS cell and the OpenLDAP sidecar names from the "
+            f"suffix. Defaults to {QA_CELL_SUFFIX_ENV} env."
+        ),
+    )
+    pqlc.add_argument(
+        "--no-restart-jetty",
+        action="store_true",
+        help=(
+            "Write the config files without the in-cell detached Jetty "
+            "restart (caller restarts and runs qa-health afterwards)."
+        ),
+    )
+    pqlc.add_argument("--dry-run", action="store_true")
+
     pqsl = sub.add_parser(
         "qa-service-lifecycle",
         help=(
@@ -5343,6 +5393,61 @@ def cmd_qa_seed_widget_fixtures(
     return EXIT_OK
 
 
+def cmd_qa_ldap_configure(args: argparse.Namespace, paths: tuple[Path, Path, Path]) -> int:
+    """Point one QA CMS cell at the OpenLDAP sidecar (#9059).
+
+    Companion to ``qa-up --with-openldap`` (#9026): the sidecar leg
+    proves the directory server, but the CMS cell still answers
+    directory status DISABLED until its server config names a
+    directory set. This command suffix-scopes the CMS cell and the
+    sidecar names (``--cell-suffix`` / ``PERC_QA_CELL_SUFFIX``, #6704),
+    upserts the DirectoryServices + secured-sections LDAP wiring via
+    :mod:`qa_ldap_cms_config`, restarts Jetty in-cell detached, and
+    prints the ``QA_LDAP_CMS_CONFIGURED=1`` banner token the live
+    Playwright spec gates on. Callers run ``qa-health`` afterwards.
+    """
+    import qa_ldap_cms_config as qlc
+
+    cell_suffix = resolve_cell_suffix(getattr(args, "cell_suffix", None))
+    cms_container = getattr(args, "container", None) or qa_cms_container(
+        cell_suffix
+    )
+    ldap_container = getattr(args, "ldap_container", None) or qa_openldap_container(
+        cell_suffix
+    )
+    config_path = qlc.server_config_container_path()
+    backup_path = qlc.backup_container_path(config_path)
+    if getattr(args, "dry_run", False):
+        print(
+            "QA_DETAIL:qa-ldap-configure dry-run plan "
+            f"cms={cms_container} ldap={ldap_container} "
+            f"config={config_path} backup={backup_path} "
+            f"restart_jetty={not bool(getattr(args, 'no_restart_jetty', False))}"
+        )
+        for line in qlc.banner_lines(
+            cms_container=cms_container,
+            ldap_container=ldap_container,
+            config_path=config_path,
+            backup_path=backup_path,
+        ):
+            print(line)
+        print("RESULT:OK STEP:qa-ldap-configure")
+        return EXIT_OK
+    rc, detail = qlc.apply_ldap_cms_config(
+        cms_container=cms_container,
+        ldap_container=ldap_container,
+        restart_jetty=not bool(getattr(args, "no_restart_jetty", False)),
+    )
+    if rc != EXIT_OK:
+        print(
+            "RESULT:FAIL STEP:qa-ldap-configure "
+            f"DETAIL:{detail}"
+        )
+        return EXIT_SUBPROCESS_FAILED
+    print("RESULT:OK STEP:qa-ldap-configure")
+    return EXIT_OK
+
+
 # ---------------------------------------------------------------------------
 # Dispatch
 # ---------------------------------------------------------------------------
@@ -5361,6 +5466,7 @@ _DISPATCH = {
     "inspect-install": cmd_inspect_install,
     "show-generated-passwords": cmd_show_generated_passwords,
     "qa-up": cmd_qa_up,
+    "qa-ldap-configure": cmd_qa_ldap_configure,
     "qa-health": cmd_qa_health,
     "qa-down": cmd_qa_down,
     "qa-service-lifecycle": cmd_qa_service_lifecycle,

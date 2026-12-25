@@ -881,6 +881,42 @@ the sidecar container is not running, so CMS-only QA cells and non-LDAP
 suites are unaffected. `qa-health --with-openldap` gates the sidecar
 (health + bind/search), and `qa-down` removes it best-effort.
 
+#### Live CMS-cell LDAP wiring (#9059)
+
+The sidecar alone does not configure the CMS cell: directory status
+stays `DISABLED` until the cell's server config names a directory.
+After `qa-up --with-openldap`, run the suffix-scoped configure helper
+(which upserts the `DirectoryServices` / `DirectorySet` server config
+in `rxconfig/Server/config.xml`, rewrites the in-cell
+`perc-secured-sections.properties` copies that exist, backs up the
+previous server config as `config.xml.bak-qa-ldap`, and restarts Jetty
+**in-cell detached** — never `docker restart`, never another shard's
+cell):
+
+```bash
+python docker/scripts/perc-devctl.py qa-up --with-openldap
+python docker/scripts/perc-devctl.py qa-ldap-configure
+# → QA_LDAP_CMS_CONFIGURED=1 LDAP_CONTAINER_URL=ldap://perc-matrix-openldap-h2:389
+# → LDAP_DIRECTORY_SET=DirectorySet
+python docker/scripts/perc-devctl.py qa-health
+
+cd modules/perc-qa-automation/frontend
+TEST_CMS_URL=http://127.0.0.1:<cms-port> QA_LDAP_CMS_CONFIGURED=1 \
+  npm run test:surface -- --path tests/ldap-cms-cell-integration.spec.js
+```
+
+`ldap-cms-cell-integration.spec.js` (tags `@ldap` `@openldap`
+`@ldap-cms`) proves the live product endpoints against the seeded
+sidecar with no route stubs: `GET .../external/status` answers
+`ENABLED`, `GET .../external/find/{query}` returns `qa.ldap.user`,
+`POST .../import` imports it (`SUCCESS`, or `DUPLICATE` on re-run), and
+the imported user logs in with its LDAP password. It skips cleanly by
+name unless `QA_LDAP_CMS_CONFIGURED=1`, so default non-LDAP QA runs are
+unchanged. Restore a wired cell by copying
+`config.xml.bak-qa-ldap` back over `config.xml` in-cell and restarting
+Jetty detached, then `qa-health`. Unit tests (no Docker):
+`python -m pytest docker/scripts/test_qa_ldap_cms_config.py docker/scripts/test_perc_devctl.py -q`.
+
 ### DTS dynamic interaction matrix (#6241 / parent #6238)
 
 US3 operator proof that every DTS-backed service answers its round-trip:

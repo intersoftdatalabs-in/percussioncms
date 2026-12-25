@@ -1747,10 +1747,18 @@ public class PSUserService implements IPSUserService {
   }
 
   private boolean isUser(Subject subject) {
+    // A directory subject also carries its group (and attribute)
+    // principals — PSRoleMgr adds getUserGroups() results to the same
+    // unordered principal set — so "first principal wins" dropped real
+    // users whenever a GROUP principal iterated first (#9059 live QA
+    // wiring). Accept the subject when ANY typed principal is a user.
     Set<IPSTypedPrincipal> ps = subject.getPrincipals(IPSTypedPrincipal.class);
     if (ps == null || ps.isEmpty()) return false;
-    PrincipalTypes t = ps.iterator().next().getPrincipalType();
-    return t == PrincipalTypes.USER || t == PrincipalTypes.SUBJECT;
+    for (IPSTypedPrincipal principal : ps) {
+      PrincipalTypes t = principal.getPrincipalType();
+      if (t == PrincipalTypes.USER || t == PrincipalTypes.SUBJECT) return true;
+    }
+    return false;
   }
 
   @GET
