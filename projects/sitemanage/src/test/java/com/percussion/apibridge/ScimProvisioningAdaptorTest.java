@@ -320,6 +320,88 @@ class ScimProvisioningAdaptorTest {
 
     assertEquals(List.of("alice"), bumped);
     assertEquals("new@example.com", replaced.getEmails().get(0).getValue());
+    assertEquals(Boolean.FALSE, replaced.getActive());
+    assertEquals(Boolean.FALSE, adaptor.getUser("alice").getActive());
+  }
+
+  @Test
+  void patchUserActiveFalseReadsBackInactiveAndMatchesActiveFilter() {
+    ScimPatchOp deactivate = new ScimPatchOp();
+    deactivate.setOp("replace");
+    deactivate.setPath("active");
+    deactivate.setValue(Boolean.FALSE);
+
+    ScimUser patched = adaptor.patchUser("alice", List.of(deactivate));
+
+    assertEquals(Boolean.FALSE, patched.getActive());
+    assertEquals(Boolean.FALSE, adaptor.getUser("alice").getActive());
+    assertEquals(Boolean.TRUE, adaptor.getUser("bob").getActive());
+
+    var inactive = adaptor.listUsers("active eq \"false\"", 1, 100);
+    assertEquals(1, inactive.getTotalResults());
+    assertEquals("alice", inactive.getResources().get(0).getUserName());
+    assertEquals(Boolean.FALSE, inactive.getResources().get(0).getActive());
+
+    var active = adaptor.listUsers("active eq \"true\"", 1, 100);
+    assertEquals(1, active.getTotalResults());
+    assertEquals("bob", active.getResources().get(0).getUserName());
+    assertEquals(Boolean.TRUE, active.getResources().get(0).getActive());
+  }
+
+  @Test
+  void deactivationPersistsAcrossAdaptorInstancesAndReactivatesOnActiveTrue() throws Exception {
+    ScimPatchOp deactivate = new ScimPatchOp();
+    deactivate.setOp("replace");
+    deactivate.setPath("active");
+    deactivate.setValue(Boolean.FALSE);
+    adaptor.patchUser("alice", List.of(deactivate));
+
+    ScimProvisioningAdaptor reloaded =
+        new ScimProvisioningAdaptor(
+            () -> tempDir.resolve("scim-config.json"), fakeUserService(), fakeRoleService(), bumped::add);
+    assertEquals(Boolean.FALSE, reloaded.getUser("alice").getActive());
+
+    ScimUser body = new ScimUser();
+    body.setUserName("alice");
+    body.setActive(Boolean.TRUE);
+    body.setEmails(List.of(new ScimEmail("alice@example.com", "work", Boolean.TRUE)));
+    ScimUser reactivated = reloaded.replaceUser("alice", body);
+
+    assertEquals(Boolean.TRUE, reactivated.getActive());
+    assertEquals(Boolean.TRUE, reloaded.getUser("alice").getActive());
+    assertEquals(0, reloaded.listUsers("active eq \"false\"", 1, 100).getTotalResults());
+  }
+
+  @Test
+  void createUserWithActiveFalseReadsBackInactive() {
+    ScimUser body = new ScimUser();
+    body.setUserName("carol");
+    body.setActive(Boolean.FALSE);
+    body.setGroups(List.of(new ScimGroupRef("Editors")));
+
+    ScimUser created = adaptor.createUser(body);
+
+    assertEquals(Boolean.FALSE, created.getActive());
+    assertEquals(Boolean.FALSE, adaptor.getUser("carol").getActive());
+    assertEquals(List.of("carol"), bumped);
+  }
+
+  @Test
+  void deleteUserClearsDeactivationStateSoRecreatedUserIsActive() {
+    ScimPatchOp deactivate = new ScimPatchOp();
+    deactivate.setOp("replace");
+    deactivate.setPath("active");
+    deactivate.setValue(Boolean.FALSE);
+    adaptor.patchUser("bob", List.of(deactivate));
+    adaptor.deleteUser("bob");
+
+    ScimUser body = new ScimUser();
+    body.setUserName("bob");
+    body.setGroups(List.of(new ScimGroupRef("Editors")));
+    ScimUser recreated = adaptor.createUser(body);
+
+    assertEquals(Boolean.TRUE, recreated.getActive());
+    assertEquals(Boolean.TRUE, adaptor.getUser("bob").getActive());
   }
 
   @Test
