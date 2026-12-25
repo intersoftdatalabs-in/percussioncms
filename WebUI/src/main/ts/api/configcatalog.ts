@@ -40,6 +40,19 @@ export type ConfigurationCatalogEntry = {
 /** The only value a secret entry may ever carry across the wire. */
 export const CONFIG_CATALOG_MASKED_VALUE = "********";
 
+/** Envelope schema version emitted by {@code GET /configcatalog/export} (#9068). */
+export const CONFIG_CATALOG_EXPORT_SCHEMA_VERSION = "1";
+
+/** Suggested download filename for the redacted catalog export (#9068). */
+export const CONFIG_CATALOG_EXPORT_FILENAME = "configuration-catalog-export.json";
+
+/** Redacted export envelope ({@code {schemaVersion, exportedAt, entries}}, #9068). */
+export type ConfigurationCatalogExport = {
+  schemaVersion?: string;
+  exportedAt?: string;
+  entries: ConfigurationCatalogEntry[];
+};
+
 /** Thrown when the caller lacks Admin/Designer read access (HTTP 403). */
 export class ConfigurationCatalogForbiddenError extends Error {
   readonly status = 403;
@@ -188,9 +201,7 @@ export function asConfigurationCatalogList(value: unknown): ConfigurationCatalog
  * Search the Server/JVM configuration catalog (read-only, #9029 Slice 1).
  * {@code GET /services/configcatalog?q=&category=&sourceFile=}
  */
-export async function listConfigurationCatalog(
-  filters: ConfigurationCatalogFilters = {},
-): Promise<ConfigurationCatalogEntry[]> {
+function filterSuffix(filters: ConfigurationCatalogFilters): string {
   const params = new URLSearchParams();
   const query = filters.query?.trim();
   if (query) {
@@ -204,7 +215,13 @@ export async function listConfigurationCatalog(
   if (sourceFile) {
     params.set("sourceFile", sourceFile);
   }
-  const suffix = params.toString();
+  return params.toString();
+}
+
+export async function listConfigurationCatalog(
+  filters: ConfigurationCatalogFilters = {},
+): Promise<ConfigurationCatalogEntry[]> {
+  const suffix = filterSuffix(filters);
   const url = suffix ? `${PATHS.CONFIG_CATALOG}?${suffix}` : PATHS.CONFIG_CATALOG;
   try {
     const payload = await get<unknown>(url);
@@ -212,6 +229,111 @@ export async function listConfigurationCatalog(
   } catch (err) {
     rethrowMapped(err);
   }
+}
+
+/**
+ * Coerce a wire payload to the redacted export envelope (never throws on junk). Tolerates the
+ * CXF/Jackson root wrap ({@code ConfigurationCatalogExport}) and re-masks secret entries
+ * defense-in-depth via {@link asConfigurationCatalogList}, exactly like the list endpoint.
+ */
+export function asConfigurationCatalogExport(
+  value: unknown,
+): ConfigurationCatalogExport {
+  const rec = asRecord(value);
+  if (!rec) {
+    return { entries: [] };
+  }
+  const inner =
+    asRecord(rec.ConfigurationCatalogExport) ?? asRecord(rec.configurationCatalogExport);
+  const body = inner ?? rec;
+  return {
+    schemaVersion: textField(body.schemaVersion),
+    exportedAt: textField(body.exportedAt),
+    entries: asConfigurationCatalogList(body.entries),
+  };
+}
+
+/** Serialize the export envelope as pretty JSON (stable field order as constructed). */
+export function buildConfigurationCatalogExportJson(
+  payload: ConfigurationCatalogExport,
+): string {
+  return `${JSON.stringify(
+    {
+      schemaVersion: payload.schemaVersion ?? CONFIG_CATALOG_EXPORT_SCHEMA_VERSION,
+      exportedAt: payload.exportedAt ?? "",
+      entries: payload.entries ?? [],
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+/**
+ * Trigger a browser download of {@code json} through an object URL. Revocation is deferred so
+ * Firefox can start the download (peer pattern: Explorer CSV export). Throws when the browser
+ * download APIs are unavailable so callers can surface a clean error instead of a silent no-op.
+ */
+export function downloadConfigurationCatalogExportJson(
+  json: string,
+  filename: string = CONFIG_CATALOG_EXPORT_FILENAME,
+): void {
+  if (
+    typeof document === "undefined" ||
+    typeof URL === "undefined" ||
+    typeof URL.createObjectURL !== "function" ||
+    typeof Blob !== "function"
+  ) {
+    throw new Error("Configuration catalog download is unavailable");
+  }
+  const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = filename;
+    anchor.rel = "noopener";
+    anchor.style.display = "none";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } finally {
+    if (objectUrl && typeof URL.revokeObjectURL === "function") {
+      const toRevoke = objectUrl;
+      globalThis.setTimeout(() => {
+        URL.revokeObjectURL(toRevoke);
+      }, 1000);
+    }
+  }
+}
+
+export type ConfigurationCatalogExportDownload = {
+  filename: string;
+  json: string;
+  payload: ConfigurationCatalogExport;
+};
+
+/**
+ * Fetch the redacted export for the given server filters and trigger a JSON download (#9068):
+ * {@code GET /services/configcatalog/export?q=&category=&sourceFile=}. Honors the current
+ * {@code q}/{@code category}/{@code sourceFile} filters; RBAC/visibility/masking are enforced
+ * server-side (403 → {@link ConfigurationCatalogForbiddenError}). Returns the serialized JSON and
+ * coerced payload so callers/tests can assert the download without a browser event.
+ */
+export async function exportRedactedConfigurationCatalog(
+  filters: ConfigurationCatalogFilters = {},
+): Promise<ConfigurationCatalogExportDownload> {
+  const suffix = filterSuffix(filters);
+  const url = suffix ? `${PATHS.CONFIG_CATALOG}/export?${suffix}` : `${PATHS.CONFIG_CATALOG}/export`;
+  let payload: ConfigurationCatalogExport;
+  try {
+    const wire = await get<unknown>(url);
+    payload = asConfigurationCatalogExport(wire);
+  } catch (err) {
+    rethrowMapped(err);
+  }
+  const json = buildConfigurationCatalogExportJson(payload);
+  downloadConfigurationCatalogExportJson(json);
+  return { filename: CONFIG_CATALOG_EXPORT_FILENAME, json, payload };
 }
 
 /** Inspect one catalog entry by exact key (e.g. {@code bindPort}, {@code auth.mail.password}). */
