@@ -20,9 +20,10 @@ package com.percussion.rest.configcatalog;
 import java.util.List;
 
 /**
- * Read-only adaptor for the centralized configuration catalog (#9029 Slice 1). Implemented in
- * sitemanage ({@code ConfigurationCatalogAdaptor}); read requires Admin or Designer role there.
- * Secret values are always masked — implementations must never return a raw secret.
+ * Adaptor for the centralized configuration catalog (#9029 Slice 1 read; Slice 2 typed writes).
+ * Implemented in sitemanage ({@code ConfigurationCatalogAdaptor}); read requires Admin or Designer
+ * role there, writes require Admin. Secret values are always masked — implementations must never
+ * return a raw secret.
  */
 public interface IConfigurationCatalogAdaptor {
 
@@ -42,4 +43,28 @@ public interface IConfigurationCatalogAdaptor {
    * @return the entry, or {@code null} when the key is not in the Server/JVM catalog
    */
   ConfigurationCatalogEntry findEntryByKey(String key);
+
+  /**
+   * Typed write (#9062). Validates {@code newValue} against the catalog type/rules <em>before</em>
+   * any file write (invalid → {@link IllegalArgumentException}, mapped to 400 by the resource),
+   * backs up the prior source file, writes atomically, audits the masked diff, and marks
+   * restart-required keys pending-restart. For secret entries a blank/mask value keeps the stored
+   * secret (no write). Admin role required.
+   *
+   * @param key exact catalog key
+   * @param newValue typed value as text; blank keeps a stored secret
+   * @return the updated entry (secret masked), or {@code null} when the key is not in the catalog
+   */
+  ConfigurationCatalogEntry updateValue(String key, String newValue);
+
+  /**
+   * Restore the most recent backup of the source file backing {@code key} (#9062). Admin role
+   * required; audited like a write. The pre-rollback file is itself backed up first so a rollback
+   * can be undone by rolling back again.
+   *
+   * @param key exact catalog key
+   * @return the entry after rollback (secret masked), or {@code null} when the key is not in the
+   *     catalog
+   */
+  ConfigurationCatalogEntry rollback(String key);
 }

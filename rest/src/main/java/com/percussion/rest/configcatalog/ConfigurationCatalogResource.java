@@ -24,7 +24,10 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -37,10 +40,11 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * Centralized configuration catalog browser (#9029 Slice 1) — read-only, Server/JVM domain
- * ({@code server.properties} + {@code config.xml}). Secret values are always masked by the
- * adaptor; this resource never adds raw values. Read requires Admin or Designer role (403
- * otherwise, enforced in sitemanage).
+ * Centralized configuration catalog (#9029): read browser (Slice 1) plus typed writes with
+ * validation, audit, backup/rollback and restart indicators (Slice 2), Server/JVM domain ({@code
+ * server.properties} + {@code config.xml}). Secret values are always masked by the adaptor; this
+ * resource never adds raw values. Read requires Admin or Designer role; writes require Admin
+ * (403 otherwise, enforced in sitemanage).
  */
 @PSSiteManageBean(value = "restConfigurationCatalogResource")
 @Path("/configcatalog")
@@ -48,7 +52,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 @Tag(
     name = "Configuration Catalog",
     description =
-        "Read-only typed configuration catalog (Server/JVM domain, secrets always masked)")
+        "Typed configuration catalog (Server/JVM domain, secrets always masked; Admin-only writes)")
 public class ConfigurationCatalogResource {
 
   private final IConfigurationCatalogAdaptor adaptor;
@@ -131,6 +135,87 @@ public class ConfigurationCatalogResource {
       return entry;
     } catch (WebApplicationException e) {
       throw e;
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @PUT
+  @Path("/{key}")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Update one configuration value (typed write)",
+      description =
+          "Admin only. Validates the value against the catalog data type/rules before any file"
+              + " write (invalid values are 400 and nothing is persisted), backs up the prior"
+              + " file, writes atomically, audits the masked diff, and flags restart-required"
+              + " keys pendingRestart=true in the response. For secret keys a blank value or"
+              + " ******** keeps the stored secret. Secrets are never returned raw.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(schema = @Schema(implementation = ConfigurationCatalogEntry.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid typed value (nothing written)"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Configuration key not in the catalog"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Write failed (backup restored)")
+      })
+  public ConfigurationCatalogEntry updateEntry(
+      @PathParam("key") String key, ConfigurationValueUpdate body) {
+    try {
+      if (body == null) {
+        throw new IllegalArgumentException("body is required");
+      }
+      ConfigurationCatalogEntry updated = requireAdaptor().updateValue(key, body.getValue());
+      if (updated == null) {
+        throw new WebApplicationException("Configuration key not found", 404);
+      }
+      return updated;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @POST
+  @Path("/{key}/rollback")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Roll back the most recent backup for a configuration key's source file",
+      description =
+          "Admin only. Restores the latest timestamped backup of the source file backing the"
+              + " key (the pre-rollback file is backed up first, so a rollback can be undone),"
+              + " audits the masked diff, and returns the entry after rollback. 404 when the"
+              + " key is unknown or no backup exists for its source file.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(schema = @Schema(implementation = ConfigurationCatalogEntry.class))),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Unknown key or no backup available"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Rollback failed")
+      })
+  public ConfigurationCatalogEntry rollbackEntry(@PathParam("key") String key) {
+    try {
+      ConfigurationCatalogEntry rolledBack = requireAdaptor().rollback(key);
+      if (rolledBack == null) {
+        throw new WebApplicationException("Configuration key not found", 404);
+      }
+      return rolledBack;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
     } catch (Exception e) {
       throw new WebApplicationException(e, 500);
     }

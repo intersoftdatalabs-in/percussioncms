@@ -50,6 +50,7 @@ public class ConfigurationCatalogEntry {
   private Boolean restartRequired;
   private String visibility;
   private Boolean modifiedFromDefault;
+  private Boolean pendingRestart;
 
   public ConfigurationCatalogEntry() {}
 
@@ -160,5 +161,17 @@ public class ConfigurationCatalogEntry {
 
   public void setModifiedFromDefault(Boolean modifiedFromDefault) {
     this.modifiedFromDefault = modifiedFromDefault;
+  }
+
+  /**
+   * True when this key was edited in the current server run and its definition requires a restart
+   * before the new value fully takes effect (#9062). Always {@code false} for live-reload keys.
+   */
+  public Boolean getPendingRestart() {
+    return pendingRestart;
+  }
+
+  public void setPendingRestart(Boolean pendingRestart) {
+    this.pendingRestart = pendingRestart;
   }
 }

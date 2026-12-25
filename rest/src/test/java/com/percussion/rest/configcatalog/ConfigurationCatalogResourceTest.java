@@ -121,6 +121,86 @@ public class ConfigurationCatalogResourceTest {
   }
 
   @Test
+  public void updateDelegatesAndReturnsPendingRestartEntry() {
+    ConfigurationCatalogEntry expected = entry("bindPort");
+    expected.setRestartRequired(true);
+    expected.setPendingRestart(true);
+    expected.setCurrentValue("8080");
+    when(adaptor.updateValue("bindPort", "8080")).thenReturn(expected);
+    ConfigurationCatalogEntry out =
+        resource.updateEntry("bindPort", new ConfigurationValueUpdate("8080"));
+    assertEquals("8080", out.getCurrentValue());
+    assertEquals(Boolean.TRUE, out.getPendingRestart());
+    verify(adaptor).updateValue("bindPort", "8080");
+  }
+
+  @Test
+  public void updateNullBodyIs400() {
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.updateEntry("bindPort", null));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void updateUnknownKeyIs404() {
+    when(adaptor.updateValue("no.such.key", "x")).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.updateEntry("no.such.key", new ConfigurationValueUpdate("x")));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void updateInvalidTypedValueIs400() {
+    when(adaptor.updateValue("bindPort", "not-a-port"))
+        .thenThrow(new IllegalArgumentException("Invalid value for 'bindPort': must be an integer"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.updateEntry("bindPort", new ConfigurationValueUpdate("not-a-port")));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void updateForbiddenIs403() {
+    when(adaptor.updateValue("bindPort", "8080"))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.updateEntry("bindPort", new ConfigurationValueUpdate("8080")));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void rollbackDelegatesAndReturnsEntry() {
+    ConfigurationCatalogEntry expected = entry("bindPort");
+    expected.setCurrentValue("9992");
+    when(adaptor.rollback("bindPort")).thenReturn(expected);
+    ConfigurationCatalogEntry out = resource.rollbackEntry("bindPort");
+    assertEquals("9992", out.getCurrentValue());
+    verify(adaptor).rollback("bindPort");
+  }
+
+  @Test
+  public void rollbackUnknownKeyIs404() {
+    when(adaptor.rollback("no.such.key")).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.rollbackEntry("no.such.key"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void rollbackWithoutBackupIs404() {
+    when(adaptor.rollback("bindPort"))
+        .thenThrow(new WebApplicationException("No backup available", 404));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.rollbackEntry("bindPort"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void withoutAdaptorIs503() {
     ConfigurationCatalogResource unconfigured = new ConfigurationCatalogResource();
     WebApplicationException ex =

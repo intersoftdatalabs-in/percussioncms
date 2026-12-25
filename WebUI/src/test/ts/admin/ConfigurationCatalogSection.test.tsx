@@ -20,7 +20,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigurationCatalogSection } from "../../../main/ts/admin/configuration/ConfigurationCatalogSection";
 import * as configApi from "../../../main/ts/api/configcatalog";
-import { ConfigurationCatalogForbiddenError } from "../../../main/ts/api/configcatalog";
+import {
+  ConfigurationCatalogForbiddenError,
+  ConfigurationCatalogValidationError,
+} from "../../../main/ts/api/configcatalog";
 
 vi.mock("../../../main/ts/api/configcatalog", async () => {
   const actual = await vi.importActual<
@@ -30,11 +33,15 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     ...actual,
     listConfigurationCatalog: vi.fn(),
     getConfigurationCatalogEntry: vi.fn(),
+    updateConfigurationCatalogEntry: vi.fn(),
+    rollbackConfigurationCatalogEntry: vi.fn(),
   };
 });
 
 const mockedList = vi.mocked(configApi.listConfigurationCatalog);
 const mockedGet = vi.mocked(configApi.getConfigurationCatalogEntry);
+const mockedUpdate = vi.mocked(configApi.updateConfigurationCatalogEntry);
+const mockedRollback = vi.mocked(configApi.rollbackConfigurationCatalogEntry);
 
 const PORT = {
   key: "bindPort",
@@ -143,6 +150,108 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     render(<ConfigurationCatalogSection />);
     expect(await screen.findByTestId("config-catalog-empty")).toBeDefined();
     expect(screen.queryByTestId("config-catalog-error")).toBeNull();
+  });
+
+  it("saving a typed edit updates the detail and raises the pending-restart banner (#9062)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedUpdate.mockResolvedValue({
+      ...PORT,
+      currentValue: "9090",
+      pendingRestart: true,
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "9090" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("9090"),
+    );
+    expect(mockedUpdate).toHaveBeenCalledWith("bindPort", "9090");
+    expect(screen.getByTestId("config-pending-restart-banner").textContent).toContain("bindPort");
+    expect(screen.getByTestId("config-pending-bindPort").textContent).toMatch(/Pending restart/);
+    expect(screen.getByTestId("config-edit-success").textContent).toMatch(/saved/);
+    expect(screen.getByTestId("config-current-bindPort").textContent).toContain("9090");
+  });
+
+  it("server validation error (400) surfaces inline and the detail value is unchanged", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedUpdate.mockRejectedValue(
+      new ConfigurationCatalogValidationError(
+        "Invalid value for 'bindPort': must be a port number between 1 and 65535",
+      ),
+    );
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "70000" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("config-edit-error").textContent).toMatch(/Invalid value/),
+    );
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("8080");
+    expect(screen.queryByTestId("config-pending-restart-banner")).toBeNull();
+  });
+
+  it("secret editor starts blank with the keep-stored hint and saves blank as keep", async () => {
+    mockedList.mockResolvedValue([MAIL_SECRET]);
+    mockedGet.mockResolvedValue(MAIL_SECRET);
+    mockedUpdate.mockResolvedValue(MAIL_SECRET);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-auth.mail.password"));
+    await screen.findByTestId("config-detail");
+
+    const input = screen.getByTestId("config-edit-input") as HTMLInputElement;
+    expect(input.value).toBe("");
+    expect(input.type).toBe("password");
+    expect(screen.getByTestId("config-secret-keep-hint").textContent).toMatch(/keep/i);
+
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("********"),
+    );
+    expect(mockedUpdate).toHaveBeenCalledWith("auth.mail.password", "");
+    expect(screen.getByTestId("perc-configuration-section").textContent).not.toContain("s3cr3t");
+  });
+
+  it("rollback restores the detail value from the backup", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedRollback.mockResolvedValue({ ...PORT, currentValue: "9992", pendingRestart: true });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-rollback-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("9992"),
+    );
+    expect(mockedRollback).toHaveBeenCalledWith("bindPort");
+    expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Rolled back/);
+  });
+
+  it("live-reload keys are distinguished from restart-required keys in the detail", async () => {
+    const delay = {
+      ...PORT,
+      key: "responseCloseDelay",
+      displayName: "Response close delay (ms)",
+      restartRequired: false,
+      currentValue: "10",
+    };
+    mockedList.mockResolvedValue([delay]);
+    mockedGet.mockResolvedValue(delay);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-responseCloseDelay"));
+    await screen.findByTestId("config-detail");
+    expect(screen.getByTestId("config-detail").textContent).toMatch(/No restart required/);
+    expect(screen.getByTestId("config-detail").textContent).toMatch(/Live-reload/);
+    expect(screen.queryByTestId("config-pending-restart-banner")).toBeNull();
   });
 
   it("403 shows the forbidden message and no table", async () => {

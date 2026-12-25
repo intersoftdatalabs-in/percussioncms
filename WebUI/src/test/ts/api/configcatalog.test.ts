@@ -22,8 +22,11 @@ import {
   CONFIG_CATALOG_MASKED_VALUE,
   ConfigurationCatalogForbiddenError,
   ConfigurationCatalogNotFoundError,
+  ConfigurationCatalogValidationError,
   getConfigurationCatalogEntry,
   listConfigurationCatalog,
+  rollbackConfigurationCatalogEntry,
+  updateConfigurationCatalogEntry,
 } from "../../../main/ts/api/configcatalog";
 
 afterEach(() => {
@@ -129,6 +132,65 @@ describe("configcatalog api", () => {
     );
     await expect(getConfigurationCatalogEntry("bindPort")).rejects.toBeInstanceOf(
       ConfigurationCatalogForbiddenError,
+    );
+  });
+
+  it("update PUTs {value} to the encoded key URL and coerces pendingRestart", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ ...PORT_ENTRY, currentValue: "8080", pendingRestart: true }, 200),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const entry = await updateConfigurationCatalogEntry("bindPort", "8080");
+    expect(entry.currentValue).toBe("8080");
+    expect(entry.pendingRestart).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain("/configcatalog/bindPort");
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(String(init.body))).toEqual({
+      ConfigurationValueUpdate: { value: "8080" },
+    });
+  });
+
+  it("update 400 maps to ConfigurationCatalogValidationError with the server message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({ message: "Invalid value for 'bindPort': must be a port number" }, 400),
+      ),
+    );
+    await expect(updateConfigurationCatalogEntry("bindPort", "70000")).rejects.toBeInstanceOf(
+      ConfigurationCatalogValidationError,
+    );
+    await expect(updateConfigurationCatalogEntry("bindPort", "70000")).rejects.toMatchObject({
+      message: expect.stringContaining("bindPort"),
+    });
+  });
+
+  it("update 403 maps to ConfigurationCatalogForbiddenError", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin role required" }, 403)),
+    );
+    await expect(updateConfigurationCatalogEntry("bindPort", "8080")).rejects.toBeInstanceOf(
+      ConfigurationCatalogForbiddenError,
+    );
+  });
+
+  it("rollback POSTs to /{key}/rollback and 404 maps to NotFound", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(PORT_ENTRY, 200));
+    vi.stubGlobal("fetch", fetchMock);
+    const entry = await rollbackConfigurationCatalogEntry("bindPort");
+    expect(entry.key).toBe("bindPort");
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain("/configcatalog/bindPort/rollback");
+    expect(init.method).toBe("POST");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "No backup available" }, 404)),
+    );
+    await expect(rollbackConfigurationCatalogEntry("bindPort")).rejects.toBeInstanceOf(
+      ConfigurationCatalogNotFoundError,
     );
   });
 

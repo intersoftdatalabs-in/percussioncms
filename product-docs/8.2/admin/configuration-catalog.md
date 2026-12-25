@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search and inspect Server and JVM configuration (server.properties and config.xml) in one read-only catalog with masked secrets
+description: Search, inspect, and safely edit Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, and backup/rollback
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -16,11 +16,12 @@ through scattered files for day-two inspection and audit questions such as
 "which port does the server bind?", "is this value still the shipped
 default?", and "will changing this require a restart?".
 
-> **Read-only in this release.** This first increment catalogs, searches,
-> and inspects configuration. Typed editing, validation on write, audit of
-> changes, and backup/rollback are the next increment of the same surface —
-> keys marked *Restart required* below tell you in advance which settings
-> a future edit would only apply after a restart.
+> **Editing requires the Admin role.** Anyone with Admin or Designer role can
+> browse the catalog; only Admins can save changes. Every save is validated
+> against the key's declared type before anything is written, the prior file
+> is backed up first, and the change is audit-logged. Keys marked *Restart
+> required* apply fully only after a CMS restart (the screen flags them
+> *Pending restart* after an edit); *No restart required* keys are live-reload.
 
 ## Scope
 
@@ -46,10 +47,41 @@ whether a given key exists from the API.
   **Modified from default only** shows only keys whose live value differs
   from the shipped default.
 - Select a key to inspect its detail: current and default values, data
-  type, visibility, restart behavior, and secret state.
+  type, visibility, restart behavior, and secret state, and to edit it.
 - The **Restart** column flags each key as *Restart required* or *No
-  restart required*, so an operator can plan a maintenance window before
-  touching a file by hand while edits are still manual.
+  restart required* (live-reload), so an operator can plan a maintenance
+  window before saving.
+
+## Editing a value
+
+In the detail panel, set **New value** and choose **Save**:
+
+- The value is typed by catalog data type — integers (with per-key ranges,
+  for example ports must be 1–65535), booleans (`true`/`false`, or `yes`/`no`
+  for keys that use that vocabulary), strings, lists, and paths. An invalid
+  value is rejected by the server (HTTP 400) **before any file is written**,
+  and the validation message is shown inline in the editor.
+- **Secrets are write-only.** A secret field starts blank: leaving it blank
+  keeps the stored secret unchanged and writes nothing. Type a new value to
+  rotate it; the secret is never displayed back.
+- On save, the prior source file (`server.properties` or `config.xml`) is
+  backed up next to it as `<file>.bak.<timestamp>`, the new file is written
+  atomically (a failed write restores the backup), and the change is
+  audit-logged with actor, key, source file, timestamp, and the masked
+  old/new values.
+- **Roll back last change** restores the most recent backup of that source
+  file. The pre-rollback file is backed up first, so a rollback can itself
+  be undone by rolling back again. Note rollback is per source *file*: it
+  also reverts any other keys changed in that file after the backup.
+- After editing a *Restart required* key, the screen shows a
+  **Restart required** banner listing the pending keys and marks those rows
+  *Pending restart* until the CMS is restarted. Live-reload edits apply
+  immediately and raise no banner.
+
+## Who can edit
+
+Saving requires the **Admin** role (HTTP 403 otherwise, enforced by the
+server on every write and rollback). Browsing remains Admin-or-Designer.
 
 ## Secrets are always masked
 
@@ -70,16 +102,26 @@ password as a defect and report it.
 | Server XML (`config.xml`) | Request root, default application, session timeout, full-text search |
 
 See [Server Operations](id:admin-server-ops) for process control and the
-hand-editing/restart procedure that still applies today.
+restart procedure. Prefer this screen (or the REST writes below) over
+hand-editing the files: writes are validated, backed up, and audited.
 
 ## Integrator notes
 
-Read-only REST (Admin or Designer role required; secrets masked):
+REST (secrets masked in every response):
 
 - `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml>`
+  — Admin or Designer role required.
 - `GET /services/configcatalog/{key}` — for example
   `GET /services/configcatalog/auth.mail.password` returns
   `currentValue: "********"` when a password is set, never the password.
+- `PUT /services/configcatalog/{key}` with `{ "value": "<typed value>" }` —
+  **Admin only**. Invalid values return 400 with nothing written; unknown
+  keys return 404. For secret keys, `""` or `"********"` keeps the stored
+  secret. The response entry carries `pendingRestart: true` for
+  restart-required keys edited in the current server run.
+- `POST /services/configcatalog/{key}/rollback` — **Admin only**; restores
+  the latest `<file>.bak.<timestamp>` backup for the key's source file
+  (404 when no backup exists).
 
 Unknown keys return 404; callers without the role return 403 before any
 key lookup.
