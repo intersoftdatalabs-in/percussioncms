@@ -1467,6 +1467,160 @@ export function stripLeftoverAaChrome(root: ParentNode): number {
   return removed;
 }
 
+/** Explicit marker hit for an assembled node, if a known marker names it. */
+function markerElementHit(
+  el: Element,
+  known: Set<string>,
+  owner: string,
+): OverlayFieldHit | null {
+  const marked = markerFieldName(el, known);
+  if (!marked) {
+    return null;
+  }
+  return {
+    contentId: el.getAttribute("data-assembly-content-id")?.trim() || owner,
+    name: marked,
+    element: el,
+    source: "marker",
+  };
+}
+
+/** Classic AA wrapper hit when its PSAAObjectId names a known field. */
+function aaFieldElementHit(
+  el: Element,
+  known: Set<string>,
+): OverlayFieldHit | null {
+  if (!el.classList.contains("PsAaField")) {
+    return null;
+  }
+  const parsed = parseAaFieldObjectId(el.getAttribute("id"));
+  if (!parsed || !known.has(parsed.fieldName)) {
+    return null;
+  }
+  return {
+    contentId: parsed.contentId,
+    name: parsed.fieldName,
+    element: el,
+    source: "aa-object-id",
+  };
+}
+
+/** Explicit hits: markers win over classic AA object ids on the same node. */
+function explicitElementHit(
+  el: Element,
+  known: Set<string>,
+  owner: string,
+): OverlayFieldHit | null {
+  return markerElementHit(el, known, owner) ?? aaFieldElementHit(el, known);
+}
+
+function collectExplicitHits(
+  candidates: NodeListOf<Element>,
+  known: Set<string>,
+  owner: string,
+  claimed: Set<Element>,
+  hits: OverlayFieldHit[],
+): void {
+  candidates.forEach((el) => {
+    const hit = explicitElementHit(el, known, owner);
+    if (!hit) {
+      return;
+    }
+    claimed.add(el);
+    hits.push(hit);
+  });
+}
+
+function fieldAlreadyHit(
+  hits: OverlayFieldHit[],
+  field: OverlayField,
+  owner: string,
+): boolean {
+  return hits.some((h) => h.name === field.name && h.contentId === owner);
+}
+
+function htmlValueMatches(el: Element, value: string): boolean {
+  return (el.innerHTML ?? "").trim() === value;
+}
+
+function datetimeValueMatches(
+  el: Element,
+  widget: string,
+  cms: string,
+): boolean {
+  if (el.childElementCount > 0) {
+    return false;
+  }
+  const text = (el.textContent ?? "").trim();
+  if (text === widget || text === cms) {
+    return true;
+  }
+  return text.length > 0 && toWidgetValue("datetime", text) === widget;
+}
+
+function plainValueMatches(el: Element, value: string): boolean {
+  if (el.childElementCount > 0) {
+    return false;
+  }
+  return (el.textContent ?? "").trim() === value;
+}
+
+/**
+ * Value matcher for one field, or null when the field cannot match by value.
+ * An HTML field only matches markup when the value carries a tag; otherwise
+ * it falls through to the plain trimmed-text match.
+ */
+function valueMatcher(
+  field: OverlayField,
+  value: string,
+): ((el: Element) => boolean) | null {
+  if (field.kind === "html" && value.includes("<")) {
+    return (el) => htmlValueMatches(el, value);
+  }
+  if (field.kind === "link") {
+    if (!value) {
+      return null;
+    }
+    return (el) => linkValueMatches(el, value);
+  }
+  if (field.kind === "datetime") {
+    if (!value) {
+      return null;
+    }
+    const cms = fromWidgetValue("datetime", value);
+    return (el) => datetimeValueMatches(el, value, cms);
+  }
+  if (value.length < 2) {
+    return null;
+  }
+  return (el) => plainValueMatches(el, value);
+}
+
+/**
+ * The single unclaimed candidate the matcher accepts, or null when it matches
+ * zero or more than one node (a duplicated value is never guessed).
+ */
+function uniqueValueMatch(
+  candidates: NodeListOf<Element>,
+  claimed: Set<Element>,
+  matches: (el: Element) => boolean,
+): Element | null {
+  let found: Element | null = null;
+  for (const el of candidates) {
+    if (claimed.has(el) || SKIP_VALUE_TAGS.has(el.tagName)) {
+      continue;
+    }
+    if (!matches(el)) {
+      continue;
+    }
+    if (found) {
+      return null;
+    }
+    found = el;
+  }
+  return found;
+}
+
 /**
  * Find assembled-page nodes that correspond to known scalar fields.
  * Prefers explicit markers and AA object ids, then unique text values.
@@ -1483,147 +1637,29 @@ export function mapAssembledFieldElements(
   const hits: OverlayFieldHit[] = [];
   const claimed = new Set<Element>();
   const owner = ownerContentId(fields, ownerId);
-
   const candidates = root.querySelectorAll("*");
-  candidates.forEach((el) => {
-    const marked = markerFieldName(el, known);
-    if (marked) {
-      claimed.add(el);
-      hits.push({
-        contentId: el.getAttribute("data-assembly-content-id")?.trim() || owner,
-        name: marked,
-        element: el,
-        source: "marker",
-      });
-      return;
-    }
-    if (el.classList.contains("PsAaField")) {
-      const parsed = parseAaFieldObjectId(el.getAttribute("id"));
-      if (parsed && known.has(parsed.fieldName)) {
-        claimed.add(el);
-        hits.push({
-          contentId: parsed.contentId,
-          name: parsed.fieldName,
-          element: el,
-          source: "aa-object-id",
-        });
-      }
-    }
-  });
+
+  collectExplicitHits(candidates, known, owner, claimed, hits);
 
   for (const field of fields) {
-    const value = field.value.trim();
-    if (hits.some((h) => h.name === field.name && h.contentId === owner)) {
+    if (fieldAlreadyHit(hits, field, owner)) {
       continue;
     }
-    if (field.kind === "html" && value.includes("<")) {
-      const matches: Element[] = [];
-      candidates.forEach((el) => {
-        if (claimed.has(el) || SKIP_VALUE_TAGS.has(el.tagName)) {
-          return;
-        }
-        if ((el.innerHTML ?? "").trim() === value) {
-          matches.push(el);
-        }
-      });
-      if (matches.length === 1) {
-        const el = matches[0];
-        claimed.add(el);
-        hits.push({
-          contentId: owner,
-          name: field.name,
-          element: el,
-          source: "value",
-        });
-      }
+    const matches = valueMatcher(field, field.value.trim());
+    if (!matches) {
       continue;
     }
-    if (field.kind === "link") {
-      if (!value) {
-        continue;
-      }
-      const matches: Element[] = [];
-      candidates.forEach((el) => {
-        if (claimed.has(el) || SKIP_VALUE_TAGS.has(el.tagName)) {
-          return;
-        }
-        if (!linkValueMatches(el, value)) {
-          return;
-        }
-        matches.push(el);
-      });
-      if (matches.length === 1) {
-        const el = matches[0];
-        claimed.add(el);
-        hits.push({
-          contentId: owner,
-          name: field.name,
-          element: el,
-          source: "value",
-        });
-      }
+    const el = uniqueValueMatch(candidates, claimed, matches);
+    if (!el) {
       continue;
     }
-    if (field.kind === "datetime") {
-      const widget = field.value.trim();
-      if (!widget) {
-        continue;
-      }
-      const cms = fromWidgetValue("datetime", widget);
-      const matches: Element[] = [];
-      candidates.forEach((el) => {
-        if (claimed.has(el) || SKIP_VALUE_TAGS.has(el.tagName)) {
-          return;
-        }
-        if (el.childElementCount > 0) {
-          return;
-        }
-        const text = (el.textContent ?? "").trim();
-        if (
-          text === widget ||
-          text === cms ||
-          (text.length > 0 && toWidgetValue("datetime", text) === widget)
-        ) {
-          matches.push(el);
-        }
-      });
-      if (matches.length === 1) {
-        const el = matches[0];
-        claimed.add(el);
-        hits.push({
-          contentId: owner,
-          name: field.name,
-          element: el,
-          source: "value",
-        });
-      }
-      continue;
-    }
-    if (value.length < 2) {
-      continue;
-    }
-    const matches: Element[] = [];
-    candidates.forEach((el) => {
-      if (claimed.has(el) || SKIP_VALUE_TAGS.has(el.tagName)) {
-        return;
-      }
-      if (el.childElementCount > 0) {
-        return;
-      }
-      if ((el.textContent ?? "").trim() === value) {
-        matches.push(el);
-      }
+    claimed.add(el);
+    hits.push({
+      contentId: owner,
+      name: field.name,
+      element: el,
+      source: "value",
     });
-    if (matches.length === 1) {
-      const el = matches[0];
-      claimed.add(el);
-      hits.push({
-        contentId: owner,
-        name: field.name,
-        element: el,
-        source: "value",
-      });
-    }
   }
   return hits;
 }
