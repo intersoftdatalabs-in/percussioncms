@@ -301,6 +301,11 @@ class ConfigurationCatalogAdaptorTest {
     assertEquals("string", csp.getDataType());
     assertTrue(csp.getDefaultValue().startsWith("default-src * data: http: https:"));
     assertTrue(csp.getDefaultValue().contains("frame-ancestors * 'self'"));
+    // The shipped file escapes colons in object-src (data\\:); Properties.load unescapes
+    // them, so the catalog default must be the loaded form or stock installs would
+    // falsely report modified-from-default (#9119 agy review).
+    assertTrue(csp.getDefaultValue().contains("object-src * 'self' data: blob: http: https:"));
+    assertFalse(csp.getDefaultValue().contains("\\:"));
     assertTrue(csp.getRestartRequired());
     assertEquals("ADMIN", csp.getVisibility());
     assertFalse(csp.getSecret());
