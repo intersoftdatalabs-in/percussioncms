@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, and safely edit Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, and backup/rollback
+description: Search, inspect, safely edit, and export a redacted JSON snapshot of Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, and backup/rollback
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -100,6 +100,25 @@ In the detail panel, set **New value** and choose **Save**:
   *Pending restart* until the CMS is restarted. Live-reload edits apply
   immediately and raise no banner.
 
+## Exporting a redacted snapshot (#9068)
+
+Choose **Export redacted JSON** to download a JSON snapshot of the catalog for auditing and
+environment diffing, without leaving the screen:
+
+- The download is a JSON envelope — `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>",
+  "entries": [ ... ] }` — saved as `configuration-catalog-export.json`. Each entry carries the
+  same typed metadata shown in the table.
+- The export honors the current **search text**, **category**, and **source file** filters, and
+  the same server-side rules as browsing: Admin or Designer role is required, and Designer-only
+  callers receive only Developer-visible entries. The client-side *Visibility* and *Modified from
+  default only* browse filters do not narrow the export.
+- **Secrets are redacted in the export exactly as on screen**: a configured secret appears only
+  as `********` (an unset secret is `null`); the real value is never included in the file.
+- The API response is sent with `Content-Disposition: attachment` and
+  `Cache-Control: no-store`, so the snapshot is not cached by browsers or proxies.
+- If the export fails (for example a server error), the message is shown inline above the table
+  and no file is downloaded; the browsable catalog stays available.
+
 ## Who can edit
 
 Saving requires the **Admin** role (HTTP 403 otherwise, enforced by the
@@ -139,6 +158,12 @@ REST (secrets masked in every response):
 - `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml>`
   — Admin or Designer role required. Designer-only callers receive only
   `DEVELOPER`-visibility entries; Admins receive both visibilities.
+- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml>`
+  — **redacted JSON download** of the filtered catalog as
+  `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>", "entries": [...] }`
+  for auditing/environment diffing (#9068). Same Admin-or-Designer RBAC, visibility filtering,
+  and secret masking as the list endpoint; sends `Content-Disposition: attachment` and
+  `Cache-Control: no-store`.
 - `GET /services/configcatalog/{key}` — for example
   `GET /services/configcatalog/auth.mail.password` returns
   `currentValue: "********"` when a password is set, never the password.

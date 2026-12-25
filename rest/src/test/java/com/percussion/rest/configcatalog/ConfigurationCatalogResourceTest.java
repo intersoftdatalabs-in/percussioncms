@@ -201,6 +201,68 @@ public class ConfigurationCatalogResourceTest {
   }
 
   @Test
+  public void exportDelegatesFiltersAndSetsDownloadHeaders() {
+    ConfigurationCatalogEntry entry = entry("bindPort");
+    ConfigurationCatalogExport expected =
+        new ConfigurationCatalogExport(
+            ConfigurationCatalogExport.SCHEMA_VERSION, "2026-01-01T00:00:00Z", List.of(entry));
+    when(adaptor.exportEntries("bind", "Server", "server.properties")).thenReturn(expected);
+    Response response = resource.exportEntries("bind", "Server", "server.properties");
+    assertEquals(200, response.getStatus());
+    assertEquals(
+        "attachment; filename=\"configuration-catalog-export.json\"",
+        response.getHeaderString("Content-Disposition"));
+    assertEquals("no-store", response.getHeaderString("Cache-Control"));
+    ConfigurationCatalogExport out = (ConfigurationCatalogExport) response.getEntity();
+    assertEquals(ConfigurationCatalogExport.SCHEMA_VERSION, out.getSchemaVersion());
+    assertEquals("2026-01-01T00:00:00Z", out.getExportedAt());
+    assertEquals(1, out.getEntries().size());
+    assertEquals("bindPort", out.getEntries().get(0).getKey());
+    verify(adaptor).exportEntries("bind", "Server", "server.properties");
+  }
+
+  @Test
+  public void exportNullFromAdaptorBecomesEmptyEnvelopeWithHeaders() {
+    when(adaptor.exportEntries(null, null, null)).thenReturn(null);
+    Response response = resource.exportEntries(null, null, null);
+    assertEquals(200, response.getStatus());
+    assertEquals("no-store", response.getHeaderString("Cache-Control"));
+    ConfigurationCatalogExport out = (ConfigurationCatalogExport) response.getEntity();
+    assertEquals(ConfigurationCatalogExport.SCHEMA_VERSION, out.getSchemaVersion());
+    assertTrue(out.getExportedAt() != null && !out.getExportedAt().isBlank());
+    assertTrue(out.getEntries().isEmpty());
+  }
+
+  @Test
+  public void exportNullEntriesBecomeEmptyList() {
+    ConfigurationCatalogExport expected =
+        new ConfigurationCatalogExport(ConfigurationCatalogExport.SCHEMA_VERSION, "t", null);
+    when(adaptor.exportEntries(null, null, null)).thenReturn(expected);
+    Response response = resource.exportEntries(null, null, null);
+    ConfigurationCatalogExport out = (ConfigurationCatalogExport) response.getEntity();
+    assertTrue(out.getEntries().isEmpty());
+  }
+
+  @Test
+  public void exportForbiddenPassesThrough403() {
+    // RBAC runs in the adaptor, so a non-privileged caller gets 403 before any envelope exists.
+    when(adaptor.exportEntries(null, null, null))
+        .thenThrow(new WebApplicationException("Admin or Designer required", 403));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.exportEntries(null, null, null));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void exportUnexpectedFailureIs500() {
+    when(adaptor.exportEntries(null, null, null)).thenThrow(new IllegalStateException("boom"));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.exportEntries(null, null, null));
+    assertEquals(500, ex.getResponse().getStatus());
+    assertNull(ex.getResponse().getEntity());
+  }
+
+  @Test
   public void withoutAdaptorIs503() {
     ConfigurationCatalogResource unconfigured = new ConfigurationCatalogResource();
     WebApplicationException ex =
@@ -208,5 +270,9 @@ public class ConfigurationCatalogResourceTest {
             WebApplicationException.class, () -> unconfigured.listEntries(null, null, null));
     assertEquals(503, ex.getResponse().getStatus());
     assertEquals(503, Response.Status.SERVICE_UNAVAILABLE.getStatusCode());
+    WebApplicationException exportEx =
+        assertThrows(
+            WebApplicationException.class, () -> unconfigured.exportEntries(null, null, null));
+    assertEquals(503, exportEx.getResponse().getStatus());
   }
 }

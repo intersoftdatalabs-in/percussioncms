@@ -18,6 +18,7 @@
 package com.percussion.rest.test.apibridge;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
+import com.percussion.rest.configcatalog.ConfigurationCatalogExport;
 import com.percussion.rest.configcatalog.IConfigurationCatalogAdaptor;
 import java.util.List;
 import org.springframework.context.annotation.Lazy;
@@ -62,6 +63,17 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
     port.setPendingRestart(false);
     mailPassword.setPendingRestart(false);
     return List.of(port, mailPassword);
+  }
+
+  @Override
+  public ConfigurationCatalogExport exportEntries(
+      String query, String category, String sourceFile) {
+    // Test stub (#9068): same masked sample entries as the list stub, fixed timestamp so
+    // context/snapshot consumers stay deterministic. Secrets are already masked above.
+    return new ConfigurationCatalogExport(
+        ConfigurationCatalogExport.SCHEMA_VERSION,
+        "2026-01-01T00:00:00Z",
+        listEntries(query, category, sourceFile));
   }
 
   @Override

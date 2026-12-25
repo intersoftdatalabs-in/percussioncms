@@ -18,6 +18,7 @@
 package com.percussion.apibridge;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
+import com.percussion.rest.configcatalog.ConfigurationCatalogExport;
 import com.percussion.rest.configcatalog.IConfigurationCatalogAdaptor;
 import com.percussion.security.xml.PSSecureXMLUtils;
 import com.percussion.security.xml.PSXmlSecurityOptions;
@@ -184,6 +185,19 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
             key -> rawValue(key, xmlValues));
     entries.forEach(this::enrich);
     return entries;
+  }
+
+  @Override
+  public ConfigurationCatalogExport exportEntries(
+      String query, String category, String sourceFile) {
+    // Delegate to listEntries so export inherits read RBAC (403 before any lookup), the
+    // #9067 visibility filter (Designer-only callers never receive ADMIN entries), and the
+    // toEntries secret masking verbatim — an export can never diverge from the list path.
+    List<ConfigurationCatalogEntry> entries = listEntries(query, category, sourceFile);
+    return new ConfigurationCatalogExport(
+        ConfigurationCatalogExport.SCHEMA_VERSION,
+        Instant.now(clock).toString(),
+        entries == null ? List.of() : List.copyOf(entries));
   }
 
   @Override

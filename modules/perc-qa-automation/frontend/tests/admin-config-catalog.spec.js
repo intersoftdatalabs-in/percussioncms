@@ -28,6 +28,7 @@
  * @tag admin
  */
 
+const fs = require("fs");
 const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, loginAsEditor, BASE_URL } = require("./helpers/auth");
@@ -337,6 +338,120 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await page.getByTestId("config-visibility-filter").selectOption("ADMIN");
     await expect(page.getByTestId("config-row-consoleColumns")).toHaveCount(0);
     await expect(page.getByTestId("config-row-allowedOrigins")).toBeVisible();
+  });
+
+  test("Admin can download the redacted export honoring filters and headers (#9068)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => {
+      consoleErrors.push(String(err));
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+    // Console scope starts at the configuration surface: the login page probes
+    // /auth/sso/providers (404 on hybrid cells) and /auth/login/passkey/options (403 when
+    // no passkey is configured) before this surface mounts — trace-verified login noise,
+    // not configuration-catalog JS errors (zero console errors occur after SPA mount).
+    consoleErrors.length = 0;
+
+    // Raw API contract with the browser session cookies: download + no-store headers,
+    // envelope shape, Security filter, and secret masking (CXF may root-wrap the body).
+    const apiResponse = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/export?category=Security`,
+    );
+    expect(apiResponse.ok()).toBeTruthy();
+    const apiHeaders = apiResponse.headers();
+    expect(apiHeaders["content-disposition"]).toContain("attachment");
+    expect(apiHeaders["content-disposition"]).toContain(
+      "configuration-catalog-export.json",
+    );
+    expect(apiHeaders["cache-control"]).toContain("no-store");
+    const apiBody = await apiResponse.json();
+    const apiExport = apiBody.ConfigurationCatalogExport ?? apiBody;
+    // CXF may emit the numeric-string version as a JSON number; the WebUI client coerces
+    // it back to a string (asserted on the downloaded file below).
+    expect(String(apiExport.schemaVersion)).toBe("1");
+    expect(typeof apiExport.exportedAt).toBe("string");
+    expect(Array.isArray(apiExport.entries)).toBe(true);
+    expect(apiExport.entries.length).toBeGreaterThan(0);
+    for (const entry of apiExport.entries) {
+      expect(entry.category).toBe("Security");
+      if (entry.secret) {
+        expect(["********", null, undefined]).toContain(entry.currentValue);
+      }
+    }
+
+    // UI path: the button downloads the same redacted envelope for the selected filter.
+    await page.getByTestId("config-category-filter").selectOption("Security");
+    const downloadPromise = page.waitForEvent("download", { timeout: 30_000 });
+    await page.getByTestId("config-export-button").click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe("configuration-catalog-export.json");
+    const downloadPath = await download.path();
+    expect(downloadPath).toBeTruthy();
+    const parsed = JSON.parse(fs.readFileSync(downloadPath, "utf8"));
+    expect(parsed.schemaVersion).toBe("1");
+    expect(Number.isNaN(Date.parse(parsed.exportedAt))).toBe(false);
+    expect(Array.isArray(parsed.entries)).toBe(true);
+    expect(parsed.entries.length).toBeGreaterThan(0);
+    for (const entry of parsed.entries) {
+      expect(entry.category).toBe("Security");
+      if (entry.secret) {
+        expect(["********", null, undefined]).toContain(entry.currentValue);
+      }
+    }
+    await expect(page.getByTestId("config-export-success")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-export-error")).toHaveCount(0);
+    await expect(page.getByTestId("config-export-button")).toBeEnabled();
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9068-config-export.png",
+      ),
+    });
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("export failure surfaces inline with no download and keeps the catalog (#9068)", async ({
+    page,
+  }) => {
+    await page.route("**/configcatalog/export**", async (route) => {
+      return route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ message: "Export exploded on the server" }),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+    await expect(page.getByTestId("config-row-bindPort")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await page.getByTestId("config-export-button").click();
+    await expect(page.getByTestId("config-export-error")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-export-error")).toContainText(
+      "Export exploded on the server",
+    );
+    await expect(page.getByTestId("config-export-success")).toHaveCount(0);
+    await expect(page.getByTestId("config-export-button")).toBeEnabled();
+    await expect(page.getByTestId("config-catalog-table")).toBeVisible();
   });
 
   test("non-Admin never mounts the configuration tab", async ({ page }) => {

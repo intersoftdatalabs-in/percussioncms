@@ -25,7 +25,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
+import com.percussion.rest.configcatalog.ConfigurationCatalogExport;
 import jakarta.ws.rs.WebApplicationException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
@@ -272,6 +276,80 @@ class ConfigurationCatalogAdaptorTest {
     WebApplicationException detailEx = assertThrows(
         WebApplicationException.class, () -> denied.findEntryByKey("no.such.key"));
     assertEquals(403, detailEx.getResponse().getStatus());
+  }
+
+  @Test
+  void exportEnvelopeHasSchemaVersionFixedTimestampAndMaskedSecrets() {
+    // #9068: envelope + fixed clock seam pins exportedAt; entries reuse the list masking path,
+    // so a configured secret exports as ******** and the raw value appears in no field.
+    ConfigurationCatalogAdaptor adaptor =
+        new ConfigurationCatalogAdaptor(
+            () -> true,
+            () -> true,
+            Map.of("auth.mail.password", RAW_SECRET)::get,
+            () -> Map.of(),
+            null,
+            null,
+            null,
+            null,
+            null,
+            Clock.fixed(Instant.parse("2026-01-02T03:04:05Z"), ZoneOffset.UTC));
+    ConfigurationCatalogExport export = adaptor.exportEntries(null, null, null);
+    assertEquals(ConfigurationCatalogExport.SCHEMA_VERSION, export.getSchemaVersion());
+    assertEquals("2026-01-02T03:04:05Z", export.getExportedAt());
+    assertNotNull(export.getEntries());
+    assertFalse(export.getEntries().isEmpty());
+    ConfigurationCatalogEntry secret = byKey(export.getEntries(), "auth.mail.password");
+    assertEquals("********", secret.getCurrentValue());
+    for (ConfigurationCatalogEntry e : export.getEntries()) {
+      for (var field : ConfigurationCatalogEntry.class.getDeclaredFields()) {
+        field.setAccessible(true);
+        try {
+          Object v = field.get(e);
+          if (v instanceof String s) {
+            assertFalse(
+                s.contains(RAW_SECRET), "raw secret leaked via field " + field.getName());
+          }
+        } catch (IllegalAccessException ex) {
+          throw new AssertionError(ex);
+        }
+      }
+    }
+    // Unset secret exports as null, never an empty-string raw value.
+    ConfigurationCatalogEntry unset =
+        byKey(adaptor(Map.of()).exportEntries(null, null, null).getEntries(), "auth.mail.password");
+    assertNull(unset.getCurrentValue());
+  }
+
+  @Test
+  void exportRespectsFiltersAndDesignerVisibility() {
+    ConfigurationCatalogAdaptor admin = adaptor(Map.of("bindPort", "8080"));
+    ConfigurationCatalogExport security = admin.exportEntries(null, "Security", null);
+    assertFalse(security.getEntries().isEmpty());
+    assertTrue(security.getEntries().stream().allMatch(e -> "Security".equals(e.getCategory())));
+    ConfigurationCatalogExport xml = admin.exportEntries(null, null, "config.xml");
+    assertTrue(xml.getEntries().stream().allMatch(e -> "config.xml".equals(e.getSourceFile())));
+    assertEquals(1, admin.exportEntries("bindPort", null, null).getEntries().size());
+
+    // Designer-only export inherits the #9067 list filter: no ADMIN keys at all.
+    ConfigurationCatalogAdaptor designer = adaptor(Map.of(), false);
+    ConfigurationCatalogExport designerExport = designer.exportEntries(null, null, null);
+    assertTrue(
+        designerExport.getEntries().stream()
+            .allMatch(e -> "DEVELOPER".equals(e.getVisibility())));
+    assertTrue(designerExport.getEntries().stream().noneMatch(e -> "bindPort".equals(e.getKey())));
+    assertTrue(
+        designerExport.getEntries().stream()
+            .anyMatch(e -> "consoleColumns".equals(e.getKey())));
+  }
+
+  @Test
+  void exportForbiddenForNonPrivilegedCaller() {
+    ConfigurationCatalogAdaptor denied =
+        new ConfigurationCatalogAdaptor(() -> false, k -> "x", Map::of);
+    WebApplicationException ex = assertThrows(
+        WebApplicationException.class, () -> denied.exportEntries(null, null, null));
+    assertEquals(403, ex.getResponse().getStatus());
   }
 
   @Test
