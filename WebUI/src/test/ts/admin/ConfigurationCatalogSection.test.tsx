@@ -480,6 +480,13 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.click(screen.getByTestId("config-import-preview-button"));
 
     await screen.findByTestId("config-import-diff-table");
+    // #9127: the import diff renders through SimpleCatalogTable with accessible headers.
+    expect(screen.getByTestId("config-import-diff-table").tagName).toBe("TABLE");
+    expect(
+      screen
+        .getByTestId("config-import-diff-table")
+        .querySelectorAll("th"),
+    ).toHaveLength(7);
     expect(mockedImport).toHaveBeenCalledWith(
       {
         schemaVersion: "1",
@@ -744,5 +751,41 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(
       (screen.getByTestId("config-save-button") as HTMLButtonElement).disabled,
     ).toBe(false);
+  });
+
+  it("renders the catalog through SimpleCatalogTable with accessible headers and a keyboard-operable inspect button (#9127)", async () => {
+    mockedList.mockResolvedValue([PORT, CONSOLE_COLUMNS]);
+    mockedGet.mockResolvedValue(PORT);
+    render(<ConfigurationCatalogSection />);
+
+    const table = await screen.findByTestId("config-catalog-table");
+    expect(table.tagName).toBe("TABLE");
+    expect(screen.getByTestId("config-row-bindPort").tagName).toBe("TR");
+    expect(
+      screen.getAllByRole("columnheader").map((h) => h.textContent),
+    ).toEqual([
+      "Key",
+      "Current value",
+      "Category",
+      "Source",
+      "Type",
+      "Visibility",
+      "Restart",
+      "Modified",
+    ]);
+    // Badges and masked values survive the shared-table migration.
+    expect(screen.getByTestId("config-visibility-bindPort").textContent).toMatch(/Admin/);
+    expect(screen.getByTestId("config-visibility-consoleColumns").textContent).toMatch(
+      /Developer/,
+    );
+
+    // Keyboard row selection is the native inspect button: it takes focus and
+    // activates the detail load like any other button.
+    const inspect = screen.getByTestId("config-inspect-bindPort") as HTMLButtonElement;
+    inspect.focus();
+    expect(document.activeElement).toBe(inspect);
+    fireEvent.click(inspect);
+    await waitFor(() => expect(screen.getByTestId("config-detail")).toBeDefined());
+    expect(mockedGet).toHaveBeenCalledWith("bindPort");
   });
 });

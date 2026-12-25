@@ -27,6 +27,7 @@
  * @tag admin
  */
 
+const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 
@@ -110,6 +111,28 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await expect(row).toBeVisible({ timeout: 20_000 });
     await expect(row).toContainText("QA SSO Provider");
     await expect(row).toContainText("OIDC");
+
+    // #9127: the provider list renders through the shared SimpleCatalogTable
+    // chrome — a real table with accessible column headers and the actions
+    // column labelled, with every row action preserved.
+    const table = page.getByTestId("sso-idp-list");
+    expect(await table.evaluate((el) => el.tagName)).toBe("TABLE");
+    const headers = table.getByRole("columnheader");
+    await expect(headers).toHaveCount(6);
+    await expect(headers.nth(0)).toContainText("Name");
+    await expect(headers.nth(1)).toContainText("Type");
+    await expect(headers.nth(2)).toContainText("Policy");
+    await expect(headers.nth(3)).toContainText("Enabled");
+    await expect(headers.nth(4)).toContainText("Secret");
+    await expect(headers.nth(5)).toHaveAttribute("aria-label", "Remove");
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9127-sso-idp.png",
+      ),
+    });
     // The write-only secret must never come back to the browser.
     await expect(page.getByTestId("perc-sso-idp-section")).not.toContainText(
       CLIENT_SECRET,
@@ -121,7 +144,10 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await expect(result).toBeVisible({ timeout: 20_000 });
     await expect(result).toContainText(/valid|complete/i);
 
-    // Edit: secret field stays blank (keep-stored semantics).
+    // Edit: secret field stays blank (keep-stored semantics). The row action
+    // is a native button (#9127), so it takes keyboard focus before activation.
+    await page.getByTestId(`sso-idp-edit-${PROVIDER_ID}`).focus();
+    await expect(page.getByTestId(`sso-idp-edit-${PROVIDER_ID}`)).toBeFocused();
     await page.getByTestId(`sso-idp-edit-${PROVIDER_ID}`).click();
     await expect(page.getByTestId("sso-idp-token-auth-method")).toHaveValue(
       "client_secret_basic",

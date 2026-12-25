@@ -33,6 +33,7 @@ import type {
   SsoTokenEndpointAuthMethod,
 } from "../../api/sso/types";
 import { message } from "../../i18n/message";
+import { SimpleCatalogTable, type SimpleCatalogRow } from "../../components/CatalogTable";
 import { ADMIN_MSG } from "../messages";
 
 const ID_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
@@ -433,38 +434,40 @@ export const SsoIdpSection: React.FC = () => {
       ) : configs.length === 0 ? (
         <p data-testid="sso-idp-empty">{message(ADMIN_MSG.SSO_EMPTY)}</p>
       ) : (
-        <table data-testid="sso-idp-list">
-          <thead>
-            <tr>
-              <th>{message(ADMIN_MSG.SSO_COL_NAME)}</th>
-              <th>{message(ADMIN_MSG.SSO_COL_TYPE)}</th>
-              <th>{message(ADMIN_MSG.SSO_COL_POLICY)}</th>
-              <th>{message(ADMIN_MSG.SSO_COL_ENABLED)}</th>
-              <th>{message(ADMIN_MSG.SSO_COL_SECRET)}</th>
-              <th aria-label={message(ADMIN_MSG.SSO_MAPPING_REMOVE)} />
-            </tr>
-          </thead>
-          <tbody>
-            {configs.map((config) => (
-              <tr key={config.id} data-testid={`sso-idp-row-${config.id}`}>
-                <td>{config.displayName || config.id}</td>
-                <td>{config.type}</td>
-                <td>{config.policy === "SSO_ONLY" ? message(ADMIN_MSG.SSO_POLICY_SSO_ONLY) : message(ADMIN_MSG.SSO_POLICY_HYBRID)}</td>
-                <td>
-                  {config.enabled
-                    ? message(ADMIN_MSG.SSO_ENABLED_YES)
-                    : message(ADMIN_MSG.SSO_ENABLED_NO)}
-                </td>
-                <td>
-                  {config.type === "OIDC"
-                    ? config.clientSecretConfigured
-                      ? message(ADMIN_MSG.SSO_SECRET_CONFIGURED)
-                      : message(ADMIN_MSG.SSO_SECRET_MISSING)
-                    : config.signingPrivateKeyConfigured
-                      ? message(ADMIN_MSG.SSO_SECRET_CONFIGURED)
-                      : message(ADMIN_MSG.SSO_SECRET_MISSING)}
-                </td>
-                <td>
+        <SimpleCatalogTable
+          tableTestId="sso-idp-list"
+          rowTestId="sso-idp-row"
+          columns={[
+            message(ADMIN_MSG.SSO_COL_NAME),
+            message(ADMIN_MSG.SSO_COL_TYPE),
+            message(ADMIN_MSG.SSO_COL_POLICY),
+            message(ADMIN_MSG.SSO_COL_ENABLED),
+            message(ADMIN_MSG.SSO_COL_SECRET),
+            { label: "", ariaLabel: message(ADMIN_MSG.SSO_MAPPING_REMOVE) },
+          ]}
+          rows={configs.map(
+            (config): SimpleCatalogRow => ({
+              key: config.id,
+              testId: `sso-idp-row-${config.id}`,
+              cells: [
+                config.displayName || config.id,
+                config.type,
+                config.policy === "SSO_ONLY"
+                  ? message(ADMIN_MSG.SSO_POLICY_SSO_ONLY)
+                  : message(ADMIN_MSG.SSO_POLICY_HYBRID),
+                config.enabled
+                  ? message(ADMIN_MSG.SSO_ENABLED_YES)
+                  : message(ADMIN_MSG.SSO_ENABLED_NO),
+                config.type === "OIDC"
+                  ? config.clientSecretConfigured
+                    ? message(ADMIN_MSG.SSO_SECRET_CONFIGURED)
+                    : message(ADMIN_MSG.SSO_SECRET_MISSING)
+                  : config.signingPrivateKeyConfigured
+                    ? message(ADMIN_MSG.SSO_SECRET_CONFIGURED)
+                    : message(ADMIN_MSG.SSO_SECRET_MISSING),
+                {
+                  content: (
+                    <>
                   <button
                     type="button"
                     data-testid={`sso-idp-edit-${config.id}`}
@@ -527,11 +530,13 @@ export const SsoIdpSection: React.FC = () => {
                       {message(ADMIN_MSG.SSO_DELETE)}
                     </button>
                   )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                    </>
+                  ),
+                },
+              ],
+            }),
+          )}
+        />
       )}
 
       {testResult && (

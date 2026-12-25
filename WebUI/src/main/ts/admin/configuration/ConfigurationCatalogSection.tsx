@@ -32,6 +32,10 @@ import {
 } from "../../api/configcatalog";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import { message } from "../../i18n/message";
+import {
+  SimpleCatalogTable,
+  type SimpleCatalogRow,
+} from "../../components/CatalogTable";
 import { ADMIN_MSG } from "../messages";
 
 /**
@@ -777,52 +781,56 @@ export const ConfigurationCatalogSection: React.FC = () => {
                   {message(ADMIN_MSG.CONFIG_IMPORT_NO_ROWS)}
                 </p>
               ) : (
-                <div style={{ overflowX: "auto" }}>
-                  <table
-                    data-testid="config-import-diff-table"
-                    style={{ borderCollapse: "collapse", width: "100%" }}
-                  >
-                    <thead>
-                      <tr>
-                        <th style={thStyle}>{message(ADMIN_MSG.CONFIG_IMPORT_COL_KEY)}</th>
-                        <th style={thStyle}>{message(ADMIN_MSG.CONFIG_IMPORT_COL_SOURCE)}</th>
-                        <th style={thStyle}>{message(ADMIN_MSG.CONFIG_IMPORT_COL_CURRENT)}</th>
-                        <th style={thStyle}>{message(ADMIN_MSG.CONFIG_IMPORT_COL_PROPOSED)}</th>
-                        <th style={thStyle}>{message(ADMIN_MSG.CONFIG_IMPORT_COL_STATUS)}</th>
-                        <th style={thStyle}>{message(ADMIN_MSG.CONFIG_IMPORT_COL_RESTART)}</th>
-                        <th style={thStyle}>{message(ADMIN_MSG.CONFIG_IMPORT_COL_ERROR)}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {importResult.rows.map((row, index) => {
-                        const key = row.key ?? `row-${index}`;
-                        return (
-                          <tr key={`${key}-${index}`} data-testid={`config-import-row-${key}`}>
-                            <td style={tdStyle}>{row.key ?? ""}</td>
-                            <td style={tdStyle}>{row.sourceFile ?? ""}</td>
-                            <td style={tdStyle} data-testid={`config-import-current-${key}`}>
-                              {row.currentValue ?? message(ADMIN_MSG.CONFIG_NOT_SET)}
-                            </td>
-                            <td style={tdStyle} data-testid={`config-import-proposed-${key}`}>
-                              {row.proposedValue ?? message(ADMIN_MSG.CONFIG_NOT_SET)}
-                            </td>
-                            <td style={tdStyle} data-testid={`config-import-status-${key}`}>
-                              {row.status ?? ""}
-                            </td>
-                            <td style={tdStyle}>
-                              {row.restartRequired
-                                ? message(ADMIN_MSG.CONFIG_RESTART_REQUIRED)
-                                : message(ADMIN_MSG.CONFIG_RESTART_NOT_REQUIRED)}
-                            </td>
-                            <td style={tdStyle} data-testid={`config-import-validation-${key}`}>
-                              {row.validationError ?? ""}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                <SimpleCatalogTable
+                  tableTestId="config-import-diff-table"
+                  rowTestId="config-import-row"
+                  columns={[
+                    { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_KEY), style: thStyle },
+                    { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_SOURCE), style: thStyle },
+                    { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_CURRENT), style: thStyle },
+                    { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_PROPOSED), style: thStyle },
+                    { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_STATUS), style: thStyle },
+                    { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_RESTART), style: thStyle },
+                    { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_ERROR), style: thStyle },
+                  ]}
+                  rows={importResult.rows.map((row, index): SimpleCatalogRow => {
+                    const key = row.key ?? `row-${index}`;
+                    return {
+                      key: `${key}-${index}`,
+                      testId: `config-import-row-${key}`,
+                      cells: [
+                        { content: row.key ?? "", style: tdStyle },
+                        { content: row.sourceFile ?? "", style: tdStyle },
+                        {
+                          content: row.currentValue ?? message(ADMIN_MSG.CONFIG_NOT_SET),
+                          style: tdStyle,
+                          testId: `config-import-current-${key}`,
+                        },
+                        {
+                          content: row.proposedValue ?? message(ADMIN_MSG.CONFIG_NOT_SET),
+                          style: tdStyle,
+                          testId: `config-import-proposed-${key}`,
+                        },
+                        {
+                          content: row.status ?? "",
+                          style: tdStyle,
+                          testId: `config-import-status-${key}`,
+                        },
+                        {
+                          content: row.restartRequired
+                            ? message(ADMIN_MSG.CONFIG_RESTART_REQUIRED)
+                            : message(ADMIN_MSG.CONFIG_RESTART_NOT_REQUIRED),
+                          style: tdStyle,
+                        },
+                        {
+                          content: row.validationError ?? "",
+                          style: tdStyle,
+                          testId: `config-import-validation-${key}`,
+                        },
+                      ],
+                    };
+                  })}
+                />
               )}
               {importResult.backupFileNames.length > 0 && (
                 <p data-testid="config-import-backups" style={{ color: "#475569", fontSize: 12 }}>
@@ -863,26 +871,29 @@ export const ConfigurationCatalogSection: React.FC = () => {
       ) : visibleEntries.length === 0 ? (
         <p data-testid="config-catalog-empty">{message(ADMIN_MSG.CONFIG_EMPTY)}</p>
       ) : (
-        <div style={{ overflowX: "auto" }}>
-          <table data-testid="config-catalog-table" style={{ borderCollapse: "collapse", width: "100%" }}>
-            <thead>
-              <tr>
-                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_KEY)}</th>
-                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_CURRENT)}</th>
-                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_CATEGORY2)}</th>
-                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_SOURCE)}</th>
-                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_TYPE)}</th>
-                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_VISIBILITY)}</th>
-                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_RESTART)}</th>
-                <th style={thStyle}>{message(ADMIN_MSG.CONFIG_COL_MODIFIED)}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleEntries.map((entry) => {
-                const key = entry.key ?? "";
-                return (
-                  <tr key={key} data-testid={`config-row-${key}`}>
-                    <td style={tdStyle}>
+        <SimpleCatalogTable
+          tableTestId="config-catalog-table"
+          rowTestId="config-row"
+          columns={[
+            { label: message(ADMIN_MSG.CONFIG_COL_KEY), style: thStyle },
+            { label: message(ADMIN_MSG.CONFIG_COL_CURRENT), style: thStyle },
+            { label: message(ADMIN_MSG.CONFIG_COL_CATEGORY2), style: thStyle },
+            { label: message(ADMIN_MSG.CONFIG_COL_SOURCE), style: thStyle },
+            { label: message(ADMIN_MSG.CONFIG_COL_TYPE), style: thStyle },
+            { label: message(ADMIN_MSG.CONFIG_COL_VISIBILITY), style: thStyle },
+            { label: message(ADMIN_MSG.CONFIG_COL_RESTART), style: thStyle },
+            { label: message(ADMIN_MSG.CONFIG_COL_MODIFIED), style: thStyle },
+          ]}
+          rows={visibleEntries.map((entry, index): SimpleCatalogRow => {
+            const key = entry.key ?? "";
+            return {
+              key: `${key}-${index}`,
+              testId: `config-row-${key}`,
+              cells: [
+                {
+                  style: tdStyle,
+                  content: (
+                    <>
                       <button
                         type="button"
                         data-testid={`config-inspect-${key}`}
@@ -923,17 +934,21 @@ export const ConfigurationCatalogSection: React.FC = () => {
                           {message(ADMIN_MSG.CONFIG_READ_ONLY)}
                         </span>
                       )}
-                    </td>
-                    <td
-                      style={tdStyle}
-                      data-testid={`config-current-${key}`}
-                    >
-                      {displayValue(entry, entry.currentValue ?? entry.defaultValue)}
-                    </td>
-                    <td style={tdStyle}>{entry.category ?? ""}</td>
-                    <td style={tdStyle}>{entry.sourceFile ?? ""}</td>
-                    <td style={tdStyle}>{entry.dataType ?? ""}</td>
-                    <td style={tdStyle}>
+                    </>
+                  ),
+                },
+                {
+                  style: tdStyle,
+                  testId: `config-current-${key}`,
+                  content: displayValue(entry, entry.currentValue ?? entry.defaultValue),
+                },
+                { style: tdStyle, content: entry.category ?? "" },
+                { style: tdStyle, content: entry.sourceFile ?? "" },
+                { style: tdStyle, content: entry.dataType ?? "" },
+                {
+                  style: tdStyle,
+                  content: (
+                    <>
                       <span
                         data-testid={`config-visibility-${key}`}
                         style={{
@@ -949,8 +964,13 @@ export const ConfigurationCatalogSection: React.FC = () => {
                       >
                         {visibilityLabel(entry.visibility)}
                       </span>
-                    </td>
-                    <td style={tdStyle}>
+                    </>
+                  ),
+                },
+                {
+                  style: tdStyle,
+                  content: (
+                    <>
                       <span data-testid={`config-restart-${key}`}>
                         {entry.restartRequired
                           ? message(ADMIN_MSG.CONFIG_RESTART_REQUIRED)
@@ -969,14 +989,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
                           {message(ADMIN_MSG.CONFIG_LIVE_RELOAD)}
                         </span>
                       )}
-                    </td>
-                    <td style={tdStyle}>{yesNo(entry.modifiedFromDefault)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    </>
+                  ),
+                },
+                { style: tdStyle, content: yesNo(entry.modifiedFromDefault) },
+              ],
+            };
+          })}
+        />
       )}
 
       {selected && (
