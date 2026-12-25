@@ -17,6 +17,13 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_CUSTOM_WIDTH,
+  MAX_VIEWPORT_WIDTH,
+  MIN_VIEWPORT_WIDTH,
+  VIEWPORT_PRESETS,
+  VIEWPORT_PRESET_IDS,
+} from "../../../main/ts/visualCanvas";
+import {
   buildTemplatePreviewDocument,
   buildTemplatePreviewModel,
   escapePreviewHtmlAttribute,
@@ -29,6 +36,11 @@ import {
   sanitizeCssOverrideForPreview,
   themePreviewClassName,
   themeStylesheetPreviewUrl,
+  TEMPLATE_PREVIEW_DEFAULT_CUSTOM_WIDTH,
+  TEMPLATE_PREVIEW_MAX_CUSTOM_WIDTH,
+  TEMPLATE_PREVIEW_MIN_CUSTOM_WIDTH,
+  TEMPLATE_PREVIEW_VIEWPORTS,
+  TEMPLATE_PREVIEW_VIEWPORT_IDS,
 } from "../../../main/ts/design/pageTemplateStylePreview";
 
 describe("pageTemplateStylePreview (#8965)", () => {
@@ -337,5 +349,18 @@ describe("pageTemplateStylePreview (#8965)", () => {
     expect(escapePreviewHtmlAttribute('say "hi" <now>')).toBe(
       "say &quot;hi&quot; &lt;now&gt;",
     );
+  });
+
+  it("delegates viewport presets and bounds to the shared visualCanvas module (#9069)", () => {
+    expect(TEMPLATE_PREVIEW_VIEWPORTS).toBe(VIEWPORT_PRESETS);
+    expect(TEMPLATE_PREVIEW_VIEWPORT_IDS).toBe(VIEWPORT_PRESET_IDS);
+    expect(TEMPLATE_PREVIEW_MIN_CUSTOM_WIDTH).toBe(MIN_VIEWPORT_WIDTH);
+    expect(TEMPLATE_PREVIEW_MAX_CUSTOM_WIDTH).toBe(MAX_VIEWPORT_WIDTH);
+    expect(TEMPLATE_PREVIEW_DEFAULT_CUSTOM_WIDTH).toBe(DEFAULT_CUSTOM_WIDTH);
+    expect(resolveTemplatePreviewViewport("desktop")).toEqual({
+      id: "desktop",
+      width: 1280,
+      height: 800,
+    });
   });
 });

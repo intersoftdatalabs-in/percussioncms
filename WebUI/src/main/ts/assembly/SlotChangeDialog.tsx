@@ -21,7 +21,12 @@
  * changeSlotTemplateSlot. Cancel does not change the relationship.
  */
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
+import {
+  captureFocusRestorer,
+  focusFirstFocusable,
+  handleFocusTrapKeyDown,
+} from "../visualCanvas";
 import type {
   SlotAllowedChoice,
   SlotCanvasSlot,
@@ -70,6 +75,20 @@ export function SlotChangeDialog({
     [],
   );
   const [notice, setNotice] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const restoreFocusRef = useRef<(() => boolean) | null>(null);
+
+  // Capture the opener before moving focus into the dialog and restore it
+  // on close (#9069, shared visualCanvas focus helpers).
+  useEffect(() => {
+    restoreFocusRef.current = captureFocusRestorer(document);
+    focusFirstFocusable(dialogRef.current);
+    return () => {
+      const restore = restoreFocusRef.current;
+      restoreFocusRef.current = null;
+      restore?.();
+    };
+  }, []);
 
   useEffect(() => {
     const slotId = Number(pickedSlot);
@@ -116,11 +135,15 @@ export function SlotChangeDialog({
 
   return (
     <div
+      ref={dialogRef}
       className={styles.dialog}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
       data-testid={`${testIdPrefix}-dialog`}
+      onKeyDown={(event) => {
+        handleFocusTrapKeyDown(event, dialogRef.current);
+      }}
     >
       <div className={`${styles.dialogPanel} ${styles.picker}`}>
         <h2 id={titleId}>{message(ASSEMBLY_MSG.SLOT_CHANGE_TITLE)}</h2>

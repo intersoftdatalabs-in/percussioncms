@@ -19,72 +19,63 @@
  * Pure helpers for the page-template CSS/theme/responsive preview
  * (Spec 998 T009, issue #8965).
  *
- * <p>The viewport dimensions mirror the shared Spec 998 T004 presets
- * (desktop 1280, tablet 768, mobile 375) so the design preview and the
- * visual-canvas protocol agree after integration; this module is
- * self-contained so the design slice compiles on its own. User-visible
- * labels stay in {@code messages.ts} (callers map preset ids to TMX keys);
- * this module exposes ids and numeric dimensions only.</p>
+ * <p>Viewport preset constants and resolution delegate to the shared
+ * Spec 998 Phase 1 module {@code WebUI/src/main/ts/visualCanvas}
+ * ({@code viewportPresets.ts}, #8962) so the Design preview and the
+ * visual-canvas protocol share one source of truth. User-visible labels
+ * stay in {@code messages.ts} (callers map preset ids to TMX keys); this
+ * module exposes ids and numeric dimensions only.</p>
  */
 
+import {
+  DEFAULT_CUSTOM_WIDTH,
+  MAX_VIEWPORT_WIDTH,
+  MIN_VIEWPORT_WIDTH,
+  VIEWPORT_PRESETS,
+  VIEWPORT_PRESET_IDS,
+  isViewportPresetId,
+  isValidViewportWidth,
+  parseCustomViewportWidth,
+  resolveViewportPreset,
+  type FixedViewportPresetId,
+  type ResolvedViewport,
+  type ViewportPreset,
+  type ViewportPresetId,
+} from "../visualCanvas";
+
 /** Fixed preview preset ids (everything except a custom width). */
-export type TemplatePreviewFixedViewportId = "desktop" | "tablet" | "mobile";
+export type TemplatePreviewFixedViewportId = FixedViewportPresetId;
 
 /** All preview viewport ids, including a custom width. */
-export type TemplatePreviewViewportId =
-  | TemplatePreviewFixedViewportId
-  | "custom";
+export type TemplatePreviewViewportId = ViewportPresetId;
 
-export interface TemplatePreviewViewport {
-  readonly id: TemplatePreviewFixedViewportId;
-  readonly width: number;
-  readonly height: number;
-}
+export type TemplatePreviewViewport = ViewportPreset;
 
-export interface ResolvedTemplatePreviewViewport {
-  readonly id: TemplatePreviewViewportId;
-  readonly width: number;
-  readonly height?: number;
-}
+export type ResolvedTemplatePreviewViewport = ResolvedViewport;
 
 /** Inclusive bounds for a custom preview width (CSS pixels). */
-export const TEMPLATE_PREVIEW_MIN_CUSTOM_WIDTH = 320;
-export const TEMPLATE_PREVIEW_MAX_CUSTOM_WIDTH = 3840;
+export const TEMPLATE_PREVIEW_MIN_CUSTOM_WIDTH = MIN_VIEWPORT_WIDTH;
+export const TEMPLATE_PREVIEW_MAX_CUSTOM_WIDTH = MAX_VIEWPORT_WIDTH;
 
 /** Initial custom width when the caller has not supplied one. */
-export const TEMPLATE_PREVIEW_DEFAULT_CUSTOM_WIDTH = 1024;
+export const TEMPLATE_PREVIEW_DEFAULT_CUSTOM_WIDTH = DEFAULT_CUSTOM_WIDTH;
 
-/** Fixed preview presets (same dimensions as the Spec 998 T004 presets). */
-export const TEMPLATE_PREVIEW_VIEWPORTS: Readonly<
-  Record<TemplatePreviewFixedViewportId, TemplatePreviewViewport>
-> = Object.freeze({
-  desktop: Object.freeze({ id: "desktop", width: 1280, height: 800 }),
-  tablet: Object.freeze({ id: "tablet", width: 768, height: 1024 }),
-  mobile: Object.freeze({ id: "mobile", width: 375, height: 812 }),
-});
+/** Fixed preview presets (shared Spec 998 T004 presets). */
+export const TEMPLATE_PREVIEW_VIEWPORTS = VIEWPORT_PRESETS;
 
 /** Stable preset order for switchers and tests. */
-export const TEMPLATE_PREVIEW_VIEWPORT_IDS: readonly TemplatePreviewViewportId[] =
-  Object.freeze(["desktop", "tablet", "mobile", "custom"]);
+export const TEMPLATE_PREVIEW_VIEWPORT_IDS = VIEWPORT_PRESET_IDS;
 
 export function isTemplatePreviewViewportId(
   value: unknown,
 ): value is TemplatePreviewViewportId {
-  return (
-    typeof value === "string" &&
-    (TEMPLATE_PREVIEW_VIEWPORT_IDS as readonly string[]).includes(value)
-  );
+  return isViewportPresetId(value);
 }
 
 export function isValidTemplatePreviewCustomWidth(
   value: unknown,
 ): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= TEMPLATE_PREVIEW_MIN_CUSTOM_WIDTH &&
-    value <= TEMPLATE_PREVIEW_MAX_CUSTOM_WIDTH
-  );
+  return isValidViewportWidth(value);
 }
 
 /**
@@ -95,14 +86,7 @@ export function isValidTemplatePreviewCustomWidth(
 export function parseTemplatePreviewCustomWidth(
   input: unknown,
 ): number | null {
-  if (typeof input === "number") {
-    return isValidTemplatePreviewCustomWidth(input) ? input : null;
-  }
-  if (typeof input !== "string") return null;
-  const text = input.trim();
-  if (!/^\d+$/.test(text)) return null;
-  const width = Number(text);
-  return isValidTemplatePreviewCustomWidth(width) ? width : null;
+  return parseCustomViewportWidth(input);
 }
 
 /**
@@ -115,19 +99,7 @@ export function resolveTemplatePreviewViewport(
   viewportId: TemplatePreviewViewportId,
   customWidth?: number | string | null,
 ): ResolvedTemplatePreviewViewport | null {
-  if (!isTemplatePreviewViewportId(viewportId)) return null;
-  if (viewportId === "custom") {
-    const blank =
-      customWidth == null ||
-      (typeof customWidth === "string" && customWidth.trim() === "");
-    const width = blank
-      ? TEMPLATE_PREVIEW_DEFAULT_CUSTOM_WIDTH
-      : parseTemplatePreviewCustomWidth(customWidth);
-    if (width == null) return null;
-    return { id: "custom", width };
-  }
-  const preset = TEMPLATE_PREVIEW_VIEWPORTS[viewportId];
-  return { id: preset.id, width: preset.width, height: preset.height };
+  return resolveViewportPreset(viewportId, customWidth);
 }
 
 const CSS_CLASS_TOKEN_RE = /^-?[A-Za-z_][A-Za-z0-9_-]*$/;

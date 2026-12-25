@@ -23,6 +23,10 @@ import { AssemblyHost } from "../../../main/ts/assembly/AssemblyHost";
 import type { AutosaveStorage } from "../../../main/ts/editor/editorAutosave";
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
 import type { ContentTypeFieldSummary } from "../../../main/ts/api/developer/types";
+import {
+  createCanvasMessage,
+  normalizeOrigin,
+} from "../../../main/ts/visualCanvas";
 
 const pageFields: ItemEditorFields = {
   contentId: "42",
@@ -922,5 +926,119 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
     expect(
       savedPayload.fields.find((field) => field.name === "layoutKind")?.value,
     ).toBe("wide");
+  });
+
+  it("bridges the assembly preview iframe with typed visualCanvas select/hover messages (#9069)", async () => {
+    const loadCanvas = vi.fn().mockResolvedValue({
+      ownerId: 42,
+      templateId: 7,
+      slots: [
+        { slotId: 1, name: "body", label: "Body", items: [] },
+        { slotId: 2, name: "nav", label: "Nav", items: [] },
+      ],
+    });
+    renderHost(
+      "?contentId=42&templateId=7&mode=layout",
+      baseProps({ loadCanvas }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-1")).toBeTruthy();
+      expect(screen.getByTestId("assembly-slot-2")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-preview-frame")).toBeTruthy();
+    });
+    const frame = screen.getByTestId(
+      "assembly-preview-frame",
+    ) as HTMLIFrameElement;
+    const source = frame.contentWindow as Window;
+    const postMessage = vi.spyOn(source, "postMessage");
+    const origin = normalizeOrigin(window.location.origin);
+
+    // Host -> canvas: selecting a slot chip posts typed host/select.
+    fireEvent.click(screen.getByTestId("assembly-slot-1"));
+    await waitFor(() => {
+      const select = (postMessage.mock.calls as Array<[Record<string, unknown>, string]>)
+        .find(([message]) => message.type === "host/select");
+      expect(select?.[0]).toMatchObject({
+        channel: "percussion.visual-canvas",
+        version: 1,
+        direction: "host->canvas",
+        payload: { target: { kind: "slot", slotId: 1 } },
+      });
+      expect(select?.[1]).toBe(origin);
+    });
+
+    // Host -> canvas hover on the chip and canvas -> host hover back.
+    fireEvent.mouseEnter(screen.getByTestId("assembly-slot-2"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-slot-2").getAttribute("data-canvas-hover"),
+      ).toBe("true");
+      expect(
+        (postMessage.mock.calls as Array<[Record<string, unknown>, string]>)
+          .some(
+            ([message]) =>
+              message.type === "host/hover" &&
+              (message.payload as { target?: { slotId?: number } }).target
+                ?.slotId === 2,
+          ),
+      ).toBe(true);
+    });
+
+    // Canvas -> host: valid select from the iframe source selects slot 2;
+    // invalid origin and invalid schema are rejected.
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: createCanvasMessage("canvas/select", {
+          target: { kind: "slot", slotId: 2 },
+        }),
+        origin: window.location.origin,
+        source,
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-slot-2").getAttribute("data-selected"),
+      ).toBe("true");
+    });
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: createCanvasMessage("canvas/select", {
+          target: { kind: "slot", slotId: 1 },
+        }),
+        origin: "https://evil.example",
+        source,
+      }),
+    );
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: {
+          channel: "percussion.visual-canvas",
+          version: 1,
+          direction: "canvas->host",
+          type: "canvas/select",
+          payload: { target: { kind: "unknown-target" } },
+        },
+        origin: window.location.origin,
+        source,
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-slot-2").getAttribute("data-selected"),
+      ).toBe("true");
+      expect(
+        screen.getByTestId("assembly-slot-1").getAttribute("data-selected"),
+      ).toBe("false");
+    });
+
+    // Canvas -> host hover clears when the pointer leaves.
+    fireEvent.mouseLeave(screen.getByTestId("assembly-slot-2"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-slot-2").getAttribute("data-canvas-hover"),
+      ).toBeNull();
+    });
   });
 });

@@ -1061,4 +1061,25 @@ describe("PageTemplateLayoutEditor drag-and-drop, palette & drawer (#8964)", () 
         .value,
     ).toBe("Hero Two");
   });
+
+  it("restores focus to the drawer opener when the widget properties drawer closes (#9069)", async () => {
+    await openEditor();
+    const opener = screen.getByTestId(
+      "design-layout-widget-select-1-0",
+    ) as HTMLElement;
+    opener.focus();
+    fireEvent.click(opener);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-drawer")).toBeTruthy();
+    });
+    // Shared focusManagement moves focus into the drawer on open.
+    expect(document.activeElement).toBe(
+      screen.getByTestId("design-layout-drawer-close"),
+    );
+    fireEvent.click(screen.getByTestId("design-layout-drawer-close"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-drawer")).toBeNull();
+    });
+    expect(document.activeElement).toBe(opener);
+  });
 });

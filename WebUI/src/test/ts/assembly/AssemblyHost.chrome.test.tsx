@@ -376,7 +376,9 @@ describe("AssemblyHost page editor chrome (spec 998 T016 / #8968)", () => {
     });
     await awaitTitleField();
     expect(screen.queryByTestId("assembly-compare-overlay")).toBeNull();
-    fireEvent.click(screen.getByTestId("assembly-compare-open"));
+    const compareOpener = screen.getByTestId("assembly-compare-open");
+    compareOpener.focus();
+    fireEvent.click(compareOpener);
     await waitFor(() => {
       expect(screen.getByTestId("assembly-compare-overlay")).toBeTruthy();
     });
@@ -390,6 +392,8 @@ describe("AssemblyHost page editor chrome (spec 998 T016 / #8968)", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("assembly-compare-overlay")).toBeNull();
     });
+    // Shared focusManagement returns focus to the compare opener (#9069).
+    expect(document.activeElement).toBe(compareOpener);
   });
 
   it("hides the page metadata chrome for non-page items", async () => {
