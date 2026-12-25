@@ -1529,22 +1529,8 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
         ctx.local ? WidgetAssetScopeChange.SCOPE_LOCAL : WidgetAssetScopeChange.SCOPE_SHARED);
     if (impacts != null && !impacts.isEmpty() && impacts.get(0) != null) {
       PSAssetSiteImpact impact = impacts.get(0);
-      if (impact.getOwnerPages() != null) {
-        for (PSItemProperties owner : impact.getOwnerPages()) {
-          String label =
-              StringUtils.isNotBlank(owner.getName()) ? owner.getName() : owner.getPath();
-          if (StringUtils.isNotBlank(label)) {
-            usage.getReferencingPages().add(label);
-          }
-        }
-      }
-      if (impact.getOwnerTemplates() != null) {
-        for (var owner : impact.getOwnerTemplates()) {
-          if (owner != null && StringUtils.isNotBlank(owner.getName())) {
-            usage.getReferencingTemplates().add(owner.getName());
-          }
-        }
-      }
+      usage.setReferencingPages(usagePageLabels(impact));
+      usage.setReferencingTemplates(usageTemplateLabels(impact));
     }
     usage.setUsageCount(
         usage.getReferencingPages().size() + usage.getReferencingTemplates().size());
@@ -1553,6 +1539,33 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     usage.setName(loaded.getName());
     usage.setFolderPath(loaded.getFolderPath());
     return usage;
+  }
+
+  /** Referencing page labels for one asset impact (name, falling back to path). */
+  private static List<String> usagePageLabels(PSAssetSiteImpact impact) {
+    List<String> labels = new ArrayList<>();
+    if (impact.getOwnerPages() != null) {
+      for (PSItemProperties owner : impact.getOwnerPages()) {
+        String label = StringUtils.isNotBlank(owner.getName()) ? owner.getName() : owner.getPath();
+        if (StringUtils.isNotBlank(label)) {
+          labels.add(label);
+        }
+      }
+    }
+    return labels;
+  }
+
+  /** Referencing template labels for one asset impact. */
+  private static List<String> usageTemplateLabels(PSAssetSiteImpact impact) {
+    List<String> labels = new ArrayList<>();
+    if (impact.getOwnerTemplates() != null) {
+      for (var owner : impact.getOwnerTemplates()) {
+        if (owner != null && StringUtils.isNotBlank(owner.getName())) {
+          labels.add(owner.getName());
+        }
+      }
+    }
+    return labels;
   }
 
   /** Parsed widget asset context: owning page/template plus the widget's asset relationship. */
