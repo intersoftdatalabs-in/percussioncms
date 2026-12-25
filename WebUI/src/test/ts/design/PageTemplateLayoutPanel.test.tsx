@@ -81,6 +81,16 @@ const SOURCE_ROW = {
   readOnly: true,
 };
 
+// Site-filed user template: writable, so the Sites action stays enabled
+// (issue #9105 - read-only base rows disable it).
+const WRITABLE_ROW = {
+  id: "user-1",
+  name: "qa.user",
+  label: "QA User",
+  description: "user template",
+  readOnly: false,
+};
+
 describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
   beforeEach(() => {
     (window as unknown as { I18N?: { message: (k: string) => string } }).I18N = {
@@ -175,8 +185,35 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
     expect(screen.getByTestId("design-layout-open-0")).toBeTruthy();
     expect(screen.getByTestId("design-layout-clone-0")).toBeTruthy();
     expect(screen.getByTestId("design-layout-sites-0")).toBeTruthy();
+    expect(
+      (screen.getByTestId("design-layout-sites-0") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
     expect(screen.getByTestId("design-layout-metadata-0")).toBeTruthy();
     expect(screen.getByTestId("design-layout-delete-0")).toBeTruthy();
+  });
+
+  it("disables Sites for read-only base templates and never loads assignments", async () => {
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-sites-0")).toBeTruthy();
+    });
+    const sitesButton = screen.getByTestId(
+      "design-layout-sites-0",
+    ) as HTMLButtonElement;
+    expect(sitesButton.disabled).toBe(true);
+    expect(sitesButton.getAttribute("title")).toContain(
+      "Clone the template",
+    );
+    fireEvent.click(sitesButton);
+    expect(listPageTemplateSites).not.toHaveBeenCalled();
+    expect(listPageTemplateSiteIds).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("design-layout-sites-dialog")).toBeNull();
+    // Clone stays available on a read-only base row.
+    expect(
+      (screen.getByTestId("design-layout-clone-0") as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
   });
 
   it("creates a template from a source through the dialog and reloads", async () => {
@@ -289,14 +326,19 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
   });
 
   it("loads current site assignment, toggles, and saves the replacement set", async () => {
+    listPageTemplates.mockReset().mockResolvedValue([WRITABLE_ROW]);
     render(<PageTemplateLayoutPanel />);
     await waitFor(() => {
       expect(screen.getByTestId("design-layout-sites-0")).toBeTruthy();
     });
+    expect(
+      (screen.getByTestId("design-layout-sites-0") as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
     fireEvent.click(screen.getByTestId("design-layout-sites-0"));
     await waitFor(() => {
       expect(listPageTemplateSites).toHaveBeenCalled();
-      expect(listPageTemplateSiteIds).toHaveBeenCalledWith("src-1");
+      expect(listPageTemplateSiteIds).toHaveBeenCalledWith("user-1");
     });
     await waitFor(() => {
       expect(
@@ -311,19 +353,20 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
     fireEvent.click(screen.getByTestId("design-layout-site-1"));
     fireEvent.click(screen.getByTestId("design-layout-sites-save"));
     await waitFor(() => {
-      expect(assignPageTemplateToSites).toHaveBeenCalledWith("src-1", "perc.base.Box", [
+      expect(assignPageTemplateToSites).toHaveBeenCalledWith("user-1", "qa.user", [
         "Demo",
         "Other",
       ]);
     });
     await waitFor(() => {
       expect(screen.getByTestId("design-layout-notice").textContent).toContain(
-        "Box",
+        "QA User",
       );
     });
   });
 
   it("disables site-assignment save when no sites loaded (no accidental wipe)", async () => {
+    listPageTemplates.mockReset().mockResolvedValue([WRITABLE_ROW]);
     listPageTemplateSites.mockReset().mockResolvedValue([]);
     listPageTemplateSiteIds.mockReset().mockResolvedValue(["Demo"]);
     render(<PageTemplateLayoutPanel />);

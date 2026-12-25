@@ -31,9 +31,10 @@
  * UI without saving.
  *
  * Row 0 of the page-template list is a read-only base template
- * (perc.base.Box on the H2 cell), whose site-assignment load errors
- * server-side, so - like the lifecycle spec - these dialog paths run
- * against a freshly cloned user template instead.
+ * (perc.base.Box on the H2 cell), whose Sites action is disabled so
+ * its site-assignment lookup is never called (see
+ * design-page-template-readonly-sites.spec.js, #9105). These dialog
+ * paths therefore run against a freshly cloned user template instead.
  *
  * Surface-filtered only:
  *   npm run test:surface -- --path tests/design-page-template-dialogs.spec.js

@@ -560,6 +560,11 @@ Choose **Sites** on a row, check the sites that may use the template, then
 choose **Save assignment**. Saving replaces the current assignment (checked
 sites are the full new set; unchecking a site removes the template from it).
 
+Read-only base templates (for example `perc.base.Box`) are assembly-library
+templates that are not site-filed; their **Sites** action is disabled and no
+site-assignment request is made. Choose **Clone** to create an assignable
+user template, then assign sites on the clone.
+
 Assignment uses `GET /sitemanage/sitetemplates/sites/{templateId}` (current
 sites) and `POST /sitemanage/sitetemplates/` with one `assignTemplates` row.
 
