@@ -16,6 +16,7 @@
  */
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { SlotCanvasSlot } from "../../../main/ts/api/contentExplorer/slotRelationshipApi";
 import { SlotChangeDialog } from "../../../main/ts/assembly/SlotChangeDialog";
@@ -57,5 +58,46 @@ describe("SlotChangeDialog", () => {
       (screen.getByTestId("assembly-slot-change-template") as HTMLSelectElement)
         .value,
     ).toBe("7");
+  });
+
+  it("restores focus to the opener when the dialog closes (#9069)", async () => {
+    function Harness(): React.ReactElement {
+      const [open, setOpen] = React.useState(false);
+      return (
+        <div>
+          <button
+            type="button"
+            data-testid="slot-change-opener"
+            onClick={() => setOpen(true)}
+          >
+            open
+          </button>
+          {open ? (
+            <SlotChangeDialog
+              slots={slots}
+              initialSlotId={1}
+              loadTemplates={async () => [{ id: 7, name: "rffSnTitle", label: "Title" }]}
+              onCancel={() => setOpen(false)}
+              onApply={() => setOpen(false)}
+            />
+          ) : null}
+        </div>
+      );
+    }
+    render(<Harness />);
+    const opener = screen.getByTestId("slot-change-opener");
+    opener.focus();
+    fireEvent.click(opener);
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-change-dialog")).toBeTruthy();
+    });
+    expect(document.activeElement).toBe(
+      screen.getByTestId("assembly-slot-change-slot"),
+    );
+    fireEvent.click(screen.getByTestId("assembly-slot-change-cancel"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-slot-change-dialog")).toBeNull();
+    });
+    expect(document.activeElement).toBe(opener);
   });
 });

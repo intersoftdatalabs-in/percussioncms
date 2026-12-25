@@ -21,6 +21,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageTemplateStylePreviewPanel } from "../../../main/ts/design/PageTemplateStylePreviewPanel";
 import { DESIGN_MSG } from "../../../main/ts/design/messages";
 import type { TemplatePreviewViewportId } from "../../../main/ts/design/pageTemplateStylePreview";
+import {
+  createCanvasMessage,
+  normalizeOrigin,
+} from "../../../main/ts/visualCanvas";
 
 function renderPanel(
   overrides?: Partial<React.ComponentProps<typeof PageTemplateStylePreviewPanel>>,
@@ -235,5 +239,87 @@ describe("PageTemplateStylePreviewPanel (#8965)", () => {
         .getByTestId("design-layout-style-preview-frame")
         .getAttribute("data-viewport-width"),
     ).toBe("");
+  });
+
+  it("posts typed host/viewport, host/select, and host/hover messages to the preview iframe (#9069)", async () => {
+    renderPanel({
+      selectedTarget: { kind: "region", regionId: "content" },
+      hoveredTarget: { kind: "widget", regionId: "content", widgetId: "w1" },
+    });
+    const frame = previewIframe();
+    const postMessage = vi.spyOn(frame.contentWindow!, "postMessage");
+    fireEvent.load(frame);
+    await waitFor(() => {
+      expect(postMessage).toHaveBeenCalled();
+    });
+    const origin = normalizeOrigin(window.location.origin);
+    const calls = postMessage.mock.calls as Array<[Record<string, unknown>, string]>;
+    expect(calls.length).toBeGreaterThanOrEqual(3);
+    for (const [, targetOrigin] of calls) {
+      expect(targetOrigin).toBe(origin);
+    }
+    const byType = new Map(calls.map(([message]) => [message.type, message]));
+    expect(byType.get("host/viewport")).toMatchObject({
+      channel: "percussion.visual-canvas",
+      version: 1,
+      direction: "host->canvas",
+      payload: { presetId: "desktop", width: 1280, height: 800 },
+    });
+    expect(byType.get("host/select")).toMatchObject({
+      direction: "host->canvas",
+      payload: { target: { kind: "region", regionId: "content" } },
+    });
+    expect(byType.get("host/hover")).toMatchObject({
+      direction: "host->canvas",
+      payload: {
+        target: { kind: "widget", regionId: "content", widgetId: "w1" },
+      },
+    });
+  });
+
+  it("rejects canvas messages with an invalid origin, source, or schema and accepts valid ones (#9069)", async () => {
+    const onCanvasMessage = vi.fn();
+    renderPanel({ onCanvasMessage });
+    const frame = previewIframe();
+    const source = frame.contentWindow as Window;
+    const valid = createCanvasMessage("canvas/select", {
+      target: { kind: "region", regionId: "content" },
+    });
+    const dispatch = (
+      data: unknown,
+      origin: string,
+      eventSource: unknown = source,
+    ): void => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data,
+          origin,
+          source: eventSource as MessageEventSource,
+        }),
+      );
+    };
+
+    dispatch(valid, "https://evil.example");
+    dispatch(valid, window.location.origin, {});
+    dispatch(
+      {
+        channel: "percussion.visual-canvas",
+        version: 1,
+        direction: "canvas->host",
+        type: "canvas/select",
+        payload: { target: { kind: "unknown-target" } },
+      },
+      window.location.origin,
+    );
+    expect(onCanvasMessage).not.toHaveBeenCalled();
+
+    dispatch(valid, window.location.origin);
+    await waitFor(() => {
+      expect(onCanvasMessage).toHaveBeenCalledTimes(1);
+    });
+    expect(onCanvasMessage.mock.calls[0][0]).toMatchObject({
+      type: "canvas/select",
+      payload: { target: { kind: "region", regionId: "content" } },
+    });
   });
 });

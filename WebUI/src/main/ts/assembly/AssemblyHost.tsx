@@ -159,7 +159,6 @@ import {
   ASSEMBLY_EDITOR_MODES,
   assemblyAutosaveStorage,
   assemblyDirtyFieldNames,
-  assemblyEditorModeForTabKeyIn,
   assemblyEditorModeFromParam,
   assemblyLockErrorReason,
   assemblySaveErrorReason,
@@ -196,6 +195,15 @@ import {
   type SharedAssetDragPayload,
 } from "../contentBrowser/sharedAssetDrag";
 import { sanitizeCssOverrideForPreview } from "../design/pageTemplateStylePreview";
+import {
+  captureFocusRestorer,
+  createCanvasMessage,
+  handleRovingKeyDown,
+  normalizeOrigin,
+  postCanvasMessage,
+  subscribeCanvasMessages,
+  type CanvasTarget,
+} from "../visualCanvas";
 import { parsePositiveInt, withCmsContextPrefix } from "./assemblyHostUrl";
 import { AssemblyCompareHost } from "./AssemblyCompareHost";
 import styles from "./AssemblyHost.module.css";
@@ -945,6 +953,8 @@ export function AssemblyHost({
   const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
   const [selectedRelId, setSelectedRelId] = useState<number | null>(null);
   const [slotNotice, setSlotNotice] = useState<string | null>(null);
+  /** Canvas hover target mirrored from the preview iframe (host/hover + canvas/hover). */
+  const [canvasHoverSlotId, setCanvasHoverSlotId] = useState<number | null>(null);
   const [workflowState, setWorkflowState] = useState<ItemStateTransition | null>(
     null,
   );
@@ -1024,6 +1034,15 @@ export function AssemblyHost({
   >(() => defaultPageMetadataOpenGroups());
   /** Embedded compare panel (spec 998 T016) and Publish Now dialog state. */
   const [compareOpen, setCompareOpen] = useState(false);
+  const compareRestoreRef = useRef<(() => boolean) | null>(null);
+  const modeTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const canvasOrigin = useMemo(
+    () =>
+      typeof window !== "undefined"
+        ? normalizeOrigin(window.location?.origin ?? "")
+        : null,
+    [],
+  );
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishBusy, setPublishBusy] = useState(false);
   const [publishServerError, setPublishServerError] = useState<string | null>(
@@ -3152,19 +3171,128 @@ export function AssemblyHost({
     setAutosaveDiscarded(true);
   }
 
-  /** Mode tab travel: arrows/Home/End move selection and focus together. */
+  /**
+   * Mode tab travel through the shared visualCanvas roving-tabindex helper
+   * (#9069): arrows/Home/End move selection, tabindex, and focus together.
+   */
   function handleModeTabKeyDown(
     event: React.KeyboardEvent,
     current: AssemblyEditorMode,
   ): void {
-    const next = assemblyEditorModeForTabKeyIn(current, event.key, availableModes);
-    if (next === current) {
+    const currentIndex = Math.max(0, availableModes.indexOf(current));
+    const elements = availableModes.map(
+      (mode) => modeTabRefs.current[mode] ?? null,
+    );
+    const nextIndex = handleRovingKeyDown(
+      { key: event.key, preventDefault: () => event.preventDefault() },
+      elements,
+      currentIndex,
+      { orientation: "horizontal" },
+    );
+    if (nextIndex == null) {
       return;
     }
-    event.preventDefault();
-    setEditorMode(next);
-    document.getElementById(`assembly-mode-tab-${next}`)?.focus();
+    const next = availableModes[nextIndex];
+    if (next !== current) {
+      setEditorMode(next);
+    }
   }
+
+  /** Resolve a positive slot selection to a typed visualCanvas target. */
+  function slotCanvasTarget(
+    slotId: number | null,
+    relId: number | null,
+  ): CanvasTarget | null {
+    if (
+      slotId == null ||
+      !Number.isInteger(slotId) ||
+      slotId <= 0
+    ) {
+      return null;
+    }
+    if (relId != null && Number.isInteger(relId) && relId > 0) {
+      return { kind: "slot", slotId, relationshipId: relId };
+    }
+    return { kind: "slot", slotId };
+  }
+
+  /** Post the typed host/select selection to the preview canvas (#9069). */
+  function postCanvasSelectionToPreview(): void {
+    if (canvasOrigin == null) return;
+    const targetWindow = frameRef.current?.contentWindow;
+    if (targetWindow == null) return;
+    const target = slotCanvasTarget(selectedSlotId, selectedRelId);
+    postCanvasMessage(
+      targetWindow,
+      createCanvasMessage("host/select", { target }),
+      canvasOrigin,
+    );
+  }
+
+  /** Post a typed host/hover target to the preview canvas (#9069). */
+  function postCanvasHoverToPreview(target: CanvasTarget | null): void {
+    if (canvasOrigin == null) return;
+    const targetWindow = frameRef.current?.contentWindow;
+    if (targetWindow == null) return;
+    postCanvasMessage(
+      targetWindow,
+      createCanvasMessage("host/hover", { target }),
+      canvasOrigin,
+    );
+  }
+
+  // Mirror host selection changes into the preview iframe as typed
+  // host/select protocol messages.
+  useEffect(() => {
+    if (canvasOrigin == null || previewHref == null) return;
+    postCanvasSelectionToPreview();
+    // postCanvasSelectionToPreview reads the current selection state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    canvasOrigin,
+    previewHref,
+    previewReloadTick,
+    selectedSlotId,
+    selectedRelId,
+  ]);
+
+  // Canvas -> host typed messages (#9069): exact-origin + iframe-source +
+  // schema validation through the shared visualCanvas protocol.
+  useEffect(() => {
+    if (canvasOrigin == null || typeof window === "undefined") return;
+    const source = frameRef.current?.contentWindow;
+    if (source == null) return;
+    return subscribeCanvasMessages(window, {
+      allowedOrigins: [canvasOrigin],
+      expectedSource: source,
+      onMessage: (message) => {
+        if (message.type === "canvas/select") {
+          const target = message.payload.target;
+          if (target?.kind === "slot") {
+            setSelectedSlotId(target.slotId);
+            setSelectedRelId(target.relationshipId ?? null);
+            setSlotNotice(null);
+          } else if (target == null) {
+            setSelectedSlotId(null);
+            setSelectedRelId(null);
+          }
+          return;
+        }
+        if (message.type === "canvas/hover") {
+          const target = message.payload.target;
+          setCanvasHoverSlotId(target?.kind === "slot" ? target.slotId : null);
+        }
+      },
+    });
+  }, [canvasOrigin, previewHref, previewReloadTick]);
+
+  // Return focus to the compare opener after the overlay closes (#9069).
+  useEffect(() => {
+    if (compareOpen) return;
+    const restore = compareRestoreRef.current;
+    compareRestoreRef.current = null;
+    restore?.();
+  }, [compareOpen]);
 
   /**
    * Metadata panel row renderer (spec 998 T016): controlled inputs bound to
@@ -3487,7 +3615,10 @@ export function AssemblyHost({
             type="button"
             className={styles.slotBtn}
             data-testid="assembly-compare-open"
-            onClick={() => setCompareOpen(true)}
+            onClick={() => {
+              compareRestoreRef.current = captureFocusRestorer(document);
+              setCompareOpen(true);
+            }}
           >
             {message(ASSEMBLY_MSG.COMPARE_TITLE)}
           </button>
@@ -3592,6 +3723,9 @@ export function AssemblyHost({
             type="button"
             role="tab"
             id={`assembly-mode-tab-${mode}`}
+            ref={(element) => {
+              modeTabRefs.current[mode] = element;
+            }}
             aria-selected={editorMode === mode}
             aria-controls={`assembly-mode-panel-${mode}`}
             tabIndex={editorMode === mode ? 0 : -1}
@@ -3633,9 +3767,23 @@ export function AssemblyHost({
                 className={styles.slotChip}
                 data-testid={`assembly-slot-${slot.slotId}`}
                 data-selected={selectedSlotId === slot.slotId ? "true" : "false"}
+                data-canvas-hover={
+                  canvasHoverSlotId === slot.slotId ? "true" : undefined
+                }
                 data-drop-target={
                   dragOverSlotId === slot.slotId ? "true" : undefined
                 }
+                onMouseEnter={() => {
+                  setCanvasHoverSlotId(slot.slotId);
+                  postCanvasHoverToPreview({
+                    kind: "slot",
+                    slotId: slot.slotId,
+                  });
+                }}
+                onMouseLeave={() => {
+                  setCanvasHoverSlotId(null);
+                  postCanvasHoverToPreview(null);
+                }}
                 onDragOver={(event) => {
                   if (!isCrossSlotDrag(slot.slotId)) {
                     return;
@@ -4427,6 +4575,7 @@ export function AssemblyHost({
               previewPaintedRef.current = true;
               setRichField(null);
               paintFieldOverlay();
+              postCanvasSelectionToPreview();
             }}
           />
         ) : null}

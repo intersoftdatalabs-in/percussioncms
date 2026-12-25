@@ -21,7 +21,12 @@
  * the relationship. Cancel does not create or add.
  */
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
+import {
+  captureFocusRestorer,
+  focusFirstFocusable,
+  handleFocusTrapKeyDown,
+} from "../visualCanvas";
 import type { SlotAllowedChoice } from "../api/contentExplorer/slotRelationshipApi";
 import { EXPLORER_MSG } from "../contentExplorer/messages";
 import { message } from "../i18n/message";
@@ -61,6 +66,20 @@ export function SlotCreateDialog({
   const [pickedType, setPickedType] = useState("");
   const [pickedTemplate, setPickedTemplate] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const restoreFocusRef = useRef<(() => boolean) | null>(null);
+
+  // Capture the opener before moving focus into the dialog and restore it
+  // on close (#9069, shared visualCanvas focus helpers).
+  useEffect(() => {
+    restoreFocusRef.current = captureFocusRestorer(document);
+    focusFirstFocusable(dialogRef.current);
+    return () => {
+      const restore = restoreFocusRef.current;
+      restoreFocusRef.current = null;
+      restore?.();
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -105,11 +124,15 @@ export function SlotCreateDialog({
 
   return (
     <div
+      ref={dialogRef}
       className={styles.dialog}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
       data-testid={`${testIdPrefix}-dialog`}
+      onKeyDown={(event) => {
+        handleFocusTrapKeyDown(event, dialogRef.current);
+      }}
     >
       <div className={`${styles.dialogPanel} ${styles.picker}`}>
         <h2 id={titleId}>{message(ASSEMBLY_MSG.SLOT_CREATE_TITLE)}</h2>

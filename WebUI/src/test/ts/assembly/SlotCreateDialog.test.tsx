@@ -16,6 +16,7 @@
  */
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { SlotCreateDialog } from "../../../main/ts/assembly/SlotCreateDialog";
 
@@ -63,5 +64,47 @@ describe("SlotCreateDialog", () => {
       folderPath: "/Sites/A",
       snippetTemplateId: 4,
     });
+  });
+
+  it("restores focus to the opener when the dialog closes (#9069)", async () => {
+    function Harness(): React.ReactElement {
+      const [open, setOpen] = React.useState(false);
+      return (
+        <div>
+          <button
+            type="button"
+            data-testid="slot-create-opener"
+            onClick={() => setOpen(true)}
+          >
+            open
+          </button>
+          {open ? (
+            <SlotCreateDialog
+              slotId={3}
+              initialFolder=""
+              loadTypes={async () => [{ id: 1, name: "percRichText", label: "Rich Text" }]}
+              loadTemplates={async () => [{ id: 4, name: "rffSnTitle", label: "Title" }]}
+              onCancel={() => setOpen(false)}
+              onApply={() => setOpen(false)}
+            />
+          ) : null}
+        </div>
+      );
+    }
+    render(<Harness />);
+    const opener = screen.getByTestId("slot-create-opener");
+    opener.focus();
+    fireEvent.click(opener);
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-create-dialog")).toBeTruthy();
+    });
+    expect(document.activeElement).toBe(
+      screen.getByTestId("assembly-slot-create-folder"),
+    );
+    fireEvent.click(screen.getByTestId("assembly-slot-create-cancel"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-slot-create-dialog")).toBeNull();
+    });
+    expect(document.activeElement).toBe(opener);
   });
 });

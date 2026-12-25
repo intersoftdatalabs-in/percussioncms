@@ -15,9 +15,17 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { withCmsContextPrefix } from "../api/paths";
 import { catalogColors } from "../developer/catalogStyles";
+import {
+  createCanvasMessage,
+  normalizeOrigin,
+  postCanvasMessage,
+  subscribeCanvasMessages,
+  type CanvasMessage,
+  type CanvasTarget,
+} from "../visualCanvas";
 import { DESIGN_MSG } from "./messages";
 import {
   buildTemplatePreviewDocument,
@@ -50,6 +58,38 @@ export interface PageTemplateStylePreviewPanelProps {
   onThemePreviewToggle: (enabled: boolean) => void;
   /** data-testid prefix; defaults to the layout-editor surface. */
   testIdPrefix?: string;
+  /**
+   * Selected canvas target mirrored into the preview iframe through the
+   * typed {@code host/select} protocol message (#9069). Null clears it.
+   */
+  selectedTarget?: CanvasTarget | null;
+  /**
+   * Hovered canvas target mirrored into the preview iframe through the
+   * typed {@code host/hover} protocol message (#9069). Null clears it.
+   */
+  hoveredTarget?: CanvasTarget | null;
+  /**
+   * Receives validated {@code canvas/*} messages posted by the preview
+   * iframe (origin-exact + source-window checked via {@code visualCanvas}).
+   */
+  onCanvasMessage?: (message: CanvasMessage) => void;
+}
+
+/** Stable key for a canvas target so effect deps ignore object identity drift. */
+function canvasTargetKey(target: CanvasTarget | null | undefined): string {
+  if (target == null) return "";
+  switch (target.kind) {
+    case "region":
+      return `region:${target.regionId}`;
+    case "widget":
+      return `widget:${target.regionId}:${target.widgetId}`;
+    case "slot":
+      return `slot:${target.slotId}:${target.relationshipId ?? ""}`;
+    case "field":
+      return `field:${target.fieldName}`;
+    default:
+      return "";
+  }
 }
 
 const VIEWPORT_LABEL_KEYS: Record<TemplatePreviewViewportId, string> = {
@@ -104,6 +144,9 @@ export function PageTemplateStylePreviewPanel({
   themePreviewEnabled,
   onThemePreviewToggle,
   testIdPrefix = "design-layout-style-preview",
+  selectedTarget,
+  hoveredTarget,
+  onCanvasMessage,
 }: PageTemplateStylePreviewPanelProps): React.ReactElement {
   const model = buildTemplatePreviewModel({
     theme,
@@ -116,6 +159,79 @@ export function PageTemplateStylePreviewPanel({
     extraCssClasses,
   });
   const frameWidth = model.viewport?.width;
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [frameLoadTick, setFrameLoadTick] = useState(0);
+  const onCanvasMessageRef = useRef(onCanvasMessage);
+  onCanvasMessageRef.current = onCanvasMessage;
+  const previewOrigin = useMemo(
+    () =>
+      typeof window !== "undefined"
+        ? normalizeOrigin(window.location?.origin ?? "")
+        : null,
+    [],
+  );
+  const viewportId = model.viewport?.id ?? null;
+  const viewportWidth = model.viewport?.width ?? null;
+  const viewportHeight = model.viewport?.height ?? null;
+  const selectedTargetRef = useRef(selectedTarget);
+  selectedTargetRef.current = selectedTarget;
+  const hoveredTargetRef = useRef(hoveredTarget);
+  hoveredTargetRef.current = hoveredTarget;
+  const selectedKey = canvasTargetKey(selectedTarget);
+  const hoveredKey = canvasTargetKey(hoveredTarget);
+
+  // Host -> canvas typed protocol messages. Re-sent whenever the iframe
+  // document (re)loads, the resolved viewport changes, or the selection /
+  // hover target changes; each post carries an explicit http(s) target
+  // origin (never "*") through the shared visualCanvas protocol.
+  useEffect(() => {
+    if (frameLoadTick === 0 || previewOrigin == null) return;
+    const frame = iframeRef.current;
+    const targetWindow = frame?.contentWindow;
+    if (targetWindow == null) return;
+    if (viewportId != null && viewportWidth != null) {
+      const viewportMessage = createCanvasMessage("host/viewport", {
+        presetId: viewportId,
+        width: viewportWidth,
+        ...(viewportHeight != null ? { height: viewportHeight } : {}),
+      });
+      postCanvasMessage(targetWindow, viewportMessage, previewOrigin);
+    }
+    const selectMessage = createCanvasMessage("host/select", {
+      target: selectedTargetRef.current ?? null,
+    });
+    postCanvasMessage(targetWindow, selectMessage, previewOrigin);
+    const hoverMessage = createCanvasMessage("host/hover", {
+      target: hoveredTargetRef.current ?? null,
+    });
+    postCanvasMessage(targetWindow, hoverMessage, previewOrigin);
+  }, [
+    frameLoadTick,
+    previewOrigin,
+    viewportId,
+    viewportWidth,
+    viewportHeight,
+    selectedKey,
+    hoveredKey,
+  ]);
+
+  // Canvas -> host subscription: exact origin allow-list, iframe source
+  // binding, and envelope/payload schema validation reject foreign or
+  // malformed messages before they reach the host callback.
+  useEffect(() => {
+    if (previewOrigin == null || typeof window === "undefined") return;
+    const frame = iframeRef.current;
+    const source = frame?.contentWindow;
+    if (source == null) return;
+    return subscribeCanvasMessages(window, {
+      allowedOrigins: [previewOrigin],
+      expectedSource: source,
+      onMessage: (message) => {
+        onCanvasMessageRef.current?.(message);
+      },
+    });
+  }, [previewOrigin, frameLoadTick]);
+
   const blockedReasons = model.sanitizedCss.reasons.join(", ");
   const themeStylesheetHref = model.themeStylesheetHref
     ? withCmsContextPrefix(model.themeStylesheetHref)
@@ -322,9 +438,11 @@ export function PageTemplateStylePreviewPanel({
               sandbox repeatedly logged blocked-script console errors
               in Chromium on every preview render. */}
           <iframe
+            ref={iframeRef}
             data-testid={`${testIdPrefix}-iframe`}
             title={DESIGN_MSG.LAYOUT_STYLE_PREVIEW_TITLE}
             srcDoc={previewDocument}
+            onLoad={() => setFrameLoadTick((tick) => tick + 1)}
             style={{
               display: "block",
               border: 0,

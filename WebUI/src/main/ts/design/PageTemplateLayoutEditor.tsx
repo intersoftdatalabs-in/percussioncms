@@ -92,6 +92,11 @@ import {
 } from "./pageTemplateLayoutModel";
 import { WidgetPalette } from "./WidgetPalette";
 import { WidgetPropertiesDrawer } from "./WidgetPropertiesDrawer";
+import {
+  focusElement,
+  type CanvasMessage,
+  type CanvasTarget,
+} from "../visualCanvas";
 
 function editorErrMsg(err: unknown, fallback: string): string {
   if (isSessionRedirectError(err)) return DESIGN_MSG.SESSION_REDIRECT;
@@ -128,6 +133,43 @@ const widgetCardStyle: React.CSSProperties = {
   marginTop: "10px",
   background: "#fff",
 };
+
+/** Map a host canvas selection to the shared visualCanvas target shape. */
+function canvasSelectionTarget(
+  selection: LayoutCanvasSelection | null,
+): CanvasTarget | null {
+  if (selection == null) return null;
+  if (selection.kind === "widget" && selection.widgetId) {
+    return {
+      kind: "widget",
+      regionId: selection.regionId,
+      widgetId: selection.widgetId,
+    };
+  }
+  return { kind: "region", regionId: selection.regionId };
+}
+
+/** Map a canvas protocol target back to a layout canvas selection. */
+function layoutSelectionForTarget(
+  layout: PageTemplateLayout | null,
+  target: CanvasTarget | null,
+): LayoutCanvasSelection | null {
+  if (layout == null || target == null) return null;
+  if (target.kind === "region") {
+    return regionCanvasSelection(target.regionId);
+  }
+  if (target.kind === "widget") {
+    const located = locateWidget(layout, target.widgetId);
+    return located
+      ? widgetCanvasSelection(
+          located.regionId,
+          located.widgetIndex,
+          target.widgetId,
+        )
+      : null;
+  }
+  return null;
+}
 
 const buttonStyle: React.CSSProperties = {
   background: "transparent",
@@ -394,6 +436,27 @@ export function PageTemplateLayoutEditor({
     setHoveredCanvas(selection);
   }
 
+  /**
+   * Typed canvas->host bridge from the shared visualCanvas protocol
+   * (#9069): select/hover messages from the preview iframe update the same
+   * layout selection state as tree/canvas interaction.
+   */
+  function handlePreviewCanvasMessage(message: CanvasMessage): void {
+    if (message.type === "canvas/select") {
+      const selection = layoutSelectionForTarget(
+        layout,
+        message.payload.target,
+      );
+      if (selection != null) {
+        selectCanvas(selection);
+      }
+      return;
+    }
+    if (message.type === "canvas/hover") {
+      hoverCanvas(layoutSelectionForTarget(layout, message.payload.target));
+    }
+  }
+
   // Drop stale canvas highlights when undo/removal deletes the target.
   useEffect(() => {
     if (!layout) return;
@@ -623,7 +686,7 @@ export function PageTemplateLayoutEditor({
     );
     const element =
       byId ?? items[Math.min(target.index, items.length - 1)];
-    element?.focus();
+    focusElement(element);
   }, [layout]);
 
   /**
@@ -1027,6 +1090,9 @@ export function PageTemplateLayoutEditor({
               onCustomWidthChange={setPreviewCustomWidth}
               themePreviewEnabled={themePreviewEnabled}
               onThemePreviewToggle={setThemePreviewEnabled}
+              selectedTarget={canvasSelectionTarget(selectedCanvas)}
+              hoveredTarget={canvasSelectionTarget(hoveredCanvas)}
+              onCanvasMessage={handlePreviewCanvasMessage}
             />
           </section>
 

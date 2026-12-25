@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import type {
   LayoutPropertyRow,
   LayoutWidgetItem,
@@ -23,6 +23,11 @@ import type {
   PageTemplateLayout,
 } from "../api/design/types";
 import { catalogColors } from "../developer/catalogStyles";
+import {
+  captureFocusRestorer,
+  focusFirstFocusable,
+  handleFocusTrapKeyDown,
+} from "../visualCanvas";
 import { widgetOptionLabel } from "./layoutDragDrop";
 import { DESIGN_MSG } from "./messages";
 import {
@@ -79,6 +84,19 @@ export function WidgetPropertiesDrawer({
   onClose,
   onPatch,
 }: WidgetPropertiesDrawerProps): React.ReactElement {
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const restoreFocusRef = useRef<(() => boolean) | null>(null);
+  // Capture the opener before moving focus into the drawer and restore it
+  // when the drawer closes (#9069, shared visualCanvas focus helpers).
+  useEffect(() => {
+    restoreFocusRef.current = captureFocusRestorer(document);
+    focusFirstFocusable(drawerRef.current);
+    return () => {
+      const restore = restoreFocusRef.current;
+      restoreFocusRef.current = null;
+      restore?.();
+    };
+  }, []);
   const option = widgetOptions.find(
     (candidate) => candidate.id === widget.definitionId,
   );
@@ -216,9 +234,13 @@ export function WidgetPropertiesDrawer({
 
   return (
     <aside
+      ref={drawerRef}
       data-testid="design-layout-drawer"
       role="complementary"
       aria-label={`${DESIGN_MSG.LAYOUT_DRAWER_TITLE}: ${widgetLabel}`}
+      onKeyDown={(event) => {
+        handleFocusTrapKeyDown(event, drawerRef.current);
+      }}
       style={{
         border: `1px solid ${catalogColors.softBorder}`,
         borderRadius: 6,
