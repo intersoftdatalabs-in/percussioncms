@@ -403,6 +403,59 @@ class SsoOidcLoginServiceTest {
   }
 
   @Test
+  void linkedSubjectResolvesToLinkedUserAndExposesSubjectAndIdToken() throws Exception {
+    // #8981: an explicit (provider, sub) link wins over claim-derived names.
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    links.link("corp", "OIDC", "sub-123", "linked-user");
+    directory.roles.put("linked-user", new LinkedHashSet<>(List.of("Editor")));
+    directory.roles.put("oidc-editor", new LinkedHashSet<>(List.of("Contributor")));
+    saveProvider("corp", oidcBody(false));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("linked-user", result.userName());
+    assertEquals("sub-123", result.subject());
+    assertNotNull(result.idTokenHint(), "validated ID token is kept for SLO id_token_hint");
+    assertFalse(result.idTokenHint().isBlank());
+  }
+
+  @Test
+  void verifiedEmailSignInAutoLinksSubjectToResolvedUser() throws Exception {
+    // #8981: email_verified=true (default mock claims) records a link for the subject.
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    directory.roles.put("oidc-editor", new LinkedHashSet<>(List.of("Editor")));
+    saveProvider("corp", oidcBody(false));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals("oidc-editor", links.resolveLinkedUserName("corp", "sub-123").orElseThrow());
+  }
+
+  @Test
+  void unverifiedEmailSignInDoesNotAutoLink() throws Exception {
+    // #8981: unverified email ownership must never create an account link.
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    directory.roles.put("oidc-editor", new LinkedHashSet<>(List.of("Editor")));
+    idp.extraClaims = new LinkedHashMap<>(Map.of("email_verified", Boolean.FALSE));
+    saveProvider("corp", oidcBody(false));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertTrue(links.findLink("corp", "sub-123").isEmpty());
+  }
+
+  @Test
   void unverifiedEmailClaimDoesNotMatchExistingAccountAndFallsThroughToSub() throws Exception {
     // Regression (#8979 Erlang P1): an unverified email naming a pre-provisioned account must not
     // authenticate as that account (even with JIT off); the login falls through to sub.

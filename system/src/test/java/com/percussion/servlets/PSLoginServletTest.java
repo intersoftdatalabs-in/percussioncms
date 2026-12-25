@@ -19,6 +19,10 @@ package com.percussion.servlets;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.percussion.services.auth.sso.IPSSsoLoginPolicyService;
+import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
+import com.percussion.services.auth.sso.PSSsoSessionIdentity;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
@@ -188,5 +192,78 @@ public class PSLoginServletTest {
     String system = PSLoginServlet.resolveLogoutLocale(req5);
     assertNotNull(system);
     assertFalse(system.isEmpty());
+  }
+
+  @Test
+  public void testSsoPolicyGateFailsOpenWhenServiceUnavailable() {
+    // #8981: no policy service (or a throwing one) must never lock local sign-in out.
+    assertTrue(PSLoginServlet.ssoPolicyAllowsLocalSignIn(null, "alice"));
+    IPSSsoLoginPolicyService throwing = policyService(user -> {
+      throw new IllegalStateException("registry down");
+    });
+    assertTrue(PSLoginServlet.ssoPolicyAllowsLocalSignIn(throwing, "alice"));
+
+    assertFalse(PSLoginServlet.ssoPolicyAllowsLocalSignIn(policyService(u -> false), "editor"));
+    assertTrue(PSLoginServlet.ssoPolicyAllowsLocalSignIn(policyService(u -> true), "root-admin"));
+  }
+
+  private static IPSSsoLoginPolicyService policyService(
+      java.util.function.Predicate<String> allowedFor) {
+    return new IPSSsoLoginPolicyService() {
+      @Override
+      public com.percussion.services.auth.sso.PSSsoLocalLoginPolicy publicLoginPolicy() {
+        return com.percussion.services.auth.sso.PSSsoLocalLoginPolicy.HYBRID_DEFAULT;
+      }
+
+      @Override
+      public boolean isLocalPasswordAllowedFor(String userName) {
+        return allowedFor.test(userName);
+      }
+    };
+  }
+
+  @Test
+  public void testSloRedirectResolutionIsFailSoft() {
+    PSSsoSessionIdentity identity =
+        new PSSsoSessionIdentity("corp", "OIDC", "sub-1", null, "tok");
+    assertTrue(PSLoginServlet.resolveSloRedirect(null, Optional.of(identity), "https://cms/logout").isEmpty());
+    assertTrue(
+        PSLoginServlet.resolveSloRedirect(
+                (id, uri) -> Optional.of("https://idp.example.com/logout?x=1"),
+                Optional.empty(),
+                "https://cms/logout")
+            .isEmpty());
+    IPSSsoSingleLogoutService throwing =
+        (id, uri) -> {
+          throw new IllegalStateException("down");
+        };
+    assertTrue(
+        PSLoginServlet.resolveSloRedirect(throwing, Optional.of(identity), "https://cms/logout")
+            .isEmpty());
+    assertEquals(
+        Optional.of("https://idp.example.com/logout?x=1"),
+        PSLoginServlet.resolveSloRedirect(
+            (id, uri) -> Optional.of("https://idp.example.com/logout?x=1"),
+            Optional.of(identity),
+            "https://cms/logout"));
+  }
+
+  @Test
+  public void testBuildPostLogoutUriDerivesAbsoluteLogoutUrl() {
+    MockHttpServletRequest req = new MockHttpServletRequest();
+    req.setScheme("https");
+    req.setServerName("cms.example.com");
+    req.setServerPort(443);
+    req.setContextPath("/Rhythmyx");
+    assertEquals("https://cms.example.com/Rhythmyx/logout", PSLoginServlet.buildPostLogoutUri(req));
+
+    req.setServerPort(8443);
+    assertEquals(
+        "https://cms.example.com:8443/Rhythmyx/logout", PSLoginServlet.buildPostLogoutUri(req));
+
+    req.addHeader("X-Forwarded-Proto", "http");
+    req.setServerPort(8080);
+    assertEquals(
+        "http://cms.example.com:8080/Rhythmyx/logout", PSLoginServlet.buildPostLogoutUri(req));
   }
 }

@@ -38,6 +38,10 @@ import {
 } from "./MfaSecurityPanel";
 import { PROFILE_MSG } from "./messages";
 import styles from "./SecuritySection.module.css";
+import {
+  SsoLinkedAccountsSection,
+  type SsoLinkedAccountsSectionProps,
+} from "./SsoLinkedAccountsSection";
 
 export interface SecuritySectionProps {
   /** Optional test double — defaults to live REST. */
@@ -50,6 +54,8 @@ export interface SecuritySectionProps {
   }) => Promise<void>;
   /** Optional MFA overrides passed to {@link MfaSecurityPanel}. */
   mfaPanelProps?: MfaSecurityPanelProps;
+  /** Optional SSO-linking overrides (#8981), passed to {@link SsoLinkedAccountsSection}. */
+  ssoLinksProps?: SsoLinkedAccountsSectionProps;
 }
 
 type LoadState =
@@ -68,6 +74,7 @@ export function SecuritySection({
   loadProfile = getCurrentUserProfile,
   changePassword = changeMyPassword,
   mfaPanelProps,
+  ssoLinksProps,
 }: SecuritySectionProps = {}): React.ReactElement {
   const reactId = useId();
   const formId = `perc-profile-security-form-${reactId}`;
@@ -241,6 +248,7 @@ export function SecuritySection({
             {message(PROFILE_MSG.PW_EXTERNAL_BODY)}
           </p>
         </div>
+        <SsoLinkedAccountsSection {...ssoLinksProps} />
         <MfaSecurityPanel {...mfaPanelProps} />
       </div>
     );
@@ -386,6 +394,8 @@ export function SecuritySection({
       </div>
 
       <MfaSecurityPanel {...mfaPanelProps} />
+
+      <SsoLinkedAccountsSection {...ssoLinksProps} />
     </div>
   );
 }

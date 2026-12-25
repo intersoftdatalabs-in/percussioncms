@@ -20,6 +20,7 @@ package com.percussion.apibridge;
 import com.percussion.rest.sso.ClaimRoleMapping;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoSamlLoginService;
 import com.percussion.services.auth.sso.PSSsoSamlException;
 import com.percussion.services.auth.sso.PSSsoSamlException.ErrorCode;
@@ -148,6 +149,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
 
   private final transient SsoIdpConfigAdaptor configAdaptor;
   private final transient SsoSamlRoleDirectory directory;
+  private transient IPSSsoAccountLinkService accountLinkService;
   private final transient Clock clock;
   private final transient SamlAssertionReplayCache replayCache;
 
@@ -181,6 +183,12 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     this.directory = directory;
     this.clock = clock != null ? clock : Clock.systemUTC();
     this.replayCache = replayCache != null ? replayCache : new SamlAssertionReplayCache();
+  }
+
+  /** Linking store (#8981), injected by Spring; {@code null} disables linking/reresolution. */
+  @Autowired(required = false)
+  public void setAccountLinkService(IPSSsoAccountLinkService accountLinkService) {
+    this.accountLinkService = accountLinkService;
   }
 
   @Override
@@ -255,6 +263,18 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       String locale,
       String binding)
       throws PSSsoSamlException {
+    return startLogin(providerId, baseUrl, postLoginRedirect, locale, binding, null);
+  }
+
+  @Override
+  public PSSsoSamlLoginStart startLogin(
+      String providerId,
+      String baseUrl,
+      String postLoginRedirect,
+      String locale,
+      String binding,
+      String linkingUserName)
+      throws PSSsoSamlException {
     SsoIdpConfig cfg = requireUsableSamlProvider(providerId, true);
     PSSsoSamlSpEndpoints endpoints;
     try {
@@ -291,7 +311,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
             relayState,
             sanitizeRedirectTarget(postLoginRedirect),
             sanitizeLocale(locale),
-            clock.millis());
+            clock.millis(),
+            StringUtils.trimToNull(linkingUserName));
     return new PSSsoSamlLoginStart(redirect, html, state);
   }
 
@@ -395,7 +416,32 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     }
 
     Map<String, List<String>> attributes = extractAttributes(assertion);
-    return mapIdentity(cfg, userName, attributes);
+    String sessionIndex = extractSessionIndex(assertion);
+    // Explicit account link wins (#8981): a linked NameID resolves to its CMS user even
+    // when the NameID itself is not a CMS user name. Email attributes never select a user.
+    String linkedUserName = resolveLinkedUserName(cfg, userName);
+    String effectiveUserName = linkedUserName != null ? linkedUserName : userName;
+    return mapIdentity(cfg, effectiveUserName, attributes, userName, sessionIndex);
+  }
+
+  private static String extractSessionIndex(Element assertion) {
+    List<Element> statements = childElements(assertion, NS_SAML_ASSERTION, "AuthnStatement");
+    if (statements.isEmpty()) {
+      return null;
+    }
+    return StringUtils.trimToNull(statements.get(0).getAttribute("SessionIndex"));
+  }
+
+  private String resolveLinkedUserName(SsoIdpConfig cfg, String subject) {
+    if (accountLinkService == null || StringUtils.isBlank(subject)) {
+      return null;
+    }
+    try {
+      return accountLinkService.resolveLinkedUserName(cfg.getId().trim(), subject.trim()).orElse(null);
+    } catch (RuntimeException e) {
+      log.warn("SAML account-link lookup failed, falling back to NameID mapping: {}", e.getMessage());
+      return null;
+    }
   }
 
   private SsoIdpConfig requireUsableSamlProvider(String providerId, boolean requireEnabled)
@@ -846,7 +892,11 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   }
 
   private PSSsoSamlLoginResult mapIdentity(
-      SsoIdpConfig cfg, String userName, Map<String, List<String>> attributes)
+      SsoIdpConfig cfg,
+      String userName,
+      Map<String, List<String>> attributes,
+      String subject,
+      String sessionIndex)
       throws PSSsoSamlException {
     List<String> allRoles;
     List<String> existingRoles;
@@ -906,7 +956,31 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     if (finalRoles.isEmpty()) {
       throw new PSSsoSamlException(ErrorCode.NO_ROLES, "No CMS role is assigned for this user");
     }
-    return new PSSsoSamlLoginResult(userName, finalRoles);
+    // Record the (provider, NameID) subject link (#8981). The NameID is the authenticated
+    // subject itself — resolution never used the email attribute — so this is bookkeeping
+    // for a subject-proven sign-in, not an email-collision link.
+    maybeAutoLink(cfg, subject, userName);
+    return new PSSsoSamlLoginResult(userName, finalRoles, subject, sessionIndex);
+  }
+
+  private void maybeAutoLink(SsoIdpConfig cfg, String subject, String userName)
+      throws PSSsoSamlException {
+    if (accountLinkService == null || StringUtils.isBlank(subject)) {
+      return;
+    }
+    try {
+      accountLinkService.link(cfg.getId().trim(), "SAML", subject.trim(), userName);
+    } catch (IllegalStateException e) {
+      if (StringUtils.defaultString(e.getMessage()).contains("different CMS account")) {
+        throw new PSSsoSamlException(
+            ErrorCode.PROVISIONING_DENIED,
+            "Identity is already linked to a different CMS account",
+            e);
+      }
+      log.warn("SAML auto-link skipped: {}", e.getMessage());
+    } catch (RuntimeException e) {
+      log.warn("SAML auto-link skipped: {}", e.getMessage());
+    }
   }
 
   private static final String[] EMAIL_ATTRIBUTES = {

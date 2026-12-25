@@ -1213,6 +1213,16 @@ export const PATHS = {
   ssoIdpConfig(id: string) {
     return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}`;
   },
+  /**
+   * Signed-in user's own SSO account links (#8981, parent #8977 Track A).
+   * {@code /services/sso/account-links} — self-service list/unlink only.
+   */
+  get SSO_ACCOUNT_LINKS() {
+    return `${SERVICES_ROOT}/sso/account-links`;
+  },
+  ssoAccountLink(providerId: string, subject: string) {
+    return `${SERVICES_ROOT}/sso/account-links/${encodeURIComponent(providerId)}?subject=${encodeURIComponent(subject)}`;
+  },
   /** Package Manager CXF JAX-RS endpoints (deployer PSPackageService, #8046 / #8052). */
   get PKGMGT_PACKAGES() {
     return `${SERVICES_ROOT}/pkgmgt/packages.json`;

@@ -28,6 +28,10 @@ import { useTheme } from "../ui-themes/ThemeProvider";
 import { i18nKeyAttr } from "../i18n/i18nDom";
 import { ensureMkdLanguage, configureMkdLanguage } from "../i18n/mkdLanguage";
 import { withCmsContextPrefix } from "../api/paths";
+import {
+  buildSsoLoginHref,
+  sanitizeSsoProviders,
+} from "../api/sso/ssoProviders";
 import { safeRedirectUrl } from "../auth/authClient";
 import { LOGIN_KEYS, t } from "./i18n";
 import { LocaleSelect } from "./LocaleSelect";
@@ -39,47 +43,11 @@ import type {
 } from "./types";
 import styles from "./LoginPage.module.css";
 
-/** Parse the providers payload defensively; ignore malformed rows or ids. */
-export function sanitizeSsoProviders(payload: unknown): LoginSsoProvider[] {
-  if (!payload || typeof payload !== "object") {
-    return [];
-  }
-  const raw = (payload as { providers?: unknown }).providers;
-  if (!Array.isArray(raw)) {
-    return [];
-  }
-  const out: LoginSsoProvider[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") {
-      continue;
-    }
-    const rec = item as Record<string, unknown>;
-    const id = typeof rec.id === "string" ? rec.id.trim() : "";
-    const displayName =
-      typeof rec.displayName === "string" ? rec.displayName.trim() : "";
-    if (!id || !displayName || !/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(id)) {
-      continue;
-    }
-    out.push({ id, displayName });
-  }
-  return out;
-}
-
-/** Build the OIDC login-start URL (GET /auth/sso/{id}/login) preserving locale + redirect. */
-export function buildSsoLoginHref(
-  providerId: string,
-  bootstrap: LoginBootstrap,
-  locale: string,
-): string {
-  const params = new URLSearchParams();
-  params.set("sys_redirect", bootstrap.defaultRedirect);
-  if (locale) {
-    params.set("j_locale", locale);
-  }
-  return withCmsContextPrefix(
-    `/auth/sso/${encodeURIComponent(providerId)}/login?${params.toString()}`,
-  );
-}
+/**
+ * SSO provider helpers live in {@code api/sso/ssoProviders} (#8981 shared with the profile
+ * linking UI); re-exported here for existing login-page callers/tests.
+ */
+export { buildSsoLoginHref, sanitizeSsoProviders };
 
 /** Well-known RTL primary language subtags (bootstrap may refine for selected locale). */
 const RTL_PRIMARY = new Set(["ar", "he", "fa", "ur"]);
@@ -215,6 +183,15 @@ function LoginForm({
   );
   const [tmxReady, setTmxReady] = useState(0);
   const [ssoProviders, setSsoProviders] = useState<LoginSsoProvider[]>([]);
+  // Break-glass (#8981): under SSO_ONLY the local form starts hidden; the explicit
+  // break-glass route (?percBreakGlass=1) opens it immediately. Server-side enforcement
+  // (Admin role + configured flag) applies regardless of this visibility state.
+  const ssoOnly = bootstrap.ssoOnly === true;
+  const breakGlassAvailable = bootstrap.breakGlassAdminAvailable === true;
+  const [breakGlassOpen, setBreakGlassOpen] = useState(
+    bootstrap.breakGlassRoute === true,
+  );
+  const showLocalForm = !ssoOnly || breakGlassOpen;
   const webauthnSupported = supportsWebAuthn ?? defaultSupportsWebAuthn();
   const [conditionalSupported, setConditionalSupported] = useState(false);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
@@ -356,6 +333,11 @@ function LoginForm({
     if (!webauthnSupported || !conditionalSupported || conditionalStartedRef.current) {
       return undefined;
     }
+    // Under SSO_ONLY (#8981) passkey autofill is a local credential path: do not start it
+    // unless the break-glass route was explicitly requested.
+    if (bootstrap.ssoOnly === true && bootstrap.breakGlassRoute !== true) {
+      return undefined;
+    }
     conditionalStartedRef.current = true;
     let cancelled = false;
     const start = async (): Promise<void> => {
@@ -402,8 +384,9 @@ function LoginForm({
     }
   };
 
-  // Public enabled OIDC providers (GET /auth/sso/providers). Fail soft: the local
-  // password form must stay usable when the endpoint is absent or returns an error.
+  // Public enabled SSO providers — OIDC + SAML, type-tagged (#8981) — from
+  // GET /auth/sso/providers. Fail soft: sign-in without SSO entries must stay usable when
+  // the endpoint is absent or returns an error.
   useEffect(() => {
     let cancelled = false;
     if (typeof fetch !== "function") {
@@ -505,12 +488,23 @@ function LoginForm({
           </h1>
           <p className={styles.subtitle}>{theme.brand.productName}</p>
 
+          {showLocalForm ? (
+            <>
            {/*
              Native form POST to existing /login servlet (multipart).
              Posted fields: j_username, j_password, j_locale, CSRF token,
              and sys_redirect. Do not convert to fetch/XHR — session cookie
              + redirect flow is server-owned.
            */}
+          {ssoOnly && breakGlassAvailable ? (
+            <p
+              className={styles.breakGlassHint}
+              data-testid="perc-login-break-glass-hint"
+              {...i18nKeyAttr(LOGIN_KEYS.BREAK_GLASS_HINT)}
+            >
+              {t(LOGIN_KEYS.BREAK_GLASS_HINT)}
+            </p>
+          ) : null}
           <form
             id="loginform"
             name="loginform"
@@ -619,8 +613,10 @@ function LoginForm({
               {t(LOGIN_KEYS.SUBMIT)}
             </button>
           </form>
+            </>
+          ) : null}
 
-          {webauthnSupported ? (
+          {webauthnSupported && showLocalForm ? (
             <div
               className={styles.passkeySection}
               data-testid="perc-login-passkey-section"
@@ -660,13 +656,43 @@ function LoginForm({
                 <a
                   key={provider.id}
                   className={styles.ssoButton}
-                  href={buildSsoLoginHref(provider.id, bootstrap, locale)}
+                  href={buildSsoLoginHref(
+                    provider.id,
+                    bootstrap,
+                    locale,
+                    provider.type,
+                  )}
                   data-testid={`perc-login-sso-${provider.id}`}
                   {...i18nKeyAttr(LOGIN_KEYS.SSO_SIGN_IN_WITH)}
                 >
                   {t(LOGIN_KEYS.SSO_SIGN_IN_WITH)} {provider.displayName}
                 </a>
               ))}
+            </div>
+          ) : null}
+
+          {ssoOnly && breakGlassAvailable && !breakGlassOpen ? (
+            <div className={styles.passkeySection}>
+              <button
+                type="button"
+                className={styles.passkeyButton}
+                onClick={() => setBreakGlassOpen(true)}
+                data-testid="perc-login-break-glass"
+                {...i18nKeyAttr(LOGIN_KEYS.BREAK_GLASS_SIGN_IN)}
+              >
+                {t(LOGIN_KEYS.BREAK_GLASS_SIGN_IN)}
+              </button>
+            </div>
+          ) : null}
+
+          {ssoOnly && !breakGlassAvailable ? (
+            <div
+              className={styles.ssoOnlyNotice}
+              role="status"
+              data-testid="perc-login-sso-only-notice"
+              {...i18nKeyAttr(LOGIN_KEYS.SSO_ONLY_NOTICE)}
+            >
+              {t(LOGIN_KEYS.SSO_ONLY_NOTICE)}
             </div>
           ) : null}
 

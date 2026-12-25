@@ -32,6 +32,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.services.auth.policy.PSLoginPolicyDecision;
+import com.percussion.security.PSRoleEntry;
+import com.percussion.security.PSUserEntry;
+import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
 import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.services.auth.sso.PSSsoLoginException.ErrorCode;
@@ -39,6 +42,8 @@ import com.percussion.services.auth.sso.PSSsoLoginResult;
 import com.percussion.services.auth.sso.PSSsoLoginStart;
 import com.percussion.services.auth.sso.PSSsoLoginState;
 import com.percussion.services.auth.sso.PSSsoProviderSummary;
+import com.percussion.services.auth.sso.PSSsoSessionIdentity;
+import com.percussion.services.security.PSJaasUtils;
 import com.percussion.services.security.PSServletRequestWrapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -126,9 +131,12 @@ class PSSsoAuthServletTest {
   }
 
   @Test
-  void providersReturnsEnabledOidcListAsJson() throws Exception {
-    when(service.listEnabledOidcProviders())
-        .thenReturn(List.of(new PSSsoProviderSummary("corp", "Corp SSO")));
+  void providersReturnsEnabledOidcAndSamlListAsJson() throws Exception {
+    when(service.listEnabledProviders())
+        .thenReturn(
+            List.of(
+                new PSSsoProviderSummary("corp", "Corp SSO", "OIDC"),
+                new PSSsoProviderSummary("corp-saml", "Corp SAML", "SAML")));
     MockHttpServletRequest req = request("/providers");
     MockHttpServletResponse res = new MockHttpServletResponse();
 
@@ -138,12 +146,15 @@ class PSSsoAuthServletTest {
     assertTrue(res.getContentAsString().contains("\"providers\""));
     assertTrue(res.getContentAsString().contains("\"id\":\"corp\""));
     assertTrue(res.getContentAsString().contains("\"displayName\":\"Corp SSO\""));
+    assertTrue(res.getContentAsString().contains("\"type\":\"OIDC\""));
+    assertTrue(res.getContentAsString().contains("\"id\":\"corp-saml\""));
+    assertTrue(res.getContentAsString().contains("\"type\":\"SAML\""));
     assertTrue(res.getHeader("Cache-Control").contains("no-store"));
   }
 
   @Test
   void providersFailsSoftWhenServiceUnavailable() throws Exception {
-    when(service.listEnabledOidcProviders()).thenThrow(new IllegalStateException("down"));
+    when(service.listEnabledProviders()).thenThrow(new IllegalStateException("down"));
     MockHttpServletRequest req = request("/providers");
     MockHttpServletResponse res = new MockHttpServletResponse();
 
@@ -364,6 +375,85 @@ class PSSsoAuthServletTest {
     assertNull(finalizedSubject.get());
     assertEquals(List.of(PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE), mfaDecisions);
     assertEquals(List.of("/cm/app/"), mfaRedirects);
+  }
+
+  @Test
+  void callbackSuccessStampsSsoSessionIdentityForSlo() throws Exception {
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenReturn(
+            new PSSsoLoginResult("oidc-user", List.of("Editor"), "sub-123", "id-token-value"));
+    MockHttpServletRequest start = startRequest();
+    MockHttpServletRequest req = request("/corp/callback");
+    req.setSession(start.getSession());
+    req.setParameter("code", "code-1");
+    req.setParameter("state", STATE);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    assertEquals("/cm/app/", res.getRedirectedUrl());
+    Object identity = req.getSession(false).getAttribute(PSSsoSessionAttributes.ATTR_IDENTITY);
+    assertEquals(
+        new PSSsoSessionIdentity("corp", "OIDC", "sub-123", null, "id-token-value"), identity);
+  }
+
+  @Test
+  void linkingLoginStartRequiresAuthenticatedSession() throws Exception {
+    MockHttpServletRequest req = request("/corp/login");
+    req.setParameter("perc_sso_link", "1");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    assertTrue(res.getRedirectedUrl().startsWith("/login?j_error="));
+    assertTrue(
+        res.getRedirectedUrl()
+            .contains(URLEncoder.encode("Sign in to your CMS account", StandardCharsets.UTF_8)));
+    verify(service, never())
+        .startLogin(anyString(), anyString(), anyString(), any(), any());
+  }
+
+  @Test
+  void linkingCallbackLinksSubjectToSessionUserAndRedirectsToProfile() throws Exception {
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    servlet.setAccountLinkService(links);
+    PSSsoLoginState linkingState =
+        new PSSsoLoginState(
+            "corp",
+            STATE,
+            "nonceValue0123456789ABCDEFGHIJKL",
+            "verifier",
+            "http://localhost/auth/sso/corp/callback",
+            "/cm/app/",
+            "en-us",
+            System.currentTimeMillis(),
+            "alice");
+    when(service.startLogin(anyString(), anyString(), anyString(), any(), eq("alice")))
+        .thenReturn(new PSSsoLoginStart(AUTH_URL, linkingState));
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenReturn(new PSSsoLoginResult("oidc-user", List.of("Editor"), "sub-123", "tok"));
+
+    MockHttpServletRequest start = request("/corp/login");
+    start.setParameter("perc_sso_link", "1");
+    PSUserEntry entry =
+        new PSUserEntry(
+            "alice", 0, null, new PSRoleEntry[] {new PSRoleEntry("Editor", 0)}, null, null);
+    start.getSession().setAttribute(
+        PSSecurityFilter.SUBJECT, PSJaasUtils.userEntryToSubject(entry, null));
+    MockHttpServletResponse startRes = new MockHttpServletResponse();
+    servlet.doGet(start, startRes);
+    assertEquals(AUTH_URL, startRes.getRedirectedUrl());
+
+    MockHttpServletRequest req = request("/corp/callback");
+    req.setSession(start.getSession());
+    req.setParameter("code", "code-1");
+    req.setParameter("state", STATE);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doGet(req, res);
+
+    verify(links).link("corp", "OIDC", "sub-123", "alice");
+    assertEquals("/cm/app/spa.jsp?entry=profile", res.getRedirectedUrl());
+    assertNull(finalizedSubject.get(), "linking must not finalize a claim-mapped session");
   }
 
   @Test

@@ -63,6 +63,22 @@ export const PROFILE_MSG = {
   PW_EXTERNAL_BODY:
     "perc.ui.profile.modern@Your account uses directory or single sign-on authentication. Change your password with your identity provider or IT administrator — it cannot be updated from this profile.",
 
+  // SSO account linking (#8981)
+  SSO_LINKS_TITLE: "perc.ui.profile.modern@Linked identity providers",
+  SSO_LINKS_BODY:
+    "perc.ui.profile.modern@Connect your identity-provider account to this CMS account, or remove a connection. Linking starts from this page and requires you to sign in at the provider.",
+  SSO_LINKS_LOADING: "perc.ui.profile.modern@Loading linked providers…",
+  SSO_LINKS_LOAD_ERROR:
+    "perc.ui.profile.modern@Could not load your linked identity providers.",
+  SSO_LINKS_EMPTY:
+    "perc.ui.profile.modern@No identity provider is linked to this account yet.",
+  SSO_LINK_ACTION: "perc.ui.profile.modern@Link",
+  SSO_UNLINK_ACTION: "perc.ui.profile.modern@Unlink",
+  SSO_UNLINK_CONFIRM: "perc.ui.profile.modern@Confirm unlink",
+  SSO_LINKS_ERROR:
+    "perc.ui.profile.modern@Unable to update your linked identity providers. Try again.",
+  SSO_LINKS_LINKED_AT: "perc.ui.profile.modern@Linked {0}",
+
   // Preferences section (#2396)
   PREF_LOADING: "perc.ui.profile.modern@Loading preferences…",
   PREF_LOAD_ERROR: "perc.ui.profile.modern@Could not load preferences.",

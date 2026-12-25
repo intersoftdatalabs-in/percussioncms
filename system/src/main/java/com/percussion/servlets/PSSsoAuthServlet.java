@@ -22,12 +22,14 @@ import com.percussion.security.PSUserEntry;
 import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.PSAuthServiceLocator;
 import com.percussion.services.auth.policy.PSLoginPolicyDecision;
+import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
 import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.services.auth.sso.PSSsoLoginResult;
 import com.percussion.services.auth.sso.PSSsoLoginStart;
 import com.percussion.services.auth.sso.PSSsoLoginState;
 import com.percussion.services.auth.sso.PSSsoProviderSummary;
+import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import com.percussion.services.security.PSJaasUtils;
 import com.percussion.services.security.PSServletRequestWrapper;
 import com.percussion.system.utils.IPSHtmlParameters;
@@ -108,6 +110,12 @@ public class PSSsoAuthServlet extends HttpServlet {
   private static final String MSG_UNAVAILABLE = "Single sign-on is not available.";
   private static final String MSG_LOGIN_FAILED =
       "Unable to complete sign-in. Please try again.";
+  private static final String MSG_LINKING_REQUIRES_SESSION =
+      "Sign in to your CMS account before linking an identity provider.";
+  private static final String MSG_LINKING_FAILED =
+      "Unable to link this identity provider to your account. Please try again.";
+  private static final String MSG_LINKING_CONFLICT =
+      "This identity is already linked to a different CMS account.";
 
   private static final ObjectMapper JSON = JsonMapper.builder().build();
 
@@ -137,6 +145,7 @@ public class PSSsoAuthServlet extends HttpServlet {
   }
 
   private final transient IPSSsoOidcLoginService service;
+  private transient IPSSsoAccountLinkService linkServiceOverride;
   private final transient SessionFinalizer sessionFinalizer;
   private final transient PolicyEvaluator policyEvaluator;
   private final transient MfaChallengeStarter mfaChallengeStarter;
@@ -209,14 +218,21 @@ public class PSSsoAuthServlet extends HttpServlet {
     response.sendError(HttpServletResponse.SC_NOT_FOUND);
   }
 
-  /** JSON: {@code {"providers":[{"id":"...","displayName":"..."}]}} for the login page. */
+  /**
+   * JSON: {@code {"providers":[{"id":"...","displayName":"...","type":"OIDC|SAML"}]}} for the
+   * login page (#8981: both protocols, type-tagged so the page builds the right login href).
+   */
   private void handleProviders(HttpServletResponse response) throws IOException {
     List<PSSsoProviderSummary> providers;
     try {
       IPSSsoOidcLoginService svc = resolveService();
-      providers = svc == null ? List.of() : svc.listEnabledOidcProviders();
+      providers = svc == null ? List.of() : svc.listEnabledProviders();
+      if (providers == null) {
+        // Defensive: implementations/fakes predating the both-protocol listing may yield null.
+        providers = svc.listEnabledOidcProviders();
+      }
     } catch (RuntimeException e) {
-      log.debug("SSO OIDC provider listing unavailable: {}", e.getMessage());
+      log.debug("SSO provider listing unavailable: {}", e.getMessage());
       providers = List.of();
     }
     List<Map<String, String>> safe = new ArrayList<>();
@@ -225,9 +241,14 @@ public class PSSsoAuthServlet extends HttpServlet {
         if (p == null || StringUtils.isBlank(p.id()) || StringUtils.isBlank(p.displayName())) {
           continue;
         }
+        String type = StringUtils.defaultIfBlank(p.type(), "OIDC").trim().toUpperCase();
+        if (!"OIDC".equals(type) && !"SAML".equals(type)) {
+          continue;
+        }
         Map<String, String> row = new LinkedHashMap<>();
         row.put("id", p.id());
         row.put("displayName", p.displayName());
+        row.put("type", type);
         safe.add(row);
       }
     }
@@ -250,8 +271,24 @@ public class PSSsoAuthServlet extends HttpServlet {
     String postLogin = PSLoginServlet.resolveSafePostLoginRedirect(request, postLoginRaw);
     String locale = PSLoginServlet.firstNonBlankLocale(request.getParameter("j_locale"));
     String derivedRedirectUri = buildCallbackUrl(request, providerId);
+    // Explicit linking (#8981) requires an authenticated CMS session — verified ownership is
+    // the session plus the IdP handshake, never an email claim alone.
+    String linkingUserName = null;
+    if ("1".equals(request.getParameter(PSSsoSessionAttributes.PARAM_LINKING))) {
+      linkingUserName =
+          PSSsoSessionAttributes.authenticatedUserName(request).orElse(null);
+      if (linkingUserName == null) {
+        redirectLoginError(request, response, MSG_LINKING_REQUIRES_SESSION);
+        return;
+      }
+    }
     try {
-      PSSsoLoginStart start = svc.startLogin(providerId, derivedRedirectUri, postLogin, locale);
+      // Plain login keeps the original 4-arg contract call; linking uses the overload.
+      PSSsoLoginStart start =
+          linkingUserName == null
+              ? svc.startLogin(providerId, derivedRedirectUri, postLogin, locale)
+              : svc.startLogin(
+                  providerId, derivedRedirectUri, postLogin, locale, linkingUserName);
       if (start == null
           || start.state() == null
           || StringUtils.isBlank(start.authorizationUrl())) {
@@ -305,6 +342,15 @@ public class PSSsoAuthServlet extends HttpServlet {
     }
     try {
       PSSsoLoginResult result = svc.completeLogin(providerId, code, pending);
+      if (StringUtils.isNotBlank(pending.linkingUserName())) {
+        handleLinkingCallback(request, response, providerId, result, pending.linkingUserName());
+        return;
+      }
+      // Stamp the SLO identity before finalization (session rotation preserves attributes).
+      PSSsoSessionAttributes.stamp(
+          request,
+          new PSSsoSessionIdentity(
+              providerId, "OIDC", result.subject(), null, result.idTokenHint()));
       Subject subject = buildSubject(result);
       PSServletRequestWrapper wrapped = new PSServletRequestWrapper(request, subject);
       String userName = PSSecurityFilter.extractSubjectUserName(wrapped, subject);
@@ -340,6 +386,55 @@ public class PSSsoAuthServlet extends HttpServlet {
       log.error("SSO OIDC callback failed for provider {}", providerId);
       redirectLoginError(request, response, MSG_LOGIN_FAILED);
     }
+  }
+
+  /**
+   * Linking callback (#8981): the IdP handshake validated the subject; link it to the
+   * authenticated CMS user who started the handshake and return to the profile security
+   * section. No new CMS session is issued for the claim-mapped user.
+   */
+  private void handleLinkingCallback(
+      HttpServletRequest request,
+      HttpServletResponse response,
+      String providerId,
+      PSSsoLoginResult result,
+      String linkingUserName)
+      throws IOException {
+    IPSSsoAccountLinkService links = resolveLinkService();
+    String subject = StringUtils.trimToNull(result.subject());
+    if (links == null || subject == null) {
+      redirectLoginError(request, response, MSG_LINKING_FAILED);
+      return;
+    }
+    try {
+      links.link(providerId, "OIDC", subject, linkingUserName.trim());
+    } catch (IllegalStateException e) {
+      log.debug("SSO linking conflict for provider {}: {}", providerId, e.getMessage());
+      redirectLoginError(request, response, MSG_LINKING_CONFLICT);
+      return;
+    } catch (RuntimeException e) {
+      log.error("SSO linking failed for provider {}", providerId);
+      redirectLoginError(request, response, MSG_LINKING_FAILED);
+      return;
+    }
+    response.sendRedirect(contextPrefixedPath(request, "/cm/app/spa.jsp?entry=profile"));
+  }
+
+  private IPSSsoAccountLinkService resolveLinkService() {
+    if (linkServiceOverride != null) {
+      return linkServiceOverride;
+    }
+    try {
+      return PSAuthServiceLocator.getSsoAccountLinkService();
+    } catch (RuntimeException e) {
+      log.debug("SSO account-link service unavailable: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  /** Package-visible test seam for the linking callback (#8981). */
+  void setAccountLinkService(IPSSsoAccountLinkService linkService) {
+    this.linkServiceOverride = linkService;
   }
 
   private static Subject buildSubject(PSSsoLoginResult result) {

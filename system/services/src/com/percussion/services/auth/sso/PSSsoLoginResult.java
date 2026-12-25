@@ -21,14 +21,23 @@ import java.util.List;
 
 /**
  * Outcome of a validated OIDC callback: the mapped CMS user name and the CMS roles granted for
- * this sign-in (#8979).
+ * this sign-in (#8979; #8981 adds the IdP subject and ID token for account linking / SLO).
  *
  * @param userName resolved CMS user name (sanitized)
  * @param roles non-empty list of canonical CMS role names
+ * @param subject OIDC {@code sub} claim (stable IdP subject), or {@code null} when unavailable
+ * @param idTokenHint validated ID token to pass as {@code id_token_hint} to the provider's
+ *     {@code end_session_endpoint} at logout (#8981), or {@code null}; server-side only, never
+ *     rendered to the browser
  */
-public record PSSsoLoginResult(String userName, List<String> roles) {
+public record PSSsoLoginResult(String userName, List<String> roles, String subject, String idTokenHint) {
 
   public PSSsoLoginResult {
     roles = roles == null ? List.of() : List.copyOf(roles);
+  }
+
+  /** Back-compat constructor for callers/tests predating linking/SLO fields (#8981). */
+  public PSSsoLoginResult(String userName, List<String> roles) {
+    this(userName, roles, null, null);
   }
 }

@@ -49,6 +49,12 @@ export const LOGIN_KEYS = {
     "perc.ui.login.modern@Passkey sign-in failed. Try again or use your password or single sign-on.",
   PASSKEY_LOCKED:
     "perc.ui.login.modern@Too many failed sign-in attempts. Your account is temporarily locked. Try again later or use your password.",
+  SSO_ONLY_NOTICE:
+    "perc.ui.login.modern@This system uses single sign-on. Use one of the sign-in options above.",
+  BREAK_GLASS_SIGN_IN:
+    "perc.ui.login.modern@Local administrator sign-in (break-glass)",
+  BREAK_GLASS_HINT:
+    "perc.ui.login.modern@For administrators only, when single sign-on is unavailable.",
 } as const;
 
 export type LoginKey = (typeof LOGIN_KEYS)[keyof typeof LOGIN_KEYS];

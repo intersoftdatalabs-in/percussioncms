@@ -151,6 +151,8 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <ref bean="restServerConsoleResource" />
             <!-- #8978 SSO identity provider configuration (missing → CXF 404) -->
             <ref bean="restSsoIdpConfigsResource" />
+            <!-- #8981 SSO account links, self-service (missing → CXF 404) -->
+            <ref bean="restSsoAccountLinksResource" />
             <!-- #9029 Slice 1 configuration catalog browser (missing → CXF 404) -->
             <ref bean="restConfigurationCatalogResource" />
         </jaxrs:serviceBeans>

@@ -33,6 +33,7 @@ import com.nimbusds.jwt.SignedJWT;
 import com.percussion.rest.sso.ClaimRoleMapping;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
 import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.services.auth.sso.PSSsoLoginException.ErrorCode;
@@ -112,6 +113,13 @@ import tools.jackson.databind.json.JsonMapper;
  * mapped roles; unknown users are provisioned only when JIT provisioning is enabled and at least
  * one CMS role maps. Role directory membership is checked by exact name (see {@link
  * PsSsoRoleDirectory}).
+ *
+ * <p>Account linking (#8981): when an explicit {@code (providerId, sub)} link exists, the
+ * linked CMS user wins over claim-derived names. A new link is auto-recorded only when the
+ * IdP asserted a verified email ({@code email_verified} boolean {@code true}) — verified
+ * ownership — never on an unverified email collision (which also never selects the
+ * email-matching account; see {@code resolveUserName}). Explicit profile linking via an
+ * authenticated session is handled by the servlet callback.
  */
 @PSSiteManageBean("sys_ssoOidcLoginService")
 public class SsoOidcLoginService implements IPSSsoOidcLoginService {
@@ -137,6 +145,7 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
 
   private final transient SsoIdpConfigAdaptor configAdaptor;
   private final transient SsoRoleDirectory directory;
+  private transient IPSSsoAccountLinkService accountLinkService;
   private final transient HttpClient httpClient;
   private final transient Duration responseReadTimeout;
 
@@ -199,14 +208,54 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
         continue;
       }
       String display = StringUtils.defaultIfBlank(cfg.getDisplayName(), cfg.getId());
-      out.add(new PSSsoProviderSummary(cfg.getId().trim(), display.trim()));
+      out.add(new PSSsoProviderSummary(cfg.getId().trim(), display.trim(), "OIDC"));
     }
     return out;
+  }
+
+  /** Both-protocol listing for the login page (#8981): OIDC and SAML buttons, type-tagged. */
+  @Override
+  public List<PSSsoProviderSummary> listEnabledProviders() {
+    List<SsoIdpConfig> configs;
+    try {
+      configs = configAdaptor.listEnabledProvidersForLogin();
+    } catch (RuntimeException e) {
+      log.debug("SSO provider lookup failed: {}", e.getMessage());
+      return listEnabledOidcProviders();
+    }
+    List<PSSsoProviderSummary> out = new ArrayList<>();
+    for (SsoIdpConfig cfg : configs) {
+      if (cfg == null || StringUtils.isBlank(cfg.getId()) || cfg.getType() == null) {
+        continue;
+      }
+      String display = StringUtils.defaultIfBlank(cfg.getDisplayName(), cfg.getId());
+      out.add(
+          new PSSsoProviderSummary(
+              cfg.getId().trim(), display.trim(), cfg.getType().name()));
+    }
+    return out;
+  }
+
+  /** Linking store (#8981), injected by Spring; {@code null} disables linking/reresolution. */
+  @Autowired(required = false)
+  public void setAccountLinkService(IPSSsoAccountLinkService accountLinkService) {
+    this.accountLinkService = accountLinkService;
   }
 
   @Override
   public PSSsoLoginStart startLogin(
       String providerId, String requestedRedirectUri, String postLoginRedirect, String locale)
+      throws PSSsoLoginException {
+    return startLogin(providerId, requestedRedirectUri, postLoginRedirect, locale, null);
+  }
+
+  @Override
+  public PSSsoLoginStart startLogin(
+      String providerId,
+      String requestedRedirectUri,
+      String postLoginRedirect,
+      String locale,
+      String linkingUserName)
       throws PSSsoLoginException {
     SsoIdpConfig cfg = requireUsableOidcProvider(providerId);
     OidcMetadata meta = resolveMetadata(cfg);
@@ -228,7 +277,8 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
             redirectUri,
             StringUtils.defaultString(postLoginRedirect),
             StringUtils.trimToNull(locale),
-            System.currentTimeMillis());
+            System.currentTimeMillis(),
+            StringUtils.trimToNull(linkingUserName));
     return new PSSsoLoginStart(authorizationUrl, pendingState);
   }
 
@@ -258,7 +308,7 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     OidcMetadata meta = resolveMetadata(cfg);
     String idToken = exchangeCode(cfg, secrets, meta, code.trim(), storedState);
     JWTClaimsSet claims = validateIdToken(cfg, meta, idToken, storedState.nonce());
-    return mapClaims(cfg, claims);
+    return mapClaims(cfg, claims, idToken);
   }
 
   private SsoIdpConfig requireUsableOidcProvider(String providerId) throws PSSsoLoginException {
@@ -878,14 +928,19 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
         left.getBytes(StandardCharsets.UTF_8), right.getBytes(StandardCharsets.UTF_8));
   }
 
-  private PSSsoLoginResult mapClaims(SsoIdpConfig cfg, JWTClaimsSet claims)
+  private PSSsoLoginResult mapClaims(SsoIdpConfig cfg, JWTClaimsSet claims, String idToken)
       throws PSSsoLoginException {
-    String userName = resolveUserName(claims);
+    String subject = usableSubject(claims);
+    // Explicit account link wins (#8981): a previously linked (provider, sub) identity
+    // resolves to its CMS user even when today's claims carry a different preferred name.
+    String linkedUserName = resolveLinkedUserName(cfg, subject);
+    String userName = linkedUserName != null ? linkedUserName : resolveUserName(claims);
     if (userName == null) {
       throw new PSSsoLoginException(
           ErrorCode.PROVISIONING_DENIED,
           "OIDC claims did not contain a usable CMS user name");
     }
+    boolean emailVerified = isEmailVerified(claims);
     List<String> allRoles;
     List<String> existingRoles;
     try {
@@ -938,7 +993,49 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     if (finalRoles.isEmpty()) {
       throw new PSSsoLoginException(ErrorCode.NO_ROLES, "No CMS role is assigned for this user");
     }
-    return new PSSsoLoginResult(userName, finalRoles);
+    // Auto-link only on verified ownership (#8981): the IdP authenticated this subject and
+    // asserted a verified email. Unverified-email sign-ins never create a link.
+    if (linkedUserName == null && emailVerified) {
+      maybeAutoLink(cfg, subject, userName);
+    }
+    return new PSSsoLoginResult(userName, finalRoles, subject, idToken);
+  }
+
+  private static String usableSubject(JWTClaimsSet claims) {
+    String sub = claimAsString(claims, "sub");
+    return isUsableUserName(sub) ? sub.trim() : null;
+  }
+
+  private String resolveLinkedUserName(SsoIdpConfig cfg, String subject) {
+    if (accountLinkService == null || subject == null) {
+      return null;
+    }
+    try {
+      return accountLinkService.resolveLinkedUserName(cfg.getId().trim(), subject).orElse(null);
+    } catch (RuntimeException e) {
+      log.warn("SSO account-link lookup failed, falling back to claim mapping: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  private void maybeAutoLink(SsoIdpConfig cfg, String subject, String userName)
+      throws PSSsoLoginException {
+    if (accountLinkService == null || subject == null) {
+      return;
+    }
+    try {
+      accountLinkService.link(cfg.getId().trim(), "OIDC", subject, userName);
+    } catch (IllegalStateException e) {
+      if (StringUtils.defaultString(e.getMessage()).contains("different CMS account")) {
+        throw new PSSsoLoginException(
+            ErrorCode.PROVISIONING_DENIED,
+            "Identity is already linked to a different CMS account",
+            e);
+      }
+      log.warn("SSO auto-link skipped: {}", e.getMessage());
+    } catch (RuntimeException e) {
+      log.warn("SSO auto-link skipped: {}", e.getMessage());
+    }
   }
 
   private static String resolveUserName(JWTClaimsSet claims) {

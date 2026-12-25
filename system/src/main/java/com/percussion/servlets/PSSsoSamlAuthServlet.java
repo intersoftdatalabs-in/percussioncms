@@ -23,12 +23,15 @@ import com.percussion.server.PSServer;
 import com.percussion.services.PSBaseServiceLocator;
 import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.policy.PSLoginPolicyDecision;
+import com.percussion.services.auth.PSAuthServiceLocator;
+import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoSamlLoginService;
 import com.percussion.services.auth.sso.PSSsoSamlException;
 import com.percussion.services.auth.sso.PSSsoSamlLoginResult;
 import com.percussion.services.auth.sso.PSSsoSamlLoginStart;
 import com.percussion.services.auth.sso.PSSsoSamlLoginState;
 import com.percussion.services.auth.sso.PSSsoSamlSpEndpoints;
+import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import com.percussion.services.security.PSJaasUtils;
 import com.percussion.services.security.PSServletRequestWrapper;
 import com.percussion.system.utils.IPSHtmlParameters;
@@ -63,8 +66,9 @@ import org.apache.logging.log4j.Logger;
  *   <li>{@code GET /auth/saml/{providerId}/login} — start SP-initiated login via HTTP-Redirect
  *       (default) or HTTP-POST ({@code binding=post})
  *   <li>{@code POST /auth/saml/{providerId}/acs} — Assertion Consumer Service callback
- *   <li>{@code GET|POST /auth/saml/{providerId}/slo} — Single Logout Service endpoint (local
- *       session sign-out hook; full IdP SLO UX lands in #8981)
+ *   <li>{@code GET|POST /auth/saml/{providerId}/slo} — Single Logout Service endpoint (#8981:
+ *       LogoutRequest-aware, this-browser session sign-out; SP-initiated logout builds the
+ *       LogoutRequest in {@code SsoSingleLogoutService})
  * </ul>
  *
  * <p>Pending login state is held server-side keyed by the single-use RelayState so the ACS POST
@@ -109,6 +113,12 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
   private static final String MSG_UNAVAILABLE = "Single sign-on is not available.";
   private static final String MSG_LOGIN_FAILED =
       "Unable to complete sign-in. Please try again.";
+  private static final String MSG_LINKING_REQUIRES_SESSION =
+      "Sign in to your CMS account before linking an identity provider.";
+  private static final String MSG_LINKING_FAILED =
+      "Unable to link this identity provider to your account. Please try again.";
+  private static final String MSG_LINKING_CONFLICT =
+      "This identity is already linked to a different CMS account.";
 
   @FunctionalInterface
   interface SessionFinalizer {
@@ -136,6 +146,7 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
   }
 
   private final transient IPSSsoSamlLoginService service;
+  private transient IPSSsoAccountLinkService linkServiceOverride;
   private final transient SessionFinalizer sessionFinalizer;
   private final transient PolicyEvaluator policyEvaluator;
   private final transient MfaChallengeStarter mfaChallengeStarter;
@@ -320,9 +331,21 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
             request, request.getParameter(IPSHtmlParameters.SYS_REDIRECT));
     String locale = PSLoginServlet.firstNonBlankLocale(request.getParameter("j_locale"));
     String binding = request.getParameter("binding");
+    // Explicit linking (#8981) requires an authenticated CMS session (verified ownership).
+    String linkingUserName = null;
+    if ("1".equals(request.getParameter(PSSsoSessionAttributes.PARAM_LINKING))) {
+      linkingUserName = PSSsoSessionAttributes.authenticatedUserName(request).orElse(null);
+      if (linkingUserName == null) {
+        redirectLoginError(request, response, MSG_LINKING_REQUIRES_SESSION);
+        return;
+      }
+    }
     try {
+      // Plain login keeps the original 5-arg contract call; linking uses the overload.
       PSSsoSamlLoginStart start =
-          svc.startLogin(providerId, baseUrl, postLogin, locale, binding);
+          linkingUserName == null
+              ? svc.startLogin(providerId, baseUrl, postLogin, locale, binding)
+              : svc.startLogin(providerId, baseUrl, postLogin, locale, binding, linkingUserName);
       if (start == null || start.state() == null) {
         redirectLoginError(request, response, MSG_LOGIN_FAILED);
         return;
@@ -396,6 +419,18 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
     }
     try {
       PSSsoSamlLoginResult result = svc.completeLogin(providerId, samlResponse, pending, baseUrl);
+      if (StringUtils.isNotBlank(pending.linkingUserName())) {
+        handleLinkingCallback(request, response, providerId, result, pending.linkingUserName());
+        return;
+      }
+      PSSsoSessionAttributes.stamp(
+          request,
+          new PSSsoSessionIdentity(
+              providerId,
+              "SAML",
+              StringUtils.defaultIfBlank(result.subject(), result.userName()),
+              result.sessionIndex(),
+              null));
       Subject subject = buildSubject(result);
       PSServletRequestWrapper wrapped = new PSServletRequestWrapper(request, subject);
       String userName = PSSecurityFilter.extractSubjectUserName(wrapped, subject);
@@ -433,8 +468,32 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
     }
   }
 
+  /**
+   * SAML Single Logout endpoint (#8981). IdP-initiated {@code LogoutRequest}s (redirect or
+   * POST binding) and SP-initiated logout responses terminate <em>this browser's</em> CMS
+   * session only — the effect is bound to the caller's own session cookie, so an unsigned
+   * request can never terminate another user's session (no cross-session registry lookup by
+   * NameID is performed). When this session carries a stamped SSO identity, a mismatched
+   * NameID/SessionIndex is logged at debug level.
+   */
   private void handleSlo(HttpServletRequest request, HttpServletResponse response)
       throws IOException {
+    String[] logoutRequest = parseSamlLogoutRequest(request.getParameter("SAMLRequest"));
+    if (logoutRequest.length == 2
+        && (StringUtils.isNotBlank(logoutRequest[0]) || StringUtils.isNotBlank(logoutRequest[1]))) {
+      PSSsoSessionAttributes.read(request)
+          .ifPresent(
+              identity -> {
+                boolean matches =
+                    (StringUtils.isBlank(logoutRequest[0])
+                            || constantTimeEquals(identity.subject(), logoutRequest[0]))
+                        && (StringUtils.isBlank(logoutRequest[1])
+                            || constantTimeEquals(identity.sessionIndex(), logoutRequest[1]));
+                if (!matches) {
+                  log.debug("SAML SLO LogoutRequest identity does not match this session");
+                }
+              });
+    }
     HttpSession session = request.getSession(false);
     if (session != null) {
       try {
@@ -451,8 +510,158 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         // Already invalidated.
       }
     }
+    response.sendRedirect(resolveSloReturnTarget(request));
+  }
+
+  /** Internal RelayState paths are honored; absolute returns land on the login page. */
+  static String resolveSloReturnTarget(HttpServletRequest request) {
     String ctxPath = StringUtils.trimToEmpty(request.getContextPath());
-    response.sendRedirect(ctxPath + "/login");
+    String relayState = StringUtils.trimToNull(request.getParameter("RelayState"));
+    if (relayState != null
+        && relayState.startsWith("/")
+        && !relayState.startsWith("//")
+        && !relayState.contains("..")
+        && !relayState.contains("://")
+        && relayState.length() <= 2048) {
+      return ctxPath + relayState;
+    }
+    // Absolute RelayState values (our SP-initiated post-logout URI) land on the login page;
+    // the path component is never honored cross-origin.
+    return ctxPath + "/login";
+  }
+
+  /**
+   * Extract {@code [NameID, SessionIndex]} from a Base64 SAML LogoutRequest (redirect binding
+   * is raw-DEFLATE compressed; POST binding is plain XML). XXE-hardened parse; any failure
+   * yields empty strings. Package-visible for isolated tests.
+   */
+  static String[] parseSamlLogoutRequest(String encodedRequest) {
+    String[] empty = new String[] {"", ""};
+    if (StringUtils.isBlank(encodedRequest) || encodedRequest.length() > 256 * 1024) {
+      return empty;
+    }
+    byte[] decoded;
+    try {
+      decoded = Base64.getDecoder().decode(encodedRequest.trim());
+    } catch (IllegalArgumentException e) {
+      return empty;
+    }
+    byte[] xmlBytes = inflateBounded(decoded);
+    if (xmlBytes == null || xmlBytes.length == 0) {
+      xmlBytes = decoded;
+    }
+    try {
+      javax.xml.parsers.DocumentBuilderFactory factory =
+          javax.xml.parsers.DocumentBuilderFactory.newInstance();
+      factory.setNamespaceAware(true);
+      factory.setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true);
+      factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+      factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+      factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+      factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+      factory.setXIncludeAware(false);
+      factory.setExpandEntityReferences(false);
+      try {
+        factory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_DTD, "");
+        factory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+      } catch (IllegalArgumentException ignored) {
+        // Tolerate alternate parser implementations (peer pattern in SsoSamlLoginService).
+      }
+      org.w3c.dom.Document doc =
+          factory.newDocumentBuilder().parse(new java.io.ByteArrayInputStream(xmlBytes));
+      String nameId = "";
+      String sessionIndex = "";
+      org.w3c.dom.NodeList nodes = doc.getElementsByTagName("*");
+      for (int i = 0; i < nodes.getLength(); i++) {
+        org.w3c.dom.Element element = (org.w3c.dom.Element) nodes.item(i);
+        String local = element.getLocalName();
+        if ("NameID".equals(local) && nameId.isEmpty()) {
+          nameId = StringUtils.trimToEmpty(element.getTextContent());
+        } else if ("SessionIndex".equals(local) && sessionIndex.isEmpty()) {
+          sessionIndex = StringUtils.trimToEmpty(element.getTextContent());
+        }
+      }
+      if (!"LogoutRequest".equals(doc.getDocumentElement().getLocalName())) {
+        return empty;
+      }
+      return new String[] {nameId, sessionIndex};
+    } catch (Exception e) {
+      log.debug("SAML SLO LogoutRequest parse failed: {}", e.getMessage());
+      return empty;
+    }
+  }
+
+  private static byte[] inflateBounded(byte[] input) {
+    java.util.zip.Inflater inflater = new java.util.zip.Inflater(true);
+    try {
+      inflater.setInput(input);
+      java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+      byte[] buffer = new byte[512];
+      while (!inflater.finished()) {
+        int count;
+        try {
+          count = inflater.inflate(buffer);
+        } catch (java.util.zip.DataFormatException e) {
+          return null;
+        }
+        if (count == 0) {
+          break;
+        }
+        out.write(buffer, 0, count);
+        if (out.size() > 64 * 1024) {
+          return null;
+        }
+      }
+      return inflater.finished() ? out.toByteArray() : null;
+    } finally {
+      inflater.end();
+    }
+  }
+
+  /** Linking callback (#8981): link the validated NameID subject to the session user. */
+  private void handleLinkingCallback(
+      HttpServletRequest request,
+      HttpServletResponse response,
+      String providerId,
+      PSSsoSamlLoginResult result,
+      String linkingUserName)
+      throws IOException {
+    IPSSsoAccountLinkService links = resolveLinkService();
+    String subject =
+        StringUtils.trimToNull(StringUtils.defaultIfBlank(result.subject(), result.userName()));
+    if (links == null || subject == null) {
+      redirectLoginError(request, response, MSG_LINKING_FAILED);
+      return;
+    }
+    try {
+      links.link(providerId, "SAML", subject, linkingUserName.trim());
+    } catch (IllegalStateException e) {
+      log.debug("SAML linking conflict for provider {}: {}", providerId, e.getMessage());
+      redirectLoginError(request, response, MSG_LINKING_CONFLICT);
+      return;
+    } catch (RuntimeException e) {
+      log.error("SAML linking failed for provider {}", providerId);
+      redirectLoginError(request, response, MSG_LINKING_FAILED);
+      return;
+    }
+    response.sendRedirect(contextPrefixedPath(request, "/cm/app/spa.jsp?entry=profile"));
+  }
+
+  private IPSSsoAccountLinkService resolveLinkService() {
+    if (linkServiceOverride != null) {
+      return linkServiceOverride;
+    }
+    try {
+      return PSAuthServiceLocator.getSsoAccountLinkService();
+    } catch (RuntimeException e) {
+      log.debug("SSO account-link service unavailable: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  /** Package-visible test seam for the linking callback (#8981). */
+  void setAccountLinkService(IPSSsoAccountLinkService linkService) {
+    this.linkServiceOverride = linkService;
   }
 
   private static Subject buildSubject(PSSsoSamlLoginResult result) {

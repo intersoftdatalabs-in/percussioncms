@@ -384,6 +384,121 @@ describe("LoginPage", () => {
     expect(screen.getByTestId("perc-login-sso-second")).toBeDefined();
   });
 
+  it("renders SAML provider buttons with the SAML login href preserving sys_redirect (#8981)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        providers: [
+          { id: "corp-saml", displayName: "Corp SAML", type: "SAML" },
+          { id: "corp-oidc", displayName: "Corp OIDC", type: "OIDC" },
+        ],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<LoginPage bootstrap={baseBootstrap} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-login-sso-corp-saml")).toBeDefined();
+    });
+    const samlHref =
+      screen.getByTestId("perc-login-sso-corp-saml").getAttribute("href") ?? "";
+    expect(samlHref).toContain("/auth/saml/corp-saml/login?");
+    expect(new URLSearchParams(samlHref.split("?")[1]).get("sys_redirect")).toBe(
+      "/cm/app/spa.jsp?entry=home",
+    );
+    const oidcHref =
+      screen.getByTestId("perc-login-sso-corp-oidc").getAttribute("href") ?? "";
+    expect(oidcHref).toContain("/auth/sso/corp-oidc/login?");
+  });
+
+  it("drops providers with unknown types and keeps SAML rows typed (#8981)", () => {
+    expect(
+      sanitizeSsoProviders({
+        providers: [
+          { id: "saml-1", displayName: "SAML One", type: "SAML" },
+          { id: "ldap-1", displayName: "LDAP", type: "LDAP" },
+          { id: "oidc-1", displayName: "OIDC One" },
+        ],
+      }),
+    ).toEqual([
+      { id: "saml-1", displayName: "SAML One", type: "SAML" },
+      { id: "oidc-1", displayName: "OIDC One" },
+    ]);
+    const href = buildSsoLoginHref(
+      "corp-saml",
+      baseBootstrap,
+      "en-us",
+      "SAML",
+    );
+    expect(href).toContain("/auth/saml/corp-saml/login?");
+  });
+
+  it("hides the local form under SSO_ONLY until break-glass is opened (#8981)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ providers: [] }) }),
+    );
+    render(
+      <LoginPage
+        bootstrap={{
+          ...baseBootstrap,
+          ssoOnly: true,
+          breakGlassAdminAvailable: true,
+        }}
+      />,
+    );
+
+    expect(screen.queryByTestId("perc-login-form")).toBeNull();
+    const opener = screen.getByTestId("perc-login-break-glass");
+    fireEvent.click(opener);
+    expect(screen.getByTestId("perc-login-form")).toBeDefined();
+    expect(screen.getByTestId("perc-login-break-glass-hint")).toBeDefined();
+    await waitFor(() => {
+      expect(screen.queryByTestId("perc-login-break-glass")).toBeNull();
+    });
+  });
+
+  it("shows the SSO-only notice without break-glass and no local form (#8981)", () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ providers: [] }) }),
+    );
+    render(
+      <LoginPage
+        bootstrap={{
+          ...baseBootstrap,
+          ssoOnly: true,
+          breakGlassAdminAvailable: false,
+        }}
+      />,
+    );
+
+    expect(screen.queryByTestId("perc-login-form")).toBeNull();
+    expect(screen.queryByTestId("perc-login-break-glass")).toBeNull();
+    expect(screen.getByTestId("perc-login-sso-only-notice")).toBeDefined();
+  });
+
+  it("opens the local form immediately on the explicit break-glass route (#8981)", () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ providers: [] }) }),
+    );
+    render(
+      <LoginPage
+        bootstrap={{
+          ...baseBootstrap,
+          ssoOnly: true,
+          breakGlassAdminAvailable: true,
+          breakGlassRoute: true,
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId("perc-login-form")).toBeDefined();
+    expect(screen.queryByTestId("perc-login-break-glass")).toBeNull();
+  });
+
   it("fails soft and keeps local sign-in when the providers lookup fails", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network down")));
     render(<LoginPage bootstrap={baseBootstrap} />);

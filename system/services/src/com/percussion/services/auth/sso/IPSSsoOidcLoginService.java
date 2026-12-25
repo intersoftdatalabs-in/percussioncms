@@ -41,6 +41,16 @@ public interface IPSSsoOidcLoginService {
   List<PSSsoProviderSummary> listEnabledOidcProviders();
 
   /**
+   * Enabled SSO providers of <em>both</em> types offered on the login page (#8981), each
+   * carrying its protocol {@code type} so the page builds the right login-start href (OIDC
+   * {@code /auth/sso/{id}/login}, SAML {@code /auth/saml/{id}/login}). Defaults to the OIDC
+   * listing for back-compat with test fakes.
+   */
+  default List<PSSsoProviderSummary> listEnabledProviders() {
+    return listEnabledOidcProviders();
+  }
+
+  /**
    * Begin an OIDC authorization-code + PKCE login: resolve provider metadata (discovery or
    * admin overrides), generate single-use state/nonce/PKCE S256 verifier, and build the
    * authorization URL the browser must visit.
@@ -57,6 +67,22 @@ public interface IPSSsoOidcLoginService {
   PSSsoLoginStart startLogin(
       String providerId, String requestedRedirectUri, String postLoginRedirect, String locale)
       throws PSSsoLoginException;
+
+  /**
+   * Linking-aware login start (#8981): when {@code linkingUserName} is non-blank, the pending
+   * state records it so the callback links the validated IdP subject to that already
+   * authenticated CMS user instead of signing in as the claim-mapped user. Defaults to plain
+   * login for back-compat.
+   */
+  default PSSsoLoginStart startLogin(
+      String providerId,
+      String requestedRedirectUri,
+      String postLoginRedirect,
+      String locale,
+      String linkingUserName)
+      throws PSSsoLoginException {
+    return startLogin(providerId, requestedRedirectUri, postLoginRedirect, locale);
+  }
 
   /**
    * Complete an OIDC login: validate the pending state (provider, expiry), exchange the

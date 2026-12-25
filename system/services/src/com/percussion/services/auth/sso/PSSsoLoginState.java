@@ -34,5 +34,29 @@ public record PSSsoLoginState(
     String redirectUri,
     String postLoginRedirect,
     String locale,
-    long createdAtEpochMs)
-    implements Serializable {}
+    long createdAtEpochMs,
+    String linkingUserName)
+    implements Serializable {
+
+  /** Back-compat constructor for plain (non-linking) login starts predating #8981. */
+  public PSSsoLoginState(
+      String providerId,
+      String state,
+      String nonce,
+      String codeVerifier,
+      String redirectUri,
+      String postLoginRedirect,
+      String locale,
+      long createdAtEpochMs) {
+    this(
+        providerId,
+        state,
+        nonce,
+        codeVerifier,
+        redirectUri,
+        postLoginRedirect,
+        locale,
+        createdAtEpochMs,
+        null);
+  }
+}

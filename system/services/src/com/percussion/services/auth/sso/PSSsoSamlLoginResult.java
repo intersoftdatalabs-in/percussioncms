@@ -21,14 +21,23 @@ import java.util.List;
 
 /**
  * Outcome of a validated SAML 2.0 ACS callback: the mapped CMS user name and the CMS roles
- * granted for this sign-in (#8980).
+ * granted for this sign-in (#8980; #8981 adds the NameID subject and SessionIndex).
  *
- * @param userName resolved CMS user name (sanitized)
+ * @param userName resolved CMS user name (sanitized — linked CMS user when an explicit
+ *     account link exists for the subject, otherwise the NameID-mapped user)
  * @param roles non-empty list of canonical CMS role names
+ * @param subject SAML NameID (stable IdP subject), or {@code null} when unavailable
+ * @param sessionIndex SAML {@code AuthnStatement/@SessionIndex} when the IdP asserted one
+ *     (used by Single Logout), or {@code null}
  */
-public record PSSsoSamlLoginResult(String userName, List<String> roles) {
+public record PSSsoSamlLoginResult(String userName, List<String> roles, String subject, String sessionIndex) {
 
   public PSSsoSamlLoginResult {
     roles = roles == null ? List.of() : List.copyOf(roles);
+  }
+
+  /** Back-compat constructor for callers/tests predating linking/SLO fields (#8981). */
+  public PSSsoSamlLoginResult(String userName, List<String> roles) {
+    this(userName, roles, null, null);
   }
 }

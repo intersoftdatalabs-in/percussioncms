@@ -44,10 +44,15 @@ export interface LocaleFormatBootstrap {
   calendar?: string;
 }
 
-/** Enabled OIDC provider offered on the login page (GET /auth/sso/providers). */
+/**
+ * Enabled SSO provider offered on the login page (GET /auth/sso/providers, #8981: OIDC and
+ * SAML). {@code type} is omitted for OIDC rows (back-compat); SAML rows carry
+ * {@code type: "SAML"} so the page builds the {@code /auth/saml/{id}/login} href.
+ */
 export interface LoginSsoProvider {
   id: string;
   displayName: string;
+  type?: "OIDC" | "SAML";
 }
 
 export interface LoginBootstrap {
@@ -73,6 +78,16 @@ export interface LoginBootstrap {
   formAction?: string;
   /** Resolved format for selected locale (dir, date, currency, …) */
   localeFormat?: LocaleFormatBootstrap | null;
+  /**
+   * SSO_ONLY policy (#8981): an enabled provider requires SSO sign-in. The local password
+   * form is hidden unless the break-glass route is offered/open; the server enforces the
+   * policy after credential verification regardless of these UI flags.
+   */
+  ssoOnly?: boolean;
+  /** Break-glass local admin sign-in is enabled by configuration (#8981). */
+  breakGlassAdminAvailable?: boolean;
+  /** Explicit break-glass route requested ({@code /login?percBreakGlass=1}, #8981). */
+  breakGlassRoute?: boolean;
 }
 
 /** Minimal authenticated SPA landing bootstrap */
