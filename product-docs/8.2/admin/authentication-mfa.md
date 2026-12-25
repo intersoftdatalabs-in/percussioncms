@@ -388,7 +388,17 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 Service URLs must use `https` (plain `http` is accepted only for `localhost` loopback mock
 IdPs in development/QA), and URLs with embedded credentials are rejected. Use **Test** on a
 provider row to run a local configuration check (required fields, URL shape, secret presence,
-mapping sanity); the test does not contact the IdP.
+mapping sanity); that test does not contact the IdP. Use **Test Live** to additionally probe the
+live IdP reachability: for OIDC providers the server fetches the discovery document
+(`<issuer>/.well-known/openid-configuration`) and verifies its `issuer` matches the configured
+issuer; for SAML providers it issues a plain `GET` to the configured SSO URL and reports the
+HTTP status (200 and 400-to-a-bare-GET both prove the endpoint responded). The live probe is
+SSRF-safe by construction: it only ever contacts the stored provider's own endpoints (you cannot
+supply an arbitrary URL), requires `https` (loopback `http` only for mock IdPs), never follows
+redirects, is bounded by connect/read timeouts and a response-size cap, sends no credentials, and
+never echoes credential or response-body content in its result messages. For saved SAML providers,
+**Download SP Metadata** on the provider row downloads this CMS's SP metadata XML
+(`GET /auth/saml/{providerId}/metadata`) for import into the IdP.
 
 ### OIDC sign-in (live handshake)
 
@@ -438,13 +448,17 @@ Selecting one starts an OpenID Connect Authorization Code flow with PKCE (`S256`
 
 Successful SSO sign-in creates the normal CMS session (including the interactive MFA policy
 and audit logging) and honors the post-login redirect validated by the login flow. SAML 2.0
-sign-in handshakes are not yet offered; SAML providers remain configuration-only.
+providers are likewise offered as live sign-in handshakes — see
+[SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in) below.
 
 ### REST API (`/services/sso/idp-configs`)
 
 Admin-only JSON endpoints: `GET` list/get one (secrets redacted, `…Configured` flags only),
 `PUT /{id}` create or replace (secrets accepted once and encrypted at rest), `DELETE /{id}`,
-and `POST /{id}/test` for the local configuration test.
+`POST /{id}/test` for the local configuration test, and `POST /{id}/test?live=true` to also run
+the SSRF-safe live IdP reachability probe described above (the result's `live` flag marks
+live-mode outcomes). Saved SAML providers also expose the SP metadata download in Admin
+(**Download SP Metadata**, `GET /auth/saml/{providerId}/metadata`).
 
 ### SAML 2.0 Service Provider sign-in
 

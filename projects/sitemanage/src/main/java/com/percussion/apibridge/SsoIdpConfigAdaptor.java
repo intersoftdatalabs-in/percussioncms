@@ -119,6 +119,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   private final Supplier<Path> registryFile;
   private final BooleanSupplier adminChecker;
   private final SecretCipher cipher;
+  private final SsoLiveIdpProbe.Fetcher liveFetcher;
 
   /**
    * Serializes registry read-modify-write transactions (save/delete). Atomic file replacement
@@ -251,10 +252,20 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
 
   /** Package-visible for tests with an explicit cipher (fake/round-trip). */
   SsoIdpConfigAdaptor(Supplier<Path> registryFile, BooleanSupplier adminChecker, SecretCipher cipher) {
+    this(registryFile, adminChecker, cipher, SsoLiveIdpProbe.defaultFetcher());
+  }
+
+  /** Package-visible for tests with an explicit cipher and live-probe fetcher (#9123). */
+  SsoIdpConfigAdaptor(
+      Supplier<Path> registryFile,
+      BooleanSupplier adminChecker,
+      SecretCipher cipher,
+      SsoLiveIdpProbe.Fetcher liveFetcher) {
     this.registryFile =
         registryFile != null ? registryFile : SsoIdpConfigAdaptor::defaultRegistryFile;
     this.adminChecker = adminChecker != null ? adminChecker : this::isCurrentUserAdmin;
     this.cipher = cipher != null ? cipher : new PsEncryptorCipher();
+    this.liveFetcher = liveFetcher != null ? liveFetcher : SsoLiveIdpProbe.defaultFetcher();
   }
 
   @Override
@@ -514,6 +525,17 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
 
   @Override
   public SsoIdpConfigTestResult testConfig(String id) {
+    return testConfig(id, false);
+  }
+
+  /**
+   * Configuration test with the optional SSRF-safe live probe (#9123). Local problems always
+   * short-circuit: when the stored configuration is invalid no network call is made at all. The
+   * live probe targets only the stored issuer/SSO URL (see {@link SsoLiveIdpProbe}); secrets are
+   * never sent or echoed.
+   */
+  @Override
+  public SsoIdpConfigTestResult testConfig(String id, boolean live) {
     requireAdmin(ADMIN_REQUIRED_TEST);
     String key = normalizeId(id);
     StoredIdp stored = readRegistry().get(key);
@@ -521,13 +543,28 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       return null;
     }
     List<String> problems = collectProblems(stored);
+    List<String> liveMessages = new ArrayList<>();
+    if (live && problems.isEmpty()) {
+      SsoLiveIdpProbe probe = new SsoLiveIdpProbe(liveFetcher);
+      SsoLiveIdpProbe.Outcome outcome =
+          stored.type() == SsoProviderType.SAML
+              ? probe.probeSaml(stored.ssoServiceUrl())
+              : probe.probeOidc(stored.issuer());
+      if (outcome.reachable()) {
+        liveMessages.addAll(outcome.messages());
+      } else {
+        problems.addAll(outcome.messages());
+      }
+    }
     SsoIdpConfigTestResult result = new SsoIdpConfigTestResult();
     result.setId(key);
     result.setType(stored.type());
     result.setValid(problems.isEmpty());
+    result.setLive(live);
     List<String> messages = new ArrayList<>(problems);
     if (problems.isEmpty()) {
       messages.add("Configuration is complete. Live sign-in handshake is not attempted here.");
+      messages.addAll(liveMessages);
     }
     if (!Boolean.TRUE.equals(stored.enabled())) {
       messages.add("Provider is disabled and will not be offered at sign-in.");

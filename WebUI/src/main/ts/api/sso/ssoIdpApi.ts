@@ -168,6 +168,7 @@ function mapTestResult(raw: unknown): SsoIdpConfigTestResult {
     id: typeof rec.id === "string" ? rec.id : "",
     type: rec.type === "SAML" ? "SAML" : rec.type === "OIDC" ? "OIDC" : undefined,
     valid: asBoolean(rec.valid),
+    live: asBoolean(rec.live),
     messages: asStringArray(rec.messages),
   };
 }
@@ -228,6 +229,25 @@ export async function testSsoIdpConfig(
 ): Promise<SsoIdpConfigTestResult> {
   try {
     const raw = await post<unknown>(`${PATHS.ssoIdpConfig(id)}/test`, {});
+    return mapTestResult(raw);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/**
+ * POST /sso/idp-configs/{id}/test?live=true — local test plus the SSRF-safe live IdP
+ * reachability probe (#9123). The server probes only the stored provider endpoints
+ * (OIDC discovery / SAML SSO URL); no URL is ever sent by the browser.
+ */
+export async function testSsoIdpConfigLive(
+  id: string,
+): Promise<SsoIdpConfigTestResult> {
+  try {
+    const raw = await post<unknown>(
+      `${PATHS.ssoIdpConfig(id)}/test?live=true`,
+      {},
+    );
     return mapTestResult(raw);
   } catch (err) {
     rethrowIfForbidden(err);

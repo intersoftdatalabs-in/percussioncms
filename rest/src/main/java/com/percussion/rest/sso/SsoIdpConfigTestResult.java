@@ -23,12 +23,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Configuration test outcome for one stored IdP (#8978).
+ * Configuration test outcome for one stored IdP (#8978; live probe #9123).
  *
- * <p>The test validates the persisted configuration locally — required fields per protocol, URL
- * shape, secret presence, and claim-mapping sanity — without contacting the IdP. Live protocol
- * handshakes (OIDC discovery/token exchange in #8979, SAML AuthnRequest/ACS in #8980) are sign-in
- * flows, not configuration tests, and are intentionally not attempted here.
+ * <p>By default the test validates the persisted configuration locally — required fields per
+ * protocol, URL shape, secret presence, and claim-mapping sanity — without contacting the IdP.
+ * Live sign-in handshakes (OIDC token exchange in #8979, SAML AuthnRequest/ACS in #8980) remain
+ * sign-in flows, not configuration tests. The optional live mode ({@code ?live=true}, #9123) adds
+ * an SSRF-safe reachability probe of the stored endpoints only (OIDC discovery document / SAML
+ * SSO URL) and reports it via {@link #getLive()} plus human-readable messages; no response body
+ * or secret value is ever echoed.
  */
 @XmlRootElement(name = "SsoIdpConfigTestResult")
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -38,6 +41,7 @@ public class SsoIdpConfigTestResult {
   private String id;
   private SsoProviderType type;
   private Boolean valid;
+  private Boolean live;
   private List<String> messages = new ArrayList<>();
 
   public SsoIdpConfigTestResult() {}
@@ -67,6 +71,19 @@ public class SsoIdpConfigTestResult {
 
   public void setValid(Boolean valid) {
     this.valid = valid;
+  }
+
+  /**
+   * True when this outcome includes the live IdP reachability probe ({@code ?live=true}, #9123);
+   * false/absent for the local-only configuration test.
+   */
+  @Schema(description = "True when a live IdP reachability probe was attempted")
+  public Boolean getLive() {
+    return live;
+  }
+
+  public void setLive(Boolean live) {
+    this.live = live;
   }
 
   @Schema(description = "Human-readable check messages (never contain secret values)")

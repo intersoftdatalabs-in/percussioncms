@@ -32,6 +32,7 @@ vi.mock("../../../main/ts/api/sso/ssoIdpApi", async () => {
     saveSsoIdpConfig: vi.fn(),
     deleteSsoIdpConfig: vi.fn(),
     testSsoIdpConfig: vi.fn(),
+    testSsoIdpConfigLive: vi.fn(),
   };
 });
 
@@ -68,6 +69,16 @@ describe("SsoIdpSection", () => {
       type: "OIDC",
       valid: true,
       messages: ["Configuration is complete."],
+    });
+    vi.mocked(api.testSsoIdpConfigLive).mockResolvedValue({
+      id: "okta",
+      type: "OIDC",
+      valid: true,
+      live: true,
+      messages: [
+        "Configuration is complete. Live sign-in handshake is not attempted here.",
+        "Live check: OIDC discovery document reachable at https://idp.example.com; issuer matches the configuration.",
+      ],
     });
   });
 
@@ -339,6 +350,34 @@ describe("SsoIdpSection", () => {
     expect(result.textContent).toMatch(/Configuration is valid/);
     expect(result.textContent).toContain("Configuration is complete.");
     expect(api.testSsoIdpConfig).toHaveBeenCalledWith("okta");
+  });
+
+  it("runs the live connectivity test and renders the live heading (#9123)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-test-live-okta"));
+
+    const result = await screen.findByTestId("sso-idp-test-result");
+    expect(result.textContent).toContain("Live Connectivity Test");
+    expect(result.textContent).toContain("Live check:");
+    expect(api.testSsoIdpConfigLive).toHaveBeenCalledWith("okta");
+    expect(api.testSsoIdpConfig).not.toHaveBeenCalled();
+  });
+
+  it("offers SP metadata download only on saved SAML rows (#9123)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      { ...sampleConfig(), id: "adfs", type: "SAML" as const },
+    ]);
+    render(<SsoIdpSection />);
+
+    const link = await screen.findByTestId("sso-idp-metadata-adfs");
+    expect(link.getAttribute("href")).toContain("/auth/saml/adfs/metadata");
+    expect(link.textContent).toContain("Download SP Metadata");
+  });
+
+  it("offers no SP metadata link on OIDC rows (#9123)", async () => {
+    render(<SsoIdpSection />);
+    expect(await screen.findByTestId("sso-idp-row-okta")).toBeDefined();
+    expect(screen.queryByTestId("sso-idp-metadata-okta")).toBeNull();
   });
 
   it("deletes only after inline confirmation", async () => {

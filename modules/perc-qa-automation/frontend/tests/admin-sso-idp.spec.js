@@ -177,6 +177,18 @@ test.describe("Admin SSO Providers (#8978)", () => {
     const result = page.getByTestId("sso-idp-test-result");
     await expect(result).toBeVisible({ timeout: 20_000 });
     await expect(result).toContainText(/valid|complete/i);
+
+    // #9123: saved SAML rows offer the SP metadata download and the live probe trigger.
+    const metadataLink = page.getByTestId(
+      `sso-idp-metadata-${SAML_PROVIDER_ID}`,
+    );
+    await expect(metadataLink).toBeVisible({ timeout: 20_000 });
+    expect(await metadataLink.getAttribute("href")).toContain(
+      `/auth/saml/${SAML_PROVIDER_ID}/metadata`,
+    );
+    await expect(
+      page.getByTestId(`sso-idp-test-live-${SAML_PROVIDER_ID}`),
+    ).toBeVisible();
   });
 
   test("shows the SAML field set when SAML is selected", async ({ page }) => {

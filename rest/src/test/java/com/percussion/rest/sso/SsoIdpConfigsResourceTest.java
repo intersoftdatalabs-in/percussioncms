@@ -188,12 +188,27 @@ public class SsoIdpConfigsResourceTest {
     expected.setId("okta");
     expected.setType(SsoProviderType.OIDC);
     expected.setValid(true);
-    when(adaptor.testConfig(eq("okta"))).thenReturn(expected);
-    when(adaptor.testConfig(eq("missing"))).thenReturn(null);
+    when(adaptor.testConfig(eq("okta"), eq(false))).thenReturn(expected);
+    when(adaptor.testConfig(eq("missing"), eq(false))).thenReturn(null);
 
-    assertEquals(true, resource.testConfig("okta").getValid());
+    assertEquals(true, resource.testConfig("okta", false).getValid());
     WebApplicationException ex =
-        assertThrows(WebApplicationException.class, () -> resource.testConfig("missing"));
+        assertThrows(WebApplicationException.class, () -> resource.testConfig("missing", false));
     assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void testConfigLiveDelegatesLiveFlag() {
+    SsoIdpConfigTestResult expected = new SsoIdpConfigTestResult();
+    expected.setId("adfs");
+    expected.setType(SsoProviderType.SAML);
+    expected.setValid(true);
+    expected.setLive(true);
+    when(adaptor.testConfig(eq("adfs"), eq(true))).thenReturn(expected);
+
+    SsoIdpConfigTestResult result = resource.testConfig("adfs", true);
+    assertEquals(true, result.getValid());
+    assertEquals(true, result.getLive());
+    verify(adaptor).testConfig(eq("adfs"), eq(true));
   }
 }

@@ -363,6 +363,70 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void liveTestProbesStoredOidcDiscoveryAndReportsLiveFlag() {
+    java.util.concurrent.atomic.AtomicReference<String> requestedUrl =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    SsoIdpConfigAdaptor liveAdaptor =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            (url, accept) -> {
+              requestedUrl.set(url);
+              return new SsoLiveIdpProbe.FetchOutcome(
+                  200,
+                  "{\"issuer\":\"https://idp.example.com\"}"
+                      .getBytes(StandardCharsets.UTF_8));
+            });
+    liveAdaptor.saveConfig("okta", oidcBody());
+
+    SsoIdpConfigTestResult live = liveAdaptor.testConfig("okta", true);
+
+    assertEquals(Boolean.TRUE, live.getValid());
+    assertEquals(Boolean.TRUE, live.getLive());
+    assertEquals(
+        "https://idp.example.com/.well-known/openid-configuration", requestedUrl.get());
+    assertTrue(live.getMessages().stream().anyMatch(m -> m.contains("Live check:")));
+    // The plain local test must never fetch and never claim live mode.
+    assertEquals(Boolean.FALSE, liveAdaptor.testConfig("okta").getLive());
+  }
+
+  @Test
+  void liveTestRejectsRedirectingIdpAndShortCircuitsInvalidConfig() throws Exception {
+    SsoIdpConfigAdaptor redirectAdaptor =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            (url, accept) -> new SsoLiveIdpProbe.FetchOutcome(302, new byte[0]));
+    redirectAdaptor.saveConfig("adfs", samlBody());
+
+    SsoIdpConfigTestResult live = redirectAdaptor.testConfig("adfs", true);
+    assertEquals(Boolean.FALSE, live.getValid());
+    assertEquals(Boolean.TRUE, live.getLive());
+    assertTrue(live.getMessages().stream().anyMatch(m -> m.contains("redirect")));
+
+    // Locally invalid stored config: live mode must not touch the network at all.
+    java.util.concurrent.atomic.AtomicInteger fetches = new java.util.concurrent.atomic.AtomicInteger();
+    SsoIdpConfigAdaptor countingAdaptor =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            (url, accept) -> {
+              fetches.incrementAndGet();
+              return new SsoLiveIdpProbe.FetchOutcome(200, new byte[0]);
+            });
+    Files.createDirectories(registryFile.get().getParent());
+    Files.writeString(
+        registryFile.get(), "{\"providers\":{\"broken\":{\"type\":\"OIDC\",\"enabled\":true}}}");
+
+    SsoIdpConfigTestResult broken = countingAdaptor.testConfig("broken", true);
+    assertEquals(Boolean.FALSE, broken.getValid());
+    assertEquals(0, fetches.get());
+  }
+
+  @Test
   void seededInvalidRegistryIsFlaggedByTestWithoutThrowing() throws Exception {
     Files.createDirectories(registryFile.get().getParent());
     Files.writeString(

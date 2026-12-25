@@ -551,6 +551,9 @@ export const ADMIN_MSG = {
   SSO_TEST_TITLE: "perc.ui.admin.sso@Configuration Test",
   SSO_TEST_VALID: "perc.ui.admin.sso@Configuration is valid.",
   SSO_TEST_INVALID: "perc.ui.admin.sso@Configuration has problems:",
+  SSO_TEST_LIVE: "perc.ui.admin.sso@Test Live",
+  SSO_TEST_LIVE_TITLE: "perc.ui.admin.sso@Live Connectivity Test",
+  SSO_METADATA_DOWNLOAD: "perc.ui.admin.sso@Download SP Metadata",
 
   /** Configuration catalog tab & browser (#9029 Slice 1, read-only Server/JVM domain) */
   TAB_CONFIGURATION: "perc.ui.admin.configcatalog@Configuration",

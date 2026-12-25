@@ -20,6 +20,7 @@ import {
   fetchSsoIdpConfigs,
   saveSsoIdpConfig,
   SSO_IDP_CONFIG_ROOT,
+  testSsoIdpConfigLive,
   wrapSsoIdpConfigForWire,
 } from "../../../../main/ts/api/sso/ssoIdpApi";
 import type { SsoIdpConfig } from "../../../../main/ts/api/sso/types";
@@ -95,6 +96,24 @@ describe("fetchSsoIdpConfigs", () => {
     const out = await fetchSsoIdpConfigs();
     expect(out).toHaveLength(1);
     expect(out[0]?.id).toBe("okta");
+  });
+
+  it("testSsoIdpConfigLive POSTs ?live=true and maps the live flag (#9123)", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      SsoIdpConfigTestResult: {
+        id: "okta",
+        type: "OIDC",
+        valid: false,
+        live: true,
+        messages: ["Live check failed: unreachable"],
+      },
+    });
+    const out = await testSsoIdpConfigLive("okta");
+    const [url] = vi.mocked(client.post).mock.calls[0] as unknown as [string];
+    expect(url).toContain("/sso/idp-configs/okta/test?live=true");
+    expect(out.live).toBe(true);
+    expect(out.valid).toBe(false);
+    expect(out.messages).toEqual(["Live check failed: unreachable"]);
   });
 
   it("maps tokenEndpointAuthMethod and defaults unknown/absent values to auto (#9056)", async () => {

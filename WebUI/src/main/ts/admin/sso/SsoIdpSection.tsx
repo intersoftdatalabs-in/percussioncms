@@ -22,7 +22,9 @@ import {
   isSsoIdpForbiddenError,
   saveSsoIdpConfig,
   testSsoIdpConfig,
+  testSsoIdpConfigLive,
 } from "../../api/sso/ssoIdpApi";
+import { ssoSamlSpMetadataPath } from "../../api/sso/ssoProviders";
 import type {
   ClaimRoleMapping,
   SsoIdpConfig,
@@ -100,6 +102,7 @@ export const SsoIdpSection: React.FC = () => {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<SsoIdpConfigTestResult | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [liveTestingId, setLiveTestingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -329,6 +332,27 @@ export const SsoIdpSection: React.FC = () => {
     }
   };
 
+  /** SSRF-safe live reachability probe (#9123): the server probes only stored endpoints. */
+  const onTestLive = async (id: string): Promise<void> => {
+    setLiveTestingId(id);
+    setError(null);
+    setTestResult(null);
+    try {
+      setTestResult(await testSsoIdpConfigLive(id));
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setLiveTestingId(null);
+    }
+  };
+
   const updateMapping = (index: number, patch: Partial<ClaimRoleMapping>): void => {
     setForm((prev) => ({
       ...prev,
@@ -456,6 +480,24 @@ export const SsoIdpSection: React.FC = () => {
                   >
                     {message(ADMIN_MSG.SSO_TEST)}
                   </button>{" "}
+                  <button
+                    type="button"
+                    data-testid={`sso-idp-test-live-${config.id}`}
+                    disabled={liveTestingId === config.id}
+                    onClick={() => void onTestLive(config.id)}
+                  >
+                    {message(ADMIN_MSG.SSO_TEST_LIVE)}
+                  </button>{" "}
+                  {config.type === "SAML" && (
+                    <>
+                      <a
+                        data-testid={`sso-idp-metadata-${config.id}`}
+                        href={ssoSamlSpMetadataPath(config.id)}
+                      >
+                        {message(ADMIN_MSG.SSO_METADATA_DOWNLOAD)}
+                      </a>{" "}
+                    </>
+                  )}
                   {pendingDeleteId === config.id ? (
                     <>
                       <span data-testid={`sso-idp-delete-prompt-${config.id}`}>
@@ -494,7 +536,11 @@ export const SsoIdpSection: React.FC = () => {
 
       {testResult && (
         <div role="status" data-testid="sso-idp-test-result">
-          <h3>{message(ADMIN_MSG.SSO_TEST_TITLE)}</h3>
+          <h3>
+            {testResult.live
+              ? message(ADMIN_MSG.SSO_TEST_LIVE_TITLE)
+              : message(ADMIN_MSG.SSO_TEST_TITLE)}
+          </h3>
           {testResult.valid ? (
             <p>{message(ADMIN_MSG.SSO_TEST_VALID)}</p>
           ) : (
