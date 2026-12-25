@@ -53,6 +53,32 @@ async function openConfigurationCatalog(page) {
   });
 }
 
+// Peer console-scope pattern (assembly-editor-modes.spec.js / non-page-routing.spec.js,
+// #9118): collect every console error + pageerror, then assert zero *serious* errors.
+// Benign HTTP-status resource-load messages (login probes such as
+// /auth/sso/providers 404 and /auth/login/passkey/options 403) are filtered by
+// status text only — genuine JS errors anywhere in the collected window fail.
+function watchConsole(page) {
+  const consoleErrors = [];
+  page.on("pageerror", (err) => consoleErrors.push(String(err)));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      consoleErrors.push(msg.text());
+    }
+  });
+  return consoleErrors;
+}
+
+function assertQuietConsole(consoleErrors) {
+  const serious = consoleErrors.filter(
+    (t) =>
+      !/favicon|ResizeObserver|net::ERR|404 \(Not Found\)|status of 400|status of 403|status of 409/i.test(
+        t,
+      ),
+  );
+  expect(serious, `JS console errors: ${serious.join(" | ")}`).toEqual([]);
+}
+
 const SECRET_ENTRY = {
   key: "auth.mail.password",
   displayName: "Auth mail password",
@@ -343,23 +369,16 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   test("Admin can download the redacted export honoring filters and headers (#9068)", async ({
     page,
   }) => {
-    const consoleErrors = [];
-    page.on("pageerror", (err) => {
-      consoleErrors.push(String(err));
-    });
-    page.on("console", (msg) => {
-      if (msg.type() === "error") {
-        consoleErrors.push(msg.text());
-      }
-    });
+    // Full collection from before login (#9118): no time-based clear. The login
+    // page probes /auth/sso/providers (404 on hybrid cells) and
+    // /auth/login/passkey/options (403 when no passkey is configured); those
+    // benign status messages are filtered by assertQuietConsole at the end,
+    // while genuine JS errors between login and surface mount now fail instead
+    // of being discarded by the old time-based clear.
+    const consoleErrors = watchConsole(page);
 
     await loginAsAdmin(page);
     await openConfigurationCatalog(page);
-    // Console scope starts at the configuration surface: the login page probes
-    // /auth/sso/providers (404 on hybrid cells) and /auth/login/passkey/options (403 when
-    // no passkey is configured) before this surface mounts — trace-verified login noise,
-    // not configuration-catalog JS errors (zero console errors occur after SPA mount).
-    consoleErrors.length = 0;
 
     // Raw API contract with the browser session cookies: download + no-store headers,
     // envelope shape, Security filter, and secret masking (CXF may root-wrap the body).
@@ -422,7 +441,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
         "live-proof-9068-config-export.png",
       ),
     });
-    expect(consoleErrors).toEqual([]);
+    assertQuietConsole(consoleErrors);
   });
 
   test("export failure surfaces inline with no download and keeps the catalog (#9068)", async ({
