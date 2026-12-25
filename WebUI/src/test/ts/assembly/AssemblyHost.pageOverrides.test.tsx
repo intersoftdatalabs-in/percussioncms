@@ -19,7 +19,10 @@ import React from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AssemblyHost, type PageOverrideContext } from "../../../main/ts/assembly/AssemblyHost";
-import type { PageWire } from "../../../main/ts/api/pages/pagesApi";
+import type {
+  PageLayoutStyleOverridesUpdateWire,
+  PageLayoutStyleOverridesWire,
+} from "../../../main/ts/api/pages/pagesApi";
 import { SHARED_ASSET_DRAG_MIME } from "../../../main/ts/contentBrowser/sharedAssetDrag";
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
 import type { ContentTypeFieldSummary } from "../../../main/ts/api/developer/types";
@@ -37,18 +40,14 @@ const pageSchema: ContentTypeFieldSummary[] = [
   { name: "displaytitle", label: "Title", control: "sys_EditBox" },
 ];
 
-function pageDocument(): PageWire {
+function pageDocument(): PageLayoutStyleOverridesWire {
   return {
     id: "42",
     name: "Home",
     siteName: "SiteA",
     folderPath: "/About/",
     templateName: "Generic",
-    code: {
-      head: '<meta name="generator" content="perc">',
-      afterStart: "",
-      beforeClose: "",
-    },
+    head: '<meta name="generator" content="perc">',
     body: [
       {
         name: "Header",
@@ -72,6 +71,17 @@ function pageDocument(): PageWire {
 
 function context(): PageOverrideContext {
   return { page: pageDocument(), theme: "perc-default" };
+}
+
+function saveEcho() {
+  return vi
+    .fn()
+    .mockImplementation(
+      async (
+        _pageId: number | string,
+        overrides: PageLayoutStyleOverridesUpdateWire,
+      ) => ({ ...pageDocument(), ...overrides }),
+    );
 }
 
 function baseProps(
@@ -102,7 +112,7 @@ function baseProps(
       transitionTriggers: [],
     }),
     loadPageOverrides: vi.fn().mockResolvedValue(context()),
-    savePageOverrides: vi.fn().mockImplementation(async (page: PageWire) => page),
+    savePageOverrides: saveEcho(),
     loadLayoutWidgets: vi.fn().mockResolvedValue([
       // Catalog classification ("system") is NOT the definition id; the
       // wire type must be option.id (Codex P1).
@@ -145,9 +155,7 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
   });
 
   it("protects locked regions and saves unlocked widget reorders only", async () => {
-    const savePageOverrides = vi
-      .fn()
-      .mockImplementation(async (page: PageWire) => page);
+    const savePageOverrides = saveEcho();
     renderHost(
       "?contentId=42&templateId=7",
       baseProps({ savePageOverrides }),
@@ -197,9 +205,13 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
       );
     });
     expect(savePageOverrides).toHaveBeenCalledTimes(1);
-    const savedPage = savePageOverrides.mock.calls[0]?.[0] as PageWire;
-    const main = savedPage.body?.find((region) => region.name === "Main");
-    const headerSaved = savedPage.body?.find((region) => region.name === "Header");
+    expect(savePageOverrides.mock.calls[0]?.[0]).toBe(42);
+    const layoutUpdate = savePageOverrides.mock
+      .calls[0]?.[1] as PageLayoutStyleOverridesUpdateWire;
+    // Scoped layout save submits only the body regions; head is untouched.
+    expect(layoutUpdate.head).toBeUndefined();
+    const main = layoutUpdate.body?.find((region) => region.name === "Main");
+    const headerSaved = layoutUpdate.body?.find((region) => region.name === "Header");
     expect(main?.widgets.map((w) => w.name)).toEqual([
       "Text",
       "Hero",
@@ -214,9 +226,7 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
   });
 
   it("adds and removes widgets in unlocked regions; discard restores baseline", async () => {
-    const savePageOverrides = vi
-      .fn()
-      .mockImplementation(async (page: PageWire) => page);
+    const savePageOverrides = saveEcho();
     renderHost(
       "?contentId=42&templateId=7",
       baseProps({ savePageOverrides }),
@@ -242,8 +252,9 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
         /Layout overrides saved/,
       );
     });
-    const savedPage = savePageOverrides.mock.calls[0]?.[0] as PageWire;
-    const added = savedPage.body
+    const layoutUpdate = savePageOverrides.mock
+      .calls[0]?.[1] as PageLayoutStyleOverridesUpdateWire;
+    const added = layoutUpdate.body
       ?.find((region) => region.name === "Main")
       ?.widgets.find((widget) => widget.name === "Quote");
     expect(added).toMatchObject({ name: "Quote", type: "quote-def" });
@@ -271,9 +282,7 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
   });
 
   it("saves style CSS into the marked head block and previews the theme", async () => {
-    const savePageOverrides = vi
-      .fn()
-      .mockImplementation(async (page: PageWire) => page);
+    const savePageOverrides = saveEcho();
     renderHost(
       "?contentId=42&templateId=7",
       baseProps({ savePageOverrides }),
@@ -298,18 +307,19 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
         /Style overrides saved/,
       );
     });
-    const savedPage = savePageOverrides.mock.calls[0]?.[0] as PageWire;
-    expect(savedPage.code?.head).toContain("data-perc-page-css-override");
-    expect(savedPage.code?.head).toContain(".hero { color: red; }");
+    const styleUpdate = savePageOverrides.mock
+      .calls[0]?.[1] as PageLayoutStyleOverridesUpdateWire;
+    // Scoped style save submits only head; body regions stay untouched.
+    expect(styleUpdate.body).toBeUndefined();
+    expect(styleUpdate.head).toContain("data-perc-page-css-override");
+    expect(styleUpdate.head).toContain(".hero { color: red; }");
     // Pre-existing head content survives the write.
-    expect(savedPage.code?.head).toContain('name="generator"');
+    expect(styleUpdate.head).toContain('name="generator"');
     expect(saveButton.disabled).toBe(true);
   });
 
   it("refuses sanitizer-blocked CSS before saving", async () => {
-    const savePageOverrides = vi
-      .fn()
-      .mockImplementation(async (page: PageWire) => page);
+    const savePageOverrides = saveEcho();
     renderHost(
       "?contentId=42&templateId=7",
       baseProps({ savePageOverrides }),
@@ -352,9 +362,7 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
   });
 
   it("refuses override saves while Content edits are unsaved (PUT checks in server-side)", async () => {
-    const savePageOverrides = vi
-      .fn()
-      .mockImplementation(async (page: PageWire) => page);
+    const savePageOverrides = saveEcho();
     renderHost(
       "?contentId=42&templateId=7",
       baseProps({ savePageOverrides }),
@@ -392,9 +400,7 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
   });
 
   it("aborts the override save when the fresh page cannot be re-loaded", async () => {
-    const savePageOverrides = vi
-      .fn()
-      .mockImplementation(async (page: PageWire) => page);
+    const savePageOverrides = saveEcho();
     const loadPageOverrides = vi
       .fn()
       .mockResolvedValueOnce(context())
@@ -416,14 +422,18 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
     expect(savePageOverrides).not.toHaveBeenCalled();
   });
 
-  it("merges working regions onto a freshly re-fetched page before saving", async () => {
-    const savePageOverrides = vi
-      .fn()
-      .mockImplementation(async (page: PageWire) => page);
+  it("merges working regions onto a freshly re-fetched payload before saving", async () => {
+    const savePageOverrides = saveEcho();
     const freshPage = pageDocument();
-    freshPage.seo = { browserTitle: "Fresh title" };
+    freshPage.head = '<meta name="generator" content="fresh">';
     freshPage.body = [
-      ...(freshPage.body ?? []),
+      {
+        name: "Header",
+        type: "TEMPLATE",
+        editable: false,
+        widgets: [{ id: "w9", name: "FreshNav", type: "nav", editable: false }],
+      },
+      ...(freshPage.body ?? []).filter((region) => region.name !== "Header"),
       { name: "Sidebar", type: "PAGE", editable: true, widgets: [] },
     ];
     const loadPageOverrides = vi
@@ -444,13 +454,21 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
       );
     });
     expect(loadPageOverrides).toHaveBeenCalledTimes(2);
-    const savedPage = savePageOverrides.mock.calls[0]?.[0] as PageWire;
-    // Fresh server fields survive (no stale-document overwrite)...
-    expect(savedPage.seo).toEqual({ browserTitle: "Fresh title" });
-    // ...fresh-only regions are preserved, working reorder applied.
-    expect(savedPage.body?.map((region) => region.name)).toContain("Sidebar");
+    const layoutUpdate = savePageOverrides.mock
+      .calls[0]?.[1] as PageLayoutStyleOverridesUpdateWire;
+    // The scoped PUT never carries server-owned metadata or head...
+    expect(layoutUpdate).not.toHaveProperty("seo");
+    expect(layoutUpdate.head).toBeUndefined();
+    // ...fresh-only regions are preserved, fresh locked regions win, and
+    // the working reorder is applied to the unlocked region.
+    expect(layoutUpdate.body?.map((region) => region.name)).toContain("Sidebar");
     expect(
-      savedPage.body
+      layoutUpdate.body
+        ?.find((region) => region.name === "Header")
+        ?.widgets.map((widget) => widget.name),
+    ).toEqual(["FreshNav"]);
+    expect(
+      layoutUpdate.body
         ?.find((region) => region.name === "Main")
         ?.widgets.map((widget) => widget.name),
     ).toEqual(["Text", "Hero", "LockedPromo"]);
