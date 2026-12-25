@@ -32,6 +32,8 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { filterConsoleNoise } = require("./helpers/design-spa-surface");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
+const { proofScreenshot } = require("./helpers/proof-shot");
 
 function designPageTemplatesUrl() {
   const q = new URLSearchParams({
@@ -391,7 +393,7 @@ test.describe("Design page template layout editor (#8395)", () => {
     }
   });
 
-  test("syncs visual canvas with tree, undoes/redoes, and guards dirty Back (#8963) @ui", async ({
+  test("syncs visual canvas with tree, undoes/redoes, and guards dirty Back (#8963, #9126) @ui", async ({
     page,
   }) => {
     const consoleErrors = [];
@@ -399,6 +401,7 @@ test.describe("Design page template layout editor (#8395)", () => {
     page.on("console", (msg) => {
       if (msg.type() === "error") consoleErrors.push(msg.text());
     });
+    const nativeDialogs = trackNativeDialogs(page);
 
     const marker = String(Date.now());
     const templateName = `qa.canvas.${marker}`;
@@ -453,22 +456,35 @@ test.describe("Design page template layout editor (#8395)", () => {
       await page.locator('[data-testid="design-layout-redo"]').click();
       await expect(themeSelect).toHaveValue(altTheme);
 
-      // Dirty-state guard: dismissing the confirm keeps edits in place.
-      page.once("dialog", async (dialog) => {
-        await dialog.dismiss();
-      });
+      // Dirty-state guard: the in-app confirm replaces the native browser
+      // confirm; Cancel keeps the editor, edits, and dirty state in place.
       await page.locator('[data-testid="design-layout-back"]').click();
+      const confirmDialog = page.locator(
+        '[data-testid="design-layout-confirm"]',
+      );
+      await expect(confirmDialog).toBeVisible({ timeout: 10_000 });
+      await expect(confirmDialog).toHaveAttribute("role", "dialog");
+      await expect(
+        page.locator('[data-testid="design-layout-confirm-body"]'),
+      ).toContainText("You have unsaved layout changes. Leave without saving?");
+      await expect(
+        page.locator('[data-testid="design-layout-confirm-cancel"]'),
+      ).toBeFocused();
+      await proofScreenshot(page, "issue-9126-layout-dirty-confirm.png");
+      await page.locator('[data-testid="design-layout-confirm-cancel"]').click();
+      await expect(confirmDialog).toHaveCount(0);
       await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible();
+      await expect(page.locator('[data-testid="design-layout-dirty"]')).toBeVisible();
 
-      // Accepting the confirm discards edits and returns to the list.
-      page.once("dialog", async (dialog) => {
-        await dialog.accept();
-      });
+      // Accepting the in-app confirm discards edits and returns to the list.
       await page.locator('[data-testid="design-layout-back"]').click();
+      await expect(confirmDialog).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="design-layout-confirm-ok"]').click();
       await expect(page.locator('[data-testid="design-layout-panel"]')).toBeVisible({
         timeout: 15_000,
       });
 
+      expect(nativeDialogs).toEqual([]);
       expect(filterConsoleNoise(consoleErrors)).toEqual([]);
     } finally {
       if (templateId) {

@@ -61,8 +61,8 @@ export function summarizeRevisionRow(rev: ItemRevision, fallback = ""): string {
 
 /**
  * Build the confirm prompt body authors see before the restore fires. The host
- * passes the localized message + the selected revision row; the host calls
- * {@code window.confirm} (or the test seam) with this string.
+ * passes the localized message + the selected revision row to the host's
+ * confirm gate (or the test seam) with this string.
  */
 export function restoreRevisionConfirmBody(
   row: string,

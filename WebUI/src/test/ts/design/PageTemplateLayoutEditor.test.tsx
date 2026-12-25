@@ -647,29 +647,62 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     });
   });
 
-  it("guards Back navigation while edits are unsaved (#8963 T006)", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
-    await openEditor();
-    fireEvent.change(screen.getByTestId("design-layout-theme"), {
-      target: { value: "perc-alt" },
-    });
+  it("guards Back navigation with the in-app confirm while edits are unsaved (#8963 T006, #9126)", async () => {
+    const nativeConfirm = vi.spyOn(window, "confirm");
+    try {
+      await openEditor();
+      fireEvent.change(screen.getByTestId("design-layout-theme"), {
+        target: { value: "perc-alt" },
+      });
 
-    // Cancelled confirm keeps the editor (and edits) in place.
-    fireEvent.click(screen.getByTestId("design-layout-back"));
-    expect(confirmSpy).toHaveBeenCalled();
-    expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
-    expect(screen.queryByTestId("design-layout-panel")).toBeNull();
-    expect(
-      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
-    ).toBe("perc-alt");
+      // Dirty Back opens the accessible in-app dialog instead of a native one.
+      fireEvent.click(screen.getByTestId("design-layout-back"));
+      const dialog = await screen.findByTestId("design-layout-confirm");
+      expect(dialog).toHaveAttribute("role", "dialog");
+      expect(dialog).toHaveAttribute("aria-modal", "true");
+      expect(screen.getByTestId("design-layout-confirm-body").textContent).toBe(
+        "You have unsaved layout changes. Leave without saving?",
+      );
+      // Initial focus lands on Cancel so an accidental Enter cannot discard.
+      expect(screen.getByTestId("design-layout-confirm-cancel")).toHaveFocus();
 
-    // Confirmed discard returns to the list.
-    confirmSpy.mockReturnValue(true);
-    fireEvent.click(screen.getByTestId("design-layout-back"));
-    await waitFor(() => {
-      expect(screen.getByTestId("design-layout-panel")).toBeTruthy();
-    });
-    confirmSpy.mockRestore();
+      // Cancelled confirm keeps the editor, its edits, and dirty state.
+      fireEvent.click(screen.getByTestId("design-layout-confirm-cancel"));
+      await waitFor(() => {
+        expect(screen.queryByTestId("design-layout-confirm")).toBeNull();
+      });
+      expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+      expect(screen.queryByTestId("design-layout-panel")).toBeNull();
+      expect(
+        (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+      ).toBe("perc-alt");
+      expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+
+      // Escape also cancels and leaves the dirty editor in place.
+      fireEvent.click(screen.getByTestId("design-layout-back"));
+      await screen.findByTestId("design-layout-confirm");
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByTestId("design-layout-confirm")).toBeNull();
+      });
+      expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+      expect(
+        (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+      ).toBe("perc-alt");
+      expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+
+      // Confirmed discard returns to the list.
+      fireEvent.click(screen.getByTestId("design-layout-back"));
+      await screen.findByTestId("design-layout-confirm");
+      fireEvent.click(screen.getByTestId("design-layout-confirm-ok"));
+      await waitFor(() => {
+        expect(screen.getByTestId("design-layout-panel")).toBeTruthy();
+      });
+      expect(screen.queryByTestId("design-layout-confirm")).toBeNull();
+      expect(nativeConfirm).not.toHaveBeenCalled();
+    } finally {
+      nativeConfirm.mockRestore();
+    }
   });
 
   it("warns on tab close while edits are unsaved (#8963 T006)", async () => {

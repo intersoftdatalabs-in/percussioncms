@@ -37,7 +37,9 @@ import type {
   LayoutWidgetOption,
   PageTemplateLayout,
 } from "../api/design/types";
+import { useExplorerConfirmDialog } from "../contentExplorer/useExplorerConfirmDialog";
 import { catalogColors } from "../developer/catalogStyles";
+import { message } from "../i18n/message";
 import { LayoutCanvas } from "./LayoutCanvas";
 import { DESIGN_MSG } from "./messages";
 import { PageTemplateStylePreviewPanel } from "./PageTemplateStylePreviewPanel";
@@ -270,6 +272,9 @@ export function PageTemplateLayoutEditor({
   const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [paletteDefinitionId, setPaletteDefinitionId] = useState("");
+  // In-app dirty-back confirmation (#9126, parent #4530); replaces the last
+  // native browser confirm in production WebUI sources.
+  const dialogs = useExplorerConfirmDialog("design-layout-confirm");
 
   useEffect(() => {
     let cancelled = false;
@@ -418,9 +423,18 @@ export function PageTemplateLayoutEditor({
     applyHistory(redoLayoutHistory(history));
   }
 
-  /** Dirty-state navigation guard (T006): confirm before discarding edits. */
-  function handleBack(): void {
-    if (dirty && !window.confirm(DESIGN_MSG.LAYOUT_DIRTY_CONFIRM)) return;
+  /**
+   * Dirty-state navigation guard (T006, #9126): confirm through the shared
+   * in-app {@code ExplorerConfirmDialog} before discarding edits. Cancel,
+   * Escape, a displaced request, and unmount resolve false (fail-closed).
+   */
+  async function handleBack(): Promise<void> {
+    if (
+      dirty &&
+      !(await dialogs.confirm(message(DESIGN_MSG.LAYOUT_DIRTY_CONFIRM)))
+    ) {
+      return;
+    }
     onBack();
   }
 
@@ -907,7 +921,7 @@ export function PageTemplateLayoutEditor({
         type="button"
         data-testid="design-layout-back"
         aria-label={DESIGN_MSG.LAYOUT_BACK_ARIA}
-        onClick={handleBack}
+        onClick={() => void handleBack()}
         style={{
           marginBottom: "12px",
           background: "transparent",
@@ -1944,6 +1958,7 @@ export function PageTemplateLayoutEditor({
           </div>
         </>
       ) : null}
+      {dialogs.element}
     </div>
   );
 }
