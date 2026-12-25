@@ -462,6 +462,71 @@ class ScimProvisioningAdaptorTest {
         404, assertThrows(ScimException.class, () -> adaptor.getUser("alice")).getHttpStatus());
   }
 
+  private ScimProvisioningAdaptor adaptorWithFailingBumper() throws Exception {
+    return new ScimProvisioningAdaptor(
+        () -> tempDir.resolve("scim-config.json"),
+        fakeUserService(),
+        fakeRoleService(),
+        name -> {
+          throw new IllegalStateException("session-store-down");
+        });
+  }
+
+  @Test
+  void replaceUserSessionBumpFailureIs500NotSilentSuccess() throws Exception {
+    ScimUser body = new ScimUser();
+    body.setUserName("alice");
+    body.setActive(Boolean.FALSE);
+    ScimProvisioningAdaptor failing = adaptorWithFailingBumper();
+
+    ScimException error =
+        assertThrows(ScimException.class, () -> failing.replaceUser("alice", body));
+
+    assertEquals(500, error.getHttpStatus());
+    assertNull(error.getScimType());
+    assertTrue(error.getMessage().contains("alice"), error.getMessage());
+    assertTrue(error.getMessage().contains("session-store-down"), error.getMessage());
+  }
+
+  @Test
+  void patchUserSessionBumpFailureIs500NotSilentSuccess() throws Exception {
+    ScimPatchOp deactivate = new ScimPatchOp();
+    deactivate.setOp("replace");
+    deactivate.setPath("active");
+    deactivate.setValue(Boolean.FALSE);
+    ScimProvisioningAdaptor failing = adaptorWithFailingBumper();
+
+    ScimException error =
+        assertThrows(ScimException.class, () -> failing.patchUser("bob", List.of(deactivate)));
+
+    assertEquals(500, error.getHttpStatus());
+  }
+
+  @Test
+  void createInactiveUserSessionBumpFailureIs500NotSilentSuccess() throws Exception {
+    ScimUser body = new ScimUser();
+    body.setUserName("carol");
+    body.setActive(Boolean.FALSE);
+    ScimProvisioningAdaptor failing = adaptorWithFailingBumper();
+
+    ScimException error = assertThrows(ScimException.class, () -> failing.createUser(body));
+
+    assertEquals(500, error.getHttpStatus());
+  }
+
+  @Test
+  void deleteUserSessionBumpFailureIs500AndUserSurvivesForRetry() throws Exception {
+    ScimProvisioningAdaptor failing = adaptorWithFailingBumper();
+
+    ScimException error = assertThrows(ScimException.class, () -> failing.deleteUser("alice"));
+
+    assertEquals(500, error.getHttpStatus());
+    // The bump runs before the delete, so a failed bump must not strand the IdP:
+    // the user still exists and a retried DELETE can succeed.
+    assertEquals("alice", failing.getUser("alice").getUserName());
+    assertTrue(users.containsKey("alice"));
+  }
+
   // -------------------------------------------------------------------------------------------
   // Groups
   // -------------------------------------------------------------------------------------------
