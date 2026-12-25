@@ -35,6 +35,7 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     getConfigurationCatalogEntry: vi.fn(),
     updateConfigurationCatalogEntry: vi.fn(),
     rollbackConfigurationCatalogEntry: vi.fn(),
+    listConfigurationCatalogHistory: vi.fn(),
     exportRedactedConfigurationCatalog: vi.fn(),
     importConfigurationCatalog: vi.fn(),
   };
@@ -44,6 +45,7 @@ const mockedList = vi.mocked(configApi.listConfigurationCatalog);
 const mockedGet = vi.mocked(configApi.getConfigurationCatalogEntry);
 const mockedUpdate = vi.mocked(configApi.updateConfigurationCatalogEntry);
 const mockedRollback = vi.mocked(configApi.rollbackConfigurationCatalogEntry);
+const mockedHistory = vi.mocked(configApi.listConfigurationCatalogHistory);
 const mockedExport = vi.mocked(configApi.exportRedactedConfigurationCatalog);
 const mockedImport = vi.mocked(configApi.importConfigurationCatalog);
 
@@ -252,6 +254,119 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
     expect(mockedRollback).toHaveBeenCalledWith("bindPort");
     expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Rolled back/);
+  });
+
+  it("history panel shows masked before/after diffs and rolls back to the selected snapshot (#9121)", async () => {
+    const newestId = "server.properties.bak.20260102000000000";
+    const oldestId = "server.properties.bak.20260101000000000";
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedHistory.mockResolvedValue([
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId: newestId,
+        timestamp: "2026-01-02T00:00:00Z",
+        currentValue: "8080",
+        backupValue: "9090",
+        changed: true,
+        secret: false,
+        restartRequired: true,
+      },
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId: oldestId,
+        timestamp: "2026-01-01T00:00:00Z",
+        currentValue: "8080",
+        backupValue: "9992",
+        changed: true,
+        secret: false,
+        restartRequired: true,
+      },
+    ]);
+    mockedRollback.mockResolvedValue({ ...PORT, currentValue: "9090", pendingRestart: true });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-history-button"));
+
+    await screen.findByTestId("config-history-table");
+    expect(mockedHistory).toHaveBeenCalledWith("bindPort");
+    expect(screen.getByTestId(`config-history-row-${newestId}`).textContent).toContain(
+      "20260102000000000",
+    );
+    expect(screen.getByTestId(`config-history-current-${newestId}`).textContent).toContain(
+      "8080",
+    );
+    expect(screen.getByTestId(`config-history-backup-${newestId}`).textContent).toContain("9090");
+    expect(screen.getByTestId(`config-history-backup-${oldestId}`).textContent).toContain("9992");
+
+    fireEvent.click(screen.getByTestId(`config-history-rollback-${newestId}`));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("9090"),
+    );
+    expect(mockedRollback).toHaveBeenCalledWith("bindPort", newestId);
+    expect(screen.getByTestId("config-edit-success").textContent).toMatch(
+      /Rolled back to the selected backup/,
+    );
+  });
+
+  it("history diffs for secret entries render masked only, never raw values (#9121)", async () => {
+    mockedList.mockResolvedValue([MAIL_SECRET]);
+    mockedGet.mockResolvedValue(MAIL_SECRET);
+    mockedHistory.mockResolvedValue([
+      {
+        key: "auth.mail.password",
+        sourceFile: "server.properties",
+        backupId: "server.properties.bak.20260101000000000",
+        timestamp: "2026-01-01T00:00:00Z",
+        currentValue: "raw-current-secret-9121",
+        backupValue: "raw-backup-secret-9121",
+        changed: true,
+        secret: true,
+        restartRequired: true,
+      },
+    ]);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-auth.mail.password"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-history-button"));
+
+    await screen.findByTestId("config-history-table");
+    expect(
+      screen.getByTestId("config-history-current-server.properties.bak.20260101000000000")
+        .textContent,
+    ).toContain("********");
+    expect(
+      screen.getByTestId("config-history-backup-server.properties.bak.20260101000000000")
+        .textContent,
+    ).toContain("********");
+    const section = screen.getByTestId("perc-configuration-section").textContent ?? "";
+    expect(section).not.toContain("raw-current-secret-9121");
+    expect(section).not.toContain("raw-backup-secret-9121");
+  });
+
+  it("history panel shows the empty state and surfaces load failures inline (#9121)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedHistory.mockResolvedValue([]);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-history-button"));
+    expect(await screen.findByTestId("config-history-empty")).toBeDefined();
+    expect(screen.queryByTestId("config-history-table")).toBeNull();
+
+    mockedHistory.mockRejectedValue(new Error("history exploded"));
+    fireEvent.click(screen.getByTestId("config-history-button")); // close
+    fireEvent.click(screen.getByTestId("config-history-button")); // reopen -> reload fails
+    await screen.findByTestId("config-history-error");
+    // The detail panel/catalog stays mounted on a history failure.
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("8080");
   });
 
   it("live-reload keys are distinguished from restart-required keys in the detail", async () => {
@@ -734,6 +849,9 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     ).toBe(true);
     expect(
       (screen.getByTestId("config-rollback-button") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("config-history-button") as HTMLButtonElement).disabled,
     ).toBe(true);
   });
 

@@ -23,12 +23,15 @@ import java.io.OutputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -41,26 +44,175 @@ import org.apache.logging.log4j.Logger;
  * prior file bytes ({@code <name>.bak.<timestamp>}), then replaces the target via a same-directory
  * temp file + atomic move, restoring the backup if the replace fails. Portable {@link Path} joins
  * only; the backup file name (never an absolute path) is what audit records carry.
+ *
+ * <p>Backup history (#9121): {@link #listBackups(Path)} enumerates the managed timestamped backups
+ * of one source file (newest first), {@link #readBackup(Path, String)} resolves a caller-supplied
+ * backup ID strictly inside the managed backup directory, and every {@link #backup(Path, Clock)}
+ * prunes to {@link #MAX_BACKUPS_PER_SOURCE} backups per source file so accumulation is bounded.
+ * Pruning only ever deletes files matching the managed {@code <name>.bak.*} pattern — the active
+ * config file itself never matches that pattern and is never deleted.
  */
 final class ConfigurationCatalogFileStore {
 
   private static final Logger log = LogManager.getLogger(ConfigurationCatalogFileStore.class);
 
+  /** Maximum managed backups retained per source file (#9121); oldest are pruned on each backup. */
+  static final int MAX_BACKUPS_PER_SOURCE = 20;
+
+  private static final String BACKUP_INFIX = ".bak.";
+
   private static final DateTimeFormatter BACKUP_STAMP =
       DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS").withZone(ZoneOffset.UTC);
 
+  private static final DateTimeFormatter BACKUP_STAMP_LOCAL =
+      DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS");
+
   private ConfigurationCatalogFileStore() {}
 
-  /** Copy the current file to a timestamped sibling backup; {@code null} when no file exists. */
+  /**
+   * Copy the current file to a timestamped sibling backup; {@code null} when no file exists.
+   * After the copy, retention pruning (#9121) deletes the oldest managed backups beyond {@link
+   * #MAX_BACKUPS_PER_SOURCE} so backup accumulation stays bounded per source file.
+   */
   static Path backup(Path target, Clock clock) throws IOException {
     if (target == null || !Files.isRegularFile(target)) {
       return null;
     }
     Path parent = target.toAbsolutePath().getParent();
     String stamp = BACKUP_STAMP.format(Instant.now(clock));
-    Path backup = parent.resolve(target.getFileName() + ".bak." + stamp);
+    Path backup = parent.resolve(target.getFileName() + BACKUP_INFIX + stamp);
     Files.copy(target, backup, StandardCopyOption.REPLACE_EXISTING);
+    pruneBackups(target);
     return backup;
+  }
+
+  /** All managed backups of {@code target} ({@code <name>.bak.*} siblings), newest first. */
+  static List<Path> listBackups(Path target) throws IOException {
+    if (target == null || target.getFileName() == null) {
+      return List.of();
+    }
+    Path parent = target.toAbsolutePath().getParent();
+    if (parent == null || !Files.isDirectory(parent)) {
+      return List.of();
+    }
+    Pattern stamp =
+        Pattern.compile(Pattern.quote(target.getFileName().toString()) + "\\.bak\\..+");
+    List<Path> candidates = new ArrayList<>();
+    try (DirectoryStream<Path> stream = Files.newDirectoryStream(parent)) {
+      for (Path candidate : stream) {
+        if (Files.isRegularFile(candidate)
+            && stamp.matcher(candidate.getFileName().toString()).matches()) {
+          candidates.add(candidate);
+        }
+      }
+    }
+    // Backup stamps are fixed-width UTC timestamps, so file-name order is chronological;
+    // reverse it to surface the newest backup first (#9121 history order).
+    candidates.sort(Comparator.comparing((Path p) -> p.getFileName().toString()).reversed());
+    return candidates;
+  }
+
+  /** Backup ID for a managed backup file: its plain file name, never a path (#9121). */
+  static String backupId(Path backupPath) {
+    return backupPath == null || backupPath.getFileName() == null
+        ? null
+        : backupPath.getFileName().toString();
+  }
+
+  /**
+   * Creation instant of a managed backup, parsed from its {@code .bak.<stamp>} suffix (UTC).
+   * Legacy/non-stamp suffixes fall back to the file modification time; {@code null} when neither
+   * is available.
+   */
+  static Instant backupTimestamp(Path backupPath) {
+    if (backupPath == null || backupPath.getFileName() == null) {
+      return null;
+    }
+    String name = backupPath.getFileName().toString();
+    int infix = name.indexOf(BACKUP_INFIX);
+    if (infix >= 0) {
+      String stamp = name.substring(infix + BACKUP_INFIX.length());
+      try {
+        return LocalDateTime.parse(stamp, BACKUP_STAMP_LOCAL).toInstant(ZoneOffset.UTC);
+      } catch (DateTimeParseException ignored) {
+        // Non-stamp suffix (legacy/manual copy): fall through to the modification time.
+      }
+    }
+    try {
+      return Files.getLastModifiedTime(backupPath).toInstant();
+    } catch (IOException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Resolve one backup by ID strictly inside {@code target}'s directory (#9121). The ID must be a
+   * plain managed file name ({@code <name>.bak.<stamp>}) — separators, parent references, absolute
+   * paths, and unrelated file names are rejected with {@link IllegalArgumentException}; a
+   * well-formed ID with no matching file raises {@link NoSuchFileException}.
+   */
+  static Path readBackup(Path target, String backupId) throws IOException {
+    if (target == null || target.getFileName() == null) {
+      throw new IllegalArgumentException("Invalid backupId '" + backupId + "'");
+    }
+    String id = backupId == null ? "" : backupId;
+    String prefix = target.getFileName().toString() + BACKUP_INFIX;
+    Path fileName = Path.of(id).getFileName();
+    String stamp = id.length() > prefix.length() && id.startsWith(prefix)
+        ? id.substring(prefix.length())
+        : null;
+    boolean valid =
+        !id.isBlank()
+            && !id.contains("/")
+            && !id.contains("\\")
+            && !id.contains("\0")
+            && fileName != null
+            && id.equals(fileName.toString())
+            && stamp != null
+            && stamp.matches("[A-Za-z0-9][A-Za-z0-9._-]*")
+            && !stamp.contains("..")
+            && !stamp.endsWith(".");
+    if (!valid) {
+      throw new IllegalArgumentException("Invalid backupId '" + backupId + "'");
+    }
+    Path parent = target.toAbsolutePath().getParent();
+    if (parent == null) {
+      throw new IllegalArgumentException("Invalid backupId '" + backupId + "'");
+    }
+    Path resolved = parent.resolve(id).normalize();
+    if (resolved.getParent() == null || !resolved.getParent().equals(parent.normalize())) {
+      throw new IllegalArgumentException("Invalid backupId '" + backupId + "'");
+    }
+    if (!Files.isRegularFile(resolved)) {
+      throw new NoSuchFileException(id);
+    }
+    return resolved;
+  }
+
+  /**
+   * Delete managed backups beyond {@link #MAX_BACKUPS_PER_SOURCE} per source file, oldest first
+   * (#9121). Only {@code <name>.bak.*} siblings are ever considered, so the active config file
+   * cannot be deleted. Individual deletion failures are logged and skipped — a prune failure must
+   * never fail the write that triggered it.
+   */
+  static void pruneBackups(Path target) throws IOException {
+    List<Path> backups = listBackups(target);
+    if (backups.size() <= MAX_BACKUPS_PER_SOURCE) {
+      return;
+    }
+    for (int i = MAX_BACKUPS_PER_SOURCE; i < backups.size(); i++) {
+      Path stale = backups.get(i);
+      try {
+        if (Files.deleteIfExists(stale)) {
+          log.debug("Pruned stale configuration backup {}", stale.getFileName());
+        }
+      } catch (IOException e) {
+        log.warn(
+            "Failed to prune stale configuration backup {}: {}",
+            stale.getFileName(),
+            e.getMessage());
+      }
+    }
   }
 
   /**
@@ -113,25 +265,8 @@ final class ConfigurationCatalogFileStore {
 
   /** Most recent {@code <name>.bak.*} sibling by backup-stamp name, or {@code null} if none. */
   static Path latestBackup(Path target) throws IOException {
-    Path parent = target.toAbsolutePath().getParent();
-    if (parent == null || !Files.isDirectory(parent)) {
-      return null;
-    }
-    Pattern stamp = Pattern.compile(Pattern.quote(target.getFileName().toString()) + "\\.bak\\..+");
-    List<Path> candidates = new ArrayList<>();
-    try (DirectoryStream<Path> stream = Files.newDirectoryStream(parent)) {
-      for (Path candidate : stream) {
-        if (Files.isRegularFile(candidate)
-            && stamp.matcher(candidate.getFileName().toString()).matches()) {
-          candidates.add(candidate);
-        }
-      }
-    }
-    if (candidates.isEmpty()) {
-      return null;
-    }
-    candidates.sort(Comparator.comparing(p -> p.getFileName().toString()));
-    return candidates.get(candidates.size() - 1);
+    List<Path> backups = listBackups(target);
+    return backups.isEmpty() ? null : backups.get(0);
   }
 
   static byte[] readAll(Path path) throws IOException {

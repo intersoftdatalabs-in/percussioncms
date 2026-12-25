@@ -19,6 +19,7 @@ package com.percussion.rest.test.apibridge;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogExport;
+import com.percussion.rest.configcatalog.ConfigurationCatalogHistoryEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportResult;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRow;
@@ -212,6 +213,11 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
 
   @Override
   public ConfigurationCatalogEntry rollback(String key) {
+    return rollback(key, null);
+  }
+
+  @Override
+  public ConfigurationCatalogEntry rollback(String key, String backupId) {
     ConfigurationCatalogEntry entry = findEntryByKey(key);
     // Test stub (#9122): mirror the production adaptor — read-only keys reject rollback with 405.
     if (entry != null && Boolean.TRUE.equals(entry.getReadOnly())) {
@@ -219,6 +225,53 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
           "Configuration key '" + key + "' is read-only and cannot be rolled back",
           Response.Status.METHOD_NOT_ALLOWED);
     }
+    // Test stub (#9121): mirror the production adaptor — path-traversal backupIds are 400,
+    // well-formed backupIds for the key's source file are accepted, anything else is 404.
+    if (backupId != null && !backupId.isBlank()) {
+      String prefix = entry != null ? entry.getSourceFile() + ".bak." : null;
+      if (prefix == null
+          || !backupId.startsWith(prefix)
+          || backupId.contains("/")
+          || backupId.contains("\\")
+          || backupId.contains("..")) {
+        throw new IllegalArgumentException("Invalid backupId '" + backupId + "'");
+      }
+      if (!"server.properties.bak.20260101000000000".equals(backupId)) {
+        throw new WebApplicationException(
+            "No backup '" + backupId + "' for '" + key + "'", Response.Status.NOT_FOUND);
+      }
+      if (entry != null && !Boolean.TRUE.equals(entry.getSecret())) {
+        entry.setCurrentValue("9992");
+      }
+    }
     return entry;
+  }
+
+  @Override
+  public List<ConfigurationCatalogHistoryEntry> history(String key) {
+    ConfigurationCatalogEntry entry = findEntryByKey(key);
+    if (entry == null) {
+      return null;
+    }
+    // Test stub (#9122/#9121): read-only domains have no managed backups.
+    if (Boolean.TRUE.equals(entry.getReadOnly())) {
+      return List.of();
+    }
+    // Test stub: one deterministic snapshot whose backup value is the sample default; secret
+    // values stay masked exactly like the production adaptor.
+    ConfigurationCatalogHistoryEntry snapshot = new ConfigurationCatalogHistoryEntry();
+    snapshot.setKey(entry.getKey());
+    snapshot.setSourceFile(entry.getSourceFile());
+    snapshot.setBackupId(entry.getSourceFile() + ".bak.20260101000000000");
+    snapshot.setTimestamp("2026-01-01T00:00:00Z");
+    snapshot.setCurrentValue(entry.getCurrentValue());
+    snapshot.setBackupValue(
+        Boolean.TRUE.equals(entry.getSecret())
+            ? ConfigurationCatalogEntry.MASKED_VALUE
+            : "9992");
+    snapshot.setChanged(!Objects.equals(snapshot.getCurrentValue(), snapshot.getBackupValue()));
+    snapshot.setSecret(entry.getSecret());
+    snapshot.setRestartRequired(entry.getRestartRequired());
+    return List.of(snapshot);
   }
 }

@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogExport;
+import com.percussion.rest.configcatalog.ConfigurationCatalogHistoryEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportResult;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRow;
@@ -37,6 +38,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
@@ -46,6 +48,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
@@ -715,7 +718,75 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   }
 
   @Override
+  public List<ConfigurationCatalogHistoryEntry> history(String key) {
+    // Admin-only (#9121): stricter than reads because backup snapshots can reveal past
+    // non-secret values. The check runs before any lookup (no existence oracle).
+    requireWriteAccess();
+    ReadOnlyConfigDomains.Discovery discovery = discovery();
+    ConfigurationCatalog.Definition definition =
+        ConfigurationCatalog.findByKey(combinedDefinitions(discovery), key);
+    if (definition == null) {
+      return null;
+    }
+    // Read-only domains (#9122) are never written through the catalog, so they have no
+    // managed backups: an empty history, not a 405 (history is a read, not a write attempt).
+    if (definition.readOnly()) {
+      return List.of();
+    }
+    boolean secret = ConfigurationCatalog.isSecret(definition);
+    Path target = targetPathFor(definition);
+    List<Path> backups;
+    try {
+      backups = ConfigurationCatalogFileStore.listBackups(target);
+    } catch (IOException e) {
+      log.error("Failed to list configuration backups for key {}: {}", key, e.getMessage());
+      throw new WebApplicationException(
+          "Failed to list configuration history: " + e.getMessage(),
+          e,
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+    String currentRaw = rawValue(definition, configXmlLookup.get(), discovery.rawValues());
+    List<ConfigurationCatalogHistoryEntry> history = new ArrayList<>(backups.size());
+    for (Path backup : backups) {
+      String backupRaw;
+      try {
+        backupRaw = extractValue(definition, ConfigurationCatalogFileStore.readAll(backup));
+      } catch (IOException | RuntimeException e) {
+        // One unreadable/corrupt snapshot must not hide the rest of the history.
+        log.warn(
+            "Skipping unreadable configuration backup {} for key {}: {}",
+            backup.getFileName(),
+            key,
+            e.getMessage());
+        continue;
+      }
+      ConfigurationCatalogHistoryEntry entry = new ConfigurationCatalogHistoryEntry();
+      entry.setKey(definition.key());
+      entry.setSourceFile(definition.sourceFile());
+      entry.setBackupId(ConfigurationCatalogFileStore.backupId(backup));
+      Instant takenAt = ConfigurationCatalogFileStore.backupTimestamp(backup);
+      entry.setTimestamp(takenAt != null ? takenAt.toString() : null);
+      // Masking happens here, at the only place raw snapshot values are touched — secrets
+      // cross the wire as ******** (or null when unset), exactly like catalog entries. The
+      // changed flag compares raw values internally and leaks only equality, like
+      // modifiedFromDefault.
+      entry.setCurrentValue(ConfigurationCatalog.maskValue(currentRaw, secret));
+      entry.setBackupValue(ConfigurationCatalog.maskValue(backupRaw, secret));
+      entry.setChanged(!Objects.equals(currentRaw, backupRaw));
+      entry.setSecret(secret);
+      entry.setRestartRequired(definition.restartRequired());
+      history.add(entry);
+    }
+    return history;
+  }
+
+  @Override
   public ConfigurationCatalogEntry rollback(String key) {
+    return rollback(key, null);
+  }
+
+  @Override
+  public ConfigurationCatalogEntry rollback(String key, String backupId) {
     requireWriteAccess();
     ReadOnlyConfigDomains.Discovery discovery = discovery();
     ConfigurationCatalog.Definition definition =
@@ -731,10 +802,25 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     boolean secret = ConfigurationCatalog.isSecret(definition);
     Path target = targetPathFor(definition);
     try {
-      Path backup = ConfigurationCatalogFileStore.latestBackup(target);
-      if (backup == null) {
-        throw new WebApplicationException(
-            "No backup available to roll back '" + key + "'", Response.Status.NOT_FOUND);
+      Path backup;
+      if (backupId == null || backupId.isBlank()) {
+        // #9062 default: the latest managed backup.
+        backup = ConfigurationCatalogFileStore.latestBackup(target);
+        if (backup == null) {
+          throw new WebApplicationException(
+              "No backup available to roll back '" + key + "'", Response.Status.NOT_FOUND);
+        }
+      } else {
+        // Targeted rollback (#9121): the ID is validated strictly inside the managed backup
+        // directory — traversal shapes raise IllegalArgumentException (400 at the resource);
+        // a well-formed ID with no file is 404.
+        try {
+          backup = ConfigurationCatalogFileStore.readBackup(target, backupId.trim());
+        } catch (NoSuchFileException e) {
+          throw new WebApplicationException(
+              "Backup '" + backupId.trim() + "' not found for '" + key + "'",
+              Response.Status.NOT_FOUND);
+        }
       }
       byte[] backupBytes = ConfigurationCatalogFileStore.readAll(backup);
       String restoredRaw = extractValue(definition, backupBytes);

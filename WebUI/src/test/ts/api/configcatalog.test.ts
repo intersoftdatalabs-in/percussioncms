@@ -19,6 +19,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   asConfigurationCatalogEntry,
   asConfigurationCatalogExport,
+  asConfigurationCatalogHistoryEntry,
+  asConfigurationCatalogHistoryList,
   asConfigurationCatalogImportResult,
   asConfigurationCatalogList,
   buildConfigurationCatalogExportJson,
@@ -34,6 +36,7 @@ import {
   getConfigurationCatalogEntry,
   importConfigurationCatalog,
   listConfigurationCatalog,
+  listConfigurationCatalogHistory,
   parseConfigurationCatalogImportJson,
   rollbackConfigurationCatalogEntry,
   updateConfigurationCatalogEntry,
@@ -215,6 +218,96 @@ describe("configcatalog api", () => {
       vi.fn(async () => jsonResponse({ message: "No backup available" }, 404)),
     );
     await expect(rollbackConfigurationCatalogEntry("bindPort")).rejects.toBeInstanceOf(
+      ConfigurationCatalogNotFoundError,
+    );
+  });
+
+  it("targeted rollback sends the backupId query param and maps 400 (#9121)", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ ...PORT_ENTRY, currentValue: "9992" }, 200));
+    vi.stubGlobal("fetch", fetchMock);
+    const entry = await rollbackConfigurationCatalogEntry(
+      "bindPort",
+      "server.properties.bak.20260101000000000",
+    );
+    expect(entry.currentValue).toBe("9992");
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain("/configcatalog/bindPort/rollback");
+    expect(url).toContain("backupId=server.properties.bak.20260101000000000");
+    expect(init.method).toBe("POST");
+
+    // Blank backupId keeps the latest-backup URL shape (no query string).
+    await rollbackConfigurationCatalogEntry("bindPort", "  ");
+    const blankUrl = String(fetchMock.mock.calls[1][0]);
+    expect(blankUrl).toContain("/configcatalog/bindPort/rollback");
+    expect(blankUrl).not.toContain("backupId=");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Invalid backupId '../x'" }, 400)),
+    );
+    await expect(
+      rollbackConfigurationCatalogEntry("bindPort", "../server.properties.bak.1"),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
+  });
+
+  it("history GETs /{key}/history, coerces diffs, and re-masks secret snapshots (#9121)", async () => {
+    const snapshot = {
+      key: "bindPort",
+      sourceFile: "server.properties",
+      backupId: "server.properties.bak.20260101000000000",
+      timestamp: "2026-01-01T00:00:00Z",
+      currentValue: "8080",
+      backupValue: "9992",
+      changed: true,
+      secret: false,
+      restartRequired: true,
+    };
+    const fetchMock = vi.fn(async () => jsonResponse([snapshot], 200));
+    vi.stubGlobal("fetch", fetchMock);
+    const history = await listConfigurationCatalogHistory("bindPort");
+    expect(history).toHaveLength(1);
+    expect(history[0].backupId).toBe("server.properties.bak.20260101000000000");
+    expect(history[0].timestamp).toBe("2026-01-01T00:00:00Z");
+    expect(history[0].currentValue).toBe("8080");
+    expect(history[0].backupValue).toBe("9992");
+    expect(history[0].changed).toBe(true);
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/configcatalog/bindPort/history");
+
+    // Wrapped roots and junk tolerate like the other list coercions.
+    expect(asConfigurationCatalogHistoryList({ ArrayList: [snapshot] })).toHaveLength(1);
+    expect(asConfigurationCatalogHistoryList(null)).toEqual([]);
+    expect(asConfigurationCatalogHistoryList({ nope: 1 })).toEqual([]);
+
+    // Secret snapshots are re-masked client-side even if the wire carried raw values.
+    const secretSnapshot = asConfigurationCatalogHistoryEntry({
+      ...snapshot,
+      key: "auth.mail.password",
+      secret: true,
+      currentValue: "raw-current-secret-9121",
+      backupValue: "raw-backup-secret-9121",
+    });
+    expect(secretSnapshot?.currentValue).toBe(CONFIG_CATALOG_MASKED_VALUE);
+    expect(secretSnapshot?.backupValue).toBe(CONFIG_CATALOG_MASKED_VALUE);
+    expect(JSON.stringify(secretSnapshot)).not.toContain("raw-current-secret-9121");
+    expect(JSON.stringify(secretSnapshot)).not.toContain("raw-backup-secret-9121");
+  });
+
+  it("history maps 403/404 and rejects a blank key (#9121)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin role required" }, 403)),
+    );
+    await expect(listConfigurationCatalogHistory("bindPort")).rejects.toBeInstanceOf(
+      ConfigurationCatalogForbiddenError,
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Configuration key not found" }, 404)),
+    );
+    await expect(listConfigurationCatalogHistory("no.such.key")).rejects.toBeInstanceOf(
+      ConfigurationCatalogNotFoundError,
+    );
+    await expect(listConfigurationCatalogHistory("  ")).rejects.toBeInstanceOf(
       ConfigurationCatalogNotFoundError,
     );
   });

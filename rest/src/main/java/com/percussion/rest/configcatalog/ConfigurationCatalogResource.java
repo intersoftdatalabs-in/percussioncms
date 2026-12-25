@@ -317,33 +317,90 @@ public class ConfigurationCatalogResource {
     }
   }
 
+  /**
+   * Timestamped backup history with masked key-level diffs (#9121). Admin only (stricter than the
+   * Admin-or-Designer read endpoints — snapshots can reveal past non-secret values): the adaptor
+   * runs the Admin check before any key lookup, so non-Admins always receive 403. Each entry
+   * carries the backup's {@code backupId} and timestamp plus the masked diff relative to rolling
+   * back to it ({@code currentValue} before, {@code backupValue} after).
+   */
+  @GET
+  @Path("/{key}/history")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List timestamped backup history (masked diffs) for a configuration key",
+      description =
+          "Admin only. Returns every managed backup of the source file backing the key,"
+              + " newest first, each with its backupId, ISO-8601 timestamp, and the masked"
+              + " key-level diff relative to rolling back to that snapshot (currentValue = live"
+              + " value before, backupValue = value stored in the backup). Secret values are"
+              + " always masked (******** or null), never raw. Read-only domain keys have no"
+              + " managed backups and return an empty list. Unknown keys are 404.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    array =
+                        @ArraySchema(
+                            schema =
+                                @Schema(
+                                    implementation = ConfigurationCatalogHistoryEntry.class)))),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Configuration key not in the catalog"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public List<ConfigurationCatalogHistoryEntry> getHistory(@PathParam("key") String key) {
+    try {
+      List<ConfigurationCatalogHistoryEntry> history = requireAdaptor().history(key);
+      if (history == null) {
+        throw new WebApplicationException("Configuration key not found", 404);
+      }
+      return history;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   @POST
   @Path("/{key}/rollback")
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(
-      summary = "Roll back the most recent backup for a configuration key's source file",
+      summary = "Roll back a configuration key's source file to a backup snapshot",
       description =
-          "Admin only. Restores the latest timestamped backup of the source file backing the"
-              + " key (the pre-rollback file is backed up first, so a rollback can be undone),"
-              + " audits the masked diff, and returns the entry after rollback. 404 when the"
-              + " key is unknown or no backup exists for its source file.",
+          "Admin only. Restores one timestamped backup of the source file backing the key"
+              + " (the pre-rollback file is backed up first, so a rollback can be undone),"
+              + " audits the masked diff, and returns the entry after rollback. The optional"
+              + " backupId query parameter selects a specific snapshot from"
+              + " GET /configcatalog/{key}/history; omitted/blank restores the latest backup"
+              + " (the #9062 behavior). Malformed backupIds (path traversal, separators,"
+              + " unrelated file names) are 400; well-formed but unknown backupIds and keys"
+              + " with no backup are 404.",
       responses = {
         @ApiResponse(
             responseCode = "200",
             description = "OK",
             content =
                 @Content(schema = @Schema(implementation = ConfigurationCatalogEntry.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid backupId (nothing restored)"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
-        @ApiResponse(responseCode = "404", description = "Unknown key or no backup available"),
+        @ApiResponse(responseCode = "404", description = "Unknown key or no such backup"),
         @ApiResponse(
             responseCode = "405",
             description = "Configuration key is read-only (log4j2.xml / perc-datasources)"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Rollback failed")
       })
-  public ConfigurationCatalogEntry rollbackEntry(@PathParam("key") String key) {
+  public ConfigurationCatalogEntry rollbackEntry(
+      @PathParam("key") String key, @QueryParam("backupId") String backupId) {
     try {
-      ConfigurationCatalogEntry rolledBack = requireAdaptor().rollback(key);
+      ConfigurationCatalogEntry rolledBack = requireAdaptor().rollback(key, backupId);
       if (rolledBack == null) {
         throw new WebApplicationException("Configuration key not found", 404);
       }

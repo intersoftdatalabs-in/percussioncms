@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, and backup/rollback, plus read-only logging (log4j2.xml) and datasource (perc-datasources) domains
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, plus read-only logging (log4j2.xml) and datasource (perc-datasources) domains
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -99,11 +99,43 @@ In the detail panel, set **New value** and choose **Save**:
 - **Roll back last change** restores the most recent backup of that source
   file. The pre-rollback file is backed up first, so a rollback can itself
   be undone by rolling back again. Note rollback is per source *file*: it
-  also reverts any other keys changed in that file after the backup.
+  also reverts any other keys changed in that file after the backup. To
+  restore an *older* snapshot instead of the latest, use **Backup history**
+  (next section).
 - After editing a *Restart required* key, the screen shows a
   **Restart required** banner listing the pending keys and marks those rows
   *Pending restart* until the CMS is restarted. Live-reload edits apply
   immediately and raise no banner.
+
+## Backup history, diff & targeted rollback (#9121)
+
+Choose **Backup history** in a key's detail panel to inspect every managed backup
+(`<file>.bak.<timestamp>`) of that key's source file before reverting anything:
+
+- The history panel lists snapshots **newest first** with the backup time, the backup
+  file name (its *backup ID*), and a masked key-level diff relative to rolling back to
+  that snapshot: the **current value (before rollback)** beside the **backup value
+  (after rollback)**, plus a *Changed* indicator. Snapshots whose value matches the
+  live value report *Changed: No*.
+- **Secrets stay masked in history too** — a secret snapshot shows `********` (or
+  *Not set*) in both diff cells, in the API response, and in the audit log; the
+  *Changed* flag still tells you whether the stored secret differs. There is no way
+  to read a past secret value back through the catalog.
+- **Roll back to this backup** on any row restores that specific snapshot. The
+  pre-rollback file is backed up first (a *safety backup*), so a targeted rollback
+  can itself be undone by rolling back again; the restore is atomic and audit-logged
+  with the masked old/new values. As with *Roll back last change*, the restore is
+  per source *file* — other keys in the same file also return to that snapshot's
+  values. Restart-required keys are flagged *Pending restart* afterwards.
+- History is **Admin only** (HTTP 403 for Designer callers) because snapshots can
+  reveal past non-secret values. Read-only domain entries (`log4j2.xml` /
+  `perc-datasources`) have no managed backups and show an empty history.
+- Backups are **retained per source file (20 snapshots)**; each new backup prunes
+  the oldest beyond that bound. Pruning only ever removes `<file>.bak.*` snapshots —
+  the active `server.properties` / `config.xml` file is never deleted. Backup IDs are
+  validated strictly against the managed backup directory: path-traversal attempts
+  (`../`, separators, absolute paths) are rejected with HTTP 400 and unknown backup
+  IDs with HTTP 404, and nothing is restored in either case.
 
 ## Exporting a redacted snapshot (#9068)
 
@@ -233,8 +265,9 @@ as before.
 
 ## Who can edit
 
-Saving and importing require the **Admin** role (HTTP 403 otherwise,
-enforced by the server on every write, rollback, and import). Browsing and
+Saving, importing, rolling back, and viewing backup history require the **Admin**
+role (HTTP 403 otherwise, enforced by the server on every write, rollback, import,
+and history request). Browsing and
 exporting remain Admin-or-Designer. Read-only domain entries (#9122) cannot
 be saved, rolled back, or changed by import at any role (HTTP 405 /
 `INVALID`); edit their source files directly.
@@ -297,9 +330,19 @@ REST (secrets masked in every response):
   return 405** with nothing written. For secret keys, `""` or `"********"`
   keeps the stored secret. The response entry carries `pendingRestart: true`
   for restart-required keys edited in the current server run.
+- `GET /services/configcatalog/{key}/history` — **Admin only** (#9121). Returns the
+  managed backups of the key's source file, newest first, each with `backupId`,
+  ISO-8601 `timestamp`, and the masked diff relative to rolling back to it
+  (`currentValue` = live value, `backupValue` = snapshot value, `changed`, `secret`,
+  `restartRequired`). Secret values are always `********` (or `null` when unset).
+  Unknown keys return 404; read-only keys return an empty list.
 - `POST /services/configcatalog/{key}/rollback` — **Admin only**; restores
   the latest `<file>.bak.<timestamp>` backup for the key's source file
-  (404 when no backup exists; **405 for read-only keys**).
+  (404 when no backup exists; **405 for read-only keys**). The optional
+  `?backupId=<backupId>` query parameter restores that specific history snapshot
+  instead (#9121); the pre-rollback file is backed up first and the restore is audited with
+  masked values. Malformed backupIds (path traversal, separators, unrelated file
+  names) return 400 with nothing restored; well-formed unknown backupIds return 404.
 - `POST /services/configcatalog/import` with
   `{ "schemaVersion": "1", "dryRun": true, "entries": [ { "key": "bindPort", "currentValue": "8080" } ] }`
   — **Admin only** (HTTP 403 before parsing for non-Admins; #9120). `entries` uses the redacted

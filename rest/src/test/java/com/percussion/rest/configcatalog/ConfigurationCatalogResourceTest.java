@@ -177,27 +177,117 @@ public class ConfigurationCatalogResourceTest {
   public void rollbackDelegatesAndReturnsEntry() {
     ConfigurationCatalogEntry expected = entry("bindPort");
     expected.setCurrentValue("9992");
-    when(adaptor.rollback("bindPort")).thenReturn(expected);
-    ConfigurationCatalogEntry out = resource.rollbackEntry("bindPort");
+    when(adaptor.rollback("bindPort", null)).thenReturn(expected);
+    ConfigurationCatalogEntry out = resource.rollbackEntry("bindPort", null);
     assertEquals("9992", out.getCurrentValue());
-    verify(adaptor).rollback("bindPort");
+    verify(adaptor).rollback("bindPort", null);
   }
 
   @Test
   public void rollbackUnknownKeyIs404() {
-    when(adaptor.rollback("no.such.key")).thenReturn(null);
+    when(adaptor.rollback("no.such.key", null)).thenReturn(null);
     WebApplicationException ex =
-        assertThrows(WebApplicationException.class, () -> resource.rollbackEntry("no.such.key"));
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.rollbackEntry("no.such.key", null));
     assertEquals(404, ex.getResponse().getStatus());
   }
 
   @Test
   public void rollbackWithoutBackupIs404() {
-    when(adaptor.rollback("bindPort"))
+    when(adaptor.rollback("bindPort", null))
         .thenThrow(new WebApplicationException("No backup available", 404));
     WebApplicationException ex =
-        assertThrows(WebApplicationException.class, () -> resource.rollbackEntry("bindPort"));
+        assertThrows(
+            WebApplicationException.class, () -> resource.rollbackEntry("bindPort", null));
     assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void rollbackWithQueryBackupIdDelegatesTargetedRestore() {
+    ConfigurationCatalogEntry expected = entry("bindPort");
+    expected.setCurrentValue("9992");
+    when(adaptor.rollback("bindPort", "server.properties.bak.20260101000000000"))
+        .thenReturn(expected);
+    ConfigurationCatalogEntry out =
+        resource.rollbackEntry("bindPort", "server.properties.bak.20260101000000000");
+    assertEquals("9992", out.getCurrentValue());
+    verify(adaptor).rollback("bindPort", "server.properties.bak.20260101000000000");
+  }
+
+  @Test
+  public void rollbackBlankBackupIdDelegatesToLatest() {
+    // A blank backupId keeps the #9062 latest-backup behavior in the adaptor.
+    ConfigurationCatalogEntry expected = entry("bindPort");
+    when(adaptor.rollback("bindPort", "  ")).thenReturn(expected);
+    resource.rollbackEntry("bindPort", "  ");
+    verify(adaptor).rollback("bindPort", "  ");
+  }
+
+  @Test
+  public void rollbackInvalidBackupIdIs400() {
+    when(adaptor.rollback("bindPort", "../server.properties.bak.1"))
+        .thenThrow(new IllegalArgumentException("Invalid backupId '../server.properties.bak.1'"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.rollbackEntry("bindPort", "../server.properties.bak.1"));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void rollbackUnknownBackupIdIs404() {
+    when(adaptor.rollback("bindPort", "server.properties.bak.999"))
+        .thenThrow(new WebApplicationException("Backup not found", 404));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.rollbackEntry("bindPort", "server.properties.bak.999"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void historyDelegatesAndReturnsMaskedSnapshots() {
+    ConfigurationCatalogHistoryEntry snapshot = new ConfigurationCatalogHistoryEntry();
+    snapshot.setKey("auth.mail.password");
+    snapshot.setSourceFile("server.properties");
+    snapshot.setBackupId("server.properties.bak.20260101000000000");
+    snapshot.setTimestamp("2026-01-01T00:00:00Z");
+    snapshot.setCurrentValue("********");
+    snapshot.setBackupValue("********");
+    snapshot.setChanged(true);
+    snapshot.setSecret(true);
+    when(adaptor.history("auth.mail.password")).thenReturn(List.of(snapshot));
+    List<ConfigurationCatalogHistoryEntry> out = resource.getHistory("auth.mail.password");
+    assertEquals(1, out.size());
+    assertEquals("server.properties.bak.20260101000000000", out.get(0).getBackupId());
+    assertEquals("********", out.get(0).getBackupValue());
+    assertEquals(Boolean.TRUE, out.get(0).getChanged());
+    verify(adaptor).history("auth.mail.password");
+  }
+
+  @Test
+  public void historyUnknownKeyIs404() {
+    when(adaptor.history("no.such.key")).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getHistory("no.such.key"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void historyEmptyListPassesThrough() {
+    when(adaptor.history("bindPort")).thenReturn(List.of());
+    assertTrue(resource.getHistory("bindPort").isEmpty());
+  }
+
+  @Test
+  public void historyForbiddenPassesThrough403() {
+    // Admin-only history: the adaptor rejects non-Admins before any lookup.
+    when(adaptor.history("bindPort"))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getHistory("bindPort"));
+    assertEquals(403, ex.getResponse().getStatus());
   }
 
   @Test
@@ -370,5 +460,14 @@ public class ConfigurationCatalogResourceTest {
         assertThrows(
             WebApplicationException.class, () -> unconfigured.importCatalog(null));
     assertEquals(503, importEx.getResponse().getStatus());
+    WebApplicationException historyEx =
+        assertThrows(
+            WebApplicationException.class, () -> unconfigured.getHistory("bindPort"));
+    assertEquals(503, historyEx.getResponse().getStatus());
+    WebApplicationException rollbackEx =
+        assertThrows(
+            WebApplicationException.class,
+            () -> unconfigured.rollbackEntry("bindPort", null));
+    assertEquals(503, rollbackEx.getResponse().getStatus());
   }
 }

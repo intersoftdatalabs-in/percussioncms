@@ -678,4 +678,21 @@ export const ADMIN_MSG = {
   CONFIG_READ_ONLY_HINT:
     "perc.ui.admin.configcatalog@Read-only — discovered from {0}; edit that file and restart to change this value.",
   CONFIG_FIELD_READ_ONLY: "perc.ui.admin.configcatalog@Read-only",
+  CONFIG_HISTORY: "perc.ui.admin.configcatalog@Backup history",
+  CONFIG_HISTORY_LOADING: "perc.ui.admin.configcatalog@Loading backup history...",
+  CONFIG_HISTORY_EMPTY:
+    "perc.ui.admin.configcatalog@No backups available for this configuration file.",
+  CONFIG_HISTORY_ERROR: "perc.ui.admin.configcatalog@Failed to load backup history.",
+  CONFIG_HISTORY_TIMESTAMP: "perc.ui.admin.configcatalog@Backup time",
+  CONFIG_HISTORY_BACKUP_ID: "perc.ui.admin.configcatalog@Backup",
+  CONFIG_HISTORY_BEFORE:
+    "perc.ui.admin.configcatalog@Current value (before rollback)",
+  CONFIG_HISTORY_AFTER:
+    "perc.ui.admin.configcatalog@Backup value (after rollback)",
+  CONFIG_HISTORY_CHANGED: "perc.ui.admin.configcatalog@Changed",
+  CONFIG_HISTORY_ROLLBACK:
+    "perc.ui.admin.configcatalog@Roll back to this backup",
+  CONFIG_HISTORY_ROLLBACKING: "perc.ui.admin.configcatalog@Rolling back...",
+  CONFIG_HISTORY_ROLLBACK_OK:
+    "perc.ui.admin.configcatalog@Rolled back to the selected backup.",
 } as const;

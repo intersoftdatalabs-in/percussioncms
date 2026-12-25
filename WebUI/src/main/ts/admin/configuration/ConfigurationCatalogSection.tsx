@@ -24,10 +24,12 @@ import {
   getConfigurationCatalogEntry,
   importConfigurationCatalog,
   listConfigurationCatalog,
+  listConfigurationCatalogHistory,
   parseConfigurationCatalogImportJson,
   rollbackConfigurationCatalogEntry,
   updateConfigurationCatalogEntry,
   type ConfigurationCatalogEntry,
+  type ConfigurationCatalogHistoryEntry,
   type ConfigurationCatalogImportResult,
 } from "../../api/configcatalog";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
@@ -163,6 +165,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [editValue, setEditValue] = useState("");
   const [saving, setSaving] = useState(false);
   const [rollingBack, setRollingBack] = useState(false);
+  // Backup history / diff panel (#9121): snapshots of the selected key's source file.
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyEntries, setHistoryEntries] = useState<ConfigurationCatalogHistoryEntry[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [rollingBackId, setRollingBackId] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [editSuccess, setEditSuccess] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -226,28 +234,40 @@ export const ConfigurationCatalogSection: React.FC = () => {
     [entries, modifiedOnly, visibility],
   );
 
-  const inspect = useCallback(async (key: string) => {
-    setDetailLoading(true);
-    setDetailError(null);
-    try {
-      const detail = await getConfigurationCatalogEntry(key);
-      setSelected(detail);
-      setEditValue(initialEditValue(detail));
-      setEditError(null);
-      setEditSuccess(null);
-    } catch (err) {
-      if (isSessionRedirectError(err)) {
-        return;
-      }
-      if (err instanceof ConfigurationCatalogForbiddenError) {
-        setForbidden(true);
-      } else {
-        setDetailError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
-      }
-    } finally {
-      setDetailLoading(false);
-    }
+  const resetHistory = useCallback(() => {
+    setHistoryOpen(false);
+    setHistoryEntries([]);
+    setHistoryLoading(false);
+    setHistoryError(null);
+    setRollingBackId(null);
   }, []);
+
+  const inspect = useCallback(
+    async (key: string) => {
+      setDetailLoading(true);
+      setDetailError(null);
+      resetHistory();
+      try {
+        const detail = await getConfigurationCatalogEntry(key);
+        setSelected(detail);
+        setEditValue(initialEditValue(detail));
+        setEditError(null);
+        setEditSuccess(null);
+      } catch (err) {
+        if (isSessionRedirectError(err)) {
+          return;
+        }
+        if (err instanceof ConfigurationCatalogForbiddenError) {
+          setForbidden(true);
+        } else {
+          setDetailError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+        }
+      } finally {
+        setDetailLoading(false);
+      }
+    },
+    [resetHistory],
+  );
 
   const applyUpdatedEntry = useCallback((updated: ConfigurationCatalogEntry) => {
     setSelected(updated);
@@ -277,6 +297,42 @@ export const ConfigurationCatalogSection: React.FC = () => {
     }
   }, []);
 
+  // Backup history load (#9121): Admin-only server-side; failures surface inline in the
+  // history panel and never blank the browsable catalog.
+  const loadHistoryFor = useCallback(async (key: string) => {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const entries = await listConfigurationCatalogHistory(key);
+      setHistoryEntries(entries);
+      return entries;
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return undefined;
+      }
+      setHistoryEntries([]);
+      if (err instanceof ConfigurationCatalogForbiddenError) {
+        setHistoryError(message(ADMIN_MSG.CONFIG_EDIT_FORBIDDEN));
+      } else {
+        setHistoryError(formatApiError(err, message(ADMIN_MSG.CONFIG_HISTORY_ERROR)));
+      }
+      return undefined;
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  const toggleHistory = useCallback(() => {
+    if (historyOpen) {
+      setHistoryOpen(false);
+      return;
+    }
+    setHistoryOpen(true);
+    if (selected?.key) {
+      void loadHistoryFor(selected.key);
+    }
+  }, [historyOpen, selected, loadHistoryFor]);
+
   const saveEdit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
@@ -290,13 +346,16 @@ export const ConfigurationCatalogSection: React.FC = () => {
         const updated = await updateConfigurationCatalogEntry(selected.key, editValue);
         applyUpdatedEntry(updated);
         setEditSuccess(message(ADMIN_MSG.CONFIG_SAVE_OK));
+        if (historyOpen) {
+          void loadHistoryFor(updated.key ?? selected.key);
+        }
       } catch (err) {
         handleEditFailure(err);
       } finally {
         setSaving(false);
       }
     },
-    [selected, editValue, applyUpdatedEntry, handleEditFailure],
+    [selected, editValue, applyUpdatedEntry, handleEditFailure, historyOpen, loadHistoryFor],
   );
 
   // Redacted export (#9068): server filters only (q/category/sourceFile) — the client-side
@@ -453,12 +512,39 @@ export const ConfigurationCatalogSection: React.FC = () => {
       const updated = await rollbackConfigurationCatalogEntry(selected.key);
       applyUpdatedEntry(updated);
       setEditSuccess(message(ADMIN_MSG.CONFIG_ROLLBACK_OK));
+      if (historyOpen) {
+        void loadHistoryFor(updated.key ?? selected.key);
+      }
     } catch (err) {
       handleEditFailure(err);
     } finally {
       setRollingBack(false);
     }
-  }, [selected, applyUpdatedEntry, handleEditFailure]);
+  }, [selected, applyUpdatedEntry, handleEditFailure, historyOpen, loadHistoryFor]);
+
+  // Targeted rollback to one history snapshot (#9121): the server takes a safety backup of
+  // the pre-rollback file first, so this action can itself be undone by rolling back again.
+  const rollbackToBackup = useCallback(
+    async (entry: ConfigurationCatalogHistoryEntry) => {
+      if (!selected?.key || selected.readOnly || !entry.backupId) {
+        return;
+      }
+      setRollingBackId(entry.backupId);
+      setEditError(null);
+      setEditSuccess(null);
+      try {
+        const updated = await rollbackConfigurationCatalogEntry(selected.key, entry.backupId);
+        applyUpdatedEntry(updated);
+        setEditSuccess(message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACK_OK));
+        await loadHistoryFor(updated.key ?? selected.key);
+      } catch (err) {
+        handleEditFailure(err);
+      } finally {
+        setRollingBackId(null);
+      }
+    },
+    [selected, applyUpdatedEntry, handleEditFailure, loadHistoryFor],
+  );
 
   if (forbidden) {
     return (
@@ -1024,7 +1110,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
               type="button"
               data-testid="config-detail-close"
               style={buttonStyle}
-              onClick={() => setSelected(null)}
+              onClick={() => {
+                setSelected(null);
+                resetHistory();
+              }}
             >
               {message(ADMIN_MSG.CONFIG_DETAIL_CLOSE)}
             </button>
@@ -1160,7 +1249,92 @@ export const ConfigurationCatalogSection: React.FC = () => {
                 ? message(ADMIN_MSG.CONFIG_ROLLING_BACK)
                 : message(ADMIN_MSG.CONFIG_ROLLBACK)}
             </button>
+            <button
+              type="button"
+              data-testid="config-history-button"
+              style={buttonStyle}
+              disabled={historyLoading || selected.readOnly}
+              onClick={toggleHistory}
+            >
+              {historyLoading
+                ? message(ADMIN_MSG.CONFIG_HISTORY_LOADING)
+                : message(ADMIN_MSG.CONFIG_HISTORY)}
+            </button>
           </form>
+          {historyOpen && (
+            <div data-testid="config-history-panel" style={{ marginTop: 16 }}>
+              <h4 style={{ margin: "0 0 8px" }}>{message(ADMIN_MSG.CONFIG_HISTORY)}</h4>
+              {historyLoading && (
+                <p data-testid="config-history-loading" style={{ color: "#475569" }}>
+                  {message(ADMIN_MSG.CONFIG_HISTORY_LOADING)}
+                </p>
+              )}
+              {historyError && (
+                <p role="alert" data-testid="config-history-error" style={{ color: "#b91c1c" }}>
+                  {historyError}
+                </p>
+              )}
+              {!historyLoading && !historyError && historyEntries.length === 0 && (
+                <p data-testid="config-history-empty" style={{ color: "#475569" }}>
+                  {message(ADMIN_MSG.CONFIG_HISTORY_EMPTY)}
+                </p>
+              )}
+              {!historyLoading && historyEntries.length > 0 && (
+                <table
+                  data-testid="config-history-table"
+                  style={{ borderCollapse: "collapse", width: "100%" }}
+                >
+                  <thead>
+                    <tr>
+                      <th style={thStyle}>{message(ADMIN_MSG.CONFIG_HISTORY_TIMESTAMP)}</th>
+                      <th style={thStyle}>{message(ADMIN_MSG.CONFIG_HISTORY_BACKUP_ID)}</th>
+                      <th style={thStyle}>{message(ADMIN_MSG.CONFIG_HISTORY_BEFORE)}</th>
+                      <th style={thStyle}>{message(ADMIN_MSG.CONFIG_HISTORY_AFTER)}</th>
+                      <th style={thStyle}>{message(ADMIN_MSG.CONFIG_HISTORY_CHANGED)}</th>
+                      <th style={thStyle}>{""}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {historyEntries.map((entry, index) => {
+                      const rowId = entry.backupId ?? `history-${index}`;
+                      return (
+                        <tr key={rowId} data-testid={`config-history-row-${rowId}`}>
+                          <td style={tdStyle}>{entry.timestamp ?? ""}</td>
+                          <td style={tdStyle}>{entry.backupId ?? ""}</td>
+                          <td data-testid={`config-history-current-${rowId}`} style={tdStyle}>
+                            {displayValue(selected, entry.currentValue)}
+                          </td>
+                          <td data-testid={`config-history-backup-${rowId}`} style={tdStyle}>
+                            {displayValue(selected, entry.backupValue)}
+                          </td>
+                          <td style={tdStyle}>{yesNo(entry.changed)}</td>
+                          <td style={tdStyle}>
+                            <button
+                              type="button"
+                              data-testid={`config-history-rollback-${rowId}`}
+                              style={buttonStyle}
+                              disabled={
+                                rollingBack ||
+                                rollingBackId != null ||
+                                saving ||
+                                !entry.backupId ||
+                                selected.readOnly
+                              }
+                              onClick={() => void rollbackToBackup(entry)}
+                            >
+                              {rollingBackId === entry.backupId
+                                ? message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACKING)
+                                : message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACK)}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
           {editError && (
             <p role="alert" data-testid="config-edit-error" style={{ color: "#b91c1c" }}>
               {editError}

@@ -99,4 +99,34 @@ public interface IConfigurationCatalogAdaptor {
    *     catalog
    */
   ConfigurationCatalogEntry rollback(String key);
+
+  /**
+   * Timestamped backup history for the source file backing {@code key} (#9121). Admin role
+   * required (stricter than reads — backup snapshots can reveal past non-secret values). Each
+   * entry carries the masked before/after diff relative to rolling back to that snapshot:
+   * {@code currentValue} is the live value and {@code backupValue} is the value stored in the
+   * backup. Entries are newest-first. Read-only domain keys have no managed backups and return
+   * an empty list.
+   *
+   * @param key exact catalog key
+   * @return history entries (secrets always masked), never {@code null}; or {@code null} when the
+   *     key is not in the catalog
+   */
+  List<ConfigurationCatalogHistoryEntry> history(String key);
+
+  /**
+   * Restore a specific backup of the source file backing {@code key} (#9121). A {@code null} or
+   * blank {@code backupId} restores the latest backup (the #9062 behavior). A supplied {@code
+   * backupId} must be a managed backup file name from {@link #history(String)} — path-traversal
+   * shapes are rejected with {@link IllegalArgumentException} (400 at the resource) and unknown
+   * well-formed IDs with 404. The pre-rollback file is backed up first (a safety backup, subject
+   * to the same retention bound), the restore is atomic, and the action is audit-logged with
+   * masked old/new values. Admin role required.
+   *
+   * @param key exact catalog key
+   * @param backupId managed backup file name, or {@code null}/blank for the latest backup
+   * @return the entry after rollback (secret masked), or {@code null} when the key is not in the
+   *     catalog
+   */
+  ConfigurationCatalogEntry rollback(String key, String backupId);
 }
