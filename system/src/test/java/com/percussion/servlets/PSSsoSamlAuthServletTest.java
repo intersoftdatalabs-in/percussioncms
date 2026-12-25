@@ -517,6 +517,37 @@ class PSSsoSamlAuthServletTest {
   }
 
   @Test
+  void sloReturnTargetRejectsEncodedBackslashAndControlObfuscation() {
+    // Browsers/URL parsers normalize backslashes, strip tab/LF, and decode %XX, so
+    // spellings that only look internal to a startsWith("//") check can still pivot
+    // off-origin (alert #2128). Every obfuscated form must fail closed to /login.
+    String[] hostile = {
+      "//evil.example.com/phish",
+      "/\\evil.example.com/phish",
+      "/%5cevil.example.com/phish",
+      "/%2f%2fevil.example.com/phish",
+      "%2f%2fevil.example.com/phish",
+      "/\t//evil.example.com/phish",
+      "/%09/evil.example.com/phish",
+      "/%2e%2e/secret",
+      "https://evil.example.com/phish"
+    };
+    for (String candidate : hostile) {
+      MockHttpServletRequest req = request("GET", "/saml/corp/slo");
+      req.setParameter("RelayState", candidate);
+      assertEquals(
+          "/login",
+          PSSsoSamlAuthServlet.resolveSloReturnTarget(req),
+          "hostile RelayState must fail closed: " + candidate);
+    }
+
+    MockHttpServletRequest internal = request("GET", "/saml/corp/slo");
+    internal.setParameter("RelayState", "/cm/app/spa.jsp?entry=profile");
+    assertEquals(
+        "/cm/app/spa.jsp?entry=profile", PSSsoSamlAuthServlet.resolveSloReturnTarget(internal));
+  }
+
+  @Test
   void providerIdParsingRejectsTraversalAndBadSuffixes() {
     assertEquals("corp", PSSsoSamlAuthServlet.providerIdFromPath("/saml/corp/metadata", "/metadata"));
     assertEquals(null, PSSsoSamlAuthServlet.providerIdFromPath("/saml/../metadata", "/metadata"));

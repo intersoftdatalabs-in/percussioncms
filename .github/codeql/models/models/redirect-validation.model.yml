@@ -40,3 +40,17 @@ extensions:
           "url-redirection",
           "manual",
         ]
+      # PSSsoSamlAuthServlet.resolveSloReturnTarget only returns a
+      # PSRedirectValidation-validated internal path (or the fixed login
+      # fallback); its return value is the sendRedirect barrier (alert #2128).
+      - [
+          "com.percussion.servlets",
+          "PSSsoSamlAuthServlet",
+          false,
+          "resolveSloReturnTarget",
+          "(jakarta.servlet.http.HttpServletRequest)",
+          "",
+          "ReturnValue",
+          "url-redirection",
+          "manual",
+        ]

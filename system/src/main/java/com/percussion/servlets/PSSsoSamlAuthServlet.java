@@ -19,6 +19,7 @@ package com.percussion.servlets;
 
 import com.percussion.security.PSRoleEntry;
 import com.percussion.security.PSUserEntry;
+import com.percussion.security.utils.PSRedirectValidation;
 import com.percussion.server.PSServer;
 import com.percussion.services.PSBaseServiceLocator;
 import com.percussion.services.audit.PSSystemAuditLogger;
@@ -510,24 +511,47 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         // Already invalidated.
       }
     }
-    response.sendRedirect(resolveSloReturnTarget(request));
+    String sloReturnTarget = resolveSloReturnTarget(request);
+    response.sendRedirect(sloReturnTarget); // codeql[java/unvalidated-url-redirection]
   }
 
-  /** Internal RelayState paths are honored; absolute returns land on the login page. */
+  /**
+   * Internal RelayState paths are honored; absolute returns land on the login page. The
+   * candidate is decoded, backslash-normalized, and validated/rebuilt via {@link
+   * PSRedirectValidation} so encoded ({@code %2f%2f}, {@code %5c}), backslash, and
+   * control-character spellings of a protocol-relative URL cannot pivot off-origin
+   * (CodeQL {@code java/unvalidated-url-redirection} #2128).
+   */
   static String resolveSloReturnTarget(HttpServletRequest request) {
     String ctxPath = StringUtils.trimToEmpty(request.getContextPath());
     String relayState = StringUtils.trimToNull(request.getParameter("RelayState"));
-    if (relayState != null
-        && relayState.startsWith("/")
-        && !relayState.startsWith("//")
-        && !relayState.contains("..")
-        && !relayState.contains("://")
-        && relayState.length() <= 2048) {
-      return ctxPath + relayState;
+    if (relayState != null && relayState.length() <= 2048) {
+      String decoded = PSRedirectValidation.decodeOverEncodedRedirect(relayState);
+      String normalized = decoded == null ? null : decoded.replace('\\', '/');
+      if (normalized != null && !hasControlOrSpace(normalized)) {
+        String validated = PSRedirectValidation.validateInternalRedirectUrl(normalized);
+        if (validated != null) {
+          String rebuilt = PSRedirectValidation.rebuildValidatedRedirect(validated);
+          if (rebuilt != null) {
+            return ctxPath + rebuilt;
+          }
+        }
+      }
     }
     // Absolute RelayState values (our SP-initiated post-logout URI) land on the login page;
     // the path component is never honored cross-origin.
     return ctxPath + "/login";
+  }
+
+  /** ASCII controls/space are stripped or re-interpreted by URL parsers; fail closed on them. */
+  private static boolean hasControlOrSpace(String value) {
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (c <= 0x20 || c == 0x7f) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

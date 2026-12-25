@@ -364,12 +364,18 @@ query-filters:
       paths:
         - "system/src/main/java/com/percussion/servlets/PSSecurityFilter.java"
         - "system/src/main/java/com/percussion/servlets/PSLoginServlet.java"
+        - "system/src/main/java/com/percussion/servlets/PSSsoSamlAuthServlet.java"
+        - "**/servlets/PSSsoSamlAuthServlet.java"
       reason: >-
         Documented residuals after T051 structural redirect hardening (alerts
         #645-#647, #1763/#1766, re-opens #1904/#1905). PSSecurityFilter.sendValidatedRedirect
         and PSLoginServlet.resolveSafePostLoginRedirect only sendRedirect after
         PSRedirectValidation (internal path / host allow-list) and
         rebuildValidatedRedirect. Tests: PSRedirectValidationTest, PSLoginServletTest.
+        PSSsoSamlAuthServlet.resolveSloReturnTarget (alert #2128) now decodes,
+        backslash-normalizes, rejects control/space, then validates and rebuilds via
+        PSRedirectValidation with a fixed login fallback; model-pack ReturnValue
+        barrier added. Tests: PSSsoSamlAuthServletTest.
         CodeQL does not model custom redirect validators as barriers when local
         model packs cannot be loaded by GHA.
   # --- High java/sql-injection residuals (SecureStringUtils barriers not
