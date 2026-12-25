@@ -100,6 +100,11 @@ import type { PSPathItem, PSPagedResult } from "../api/contentExplorer/types";
 import { MKD_LANG_IGNORE_ATTR } from "../i18n/mkdLangIgnore";
 import { SimpleCatalogTable } from "../components/CatalogTable";
 import { explorerSiteDisplayName } from "./sitePath";
+import {
+  SHARED_ASSET_DRAG_MIME,
+  serializeSharedAssetDrag,
+  sharedAssetDragPayloadForItem,
+} from "../contentBrowser/sharedAssetDrag";
 
 /**
  * Public display-format column contract. Maps to the live
@@ -2261,6 +2266,21 @@ export function DetailList({
                   });
                   e.dataTransfer.setData(mime, payload);
                   e.dataTransfer.setData("text/plain", payload);
+                  // Shared-asset placement (spec 998 T020 / #8969): a row under
+                  // the CMS Assets root additionally carries the placement
+                  // payload assembly regions accept on drop. Other rows and
+                  // folders carry nothing extra.
+                  const sharedAssetPayload = sharedAssetDragPayloadForItem(item);
+                  if (sharedAssetPayload != null) {
+                    try {
+                      e.dataTransfer.setData(
+                        SHARED_ASSET_DRAG_MIME,
+                        serializeSharedAssetDrag(sharedAssetPayload),
+                      );
+                    } catch {
+                      /* ignore */
+                    }
+                  }
                   e.dataTransfer.effectAllowed = "copyMove";
                 },
               onDragOver: folderish && (onDropItems || onDropFiles)

@@ -218,4 +218,37 @@ export const ASSEMBLY_MSG = {
    * perc.ui.assembly@ key while the assembly TMX backfill is separate.
    */
   METADATA_PANEL_TOGGLE: "perc.ui.webmgt.pageeditor.menu@Metadata",
+  /**
+   * Widget asset scope actions (spec 998 Phase 4, T018–T020 / #8969).
+   * The Promote label reuses the cataloged editor key (full ship-matrix
+   * translations) so this slice adds no duplicate; the remaining new
+   * keys ship with full 21-locale segments in CmsUi.tmx.
+   */
+  ASSET_SCOPE_SHARED: "perc.ui.assembly@Shared asset",
+  ASSET_SCOPE_LOCAL: "perc.ui.assembly@Local asset",
+  ASSET_PROMOTE: "perc.ui.editor@Promote",
+  ASSET_PROMOTE_NAME_LABEL: "perc.ui.assembly@Shared asset name",
+  ASSET_PROMOTE_FOLDER_LABEL: "perc.ui.assembly@Shared asset folder",
+  ASSET_PROMOTE_CONFIRM: "perc.ui.assembly@Promote to shared",
+  ASSET_DETACH: "perc.ui.assembly@Detach to local",
+  ASSET_USAGE: "perc.ui.assembly@Usage",
+  ASSET_USAGE_PAGES: "perc.ui.assembly@Used on pages",
+  ASSET_USAGE_TEMPLATES: "perc.ui.assembly@Used on templates",
+  ASSET_USAGE_NONE: "perc.ui.assembly@No other usage found.",
+  ASSET_USAGE_SHARED_WARNING:
+    "perc.ui.assembly@This shared asset is used elsewhere. Editing it affects every page that uses it.",
+  ASSET_USAGE_FAILED: "perc.ui.assembly@Could not load asset usage.",
+  ASSET_USAGE_LOADING: "perc.ui.assembly@Loading asset usage…",
+  ASSET_PROMOTED: "perc.ui.assembly@Asset promoted to shared.",
+  ASSET_PROMOTE_FAILED: "perc.ui.assembly@Could not promote the asset to shared.",
+  ASSET_DETACHED: "perc.ui.assembly@Asset detached to a local copy.",
+  ASSET_DETACH_FAILED: "perc.ui.assembly@Could not detach the asset to local.",
+  ASSET_CHANGE_LAYOUT_DIRTY:
+    "perc.ui.assembly@Save or discard your layout edits before changing asset scope.",
+  ASSET_BROWSE_BUTTON: "perc.ui.assembly@Browse shared assets",
+  ASSET_BROWSE_TITLE: "perc.ui.assembly@Place shared asset",
+  ASSET_PLACED: "perc.ui.assembly@Shared asset placed in region.",
+  ASSET_PLACE_FAILED:
+    "perc.ui.assembly@That shared asset cannot be placed in this region.",
+  ASSET_DROP_HINT: "perc.ui.assembly@Drop a shared asset here",
 };

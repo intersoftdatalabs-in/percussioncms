@@ -20,6 +20,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AssemblyHost, type PageOverrideContext } from "../../../main/ts/assembly/AssemblyHost";
 import type { PageWire } from "../../../main/ts/api/pages/pagesApi";
+import { SHARED_ASSET_DRAG_MIME } from "../../../main/ts/contentBrowser/sharedAssetDrag";
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
 import type { ContentTypeFieldSummary } from "../../../main/ts/api/developer/types";
 
@@ -453,5 +454,153 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
         ?.find((region) => region.name === "Main")
         ?.widgets.map((widget) => widget.name),
     ).toEqual(["Text", "Hero", "LockedPromo"]);
+  });
+
+  it("shows shared/local badges and runs promote, usage, and detach (#8969 T018-T019)", async () => {
+    const assetPage = pageDocument();
+    const main = assetPage.body?.find((region) => region.name === "Main");
+    if (main) {
+      main.widgets[0] = {
+        id: "w2",
+        name: "Hero",
+        type: "hero",
+        editable: true,
+        scope: "local",
+        asset: { fields: [{ name: "text", value: "hi" }] },
+      };
+      main.widgets[1] = {
+        id: "w3",
+        name: "Text",
+        type: "text",
+        editable: true,
+        scope: "shared",
+        asset: { id: "99", name: "shared-text", folderPath: "Assets/SiteA" },
+      };
+    }
+    const promoteWidgetAsset = vi
+      .fn()
+      .mockResolvedValue({ assetId: "99", scope: "shared" });
+    const detachWidgetAsset = vi
+      .fn()
+      .mockResolvedValue({ assetId: "100", scope: "local" });
+    const loadWidgetAssetUsage = vi.fn().mockResolvedValue({
+      assetId: "99",
+      scope: "shared",
+      usageCount: 2,
+      referencingPages: ["Home"],
+      referencingTemplates: [],
+    });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadPageOverrides: vi.fn().mockResolvedValue({ page: assetPage, theme: "perc-default" }),
+        promoteWidgetAsset,
+        detachWidgetAsset,
+        loadWidgetAssetUsage,
+      }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    // Badges derive from the wire scope; the asset-less locked widget has none.
+    expect(
+      screen.getByTestId("assembly-region-widget-asset-scope-Main-0").textContent,
+    ).toMatch(/Local asset/);
+    expect(
+      screen.getByTestId("assembly-region-widget-asset-scope-Main-0").getAttribute("data-scope"),
+    ).toBe("local");
+    expect(
+      screen.getByTestId("assembly-region-widget-asset-scope-Main-1").textContent,
+    ).toMatch(/Shared asset/);
+    expect(screen.queryByTestId("assembly-region-widget-asset-scope-Main-2")).toBeNull();
+
+    // Promote: form defaults to the widget name + Assets/<site>, confirm calls the seam.
+    fireEvent.click(screen.getByTestId("assembly-region-widget-asset-promote-Main-0"));
+    const nameInput = screen.getByTestId(
+      "assembly-region-widget-asset-promote-name-Main-0",
+    ) as HTMLInputElement;
+    const folderInput = screen.getByTestId(
+      "assembly-region-widget-asset-promote-folder-Main-0",
+    ) as HTMLInputElement;
+    expect(nameInput.value).toBe("Hero");
+    expect(folderInput.value).toBe("Assets/SiteA");
+    fireEvent.change(nameInput, { target: { value: "shared-hero" } });
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-asset-promote-confirm-Main-0"),
+    );
+    await waitFor(() => {
+      expect(promoteWidgetAsset).toHaveBeenCalledWith(42, "w2", {
+        widgetType: "hero",
+        name: "shared-hero",
+        folderPath: "Assets/SiteA",
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-layout-override-notice").textContent).toMatch(
+        /promoted/i,
+      );
+    });
+
+    // Usage drawer: shared asset used elsewhere warns about impact.
+    fireEvent.click(screen.getByTestId("assembly-region-widget-asset-usage-Main-1"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-asset-usage-panel-Main-1").textContent,
+      ).toMatch(/Home/);
+    });
+    expect(loadWidgetAssetUsage).toHaveBeenCalledWith(42, "w3");
+    expect(
+      screen.getByTestId("assembly-region-widget-asset-usage-panel-Main-1").textContent,
+    ).toMatch(/used elsewhere/i);
+
+    // Detach: shared widget copies to local through the seam.
+    fireEvent.click(screen.getByTestId("assembly-region-widget-asset-detach-Main-1"));
+    await waitFor(() => {
+      expect(detachWidgetAsset).toHaveBeenCalledWith(42, "w3", "text");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-layout-override-notice").textContent).toMatch(
+        /detached/i,
+      );
+    });
+  });
+
+  it("places a dropped shared asset into an unlocked region (#8969 T020)", async () => {
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadLayoutWidgets: vi.fn().mockResolvedValue([
+          { id: "img-def", name: "Image", type: "image" },
+        ]),
+      }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    const payload = JSON.stringify({
+      assetId: "99-101-5",
+      assetPath: "Assets/SiteA/hero.jpg",
+      name: "hero.jpg",
+      type: "percImageAsset",
+    });
+    fireEvent.drop(screen.getByTestId("assembly-region-Main"), {
+      dataTransfer: {
+        types: [SHARED_ASSET_DRAG_MIME],
+        getData: () => payload,
+        files: [],
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-region-widget-Main-3").textContent).toMatch(
+        /hero\.jpg/,
+      );
+    });
+    expect(
+      screen.getByTestId("assembly-region-widget-asset-scope-Main-3").getAttribute("data-scope"),
+    ).toBe("shared");
+    expect(screen.getByTestId("assembly-layout-override-notice").textContent).toMatch(
+      /placed/i,
+    );
   });
 });

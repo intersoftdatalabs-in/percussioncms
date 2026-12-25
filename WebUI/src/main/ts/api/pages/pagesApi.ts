@@ -37,7 +37,7 @@
  * on save via the preserved unknown fields of the unwrapped page.</p>
  */
 
-import { get, put } from "../client";
+import { get, post, put } from "../client";
 import { PATHS } from "../paths";
 
 /** One widget inside a page region ({@code Widget} wire). */
@@ -267,4 +267,123 @@ export async function savePageByPath(page: PageWire): Promise<PageWire> {
   }
   const res = await put<unknown>(`${PATHS.PAGES}/by-path/${path}`, page);
   return unwrapPage(res);
+}
+
+/**
+ * Widget asset scope-change client (spec 998 Phase 4 / #8969, gaps G1/G2/G6).
+ *
+ * <p>Promote/detach/usage are scoped author-authorized operations on one widget of one page
+ * ({@code PagesResource} {@code {id}/widgets/{widgetId}/asset/...}): the caller supplies the
+ * page and widget ids plus the widget definition type; authorization (page edit assignment +
+ * checkout conflict) is enforced server-side, mirroring the layout/style override contract.
+ * Wire types mirror {@code rest/pages/{WidgetAssetPromoteRequest,WidgetAssetScopeChange,
+ * WidgetAssetUsage}.java} (wrapper- and capitalized-variant tolerant on read, like the page
+ * unwrappers above).
+ */
+
+/** Request body for promoting a widget local asset to shared ({@code WidgetAssetPromoteRequest}). */
+export interface WidgetAssetPromoteRequestWire {
+  widgetType: string;
+  name: string;
+  /** CMS logical folder path without a leading slash, e.g. {@code Assets/mysite/shared}. */
+  folderPath: string;
+}
+
+/** Resulting widget asset after promote/detach ({@code WidgetAssetScopeChange}). */
+export interface WidgetAssetScopeChangeWire {
+  assetId?: string;
+  name?: string;
+  folderPath?: string;
+  type?: string;
+  scope?: string;
+}
+
+/** Cross-page usage/impact of a widget asset ({@code WidgetAssetUsage}). */
+export interface WidgetAssetUsageWire {
+  assetId?: string;
+  name?: string;
+  folderPath?: string;
+  scope?: string;
+  usageCount?: number;
+  referencingPages: string[];
+  referencingTemplates: string[];
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  return undefined;
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((row): row is string => typeof row === "string" && row.length > 0)
+    : [];
+}
+
+/** Unwrap a {@code WidgetAssetScopeChange} payload (wrapper/case tolerant). */
+export function unwrapWidgetAssetScopeChange(payload: unknown): WidgetAssetScopeChangeWire {
+  const inner = unwrapInner(payload, ["WidgetAssetScopeChange", "widgetAssetScopeChange"]);
+  return {
+    assetId: optionalText(inner.assetId ?? inner.AssetId),
+    name: optionalText(inner.name ?? inner.Name),
+    folderPath: optionalText(inner.folderPath ?? inner.FolderPath),
+    type: optionalText(inner.type ?? inner.Type),
+    scope: optionalText(inner.scope ?? inner.Scope),
+  };
+}
+
+/** Unwrap a {@code WidgetAssetUsage} payload (wrapper/case tolerant). */
+export function unwrapWidgetAssetUsage(payload: unknown): WidgetAssetUsageWire {
+  const inner = unwrapInner(payload, ["WidgetAssetUsage", "widgetAssetUsage"]);
+  return {
+    assetId: optionalText(inner.assetId ?? inner.AssetId),
+    name: optionalText(inner.name ?? inner.Name),
+    folderPath: optionalText(inner.folderPath ?? inner.FolderPath),
+    scope: optionalText(inner.scope ?? inner.Scope),
+    usageCount: optionalNumber(inner.usageCount ?? inner.UsageCount),
+    referencingPages: stringList(inner.referencingPages ?? inner.ReferencingPages),
+    referencingTemplates: stringList(
+      inner.referencingTemplates ?? inner.ReferencingTemplates,
+    ),
+  };
+}
+
+function widgetAssetPath(pageId: number | string, widgetId: number | string): string {
+  return `${PATHS.PAGES}/${encodeURIComponent(String(pageId))}/widgets/${encodeURIComponent(String(widgetId))}/asset`;
+}
+
+/** POST promote: copy the widget local asset to the requested shared name/folder. */
+export async function promotePageWidgetAsset(
+  pageId: number | string,
+  widgetId: number | string,
+  request: WidgetAssetPromoteRequestWire,
+): Promise<WidgetAssetScopeChangeWire> {
+  const res = await post<unknown>(`${widgetAssetPath(pageId, widgetId)}/promote`, request);
+  return unwrapWidgetAssetScopeChange(res);
+}
+
+/** POST detach: copy the widget shared asset to a new local asset for this widget only. */
+export async function detachPageWidgetAsset(
+  pageId: number | string,
+  widgetId: number | string,
+  widgetType: string,
+): Promise<WidgetAssetScopeChangeWire> {
+  const res = await post<unknown>(`${widgetAssetPath(pageId, widgetId)}/detach`, {
+    widgetType,
+  });
+  return unwrapWidgetAssetScopeChange(res);
+}
+
+/** GET usage: referencing pages/templates for the widget asset (impact drawer data). */
+export async function fetchPageWidgetAssetUsage(
+  pageId: number | string,
+  widgetId: number | string,
+): Promise<WidgetAssetUsageWire> {
+  const res = await get<unknown>(`${widgetAssetPath(pageId, widgetId)}/usage`);
+  return unwrapWidgetAssetUsage(res);
 }

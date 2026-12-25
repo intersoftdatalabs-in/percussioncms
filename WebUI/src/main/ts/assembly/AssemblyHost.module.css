@@ -265,6 +265,17 @@
   gap: 6px;
 }
 
+.assetUsageDrawer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  padding: 6px 10px;
+  background: #0b1220;
+}
+
 .overrideAddRow,
 .overrideActions,
 .styleControls {

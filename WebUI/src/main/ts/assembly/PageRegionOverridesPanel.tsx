@@ -29,13 +29,23 @@
 
 import React, { useState } from "react";
 import type { LayoutWidgetOption } from "../api/design/types";
-import type { PageRegionWire, PageWidgetWire } from "../api/pages/pagesApi";
+import type {
+  PageRegionWire,
+  PageWidgetWire,
+  WidgetAssetUsageWire,
+} from "../api/pages/pagesApi";
+import {
+  SHARED_ASSET_DRAG_MIME,
+  parseSharedAssetDrag,
+  type SharedAssetDragPayload,
+} from "../contentBrowser/sharedAssetDrag";
 import { message } from "../i18n/message";
 import styles from "./AssemblyHost.module.css";
 import { ASSEMBLY_MSG } from "./messages";
 import {
   isPageRegionLocked,
   isPageWidgetLocked,
+  widgetAssetScope,
 } from "./pageLayoutOverrides";
 
 export interface PageRegionOverridesPanelProps {
@@ -52,12 +62,56 @@ export interface PageRegionOverridesPanelProps {
   onAdd: (regionName: string, option: LayoutWidgetOption) => void;
   onSave: () => void;
   onDiscard: () => void;
+  /**
+   * Widget asset scope actions (spec 998 T019 / #8969). All optional:
+   * badges always render from wire scope, but promote/detach/usage
+   * controls appear only when the host wires the handlers (AssemblyHost
+   * wires the author-authorized Pages REST operations).
+   */
+  onPromoteWidgetAsset?: (
+    regionName: string,
+    widgetIndex: number,
+    widget: PageWidgetWire,
+    target: { name: string; folderPath: string },
+  ) => void;
+  onDetachWidgetAsset?: (
+    regionName: string,
+    widgetIndex: number,
+    widget: PageWidgetWire,
+  ) => void;
+  onLoadWidgetAssetUsage?: (
+    regionName: string,
+    widgetIndex: number,
+    widget: PageWidgetWire,
+  ) => Promise<WidgetAssetUsageWire>;
+  /** Opens the host content-browser picker to place a shared asset in the region (T020). */
+  onBrowseSharedAssets?: (regionName: string) => void;
+  /** Accepts a shared-asset drag payload dropped on the region (T020). */
+  onDropSharedAsset?: (regionName: string, payload: SharedAssetDragPayload) => void;
+  /** Key of the widget row whose asset action is in flight ({@code region:index}), if any. */
+  assetActionBusyKey?: string | null;
+  /** Default shared folder offered in the promote form (CMS logical path). */
+  defaultSharedFolder?: string;
 }
 
 function widgetLabel(widget: PageWidgetWire): string {
   const primary = widget.name?.trim() || widget.type?.trim() || widget.id?.trim();
   return primary || message(ASSEMBLY_MSG.REGION_WIDGET);
 }
+
+function widgetAssetName(widget: PageWidgetWire): string {
+  const asset = widget.asset;
+  if (asset != null && typeof asset === "object" && !Array.isArray(asset)) {
+    const record = asset as Record<string, unknown>;
+    const name = String(record.name ?? record.Name ?? "").trim();
+    if (name) {
+      return name;
+    }
+  }
+  return (widget.name ?? "").trim();
+}
+
+type UsageDrawerState = WidgetAssetUsageWire | "loading" | "error";
 
 export function PageRegionOverridesPanel({
   regions,
@@ -71,8 +125,35 @@ export function PageRegionOverridesPanel({
   onAdd,
   onSave,
   onDiscard,
+  onPromoteWidgetAsset,
+  onDetachWidgetAsset,
+  onLoadWidgetAssetUsage,
+  onBrowseSharedAssets,
+  onDropSharedAsset,
+  assetActionBusyKey = null,
+  defaultSharedFolder,
 }: PageRegionOverridesPanelProps): React.ReactElement {
   const [addSelection, setAddSelection] = useState<Record<string, string>>({});
+  const [promoteKey, setPromoteKey] = useState<string | null>(null);
+  const [promoteName, setPromoteName] = useState("");
+  const [promoteFolder, setPromoteFolder] = useState("");
+  const [usageByKey, setUsageByKey] = useState<Record<string, UsageDrawerState>>({});
+
+  const openPromoteForm = (key: string, widget: PageWidgetWire): void => {
+    setPromoteKey(key);
+    setPromoteName(widgetAssetName(widget));
+    setPromoteFolder(defaultSharedFolder?.trim() || "Assets/shared");
+  };
+
+  const loadUsage = (key: string, regionName: string, index: number, widget: PageWidgetWire): void => {
+    if (onLoadWidgetAssetUsage == null) {
+      return;
+    }
+    setUsageByKey((prev) => ({ ...prev, [key]: "loading" }));
+    void onLoadWidgetAssetUsage(regionName, index, widget)
+      .then((usage) => setUsageByKey((prev) => ({ ...prev, [key]: usage })))
+      .catch(() => setUsageByKey((prev) => ({ ...prev, [key]: "error" })));
+  };
 
   return (
     <section
@@ -105,6 +186,33 @@ export function PageRegionOverridesPanel({
                 className={styles.overrideRegion}
                 data-testid={`assembly-region-${region.name}`}
                 data-locked={locked ? "true" : "false"}
+                data-shared-asset-drop={
+                  !locked && onDropSharedAsset ? "true" : undefined
+                }
+                onDragOver={
+                  !locked && onDropSharedAsset
+                    ? (event) => {
+                        const types = Array.from(event.dataTransfer.types ?? []).map(String);
+                        if (types.includes(SHARED_ASSET_DRAG_MIME)) {
+                          event.preventDefault();
+                          event.dataTransfer.dropEffect = "copy";
+                        }
+                      }
+                    : undefined
+                }
+                onDrop={
+                  !locked && onDropSharedAsset
+                    ? (event) => {
+                        event.preventDefault();
+                        const payload = parseSharedAssetDrag(
+                          event.dataTransfer.getData(SHARED_ASSET_DRAG_MIME),
+                        );
+                        if (payload != null) {
+                          onDropSharedAsset(region.name, payload);
+                        }
+                      }
+                    : undefined
+                }
               >
                 <div className={styles.overrideRegionHead}>
                   <strong>{region.name}</strong>
@@ -127,6 +235,13 @@ export function PageRegionOverridesPanel({
                     <span className={styles.overrideNote}>
                       {message(ASSEMBLY_MSG.REGION_LOCKED_HINT)}
                     </span>
+                  ) : onDropSharedAsset ? (
+                    <span
+                      className={styles.overrideNote}
+                      data-testid={`assembly-region-${region.name}-asset-drop-hint`}
+                    >
+                      {message(ASSEMBLY_MSG.ASSET_DROP_HINT)}
+                    </span>
                   ) : null}
                 </div>
                 {region.widgets.length > 0 ? (
@@ -134,6 +249,10 @@ export function PageRegionOverridesPanel({
                     {region.widgets.map((widget, index) => {
                       const label = widgetLabel(widget);
                       const editableWidget = !isPageWidgetLocked(region, widget);
+                      const assetScope = widgetAssetScope(widget);
+                      const assetKey = `${region.name}:${index}`;
+                      const assetBusy = assetActionBusyKey === assetKey;
+                      const usage = usageByKey[assetKey];
                       return (
                         <li
                           key={`${region.name}-${index}-${widget.id ?? widget.name ?? widget.type ?? ""}`}
@@ -141,6 +260,23 @@ export function PageRegionOverridesPanel({
                           data-testid={`assembly-region-widget-${region.name}-${index}`}
                         >
                           <span>{label}</span>
+                          {assetScope != null ? (
+                            <span
+                              className={
+                                assetScope === "shared"
+                                  ? styles.overrideBadgeUnlocked
+                                  : styles.overrideBadgeLocked
+                              }
+                              data-testid={`assembly-region-widget-asset-scope-${region.name}-${index}`}
+                              data-scope={assetScope}
+                            >
+                              {message(
+                                assetScope === "shared"
+                                  ? ASSEMBLY_MSG.ASSET_SCOPE_SHARED
+                                  : ASSEMBLY_MSG.ASSET_SCOPE_LOCAL,
+                              )}
+                            </span>
+                          ) : null}
                           {editableWidget ? (
                             <>
                               <button
@@ -182,7 +318,138 @@ export function PageRegionOverridesPanel({
                               >
                                 {message(ASSEMBLY_MSG.SLOT_REMOVE)}
                               </button>
+                              {assetScope === "local" && onPromoteWidgetAsset ? (
+                                <button
+                                  type="button"
+                                  className={styles.slotBtn}
+                                  data-testid={`assembly-region-widget-asset-promote-${region.name}-${index}`}
+                                  disabled={saving || assetBusy}
+                                  onClick={() => openPromoteForm(assetKey, widget)}
+                                >
+                                  {message(ASSEMBLY_MSG.ASSET_PROMOTE)}
+                                </button>
+                              ) : null}
+                              {assetScope === "shared" && onDetachWidgetAsset ? (
+                                <button
+                                  type="button"
+                                  className={styles.slotBtn}
+                                  data-testid={`assembly-region-widget-asset-detach-${region.name}-${index}`}
+                                  disabled={saving || assetBusy}
+                                  onClick={() =>
+                                    onDetachWidgetAsset(region.name, index, widget)
+                                  }
+                                >
+                                  {message(ASSEMBLY_MSG.ASSET_DETACH)}
+                                </button>
+                              ) : null}
+                              {assetScope != null && onLoadWidgetAssetUsage ? (
+                                <button
+                                  type="button"
+                                  className={styles.slotBtn}
+                                  data-testid={`assembly-region-widget-asset-usage-${region.name}-${index}`}
+                                  disabled={saving || assetBusy || usage === "loading"}
+                                  aria-expanded={usage != null && usage !== "loading"}
+                                  onClick={() => loadUsage(assetKey, region.name, index, widget)}
+                                >
+                                  {message(ASSEMBLY_MSG.ASSET_USAGE)}
+                                </button>
+                              ) : null}
                             </>
+                          ) : null}
+                          {promoteKey === assetKey && editableWidget ? (
+                            <span
+                              className={styles.overrideAddRow}
+                              data-testid={`assembly-region-widget-asset-promote-form-${region.name}-${index}`}
+                            >
+                              <label
+                                htmlFor={`assembly-region-widget-asset-promote-name-${region.name}-${index}`}
+                              >
+                                {message(ASSEMBLY_MSG.ASSET_PROMOTE_NAME_LABEL)}
+                              </label>
+                              <input
+                                id={`assembly-region-widget-asset-promote-name-${region.name}-${index}`}
+                                className={styles.slotBtn}
+                                data-testid={`assembly-region-widget-asset-promote-name-${region.name}-${index}`}
+                                value={promoteName}
+                                disabled={saving || assetBusy}
+                                onChange={(event) => setPromoteName(event.target.value)}
+                              />
+                              <label
+                                htmlFor={`assembly-region-widget-asset-promote-folder-${region.name}-${index}`}
+                              >
+                                {message(ASSEMBLY_MSG.ASSET_PROMOTE_FOLDER_LABEL)}
+                              </label>
+                              <input
+                                id={`assembly-region-widget-asset-promote-folder-${region.name}-${index}`}
+                                className={styles.slotBtn}
+                                data-testid={`assembly-region-widget-asset-promote-folder-${region.name}-${index}`}
+                                value={promoteFolder}
+                                disabled={saving || assetBusy}
+                                onChange={(event) => setPromoteFolder(event.target.value)}
+                              />
+                              <button
+                                type="button"
+                                className={styles.slotBtn}
+                                data-testid={`assembly-region-widget-asset-promote-confirm-${region.name}-${index}`}
+                                disabled={
+                                  saving || assetBusy || !promoteName.trim() || !promoteFolder.trim()
+                                }
+                                onClick={() => {
+                                  onPromoteWidgetAsset?.(region.name, index, widget, {
+                                    name: promoteName.trim(),
+                                    folderPath: promoteFolder.trim(),
+                                  });
+                                  setPromoteKey(null);
+                                }}
+                              >
+                                {message(ASSEMBLY_MSG.ASSET_PROMOTE_CONFIRM)}
+                              </button>
+                              <button
+                                type="button"
+                                className={styles.slotBtn}
+                                data-testid={`assembly-region-widget-asset-promote-cancel-${region.name}-${index}`}
+                                disabled={saving || assetBusy}
+                                onClick={() => setPromoteKey(null)}
+                              >
+                                {message(ASSEMBLY_MSG.SLOT_CANCEL)}
+                              </button>
+                            </span>
+                          ) : null}
+                          {usage != null ? (
+                            <span
+                              className={styles.assetUsageDrawer}
+                              data-testid={`assembly-region-widget-asset-usage-panel-${region.name}-${index}`}
+                              role="region"
+                              aria-label={message(ASSEMBLY_MSG.ASSET_USAGE)}
+                            >
+                              {usage === "loading" ? (
+                                <span role="status">{message(ASSEMBLY_MSG.ASSET_USAGE_LOADING)}</span>
+                              ) : usage === "error" ? (
+                                <span role="alert">{message(ASSEMBLY_MSG.ASSET_USAGE_FAILED)}</span>
+                              ) : (
+                                <>
+                                  <span>
+                                    {usage.referencingPages.length > 0
+                                      ? `${message(ASSEMBLY_MSG.ASSET_USAGE_PAGES)}: ${usage.referencingPages.join(", ")}`
+                                      : message(ASSEMBLY_MSG.ASSET_USAGE_NONE)}
+                                  </span>
+                                  {usage.referencingTemplates.length > 0 ? (
+                                    <span>
+                                      {`${message(ASSEMBLY_MSG.ASSET_USAGE_TEMPLATES)}: ${usage.referencingTemplates.join(", ")}`}
+                                    </span>
+                                  ) : null}
+                                  {assetScope === "shared" &&
+                                  (usage.usageCount ??
+                                    usage.referencingPages.length +
+                                      usage.referencingTemplates.length) >
+                                    1 ? (
+                                    <span role="alert">
+                                      {message(ASSEMBLY_MSG.ASSET_USAGE_SHARED_WARNING)}
+                                    </span>
+                                  ) : null}
+                                </>
+                              )}
+                            </span>
                           ) : null}
                         </li>
                       );
@@ -226,6 +493,17 @@ export function PageRegionOverridesPanel({
                     >
                       {message(ASSEMBLY_MSG.REGION_WIDGET_ADD)}
                     </button>
+                    {onBrowseSharedAssets ? (
+                      <button
+                        type="button"
+                        className={styles.slotBtn}
+                        data-testid={`assembly-region-browse-shared-${region.name}`}
+                        disabled={saving}
+                        onClick={() => onBrowseSharedAssets(region.name)}
+                      >
+                        {message(ASSEMBLY_MSG.ASSET_BROWSE_BUTTON)}
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
               </div>

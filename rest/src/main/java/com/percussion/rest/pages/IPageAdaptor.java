@@ -95,4 +95,56 @@ public interface IPageAdaptor {
    */
   PageLayoutStyleOverrides updatePageLayoutStyleOverrides(
       URI baseUri, String pageId, PageLayoutStyleOverrides overrides) throws BackendException;
+
+  /**
+   * Promotes a page widget's local asset to a shared asset (Spec 998 Phase 4 / #8969, gap G1).
+   * The local asset is copied to the requested shared name/folder and the widget relationship is
+   * re-pointed at the shared copy; the local original is retired by the copy relationship swap.
+   *
+   * <p>Authorization mirrors {@link #updatePageLayoutStyleOverrides}: assignee/admin page edit
+   * permission, and another user's checkout is a conflict (HTTP 409). The widget must currently
+   * carry a local asset and no shared asset may already exist at the target path.
+   *
+   * @param baseUri the REST base URI, not {@code null}.
+   * @param pageId the page id, not blank.
+   * @param widgetId the widget instance id on the page, numeric.
+   * @param request the promotion target (widget type, shared name and folder), all required.
+   * @return the resulting shared asset, never {@code null}.
+   * @throws BackendException when the page, widget or asset cannot be loaded or promoted.
+   */
+  WidgetAssetScopeChange promotePageWidgetAsset(
+      URI baseUri, String pageId, String widgetId, WidgetAssetPromoteRequest request)
+      throws BackendException;
+
+  /**
+   * Detaches a page widget's shared asset to a new local asset (Spec 998 Phase 4 / #8969, gap
+   * G2). The shared asset is copied and only this widget's relationship is re-pointed at the
+   * local copy; the shared original and every other referencing page are untouched.
+   *
+   * <p>Authorization and checkout conflict semantics mirror {@link #promotePageWidgetAsset}. The
+   * widget must currently carry a shared asset.
+   *
+   * @param baseUri the REST base URI, not {@code null}.
+   * @param pageId the page id, not blank.
+   * @param widgetId the widget instance id on the page, numeric.
+   * @param widgetType the widget definition id/type of the widget, not blank.
+   * @return the resulting local asset, never {@code null}.
+   * @throws BackendException when the page, widget or asset cannot be loaded or detached.
+   */
+  WidgetAssetScopeChange detachPageWidgetAsset(
+      URI baseUri, String pageId, String widgetId, String widgetType) throws BackendException;
+
+  /**
+   * Returns cross-page usage/impact for a page widget's asset (Spec 998 Phase 4 / #8969, gap
+   * G6), delegating to the asset site-impact service so the visual editor can warn that editing
+   * a shared asset affects every referencing page/template.
+   *
+   * @param baseUri the REST base URI, not {@code null}.
+   * @param pageId the page id, not blank.
+   * @param widgetId the widget instance id on the page, numeric.
+   * @return the asset usage document, never {@code null} (lists are empty when unused elsewhere).
+   * @throws BackendException when the page or widget asset cannot be loaded.
+   */
+  WidgetAssetUsage getPageWidgetAssetUsage(URI baseUri, String pageId, String widgetId)
+      throws BackendException;
 }

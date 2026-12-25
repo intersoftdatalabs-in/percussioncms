@@ -171,11 +171,22 @@ import {
 } from "../api/design/pageTemplateLayoutApi";
 import type { LayoutWidgetOption } from "../api/design/types";
 import {
+  detachPageWidgetAsset,
   fetchPageById,
+  fetchPageWidgetAssetUsage,
+  promotePageWidgetAsset,
   savePageByPath,
   type PageRegionWire,
+  type PageWidgetWire,
   type PageWire,
+  type WidgetAssetPromoteRequestWire,
+  type WidgetAssetScopeChangeWire,
+  type WidgetAssetUsageWire,
 } from "../api/pages/pagesApi";
+import {
+  sharedAssetDragPayloadForItem,
+  type SharedAssetDragPayload,
+} from "../contentBrowser/sharedAssetDrag";
 import { sanitizeCssOverrideForPreview } from "../design/pageTemplateStylePreview";
 import { parsePositiveInt, withCmsContextPrefix } from "./assemblyHostUrl";
 import { AssemblyCompareHost } from "./AssemblyCompareHost";
@@ -195,6 +206,7 @@ import {
   mergeWorkingPageRegions,
   movePageRegionWidget,
   pageRegionsDirty,
+  placeSharedAssetWidget,
   pageRegionsForStylePreview,
   pageStyleDirty,
   removePageRegionWidget,
@@ -346,6 +358,25 @@ export interface AssemblyHostProps {
   savePageOverrides?: (page: PageWire) => Promise<PageWire>;
   /** Widget catalog seam for the Layout add-widget pickers. */
   loadLayoutWidgets?: () => Promise<LayoutWidgetOption[]>;
+  /**
+   * Widget asset scope seams (spec 998 T018–T019 / #8969). Undefined
+   * resolves the author-authorized Pages REST operations
+   * (promote/detach/usage).
+   */
+  promoteWidgetAsset?: (
+    pageId: number | string,
+    widgetId: number | string,
+    request: WidgetAssetPromoteRequestWire,
+  ) => Promise<WidgetAssetScopeChangeWire>;
+  detachWidgetAsset?: (
+    pageId: number | string,
+    widgetId: number | string,
+    widgetType: string,
+  ) => Promise<WidgetAssetScopeChangeWire>;
+  loadWidgetAssetUsage?: (
+    pageId: number | string,
+    widgetId: number | string,
+  ) => Promise<WidgetAssetUsageWire>;
   /** Publish Now seam (spec 998 T016); defaults to the editor demand publisher. */
   publishPage?: typeof publishEditorItem;
   /** Revision loaders for the embedded compare panel (spec 998 T016). */
@@ -838,6 +869,9 @@ export function AssemblyHost({
   loadPageOverrides = defaultLoadPageOverrides,
   savePageOverrides = savePageByPath,
   loadLayoutWidgets = listLayoutWidgets,
+  promoteWidgetAsset = promotePageWidgetAsset,
+  detachWidgetAsset = detachPageWidgetAsset,
+  loadWidgetAssetUsage = fetchPageWidgetAssetUsage,
   publishPage = publishEditorItem,
   loadCompare = fetchAssemblyRevisionCompare,
   loadRevisions = defaultLoadRevisions,
@@ -914,7 +948,7 @@ export function AssemblyHost({
   const canvasRef = useRef<SlotCanvas | null>(null);
   canvasRef.current = canvas;
   const [dialog, setDialog] = useState<
-    null | "add" | "create" | "change"
+    null | "add" | "create" | "change" | "sharedAsset"
   >(null);
   /** Pending slot-action confirm (#8765); resolver in the ref below. */
   const [slotConfirmRequest, setSlotConfirmRequest] = useState<{
@@ -953,6 +987,10 @@ export function AssemblyHost({
   const [styleOverrideNoticeRole, setStyleOverrideNoticeRole] = useState<
     "status" | "alert"
   >("status");
+  /** Widget asset scope action in flight ({@code region:index} key, spec 998 T019). */
+  const [assetActionBusyKey, setAssetActionBusyKey] = useState<string | null>(null);
+  /** Region targeted by the shared-asset content-browser picker (T020). */
+  const [sharedAssetTargetRegion, setSharedAssetTargetRegion] = useState<string | null>(null);
   /** Shared Layout/Style save lock: both panels PUT the same full page, so saves serialize (Codex P2). */
   const [savingPageOverrides, setSavingPageOverrides] = useState(false);
   /**
@@ -2897,6 +2935,137 @@ export function AssemblyHost({
     }
   }
 
+  /**
+   * Reloads the page override context after a widget asset scope change
+   * (spec 998 T018–T019 / #8969). Promote/detach are immediate server
+   * mutations, so the fresh document (with the new asset scope) becomes
+   * both baseline and working copy; unsaved Style work keeps its working
+   * CSS unless clean, mirroring the override save adoption.
+   */
+  async function reloadPageOverridesAfterAssetChange(): Promise<boolean> {
+    const fresh = await freshOverrideContextForSave();
+    if (fresh == null) {
+      return false;
+    }
+    setPageOverrideContext(fresh);
+    const regions = Array.isArray(fresh.page.body) ? fresh.page.body : [];
+    setPageRegionsBaseline(regions);
+    setPageRegions(regions);
+    if (!styleOverridesDirty) {
+      const css = extractPageCssOverride(fresh.page.code?.head);
+      setPageCssOverride(css);
+      setPageCssOverrideBaseline(css);
+    }
+    return true;
+  }
+
+  /**
+   * Promote (local-to-shared) / detach (shared-to-local) one widget asset
+   * through the author-authorized Pages REST operations. Refused while
+   * Layout working edits are unsaved (the reload would discard them) —
+   * the author saves or discards first, mirroring the override-save
+   * content-dirty guard.
+   */
+  async function runWidgetAssetScopeChange(
+    kind: "promote" | "detach",
+    regionName: string,
+    widgetIndex: number,
+    widget: PageWidgetWire,
+    target?: { name: string; folderPath: string },
+  ): Promise<void> {
+    const failedKey =
+      kind === "promote" ? ASSEMBLY_MSG.ASSET_PROMOTE_FAILED : ASSEMBLY_MSG.ASSET_DETACH_FAILED;
+    if (
+      contentId == null ||
+      pageOverrideContext == null ||
+      assetActionBusyKey != null ||
+      (kind === "promote" && target == null)
+    ) {
+      return;
+    }
+    if (layoutOverridesDirty) {
+      setLayoutOverrideNoticeRole("alert");
+      setLayoutOverrideNotice(message(ASSEMBLY_MSG.ASSET_CHANGE_LAYOUT_DIRTY));
+      return;
+    }
+    const widgetId = (widget.id ?? "").trim();
+    const widgetType = (widget.type ?? "").trim();
+    if (!widgetId || !widgetType) {
+      setLayoutOverrideNoticeRole("alert");
+      setLayoutOverrideNotice(message(failedKey));
+      return;
+    }
+    setAssetActionBusyKey(`${regionName}:${widgetIndex}`);
+    setLayoutOverrideNotice(null);
+    try {
+      if (kind === "promote" && target != null) {
+        await promoteWidgetAsset(contentId, widgetId, {
+          widgetType,
+          name: target.name,
+          folderPath: target.folderPath,
+        });
+      } else {
+        await detachWidgetAsset(contentId, widgetId, widgetType);
+      }
+      if (!(await reloadPageOverridesAfterAssetChange())) {
+        throw new Error("Page reload after asset scope change failed");
+      }
+      setLayoutOverrideNoticeRole("status");
+      setLayoutOverrideNotice(
+        message(
+          kind === "promote"
+            ? ASSEMBLY_MSG.ASSET_PROMOTED
+            : ASSEMBLY_MSG.ASSET_DETACHED,
+        ),
+      );
+    } catch {
+      setLayoutOverrideNoticeRole("alert");
+      setLayoutOverrideNotice(message(failedKey));
+    } finally {
+      setAssetActionBusyKey(null);
+    }
+  }
+
+  /** Usage/impact loader seam for the panel drawer (T019); the panel localizes failures. */
+  async function handleLoadWidgetAssetUsage(
+    _regionName: string,
+    _widgetIndex: number,
+    widget: PageWidgetWire,
+  ): Promise<WidgetAssetUsageWire> {
+    const widgetId = (widget.id ?? "").trim();
+    if (contentId == null || !widgetId) {
+      throw new Error("Widget asset usage unavailable for this widget");
+    }
+    return loadWidgetAssetUsage(contentId, widgetId);
+  }
+
+  /** Places a dropped/picked shared asset into a region's working copy (T020). */
+  function handleDropSharedAsset(
+    regionName: string,
+    payload: SharedAssetDragPayload,
+  ): void {
+    const placed = placeSharedAssetWidget(
+      pageRegions,
+      regionName,
+      payload,
+      layoutWidgetOptions,
+    );
+    if (!placed.placed) {
+      setLayoutOverrideNoticeRole("alert");
+      setLayoutOverrideNotice(message(ASSEMBLY_MSG.ASSET_PLACE_FAILED));
+      return;
+    }
+    setPageRegions(placed.regions);
+    setLayoutOverrideNoticeRole("status");
+    setLayoutOverrideNotice(message(ASSEMBLY_MSG.ASSET_PLACED));
+  }
+
+  /** Opens the content-browser picker targeting one region for shared-asset placement (T020). */
+  function handleBrowseSharedAssets(regionName: string): void {
+    setSharedAssetTargetRegion(regionName);
+    setDialog("sharedAsset");
+  }
+
   function handleCancelFields(): void {
     if (contentId == null) {
       return;
@@ -3648,6 +3817,21 @@ export function AssemblyHost({
           setPageRegions(pageRegionsBaseline);
           setLayoutOverrideNotice(null);
         }}
+        onPromoteWidgetAsset={(regionName, widgetIndex, widget, target) =>
+          void runWidgetAssetScopeChange("promote", regionName, widgetIndex, widget, target)
+        }
+        onDetachWidgetAsset={(regionName, widgetIndex, widget) =>
+          void runWidgetAssetScopeChange("detach", regionName, widgetIndex, widget)
+        }
+        onLoadWidgetAssetUsage={handleLoadWidgetAssetUsage}
+        onBrowseSharedAssets={handleBrowseSharedAssets}
+        onDropSharedAsset={handleDropSharedAsset}
+        assetActionBusyKey={assetActionBusyKey}
+        defaultSharedFolder={
+          pageOverrideContext?.page.siteName?.trim()
+            ? `Assets/${pageOverrideContext.page.siteName.trim()}`
+            : "Assets/shared"
+        }
       />
       </div>
       <div
@@ -4059,6 +4243,44 @@ export function AssemblyHost({
                     setSlotNotice(message(ASSEMBLY_MSG.SLOT_FAILED));
                   },
                 );
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
+      {dialog === "sharedAsset" && sharedAssetTargetRegion != null && contentId != null ? (
+        <div className={styles.dialog} data-testid="assembly-shared-asset-dialog">
+          <div className={styles.dialogPanel}>
+            <ContentBrowser
+              mode="select"
+              allowItemSelect
+              allowFolderSelect={false}
+              enableSearch
+              title={message(ASSEMBLY_MSG.ASSET_BROWSE_TITLE)}
+              onCancel={() => {
+                setDialog(null);
+                setSharedAssetTargetRegion(null);
+              }}
+              onConfirm={async (selection: SelectionResult) => {
+                const targetRegion = sharedAssetTargetRegion;
+                setDialog(null);
+                setSharedAssetTargetRegion(null);
+                const picked = selection.items[0];
+                const payload = picked
+                  ? sharedAssetDragPayloadForItem({
+                      id: picked.id,
+                      path: picked.path,
+                      name: picked.name,
+                      type: picked.type,
+                      category: picked.category,
+                    })
+                  : null;
+                if (payload != null) {
+                  handleDropSharedAsset(targetRegion, payload);
+                } else {
+                  setLayoutOverrideNoticeRole("alert");
+                  setLayoutOverrideNotice(message(ASSEMBLY_MSG.ASSET_PLACE_FAILED));
+                }
               }}
             />
           </div>
