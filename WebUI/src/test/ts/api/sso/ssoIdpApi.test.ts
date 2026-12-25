@@ -96,4 +96,21 @@ describe("fetchSsoIdpConfigs", () => {
     expect(out).toHaveLength(1);
     expect(out[0]?.id).toBe("okta");
   });
+
+  it("maps tokenEndpointAuthMethod and defaults unknown/absent values to auto (#9056)", async () => {
+    const raw: unknown[] = [
+      { ...SAMPLE, tokenEndpointAuthMethod: "client_secret_basic" },
+      { ...SAMPLE, id: "post-idp", tokenEndpointAuthMethod: "client_secret_post" },
+      { ...SAMPLE, id: "legacy", tokenEndpointAuthMethod: "private_key_jwt" },
+      { ...SAMPLE, id: "absent" },
+    ];
+    vi.mocked(client.get).mockResolvedValue({ SsoIdpConfig: raw });
+    const out = await fetchSsoIdpConfigs();
+    expect(out.map((c) => c.tokenEndpointAuthMethod)).toEqual([
+      "client_secret_basic",
+      "client_secret_post",
+      "auto",
+      "auto",
+    ]);
+  });
 });

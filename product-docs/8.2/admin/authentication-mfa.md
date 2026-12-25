@@ -381,6 +381,7 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 | Allow break-glass local admin sign-in | both | When on (default), local admin sign-in always remains available so an IdP outage or misconfiguration cannot lock administrators out. |
 | Provision new users on first SSO sign-in (JIT) | both | Create CMS accounts automatically on first successful SSO sign-in. |
 | Issuer URL, Client ID, Client Secret, Scopes | OIDC | Issuer and client ID are required; the client secret is required when creating a provider and is **write-only** — it is encrypted at rest with the cluster encryption key, never returned by the API or shown in the UI, and blank-on-edit keeps the stored secret. |
+| Token Endpoint Auth Method | OIDC | How client credentials are presented at the token endpoint: **Automatic (from discovery)** (default), **Client secret (HTTP Basic header)** (`client_secret_basic`), or **Client secret (form body)** (`client_secret_post`). An explicit basic/post choice always wins over discovery metadata — including when explicit endpoint overrides skip discovery. Set this explicitly for IdPs that require Basic authentication but whose discovery metadata is unavailable or omits `token_endpoint_auth_methods_supported`. |
 | IdP Entity ID, IdP SSO URL, IdP SLO URL, IdP Signing Certificate | SAML | Entity ID, SSO URL, and the IdP signing certificate are required. The SP signing certificate and private key must be supplied together; the private key is likewise write-only and encrypted at rest. |
 | Claim Role Mappings | both | External claim/attribute → CMS role rules (for example IdP `groups` value `cms-editors` → CMS role `Editor`). An empty external value matches any value for that claim. |
 
@@ -406,12 +407,19 @@ Selecting one starts an OpenID Connect Authorization Code flow with PKCE (`S256`
    **Redirect URI** — with the IdP; the explicit **Redirect URI** wins when set). Pending
    `state`/`nonce`/PKCE verifier values are held server-side for 10 minutes and are single-use.
 3. The server exchanges the code at the token endpoint (PKCE `code_verifier` plus client
-   credentials). Client authentication follows the provider discovery metadata
-   `token_endpoint_auth_methods_supported`: `client_secret_post` (form body `client_id` and
-   `client_secret`) is used when the provider advertises it or when discovery is skipped by
-   explicit endpoint overrides; when the provider advertises only `client_secret_basic` (the OIDC
-   default), the server sends the credentials in an HTTP Basic `Authorization` header instead.
-   Discovery metadata advertising none of those methods fails sign-in closed. The server verifies
+   credentials). Client authentication is governed by the provider's **Token Endpoint Auth
+   Method** setting: an explicit `client_secret_basic` (HTTP Basic `Authorization` header) or
+   `client_secret_post` (form body `client_id` and `client_secret`) choice always wins, including
+   when explicit endpoint overrides skip discovery and when discovery advertises a different
+   method. Under the default **Automatic (from discovery)**, the server follows the provider
+   discovery metadata `token_endpoint_auth_methods_supported`: `client_secret_post` is used when
+   the provider advertises it; when the provider advertises only `client_secret_basic`, the
+   server sends the credentials in the Basic header instead. **Automatic** with omitted discovery
+   metadata — or with discovery skipped by explicit endpoint overrides — deliberately keeps the
+   `client_secret_post` fallback for backward compatibility (rather than the OIDC Discovery
+   default of `client_secret_basic`); basic-only IdPs in that situation should set the explicit
+   Basic override. Discovery metadata advertising none of those methods fails sign-in closed
+   under **Automatic**. The server verifies
    the ID token signature against the IdP JWKS, and validates `iss`, `aud` (including
    authorized-party checks for multi-audience tokens), `exp`, `nbf`, and `nonce`. Any failure —
    invalid or replayed `state`, bad signature, wrong `iss`/`aud`/`exp`/`nbf`/`nonce`, or token

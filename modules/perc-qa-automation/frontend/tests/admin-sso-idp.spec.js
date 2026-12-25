@@ -94,6 +94,13 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await page.getByTestId("sso-idp-issuer").fill("https://idp.example.com");
     await page.getByTestId("sso-idp-client-id").fill("percussion-qa");
     await page.getByTestId("sso-idp-client-secret").fill(CLIENT_SECRET);
+    // #9056: explicit token-endpoint auth override round-trips through save/edit.
+    await expect(page.getByTestId("sso-idp-token-auth-method")).toHaveValue(
+      "auto",
+    );
+    await page
+      .getByTestId("sso-idp-token-auth-method")
+      .selectOption("client_secret_basic");
     await page.getByTestId("sso-idp-mapping-claim-0").fill("groups");
     await page.getByTestId("sso-idp-mapping-value-0").fill("qa-editors");
     await page.getByTestId("sso-idp-mapping-role-0").fill("Editor");
@@ -116,6 +123,9 @@ test.describe("Admin SSO Providers (#8978)", () => {
 
     // Edit: secret field stays blank (keep-stored semantics).
     await page.getByTestId(`sso-idp-edit-${PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-token-auth-method")).toHaveValue(
+      "client_secret_basic",
+    );
     await expect(page.getByTestId("sso-idp-client-secret")).toHaveValue("");
     await expect(page.getByTestId("sso-idp-client-secret-keep")).toBeVisible();
     await page.getByTestId("sso-idp-cancel").click();

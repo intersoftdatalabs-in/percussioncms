@@ -98,9 +98,10 @@ import tools.jackson.databind.json.JsonMapper;
  *       single-use {@code state}, {@code nonce}, and a PKCE {@code code_verifier} (S256
  *       challenge), and returns the IdP authorization URL.
  *   <li>{@link #completeLogin} validates the pending state, exchanges the authorization code at
- *       the token endpoint with the PKCE verifier and client credentials (discovery
- *       {@code token_endpoint_auth_methods_supported} selects {@code client_secret_basic} HTTP
- *       Basic when post is not advertised; {@code client_secret_post} stays the default), verifies
+ *       the token endpoint with the PKCE verifier and client credentials (an explicit provider
+ *       {@code tokenEndpointAuthMethod} override wins; otherwise discovery {@code
+ *       token_endpoint_auth_methods_supported} selects {@code client_secret_basic} HTTP Basic when
+ *       post is not advertised, and {@code client_secret_post} stays the default/fallback), verifies
  *       the ID token signature against the IdP JWKS and validates {@code iss}, {@code aud}, {@code
  *       exp}, {@code nbf}, and {@code nonce}, then maps claims to a CMS user and roles.
  * </ol>
@@ -133,8 +134,11 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
   private static final int MAX_RESPONSE_BYTES = 256 * 1024;
   private static final long CLOCK_SKEW_MILLIS = 60_000L;
   private static final int MAX_FIELD_LENGTH = 2048;
-  private static final String TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC = "client_secret_basic";
-  private static final String TOKEN_AUTH_METHOD_CLIENT_SECRET_POST = "client_secret_post";
+  private static final String TOKEN_AUTH_METHOD_AUTO = SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO;
+  private static final String TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC =
+      SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC;
+  private static final String TOKEN_AUTH_METHOD_CLIENT_SECRET_POST =
+      SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_POST;
 
   private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -436,7 +440,7 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
         authorizationEndpoint,
         tokenEndpoint,
         jwksUri,
-        resolveTokenEndpointAuthMethod(tokenEndpointAuthMethods));
+        resolveTokenEndpointAuthMethod(cfg, tokenEndpointAuthMethods));
   }
 
   /**
@@ -471,14 +475,27 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
   }
 
   /**
-   * Picks the token-endpoint client authentication method to send. Keeps {@code
+   * Picks the token-endpoint client authentication method to send. An explicit provider {@code
+   * tokenEndpointAuthMethod} override ({@code client_secret_basic} or {@code client_secret_post},
+   * #9056) always wins — including when explicit endpoint overrides skip discovery entirely and
+   * when discovery advertises a different method. Under {@code auto} (the default), keeps {@code
    * client_secret_post} when discovery metadata is unavailable (including explicit endpoint
    * overrides) or advertises post; selects {@code client_secret_basic} when the provider advertises
    * only basic (client_secret_basic-only registrations reject body credentials). Fails closed when
    * the provider advertises none of the supported methods.
+   *
+   * <p>Decision (#9056): {@code auto} with omitted discovery metadata deliberately keeps the
+   * documented {@code client_secret_post} fallback rather than switching to the OIDC Discovery
+   * 1.0 default {@code client_secret_basic}. Providers already working via explicit endpoint
+   * overrides rely on the existing fallback; basic-only IdPs without usable discovery metadata
+   * set the explicit {@code client_secret_basic} override instead.
    */
-  private static String resolveTokenEndpointAuthMethod(List<String> advertised)
+  private static String resolveTokenEndpointAuthMethod(SsoIdpConfig cfg, List<String> advertised)
       throws PSSsoLoginException {
+    String explicit = explicitTokenEndpointAuthMethod(cfg);
+    if (explicit != null) {
+      return explicit;
+    }
     if (advertised == null
         || advertised.isEmpty()
         || advertised.contains(TOKEN_AUTH_METHOD_CLIENT_SECRET_POST)) {
@@ -490,6 +507,31 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     throw new PSSsoLoginException(
         ErrorCode.CONFIG_ERROR,
         "Identity provider does not advertise a supported token endpoint authentication method");
+  }
+
+  /**
+   * The provider-configured explicit token-endpoint auth-method override, normalized, or {@code
+   * null} for {@code auto}/absent (discovery-driven selection). An unrecognized configured value
+   * fails closed: save-time validation rejects it, so this guards hand-edited registries and
+   * non-standard adaptor implementations.
+   */
+  private static String explicitTokenEndpointAuthMethod(SsoIdpConfig cfg)
+      throws PSSsoLoginException {
+    String raw = cfg == null ? null : StringUtils.trimToNull(cfg.getTokenEndpointAuthMethod());
+    if (raw == null) {
+      return null;
+    }
+    String normalized = raw.toLowerCase(Locale.ROOT);
+    if (TOKEN_AUTH_METHOD_AUTO.equals(normalized)) {
+      return null;
+    }
+    if (TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC.equals(normalized)
+        || TOKEN_AUTH_METHOD_CLIENT_SECRET_POST.equals(normalized)) {
+      return normalized;
+    }
+    throw new PSSsoLoginException(
+        ErrorCode.CONFIG_ERROR,
+        "Identity provider tokenEndpointAuthMethod is not supported");
   }
 
   /**

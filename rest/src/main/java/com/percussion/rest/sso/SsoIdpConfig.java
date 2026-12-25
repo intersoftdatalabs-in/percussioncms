@@ -36,6 +36,15 @@ import java.util.List;
 @Schema(description = "SSO identity provider configuration (secrets are write-only)")
 public class SsoIdpConfig {
 
+  /** Token-endpoint client authentication from provider discovery or the {@code client_secret_post} fallback. */
+  public static final String TOKEN_AUTH_METHOD_AUTO = "auto";
+
+  /** Token-endpoint client authentication via the HTTP Basic {@code Authorization} header. */
+  public static final String TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC = "client_secret_basic";
+
+  /** Token-endpoint client authentication via form-body {@code client_id}/{@code client_secret}. */
+  public static final String TOKEN_AUTH_METHOD_CLIENT_SECRET_POST = "client_secret_post";
+
   private String id;
   private String displayName;
   private SsoProviderType type;
@@ -54,6 +63,7 @@ public class SsoIdpConfig {
   private Boolean clientSecretConfigured;
   private String authorizationEndpoint;
   private String tokenEndpoint;
+  private String tokenEndpointAuthMethod;
   private String jwksUri;
   private String userInfoEndpoint;
   private String endSessionEndpoint;
@@ -195,6 +205,20 @@ public class SsoIdpConfig {
 
   public void setTokenEndpoint(String tokenEndpoint) {
     this.tokenEndpoint = tokenEndpoint;
+  }
+
+  @Schema(
+      description =
+          "OIDC token-endpoint client authentication override: auto (default; selected from discovery"
+              + " metadata, client_secret_post fallback when discovery is omitted or skipped),"
+              + " client_secret_basic, or client_secret_post. An explicit basic/post value wins over"
+              + " discovery, including when explicit endpoint overrides skip discovery (#9056).")
+  public String getTokenEndpointAuthMethod() {
+    return tokenEndpointAuthMethod;
+  }
+
+  public void setTokenEndpointAuthMethod(String tokenEndpointAuthMethod) {
+    this.tokenEndpointAuthMethod = tokenEndpointAuthMethod;
   }
 
   @Schema(description = "Optional OIDC JWKS URI override")

@@ -409,6 +409,57 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void oidcTokenEndpointAuthMethodDefaultsToAutoAndPersistsExplicitOverride() throws Exception {
+    // #9056: an absent override reads back as auto; an explicit basic override is
+    // normalized (trim/lowercase) and persisted to the registry file.
+    assertEquals(
+        SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO,
+        adaptor.saveConfig("okta", oidcBody()).getTokenEndpointAuthMethod());
+
+    SsoIdpConfig body = oidcBody();
+    body.setTokenEndpointAuthMethod(" Client_Secret_Basic ");
+    SsoIdpConfig saved = adaptor.saveConfig("okta", body);
+    assertEquals(
+        SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC, saved.getTokenEndpointAuthMethod());
+    assertEquals(
+        SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC,
+        adaptor.getConfig("okta").getTokenEndpointAuthMethod());
+    assertTrue(
+        Files.readString(registryFile.get(), StandardCharsets.UTF_8)
+            .contains("\"client_secret_basic\""));
+  }
+
+  @Test
+  void invalidTokenEndpointAuthMethodRejectedOnSave() {
+    SsoIdpConfig body = oidcBody();
+    body.setTokenEndpointAuthMethod("private_key_jwt");
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("okta", body));
+    assertNull(adaptor.getConfig("okta"), "rejected save must not persist a provider");
+  }
+
+  @Test
+  void samlSaveDropsOidcTokenEndpointAuthMethod() {
+    SsoIdpConfig body = samlBody();
+    body.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC);
+    assertNull(adaptor.saveConfig("adfs", body).getTokenEndpointAuthMethod());
+  }
+
+  @Test
+  void legacyRegistryWithoutTokenEndpointAuthMethodReadsAsAuto() throws Exception {
+    Files.createDirectories(registryFile.get().getParent());
+    Files.writeString(
+        registryFile.get(),
+        "{\"providers\":{\"legacy\":{\"type\":\"OIDC\",\"enabled\":true,"
+            + "\"issuer\":\"https://idp.example.com\",\"clientId\":\"legacy-client\","
+            + "\"encryptedClientSecret\":\"ENCFAKE:czNjcmV0\"}}}",
+        StandardCharsets.UTF_8);
+
+    assertEquals(
+        SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO,
+        adaptor.getConfig("legacy").getTokenEndpointAuthMethod());
+  }
+
+  @Test
   void concurrentSavesDoNotLoseUpdates() throws Exception {
     // Codex P2 (#8978): without transaction locking, concurrent saves read independent
     // snapshots and the last writer silently drops the others' providers.

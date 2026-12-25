@@ -137,6 +137,8 @@ describe("SsoIdpSection", () => {
     const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
     expect(payload.id).toBe("azure");
     expect(payload.clientSecret).toBe("top-secret-value");
+    // #9056: the token-endpoint auth method defaults to auto on create.
+    expect(payload.tokenEndpointAuthMethod).toBe("auto");
     expect(payload.claimRoleMappings).toEqual([
       { sourceClaim: "groups", externalValue: undefined, roleName: "Editor" },
     ]);
@@ -145,6 +147,36 @@ describe("SsoIdpSection", () => {
       expect(screen.queryByTestId("sso-idp-form")).toBeNull(),
     );
     expect(api.fetchSsoIdpConfigs).toHaveBeenCalledTimes(2);
+  });
+
+  it("submits the selected client_secret_basic token auth method (#9056)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "basic-only" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://idp.example.com" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-id"), {
+      target: { value: "cms" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-secret"), {
+      target: { value: "dev-secret" },
+    });
+    const authSelect = screen.getByTestId(
+      "sso-idp-token-auth-method",
+    ) as HTMLSelectElement;
+    expect(authSelect.value).toBe("auto");
+    fireEvent.change(authSelect, {
+      target: { value: "client_secret_basic" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.tokenEndpointAuthMethod).toBe("client_secret_basic");
   });
 
   it("accepts a bracketed IPv6 loopback issuer (Codex round-4 P2)", async () => {
@@ -284,6 +316,7 @@ describe("SsoIdpSection", () => {
     expect(payload.clientSecret).toBeUndefined();
     expect(payload.authorizationEndpoint).toBeUndefined();
     expect(payload.tokenEndpoint).toBeUndefined();
+    expect(payload.tokenEndpointAuthMethod).toBeUndefined();
     expect(payload.jwksUri).toBeUndefined();
     expect(payload.userInfoEndpoint).toBeUndefined();
     expect(payload.endSessionEndpoint).toBeUndefined();

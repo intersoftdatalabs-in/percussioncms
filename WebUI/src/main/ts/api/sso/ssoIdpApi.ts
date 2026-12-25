@@ -142,6 +142,11 @@ function mapConfig(raw: unknown): SsoIdpConfig | null {
     clientSecretConfigured: asBoolean(rec.clientSecretConfigured),
     authorizationEndpoint: asString(rec.authorizationEndpoint),
     tokenEndpoint: asString(rec.tokenEndpoint),
+    tokenEndpointAuthMethod:
+      rec.tokenEndpointAuthMethod === "client_secret_basic" ||
+      rec.tokenEndpointAuthMethod === "client_secret_post"
+        ? rec.tokenEndpointAuthMethod
+        : "auto",
     jwksUri: asString(rec.jwksUri),
     userInfoEndpoint: asString(rec.userInfoEndpoint),
     endSessionEndpoint: asString(rec.endSessionEndpoint),

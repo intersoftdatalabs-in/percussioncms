@@ -163,18 +163,23 @@ public class SsoIdpConfigsResourceTest {
     String putJson =
         "{\"SsoIdpConfig\":{\"id\":\"okta\",\"type\":\"OIDC\","
             + "\"issuer\":\"https://idp.example.com\",\"clientId\":\"cms\","
+            + "\"tokenEndpointAuthMethod\":\"client_secret_basic\","
             + "\"clientSecret\":\"wire-secret-value\"}}";
     SsoIdpConfig decoded = mapper.readValue(putJson, SsoIdpConfig.class);
     assertEquals("okta", decoded.getId());
     assertEquals("wire-secret-value", decoded.getClientSecret());
+    assertEquals("client_secret_basic", decoded.getTokenEndpointAuthMethod());
 
     SsoIdpConfig readBack = config("okta");
     readBack.setClientSecret("wire-secret-value");
+    readBack.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC);
     String readJson = mapper.writeValueAsString(readBack);
     assertEquals(true, readJson.contains("\"SsoIdpConfig\""), readJson);
     assertEquals(false, readJson.contains("wire-secret-value"), readJson);
     assertEquals(false, readJson.contains("\"clientSecret\":"), readJson);
     assertEquals(true, readJson.contains("\"clientSecretConfigured\":true"), readJson);
+    assertEquals(
+        true, readJson.contains("\"tokenEndpointAuthMethod\":\"client_secret_basic\""), readJson);
   }
 
   @Test

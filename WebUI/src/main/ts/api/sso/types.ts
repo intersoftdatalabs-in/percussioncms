@@ -20,6 +20,12 @@ export type SsoProviderType = "OIDC" | "SAML";
 
 export type SsoLoginPolicy = "HYBRID" | "SSO_ONLY";
 
+/** OIDC token-endpoint client authentication override (#9056); `auto` defers to discovery. */
+export type SsoTokenEndpointAuthMethod =
+  | "auto"
+  | "client_secret_basic"
+  | "client_secret_post";
+
 export interface ClaimRoleMapping {
   sourceClaim: string;
   externalValue?: string;
@@ -42,6 +48,7 @@ export interface SsoIdpConfig {
   clientSecretConfigured?: boolean;
   authorizationEndpoint?: string;
   tokenEndpoint?: string;
+  tokenEndpointAuthMethod?: SsoTokenEndpointAuthMethod;
   jwksUri?: string;
   userInfoEndpoint?: string;
   endSessionEndpoint?: string;
