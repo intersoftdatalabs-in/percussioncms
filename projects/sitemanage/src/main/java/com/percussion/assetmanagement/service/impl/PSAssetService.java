@@ -1152,6 +1152,9 @@ public class PSAssetService extends PSAbstractFullDataService<PSAsset, PSAssetSu
 
       if (!startsWith(parentFolderPath, PSAssetPathItemService.ASSET_ROOT_SUB)
           && !startsWith(parentFolderPath, PSSitePathItemService.SITE_ROOT)) {
+        // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9102, same as
+        // #9066/#9090/#6325/#5898) — joins the CMS content-repository logical root
+        // (//Folders/$System$) for folderHelper.findItem, never an OS filesystem path.
         processedParentFolderPath = PSAssetPathItemService.ASSET_ROOT_SUB + "/" + parentFolderPath;
       }
 
@@ -2085,6 +2088,9 @@ public class PSAssetService extends PSAbstractFullDataService<PSAsset, PSAssetSu
   private String getUniqueName(String folderPath, String name) {
     int counter = 1;
     String newName = PSFolderPathUtils.replaceInvalidItemNameCharacters(name);
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9102, same as
+    // #9066/#9090/#6325/#5898) — probes a CMS content-repository folder path via
+    // IPSContentWs.getIdByPath, never an OS filesystem path.
     while (contentWs.getIdByPath(folderPath + '/' + newName) != null) {
       newName =
           PSFolderPathUtils.addEnumeration(
