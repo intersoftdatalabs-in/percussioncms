@@ -347,8 +347,8 @@ test.describe("PublishingShell Design add one location scheme parameter", () => 
     ).toHaveCount(1);
     const putsBeforeRenameCancel = putBodies.length;
     await page.getByTestId("location-scheme-rename-cancel").click();
-    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("scheme-rename")).toBeHidden();
+    await expect(page.getByTestId("publishing-dirty-confirm")).toHaveCount(0);
     expect(putBodies.length).toBe(putsBeforeRenameCancel);
 
     await page.getByRole("button", { name, exact: true }).click();

@@ -68,6 +68,9 @@ export function ContentListCopyPanel({
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>): void {
     if (e.key === "Escape") {
+      // Keep the discard dialog from receiving this same keydown (it mounts
+      // during this event and would immediately cancel itself on window).
+      e.stopPropagation();
       handleCancel();
     }
   }

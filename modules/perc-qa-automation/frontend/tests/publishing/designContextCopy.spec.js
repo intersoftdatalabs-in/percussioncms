@@ -197,7 +197,9 @@ test.describe("PublishingShell Design copy publishing context", () => {
     await expect(page.getByRole("button", { name: scheme, exact: true })).toBeVisible();
 
     await selectContext(page, copied);
-    await expect(page.getByText("No schemes for this context.")).toBeVisible();
+    await expect(
+      page.getByText("No schemes for this context", { exact: true }),
+    ).toBeVisible();
     await page.getByRole("button", { name: "Edit context" }).click();
     await expect(page.getByTestId("context-editor")).toBeVisible();
     await expect(page.locator("#ctx-desc")).toHaveValue(description);
