@@ -75,8 +75,10 @@ import org.springframework.context.annotation.Lazy;
  * <p>A failed session-version bump is <em>not</em> swallowed: it is logged at error level and
  * surfaces as a SCIM 500 (#9148), because reporting deprovisioning success while the user's live
  * CMS sessions survive is a security defect, not a best-effort nicety. Retrying is safe: DELETE
- * bumps before it deletes (so the user still exists to retry against) and PUT/PATCH re-apply the
- * same desired state on retry.
+ * bumps before it deletes (so the user still exists to retry against), PUT/PATCH re-apply the
+ * same desired state on retry, and a failed inactive create is rolled back (the just-created
+ * user is deleted) so a POST retry can complete the requested inactive state instead of hitting
+ * 409 uniqueness on an {@code active=true} ghost.
  */
 @PSSiteManageBean
 @Lazy
@@ -204,8 +206,21 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     }
     PSUser created = loadUser(userName);
     if (Boolean.FALSE.equals(body.getActive())) {
-      bumpSessionVersionOrFail(created.getName());
-      deactivations.markDeactivated(created.getName());
+      // Order matters (#9148 re-review): the user is already persisted, so record the
+      // deactivation BEFORE the session bump and roll the creation back if either step
+      // fails. A bare bump failure here would skip markDeactivated, leaving a SCIM-active
+      // ghost (GET reports active=true) whose POST retry only returns 409 uniqueness.
+      // Rolling back deletes the just-created user, so a POST retry can complete the
+      // requested inactive create; if the rollback delete itself fails, the deactivation
+      // record written first still leaves the user reporting active=false (see
+      // rollbackFailedInactiveCreate).
+      try {
+        deactivations.markDeactivated(created.getName());
+        bumpSessionVersionOrFail(created.getName());
+      } catch (RuntimeException ex) {
+        rollbackFailedInactiveCreate(created.getName(), ex);
+        throw ex;
+      }
     } else {
       clearDeactivationQuietly(created.getName());
     }
@@ -909,6 +924,33 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     } catch (IllegalStateException e) {
       log.warn("Unable to clear SCIM deactivation state for {}: {}", userName, e.getMessage());
     }
+  }
+
+  /**
+   * Compensating rollback for a failed inactive create (#9148): deletes the just-created user so
+   * an IdP POST retry is not stranded by a 409 uniqueness error on a partially-committed user.
+   * If the delete itself fails, the user is left in place but the deactivation record (written
+   * before the bump, and re-attempted here in case that write was the failure) keeps {@code GET}
+   * reporting {@code active=false} instead of an {@code active=true} ghost; both failures are
+   * logged at error level and the original failure still propagates to the caller.
+   */
+  private void rollbackFailedInactiveCreate(String userName, RuntimeException failure) {
+    try {
+      runPrivileged(() -> userService.delete(userName));
+    } catch (PSDataServiceException | RuntimeException rollbackFailure) {
+      try {
+        deactivations.markDeactivated(userName);
+      } catch (RuntimeException markFailure) {
+        rollbackFailure.addSuppressed(markFailure);
+      }
+      log.error(
+          "Failed to roll back inactive SCIM create for {}; user left deactivated after: {}",
+          userName,
+          failure.getMessage(),
+          rollbackFailure);
+      return;
+    }
+    clearDeactivationQuietly(userName);
   }
 
   /**

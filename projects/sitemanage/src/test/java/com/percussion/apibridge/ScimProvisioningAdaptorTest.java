@@ -18,6 +18,7 @@
 package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -512,6 +513,20 @@ class ScimProvisioningAdaptorTest {
     ScimException error = assertThrows(ScimException.class, () -> failing.createUser(body));
 
     assertEquals(500, error.getHttpStatus());
+    assertTrue(error.getMessage().contains("carol"), error.getMessage());
+    assertTrue(error.getMessage().contains("session-store-down"), error.getMessage());
+    // The creation is rolled back on a bump failure (#9148 re-review): the user must not
+    // survive as an active=true ghost, otherwise GET would report it active and a POST
+    // retry would only return 409 uniqueness instead of completing the inactive create.
+    assertFalse(users.containsKey("carol"), "failed inactive create must be rolled back");
+    assertEquals(
+        404, assertThrows(ScimException.class, () -> failing.getUser("carol")).getHttpStatus());
+    // A POST retry against a healthy bumper completes the requested inactive create.
+    ScimUser created = adaptor.createUser(body);
+
+    assertEquals(Boolean.FALSE, created.getActive());
+    assertEquals(Boolean.FALSE, adaptor.getUser("carol").getActive());
+    assertEquals(List.of("carol"), bumped);
   }
 
   @Test
