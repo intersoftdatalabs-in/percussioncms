@@ -72,6 +72,11 @@ import org.w3c.dom.NodeList;
  * server.properties} values come from {@link PSServer#getProperty(String)}; {@code config.xml}
  * values are parsed (XXE-hardened) from {@code rxconfig/Server/config.xml} when present. Raw
  * secret values are masked inside {@link ConfigurationCatalog#toEntry} and never returned.
+ * Discovered read-only domains (#9122 — {@code log4j2.xml} logger levels/appender paths and
+ * {@code perc-datasources} driver/URL-host/credential-masked metadata, via {@link
+ * ReadOnlyConfigDomains}) are merged into reads/exports with {@code readOnly=true}; writes,
+ * rollbacks, and import changes against them are rejected (405 / INVALID import row) without
+ * touching disk.
  *
  * <p>Read RBAC: Admin or Designer (Developer) — checked before any lookup so non-privileged
  * callers get 403 without an existence oracle for keys. Visibility (#9067): Designer-only
@@ -147,6 +152,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   private final Consumer<ConfigurationChangeAudit> auditSink;
   private final Supplier<String> actorSupplier;
   private final Clock clock;
+  private final Supplier<ReadOnlyConfigDomains.Discovery> readOnlyDiscovery;
   private final Set<String> pendingRestartKeys = ConcurrentHashMap.newKeySet();
 
   /** Injected by Spring in production; unused when checkers are overridden in tests. */
@@ -154,7 +160,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   private IPSUserService userService;
 
   public ConfigurationCatalogAdaptor() {
-    this(null, null, null, null, null, null, null, null, null, null);
+    this(null, null, null, null, null, null, null, null, null, null, null);
   }
 
   /** Package-visible for read tests with explicit RBAC gate and value lookups (Slice 1 shape). */
@@ -162,7 +168,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       BooleanSupplier readChecker,
       Function<String, String> propertyLookup,
       Supplier<Map<String, String>> configXmlLookup) {
-    this(readChecker, null, propertyLookup, configXmlLookup, null, null, null, null, null, null);
+    this(readChecker, null, propertyLookup, configXmlLookup, null, null, null, null, null, null, null);
   }
 
   /**
@@ -181,6 +187,28 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       Consumer<ConfigurationChangeAudit> auditSink,
       Supplier<String> actorSupplier,
       Clock clock) {
+    this(
+        readChecker, adminChecker, propertyLookup, configXmlLookup, serverPropertiesPath,
+        configXmlPath, liveValueUpdater, auditSink, actorSupplier, clock, null);
+  }
+
+  /**
+   * Full seam including the read-only domain discovery supplier (#9122: log4j2.xml +
+   * perc-datasources). {@code null} falls back to production file discovery
+   * ({@link ReadOnlyConfigDomains#discover()}).
+   */
+  ConfigurationCatalogAdaptor(
+      BooleanSupplier readChecker,
+      BooleanSupplier adminChecker,
+      Function<String, String> propertyLookup,
+      Supplier<Map<String, String>> configXmlLookup,
+      Supplier<Path> serverPropertiesPath,
+      Supplier<Path> configXmlPath,
+      BiConsumer<String, String> liveValueUpdater,
+      Consumer<ConfigurationChangeAudit> auditSink,
+      Supplier<String> actorSupplier,
+      Clock clock,
+      Supplier<ReadOnlyConfigDomains.Discovery> readOnlyDiscovery) {
     this.readChecker = readChecker != null ? readChecker : this::isCurrentUserAdminOrDesigner;
     this.adminChecker = adminChecker != null ? adminChecker : this::isCurrentUserAdmin;
     this.propertyLookup =
@@ -200,6 +228,43 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     this.auditSink = auditSink != null ? auditSink : ConfigurationCatalogAdaptor::logAudit;
     this.actorSupplier = actorSupplier != null ? actorSupplier : this::currentUserName;
     this.clock = clock != null ? clock : Clock.systemUTC();
+    this.readOnlyDiscovery =
+        readOnlyDiscovery != null ? readOnlyDiscovery : ReadOnlyConfigDomains::discover;
+  }
+
+  /** One read-only discovery pass; any failure degrades to no read-only entries (never throws). */
+  private ReadOnlyConfigDomains.Discovery discovery() {
+    try {
+      ReadOnlyConfigDomains.Discovery discovery = readOnlyDiscovery.get();
+      return discovery != null ? discovery : ReadOnlyConfigDomains.Discovery.empty();
+    } catch (RuntimeException e) {
+      log.debug("Read-only config-domain discovery failed; catalog shows static entries only: {}", e.getMessage());
+      return ReadOnlyConfigDomains.Discovery.empty();
+    }
+  }
+
+  /** Static Server/JVM definitions followed by the discovered read-only definitions (#9122). */
+  private static List<ConfigurationCatalog.Definition> combinedDefinitions(
+      ReadOnlyConfigDomains.Discovery discovery) {
+    if (discovery == null || discovery.definitions() == null || discovery.definitions().isEmpty()) {
+      return ConfigurationCatalog.DEFINITIONS;
+    }
+    List<ConfigurationCatalog.Definition> combined =
+        new ArrayList<>(ConfigurationCatalog.DEFINITIONS.size() + discovery.definitions().size());
+    combined.addAll(ConfigurationCatalog.DEFINITIONS);
+    combined.addAll(discovery.definitions());
+    return combined;
+  }
+
+  /** 405 for any write/rollback attempt against a discovered read-only entry (#9122). */
+  private static WebApplicationException readOnlyRejection(ConfigurationCatalog.Definition definition) {
+    return new WebApplicationException(
+        "Configuration key '"
+            + definition.key()
+            + "' is read-only ("
+            + definition.sourceFile()
+            + ") and cannot be modified or rolled back",
+        Response.Status.METHOD_NOT_ALLOWED);
   }
 
   @Override
@@ -208,12 +273,18 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     requireReadAccess();
     boolean admin = canSeeAdminEntries();
     Map<String, String> xmlValues = configXmlLookup.get();
-    List<ConfigurationCatalogEntry> entries =
-        ConfigurationCatalog.toEntries(
-            ConfigurationCatalog.filter(query, category, sourceFile).stream()
-                .filter(d -> isVisibleToCaller(d, admin))
-                .toList(),
-            key -> rawValue(key, xmlValues));
+    ReadOnlyConfigDomains.Discovery discovery = discovery();
+    List<ConfigurationCatalog.Definition> filtered =
+        ConfigurationCatalog.filter(combinedDefinitions(discovery), query, category, sourceFile)
+            .stream()
+            .filter(d -> isVisibleToCaller(d, admin))
+            .toList();
+    List<ConfigurationCatalogEntry> entries = new ArrayList<>(filtered.size());
+    for (ConfigurationCatalog.Definition definition : filtered) {
+      entries.add(
+          ConfigurationCatalog.toEntry(
+              definition, rawValue(definition, xmlValues, discovery.rawValues())));
+    }
     entries.forEach(this::enrich);
     return entries;
   }
@@ -284,6 +355,11 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   /** Plan every imported entry, rejecting missing and duplicate keys before any row is built. */
   private List<ImportPlan> planImportEntries(
       List<ConfigurationCatalogEntry> entries, Map<String, String> xmlValues) {
+    // Read-only masked domains (#9122): plan against the combined static + discovered
+    // definitions so read-only rows restating their discovered value are UNCHANGED and
+    // differing values are INVALID (see planImportRow); discovery never throws.
+    ReadOnlyConfigDomains.Discovery discovery = discovery();
+    List<ConfigurationCatalog.Definition> allDefinitions = combinedDefinitions(discovery);
     List<ImportPlan> plans = new ArrayList<>(entries.size());
     Set<String> seenKeys = new HashSet<>();
     for (ConfigurationCatalogEntry entry : entries) {
@@ -295,7 +371,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         throw new IllegalArgumentException(
             "Duplicate configuration key in import payload: '" + key + "'");
       }
-      plans.add(planImportRow(key, entry.getCurrentValue(), xmlValues));
+      plans.add(planImportRow(key, entry.getCurrentValue(), xmlValues, allDefinitions, discovery.rawValues()));
     }
     return plans;
   }
@@ -349,8 +425,12 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
 
   /** Validate one imported key and build its diff/validation row (never leaks raw secrets). */
   private ImportPlan planImportRow(
-      String key, String proposedRaw, Map<String, String> xmlValues) {
-    ConfigurationCatalog.Definition definition = ConfigurationCatalog.findByKey(key);
+      String key,
+      String proposedRaw,
+      Map<String, String> xmlValues,
+      List<ConfigurationCatalog.Definition> allDefinitions,
+      Map<String, String> readOnlyRawValues) {
+    ConfigurationCatalog.Definition definition = ConfigurationCatalog.findByKey(allDefinitions, key);
     ConfigurationCatalogImportRow row = new ConfigurationCatalogImportRow();
     row.setKey(key);
     if (definition == null) {
@@ -360,7 +440,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       return new ImportPlan(null, row, null, null);
     }
     boolean secret = ConfigurationCatalog.isSecret(definition);
-    String oldRaw = rawValue(key, xmlValues);
+    String oldRaw = rawValue(definition, xmlValues, readOnlyRawValues);
     row.setSourceFile(definition.sourceFile());
     row.setRestartRequired(definition.restartRequired());
     row.setCurrentValue(ConfigurationCatalog.maskValue(oldRaw, secret));
@@ -372,6 +452,26 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
             || ConfigurationCatalogEntry.MASKED_VALUE.equals(proposedRaw.trim()))) {
       row.setStatus(ConfigurationCatalogImportRow.STATUS_SKIPPED_SECRET);
       row.setProposedValue(ConfigurationCatalogEntry.MASKED_VALUE);
+      return new ImportPlan(definition, row, null, oldRaw);
+    }
+    // Read-only domains (#9122): an export round-trip row that restates the discovered value is
+    // UNCHANGED; any differing proposed value is INVALID (blocks apply, nothing written) — the
+    // backing log4j2.xml / perc-datasources file is never touched by an import.
+    if (definition.readOnly()) {
+      String proposedTrimmed = proposedRaw == null ? "" : proposedRaw.trim();
+      String currentTrimmed = oldRaw == null ? "" : oldRaw.trim();
+      row.setProposedValue(secret ? ConfigurationCatalogEntry.MASKED_VALUE : proposedTrimmed);
+      if (currentTrimmed.equals(proposedTrimmed)) {
+        row.setStatus(ConfigurationCatalogImportRow.STATUS_UNCHANGED);
+      } else {
+        row.setStatus(ConfigurationCatalogImportRow.STATUS_INVALID);
+        row.setValidationError(
+            "Configuration key '"
+                + key
+                + "' is read-only ("
+                + definition.sourceFile()
+                + ") and cannot be changed by import");
+      }
       return new ImportPlan(definition, row, null, oldRaw);
     }
     String normalized;
@@ -525,7 +625,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   @Override
   public ConfigurationCatalogEntry findEntryByKey(String key) {
     requireReadAccess();
-    ConfigurationCatalog.Definition definition = ConfigurationCatalog.findByKey(key);
+    ReadOnlyConfigDomains.Discovery discovery = discovery();
+    ConfigurationCatalog.Definition definition =
+        ConfigurationCatalog.findByKey(combinedDefinitions(discovery), key);
     if (definition == null) {
       return null;
     }
@@ -535,7 +637,8 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       return null;
     }
     return enrich(
-        ConfigurationCatalog.toEntry(definition, rawValue(key, configXmlLookup.get())));
+        ConfigurationCatalog.toEntry(
+            definition, rawValue(definition, configXmlLookup.get(), discovery.rawValues())));
   }
 
   /** Fail-closed Admin check for visibility: any checker failure hides ADMIN entries. */
@@ -555,12 +658,20 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   @Override
   public ConfigurationCatalogEntry updateValue(String key, String newValue) {
     requireWriteAccess();
-    ConfigurationCatalog.Definition definition = ConfigurationCatalog.findByKey(key);
+    ReadOnlyConfigDomains.Discovery discovery = discovery();
+    ConfigurationCatalog.Definition definition =
+        ConfigurationCatalog.findByKey(combinedDefinitions(discovery), key);
     if (definition == null) {
       return null;
     }
+    // Read-only domains (#9122): reject before any lookup/write so the backing file is never
+    // touched (405 at the resource). Runs before the secret-keep path: even a blank "keep"
+    // submission against a read-only key is not a writable entry.
+    if (definition.readOnly()) {
+      throw readOnlyRejection(definition);
+    }
     boolean secret = ConfigurationCatalog.isSecret(definition);
-    String oldRaw = rawValue(key, configXmlLookup.get());
+    String oldRaw = rawValue(definition, configXmlLookup.get(), discovery.rawValues());
 
     // Secret rotate guardrail: blank / masked input keeps the stored secret — no file
     // write, no backup, no audit row (nothing changed), and the mask is never persisted.
@@ -606,9 +717,16 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   @Override
   public ConfigurationCatalogEntry rollback(String key) {
     requireWriteAccess();
-    ConfigurationCatalog.Definition definition = ConfigurationCatalog.findByKey(key);
+    ReadOnlyConfigDomains.Discovery discovery = discovery();
+    ConfigurationCatalog.Definition definition =
+        ConfigurationCatalog.findByKey(combinedDefinitions(discovery), key);
     if (definition == null) {
       return null;
+    }
+    // Read-only domains (#9122): no backup/rollback semantics — reject with 405 before any
+    // file is read or written.
+    if (definition.readOnly()) {
+      throw readOnlyRejection(definition);
     }
     boolean secret = ConfigurationCatalog.isSecret(definition);
     Path target = targetPathFor(definition);
@@ -620,7 +738,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       }
       byte[] backupBytes = ConfigurationCatalogFileStore.readAll(backup);
       String restoredRaw = extractValue(definition, backupBytes);
-      String oldRaw = rawValue(key, configXmlLookup.get());
+      String oldRaw = rawValue(definition, configXmlLookup.get(), discovery.rawValues());
       // Back up the current file first so the rollback itself can be undone.
       Path preRollbackBackup = ConfigurationCatalogFileStore.backup(target, clock);
       ConfigurationCatalogFileStore.atomicWrite(target, backupBytes, preRollbackBackup);
@@ -793,6 +911,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   }
 
   private Path targetPathFor(ConfigurationCatalog.Definition definition) {
+    if (definition.readOnly()) {
+      throw readOnlyRejection(definition);
+    }
     Supplier<Path> supplier =
         ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())
             ? configXmlPath
@@ -908,18 +1029,27 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     return Path.of(PSServer.getRxConfigDir()).resolve(fileName);
   }
 
-  private String rawValue(String key, Map<String, String> xmlValues) {
-    ConfigurationCatalog.Definition definition = ConfigurationCatalog.findByKey(key);
-    if (definition != null
-        && ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())) {
-      return xmlValues != null ? xmlValues.get(key) : null;
+  /**
+   * Raw internal value for one definition: discovered values for read-only domains (#9122, from
+   * the discovery raw map — secrets masked later in {@code toEntry}), the config.xml lookup for
+   * config.xml keys, else the live server.properties lookup.
+   */
+  private String rawValue(
+      ConfigurationCatalog.Definition definition,
+      Map<String, String> xmlValues,
+      Map<String, String> readOnlyRawValues) {
+    if (definition.readOnly()) {
+      return readOnlyRawValues != null ? readOnlyRawValues.get(definition.key()) : null;
+    }
+    if (ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())) {
+      return xmlValues != null ? xmlValues.get(definition.key()) : null;
     }
     try {
-      return propertyLookup.apply(key);
+      return propertyLookup.apply(definition.key());
     } catch (RuntimeException e) {
       // PSServer.getProperty requires initialized server props; a missing
       // singleton in a unit/embedded context must not fail the whole catalog.
-      log.debug("Unable to read server property {}: {}", key, e.getMessage());
+      log.debug("Unable to read server property {}: {}", definition.key(), e.getMessage());
       return null;
     }
   }

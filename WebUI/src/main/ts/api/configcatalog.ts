@@ -35,6 +35,11 @@ export type ConfigurationCatalogEntry = {
   modifiedFromDefault?: boolean;
   /** True when edited this server run and a restart is needed to take effect (#9062). */
   pendingRestart?: boolean;
+  /**
+   * True for discovered read-only domain entries (#9122: log4j2.xml / perc-datasources):
+   * inspectable/exportable, but writes and rollbacks are rejected (405).
+   */
+  readOnly?: boolean;
 };
 
 /** The only value a secret entry may ever carry across the wire. */
@@ -206,6 +211,7 @@ export function asConfigurationCatalogEntry(
     visibility: textField(body.visibility),
     modifiedFromDefault: boolField(body.modifiedFromDefault),
     pendingRestart: boolField(body.pendingRestart),
+    readOnly: boolField(body.readOnly),
   };
 }
 

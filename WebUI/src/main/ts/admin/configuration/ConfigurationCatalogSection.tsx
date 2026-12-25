@@ -34,7 +34,10 @@ import { formatApiError, isSessionRedirectError } from "../../api/client";
 import { message } from "../../i18n/message";
 import { ADMIN_MSG } from "../messages";
 
-/** Catalog categories shipped in the Server/JVM domain (#9029 Slice 1; Diagnostics added #9067). */
+/**
+ * Catalog categories shipped in the Server/JVM domain (#9029 Slice 1; Diagnostics added #9067;
+ * Datasources is the read-only perc-datasources domain, #9122).
+ */
 const CATEGORIES = [
   "Server",
   "Threading",
@@ -44,6 +47,7 @@ const CATEGORIES = [
   "Session",
   "Search",
   "Diagnostics",
+  "Datasources",
 ] as const;
 
 const VISIBILITY_OPTIONS = ["", "ADMIN", "DEVELOPER"] as const;
@@ -59,7 +63,14 @@ function visibilityLabel(visibility: string | undefined): string {
   return visibility ?? message(ADMIN_MSG.CONFIG_NOT_SET);
 }
 
-const SOURCE_FILES = ["server.properties", "config.xml"] as const;
+/** Source-file filter values: the writable Server/JVM pair plus the read-only domains (#9122). */
+const SOURCE_FILES = [
+  "server.properties",
+  "config.xml",
+  "log4j2.xml",
+  "perc-datasources.properties",
+  "perc-datasources.xml",
+] as const;
 
 const inputStyle: React.CSSProperties = {
   padding: "6px 10px",
@@ -265,7 +276,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const saveEdit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
-      if (!selected?.key) {
+      if (!selected?.key || selected.readOnly) {
         return;
       }
       setSaving(true);
@@ -428,7 +439,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
   }, [importText, load]);
 
   const rollbackEdit = useCallback(async () => {
-    if (!selected?.key) {
+    if (!selected?.key || selected.readOnly) {
       return;
     }
     setRollingBack(true);
@@ -894,6 +905,24 @@ export const ConfigurationCatalogSection: React.FC = () => {
                       {entry.displayName && (
                         <div style={{ color: "#64748b", fontSize: 12 }}>{entry.displayName}</div>
                       )}
+                      {entry.readOnly && (
+                        <span
+                          data-testid={`config-readonly-${key}`}
+                          style={{
+                            display: "inline-block",
+                            marginTop: 2,
+                            padding: "1px 8px",
+                            borderRadius: 999,
+                            border: "1px solid #cbd5e1",
+                            background: "#f1f5f9",
+                            color: "#475569",
+                            fontSize: 11,
+                            fontWeight: 600,
+                          }}
+                        >
+                          {message(ADMIN_MSG.CONFIG_READ_ONLY)}
+                        </span>
+                      )}
                     </td>
                     <td
                       style={tdStyle}
@@ -998,6 +1027,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
             <dd data-testid="config-detail-visibility" style={{ margin: 0 }}>
               {visibilityLabel(selected.visibility)}
             </dd>
+            <dt>{message(ADMIN_MSG.CONFIG_FIELD_READ_ONLY)}</dt>
+            <dd data-testid="config-detail-readonly" style={{ margin: 0 }}>
+              {yesNo(selected.readOnly)}
+            </dd>
             <dt>{message(ADMIN_MSG.CONFIG_FIELD_SECRET)}</dt>
             <dd data-testid="config-detail-secret" style={{ margin: 0 }}>
               {selected.secret
@@ -1029,6 +1062,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
             <dd style={{ margin: 0 }}>{yesNo(selected.modifiedFromDefault)}</dd>
           </dl>
 
+          {selected.readOnly && (
+            <p data-testid="config-readonly-hint" style={{ color: "#92400e", marginTop: 8 }}>
+              {message(ADMIN_MSG.CONFIG_READ_ONLY_HINT, [selected.sourceFile ?? ""])}
+            </p>
+          )}
           <form
             onSubmit={(e) => void saveEdit(e)}
             style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "end", marginTop: 8 }}
@@ -1044,6 +1082,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
                   style={inputStyle}
                   value={editValue}
                   onChange={(e) => setEditValue(e.target.value)}
+                  disabled={selected.readOnly}
                 >
                   {booleanOptions(selected).map((option) => (
                     <option key={option} value={option}>
@@ -1070,9 +1109,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
                       : undefined
                   }
                   autoComplete="off"
+                  disabled={selected.readOnly}
                 />
               )}
-              {selected.secret && (
+              {selected.secret && !selected.readOnly && (
                 <div
                   data-testid="config-secret-keep-hint"
                   style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}
@@ -1081,14 +1121,19 @@ export const ConfigurationCatalogSection: React.FC = () => {
                 </div>
               )}
             </div>
-            <button type="submit" data-testid="config-save-button" style={buttonStyle} disabled={saving}>
+            <button
+              type="submit"
+              data-testid="config-save-button"
+              style={buttonStyle}
+              disabled={saving || selected.readOnly}
+            >
               {saving ? message(ADMIN_MSG.CONFIG_SAVING) : message(ADMIN_MSG.CONFIG_SAVE)}
             </button>
             <button
               type="button"
               data-testid="config-rollback-button"
               style={buttonStyle}
-              disabled={rollingBack || saving}
+              disabled={rollingBack || saving || selected.readOnly}
               onClick={() => void rollbackEdit()}
             >
               {rollingBack

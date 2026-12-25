@@ -23,6 +23,8 @@ import com.percussion.rest.configcatalog.ConfigurationCatalogImportRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportResult;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRow;
 import com.percussion.rest.configcatalog.IConfigurationCatalogAdaptor;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -67,7 +69,25 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
     mailPassword.setModifiedFromDefault(true);
     port.setPendingRestart(false);
     mailPassword.setPendingRestart(false);
-    return List.of(port, mailPassword);
+
+    // Read-only domain sample (#9122): discovered log4j2 entry; writable-domain peers above
+    // and this entry both carry an explicit readOnly flag.
+    ConfigurationCatalogEntry loggerLevel = new ConfigurationCatalogEntry();
+    loggerLevel.setKey("log4j2.logger.com.percussion.level");
+    loggerLevel.setDisplayName("Logger level: com.percussion");
+    loggerLevel.setCategory("Logging");
+    loggerLevel.setSourceFile("log4j2.xml");
+    loggerLevel.setDataType("string");
+    loggerLevel.setCurrentValue("info");
+    loggerLevel.setSecret(false);
+    loggerLevel.setRestartRequired(true);
+    loggerLevel.setVisibility("DEVELOPER");
+    loggerLevel.setModifiedFromDefault(false);
+    loggerLevel.setPendingRestart(false);
+    loggerLevel.setReadOnly(true);
+    port.setReadOnly(false);
+    mailPassword.setReadOnly(false);
+    return List.of(port, mailPassword, loggerLevel);
   }
 
   @Override
@@ -109,6 +129,18 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
           if (Boolean.TRUE.equals(existing.getSecret())) {
             row.setStatus(ConfigurationCatalogImportRow.STATUS_SKIPPED_SECRET);
             row.setProposedValue(ConfigurationCatalogEntry.MASKED_VALUE);
+          } else if (Boolean.TRUE.equals(existing.getReadOnly())) {
+            // Test stub (#9122): mirror production — restated values are UNCHANGED, differing
+            // proposed values are INVALID (read-only domains are never import-written).
+            String proposedValue = proposed.getCurrentValue();
+            row.setProposedValue(proposedValue);
+            if (java.util.Objects.equals(existing.getCurrentValue(), proposedValue)) {
+              row.setStatus(ConfigurationCatalogImportRow.STATUS_UNCHANGED);
+            } else {
+              row.setStatus(ConfigurationCatalogImportRow.STATUS_INVALID);
+              row.setValidationError(
+                  "Configuration key '" + key + "' is read-only and cannot be changed by import");
+            }
           } else {
             String proposedValue = proposed.getCurrentValue();
             row.setProposedValue(proposedValue);
@@ -123,7 +155,9 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
     }
     int changed = countStatus(rows, ConfigurationCatalogImportRow.STATUS_CHANGED);
     int unchanged = countStatus(rows, ConfigurationCatalogImportRow.STATUS_UNCHANGED);
-    int invalid = countStatus(rows, ConfigurationCatalogImportRow.STATUS_UNKNOWN_KEY);
+    int invalid =
+        countStatus(rows, ConfigurationCatalogImportRow.STATUS_UNKNOWN_KEY)
+            + countStatus(rows, ConfigurationCatalogImportRow.STATUS_INVALID);
     int skipped = countStatus(rows, ConfigurationCatalogImportRow.STATUS_SKIPPED_SECRET);
     boolean dryRun = request == null || request.isDryRunEnabled();
     ConfigurationCatalogImportResult result = new ConfigurationCatalogImportResult();
@@ -162,6 +196,12 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
     if (entry == null) {
       return null;
     }
+    // Test stub (#9122): mirror the production adaptor — read-only keys reject writes with 405.
+    if (Boolean.TRUE.equals(entry.getReadOnly())) {
+      throw new WebApplicationException(
+          "Configuration key '" + key + "' is read-only and cannot be modified",
+          Response.Status.METHOD_NOT_ALLOWED);
+    }
     // Test stub: echo the typed value for non-secrets; secrets stay masked (never raw).
     if (!Boolean.TRUE.equals(entry.getSecret()) && newValue != null) {
       entry.setCurrentValue(newValue);
@@ -172,6 +212,13 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
 
   @Override
   public ConfigurationCatalogEntry rollback(String key) {
-    return findEntryByKey(key);
+    ConfigurationCatalogEntry entry = findEntryByKey(key);
+    // Test stub (#9122): mirror the production adaptor — read-only keys reject rollback with 405.
+    if (entry != null && Boolean.TRUE.equals(entry.getReadOnly())) {
+      throw new WebApplicationException(
+          "Configuration key '" + key + "' is read-only and cannot be rolled back",
+          Response.Status.METHOD_NOT_ALLOWED);
+    }
+    return entry;
   }
 }

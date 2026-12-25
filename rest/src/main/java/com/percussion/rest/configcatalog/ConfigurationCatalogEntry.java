@@ -51,6 +51,7 @@ public class ConfigurationCatalogEntry {
   private String visibility;
   private Boolean modifiedFromDefault;
   private Boolean pendingRestart;
+  private Boolean readOnly;
 
   public ConfigurationCatalogEntry() {}
 
@@ -173,5 +174,24 @@ public class ConfigurationCatalogEntry {
 
   public void setPendingRestart(Boolean pendingRestart) {
     this.pendingRestart = pendingRestart;
+  }
+
+  /**
+   * True for discovered read-only domain entries (#9122: {@code log4j2.xml} logger/appender
+   * entries and {@code perc-datasources} definitions). Read-only entries are inspectable and
+   * exportable, but typed writes, rollbacks, and import changes are rejected (405 on
+   * PUT/rollback) and never touch the backing file. Absent/{@code false} for the writable
+   * Server/JVM domain (#9029 Slices 1–3).
+   */
+  @Schema(
+      description =
+          "True when the entry is discovered from a read-only domain (log4j2.xml /"
+              + " perc-datasources) and cannot be edited, rolled back, or imported")
+  public Boolean getReadOnly() {
+    return readOnly;
+  }
+
+  public void setReadOnly(Boolean readOnly) {
+    this.readOnly = readOnly;
   }
 }
