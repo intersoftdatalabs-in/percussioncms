@@ -49,7 +49,9 @@ import org.xml.sax.InputSource;
  * CmsUi.tmx} (issue #9013, residual of #8978/#8996).
  *
  * <p>The 62 SSO Admin TUs merged by #8996 shipped {@code en-us} + {@code lou} only; the other 20
- * ship-matrix locales were absent. This test pins the #9013 backfill: every TU in scope must ship
+ * ship-matrix locales were absent. This test pins the #9013 backfill (plus the 7 {@code en-us} +
+ * {@code lou} keys externalized after #9013 and backfilled under #9191, taking the pin from 74 to
+ * 81 TUs): every TU in scope must ship
  * a non-blank segment for {@code en-us} and for each of the 21 ship-matrix non-en locales (same
  * {@code REQUIRED_NON_EN_LOCALES} contract as the sibling admin/assembly parity guards), with
  * message placeholders ({@code {0}}) preserved exactly, with embedded executable/identity
@@ -75,8 +77,8 @@ public class PSAdminSsoMessagesTmxParityTest {
           "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
           "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
 
-  /** Total {@code perc.ui.admin.sso@*} translation units in {@code CmsUi.tmx}. */
-  private static final int EXPECTED_TOTAL_COUNT = 74;
+  /** Total {@code perc.ui.admin.sso@*} translation units in {@code CmsUi.tmx} (74 at #9013, +7 at #9191). */
+  private static final int EXPECTED_TOTAL_COUNT = 81;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");
@@ -146,6 +148,26 @@ public class PSAdminSsoMessagesTmxParityTest {
               "Provider Type", Map.ofEntries(Map.entry("ru", "Тип провайдера"))),
           // #9039: repaired stray U+061C ARABIC LETTER MARK in the Telugu cell to ZWNJ
           // (U+200C), matching the other Telugu joining suffixes in this namespace.
+          // #9191: review-driven repairs on the 7 backfilled keys — bn/hi transliterated the
+          // embedded SP literal, hi rendered "client" as customer, and nb/sv kept the English
+          // phrase verbatim; pins lock the repaired, sibling-aligned segments.
+          Map.entry(
+              "Download SP Metadata",
+              Map.ofEntries(
+                  Map.entry("bn", "SP মেটাডেটা ডাউনলোড করুন"),
+                  Map.entry("hi", "SP मेटाडेटा डाउनलोड करें"))),
+          Map.entry(
+              "Client secret (form body)",
+              Map.ofEntries(Map.entry("hi", "क्लाइंट सीक्रेट (फॉर्म बॉडी)"))),
+          Map.entry(
+              "Live Connectivity Test",
+              Map.ofEntries(
+                  Map.entry("nb", "Test av live-tilkobling"),
+                  Map.entry("sv", "Liveanslutningstest"))),
+          Map.entry("Test Live", Map.ofEntries(Map.entry("nb", "Live-test"))),
+          Map.entry(
+              "Token Endpoint Auth Method",
+              Map.ofEntries(Map.entry("nb", "Autentiseringsmetode for tokenendepunkt"))),
           Map.entry(
               "Client secret is required for a new provider.",
               Map.ofEntries(

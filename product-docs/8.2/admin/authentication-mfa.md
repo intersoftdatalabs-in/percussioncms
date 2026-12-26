@@ -198,7 +198,9 @@ When MFA is required for your account (`auth.mfa.mode=required` or your role/use
    or is invalid. Return to sign in to start again.** and the **Back to sign in** link, with no
    enrollment controls. Sign in again to receive a fresh setup session.
 2. When your browser supports WebAuthn, choose the **Authenticator app** (default) or
-   **Passkey** tab. Both tabs are unavailable when WebAuthn is not supported.
+   **Passkey** tab. When WebAuthn is not supported, the tab bar is hidden and only the
+   **Authenticator app** (TOTP) setup is shown: passkey enrollment is unavailable in that
+   browser, but TOTP enrollment remains available.
 3. Authenticator app:
    - The page prepares a QR code and a **Manual setup key** (showing **Preparing authenticator
      setup…** while loading). If the setup request fails, the server message is shown and a
@@ -388,7 +390,8 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 Service URLs must use `https` (plain `http` is accepted only for `localhost` loopback mock
 IdPs in development/QA), and URLs with embedded credentials are rejected. Use **Test** on a
 provider row to run a local configuration check (required fields, URL shape, secret presence,
-mapping sanity); that test does not contact the IdP. Use **Test Live** to additionally probe the
+mapping sanity); that test does not contact the IdP. Use **Test Live** (dialog title
+**Live Connectivity Test**, backed by `POST /{id}/test?live=true`) to additionally probe the
 live IdP reachability: for OIDC providers the server fetches the discovery document
 (`<issuer>/.well-known/openid-configuration`) and verifies its `issuer` matches the configured
 issuer; for SAML providers it issues a plain `GET` to the configured SSO URL and reports the
