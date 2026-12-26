@@ -16,8 +16,8 @@
  */
 
 /**
- * Admin Configuration Catalog (Server/JVM catalog browser, typed edits, redacted export, and
- * redacted import dry-run diff & apply — #9029).
+ * Admin Configuration Catalog (Server/JVM catalog browser, typed edits, redacted export, redacted
+ * import dry-run diff & apply, backup history/rollback, and persistent change audit history — #9029).
  *
  * Surface-filtered only — not full suite:
  *   npm run test:surface -- --path tests/admin-config-catalog.spec.js
@@ -1383,6 +1383,210 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     }, BASE_URL);
     // History is Admin-only in the adaptor (403); the platform REST filter may also
     // deny non-Admin callers earlier (404) — either way it can never return snapshots.
+    expect([403, 404]).toContain(result.status);
+  });
+
+  test("Admin reviews durable masked change audit history with filters (#9190)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Make a real live-reload change (responseCloseDelay integer, catalog minimum 10) so the
+    // durable audit trail gets a fresh entry, then restore it in the finally block.
+    const change = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const baseHeaders = { Accept: "application/json" };
+      if (token) {
+        baseHeaders[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const unwrap = (body) => body.ConfigurationCatalogEntry || body;
+      const getResponse = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay`,
+        { headers: baseHeaders },
+      );
+      const initial = String(unwrap(JSON.parse(await getResponse.text())).currentValue);
+      const next =
+        ["20", "25", "30", "35", "40"].find((v) => v !== initial) || "25";
+      const putResponse = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay`,
+        {
+          method: "PUT",
+          headers: { ...baseHeaders, "Content-Type": "application/json" },
+          body: JSON.stringify({ ConfigurationValueUpdate: { value: next } }),
+        },
+      );
+      return { initial, edited: next, putStatus: putResponse.status };
+    }, BASE_URL);
+    expect(change.putStatus).toBe(200);
+
+    try {
+      await page.getByTestId("config-audit-button").click();
+      await expect(page.getByTestId("config-audit-panel")).toBeVisible({
+        timeout: 20_000,
+      });
+      await page.getByTestId("config-audit-filter-key").fill("responseCloseDelay");
+      await page.getByTestId("config-audit-apply").click();
+      await expect(page.getByTestId("config-audit-table")).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.getByTestId("config-audit-row-responseCloseDelay-0"),
+      ).toContainText("UPDATE");
+      await expect(
+        page.getByTestId("config-audit-before-responseCloseDelay-0"),
+      ).toContainText(change.initial);
+      await expect(
+        page.getByTestId("config-audit-after-responseCloseDelay-0"),
+      ).toContainText(change.edited);
+      await expect(page.getByTestId("config-audit-summary")).toContainText("of");
+
+      const api = await page.evaluate(async (baseUrl) => {
+        const headers = { Accept: "application/json" };
+        const ok = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/audit?key=responseCloseDelay&limit=1`,
+          { headers },
+        );
+        const bad = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/audit?since=not-a-date`,
+          { headers },
+        );
+        return { okStatus: ok.status, badStatus: bad.status, okBody: await ok.text() };
+      }, BASE_URL);
+      expect(api.okStatus).toBe(200);
+      expect(api.badStatus).toBe(400);
+      expect(api.okBody).toContain("responseCloseDelay");
+
+      await page.screenshot({
+        path: path.join(
+          __dirname,
+          "..",
+          "test-results",
+          "live-proof-9190-config-audit.png",
+        ),
+      });
+    } finally {
+      // Best-effort restore so a failure never leaves responseCloseDelay changed on the cell.
+      try {
+        await page.evaluate(
+          async ({ baseUrl, initial }) => {
+            const meta = (name) =>
+              document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+            const token =
+              (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+            const headers = { Accept: "application/json", "Content-Type": "application/json" };
+            if (token) {
+              headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+            }
+            await fetch(
+              `${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay`,
+              {
+                method: "PUT",
+                headers,
+                body: JSON.stringify({ ConfigurationValueUpdate: { value: initial } }),
+              },
+            );
+          },
+          { baseUrl: BASE_URL, initial: change.initial },
+        );
+      } catch {
+        // Restore failures must not mask the original test outcome.
+      }
+    }
+  });
+
+  test("audit history paginates and renders masked before/after values (#9190)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    const auditRequests = [];
+    await page.route("**/configcatalog/audit**", async (route) => {
+      const url = route.request().url();
+      auditRequests.push(url);
+      const offset = Number(new URL(url).searchParams.get("offset") || "0");
+      const entries =
+        offset >= 25
+          ? [
+              {
+                key: "auth.mail.host",
+                action: "IMPORT",
+                actor: "adminUser",
+                timestamp: "2026-01-02T00:00:00Z",
+                sourceFile: "server.properties",
+                oldValueMasked: "smtp.old.example.com",
+                newValueMasked: "smtp.new.example.com",
+                restartRequired: false,
+              },
+            ]
+          : [
+              {
+                key: "auth.mail.password",
+                action: "UPDATE",
+                actor: "adminUser",
+                timestamp: "2026-01-01T00:00:00Z",
+                sourceFile: "server.properties",
+                oldValueMasked: "********",
+                newValueMasked: "********",
+                restartRequired: true,
+              },
+            ];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ConfigurationCatalogAuditPage: { entries, total: 26, offset, limit: 25 },
+        }),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+    await page.getByTestId("config-audit-button").click();
+    await expect(page.getByTestId("config-audit-table")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      page.getByTestId("config-audit-before-auth.mail.password-0"),
+    ).toContainText("********");
+    await expect(
+      page.getByTestId("config-audit-after-auth.mail.password-0"),
+    ).toContainText("********");
+    await expect(page.getByTestId("config-audit-summary")).toContainText("1-1 of 26");
+
+    await expect(page.getByTestId("config-audit-next")).toBeEnabled();
+    await page.getByTestId("config-audit-next").click();
+    await expect(page.getByTestId("config-audit-row-auth.mail.host-0")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-audit-summary")).toContainText("26-26 of 26");
+    expect(auditRequests.some((u) => u.includes("offset=25"))).toBe(true);
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("non-Admin audit history request is rejected (#9190)", async ({ page }) => {
+    await loginAsEditor(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+    const result = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = { Accept: "application/json" };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const response = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/audit`,
+        { headers },
+      );
+      return { status: response.status };
+    }, BASE_URL);
+    // Admin-only in the adaptor (403); the platform REST filter may reject non-Admin
+    // callers earlier (404) — either way it never returns audit entries.
     expect([403, 404]).toContain(result.status);
   });
 

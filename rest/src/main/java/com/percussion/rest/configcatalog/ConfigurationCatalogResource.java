@@ -19,12 +19,14 @@ package com.percussion.rest.configcatalog;
 
 import com.percussion.system.utils.PSSiteManageBean;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
@@ -59,6 +61,9 @@ import org.springframework.beans.factory.annotation.Autowired;
     description =
         "Typed configuration catalog (Server/JVM domain, secrets always masked; Admin-only writes)")
 public class ConfigurationCatalogResource {
+
+  private static final int AUDIT_DEFAULT_LIMIT = 50;
+  private static final int AUDIT_MAX_LIMIT = 200;
 
   private final IConfigurationCatalogAdaptor adaptor;
 
@@ -227,6 +232,90 @@ public class ConfigurationCatalogResource {
         result.setBackupFileNames(List.of());
       }
       return result;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Persistent configuration change audit history (#9190). The literal {@code audit} segment wins
+   * over the {@code {key}} template (JAX-RS literal-over-template precedence; no catalog key is
+   * named {@code audit}). Admin only: the adaptor runs the fail-closed Admin check before any
+   * read or date parsing, so non-Admin callers always receive 403. Filters are optional: exact
+   * {@code key}, case-insensitive {@code actor}, case-insensitive {@code sourceFile}, and
+   * inclusive ISO-8601 instant bounds {@code since}/{@code until} (invalid instants are 400).
+   * Results are newest first; {@code offset}/{@code limit} paginate the filtered set with the
+   * server-clamped limit reported back in the page. Old/new values are always secret-masked.
+   */
+  @GET
+  @Path("/audit")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List persistent configuration change audit history (masked)",
+      description =
+          "Admin only. Returns a page of durable configuration change audit records (key,"
+              + " action UPDATE/IMPORT/ROLLBACK, actor, timestamp, sourceFile, masked old/new"
+              + " values, restartRequired, backupFileName), newest first. Supports optional"
+              + " filters: key (exact), actor (case-insensitive), sourceFile (case-insensitive),"
+              + " since and until (inclusive ISO-8601 instants; invalid bounds are 400), and"
+              + " offset/limit pagination (non-negative offset; limit defaults to 50 and is"
+              + " clamped to 200). Secret values are always masked (******** or <unset>), never"
+              + " raw. Non-Admin callers receive 403 before any read; unknown keys simply match"
+              + " no rows.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    schema = @Schema(implementation = ConfigurationCatalogAuditPage.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid since/until ISO-8601 instant"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ConfigurationCatalogAuditPage getAudit(
+      @Parameter(description = "Exact catalog key filter") @QueryParam("key") String key,
+      @Parameter(description = "Actor (user name) filter, case-insensitive")
+          @QueryParam("actor")
+          String actor,
+      @Parameter(description = "Source file filter, case-insensitive")
+          @QueryParam("sourceFile")
+          String sourceFile,
+      @Parameter(description = "Inclusive lower bound (ISO-8601 instant)") @QueryParam("since")
+          String since,
+      @Parameter(description = "Inclusive upper bound (ISO-8601 instant)") @QueryParam("until")
+          String until,
+      @Parameter(description = "Zero-based offset") @QueryParam("offset") @DefaultValue("0")
+          int offset,
+      @Parameter(description = "Page size (default 50, server-clamped to max 200)")
+          @QueryParam("limit")
+          @DefaultValue("50")
+          int limit) {
+    try {
+      int safeOffset = Math.max(0, offset);
+      int safeLimit = limit <= 0 ? AUDIT_DEFAULT_LIMIT : Math.min(limit, AUDIT_MAX_LIMIT);
+      ConfigurationCatalogAuditPage page =
+          requireAdaptor().auditEntries(key, actor, sourceFile, since, until, offset, limit);
+      if (page == null) {
+        return new ConfigurationCatalogAuditPage(List.of(), 0, safeOffset, safeLimit);
+      }
+      if (page.getEntries() == null) {
+        page.setEntries(List.of());
+      }
+      if (page.getOffset() < 0) {
+        page.setOffset(0);
+      }
+      if (page.getLimit() <= 0) {
+        page.setLimit(safeLimit);
+      } else if (page.getLimit() > AUDIT_MAX_LIMIT) {
+        page.setLimit(AUDIT_MAX_LIMIT);
+      }
+      return page;
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {

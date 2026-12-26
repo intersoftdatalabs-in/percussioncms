@@ -36,6 +36,7 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     updateConfigurationCatalogEntry: vi.fn(),
     rollbackConfigurationCatalogEntry: vi.fn(),
     listConfigurationCatalogHistory: vi.fn(),
+    listConfigurationCatalogAudit: vi.fn(),
     exportRedactedConfigurationCatalog: vi.fn(),
     importConfigurationCatalog: vi.fn(),
   };
@@ -46,6 +47,7 @@ const mockedGet = vi.mocked(configApi.getConfigurationCatalogEntry);
 const mockedUpdate = vi.mocked(configApi.updateConfigurationCatalogEntry);
 const mockedRollback = vi.mocked(configApi.rollbackConfigurationCatalogEntry);
 const mockedHistory = vi.mocked(configApi.listConfigurationCatalogHistory);
+const mockedAudit = vi.mocked(configApi.listConfigurationCatalogAudit);
 const mockedExport = vi.mocked(configApi.exportRedactedConfigurationCatalog);
 const mockedImport = vi.mocked(configApi.importConfigurationCatalog);
 
@@ -1382,5 +1384,161 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.click(inspect);
     await waitFor(() => expect(screen.getByTestId("config-detail")).toBeDefined());
     expect(mockedGet).toHaveBeenCalledWith("bindPort");
+  });
+
+  it("audit panel lists masked change history via SimpleCatalogTable, filters server-side, and paginates (#9190)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    const bindUpdate = {
+      key: "bindPort",
+      action: "UPDATE",
+      actor: "adminUser",
+      timestamp: "2026-02-01T00:00:00Z",
+      sourceFile: "server.properties",
+      oldValueMasked: "9992",
+      newValueMasked: "8080",
+      restartRequired: true,
+      backupFileName: "server.properties.bak.20260201000000000",
+    };
+    const secretUpdate = {
+      key: "auth.mail.password",
+      action: "UPDATE",
+      actor: "adminUser",
+      timestamp: "2026-02-01T00:00:05Z",
+      sourceFile: "server.properties",
+      oldValueMasked: "********",
+      newValueMasked: "********",
+      restartRequired: true,
+    };
+    mockedAudit.mockResolvedValueOnce({
+      entries: [bindUpdate, secretUpdate],
+      total: 30,
+      offset: 0,
+      limit: 25,
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-audit-button"));
+
+    await screen.findByTestId("config-audit-table");
+    expect(mockedAudit).toHaveBeenCalledWith({
+      key: "",
+      actor: "",
+      sourceFile: "",
+      since: "",
+      until: "",
+      offset: 0,
+      limit: 25,
+    });
+    expect(screen.getByTestId("config-audit-table").tagName).toBe("TABLE");
+    expect(screen.getByTestId("config-audit-row-bindPort-0").textContent).toContain(
+      "2026-02-01T00:00:00Z",
+    );
+    expect(screen.getByTestId("config-audit-before-bindPort-0").textContent).toContain("9992");
+    expect(screen.getByTestId("config-audit-after-bindPort-0").textContent).toContain("8080");
+    expect(screen.getByTestId("config-audit-before-auth.mail.password-1").textContent).toContain(
+      "********",
+    );
+    expect(screen.getByTestId("config-audit-after-auth.mail.password-1").textContent).toContain(
+      "********",
+    );
+    expect(screen.getByTestId("config-audit-summary").textContent).toContain("1-2");
+    expect(screen.getByTestId("config-audit-summary").textContent).toContain("30");
+    expect((screen.getByTestId("config-audit-prev") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("config-audit-next") as HTMLButtonElement).disabled).toBe(false);
+
+    mockedAudit.mockResolvedValueOnce({
+      entries: [{ ...bindUpdate, timestamp: "2026-01-31T00:00:00Z" }],
+      total: 30,
+      offset: 25,
+      limit: 25,
+    });
+    fireEvent.click(screen.getByTestId("config-audit-next"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-audit-summary").textContent).toContain("26-26"),
+    );
+    expect(mockedAudit).toHaveBeenLastCalledWith({
+      key: "",
+      actor: "",
+      sourceFile: "",
+      since: "",
+      until: "",
+      offset: 25,
+      limit: 25,
+    });
+
+    fireEvent.change(screen.getByTestId("config-audit-filter-key"), {
+      target: { value: "auth.mail.password" },
+    });
+    fireEvent.change(screen.getByTestId("config-audit-filter-actor"), {
+      target: { value: "adminUser" },
+    });
+    fireEvent.change(screen.getByTestId("config-audit-filter-source"), {
+      target: { value: "config.xml" },
+    });
+    fireEvent.change(screen.getByTestId("config-audit-filter-since"), {
+      target: { value: "2026-02-01T00:00:00Z" },
+    });
+    fireEvent.change(screen.getByTestId("config-audit-filter-until"), {
+      target: { value: "2026-02-02T00:00:00Z" },
+    });
+    mockedAudit.mockResolvedValueOnce({
+      entries: [secretUpdate],
+      total: 1,
+      offset: 0,
+      limit: 25,
+    });
+    fireEvent.click(screen.getByTestId("config-audit-apply"));
+    await waitFor(() =>
+      expect(mockedAudit).toHaveBeenLastCalledWith({
+        key: "auth.mail.password",
+        actor: "adminUser",
+        sourceFile: "config.xml",
+        since: "2026-02-01T00:00:00Z",
+        until: "2026-02-02T00:00:00Z",
+        offset: 0,
+        limit: 25,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("config-audit-summary").textContent).toContain("1-1 of 1"),
+    );
+    expect((screen.getByTestId("config-audit-next") as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByTestId("config-audit-close"));
+    expect(screen.queryByTestId("config-audit-panel")).toBeNull();
+  });
+
+  it("audit panel shows the empty state and surfaces forbidden/validation errors inline (#9190)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedAudit.mockResolvedValueOnce({ entries: [], total: 0, offset: 0, limit: 25 });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-audit-button"));
+
+    await screen.findByTestId("config-audit-empty");
+    expect(screen.getByTestId("config-audit-summary").textContent).toContain("0-0 of 0");
+    expect((screen.getByTestId("config-audit-prev") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("config-audit-next") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId("config-audit-table")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("config-audit-close"));
+    expect(screen.queryByTestId("config-audit-panel")).toBeNull();
+
+    mockedAudit.mockRejectedValueOnce(new ConfigurationCatalogForbiddenError());
+    fireEvent.click(screen.getByTestId("config-audit-button"));
+    const forbidden = await screen.findByTestId("config-audit-error");
+    expect(forbidden.textContent).toMatch(/Admin role is required/);
+    expect(screen.queryByTestId("config-audit-table")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("config-audit-close"));
+    mockedAudit.mockRejectedValueOnce(
+      new ConfigurationCatalogValidationError("Invalid since timestamp 'nope'"),
+    );
+    fireEvent.click(screen.getByTestId("config-audit-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-audit-error").textContent).toContain(
+        "Invalid since timestamp",
+      ),
+    );
+    // Audit failures never blank the browsable catalog.
+    expect(screen.getByTestId("config-catalog-table")).toBeDefined();
   });
 });

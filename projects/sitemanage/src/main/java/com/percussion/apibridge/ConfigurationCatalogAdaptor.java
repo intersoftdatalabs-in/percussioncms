@@ -17,6 +17,8 @@
 
 package com.percussion.apibridge;
 
+import com.percussion.rest.configcatalog.ConfigurationCatalogAuditEntry;
+import com.percussion.rest.configcatalog.ConfigurationCatalogAuditPage;
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogExport;
 import com.percussion.rest.configcatalog.ConfigurationCatalogHistoryEntry;
@@ -42,6 +44,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -93,6 +96,12 @@ import org.w3c.dom.NodeList;
  * replace it atomically (restoring the backup on failure), update the live in-memory value, mark
  * restart-required keys pending-restart, and audit the masked diff (actor, key, old/new, time).
  * Secret writes are write-only: blank/mask input keeps the stored secret and writes nothing.
+ *
+ * <p>Durable audit history (#9190): every accepted update, import apply, and rollback appends a
+ * secret-masked record to {@link ConfigurationCatalogAuditStore}
+ * ({@code rxconfig/Server/configuration-catalog-audit.jsonl}) as well as the log line, readable
+ * through {@link #auditEntries} (Admin only) with key/actor/sourceFile/date filters and
+ * offset/limit pagination. Dry-run imports and rejected/no-op writes are never audited.
  */
 @PSSiteManageBean
 @Lazy
@@ -108,6 +117,11 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   static final String ACTION_UPDATE = "UPDATE";
   static final String ACTION_ROLLBACK = "ROLLBACK";
   static final String ACTION_IMPORT = "IMPORT";
+
+  /** Audit page defaults (#9190): server clamps pagination like the system audit log peer. */
+  static final int AUDIT_DEFAULT_LIMIT = 50;
+
+  static final int AUDIT_MAX_LIMIT = 200;
 
   /** Audit record for one catalog change. Old/new values are ALWAYS masked for secrets. */
   record ConfigurationChangeAudit(
@@ -156,6 +170,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   private final Supplier<String> actorSupplier;
   private final Clock clock;
   private final Supplier<ReadOnlyConfigDomains.Discovery> readOnlyDiscovery;
+  private final ConfigurationCatalogAuditStore auditStore;
   private final Set<String> pendingRestartKeys = ConcurrentHashMap.newKeySet();
 
   /** Injected by Spring in production; unused when checkers are overridden in tests. */
@@ -163,7 +178,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   private IPSUserService userService;
 
   public ConfigurationCatalogAdaptor() {
-    this(null, null, null, null, null, null, null, null, null, null, null);
+    this(null, null, null, null, null, null, null, null, null, null, null, null);
   }
 
   /** Package-visible for read tests with explicit RBAC gate and value lookups (Slice 1 shape). */
@@ -171,7 +186,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       BooleanSupplier readChecker,
       Function<String, String> propertyLookup,
       Supplier<Map<String, String>> configXmlLookup) {
-    this(readChecker, null, propertyLookup, configXmlLookup, null, null, null, null, null, null, null);
+    this(
+        readChecker, null, propertyLookup, configXmlLookup, null, null, null, null, null, null,
+        null, null);
   }
 
   /**
@@ -192,7 +209,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       Clock clock) {
     this(
         readChecker, adminChecker, propertyLookup, configXmlLookup, serverPropertiesPath,
-        configXmlPath, liveValueUpdater, auditSink, actorSupplier, clock, null);
+        configXmlPath, liveValueUpdater, auditSink, actorSupplier, clock, null, null);
   }
 
   /**
@@ -212,6 +229,30 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       Supplier<String> actorSupplier,
       Clock clock,
       Supplier<ReadOnlyConfigDomains.Discovery> readOnlyDiscovery) {
+    this(
+        readChecker, adminChecker, propertyLookup, configXmlLookup, serverPropertiesPath,
+        configXmlPath, liveValueUpdater, auditSink, actorSupplier, clock, readOnlyDiscovery, null);
+  }
+
+  /**
+   * Full seam including the durable audit log file supplier (#9190). {@code auditLogPath == null}
+   * resolves {@code rxconfig/Server/configuration-catalog-audit.jsonl} lazily at audit time;
+   * when {@code auditSink} is {@code null} the default sink both logs the masked audit line and
+   * appends the durable audit record.
+   */
+  ConfigurationCatalogAdaptor(
+      BooleanSupplier readChecker,
+      BooleanSupplier adminChecker,
+      Function<String, String> propertyLookup,
+      Supplier<Map<String, String>> configXmlLookup,
+      Supplier<Path> serverPropertiesPath,
+      Supplier<Path> configXmlPath,
+      BiConsumer<String, String> liveValueUpdater,
+      Consumer<ConfigurationChangeAudit> auditSink,
+      Supplier<String> actorSupplier,
+      Clock clock,
+      Supplier<ReadOnlyConfigDomains.Discovery> readOnlyDiscovery,
+      Supplier<Path> auditLogPath) {
     this.readChecker = readChecker != null ? readChecker : this::isCurrentUserAdminOrDesigner;
     this.adminChecker = adminChecker != null ? adminChecker : this::isCurrentUserAdmin;
     this.propertyLookup =
@@ -228,7 +269,12 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
             : () -> rxConfigPath(ConfigurationCatalog.SOURCE_CONFIG_XML);
     this.liveValueUpdater =
         liveValueUpdater != null ? liveValueUpdater : ConfigurationCatalogAdaptor::updateLiveServerProperty;
-    this.auditSink = auditSink != null ? auditSink : ConfigurationCatalogAdaptor::logAudit;
+    Supplier<Path> resolvedAuditPath =
+        auditLogPath != null
+            ? auditLogPath
+            : () -> rxConfigPath(ConfigurationCatalogAuditStore.AUDIT_FILE_NAME);
+    this.auditStore = new ConfigurationCatalogAuditStore(resolvedAuditPath);
+    this.auditSink = auditSink != null ? auditSink : this::recordAudit;
     this.actorSupplier = actorSupplier != null ? actorSupplier : this::currentUserName;
     this.clock = clock != null ? clock : Clock.systemUTC();
     this.readOnlyDiscovery =
@@ -781,6 +827,115 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   }
 
   @Override
+  public ConfigurationCatalogAuditPage auditEntries(
+      String key,
+      String actor,
+      String sourceFile,
+      String since,
+      String until,
+      int offset,
+      int limit) {
+    // Admin-only (#9190): stricter than catalog reads because audit records name actors and
+    // carry past (masked) values. Fail-closed before any date parsing or history read, so a
+    // non-Admin caller never learns whether the audit store exists.
+    requireWriteAccess();
+    Instant sinceInstant = parseAuditInstant(since, "since");
+    Instant untilInstant = parseAuditInstant(until, "until");
+    String keyFilter = StringUtils.trimToNull(key);
+    String actorFilter = StringUtils.trimToNull(actor);
+    String sourceFilter = StringUtils.trimToNull(sourceFile);
+    int safeOffset = Math.max(0, offset);
+    int safeLimit = clampAuditLimit(limit);
+    List<ConfigurationCatalogAuditEntry> stored = auditStore.readAll();
+    List<ConfigurationCatalogAuditEntry> matched = new ArrayList<>();
+    // Stored oldest-first (append order); walk backwards so the newest change is listed first.
+    for (int i = stored.size() - 1; i >= 0; i--) {
+      ConfigurationCatalogAuditEntry entry = stored.get(i);
+      if (entry == null
+          || !matchesAuditFilters(
+              entry, keyFilter, actorFilter, sourceFilter, sinceInstant, untilInstant)) {
+        continue;
+      }
+      matched.add(entry);
+    }
+    int total = matched.size();
+    if (safeOffset >= total) {
+      return new ConfigurationCatalogAuditPage(List.of(), total, safeOffset, safeLimit);
+    }
+    int end = (int) Math.min((long) total, (long) safeOffset + safeLimit);
+    return new ConfigurationCatalogAuditPage(
+        new ArrayList<>(matched.subList(safeOffset, end)), total, safeOffset, safeLimit);
+  }
+
+  /** Parse an optional ISO-8601 instant bound; blank is unbounded, malformed is 400. */
+  private static Instant parseAuditInstant(String raw, String name) {
+    if (StringUtils.isBlank(raw)) {
+      return null;
+    }
+    String trimmed = raw.trim();
+    try {
+      return Instant.parse(trimmed);
+    } catch (DateTimeParseException e) {
+      throw new IllegalArgumentException(
+          "Invalid " + name + " timestamp '" + trimmed + "': expected an ISO-8601 instant");
+    }
+  }
+
+  /** Server-clamped audit page size: non-positive defaults, above max clamped. */
+  private static int clampAuditLimit(int limit) {
+    if (limit <= 0) {
+      return AUDIT_DEFAULT_LIMIT;
+    }
+    return Math.min(limit, AUDIT_MAX_LIMIT);
+  }
+
+  private static boolean matchesAuditFilters(
+      ConfigurationCatalogAuditEntry entry,
+      String keyFilter,
+      String actorFilter,
+      String sourceFilter,
+      Instant since,
+      Instant until) {
+    if (keyFilter != null && !keyFilter.equals(entry.getKey())) {
+      return false;
+    }
+    if (actorFilter != null
+        && (entry.getActor() == null || !actorFilter.equalsIgnoreCase(entry.getActor().trim()))) {
+      return false;
+    }
+    if (sourceFilter != null
+        && (entry.getSourceFile() == null
+            || !sourceFilter.equalsIgnoreCase(entry.getSourceFile().trim()))) {
+      return false;
+    }
+    if (since != null || until != null) {
+      Instant ts = parseStoredInstant(entry.getTimestamp());
+      if (ts == null) {
+        // A row with an unreadable timestamp cannot satisfy an explicit date range.
+        return false;
+      }
+      if (since != null && ts.isBefore(since)) {
+        return false;
+      }
+      if (until != null && ts.isAfter(until)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static Instant parseStoredInstant(String raw) {
+    if (StringUtils.isBlank(raw)) {
+      return null;
+    }
+    try {
+      return Instant.parse(raw.trim());
+    } catch (DateTimeParseException e) {
+      return null;
+    }
+  }
+
+  @Override
   public ConfigurationCatalogEntry rollback(String key) {
     return rollback(key, null);
   }
@@ -1078,6 +1233,26 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     } catch (Exception e) {
       return "unknown";
     }
+  }
+
+  /** Default audit sink (#9190): log the masked line, then persist the durable audit record. */
+  private void recordAudit(ConfigurationChangeAudit record) {
+    logAudit(record);
+    auditStore.append(toAuditEntry(record));
+  }
+
+  private static ConfigurationCatalogAuditEntry toAuditEntry(ConfigurationChangeAudit record) {
+    ConfigurationCatalogAuditEntry entry = new ConfigurationCatalogAuditEntry();
+    entry.setAction(record.action());
+    entry.setActor(record.actor());
+    entry.setKey(record.key());
+    entry.setSourceFile(record.sourceFile());
+    entry.setOldValueMasked(record.oldValueMasked());
+    entry.setNewValueMasked(record.newValueMasked());
+    entry.setTimestamp(record.timestamp());
+    entry.setRestartRequired(record.restartRequired());
+    entry.setBackupFileName(record.backupFileName());
+    return entry;
   }
 
   private static void logAudit(ConfigurationChangeAudit record) {
