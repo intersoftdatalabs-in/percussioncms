@@ -15,6 +15,7 @@
  */
 package com.percussion.i18n;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -62,7 +63,12 @@ import org.xml.sax.InputSource;
  * verbatim in {@link #PINNED_DIVERGENT_SEGMENTS}. New #8729 entries also carry a scoped {@code
  * lou} draft segment generated with {@code i18n_lou_draft.py} (mirroring #8779), but this guard
  * stays English-only like its siblings because some pre-existing keys in these namespaces are
- * {@code en-us} only; non-en locales back-fill later via {@code i18n_translate.py}.
+ * {@code en-us} only; non-en locales back-fill later via {@code i18n_translate.py}. Scoped
+ * exception (issue #9130, parent #4530): the three SSO/break-glass {@code perc.ui.login.modern@*}
+ * keys that were {@code en-us} + {@code lou} only are pinned at full ship-matrix (21 non-en
+ * locales incl. {@code lou}) non-blank parity by {@code ssoBreakGlassKeys_coverShipMatrix},
+ * mirroring the #9070 passkey guard in {@code PSLoginPasskeyMessagesTmxParityTest} (no overlap
+ * with the #9070 passkey keys).
  *
  * <p>Ownership adjudication against the sibling catalog issues: bare {@code perc.ui.home@*} is
  * not {@code perc.ui.home.modern@*} (#8676); {@code perc.ui.workflowadmin.*@*}, {@code
@@ -225,6 +231,57 @@ public class PSShellDashboardLoginContentBrowserMessagesTmxParityTest {
               HOME_PREFIX + "No Site Exists",
               "No site exists. Contact your administrator and ask them to create a site."));
 
+  /** SSO/break-glass {@code perc.ui.login.modern@*} keys back-filled by #9130. */
+  private static final Set<String> SSO_BREAK_GLASS_TUIDS =
+      Set.of(
+          "perc.ui.login.modern@This system uses single sign-on. Use one of the sign-in options"
+              + " above.",
+          "perc.ui.login.modern@Local administrator sign-in (break-glass)",
+          "perc.ui.login.modern@For administrators only, when single sign-on is unavailable.");
+
+  /** 21 non-en ship-matrix locales every #9130 TU must cover ({@code lou} pre-existing). */
+  private static final List<String> SHIP_MATRIX_NON_EN_LOCALES =
+      List.of(
+          "ar",
+          "bn",
+          "de",
+          "es",
+          "fr",
+          "he",
+          "hi",
+          "it",
+          "ja-jp",
+          "lou",
+          "nb",
+          "nl",
+          "pl",
+          "pt",
+          "ru",
+          "sv",
+          "te",
+          "tr",
+          "uk",
+          "zh-cn",
+          "zh-tw");
+
+  /**
+   * Expected Traditional-script {@code zh-tw} segments for the #9130 keys (OpenCC {@code s2tw}
+   * repair of the fresh Simplified copies; identical-to-{@code zh-cn} Simplified script is
+   * rejected by {@code PSZhTwTraditionalTmxTest}).
+   */
+  private static final Map<String, String> SSO_BREAK_GLASS_ZH_TW_SEGMENTS =
+      Map.ofEntries(
+          Map.entry(
+              "perc.ui.login.modern@This system uses single sign-on. Use one of the sign-in"
+                  + " options above.",
+              "該系統使用單點登錄。使用上面的登錄選項之一。"),
+          Map.entry(
+              "perc.ui.login.modern@Local administrator sign-in (break-glass)",
+              "本地管理員登錄（break-glass）"),
+          Map.entry(
+              "perc.ui.login.modern@For administrators only, when single sign-on is unavailable.",
+              "僅適用於管理員（當單點登錄不可用時）。"));
+
   private static final Pattern DOUBLE_QUOTED_LITERAL =
       Pattern.compile("\"(?:[^\"\\\\\\r\\n]|\\\\.)*\"");
   private static final Pattern SINGLE_QUOTED_LITERAL =
@@ -298,6 +355,96 @@ public class PSShellDashboardLoginContentBrowserMessagesTmxParityTest {
     assertFalse(counts.isEmpty(), "Expected listed-namespace entries in CmsUi.tmx");
     assertTrue(
         duplicates.isEmpty(), "CmsUi.tmx has duplicate listed-namespace tuids: " + duplicates);
+  }
+
+  /**
+   * #9130: the three SSO/break-glass keys ship non-blank segments in {@code en-us} plus all 21
+   * non-en ship-matrix locales (20 back-filled locales + pre-existing {@code lou}).
+   */
+  @Test
+  public void ssoBreakGlassKeys_coverShipMatrix() throws Exception {
+    Map<String, Map<String, String>> cms = loadSegmentsByTuid(SSO_BREAK_GLASS_TUIDS);
+    assertEquals(
+        SSO_BREAK_GLASS_TUIDS.size(),
+        cms.size(),
+        "Backfilled #9130 CmsUi.tmx TU set drifted: update the pin deliberately");
+    List<String> gaps = new ArrayList<>();
+    for (String tuid : SSO_BREAK_GLASS_TUIDS) {
+      Map<String, String> segs = cms.get(tuid);
+      if (segs == null || segs.get("en-us") == null || segs.get("en-us").isBlank()) {
+        gaps.add(tuid + " [en-us]");
+        continue;
+      }
+      for (String lang : SHIP_MATRIX_NON_EN_LOCALES) {
+        String seg = segs.get(lang);
+        if (seg == null || seg.isBlank()) {
+          gaps.add(tuid + " [" + lang + "]");
+        }
+      }
+    }
+    assertTrue(gaps.isEmpty(), "CmsUi.tmx SSO/break-glass TUs missing ship-matrix segments (#9130): " + gaps);
+  }
+
+  /**
+   * #9130 repairs hold: {@code zh-tw} carries the Traditional-script segment (not the fresh
+   * Simplified copy of {@code zh-cn}) and no {@code te} segment carries the literal ASCII {@code
+   * u200c} escape artifact (a real U+200C ZWNJ is shipped instead).
+   */
+  @Test
+  public void ssoBreakGlassKeys_zhTwTraditionalAndTeNoEscapeArtifact() throws Exception {
+    Map<String, Map<String, String>> cms = loadSegmentsByTuid(SSO_BREAK_GLASS_TUIDS);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, String> pin : SSO_BREAK_GLASS_ZH_TW_SEGMENTS.entrySet()) {
+      Map<String, String> segs = cms.get(pin.getKey());
+      if (segs == null) {
+        offenders.add(pin.getKey() + " missing");
+        continue;
+      }
+      if (!pin.getValue().equals(segs.get("zh-tw"))) {
+        offenders.add(
+            pin.getKey() + " [zh-tw] expected=" + pin.getValue() + " actual=" + segs.get("zh-tw"));
+      }
+      String te = segs.get("te");
+      if (te == null || te.contains("u200c") || te.contains("u200b")) {
+        offenders.add(pin.getKey() + " [te] missing or contains ASCII escape artifact: " + te);
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(), "SSO/break-glass zh-tw/te repairs regressed (#9130): " + offenders);
+  }
+
+  private static Map<String, Map<String, String>> loadSegmentsByTuid(Set<String> onlyTuids)
+      throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid = new LinkedHashMap<>();
+    NodeList tus = parse(cmsUi).getElementsByTagName("tu");
+    for (int i = 0; i < tus.getLength(); i++) {
+      Element tu = (Element) tus.item(i);
+      String tuid = tu.getAttribute("tuid");
+      if (!onlyTuids.contains(tuid)) {
+        continue;
+      }
+      Map<String, String> segsByLang =
+          segsByTuid.computeIfAbsent(tuid, k -> new LinkedHashMap<>());
+      NodeList tuvs = tu.getElementsByTagName("tuv");
+      for (int j = 0; j < tuvs.getLength(); j++) {
+        Element tuv = (Element) tuvs.item(j);
+        String lang = tuv.getAttribute("xml:lang");
+        if (lang == null || lang.isBlank()) {
+          lang = tuv.getAttribute("lang");
+        }
+        if (lang == null || lang.isBlank()) {
+          continue;
+        }
+        String normalized = lang.trim().toLowerCase(java.util.Locale.ROOT).replace('_', '-');
+        NodeList segNodes = tuv.getElementsByTagName("seg");
+        if (segNodes.getLength() > 0) {
+          segsByLang.putIfAbsent(normalized, segNodes.item(0).getTextContent());
+        }
+      }
+    }
+    return segsByTuid;
   }
 
   private static void assertNamespaceParity(String groupLabel, String[] prefixes)
