@@ -16,7 +16,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EditorHost } from "../../../main/ts/editor/EditorHost";
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
@@ -457,5 +457,185 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
     });
     const body = saveFields.mock.calls[0]?.[1] as ItemEditorFields;
     expect(body.revision).toBe(5);
+  });
+
+  it("disables header schedule actions while a refresh retry is pending", async () => {
+    const pendingStates: Array<
+      (value: { stateName: string; transitionTriggers: string[] }) => void
+    > = [];
+    const pendingFields: Array<(value: ItemEditorFields) => void> = [];
+    let transitionsCalls = 0;
+    let fieldsCalls = 0;
+    const loadTransitions = vi.fn(() => {
+      transitionsCalls += 1;
+      if (transitionsCalls === 1) {
+        return Promise.resolve({ stateName: "Draft", transitionTriggers: [] });
+      }
+      if (transitionsCalls === 2) {
+        return Promise.reject(new Error("transitions down"));
+      }
+      return new Promise<{ stateName: string; transitionTriggers: string[] }>(
+        (resolve) => {
+          pendingStates.push(resolve);
+        },
+      );
+    });
+    const loadFields = vi.fn(() => {
+      fieldsCalls += 1;
+      if (fieldsCalls === 1) {
+        return Promise.resolve(loadedFields);
+      }
+      if (fieldsCalls === 2) {
+        return Promise.reject(new Error("fields down"));
+      }
+      return new Promise<ItemEditorFields>((resolve) => {
+        pendingFields.push(resolve);
+      });
+    });
+    const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
+    renderHost({ loadScheduleDates, saveScheduleDates, loadTransitions, loadFields });
+    await openForm();
+
+    await setScheduleViaDialog();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-schedule-refresh-error")).toBeTruthy();
+    });
+
+    // Retry starts a refresh; a second schedule write must not be able to
+    // start (and later overwrite) it via the header buttons.
+    fireEvent.click(screen.getByTestId("editor-schedule-refresh-retry"));
+    await waitFor(() => {
+      expect(pendingStates).toHaveLength(1);
+      expect(pendingFields).toHaveLength(1);
+    });
+    expect(
+      (screen.getByTestId("editor-schedule") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("editor-clear-schedule") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    await act(async () => {
+      pendingStates[0]?.({ stateName: "Live", transitionTriggers: [] });
+      pendingFields[0]?.(refreshedFields);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(pendingStates).toHaveLength(2);
+      expect(pendingFields).toHaveLength(2);
+    });
+    expect(
+      (screen.getByTestId("editor-schedule") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    await act(async () => {
+      pendingStates[1]?.({ stateName: "Live", transitionTriggers: [] });
+      pendingFields[1]?.(refreshedFields);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("editor-schedule-refresh-error")).toBeNull();
+    });
+    expect(
+      (screen.getByTestId("editor-schedule") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("drops a pending post-schedule refresh after switching Edit to View", async () => {
+    const pendingStates: Array<
+      (value: { stateName: string; transitionTriggers: string[] }) => void
+    > = [];
+    const pendingFields: Array<(value: ItemEditorFields) => void> = [];
+    let transitionsCalls = 0;
+    let fieldsCalls = 0;
+    const loadTransitions = vi.fn(() => {
+      transitionsCalls += 1;
+      if (transitionsCalls === 1) {
+        return Promise.resolve({ stateName: "Draft", transitionTriggers: [] });
+      }
+      return new Promise<{ stateName: string; transitionTriggers: string[] }>(
+        (resolve) => {
+          pendingStates.push(resolve);
+        },
+      );
+    });
+    const loadFields = vi.fn(() => {
+      fieldsCalls += 1;
+      if (fieldsCalls === 1) {
+        return Promise.resolve(loadedFields);
+      }
+      return new Promise<ItemEditorFields>((resolve) => {
+        pendingFields.push(resolve);
+      });
+    });
+    const checkout = vi
+      .fn()
+      .mockResolvedValue({ checkOutUser: "admin", currentUser: "admin" });
+    const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
+    function ModeSwitchHarness(): React.ReactElement {
+      const navigate = useNavigate();
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="mode-switch-view"
+            onClick={() => navigate("/editor?contentId=42&mode=view")}
+          >
+            View
+          </button>
+          <EditorHost
+            checkout={checkout}
+            loadType={stableLoadType}
+            loadWorkflowChoices={stableLoadWorkflowChoices}
+            loadScheduleDates={loadScheduleDates}
+            saveScheduleDates={saveScheduleDates}
+            loadTransitions={loadTransitions}
+            loadFields={loadFields}
+          />
+        </>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={["/editor?contentId=42&mode=edit"]}>
+        <Routes>
+          <Route path="/editor" element={<ModeSwitchHarness />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await openForm();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-workflow-state").textContent).toContain(
+        "Draft",
+      );
+    });
+    expect(checkout).toHaveBeenCalledTimes(1);
+
+    await setScheduleViaDialog();
+    await waitFor(() => {
+      expect(pendingStates).toHaveLength(1);
+      expect(pendingFields).toHaveLength(1);
+    });
+
+    // Edit -> View while the refresh reads are pending: the late checked-in
+    // response must not call checkout() over the View host.
+    fireEvent.click(screen.getByTestId("mode-switch-view"));
+    await waitFor(() => {
+      // The View load issued its own fields read.
+      expect(pendingFields).toHaveLength(2);
+    });
+    await act(async () => {
+      pendingStates[0]?.({ stateName: "Live", transitionTriggers: [] });
+      pendingFields[0]?.(refreshedFields);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(checkout).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("editor-schedule-done")).toBeNull();
+
+    // Let the View load settle so no pending state leaks past the test.
+    await act(async () => {
+      pendingFields[1]?.(loadedFields);
+      await Promise.resolve();
+    });
   });
 });

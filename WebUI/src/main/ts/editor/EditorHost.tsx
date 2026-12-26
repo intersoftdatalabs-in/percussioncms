@@ -2067,6 +2067,49 @@ export function EditorHost({
    */
   const activeContentIdRef = useRef<string | null>(null);
   activeContentIdRef.current = contentId != null ? String(contentId) : null;
+  /**
+   * Mode/epoch mirrors for schedule continuations (#9212 Codex P2 round 2):
+   * switching Edit -> View (same contentId) must also invalidate an
+   * in-flight schedule refresh, or its late check-in response would call
+   * {@code checkout()} over the View host and move the item into Quick
+   * Edit. The epoch bumps on every mode change so even Edit -> View -> Edit
+   * cannot resurrect a stale continuation. Captured guards compare all
+   * three (item, mode, epoch).
+   */
+  const activeModeRef = useRef(mode);
+  const scheduleEpochRef = useRef(0);
+  const prevScheduleModeRef = useRef(mode);
+  if (prevScheduleModeRef.current !== mode) {
+    prevScheduleModeRef.current = mode;
+    scheduleEpochRef.current += 1;
+  }
+  activeModeRef.current = mode;
+  /**
+   * Refresh generation (#9212 Codex P2 round 2): overlapping refreshes (a
+   * retry racing a later schedule write) must not let the older result
+   * overwrite the newer payload/revision when it resolves last. Each
+   * refresh run takes the next generation; superseded runs stop after
+   * their current await and never clear the shared busy flag.
+   */
+  const scheduleRefreshGenRef = useRef(0);
+  type ScheduleContinuationGuard = {
+    itemId: string;
+    mode: EditorHostMode;
+    epoch: number;
+  };
+  const captureScheduleGuard = (
+    itemId: string,
+  ): ScheduleContinuationGuard => ({
+    itemId,
+    mode,
+    epoch: scheduleEpochRef.current,
+  });
+  const isScheduleGuardCurrent = (
+    guard: ScheduleContinuationGuard,
+  ): boolean =>
+    activeContentIdRef.current === guard.itemId &&
+    activeModeRef.current === guard.mode &&
+    scheduleEpochRef.current === guard.epoch;
   const [incrementalApproveOpen, setIncrementalApproveOpen] = useState(false);
   const [incrementalApproveBusy, setIncrementalApproveBusy] = useState(false);
   const [incrementalApproved, setIncrementalApproved] = useState(false);
@@ -2364,6 +2407,7 @@ export function EditorHost({
     // (#9212): a late refresh for A must not block (or error-flag) saves on B,
     // and a stuck busy flag from a guarded finally must not leak across items.
     setPostScheduleRefreshBusy(false);
+    scheduleRefreshGenRef.current += 1;
     setScheduleRefreshError(null);
     setScheduleSaving(false);
     setClearScheduleSaving(false);
@@ -5492,13 +5536,16 @@ export function EditorHost({
     itemId: string,
     isCurrentItem: () => boolean,
   ): Promise<boolean> {
+    const refreshGen = ++scheduleRefreshGenRef.current;
+    const isCurrentRefresh = (): boolean =>
+      refreshGen === scheduleRefreshGenRef.current && isCurrentItem();
     setPostScheduleRefreshBusy(true);
     try {
       let [stateResult, fieldsResult] = await Promise.allSettled([
         loadTransitions(itemId),
         loadFields(itemId),
       ]);
-      if (!isCurrentItem()) {
+      if (!isCurrentRefresh()) {
         return false;
       }
       let ok = true;
@@ -5524,14 +5571,14 @@ export function EditorHost({
       ) {
         try {
           checkoutInfo = await checkout(itemId);
-          if (!isCurrentItem()) {
+          if (!isCurrentRefresh()) {
             return false;
           }
           const secondReads = await Promise.allSettled([
             loadTransitions(itemId),
             loadFields(itemId),
           ]);
-          if (!isCurrentItem()) {
+          if (!isCurrentRefresh()) {
             return false;
           }
           [stateResult, fieldsResult] = secondReads;
@@ -5652,7 +5699,8 @@ export function EditorHost({
       }
       return ok;
     } finally {
-      if (isCurrentItem()) {
+      // A superseded run must not clear the busy flag the newer run owns.
+      if (isCurrentRefresh()) {
         setPostScheduleRefreshBusy(false);
       }
     }
@@ -5669,8 +5717,9 @@ export function EditorHost({
       return;
     }
     const itemId = String(contentId);
+    const scheduleGuard = captureScheduleGuard(itemId);
     const isCurrentItem = (): boolean =>
-      activeContentIdRef.current === itemId;
+      isScheduleGuardCurrent(scheduleGuard);
     setWorkflowLoadErrorKey(null);
     setWorkflowLoadErrorDetail("");
     await refreshWorkflowAndCheckout(itemId, isCurrentItem);
@@ -5688,8 +5737,9 @@ export function EditorHost({
     if (!canPublishFromEditor(mode, kind)) {
       return;
     }
+    const scheduleGuard = captureScheduleGuard(itemId);
     const isCurrentItem = (): boolean =>
-      activeContentIdRef.current === itemId;
+      isScheduleGuardCurrent(scheduleGuard);
     setScheduleBusy(true);
     setScheduleDone(false);
     setScheduleLoadError("");
@@ -5726,8 +5776,9 @@ export function EditorHost({
     const itemId =
       dates.itemId?.trim() ||
       (contentId != null ? String(contentId) : "");
+    const scheduleGuard = captureScheduleGuard(itemId);
     const isCurrentItem = (): boolean =>
-      activeContentIdRef.current === itemId;
+      isScheduleGuardCurrent(scheduleGuard);
     setScheduleSaving(true);
     setScheduleServerError(null);
     setScheduleDone(false);
@@ -5776,8 +5827,9 @@ export function EditorHost({
     if (!canPublishFromEditor(mode, kind)) {
       return;
     }
+    const scheduleGuard = captureScheduleGuard(itemId);
     const isCurrentItem = (): boolean =>
-      activeContentIdRef.current === itemId;
+      isScheduleGuardCurrent(scheduleGuard);
     setClearScheduleBusy(true);
     setClearScheduleDone(false);
     setClearScheduleLoadError("");
@@ -5815,8 +5867,9 @@ export function EditorHost({
       return;
     }
     const itemId = clearScheduleCurrent.itemId || String(contentId);
+    const scheduleGuard = captureScheduleGuard(itemId);
     const isCurrentItem = (): boolean =>
-      activeContentIdRef.current === itemId;
+      isScheduleGuardCurrent(scheduleGuard);
     setClearScheduleSaving(true);
     setClearScheduleServerError(null);
     setClearScheduleDone(false);
@@ -7566,8 +7619,9 @@ export function EditorHost({
       return;
     }
     const itemId = String(contentId);
+    const scheduleGuard = captureScheduleGuard(itemId);
     const isCurrentItem = (): boolean =>
-      activeContentIdRef.current === itemId;
+      isScheduleGuardCurrent(scheduleGuard);
     setScheduledTransitionsBusy(true);
     setScheduledTransitionsLoadErrorKey(null);
     setScheduledTransitionsLoadErrorDetail("");
@@ -8206,6 +8260,7 @@ export function EditorHost({
               disabled={
                 scheduleBusy ||
                 scheduleSaving ||
+                postScheduleRefreshBusy ||
                 loading ||
                 payload == null ||
                 saving
@@ -8227,6 +8282,7 @@ export function EditorHost({
                 clearScheduleSaving ||
                 scheduleBusy ||
                 scheduleSaving ||
+                postScheduleRefreshBusy ||
                 loading ||
                 payload == null ||
                 saving
