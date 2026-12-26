@@ -984,6 +984,44 @@ class ScimProvisioningAdaptorTest {
   }
 
   @Test
+  void timestampOnlyReplaceChangesStrongEtagAndRejectsOldIfMatch() throws Exception {
+    createUserWithExternalId("charlie", "charlie@example.com", "ext-1");
+    String userEtag = ScimEtag.forUser(adaptor.getUser("charlie"));
+    Thread.sleep(10);
+
+    ScimUser body = new ScimUser();
+    body.setUserName("charlie");
+    body.setExternalId("ext-1");
+    body.setEmails(List.of(new ScimEmail("charlie@example.com", "work", Boolean.TRUE)));
+    ScimUser replaced = adaptor.replaceUser("charlie", body, userEtag);
+    String nextUserEtag = ScimEtag.forUser(replaced);
+    assertNotEquals(userEtag, nextUserEtag, "timestamp-only PUT must change the strong ETag");
+    assertEquals(
+        412,
+        assertThrows(ScimException.class, () -> adaptor.replaceUser("charlie", body, userEtag))
+            .getHttpStatus());
+
+    ScimGroup alpha = new ScimGroup();
+    alpha.setDisplayName("TeamAlpha");
+    alpha.setExternalId("grp-1");
+    adaptor.createGroup(alpha);
+    String groupEtag = ScimEtag.forGroup(adaptor.getGroup("TeamAlpha"));
+    Thread.sleep(10);
+
+    ScimGroup groupBody = new ScimGroup();
+    groupBody.setDisplayName("TeamAlpha");
+    groupBody.setExternalId("grp-1");
+    ScimGroup replacedGroup = adaptor.replaceGroup("TeamAlpha", groupBody, groupEtag);
+    assertNotEquals(
+        groupEtag, ScimEtag.forGroup(replacedGroup), "timestamp-only group PUT must change the ETag");
+    assertEquals(
+        412,
+        assertThrows(
+                ScimException.class, () -> adaptor.replaceGroup("TeamAlpha", groupBody, groupEtag))
+            .getHttpStatus());
+  }
+
+  @Test
   void concurrentConditionalReplaceSerializesCheckAndWrite() throws Exception {
     IPSUserService service = fakeUserService();
     CountDownLatch inFirstUpdate = new CountDownLatch(1);
