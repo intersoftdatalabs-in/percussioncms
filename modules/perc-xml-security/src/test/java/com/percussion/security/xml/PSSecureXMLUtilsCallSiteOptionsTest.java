@@ -21,9 +21,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.SAXParserFactory;
+import javax.xml.transform.Source;
+import javax.xml.transform.sax.SAXSource;
 import org.junit.jupiter.api.Test;
+import org.xml.sax.XMLReader;
 
 /** Ensures secure factory helpers accept secureWithDtd options without requesting external XXE. */
 class PSSecureXMLUtilsCallSiteOptionsTest {
@@ -49,5 +54,23 @@ class PSSecureXMLUtilsCallSiteOptionsTest {
     SAXParserFactory spf =
         PSSecureXMLUtils.getSecuredSaxParserFactory(PSXmlSecurityOptions.secureWithDtd());
     assertNotNull(spf);
+  }
+
+  /**
+   * Namespace processing must be on for the secured SAX source (#9202): JAXB schema validation
+   * ({@code PSSerializerUtils.unmarshalWithValidation}) cannot match {@code
+   * elementFormDefault="qualified"} schemas from non-namespace-aware SAX events, which silently
+   * broke every validated delivery/proxy config load.
+   */
+  @Test
+  void securedSaxSourceIsNamespaceAware() throws Exception {
+    Source source =
+        PSSecureXMLUtils.getSecuredSaxSource(
+            new ByteArrayInputStream("<root/>".getBytes(StandardCharsets.UTF_8)));
+
+    assertTrue(source instanceof SAXSource);
+    XMLReader reader = ((SAXSource) source).getXMLReader();
+    assertNotNull(reader);
+    assertTrue(reader.getFeature(PSSecureXMLUtils.SAX_NAMESPACES_FEATURE));
   }
 }
