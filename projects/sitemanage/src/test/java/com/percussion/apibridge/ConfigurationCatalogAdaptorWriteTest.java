@@ -275,6 +275,73 @@ class ConfigurationCatalogAdaptorWriteTest {
   }
 
   @Test
+  void remainingKeysValidationRules9175() throws Exception {
+    byte[] before = Files.readAllBytes(propsPath);
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+
+    // Enum domains pinned to the production consumers (PSActionPanelServlet.TargetType,
+    // PSServer broken-managed-link options).
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("notificationUrlTarget", "newTab"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.updateValue("brokenManagedLinkBehavior", "hideLink"));
+    // Integer ranges: AA mode is a 0/1 enum, page/summary maxes allow -1 (unlimited) but
+    // nothing below, and timeout / warning / width / user-max keys reject negatives.
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("defaultActiveAssemblyMode", "2"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("catalogPageMax", "-2"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("MAX_SUMMARY_CACHE_SIZE", "-2"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("importTimeOut", "-1"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("imageThumbnailWidth", "0"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("maxUsersAllowed", "-1"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("clientSessionWarning", "-1"));
+
+    assertEquals(
+        new String(before, StandardCharsets.UTF_8), Files.readString(propsPath, StandardCharsets.UTF_8));
+    assertEquals(0, backupCount(), "rejected writes must not create backups");
+    assertTrue(audits.isEmpty(), "rejected writes must not be audited as changes");
+
+    // Boundary values the consumers honor are accepted (blank notification target defers
+    // to the consumer default).
+    assertEquals("", adaptor.updateValue("notificationUrlTarget", "").getCurrentValue());
+    assertEquals(
+        "actionPanel", adaptor.updateValue("notificationUrlTarget", "actionPanel").getCurrentValue());
+    assertEquals("0", adaptor.updateValue("defaultActiveAssemblyMode", "0").getCurrentValue());
+    assertEquals("-1", adaptor.updateValue("catalogPageMax", "-1").getCurrentValue());
+    assertEquals("removeLink", adaptor.updateValue("brokenManagedLinkBehavior", "removeLink").getCurrentValue());
+    assertEquals("removeLink", persistedProp("brokenManagedLinkBehavior"));
+  }
+
+  @Test
+  void remainingKeysRestartFlags9175() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+
+    // Read per import connection / per publish: live-reload, no restart pending.
+    ConfigurationCatalogEntry timeout = adaptor.updateValue("importTimeOut", "45");
+    assertFalse(timeout.getPendingRestart(), "importTimeOut is read per connection");
+    assertEquals("45", persistedProp("importTimeOut"));
+
+    // Cached by PSSecurityUtility / statically after first read in the consumer: restart pending.
+    ConfigurationCatalogEntry cacheControl =
+        adaptor.updateValue("cacheControl", "no-cache, must-revalidate");
+    assertTrue(cacheControl.getPendingRestart(), "Cache-Control value is cached by PSSecurityUtility");
+    assertEquals("no-cache, must-revalidate", persistedProp("cacheControl"));
+
+    ConfigurationCatalogEntry filterRoles =
+        adaptor.updateValue("assignmentTypeCalculationFilterCommunityRoles", "true");
+    assertTrue(
+        filterRoles.getPendingRestart(),
+        "assignment filtering flag is cached statically after first read");
+  }
+
+  @Test
   void secretWriteIsMaskedEverywhereAndBlankKeepsStoredSecret() throws Exception {
     ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
 

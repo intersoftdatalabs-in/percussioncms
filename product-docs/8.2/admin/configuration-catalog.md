@@ -231,6 +231,43 @@ are flagged **Restart required**. TTLs and rate limits are ordinary policy
 knobs, not secrets, and are shown unmasked; the mail password stays masked
 as before.
 
+## Search, publishing, import, cache, and audit keys (#9175)
+
+The catalog now also maps the remaining 32 shipped `server.properties` keys,
+so **every key in the shipped `server.properties` file is cataloged**:
+
+- **Search & assembly** — whether inline search uses the content browser, the
+  default Active Assembly mode (`0` = icons and borders, `1` = none),
+  true-inline-template support, the action-panel notification target
+  (`actionPanel`/`activeAssembly`), and the assignment community-role filter.
+- **Publishing & links** — publishing-log archive location, non-page metadata
+  publishing, S3 checksum upload skipping, broken managed-link behavior
+  (`deadLink`/`removeLink`/`leaveLink`), links to orphans, automatic managed
+  local paths, and HTML-cleaning extensions.
+- **Import & site cataloging** — catalog/import page maximums (`-1` = no
+  limit) and the per-connection import timeout in seconds (`0` = no timeout).
+- **Licensing, widgets & sessions** — the cloud licenses URL, the Widget
+  Builder active switch, the client-session warning lead time (minutes), and
+  the maximum simultaneous logins (`0` = unlimited).
+- **Cache & headers** — XML Assembler cache switch, no-cache template list
+  (comma-separated names, `*`, or blank), summary cache size (`-1`/`0` =
+  unlimited), thumbnail width, and the `Cache-Control` header toggle/value.
+- **Audit & key rotation** — audit-logging switch and configuration file,
+  system audit-log retention days (`0` or negative keeps rows indefinitely),
+  the startup seed-rows switch (a QA aid — leave off in production), secure
+  key rotation period in days, the screenshot command line template, and the
+  external avatar fetch switch.
+
+Most of these are **Admin-visible**; pure tuning knobs (XML Assembler cache,
+no-cache templates, summary cache size, thumbnail width, screenshot command)
+are **Developer-visible**. Keys the server reads live per request or per
+publish (import timeout, publishing and link switches, licenses URL, session
+limits) apply with **no restart**; keys read once at startup or cached after
+first use (audit logging and retention, secure-key rotation, template/summary
+caches, `Cache-Control` headers, screenshot command, external avatar fetch)
+are flagged **Restart required**. None of the 32 keys is a secret, so none is
+masked.
+
 ## Who can edit
 
 Saving and importing require the **Admin** role (HTTP 403 otherwise,
