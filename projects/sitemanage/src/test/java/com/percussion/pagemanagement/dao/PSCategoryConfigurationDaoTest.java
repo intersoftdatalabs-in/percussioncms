@@ -17,12 +17,64 @@
 
 package com.percussion.pagemanagement.dao;
 
-import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
-@Disabled("stubbed during cleanup")
-public class PSCategoryConfigurationDaoTest {
+import com.percussion.pagemanagement.dao.impl.PSCategoryConfigurationDao;
+import com.percussion.pagemanagement.data.PSCategoryConfiguration;
+import com.percussion.share.dao.PSFileDataRepository;
+import com.percussion.share.dao.PSXmlFileDataRepository;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Behavioral tests for {@link PSCategoryConfigurationDao#update(Set)}. Restored (#9201): the
+ * previous version of this file was a disabled placeholder. {@code update} is protected, so
+ * this test calls it through a same-package subclass seam (no reflection).
+ */
+class PSCategoryConfigurationDaoTest {
+
+  /** Test seam exposing the protected {@code update} contract of the DAO. */
+  private static final class TestableDao extends PSCategoryConfigurationDao {
+    PSCategoryConfiguration doUpdate(Set<PSFileDataRepository.PSFileEntry> files)
+        throws IOException, PSXmlFileDataRepository.PSXmlFileDataRepositoryException {
+      return update(files);
+    }
+
+    String repositoryDirectory() {
+      return getRepositoryDirectory();
+    }
+  }
+
   @Test
-  @Disabled("placeholder")
-  void placeholder() {}
+  void emptyFileSetYieldsDefaultConfiguration() throws Exception {
+    var config = new TestableDao().doUpdate(Set.of());
+    assertNotNull(config);
+    assertNull(config.getTree());
+  }
+
+  @Test
+  void singleXmlFileIsUnmarshalled(@TempDir Path dir) throws Exception {
+    var file = dir.resolve("Categories.xml");
+    Files.writeString(
+        file, "<CategoryConfig><tree url=\"/Sites/TestSite\"/></CategoryConfig>");
+    var entry = new PSFileDataRepository.PSFileEntry("categories", file.toString(), null);
+
+    var config = new TestableDao().doUpdate(Set.of(entry));
+    assertNotNull(config);
+    assertNotNull(config.getTree());
+    assertEquals("/Sites/TestSite", config.getTree().getUrl());
+  }
+
+  @Test
+  void repositoryDirectoryCanBeConfigured(@TempDir Path dir) {
+    var dao = new TestableDao();
+    dao.setRepositoryDirectory(dir.toString());
+    assertEquals(dir.toString(), dao.repositoryDirectory());
+  }
 }

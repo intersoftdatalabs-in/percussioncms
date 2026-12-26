@@ -17,12 +17,76 @@
 
 package com.percussion.pagemanagement.data;
 
-import org.junit.jupiter.api.Disabled;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
-@Disabled("stubbed during cleanup")
-public class PSRegionTreeTest {
+/**
+ * Behavioral tests for {@link PSRegionTree#getDescendentRegions()}. Restored (#9201):
+ * the previous version of this file was a disabled placeholder with no assertions.
+ * Serialization round-trip coverage lives in {@link PSRegionTreeSerializationTest}.
+ */
+class PSRegionTreeTest {
+
+  private static PSRegion region(String id) {
+    var region = new PSRegion();
+    region.setRegionId(id);
+    return region;
+  }
+
   @Test
-  @Disabled("placeholder")
-  void placeholder() {}
+  void nullRootYieldsEmptyDescendants() {
+    assertTrue(new PSRegionTree().getDescendentRegions().isEmpty());
+  }
+
+  @Test
+  void rootWithoutRegionChildYieldsEmptyDescendants() {
+    var tree = new PSRegionTree();
+    var root = region("root");
+    var code = new PSRegionCode();
+    code.setTemplateCode("#region('' '' '' '' '')");
+    root.getChildren().add(code);
+    tree.setRootRegion(root);
+    assertTrue(tree.getDescendentRegions().isEmpty());
+  }
+
+  @Test
+  void singleOuterRegionYieldsItselfAndDescendants() {
+    var tree = new PSRegionTree();
+    var root = region("root");
+    var outer = region("main");
+    outer.getChildren().add(region("nested"));
+    root.getChildren().add(outer);
+    tree.setRootRegion(root);
+
+    List<PSRegion> descendants = tree.getDescendentRegions();
+    assertEquals(2, descendants.size());
+    assertEquals("main", descendants.get(0).getRegionId());
+    assertEquals("nested", descendants.get(1).getRegionId());
+  }
+
+  @Test
+  void twoOuterRegionsAreRejected() {
+    var tree = new PSRegionTree();
+    var root = region("root");
+    root.getChildren().add(region("one"));
+    root.getChildren().add(region("two"));
+    tree.setRootRegion(root);
+
+    IllegalStateException ex =
+        assertThrows(IllegalStateException.class, tree::getDescendentRegions);
+    assertTrue(ex.getMessage().contains("only one outer region"));
+  }
+
+  @Test
+  void rootRegionRoundTrips() {
+    var tree = new PSRegionTree();
+    var root = region("root");
+    tree.setRootRegion(root);
+    assertSame(root, tree.getRootRegion());
+  }
 }
