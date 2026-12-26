@@ -1027,4 +1027,95 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
       ).toBe("t1");
     });
   });
+
+  it("disables revision restore while a post-schedule refresh is pending", async () => {
+    const pendingStates: Array<
+      (value: { stateName: string; transitionTriggers: string[] }) => void
+    > = [];
+    const pendingFields: Array<(value: ItemEditorFields) => void> = [];
+    let transitionsCalls = 0;
+    let fieldsCalls = 0;
+    const loadTransitions = vi.fn(() => {
+      transitionsCalls += 1;
+      if (transitionsCalls === 1) {
+        return Promise.resolve({ stateName: "Draft", transitionTriggers: [] });
+      }
+      return new Promise<{ stateName: string; transitionTriggers: string[] }>(
+        (resolve) => {
+          pendingStates.push(resolve);
+        },
+      );
+    });
+    const loadFields = vi.fn(() => {
+      fieldsCalls += 1;
+      if (fieldsCalls === 1) {
+        return Promise.resolve(loadedFields);
+      }
+      return new Promise<ItemEditorFields>((resolve) => {
+        pendingFields.push(resolve);
+      });
+    });
+    const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
+    renderHost({
+      loadScheduleDates,
+      saveScheduleDates,
+      loadTransitions,
+      loadFields,
+      loadRevisions: vi.fn().mockResolvedValue({
+        itemId: "42",
+        restorable: true,
+        revisions: [
+          {
+            revId: 4,
+            status: "Live",
+            lastModifier: "admin",
+            lastModifiedDate: "2026-04-10",
+          },
+        ],
+        comments: [],
+      }),
+    });
+    await openForm();
+    fireEvent.click(screen.getByTestId("editor-restore-toggle"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-restore-select")).toBeTruthy();
+      expect(
+        (screen.getByTestId("editor-restore-confirm") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+
+    await setScheduleViaDialog();
+    await waitFor(() => {
+      expect(pendingStates).toHaveLength(1);
+      expect(pendingFields).toHaveLength(1);
+    });
+    // A restore landing now would be overwritten when the pending refresh
+    // applies its pre-restore reads (#9212 Codex P2 round 8).
+    expect(
+      (screen.getByTestId("editor-restore-confirm") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    await act(async () => {
+      pendingStates[0]?.({ stateName: "Live", transitionTriggers: [] });
+      pendingFields[0]?.(refreshedFields);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(pendingStates).toHaveLength(2);
+      expect(pendingFields).toHaveLength(2);
+    });
+    await act(async () => {
+      pendingStates[1]?.({ stateName: "Live", transitionTriggers: [] });
+      pendingFields[1]?.(refreshedFields);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-restore-confirm") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+  });
 });

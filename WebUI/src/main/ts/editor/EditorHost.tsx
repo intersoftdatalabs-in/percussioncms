@@ -7611,7 +7611,11 @@ export function EditorHost({
   }
 
   async function handleRestoreOpen(): Promise<void> {
-    if (contentId == null || !canRestoreFromEditor(mode)) {
+    if (
+      contentId == null ||
+      !canRestoreFromEditor(mode) ||
+      postScheduleRefreshBusy
+    ) {
       return;
     }
     setRestoreOpen((prev) => !prev);
@@ -7888,7 +7892,7 @@ export function EditorHost({
   }, [compareFieldRestored]);
 
   async function handleRestoreConfirm(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || postScheduleRefreshBusy) {
       return;
     }    if (!canRestoreFromEditor(mode)) {
       setRestoreErrorKey(EDITOR_MSG.RESTORE_UNAVAILABLE);
@@ -7921,6 +7925,12 @@ export function EditorHost({
     setRestoreDone(false);
     try {
       const itemId = String(contentId);
+      // Invalidate any refresh that started before this restore (#9212
+      // Codex P2 round 8): its late reads must not overwrite the restored
+      // payload/draft. Clear busy here because a superseded refresh
+      // never clears the shared flag itself.
+      scheduleRefreshGenRef.current += 1;
+      setPostScheduleRefreshBusy(false);
       await restoreRevision(itemId, revId);
       const refreshed = await loadFields(itemId);
       // Restore discards draft edits by design (#9212 Codex P2 round 7):
@@ -8729,7 +8739,12 @@ export function EditorHost({
               data-testid="editor-restore-toggle"
               aria-expanded={restoreOpen}
               aria-controls="editor-restore-panel"
-              disabled={restoreBusy || loading || payload == null}
+              disabled={
+                restoreBusy ||
+                postScheduleRefreshBusy ||
+                loading ||
+                payload == null
+              }
               onClick={() => void handleRestoreOpen()}
             >
               {message(
@@ -9468,6 +9483,7 @@ export function EditorHost({
                     data-testid="editor-restore-confirm"
                     disabled={
                       restoreBusy ||
+                      postScheduleRefreshBusy ||
                       restoreRevisions.length === 0 ||
                       !restoreRestorable ||
                       parseRevisionId(restoreSelected) == null
