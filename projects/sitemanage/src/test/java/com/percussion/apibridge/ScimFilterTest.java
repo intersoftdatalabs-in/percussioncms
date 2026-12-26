@@ -1,0 +1,297 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.apibridge;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.percussion.rest.scim.ScimException;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+/** Bounded RFC 7644 filter parser/evaluator for SCIM provisioning (#9195, parent #8977). */
+@Tag("UnitTest")
+class ScimFilterTest {
+
+  private static final Map<String, ScimFilter.Kind> SCHEMA =
+      Map.of(
+          "username", ScimFilter.Kind.STRING,
+          "displayname", ScimFilter.Kind.STRING,
+          "externalid", ScimFilter.Kind.STRING,
+          "active", ScimFilter.Kind.BOOLEAN,
+          "meta.lastmodified", ScimFilter.Kind.TIMESTAMP);
+
+  private static ScimFilter parse(String filter) {
+    return ScimFilter.parse(filter, SCHEMA::get);
+  }
+
+  private static Map<String, Object> alice() {
+    Map<String, Object> values = new HashMap<>();
+    values.put("username", "alice");
+    values.put("displayname", "Alice Smith");
+    values.put("externalid", "ext-1");
+    values.put("active", Boolean.TRUE);
+    values.put("meta.lastmodified", Instant.parse("2026-06-01T12:00:00Z"));
+    return values;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Precedence, logic, grouping
+  // -------------------------------------------------------------------------------------------
+
+  @Test
+  void andBindsTighterThanOrAndNotBindsTightest() {
+    Map<String, Object> values = alice();
+
+    // true or (false and false) == true; left-associative ((true or false) and false) would be false.
+    assertTrue(parse("userName eq \"alice\" or active eq false and externalId eq \"nope\"").matches(values));
+    assertFalse(
+        parse("(userName eq \"alice\" or active eq false) and externalId eq \"nope\"")
+            .matches(values));
+
+    assertTrue(parse("not (userName eq \"bob\") and displayName sw \"alice\"").matches(values));
+    assertFalse(parse("not (userName eq \"alice\") or active eq false").matches(values));
+    assertTrue(parse("not (not (active eq true))").matches(values));
+    assertFalse(parse("NOT(displayName sw \"alice\")").matches(values));
+  }
+
+  @Test
+  void parenthesizedGroupingOverridesDefaultPrecedence() {
+    Map<String, Object> values = alice();
+
+    assertTrue(
+        parse("((userName eq \"alice\") and (active pr)) or displayName eq \"nobody\"")
+            .matches(values));
+    assertTrue(parse("userName eq \"alice\" and (active eq true or active eq false)").matches(values));
+    assertFalse(
+        parse("(userName eq \"alice\" or displayName eq \"nobody\") and active eq false")
+            .matches(values));
+  }
+
+  @Test
+  void keywordsAttributesAndOperatorsAreCaseInsensitive() {
+    Map<String, Object> values = alice();
+
+    assertTrue(parse("USERNAME EQ \"ALICE\"").matches(values));
+    assertTrue(parse("userName eq \"alice\" AnD ACTIVE pR").matches(values));
+    assertTrue(parse("DisplayName SW \"alice\" OR externalId PR").matches(values));
+    assertTrue(parse("userName eq \"alice\" oR active eq false").matches(values));
+  }
+
+  @Test
+  void whitespaceAndLineBreaksAreAccepted() {
+    assertTrue(parse("  userName\teq\n\"alice\"  and\n\tactive  eq  true  ").matches(alice()));
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Operators
+  // -------------------------------------------------------------------------------------------
+
+  @Test
+  void stringEqualityAndSubstringOperatorsAreCaseInsensitive() {
+    Map<String, Object> values = alice();
+
+    assertTrue(parse("userName eq \"ALICE\"").matches(values));
+    assertFalse(parse("userName eq \"bob\"").matches(values));
+    assertTrue(parse("userName ne \"bob\"").matches(values));
+    assertFalse(parse("userName ne \"ALICE\"").matches(values));
+
+    assertTrue(parse("displayName co \"SMI\"").matches(values));
+    assertTrue(parse("displayName sw \"alice\"").matches(values));
+    assertTrue(parse("displayName ew \"SMITH\"").matches(values));
+    assertFalse(parse("displayName co \"bob\"").matches(values));
+    assertFalse(parse("displayName sw \"smith\"").matches(values));
+    assertFalse(parse("displayName ew \"alice\"").matches(values));
+  }
+
+  @Test
+  void stringOrderingOperatorsCompareLexically() {
+    Map<String, Object> values = alice();
+
+    assertTrue(parse("userName gt \"aaa\"").matches(values));
+    assertTrue(parse("userName ge \"alice\"").matches(values));
+    assertTrue(parse("userName ge \"ALICE\"").matches(values));
+    assertTrue(parse("userName lt \"bob\"").matches(values));
+    assertTrue(parse("userName le \"ALICE\"").matches(values));
+    assertFalse(parse("userName gt \"alice\"").matches(values));
+    assertFalse(parse("userName lt \"alice\"").matches(values));
+  }
+
+  @Test
+  void presentMatchesNonNullNonBlankValues() {
+    Map<String, Object> values = alice();
+    assertTrue(parse("externalId pr").matches(values));
+    assertTrue(parse("active pr").matches(values));
+    assertTrue(parse("meta.lastModified pr").matches(values));
+
+    values.put("externalid", "  ");
+    assertFalse(parse("externalId pr").matches(values));
+    values.remove("externalid");
+    assertFalse(parse("externalId pr").matches(values));
+  }
+
+  @Test
+  void booleanOperatorsSupportBooleanLiteralsAndQuotedBooleans() {
+    Map<String, Object> values = alice();
+
+    assertTrue(parse("active eq true").matches(values));
+    assertTrue(parse("active eq \"TRUE\"").matches(values));
+    assertFalse(parse("active eq false").matches(values));
+    assertTrue(parse("active ne false").matches(values));
+    assertFalse(parse("active ne true").matches(values));
+
+    values.put("active", Boolean.FALSE);
+    assertTrue(parse("active eq false").matches(values));
+    assertTrue(parse("active eq \"false\"").matches(values));
+    assertTrue(parse("active pr").matches(values));
+  }
+
+  @Test
+  void timestampComparisonsParseIso8601WithOffsets() {
+    Map<String, Object> values = alice();
+
+    assertTrue(parse("meta.lastModified eq \"2026-06-01T12:00:00Z\"").matches(values));
+    assertTrue(parse("meta.lastModified eq \"2026-06-01T14:00:00+02:00\"").matches(values));
+    assertTrue(parse("meta.lastModified gt \"2026-01-01T00:00:00Z\"").matches(values));
+    assertTrue(parse("meta.lastModified ge \"2026-06-01T12:00:00Z\"").matches(values));
+    assertTrue(parse("meta.lastModified lt \"2027-01-01T00:00:00Z\"").matches(values));
+    assertTrue(parse("meta.lastModified le \"2026-06-01T12:00:00Z\"").matches(values));
+    assertFalse(parse("meta.lastModified gt \"2026-06-01T12:00:00Z\"").matches(values));
+    assertTrue(parse("meta.lastModified ne \"2025-01-01T00:00:00Z\"").matches(values));
+  }
+
+  @Test
+  void absentAttributesDoNotSatisfyComparisonsUnlessNegated() {
+    Map<String, Object> values = new HashMap<>();
+    values.put("username", null);
+    values.put("active", null);
+
+    assertFalse(parse("userName eq \"alice\"").matches(values));
+    assertFalse(parse("userName ne \"alice\"").matches(values));
+    assertFalse(parse("userName pr").matches(values));
+    assertFalse(parse("active eq true").matches(values));
+    assertFalse(parse("active ne false").matches(values));
+    assertTrue(parse("not (userName eq \"alice\")").matches(values));
+    assertTrue(parse("not (userName pr)").matches(values));
+  }
+
+  @Test
+  void quotedStringsSupportJsonEscapes() {
+    Map<String, Object> values = alice();
+    values.put("displayname", "O\"Brien\\A");
+
+    assertTrue(parse("displayName eq \"O\\\"Brien\\\\A\"").matches(values));
+    assertTrue(parse("displayName eq \"\\u0041lice Smith\"").matches(alice()));
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Malformed / unsupported filters
+  // -------------------------------------------------------------------------------------------
+
+  private static void assertInvalid(String filter) {
+    ScimException error = assertThrows(ScimException.class, () -> parse(filter), filter);
+    assertEquals(400, error.getHttpStatus(), filter);
+    assertEquals("invalidFilter", error.getScimType(), filter);
+  }
+
+  @Test
+  void malformedAndUnsupportedExpressionsReturnInvalidFilter() {
+    assertInvalid(null);
+    assertInvalid("");
+    assertInvalid("   ");
+    assertInvalid("userName");
+    assertInvalid("userName eq");
+    assertInvalid("userName eq \"alice\" extra");
+    assertInvalid("(userName eq \"alice\"");
+    assertInvalid("userName eq \"alice\")");
+    assertInvalid("()");
+    assertInvalid("userName eq \"alice\" and");
+    assertInvalid("and userName eq \"alice\"");
+    assertInvalid("or userName eq \"alice\"");
+    assertInvalid("not userName eq \"alice\"");
+    assertInvalid("not ()");
+    assertInvalid("userName xx \"alice\"");
+    assertInvalid("userName eq alice");
+    assertInvalid("userName eq \"alice");
+    assertInvalid("userName eq \"bad\\qescape\"");
+    assertInvalid("userName eq \"\\u12\"");
+    assertInvalid("userName eq 5");
+    assertInvalid("userName eq null");
+    assertInvalid("userName eq true");
+    assertInvalid("active eq \"maybe\"");
+    assertInvalid("active eq 1");
+    assertInvalid("active gt true");
+    assertInvalid("active co \"tru\"");
+    assertInvalid("meta.lastModified co \"2026\"");
+    assertInvalid("meta.lastModified sw \"2026\"");
+    assertInvalid("meta.lastModified gt \"not-a-date\"");
+    assertInvalid("unknown eq \"value\"");
+    assertInvalid("userName eq \"alice\" xor active eq true");
+    assertInvalid("notable eq \"x\"");
+  }
+
+  @Test
+  void nestingDepthIsBounded() {
+    StringBuilder ok = new StringBuilder();
+    for (int i = 0; i < ScimFilter.MAX_NESTING_DEPTH; i++) {
+      ok.append('(');
+    }
+    ok.append("userName eq \"alice\"");
+    for (int i = 0; i < ScimFilter.MAX_NESTING_DEPTH; i++) {
+      ok.append(')');
+    }
+    assertTrue(parse(ok.toString()).matches(alice()));
+
+    StringBuilder deep = new StringBuilder();
+    for (int i = 0; i <= ScimFilter.MAX_NESTING_DEPTH; i++) {
+      deep.append('(');
+    }
+    deep.append("userName eq \"alice\"");
+    for (int i = 0; i <= ScimFilter.MAX_NESTING_DEPTH; i++) {
+      deep.append(')');
+    }
+    assertInvalid(deep.toString());
+  }
+
+  @Test
+  void clauseCountIsBounded() {
+    StringBuilder atLimit = new StringBuilder("userName eq \"alice\"");
+    for (int i = 1; i < ScimFilter.MAX_CLAUSES; i++) {
+      atLimit.append(" and active pr");
+    }
+    assertTrue(parse(atLimit.toString()).matches(alice()));
+
+    StringBuilder overLimit = new StringBuilder("userName eq \"alice\"");
+    for (int i = 0; i <= ScimFilter.MAX_CLAUSES; i++) {
+      overLimit.append(" and active pr");
+    }
+    assertInvalid(overLimit.toString());
+  }
+
+  @Test
+  void filterLengthIsBounded() {
+    String padded =
+        "userName eq \"" + "a".repeat(ScimFilter.MAX_FILTER_LENGTH) + "\"";
+    assertInvalid(padded);
+  }
+}

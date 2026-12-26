@@ -102,6 +102,29 @@ public class ScimEtagTest {
   }
 
   @Test
+  public void etagChangesWhenLastModifiedChanges() {
+    ScimUser original = alice();
+    original.setMeta(new ScimMeta("User", null));
+    original.getMeta().setLastModified("2026-01-01T00:00:00Z");
+    ScimUser touched = alice();
+    touched.setMeta(new ScimMeta("User", null));
+    touched.getMeta().setLastModified("2026-02-01T00:00:00Z");
+    assertNotEquals(ScimEtag.forUser(original), ScimEtag.forUser(touched));
+
+    ScimGroup group = new ScimGroup();
+    group.setId("Editors");
+    group.setDisplayName("Editors");
+    group.setMeta(new ScimMeta("Group", null));
+    group.getMeta().setLastModified("2026-01-01T00:00:00Z");
+    ScimGroup touchedGroup = new ScimGroup();
+    touchedGroup.setId("Editors");
+    touchedGroup.setDisplayName("Editors");
+    touchedGroup.setMeta(new ScimMeta("Group", null));
+    touchedGroup.getMeta().setLastModified("2026-02-01T00:00:00Z");
+    assertNotEquals(ScimEtag.forGroup(group), ScimEtag.forGroup(touchedGroup));
+  }
+
+  @Test
   public void nullResourcesHaveNoEtag() {
     assertNull(ScimEtag.forUser(null));
     assertNull(ScimEtag.forGroup(null));

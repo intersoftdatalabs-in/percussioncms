@@ -26,8 +26,9 @@ import java.util.List;
  * /scim/v2/ServiceProviderConfig} (#9194, parent #8977).
  *
  * <p>Capability flags reflect what the CMS SCIM provisioning endpoints actually implement: PATCH,
- * filtering (eq/co/sw), password changes, and ETag/If-Match are supported; bulk operations and
- * sorting are not.
+ * filtering with the RFC 7644 filter grammar (eq/ne/co/sw/ew/pr/gt/ge/lt/le with and/or/not and
+ * grouping), password changes, and ETag/If-Match are supported; bulk operations and sorting are
+ * not.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class ScimServiceProviderConfig {

@@ -27,10 +27,11 @@ import java.util.List;
  * RFC 7644 discovery documents (ServiceProviderConfig, ResourceTypes, Schemas) for the CMS SCIM
  * 2.0 provisioning surface (#9194, parent #8977).
  *
- * <p>Capability flags are accurate for what the SCIM endpoints implement: PATCH, simple filtering
- * (eq/co/sw), password updates, and ETag/If-Match are supported; bulk operations and sorting are
- * not. Every call returns fresh DTO instances because the resource annotates each document with
- * request-scoped {@code meta.location}.
+ * <p>Capability flags are accurate for what the SCIM endpoints implement: PATCH, filtering with
+ * the RFC 7644 filter grammar (eq/ne/co/sw/ew/pr/gt/ge/lt/le with and/or/not and grouping, #9195),
+ * password updates, and ETag/If-Match are supported; bulk operations and sorting are not. Every
+ * call returns fresh DTO instances because the resource annotates each document with request-scoped
+ * {@code meta.location}.
  */
 public final class ScimDiscovery {
 
@@ -137,6 +138,13 @@ public final class ScimDiscovery {
                 "server",
                 "Unique CMS user name."),
             stringAttr(
+                "externalId",
+                false,
+                "readWrite",
+                "default",
+                "none",
+                "IdP-assigned external identifier (RFC 7643 externalId)."),
+            stringAttr(
                 "displayName",
                 false,
                 "readWrite",
@@ -231,6 +239,13 @@ public final class ScimDiscovery {
                 "default",
                 "server",
                 "CMS role name (roles cannot be renamed after creation)."),
+            stringAttr(
+                "externalId",
+                false,
+                "readWrite",
+                "default",
+                "none",
+                "IdP-assigned external identifier (RFC 7643 externalId)."),
             attr(
                 "members",
                 "complex",

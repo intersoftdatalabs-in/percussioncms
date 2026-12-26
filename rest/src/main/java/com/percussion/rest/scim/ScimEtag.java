@@ -30,9 +30,10 @@ import java.util.List;
  * 3.14).
  *
  * <p>The tag is derived from the canonical, order-independent state of the resource: any change to
- * a user's email, active flag, groups, or a group's membership produces a new version, and
- * repeated reads of the same state produce the same version. User/group collections are sorted
- * before hashing so re-ordered memberships do not spuriously invalidate a client's ETag.
+ * a user's email, active flag, groups, externalId, meta.lastModified, or a group's membership,
+ * externalId, meta.lastModified produces a new version, and repeated reads of the same state
+ * produce the same version. User/group collections are sorted before hashing so re-ordered
+ * memberships do not spuriously invalidate a client's ETag.
  */
 public final class ScimEtag {
 
@@ -69,6 +70,7 @@ public final class ScimEtag {
             normalize(user.getUserName()),
             normalize(user.getDisplayName()),
             normalize(user.getExternalId()),
+            normalize(user.getMeta() == null ? null : user.getMeta().getLastModified()),
             String.valueOf(Boolean.TRUE.equals(user.getActive())),
             String.join(",", emails),
             String.join(",", sortedValues(user.getGroups())));
@@ -87,6 +89,7 @@ public final class ScimEtag {
             normalize(group.getId()),
             normalize(group.getDisplayName()),
             normalize(group.getExternalId()),
+            normalize(group.getMeta() == null ? null : group.getMeta().getLastModified()),
             String.join(",", sortedValues(group.getMembers())));
     return strong(canonical);
   }
