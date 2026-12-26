@@ -1113,6 +1113,12 @@ export function AssemblyHost({
    */
   const activeContentIdRef = useRef<string | null>(null);
   activeContentIdRef.current = contentId != null ? String(contentId) : null;
+  /** True while the post-schedule workflow/revision refresh is in flight (#9196). */
+  const [postScheduleRefreshBusy, setPostScheduleRefreshBusy] = useState(false);
+  /** Post-schedule refresh failure; offers a draft-preserving retry (#9196). */
+  const [scheduleRefreshError, setScheduleRefreshError] = useState<string | null>(
+    null,
+  );
   /** Inline HTML region the rich-text toolbar currently edits (R15 / #8118). */
   const [richField, setRichField] = useState<{
     name: string;
@@ -1309,6 +1315,8 @@ export function AssemblyHost({
     setClearScheduleCurrent(null);
     setClearScheduleServerError(null);
     setClearScheduleLoadError("");
+    setPostScheduleRefreshBusy(false);
+    setScheduleRefreshError(null);
     if (contentId == null) {
       setFieldPayload(null);
       setSchemaFields([]);
@@ -2188,47 +2196,87 @@ export function AssemblyHost({
    * Post-schedule state refresh (#9196): {@code setitemdates} auto-approves
    * the item, which can check it in and advance its workflow state and
    * revision ({@code PSItemService.setItemDates -> performApproveTransition}).
-   * Refresh the workflow transitions, checkout owner and tip revision token
-   * from the server while leaving the unsaved field/metadata draft untouched —
-   * only {@code checkoutUser}/{@code revision} are merged into the existing
-   * field payload, never the field values.
+   * Refresh workflow transitions, checkout owner and tip revision from the
+   * server, rebasing the saved field snapshot onto the refreshed payload so
+   * untouched fields adopt the server's newer values while local draft edits
+   * are preserved. Failures leave a retry that keeps the draft, and Content
+   * saves stay blocked until the refresh settles (stale revision guard).
    */
   const refreshWorkflowAndCheckout = useCallback(
-    async (itemId: string, isCurrentItem: () => boolean): Promise<void> => {
-      const [stateResult, fieldsResult] = await Promise.allSettled([
-        loadTransitions(itemId),
-        loadFields(itemId),
-      ]);
-      if (!isCurrentItem()) {
-        return;
-      }
-      if (stateResult.status === "fulfilled") {
-        setWorkflowState(stateResult.value);
-      } else {
-        setWorkflowNoticeRole("alert");
-        setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_LOAD_FAILED));
-      }
-      if (fieldsResult.status === "fulfilled") {
-        const refreshed = fieldsResult.value;
-        setFieldPayload((prev) =>
-          prev == null
-            ? refreshed
-            : {
-                ...prev,
-                checkoutUser: refreshed.checkoutUser,
-                ...(refreshed.revision != null
-                  ? { revision: refreshed.revision }
-                  : {}),
-              },
-        );
-        setLockInfo((prev) =>
-          prev == null
-            ? prev
-            : { ...prev, checkOutUser: refreshed.checkoutUser },
-        );
+    async (itemId: string, isCurrentItem: () => boolean): Promise<boolean> => {
+      setPostScheduleRefreshBusy(true);
+      try {
+        const [stateResult, fieldsResult] = await Promise.allSettled([
+          loadTransitions(itemId),
+          loadFields(itemId),
+        ]);
+        if (!isCurrentItem()) {
+          return false;
+        }
+        let ok = true;
+        if (stateResult.status === "fulfilled") {
+          setWorkflowState(stateResult.value);
+        } else {
+          ok = false;
+          setWorkflowNoticeRole("alert");
+          setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_LOAD_FAILED));
+        }
+        if (fieldsResult.status === "fulfilled") {
+          const refreshed = fieldsResult.value;
+          const doc = getPreviewDocument(frameRef.current);
+          const bar = fieldBarNode();
+          const visible = collectVisibleFieldEdits(
+            doc,
+            bar,
+            itemId,
+            overlayFieldsRef.current,
+          );
+          const locallyEdited = new Set(
+            changedOverlayEdits(visible, fieldBaselineRef.current).map(
+              (edit) => edit.name,
+            ),
+          );
+          const refreshedForDom = refreshed.fields
+            .filter((field) => !locallyEdited.has(field.name))
+            .map((field) => ({ name: field.name, value: field.value }));
+          if (doc != null) {
+            restoreOverlayValues(doc, refreshedForDom);
+          }
+          if (bar != null) {
+            restoreOverlayValues(bar, refreshedForDom);
+          }
+          const nextBaseline = new Map(fieldBaselineRef.current);
+          for (const field of refreshedForDom) {
+            nextBaseline.set(
+              overlayEditKey({ contentId: itemId, name: field.name }),
+              field.value,
+            );
+          }
+          fieldBaselineRef.current = nextBaseline;
+          setFieldPayload(refreshed);
+          setLockInfo((prev) =>
+            prev == null
+              ? prev
+              : { ...prev, checkOutUser: refreshed.checkoutUser },
+          );
+        } else {
+          ok = false;
+        }
+        if (ok) {
+          setScheduleRefreshError(null);
+        } else {
+          setScheduleRefreshError(
+            message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED),
+          );
+        }
+        return ok;
+      } finally {
+        if (isCurrentItem()) {
+          setPostScheduleRefreshBusy(false);
+        }
       }
     },
-    [loadTransitions, loadFields],
+    [getPreviewDocument, loadTransitions, loadFields],
   );
 
   const effectiveCommentRequiredTriggers = resolveCommentRequiredTriggers(
@@ -2764,6 +2812,18 @@ export function AssemblyHost({
     await loadScheduledTransitionsDates();
   }
 
+  async function handleRetryScheduleRefresh(): Promise<void> {
+    if (contentId == null) {
+      return;
+    }
+    const itemId = String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
+    setWorkflowNotice(null);
+    setWorkflowNoticeRole("status");
+    await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+  }
+
   async function handleOpenSchedule(): Promise<void> {
     if (contentId == null || !canPublishFromEditor("edit", publishKind)) {
       return;
@@ -3009,7 +3069,12 @@ export function AssemblyHost({
   }
 
   async function handleSaveFields(): Promise<void> {
-    if (contentId == null || fieldPayload == null) {
+    if (
+      contentId == null ||
+      fieldPayload == null ||
+      postScheduleRefreshBusy ||
+      scheduleRefreshError != null
+    ) {
       return;
     }
     setFieldNotice(null);
@@ -3912,7 +3977,10 @@ export function AssemblyHost({
             aria-expanded={scheduledTransitionsOpen}
             aria-controls="editor-scheduled-transitions-panel"
             disabled={
-              scheduledTransitionsBusy || loading || fieldPayload == null
+              scheduledTransitionsBusy ||
+              loading ||
+              postScheduleRefreshBusy ||
+              fieldPayload == null
             }
             onClick={() => void handleScheduledTransitionsOpen()}
           >
@@ -3972,6 +4040,20 @@ export function AssemblyHost({
             {message(EDITOR_MSG.CLEAR_SCHEDULE_DONE)}
           </span>
         ) : null}
+        {scheduleRefreshError ? (
+          <span role="alert" data-testid="assembly-schedule-refresh-error">
+            {scheduleRefreshError}{" "}
+            <button
+              type="button"
+              className={styles.slotBtn}
+              data-testid="assembly-schedule-refresh-retry"
+              disabled={postScheduleRefreshBusy}
+              onClick={() => void handleRetryScheduleRefresh()}
+            >
+              {message(ASSEMBLY_MSG.WORKFLOW_REFRESH)}
+            </button>
+          </span>
+        ) : null}
       </div>
       {showScheduledTransitions && scheduledTransitionsOpen ? (
         <section
@@ -3989,6 +4071,7 @@ export function AssemblyHost({
               scheduleBusy ||
               scheduleSaving ||
               clearScheduleBusy ||
+              postScheduleRefreshBusy ||
               savingFields ||
               savingPageOverrides
             }
@@ -4027,6 +4110,8 @@ export function AssemblyHost({
             previewOnly ||
             savingFields ||
             savingPageOverrides ||
+            postScheduleRefreshBusy ||
+            scheduleRefreshError != null ||
             fieldPayload == null ||
             (overlayFields.length === 0 && !showMetadataPanel)
           }

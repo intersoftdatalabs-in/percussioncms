@@ -485,6 +485,239 @@ describe("AssemblyHost scheduled transitions chrome (#9196)", () => {
     });
   });
 
+  it("rebases untouched fields onto the post-schedule refresh while keeping local edits", async () => {
+    let stored = { ...STORED };
+    const loadScheduleDates = vi.fn(async () => ({ ...stored }));
+    const saveScheduleDates = vi.fn(async (dates) => {
+      stored = { ...dates };
+    });
+    const refreshedFields: ItemEditorFields = {
+      ...pageFields,
+      checkoutUser: "",
+      revision: 5,
+      fields: pageFields.fields.map((field) =>
+        field.name === "displaytitle"
+          ? { ...field, value: "Other author title" }
+          : field,
+      ),
+    };
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(pageFields)
+      .mockResolvedValue(refreshedFields);
+    const saveFields = vi.fn((_id: string, payload: ItemEditorFields) =>
+      Promise.resolve({ ...payload, revision: 6 }),
+    );
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadScheduleDates,
+        saveScheduleDates,
+        loadFields,
+        saveFields,
+      }),
+    );
+    await awaitTitleField();
+    await openTransitionsPanel();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-scheduled-transitions-set"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-metadata-toggle"));
+    fireEvent.click(screen.getByTestId("editor-metadata-group-toggle-seo"));
+    fireEvent.change(screen.getByTestId("assembly-metadata-field-page_title"), {
+      target: { value: "Local edit" },
+    });
+    fireEvent.click(screen.getByTestId("editor-scheduled-transitions-set"));
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-schedule-dialog")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("explorer-schedule-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-schedule-done")).toBeTruthy();
+    });
+    // Untouched field adopts the server value in the field bar; local draft survives.
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "assembly-overlay-field-displaytitle",
+          ) as HTMLInputElement
+        ).value,
+      ).toBe("Other author title");
+    });
+    expect(
+      (screen.getByTestId("assembly-metadata-field-page_title") as HTMLInputElement)
+        .value,
+    ).toBe("Local edit");
+    expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("assembly-field-save"));
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalled();
+    });
+    const body = saveFields.mock.calls[0]?.[1] as ItemEditorFields;
+    expect(body.revision).toBe(5);
+    expect(
+      body.fields.find((field) => field.name === "displaytitle")?.value,
+    ).toBe("Other author title");
+    expect(body.fields.find((field) => field.name === "page_title")?.value).toBe(
+      "Local edit",
+    );
+  });
+
+  it("keeps Content Save disabled until the post-schedule refresh settles", async () => {
+    let resolveRefreshFields: ((value: ItemEditorFields) => void) | null =
+      null;
+    let resolveRefreshState:
+      | ((value: { stateName: string; transitionTriggers: string[] }) => void)
+      | null = null;
+    const loadTransitions = vi
+      .fn()
+      .mockResolvedValueOnce({ stateName: "Draft", transitionTriggers: [] })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRefreshState = resolve;
+          }),
+      );
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(pageFields)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRefreshFields = resolve;
+          }),
+      );
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadScheduleDates: vi.fn().mockResolvedValue({ ...STORED }),
+        saveScheduleDates: vi.fn().mockResolvedValue(undefined),
+        loadTransitions,
+        loadFields,
+      }),
+    );
+    await awaitTitleField();
+    await openTransitionsPanel();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-scheduled-transitions-set"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-metadata-toggle"));
+    fireEvent.click(screen.getByTestId("editor-metadata-group-toggle-seo"));
+    fireEvent.change(screen.getByTestId("assembly-metadata-field-page_title"), {
+      target: { value: "Draft during refresh" },
+    });
+    fireEvent.click(screen.getByTestId("editor-scheduled-transitions-set"));
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-schedule-dialog")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("explorer-schedule-save"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("assembly-field-save") as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+    });
+    expect(screen.queryByTestId("assembly-schedule-done")).toBeNull();
+    await act(async () => {
+      resolveRefreshState?.({ stateName: "Live", transitionTriggers: [] });
+      resolveRefreshFields?.({
+        ...pageFields,
+        checkoutUser: "",
+        revision: 5,
+      });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-schedule-done")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("assembly-field-save") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+    expect(
+      (screen.getByTestId("assembly-metadata-field-page_title") as HTMLInputElement)
+        .value,
+    ).toBe("Draft during refresh");
+  });
+
+  it("surfaces a failed post-schedule refresh and retries while keeping the draft", async () => {
+    const loadTransitions = vi
+      .fn()
+      .mockResolvedValueOnce({ stateName: "Draft", transitionTriggers: [] })
+      .mockRejectedValueOnce(new Error("transitions down"))
+      .mockResolvedValue({ stateName: "Live", transitionTriggers: [] });
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(pageFields)
+      .mockRejectedValueOnce(new Error("fields down"))
+      .mockResolvedValue({ ...pageFields, checkoutUser: "", revision: 7 });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadScheduleDates: vi.fn().mockResolvedValue({ ...STORED }),
+        saveScheduleDates: vi.fn().mockResolvedValue(undefined),
+        loadTransitions,
+        loadFields,
+      }),
+    );
+    await awaitTitleField();
+    await openTransitionsPanel();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-scheduled-transitions-set"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-metadata-toggle"));
+    fireEvent.click(screen.getByTestId("editor-metadata-group-toggle-seo"));
+    fireEvent.change(screen.getByTestId("assembly-metadata-field-page_title"), {
+      target: { value: "Keep me" },
+    });
+    fireEvent.click(screen.getByTestId("editor-scheduled-transitions-set"));
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-schedule-dialog")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("explorer-schedule-save"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-schedule-refresh-error"),
+      ).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("assembly-field-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("assembly-metadata-field-page_title") as HTMLInputElement)
+        .value,
+    ).toBe("Keep me");
+    fireEvent.click(screen.getByTestId("assembly-schedule-refresh-retry"));
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("assembly-schedule-refresh-error"),
+      ).toBeNull();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("assembly-field-save") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+    expect(
+      screen.getByTestId("assembly-workflow-state").textContent,
+    ).toContain("Live");
+    expect(
+      (screen.getByTestId("assembly-metadata-field-page_title") as HTMLInputElement)
+        .value,
+    ).toBe("Keep me");
+  });
+
   it("keeps the schedule dialog open on a save refusal and sends nothing on cancel", async () => {
     const saveScheduleDates = vi
       .fn()
