@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.jsoup.Jsoup;
 import org.junit.jupiter.api.AfterEach;
@@ -60,12 +61,14 @@ class PSSiteImporterTest {
           + "<body><h1>Fixture</h1><p>Body text</p></body></html>";
 
   private HttpServer server;
+  private ExecutorService serverExecutor;
   private String baseUrl;
 
   @BeforeEach
   void startLocalServer() throws IOException {
     server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-    server.setExecutor(Executors.newCachedThreadPool());
+    serverExecutor = Executors.newCachedThreadPool();
+    server.setExecutor(serverExecutor);
     server.createContext(
         "/",
         exchange -> {
@@ -93,6 +96,10 @@ class PSSiteImporterTest {
     if (server != null) {
       server.stop(0);
       server = null;
+    }
+    if (serverExecutor != null) {
+      serverExecutor.shutdownNow();
+      serverExecutor = null;
     }
   }
 
