@@ -111,6 +111,11 @@ export const SsoIdpSection: React.FC = () => {
   const [metadataXmlText, setMetadataXmlText] = useState<string>("");
   const [metadataUrlText, setMetadataUrlText] = useState<string>("");
   const [metadataBusy, setMetadataBusy] = useState<boolean>(false);
+  // Monotonic editor-session sequence (cf. jwksRequestSeq below): bumping it on every
+  // openCreate/openEdit/Cancel/save-close invalidates a metadata import/refresh that is
+  // still in flight, so its late completion cannot reopen a cancelled editor or
+  // overwrite a newer editor session's unsaved edits (#9219 Erlang BLOCK).
+  const editorSeq = useRef<number>(0);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<SsoIdpConfigTestResult | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -152,6 +157,7 @@ export const SsoIdpSection: React.FC = () => {
   }, [load]);
 
   const openCreate = (): void => {
+    editorSeq.current += 1;
     setEditingId(null);
     setForm(blankForm());
     setScopesText("");
@@ -163,6 +169,7 @@ export const SsoIdpSection: React.FC = () => {
   };
 
   const openEdit = (config: SsoIdpConfig): void => {
+    editorSeq.current += 1;
     setEditingId(config.id);
     setForm({
       ...config,
@@ -319,6 +326,8 @@ export const SsoIdpSection: React.FC = () => {
     setError(null);
     try {
       await saveSsoIdpConfig(payload);
+      // Closing this editor session invalidates any in-flight metadata completion.
+      editorSeq.current += 1;
       setFormOpen(false);
       setNotice(message(ADMIN_MSG.SSO_SAVED));
       await load();
@@ -478,10 +487,17 @@ export const SsoIdpSection: React.FC = () => {
   const applyMetadataOutcome = async (
     updated: SsoIdpConfig,
     noticeKey: string,
+    editorSeqAtStart: number,
   ): Promise<void> => {
     setNotice(message(noticeKey));
     await load();
-    openEdit(updated);
+    // Only repopulate the editor when it is still the session the import/refresh was
+    // started from. A switch/cancel/create/save-close during the await (including
+    // during load()) bumped editorSeq; reopening here would discard that newer
+    // session's unsaved edits — or resurrect a cancelled editor (#9219 Erlang BLOCK).
+    if (editorSeq.current === editorSeqAtStart) {
+      openEdit(updated);
+    }
   };
 
   const handleApiError = (err: unknown): void => {
@@ -497,14 +513,16 @@ export const SsoIdpSection: React.FC = () => {
 
   /** Import pasted IdP metadata XML into the edited provider (#9193). */
   const onImportMetadata = async (): Promise<void> => {
-    if (!editingId || !metadataXmlText.trim()) {
+    const targetId = editingId;
+    if (!targetId || !metadataXmlText.trim()) {
       return;
     }
+    const seq = editorSeq.current;
     setMetadataBusy(true);
     setError(null);
     try {
-      const updated = await importSamlMetadata(editingId, metadataXmlText);
-      await applyMetadataOutcome(updated, ADMIN_MSG.SSO_METADATA_IMPORTED);
+      const updated = await importSamlMetadata(targetId, metadataXmlText);
+      await applyMetadataOutcome(updated, ADMIN_MSG.SSO_METADATA_IMPORTED, seq);
     } catch (err) {
       handleApiError(err);
     } finally {
@@ -514,14 +532,16 @@ export const SsoIdpSection: React.FC = () => {
 
   /** SSRF-safe refresh of the edited provider from an https metadata URL (#9193). */
   const onRefreshMetadata = async (): Promise<void> => {
-    if (!editingId || !metadataUrlText.trim()) {
+    const targetId = editingId;
+    if (!targetId || !metadataUrlText.trim()) {
       return;
     }
+    const seq = editorSeq.current;
     setMetadataBusy(true);
     setError(null);
     try {
-      const updated = await refreshSamlMetadata(editingId, metadataUrlText.trim());
-      await applyMetadataOutcome(updated, ADMIN_MSG.SSO_METADATA_REFRESHED);
+      const updated = await refreshSamlMetadata(targetId, metadataUrlText.trim());
+      await applyMetadataOutcome(updated, ADMIN_MSG.SSO_METADATA_REFRESHED, seq);
     } catch (err) {
       handleApiError(err);
     } finally {
@@ -1218,6 +1238,9 @@ export const SsoIdpSection: React.FC = () => {
             type="button"
             data-testid="sso-idp-cancel"
             onClick={() => {
+              // Cancelling invalidates any in-flight metadata completion so it
+              // cannot reopen this editor when it resolves (#9219 Erlang BLOCK).
+              editorSeq.current += 1;
               setFormOpen(false);
               setFormErrors([]);
             }}

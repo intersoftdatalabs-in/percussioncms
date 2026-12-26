@@ -15,7 +15,7 @@
  */
 
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SsoIdpSection } from "../../../main/ts/admin/sso/SsoIdpSection";
 import * as api from "../../../main/ts/api/sso/ssoIdpApi";
@@ -808,5 +808,109 @@ describe("SsoIdpSection", () => {
         "https://idp.example.com/metadata.xml",
       ),
     );
+  });
+
+  it("does not reopen a cancelled editor when a deferred metadata import resolves late (#9219)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
+    let resolveImport!: (value: SsoIdpConfig) => void;
+    const pendingImport = new Promise<SsoIdpConfig>((resolve) => {
+      resolveImport = resolve;
+    });
+    vi.mocked(api.importSamlMetadata).mockImplementation(() => pendingImport);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-metadata-xml"), {
+      target: { value: "<md:EntityDescriptor/>" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-metadata-import-btn"));
+    await waitFor(() =>
+      expect(api.importSamlMetadata).toHaveBeenCalledWith(
+        "adfs",
+        "<md:EntityDescriptor/>",
+      ),
+    );
+
+    // Cancel mid-flight: the late completion must not resurrect this editor.
+    fireEvent.click(screen.getByTestId("sso-idp-cancel"));
+    expect(screen.queryByTestId("sso-idp-form")).toBeNull();
+
+    resolveImport({
+      ...sampleSamlConfig(),
+      entityId: "https://idp2.example.com/saml",
+      ssoServiceUrl: "https://idp2.example.com/saml/sso",
+      idpCertificate: "MIICertImported",
+    });
+    // applyMetadataOutcome reloads the list (2nd fetch) before its guarded openEdit.
+    await waitFor(() =>
+      expect(api.fetchSsoIdpConfigs).toHaveBeenCalledTimes(2),
+    );
+    await act(async () => {
+      /* flush the guarded completion */
+    });
+
+    expect(screen.queryByTestId("sso-idp-form")).toBeNull();
+  });
+
+  it("does not overwrite a newer editor session when a deferred metadata refresh resolves late (#9219)", async () => {
+    const azureSaml: SsoIdpConfig = {
+      ...sampleSamlConfig(),
+      id: "azure-saml",
+      displayName: "Azure SAML",
+      entityId: "https://azure.example.com/saml",
+    };
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      sampleSamlConfig(),
+      azureSaml,
+    ]);
+    let resolveRefresh!: (value: SsoIdpConfig) => void;
+    const pendingRefresh = new Promise<SsoIdpConfig>((resolve) => {
+      resolveRefresh = resolve;
+    });
+    vi.mocked(api.refreshSamlMetadata).mockImplementation(() => pendingRefresh);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-metadata-url"), {
+      target: { value: "https://idp.example.com/metadata.xml" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-metadata-refresh-btn"));
+    await waitFor(() =>
+      expect(api.refreshSamlMetadata).toHaveBeenCalledWith(
+        "adfs",
+        "https://idp.example.com/metadata.xml",
+      ),
+    );
+
+    // Switch to another provider and make an unsaved edit mid-flight.
+    fireEvent.click(screen.getByTestId("sso-idp-edit-azure-saml"));
+    fireEvent.change(screen.getByTestId("sso-idp-display-name"), {
+      target: { value: "Azure Edited" },
+    });
+
+    resolveRefresh({
+      ...sampleSamlConfig(),
+      entityId: "https://idp2.example.com/saml",
+      ssoServiceUrl: "https://idp2.example.com/saml/sso",
+      idpCertificate: "MIICertImported",
+    });
+    await waitFor(() =>
+      expect(api.fetchSsoIdpConfigs).toHaveBeenCalledTimes(2),
+    );
+    await act(async () => {
+      /* flush the guarded completion */
+    });
+
+    // The newer session is untouched: still Azure SAML, unsaved edit intact,
+    // and the late adfs refresh did not repopulate the form from its result.
+    expect(
+      (screen.getByTestId("sso-idp-id") as HTMLInputElement).value,
+    ).toBe("azure-saml");
+    expect(
+      (screen.getByTestId("sso-idp-display-name") as HTMLInputElement).value,
+    ).toBe("Azure Edited");
+    expect(
+      (screen.getByTestId("sso-idp-entity-id") as HTMLInputElement).value,
+    ).toBe("https://azure.example.com/saml");
   });
 });
