@@ -759,6 +759,154 @@ public class PSDeveloperMessagesTmxParityTest {
   }
 
   /**
+   * #9053 (residual of #8943): every Hebrew {@code perc.ui.developer@*} segment that shipped the
+   * real-estate/asset stem {@code נכס} for an English attribute {@code propert*} source now ships
+   * the attribute stem {@code מאפיין}, matching the sibling stems already in {@code
+   * DeveloperUi.tmx} ({@code System properties} = {@code מאפייני מערכת}, {@code Field properties}
+   * = {@code מאפייני שדה}, {@code Could not load control property values.} = {@code ... ערכי
+   * מאפייני בקרה}). The shared translate cache is keyed by {@code (target, en-us source)} only,
+   * so the {@code Properties} and {@code Add property} sources also pin their {@code CmsUi.tmx}
+   * companion TUs ({@code perc.ui.widget.properties.dialog@Properties}, {@code
+   * perc.ui.architecture.modern@Properties}, {@code perc.ui.design.modern@Add property}) and the
+   * cache entries, or a re-translate could resurrect the wrong sense in one file while the
+   * others shipped the correction. {@code Property name} was already cache-corrected by #8943;
+   * this pin keeps the DeveloperUi TU in agreement with that cache entry.
+   */
+  @Test
+  public void developerPropertyHeTranslations_matchAttributeSenseAndCache() throws Exception {
+    Map<String, String> expectedByEn = new LinkedHashMap<>();
+    expectedByEn.put("Property name", "שם המאפיין");
+    expectedByEn.put("Properties", "מאפיינים");
+    expectedByEn.put("Property", "מאפיין");
+    expectedByEn.put("Add property", "הוסף מאפיין");
+    expectedByEn.put(
+        "Assembly and publishing properties", "מאפייני הרכבה והוצאה לאור");
+    expectedByEn.put("Control property values", "ערכי מאפייני בקרה");
+    expectedByEn.put("Loading control property values...", "טוען ערכי מאפייני בקרה...");
+    expectedByEn.put(
+        "Fields available to all content types as system fields. Property and control "
+            + "write are not exposed yet.",
+        "שדות זמינים לכל סוגי התוכן כשדות מערכת. " + "כתיבת מאפיין ושליטה לא נחשפו עדיין.");
+    expectedByEn.put(
+        "Lock to edit display-control parameter values and the choice catalog for the"
+            + " selected field, then save. Save replaces property values. Unchanged catalogs"
+            + " are omitted so they are not cleared. Type none clears the catalog. Save does"
+            + " not unlock.",
+        "נעל כדי לערוך ערכי פרמטרים של בקרת תצוגה ואת קטלוג הבחירה עבור השדה שנבחר, ולאחר מכן"
+            + " שמור. שמירה מחליפה ערכי מאפיין. קטלוגים ללא שינוי מושמטים כך שהם אינם נמחקים."
+            + " הקלד none מנקה את הקטלוג. שמירה לא נפתחת.");
+    Map<String, String> wrongByEn = new LinkedHashMap<>();
+    wrongByEn.put("Property name", "שם הנכס");
+    wrongByEn.put("Properties", "נכסים");
+    wrongByEn.put("Property", "נֶכֶס");
+    wrongByEn.put("Add property", "הוסף נכס");
+    wrongByEn.put(
+        "Assembly and publishing properties", "נכסי הרכבה והוצאה לאור");
+    wrongByEn.put("Control property values", "בקרת ערכי נכסים");
+    wrongByEn.put("Loading control property values...", "טוען ערכי נכסי בקרה...");
+    wrongByEn.put(
+        "Fields available to all content types as system fields. Property and control "
+            + "write are not exposed yet.",
+        "שדות זמינים לכל סוגי התוכן כשדות מערכת. " + "כתיבת נכס ושליטה לא נחשפו עדיין.");
+    wrongByEn.put(
+        "Lock to edit display-control parameter values and the choice catalog for the"
+            + " selected field, then save. Save replaces property values. Unchanged catalogs"
+            + " are omitted so they are not cleared. Type none clears the catalog. Save does"
+            + " not unlock.",
+        "נעל כדי לערוך ערכי פרמטרים של בקרת תצוגה ואת קטלוג הבחירה עבור השדה שנבחר, ולאחר מכן"
+            + " שמור. שמירה מחליפה ערכי נכס. קטלוגים ללא שינוי מושמטים כך שהם אינם נמחקים."
+            + " הקלד none מנקה את הקטלוג. שמירה לא נפתחת.");
+
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+    for (Map.Entry<String, String> entry : expectedByEn.entrySet()) {
+      Map<String, String> tu = segments.get(PREFIX + entry.getKey());
+      assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + entry.getKey());
+      assertEquals(entry.getKey(), tu.get("en-us"));
+      assertEquals(
+          entry.getValue(),
+          tu.get("he"),
+          "DeveloperUi.tmx he segment for " + PREFIX + entry.getKey());
+    }
+
+    // Shared-cache companions in CmsUi.tmx for the same en-us sources.
+    Map<String, String> cmsExpectedByTuid =
+        Map.of(
+            "perc.ui.widget.properties.dialog@Properties", "מאפיינים",
+            "perc.ui.architecture.modern@Properties", "מאפיינים",
+            "perc.ui.design.modern@Add property", "הוסף מאפיין");
+    Path cmsTmx = resolveCmsUiTmx();
+    assertNotNull(cmsTmx, "CmsUi.tmx not found");
+    Map<String, String> cmsHeByTuid = new LinkedHashMap<>();
+    NodeList cmsTus = parse(cmsTmx).getElementsByTagName("tu");
+    for (int i = 0; i < cmsTus.getLength(); i++) {
+      Element tu = (Element) cmsTus.item(i);
+      String tuid = tu.getAttribute("tuid");
+      if (!cmsExpectedByTuid.containsKey(tuid)) {
+        continue;
+      }
+      NodeList tuvs = tu.getElementsByTagName("tuv");
+      for (int j = 0; j < tuvs.getLength(); j++) {
+        Element tuv = (Element) tuvs.item(j);
+        if ("he".equals(tuv.getAttribute("xml:lang"))) {
+          NodeList segs = tuv.getElementsByTagName("seg");
+          if (segs.getLength() > 0) {
+            cmsHeByTuid.put(tuid, segs.item(0).getTextContent());
+          }
+        }
+      }
+    }
+    for (Map.Entry<String, String> entry : cmsExpectedByTuid.entrySet()) {
+      assertEquals(
+          entry.getValue(),
+          cmsHeByTuid.get(entry.getKey()),
+          "CmsUi.tmx he segment for " + entry.getKey());
+    }
+
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    for (Map.Entry<String, String> entry : expectedByEn.entrySet()) {
+      String key = translateCacheKey(entry.getKey(), "he");
+      assertEquals(
+          entry.getValue(),
+          cached.get(key),
+          "i18n_translate.json he cache entry for en="
+              + entry.getKey()
+              + " must be the attribute-sense segment");
+      assertFalse(
+          wrongByEn.get(entry.getKey()).equals(cached.get(key)),
+          "i18n_translate.json he cache entry resurrected wrong-sense segment for en="
+              + entry.getKey());
+    }
+  }
+
+  /** Resolve {@code CmsUi.tmx} portably, mirroring {@link #resolveDeveloperUiTmx()}. */
+  private static Path resolveCmsUiTmx() throws URISyntaxException {
+    URL url = PSDeveloperMessagesTmxParityTest.class.getResource("/i18n/CmsUi.tmx");
+    if (url != null && "file".equalsIgnoreCase(url.getProtocol())) {
+      Path p = Paths.get(url.toURI());
+      if (Files.isRegularFile(p)) {
+        return p;
+      }
+    }
+    Path[] candidates =
+        new Path[] {
+          Paths.get("src", "main", "resources", "i18n", "CmsUi.tmx"),
+          Paths.get("modules", "perc-i18n", "src", "main", "resources", "i18n", "CmsUi.tmx"),
+        };
+    for (Path c : candidates) {
+      Path abs = c.toAbsolutePath().normalize();
+      if (Files.isRegularFile(abs)) {
+        return abs;
+      }
+    }
+    return null;
+  }
+
+  /**
    * #8932 (Erlang re-review round 3): the {@code Content may not be well-formed XML. Save
    * anyway?} confirmation originally shipped save-money verbs in de/es/it/nl ( {@code sparen}/
    * {@code Ahorrar}/{@code Risparmiare}) and a non-file-save verb in hi ({@code बचाएं}) instead of
