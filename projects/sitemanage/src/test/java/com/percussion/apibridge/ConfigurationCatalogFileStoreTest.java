@@ -22,16 +22,21 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -222,5 +227,39 @@ class ConfigurationCatalogFileStoreTest {
     // Retention stays bounded at MAX total, including the preserved backup.
     assertEquals(ConfigurationCatalogFileStore.MAX_BACKUPS_PER_SOURCE, remaining.size());
     assertTrue(Files.isRegularFile(target));
+  }
+
+  @Test
+  void backupSucceedsWhenRetentionEnumerationFails() throws Exception {
+    // A write+execute-only directory lets backup() copy the recovery snapshot but makes the
+    // retention DirectoryStream listing fail (AccessDeniedException). Pruning must log and
+    // skip, never abort the write that triggered it (#9121, Erlang/Codex [P2]). POSIX-only
+    // scenario: on Windows (no posix view) and as root (permissions bypassed) the failure
+    // cannot be staged, so the test is assumption-aborted there instead of faking it.
+    assumeTrue(
+        Files.getFileStore(tempDir).supportsFileAttributeView("posix"),
+        "POSIX permissions unavailable on this platform");
+    assumeFalse("root".equals(System.getProperty("user.name")), "root bypasses permissions");
+    Path configDir = tempDir.resolve("cfg");
+    Files.createDirectories(configDir);
+    Path localTarget = configDir.resolve("server.properties");
+    Files.writeString(localTarget, "bindPort=9992\n", StandardCharsets.UTF_8);
+    Set<PosixFilePermission> writeExecuteOnly =
+        EnumSet.of(PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE);
+    Set<PosixFilePermission> ownerRwx =
+        EnumSet.of(
+            PosixFilePermission.OWNER_READ,
+            PosixFilePermission.OWNER_WRITE,
+            PosixFilePermission.OWNER_EXECUTE);
+    Clock fixed = Clock.fixed(Instant.parse("2026-01-03T00:00:00Z"), ZoneOffset.UTC);
+    try {
+      Files.setPosixFilePermissions(configDir, writeExecuteOnly);
+      Path created = ConfigurationCatalogFileStore.backup(localTarget, fixed);
+      assertEquals("server.properties.bak.20260103000000000", created.getFileName().toString());
+      assertTrue(Files.isRegularFile(created));
+      assertEquals("bindPort=9992\n", Files.readString(created, StandardCharsets.UTF_8));
+    } finally {
+      Files.setPosixFilePermissions(configDir, ownerRwx);
+    }
   }
 }

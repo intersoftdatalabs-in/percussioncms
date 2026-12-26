@@ -176,6 +176,15 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // generation is stale is discarded — including its loading/error updates —
   // so a late response for key A can never populate key B's history panel.
   const historyLoadGen = useRef(0);
+  // Inspection generation (#9172 race guard): bumped whenever the current
+  // inspection is abandoned or replaced (detail close / inspecting another
+  // key, both via resetHistory). A write (save / roll-back-last / targeted
+  // rollback) captures the generation at start; on completion it may only
+  // touch the detail panel, editor, and history when the generation is
+  // unchanged — a late completion for key A must never flip selection back
+  // from key B (or reopen a closed detail) and discard B's editor state.
+  // The catalog row and the write lock itself always settle unconditionally.
+  const inspectionGen = useRef(0);
   // Shared write-busy state (#9121): a targeted rollback (rollingBackId) is a
   // write to the same file as Save / roll-back-last, so no competing write may
   // start while any of them is pending.
@@ -245,6 +254,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
 
   const resetHistory = useCallback(() => {
     historyLoadGen.current += 1;
+    // resetHistory runs exactly when the inspection is closed or replaced by
+    // inspecting another key (see inspect / detail-close), so this is also
+    // the moment pending write completions for the old key go stale (#9172).
+    inspectionGen.current += 1;
     setHistoryOpen(false);
     setHistoryEntries([]);
     setHistoryLoading(false);
@@ -286,8 +299,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
     [resetHistory],
   );
 
-  const applyUpdatedEntry = useCallback((updated: ConfigurationCatalogEntry) => {
-    setSelected(updated);
+  // Catalog-row + pending-restart application (#9172): unconditional — the
+  // row for the written key must reflect the server result even when the
+  // admin has since closed the detail or inspected another key. Detail /
+  // editor application stays in applyUpdatedEntry, gated by callers on the
+  // inspection generation still being current.
+  const applyUpdatedEntryToCatalog = useCallback((updated: ConfigurationCatalogEntry) => {
     setEntries((prev) =>
       prev.map((e) => (e.key === updated.key ? { ...e, ...updated } : e)),
     );
@@ -296,9 +313,17 @@ export const ConfigurationCatalogSection: React.FC = () => {
         prev.includes(updated.key as string) ? prev : [...prev, updated.key as string],
       );
     }
-    // Secrets always return to the blank "keep stored" state after any save/rollback.
-    setEditValue(updated.secret ? "" : initialEditValue(updated));
   }, []);
+
+  const applyUpdatedEntry = useCallback(
+    (updated: ConfigurationCatalogEntry) => {
+      applyUpdatedEntryToCatalog(updated);
+      setSelected(updated);
+      // Secrets always return to the blank "keep stored" state after any save/rollback.
+      setEditValue(updated.secret ? "" : initialEditValue(updated));
+    },
+    [applyUpdatedEntryToCatalog],
+  );
 
   const handleEditFailure = useCallback((err: unknown) => {
     if (isSessionRedirectError(err)) {
@@ -372,18 +397,28 @@ export const ConfigurationCatalogSection: React.FC = () => {
       if (!selected?.key || selected.readOnly || writeBusy) {
         return;
       }
+      const inspectedKey = selected.key;
+      const gen = inspectionGen.current;
       setSaving(true);
       setEditError(null);
       setEditSuccess(null);
       try {
-        const updated = await updateConfigurationCatalogEntry(selected.key, editValue);
-        applyUpdatedEntry(updated);
-        setEditSuccess(message(ADMIN_MSG.CONFIG_SAVE_OK));
-        if (historyOpen) {
-          void loadHistoryFor(updated.key ?? selected.key);
+        const updated = await updateConfigurationCatalogEntry(inspectedKey, editValue);
+        // #9172: catalog row always updates; detail/editor/history only when
+        // this inspection is still current (not closed/replaced meanwhile).
+        if (inspectionGen.current === gen) {
+          applyUpdatedEntry(updated);
+          setEditSuccess(message(ADMIN_MSG.CONFIG_SAVE_OK));
+          if (historyOpen) {
+            void loadHistoryFor(updated.key ?? inspectedKey);
+          }
+        } else {
+          applyUpdatedEntryToCatalog(updated);
         }
       } catch (err) {
-        handleEditFailure(err);
+        if (inspectionGen.current === gen) {
+          handleEditFailure(err);
+        }
       } finally {
         setSaving(false);
       }
@@ -392,6 +427,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       selected,
       editValue,
       applyUpdatedEntry,
+      applyUpdatedEntryToCatalog,
       handleEditFailure,
       historyOpen,
       loadHistoryFor,
@@ -546,24 +582,35 @@ export const ConfigurationCatalogSection: React.FC = () => {
     if (!selected?.key || selected.readOnly || writeBusy) {
       return;
     }
+    const inspectedKey = selected.key;
+    const gen = inspectionGen.current;
     setRollingBack(true);
     setEditError(null);
     setEditSuccess(null);
     try {
-      const updated = await rollbackConfigurationCatalogEntry(selected.key);
-      applyUpdatedEntry(updated);
-      setEditSuccess(message(ADMIN_MSG.CONFIG_ROLLBACK_OK));
-      if (historyOpen) {
-        void loadHistoryFor(updated.key ?? selected.key);
+      const updated = await rollbackConfigurationCatalogEntry(inspectedKey);
+      // #9172: same stale-completion guard as save — catalog row always
+      // updates; detail/editor/history only for the still-current inspection.
+      if (inspectionGen.current === gen) {
+        applyUpdatedEntry(updated);
+        setEditSuccess(message(ADMIN_MSG.CONFIG_ROLLBACK_OK));
+        if (historyOpen) {
+          void loadHistoryFor(updated.key ?? inspectedKey);
+        }
+      } else {
+        applyUpdatedEntryToCatalog(updated);
       }
     } catch (err) {
-      handleEditFailure(err);
+      if (inspectionGen.current === gen) {
+        handleEditFailure(err);
+      }
     } finally {
       setRollingBack(false);
     }
   }, [
     selected,
     applyUpdatedEntry,
+    applyUpdatedEntryToCatalog,
     handleEditFailure,
     historyOpen,
     loadHistoryFor,
@@ -577,21 +624,42 @@ export const ConfigurationCatalogSection: React.FC = () => {
       if (!selected?.key || selected.readOnly || !entry.backupId || writeBusy) {
         return;
       }
+      const inspectedKey = selected.key;
+      const gen = inspectionGen.current;
       setRollingBackId(entry.backupId);
       setEditError(null);
       setEditSuccess(null);
       try {
-        const updated = await rollbackConfigurationCatalogEntry(selected.key, entry.backupId);
-        applyUpdatedEntry(updated);
-        setEditSuccess(message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACK_OK));
-        await loadHistoryFor(updated.key ?? selected.key);
+        const updated = await rollbackConfigurationCatalogEntry(inspectedKey, entry.backupId);
+        // #9172: a stale completion (detail closed or another key inspected
+        // while this rollback was pending) must not flip selection back to
+        // the rolled-back key, discard the current editor state, surface
+        // this key's success/error in the current panel, or restart this
+        // key's history load into the current panel. The catalog row and
+        // the rollingBackId lock clear (finally) stay unconditional.
+        if (inspectionGen.current === gen) {
+          applyUpdatedEntry(updated);
+          setEditSuccess(message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACK_OK));
+          await loadHistoryFor(updated.key ?? inspectedKey);
+        } else {
+          applyUpdatedEntryToCatalog(updated);
+        }
       } catch (err) {
-        handleEditFailure(err);
+        if (inspectionGen.current === gen) {
+          handleEditFailure(err);
+        }
       } finally {
         setRollingBackId(null);
       }
     },
-    [selected, applyUpdatedEntry, handleEditFailure, loadHistoryFor, writeBusy],
+    [
+      selected,
+      applyUpdatedEntry,
+      applyUpdatedEntryToCatalog,
+      handleEditFailure,
+      loadHistoryFor,
+      writeBusy,
+    ],
   );
 
   if (forbidden) {

@@ -196,8 +196,8 @@ final class ConfigurationCatalogFileStore {
   /**
    * Delete managed backups beyond {@link #MAX_BACKUPS_PER_SOURCE} per source file, oldest first
    * (#9121). Only {@code <name>.bak.*} siblings are ever considered, so the active config file
-   * cannot be deleted. Individual deletion failures are logged and skipped — a prune failure must
-   * never fail the write that triggered it.
+   * cannot be deleted. Enumeration and individual deletion failures are logged and skipped — a
+   * prune failure must never fail the write that triggered it.
    */
   static void pruneBackups(Path target) throws IOException {
     pruneBackups(target, null);
@@ -210,8 +210,22 @@ final class ConfigurationCatalogFileStore {
    * pruning can never delete the recovery snapshot it is about to return, even when the new
    * backup's stamp sorts oldest because the server clock was corrected backwards (#9121).
    */
-  private static void pruneBackups(Path target, Path preserve) throws IOException {
-    List<Path> backups = listBackups(target);
+  private static void pruneBackups(Path target, Path preserve) {
+    List<Path> backups;
+    try {
+      backups = listBackups(target);
+    } catch (IOException | RuntimeException e) {
+      // Retention enumeration is housekeeping, not part of the write contract (#9121):
+      // when the backup directory cannot be listed (e.g. write-only permissions, or a
+      // DirectoryIteratorException while streaming it), log and skip pruning instead of
+      // propagating through backup() and aborting the save/import/rollback whose backup
+      // was already copied. The just-created backup stays valid for restore-on-failure.
+      log.warn(
+          "Failed to enumerate configuration backups for retention pruning {}: {}",
+          target == null || target.getFileName() == null ? target : target.getFileName(),
+          e.getMessage());
+      return;
+    }
     if (backups.size() <= MAX_BACKUPS_PER_SOURCE) {
       return;
     }
