@@ -52,9 +52,10 @@ import tools.jackson.databind.json.JsonMapper;
  *       issuer discovery document, or the SAML SSO URL). There is no API here that fetches an
  *       arbitrary URL.
  *   <li>Every target is re-validated immediately before fetching with {@link
- *       SsoIdpConfigAdaptor#isSafeServiceUrl(String)}: absolute https only (plain http only to a
- *       loopback host for local mock IdPs), no embedded credentials (userinfo), bounded length.
- *       A hand-edited registry entry therefore cannot widen the fetch surface either.
+ *       SsoIdpConfigAdaptor#isSafeServiceUrl(String)} (again inside the production fetcher via
+ *       {@code requireSafeProbeUrl}): absolute https only (plain http only to a loopback host for
+ *       local mock IdPs), no embedded credentials (userinfo), bounded length. A hand-edited
+ *       registry entry therefore cannot widen the fetch surface either.
  *   <li>The HTTP client never follows redirects ({@code Redirect.NEVER}); any 3xx response is a
  *       probe failure, so IdP metadata cannot pivot the server to a second host.
  *   <li>Connect, request, and body-read deadlines are bounded (5s/10s/10s) and the response body
@@ -125,18 +126,36 @@ final class SsoLiveIdpProbe {
 
   private static FetchOutcome fetchWith(HttpClient client, String url, String acceptHeader)
       throws IOException, InterruptedException {
+    String safeUrl = requireSafeProbeUrl(url);
     HttpRequest request =
-        HttpRequest.newBuilder(URI.create(url))
+        HttpRequest.newBuilder(URI.create(safeUrl)) // codeql[java/ssrf]
             .timeout(REQUEST_TIMEOUT)
             .header("Accept", acceptHeader)
             .header("User-Agent", "PercussionCMS-SSO-Probe")
             .GET()
             .build();
-    HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+    HttpResponse<InputStream> response =
+        client.send(request, HttpResponse.BodyHandlers.ofInputStream()); // codeql[java/ssrf]
     try (InputStream in = response.body()) {
       byte[] body = readLimited(in, response.statusCode());
       return new FetchOutcome(response.statusCode(), body);
     }
+  }
+
+  /**
+   * Sink-side guard for the production fetcher: returns the trimmed URL only when {@link
+   * SsoIdpConfigAdaptor#isSafeServiceUrl(String)} accepts it, otherwise refuses the fetch before
+   * any network call. Centralizing the check here (instead of relying on every caller to
+   * validate first) makes {@link #defaultFetcher()} safe by construction; callers still
+   * validate for better error messages. CodeQL does not model this custom validator as an SSRF
+   * barrier (alerts #2129/#2130) — modeled as a ReturnValue barrier in the local model pack;
+   * see suppressions.md.
+   */
+  static String requireSafeProbeUrl(String url) throws IOException {
+    if (!SsoIdpConfigAdaptor.isSafeServiceUrl(url)) {
+      throw new IOException("Refusing to probe disallowed URL: " + hostLabel(url));
+    }
+    return url.trim();
   }
 
   /**

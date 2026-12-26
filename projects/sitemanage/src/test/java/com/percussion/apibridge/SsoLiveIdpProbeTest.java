@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.apibridge.SsoLiveIdpProbe.FetchOutcome;
@@ -61,6 +62,36 @@ class SsoLiveIdpProbeTest {
             .contains("rejected"));
     assertTrue(SsoLiveIdpProbe.validateProbeTarget("").contains("skipped"));
     assertTrue(SsoLiveIdpProbe.validateProbeTarget(null).contains("skipped"));
+  }
+
+  @Test
+  void requireSafeProbeUrlAcceptsHttpsAndLoopbackHttpOnly() throws IOException {
+    assertEquals(
+        "https://idp.example.com", SsoLiveIdpProbe.requireSafeProbeUrl("https://idp.example.com"));
+    assertEquals(
+        "http://localhost:8180", SsoLiveIdpProbe.requireSafeProbeUrl("http://localhost:8180"));
+    assertEquals(
+        "https://idp.example.com",
+        SsoLiveIdpProbe.requireSafeProbeUrl("  https://idp.example.com  "));
+
+    assertThrows(
+        IOException.class,
+        () -> SsoLiveIdpProbe.requireSafeProbeUrl("http://idp.example.com/sso"));
+    assertThrows(
+        IOException.class,
+        () -> SsoLiveIdpProbe.requireSafeProbeUrl("https://user:secret@idp.example.com/"));
+    assertThrows(
+        IOException.class, () -> SsoLiveIdpProbe.requireSafeProbeUrl("file:///etc/passwd"));
+    assertThrows(IOException.class, () -> SsoLiveIdpProbe.requireSafeProbeUrl(null));
+  }
+
+  @Test
+  void defaultFetcherRefusesDisallowedUrlBeforeAnyNetworkCall() {
+    // Pre-fix the file: URL reached HttpClient.send and failed with IllegalArgumentException
+    // (unsupported scheme); the sink-side guard must refuse with IOException first.
+    SsoLiveIdpProbe.Fetcher fetcher = SsoLiveIdpProbe.defaultFetcher();
+    assertThrows(
+        IOException.class, () -> fetcher.fetch("file:///etc/passwd", "application/json"));
   }
 
   @Test

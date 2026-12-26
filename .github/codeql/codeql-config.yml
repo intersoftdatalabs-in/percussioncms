@@ -546,3 +546,34 @@ query-filters:
         for escapeXml/buildSpMetadata; GHA does not load local packs.
         Dismissed FP via code-scanning API after review-thread evidence.
         Do not re-edit sinks to chase re-fingerprinted IDs.
+  # --- CodeQL #2129/#2130 SsoLiveIdpProbe SSRF sinks (PR #9219 ref) ---
+  # Runtime: production fetcher now re-validates at the sink via
+  # requireSafeProbeUrl -> SsoIdpConfigAdaptor.isSafeServiceUrl (https only,
+  # http loopback-only, no userinfo) and refuses with IOException before any
+  # network call; client never follows redirects, bounded timeouts/size.
+  # Callers (admin-only testConfig live probe on main; PR #9219 metadata
+  # refresh) also validate before fetching. Model pack ReturnValue barrier
+  # for requireSafeProbeUrl (pack 0.0.14; GHA does not load local packs).
+  # Sink-line anchors are documentation only. Tests:
+  # SsoLiveIdpProbeTest.requireSafeProbeUrlAcceptsHttpsAndLoopbackHttpOnly +
+  # defaultFetcherRefusesDisallowedUrlBeforeAnyNetworkCall.
+  - exclude:
+      id: java/ssrf
+      paths:
+        - "projects/sitemanage/src/main/java/com/percussion/apibridge/SsoLiveIdpProbe.java"
+        - "**/apibridge/SsoLiveIdpProbe.java"
+      reason: >-
+        Alerts #2129/#2130 (PR #9219 ref only; 0 open on main): URI.create in
+        HttpRequest.newBuilder (fetchWith) and HttpClient.send. Sink file is
+        unchanged on main since #9134; PR #9219's new direct user-supplied
+        metadataUrl flow into the shared fetcher made CodeQL taint the
+        unchanged sinks on the PR ref. Runtime guard is centralized at the
+        sink by requireSafeProbeUrl (isSafeServiceUrl: https only, http
+        loopback-only, no embedded credentials) on top of the #9134 design
+        (admin-only stored config, Redirect.NEVER, 5s/10s timeouts, 256 KiB
+        cap, no credentials sent, body never echoed). CodeQL does not model
+        the custom validator; model-pack ReturnValue barrier added (GHA does
+        not load local packs). Should auto-resolve fixed on PR #9219 rescan
+        after rebase onto the mitigation; if re-fingerprinted, dismiss FP
+        referencing the suppressions.md row — do not re-edit sinks to chase
+        IDs. Same disposition family as #1064/#1066/#1067/#726/#797.

@@ -5,6 +5,13 @@
 # Without this model, CodeQL java/ssrf tracks taint through the method body
 # (new URL(tainted) → return) and re-flags callers on every PR re-scan
 # (alerts #1064/#1066/#1067/#726 and residuals #1733–#1736).
+#
+# Also models SsoLiveIdpProbe.requireSafeProbeUrl (added for alerts
+# #2129/#2130 on PR #9219): returns the trimmed URL only when
+# SsoIdpConfigAdaptor.isSafeServiceUrl accepts it (https only, http loopback
+# only, no userinfo), otherwise throws IOException before any network call.
+# GHA does not load local packs — see codeql-pr-playbook.md; the path
+# query-filter in codeql-config.yml handles GitHub Advanced residuals.
 extensions:
   - addsTo:
       pack: codeql/java-all
@@ -51,6 +58,17 @@ extensions:
           "(URL,URLValidationConfig)",
           "",
           "Argument[0]",
+          "request-forgery",
+          "manual",
+        ]
+      - [
+          "com.percussion.apibridge",
+          "SsoLiveIdpProbe",
+          false,
+          "requireSafeProbeUrl",
+          "(String)",
+          "",
+          "ReturnValue",
           "request-forgery",
           "manual",
         ]
