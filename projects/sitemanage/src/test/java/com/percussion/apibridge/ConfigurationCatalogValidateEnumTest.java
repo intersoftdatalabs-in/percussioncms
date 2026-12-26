@@ -141,6 +141,26 @@ class ConfigurationCatalogValidateEnumTest {
   }
 
   @Test
+  void authEnumsRejectUnicodeLookalikesThatConsumersWouldDefault() {
+    // auth.mfa.mode / auth.webauthn.userVerification were matched by toLowerCase(Locale.ROOT)
+    // equality, and their consumers switch on exact lowercase ASCII tokens (an unmatched MFA
+    // mode falls back to optional). equalsIgnoreCase would accept the dotless-ı lookalike
+    // below (U+0131 uppercases to I) and persist a value the consumer silently defaults;
+    // lowercase matching must keep rejecting it.
+    assertInvalid(
+        "auth.mfa.mode",
+        "requ\u0131red",
+        "must be off, disabled, optional, cohort, or required");
+    assertInvalid(
+        "auth.webauthn.userVerification",
+        "requ\u0131red",
+        "must be required, preferred, or discouraged");
+    // Plain ASCII case variation still passes under lowercase matching.
+    assertValid("auth.mfa.mode", "REQUIRED");
+    assertValid("auth.webauthn.userVerification", "REQUIRED");
+  }
+
+  @Test
   void freeFormStringKeysHaveNoEnumConstraint() {
     assertValid("auth.mail.host", "anything.example.com");
     assertValid("auth.mail.host", "");
