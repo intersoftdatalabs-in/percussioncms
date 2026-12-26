@@ -1,7 +1,7 @@
 ---
 id: admin-active-assembly
 title: Active Assembly
-description: React Active Assembly — preview-first page assembly with Content/Layout/Style modes over one editing session, in-canvas slot selection, drag-and-drop reordering, inline field editing (including image alt text and choice fields), page metadata/SEO chrome, workflow transitions, autosave draft recovery, RichTextToolbar, preview-only mode, embedded Assembly Compare, and Publish Now
+description: React Active Assembly — preview-first page assembly with Content/Layout/Style modes over one editing session, in-canvas slot selection, drag-and-drop reordering, inline field editing (including image alt text and choice fields), page metadata/SEO chrome, workflow transitions, scheduled transitions, autosave draft recovery, RichTextToolbar, preview-only mode, embedded Assembly Compare, and Publish Now
 version: "8.2"
 order: 43
 tags: [admin, active assembly, assembling, slots, ui, preview]
@@ -289,6 +289,36 @@ save or discard unsaved field edits (see
 [Content, Layout, and Style modes](#content-layout-and-style-modes)).
 A completed transition shows **Workflow transition completed** and
 refreshes the state; failures stay in the bar and change nothing.
+
+## Scheduled transitions
+
+The workflow bar also carries the same **Show scheduled transitions**
+toggle the Content Editor header uses for an open item. It is collapsed by
+default and loads the item's dates (`GET
+/services/itemmanagement/item/getitemdates/{id}`) only when opened:
+
+- The panel lists the item's embargo (**Embargo (publish from)**, the
+  publish start date) and expiry (**Expiry (until)**, the removal end date)
+  — the two triggers that arm the workflow's scheduled (aging) transitions.
+  An item with neither date shows **No embargo or expiry dates are
+  scheduled for this item** instead of a blank panel.
+- A dates load failure (for example HTTP **403** or **404**) is shown as an
+  error with **Retry** — it is never treated as an empty schedule. While
+  the dates load, a polite live region announces the loading status, and
+  the toggle exposes its open state to assistive technology.
+- **Set schedule** opens the same Schedule dialog (publish start, removal
+  end, optional comments, `POST
+  /services/itemmanagement/item/setitemdates`) and a save refreshes the
+  panel rows; **Clear schedule** opens the same clear-schedule confirm, and
+  a clear only reports success after the refreshed dates are empty. Save
+  refusals (HTTP **400**, **403**, **409**, or an application-level
+  failure) stay on the dialog with the reason.
+- **Set schedule** and **Clear schedule** follow the same permission gate
+  as **Publish Now** (pages and assets only; not templates, folders, or
+  unsaved items) and are disabled while a field or override save is in
+  flight. The panel refresh only updates the scheduled dates, so unsaved
+  Content, Layout, and Style edits — and the close-tab / **Check In** dirty
+  guards — are preserved across a schedule save.
 
 ## Compare revisions and Publish Now
 

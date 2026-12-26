@@ -28,6 +28,12 @@ by **#8971** (template lifecycle and the cross-cutting retirement/a11y/i18n/
 REST/docs gates) stay **Partial** until the **T024 human QA parity sign-off** —
 that gate is unchanged.
 
+**Refresh (scheduling parity, #9196, 2026-12-26)**: `EditorScheduledTransitionsPanel`
+is now mounted in `AssemblyHost`'s workflow bar, so the *Workflow, scheduling,
+revision compare & Publish Now bar* row moves from **Partial** to **Present**
+with Vitest + Playwright evidence (unsaved visual-editor edits survive the
+schedule refresh; Set/Clear share `EditorHost`'s permission gate).
+
 ## 1. Page Template Editor (`view=design` / `editTemplate`)
 
 | Capability | Current React Surface | Status | Target FR | Owner | Verified evidence (2026-12-23) | Closeout Evidence |
@@ -58,7 +64,7 @@ that gate is unchanged.
 | Slot add / create / arrange / change template | `AssemblyHost.tsx`, `SlotCreateDialog.tsx`, `SlotChangeDialog.tsx` | Present | FR-008 | #8966 | Confirmed: arrange actions (`Arrange_MoveUpLeft`, `Arrange_Remove`, `Arrange_ChangeTemplateSlot`, …) wired in `AssemblyHost.tsx:1959-1995`; both dialogs present. | Spec 996 baseline |
 | Page-level CSS/style override mode | `AssemblyHost.tsx` Style tab, `PageStyleOverridesPanel.tsx` (shared `PageTemplateStylePreviewPanel`) | Present | FR-006, FR-008 | #8967 | Style tab edits the page CSS override with live theme/viewport preview (sanitized, override applied last); save persists it in the marked `data-perc-page-css-override` block of `Page.code.head` via the full-page PUT, template untouched; blocked CSS refused pre-save. Vitest + Playwright as above. | #8967 |
 | Page metadata & SEO panel | `EditorPageMetadataPanel.tsx` wired in `AssemblyHost.tsx` chrome (`pageEditorChrome.ts`) | Present | FR-009 | #8968 | Grouped page metadata/SEO chrome in the visual editor (Page Summary, SEO, Tags/Categories, Calendar, Additional Code) with required/NUL validation; edits join the unified dirty/autosave session. Vitest `pageEditorChrome.test.ts`/`AssemblyHost.chrome.test.tsx`; Playwright `assembly-editor-modes.spec.js` (SEO edit + fields PUT). | #8968 |
-| Workflow, scheduling, revision compare & Publish Now bar | `EditorWorkflowPanel.tsx`, `AssemblyCompareHost.tsx`, `EditorPublishNowDialog.tsx` in `AssemblyHost.tsx` chrome; `EditorScheduledTransitionsPanel.tsx` remains `EditorHost`-only | Partial | FR-009 | #8968 | Workflow bar (comment-gated transitions), embedded revision compare open/close, and **Publish Now** are wired into the visual editor chrome (#8968); scheduling (`EditorScheduledTransitionsPanel`) still lives only in `EditorHost`, not the visual editor chrome. Vitest `EditorWorkflowPanel.test.tsx`/`AssemblyCompareHost.test.tsx`/`AssemblyHost.chrome.test.tsx`/`pageEditorChrome.test.ts`; Playwright `assembly-editor-modes.spec.js`. | #8968 (chrome); scheduling stays `EditorHost` |
+| Workflow, scheduling, revision compare & Publish Now bar | `EditorWorkflowPanel.tsx`, `EditorScheduledTransitionsPanel.tsx`, `AssemblyCompareHost.tsx`, `EditorPublishNowDialog.tsx` in `AssemblyHost.tsx` chrome | Present | FR-009 | #8968, #9196 | Workflow bar (comment-gated transitions), embedded revision compare open/close, and **Publish Now** are wired into the visual editor chrome (#8968); **Show scheduled transitions** (#9196) mounts the shared `EditorScheduledTransitionsPanel` in the workflow bar with embargo/expiry rows, Set/Clear via the shared `ScheduleDatesDialog` / `EditorClearScheduleDialog`, the same page/asset permission gate and refresh guards as `EditorHost`, and dirty-state preservation (dates-only refresh, actions disabled while a save is in flight). Vitest `EditorWorkflowPanel.test.tsx`/`AssemblyCompareHost.test.tsx`/`AssemblyHost.chrome.test.tsx`/`AssemblyHost.scheduledTransitions.test.tsx`/`EditorScheduledTransitionsPanel.test.tsx`/`pageEditorChrome.test.ts`; Playwright `assembly-editor-modes.spec.js`. | #8968 (chrome); #9196 (scheduling) |
 
 ## 3. Assets & Generic Rhythmyx Items
 

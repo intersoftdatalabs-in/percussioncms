@@ -235,7 +235,11 @@ For **visual page editing**, open the page in
 [Active Assembly](id:admin-active-assembly): its **Content**, **Layout**, and
 **Style** modes cover inline widget/field editing, page-level region and CSS
 overrides in unlocked template regions, metadata/SEO chrome, workflow,
-revision compare, and **Publish Now**. Layout mode also owns the shared vs.
+scheduled transitions, revision compare, and **Publish Now**. The workflow
+bar's **Show scheduled transitions** toggle opens the same embargo/expiry
+panel as this host's header (**Set schedule** / **Clear schedule** reuse the
+same Schedule and Clear-schedule dialogs, and unsaved edits survive the
+dates refresh). Layout mode also owns the shared vs.
 local asset workflow — Shared/Local badges on each widget asset, **Promote**
 to copy a local asset into `Assets/`, **Detach to local** to copy a shared
 asset for this page only, and **Usage** to list the pages and templates

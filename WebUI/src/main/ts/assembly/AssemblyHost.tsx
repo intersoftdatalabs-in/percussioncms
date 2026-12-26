@@ -65,6 +65,7 @@ import {
   type PreviewLocation,
 } from "../api/contentExplorer/assemblyApi";
 import { fetchAssemblyRevisionCompare } from "../api/contentExplorer/assemblyCompareApi";
+import { formatApiError, isSessionRedirectError } from "../api/client";
 import {
   checkInItem,
   checkOutItem,
@@ -98,6 +99,7 @@ import {
 } from "../contentExplorer/actionDispatch";
 import { ExplorerConfirmDialog } from "../contentExplorer/ExplorerConfirmDialog";
 import { EXPLORER_MSG } from "../contentExplorer/messages";
+import { ScheduleDatesDialog } from "../contentExplorer/ScheduleDatesDialog";
 import {
   fetchFieldChoiceCatalog,
   type ChoiceOption,
@@ -129,8 +131,10 @@ import {
   workflowCommentContainsNul,
 } from "../editor/editorWorkflow";
 import { classifyEditorControl, type EditorFieldRow } from "../editor/controlKinds";
+import { EditorClearScheduleDialog } from "../editor/EditorClearScheduleDialog";
 import { EditorPageMetadataPanel } from "../editor/EditorPageMetadataPanel";
 import { EditorPublishNowDialog } from "../editor/EditorPublishNowDialog";
+import { EditorScheduledTransitionsPanel } from "../editor/EditorScheduledTransitionsPanel";
 import { EditorWorkflowPanel } from "../editor/EditorWorkflowPanel";
 import {
   defaultPageMetadataOpenGroups,
@@ -143,6 +147,19 @@ import {
   resolveEditorPublishKind,
   type EditorPublishKind,
 } from "../editor/editorPublish";
+import {
+  clearedEditorScheduleDates,
+  editorClearRefreshSucceeded,
+  editorClearScheduleFailureMessage,
+  editorScheduleFailureMessage,
+  loadEditorScheduleDates,
+  saveEditorScheduleDates,
+  type ItemScheduleDates,
+} from "../editor/editorSchedule";
+import {
+  canViewScheduledTransitionsFromEditor,
+  scheduledTransitionEntries,
+} from "../editor/editorScheduledTransitions";
 import { EDITOR_MSG } from "../editor/messages";
 import { isExplorerPageType } from "../editor/pageTemplates";
 import {
@@ -406,6 +423,10 @@ export interface AssemblyHostProps {
   /** Revision loaders for the embedded compare panel (spec 998 T016). */
   loadCompare?: typeof fetchAssemblyRevisionCompare;
   loadRevisions?: (contentId: number) => Promise<ItemRevisionsSummary>;
+  /** Scheduled transitions dates loader (spec 998 scheduling parity, #9196). */
+  loadScheduleDates?: (itemId: string) => Promise<ItemScheduleDates>;
+  /** Schedule/Clear dialog save seam (spec 998 scheduling parity, #9196). */
+  saveScheduleDates?: (dates: ItemScheduleDates) => Promise<void>;
 }
 
 /** Loaded override payload plus template theme context for Layout/Style modes. */
@@ -900,6 +921,8 @@ export function AssemblyHost({
   publishPage = publishEditorItem,
   loadCompare = fetchAssemblyRevisionCompare,
   loadRevisions = defaultLoadRevisions,
+  loadScheduleDates = loadEditorScheduleDates,
+  saveScheduleDates = saveEditorScheduleDates,
 }: AssemblyHostProps = {}): React.ReactElement {
   const [params] = useSearchParams();
   const contentId = parsePositiveInt(params.get("contentId"));
@@ -1049,6 +1072,53 @@ export function AssemblyHost({
     null,
   );
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
+  /**
+   * Scheduled transitions (embargo/expiry) chrome (#9196, spec 998 FR-009):
+   * mirrors the Content Editor host — the collapsed toggle loads item dates
+   * on open and the panel's Set/Clear reuse the Schedule / Clear-schedule
+   * dialogs without touching the unified dirty draft.
+   */
+  const [scheduledTransitionsOpen, setScheduledTransitionsOpen] = useState(false);
+  const [scheduledTransitionsBusy, setScheduledTransitionsBusy] = useState(false);
+  const [scheduledTransitionsDates, setScheduledTransitionsDates] =
+    useState<ItemScheduleDates | null>(null);
+  const [scheduledTransitionsLoadErrorKey, setScheduledTransitionsLoadErrorKey] =
+    useState<string | null>(null);
+  const [scheduledTransitionsLoadErrorDetail, setScheduledTransitionsLoadErrorDetail] =
+    useState("");
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [scheduleBusy, setScheduleBusy] = useState(false);
+  const [scheduleSaving, setScheduleSaving] = useState(false);
+  const [scheduleDone, setScheduleDone] = useState(false);
+  const [scheduleCurrent, setScheduleCurrent] =
+    useState<ItemScheduleDates | null>(null);
+  const [scheduleServerError, setScheduleServerError] = useState<string | null>(
+    null,
+  );
+  const [scheduleLoadError, setScheduleLoadError] = useState("");
+  const [clearScheduleOpen, setClearScheduleOpen] = useState(false);
+  const [clearScheduleBusy, setClearScheduleBusy] = useState(false);
+  const [clearScheduleSaving, setClearScheduleSaving] = useState(false);
+  const [clearScheduleDone, setClearScheduleDone] = useState(false);
+  const [clearScheduleCurrent, setClearScheduleCurrent] =
+    useState<ItemScheduleDates | null>(null);
+  const [clearScheduleServerError, setClearScheduleServerError] = useState<
+    string | null
+  >(null);
+  const [clearScheduleLoadError, setClearScheduleLoadError] = useState("");
+  /**
+   * Active item id mirror for async schedule continuations (#9196): a
+   * response that lands after navigating to another item is dropped so it
+   * cannot reopen A's dialog over B.
+   */
+  const activeContentIdRef = useRef<string | null>(null);
+  activeContentIdRef.current = contentId != null ? String(contentId) : null;
+  /** True while the post-schedule workflow/revision refresh is in flight (#9196). */
+  const [postScheduleRefreshBusy, setPostScheduleRefreshBusy] = useState(false);
+  /** Post-schedule refresh failure; offers a draft-preserving retry (#9196). */
+  const [scheduleRefreshError, setScheduleRefreshError] = useState<string | null>(
+    null,
+  );
   /** Inline HTML region the rich-text toolbar currently edits (R15 / #8118). */
   const [richField, setRichField] = useState<{
     name: string;
@@ -1226,6 +1296,27 @@ export function AssemblyHost({
   ]);
 
   useEffect(() => {
+    setScheduledTransitionsOpen(false);
+    setScheduledTransitionsBusy(false);
+    setScheduledTransitionsDates(null);
+    setScheduledTransitionsLoadErrorKey(null);
+    setScheduledTransitionsLoadErrorDetail("");
+    setScheduleOpen(false);
+    setScheduleBusy(false);
+    setScheduleSaving(false);
+    setScheduleDone(false);
+    setScheduleCurrent(null);
+    setScheduleServerError(null);
+    setScheduleLoadError("");
+    setClearScheduleOpen(false);
+    setClearScheduleBusy(false);
+    setClearScheduleSaving(false);
+    setClearScheduleDone(false);
+    setClearScheduleCurrent(null);
+    setClearScheduleServerError(null);
+    setClearScheduleLoadError("");
+    setPostScheduleRefreshBusy(false);
+    setScheduleRefreshError(null);
     if (contentId == null) {
       setFieldPayload(null);
       setSchemaFields([]);
@@ -1623,6 +1714,15 @@ export function AssemblyHost({
     contentId != null &&
     fieldPayload != null &&
     canPublishFromEditor("edit", publishKind);
+  /**
+   * Scheduled transitions eligibility mirrors the Content Editor host
+   * (#9196): the panel is viewable for any open item, while Set/Clear share
+   * the same publish-kind permission gate as Publish Now / EditorHost's
+   * schedule handlers.
+   */
+  const showScheduledTransitions =
+    contentId != null && canViewScheduledTransitionsFromEditor("edit");
+  const canSetScheduledTransitions = showPublishNow;
 
   /** Expand metadata groups holding a refused field error (classic parity). */
   useEffect(() => {
@@ -2091,6 +2191,93 @@ export function AssemblyHost({
     }
     return refreshed;
   }, [contentId, loadTransitions, loadFields]);
+
+  /**
+   * Post-schedule state refresh (#9196): {@code setitemdates} auto-approves
+   * the item, which can check it in and advance its workflow state and
+   * revision ({@code PSItemService.setItemDates -> performApproveTransition}).
+   * Refresh workflow transitions, checkout owner and tip revision from the
+   * server, rebasing the saved field snapshot onto the refreshed payload so
+   * untouched fields adopt the server's newer values while local draft edits
+   * are preserved. Failures leave a retry that keeps the draft, and Content
+   * saves stay blocked until the refresh settles (stale revision guard).
+   */
+  const refreshWorkflowAndCheckout = useCallback(
+    async (itemId: string, isCurrentItem: () => boolean): Promise<boolean> => {
+      setPostScheduleRefreshBusy(true);
+      try {
+        const [stateResult, fieldsResult] = await Promise.allSettled([
+          loadTransitions(itemId),
+          loadFields(itemId),
+        ]);
+        if (!isCurrentItem()) {
+          return false;
+        }
+        let ok = true;
+        if (stateResult.status === "fulfilled") {
+          setWorkflowState(stateResult.value);
+        } else {
+          ok = false;
+          setWorkflowNoticeRole("alert");
+          setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_LOAD_FAILED));
+        }
+        if (fieldsResult.status === "fulfilled") {
+          const refreshed = fieldsResult.value;
+          const doc = getPreviewDocument(frameRef.current);
+          const bar = fieldBarNode();
+          const visible = collectVisibleFieldEdits(
+            doc,
+            bar,
+            itemId,
+            overlayFieldsRef.current,
+          );
+          const locallyEdited = new Set(
+            changedOverlayEdits(visible, fieldBaselineRef.current).map(
+              (edit) => edit.name,
+            ),
+          );
+          const refreshedForDom = refreshed.fields
+            .filter((field) => !locallyEdited.has(field.name))
+            .map((field) => ({ name: field.name, value: field.value }));
+          if (doc != null) {
+            restoreOverlayValues(doc, refreshedForDom);
+          }
+          if (bar != null) {
+            restoreOverlayValues(bar, refreshedForDom);
+          }
+          const nextBaseline = new Map(fieldBaselineRef.current);
+          for (const field of refreshedForDom) {
+            nextBaseline.set(
+              overlayEditKey({ contentId: itemId, name: field.name }),
+              field.value,
+            );
+          }
+          fieldBaselineRef.current = nextBaseline;
+          setFieldPayload(refreshed);
+          setLockInfo((prev) =>
+            prev == null
+              ? prev
+              : { ...prev, checkOutUser: refreshed.checkoutUser },
+          );
+        } else {
+          ok = false;
+        }
+        if (ok) {
+          setScheduleRefreshError(null);
+        } else {
+          setScheduleRefreshError(
+            message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED),
+          );
+        }
+        return ok;
+      } finally {
+        if (isCurrentItem()) {
+          setPostScheduleRefreshBusy(false);
+        }
+      }
+    },
+    [getPreviewDocument, loadTransitions, loadFields],
+  );
 
   const effectiveCommentRequiredTriggers = resolveCommentRequiredTriggers(
     undefined,
@@ -2565,6 +2752,257 @@ export function AssemblyHost({
     syncSessionDraft(true);
   }
 
+  /**
+   * Scheduled transitions wiring (#9196): same loader, dialogs, failure
+   * mapping and refresh guards as EditorHost's schedule panel. Read-only
+   * getitemdates load feeds the panel; Set/Clear write through setitemdates
+   * and refresh only the dates payload so unsaved Content/Layout/Style draft
+   * state stays untouched.
+   */
+  async function loadScheduledTransitionsDates(): Promise<void> {
+    if (contentId == null || !canViewScheduledTransitionsFromEditor("edit")) {
+      return;
+    }
+    const itemId = String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
+    setScheduledTransitionsBusy(true);
+    setScheduledTransitionsLoadErrorKey(null);
+    setScheduledTransitionsLoadErrorDetail("");
+    try {
+      const dates = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
+      setScheduledTransitionsDates({
+        itemId,
+        startDate: dates.startDate ?? "",
+        endDate: dates.endDate ?? "",
+        comments: dates.comments ?? "",
+      });
+    } catch (err) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
+        return;
+      }
+      setScheduledTransitionsDates(null);
+      setScheduledTransitionsLoadErrorKey(
+        EDITOR_MSG.SCHEDULED_TRANSITIONS_LOAD_FAILED,
+      );
+      setScheduledTransitionsLoadErrorDetail(
+        formatApiError(
+          err,
+          message(EDITOR_MSG.SCHEDULED_TRANSITIONS_LOAD_FAILED),
+        ),
+      );
+    } finally {
+      if (isCurrentItem()) {
+        setScheduledTransitionsBusy(false);
+      }
+    }
+  }
+
+  async function handleScheduledTransitionsOpen(): Promise<void> {
+    if (contentId == null || !canViewScheduledTransitionsFromEditor("edit")) {
+      return;
+    }
+    setScheduledTransitionsOpen((prev) => !prev);
+    if (scheduledTransitionsOpen) {
+      return;
+    }
+    await loadScheduledTransitionsDates();
+  }
+
+  async function handleRetryScheduleRefresh(): Promise<void> {
+    if (contentId == null) {
+      return;
+    }
+    const itemId = String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
+    setWorkflowNotice(null);
+    setWorkflowNoticeRole("status");
+    await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+  }
+
+  async function handleOpenSchedule(): Promise<void> {
+    if (contentId == null || !canPublishFromEditor("edit", publishKind)) {
+      return;
+    }
+    // EditorHost disables its schedule actions while a field save is in
+    // flight; the panel buttons follow the same dirty/save guard here.
+    if (savingFields || savingPageOverrides) {
+      return;
+    }
+    const itemId = String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
+    setScheduleBusy(true);
+    setScheduleDone(false);
+    setScheduleLoadError("");
+    setScheduleServerError(null);
+    try {
+      const dates = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
+      setScheduleCurrent({
+        itemId,
+        startDate: dates.startDate ?? "",
+        endDate: dates.endDate ?? "",
+        comments: dates.comments ?? "",
+      });
+      setScheduleOpen(true);
+    } catch (err) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
+        return;
+      }
+      setScheduleOpen(false);
+      setScheduleLoadError(
+        editorScheduleFailureMessage(err) ||
+          message(EDITOR_MSG.SCHEDULE_LOAD_FAILED),
+      );
+    } finally {
+      if (isCurrentItem()) {
+        setScheduleBusy(false);
+      }
+    }
+  }
+
+  async function handleSaveSchedule(dates: ItemScheduleDates): Promise<void> {
+    const itemId = dates.itemId.trim();
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
+    setScheduleSaving(true);
+    setScheduleServerError(null);
+    setScheduleDone(false);
+    setScheduleLoadError("");
+    try {
+      await saveScheduleDates(dates);
+      if (!isCurrentItem()) {
+        return;
+      }
+      setScheduleCurrent(dates);
+      setScheduledTransitionsDates(dates);
+      setScheduleOpen(false);
+      await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+      if (!isCurrentItem()) {
+        return;
+      }
+      setScheduleDone(true);
+      setClearScheduleDone(false);
+    } catch (err) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
+        return;
+      }
+      setScheduleDone(false);
+      setScheduleServerError(
+        editorScheduleFailureMessage(err) || message(EDITOR_MSG.SCHEDULE_FAILED),
+      );
+    } finally {
+      if (isCurrentItem()) {
+        setScheduleSaving(false);
+      }
+    }
+  }
+
+  async function handleOpenClearSchedule(): Promise<void> {
+    if (contentId == null || !canPublishFromEditor("edit", publishKind)) {
+      return;
+    }
+    if (savingFields || savingPageOverrides) {
+      return;
+    }
+    const itemId = String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
+    setClearScheduleBusy(true);
+    setClearScheduleDone(false);
+    setClearScheduleLoadError("");
+    setClearScheduleServerError(null);
+    try {
+      const dates = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
+      setClearScheduleCurrent({
+        itemId,
+        startDate: dates.startDate ?? "",
+        endDate: dates.endDate ?? "",
+        comments: dates.comments ?? "",
+      });
+      setClearScheduleOpen(true);
+    } catch (err) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
+        return;
+      }
+      setClearScheduleOpen(false);
+      setClearScheduleLoadError(
+        editorClearScheduleFailureMessage(err) ||
+          message(EDITOR_MSG.CLEAR_SCHEDULE_FAILED),
+      );
+    } finally {
+      if (isCurrentItem()) {
+        setClearScheduleBusy(false);
+      }
+    }
+  }
+
+  async function handleConfirmClearSchedule(): Promise<void> {
+    if (contentId == null || clearScheduleSaving || clearScheduleCurrent == null) {
+      return;
+    }
+    const itemId = clearScheduleCurrent.itemId || String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
+    setClearScheduleSaving(true);
+    setClearScheduleServerError(null);
+    setClearScheduleDone(false);
+    setScheduleDone(false);
+    try {
+      await saveScheduleDates(clearedEditorScheduleDates(itemId));
+      if (!isCurrentItem()) {
+        return;
+      }
+      const refreshed = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
+      const next: ItemScheduleDates = {
+        itemId,
+        startDate: refreshed.startDate ?? "",
+        endDate: refreshed.endDate ?? "",
+        comments: refreshed.comments ?? "",
+      };
+      setClearScheduleCurrent(next);
+      if (!editorClearRefreshSucceeded(next)) {
+        setClearScheduleDone(false);
+        setClearScheduleServerError(message(EDITOR_MSG.CLEAR_SCHEDULE_STILL_SET));
+        return;
+      }
+      setScheduleCurrent(next);
+      setScheduledTransitionsDates(next);
+      setClearScheduleOpen(false);
+      await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+      if (!isCurrentItem()) {
+        return;
+      }
+      setClearScheduleDone(true);
+    } catch (err) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
+        return;
+      }
+      setClearScheduleDone(false);
+      setClearScheduleServerError(
+        editorClearScheduleFailureMessage(err) ||
+          message(EDITOR_MSG.CLEAR_SCHEDULE_FAILED),
+      );
+    } finally {
+      if (isCurrentItem()) {
+        setClearScheduleSaving(false);
+      }
+    }
+  }
+
   function handleOpenPublishNow(): void {
     if (!showPublishNow || publishBusy) {
       return;
@@ -2631,7 +3069,12 @@ export function AssemblyHost({
   }
 
   async function handleSaveFields(): Promise<void> {
-    if (contentId == null || fieldPayload == null) {
+    if (
+      contentId == null ||
+      fieldPayload == null ||
+      postScheduleRefreshBusy ||
+      scheduleRefreshError != null
+    ) {
       return;
     }
     setFieldNotice(null);
@@ -3526,6 +3969,28 @@ export function AssemblyHost({
         >
           {message(ASSEMBLY_MSG.WORKFLOW_REFRESH)}
         </button>
+        {showScheduledTransitions ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-scheduled-transitions-toggle"
+            aria-expanded={scheduledTransitionsOpen}
+            aria-controls="editor-scheduled-transitions-panel"
+            disabled={
+              scheduledTransitionsBusy ||
+              loading ||
+              postScheduleRefreshBusy ||
+              fieldPayload == null
+            }
+            onClick={() => void handleScheduledTransitionsOpen()}
+          >
+            {message(
+              scheduledTransitionsOpen
+                ? EDITOR_MSG.SCHEDULED_TRANSITIONS_HIDE
+                : EDITOR_MSG.SCHEDULED_TRANSITIONS_OPEN,
+            )}
+          </button>
+        ) : null}
         <div className={styles.workflowPanel}>
           <EditorWorkflowPanel
             stateName={workflowState?.stateName}
@@ -3555,7 +4020,67 @@ export function AssemblyHost({
             {workflowNotice}
           </span>
         ) : null}
+        {scheduleLoadError ? (
+          <span role="alert" data-testid="assembly-schedule-error">
+            {scheduleLoadError}
+          </span>
+        ) : null}
+        {clearScheduleLoadError ? (
+          <span role="alert" data-testid="assembly-clear-schedule-error">
+            {clearScheduleLoadError}
+          </span>
+        ) : null}
+        {scheduleDone ? (
+          <span role="status" data-testid="assembly-schedule-done">
+            {message(EDITOR_MSG.SCHEDULE_DONE)}
+          </span>
+        ) : null}
+        {clearScheduleDone ? (
+          <span role="status" data-testid="assembly-clear-schedule-done">
+            {message(EDITOR_MSG.CLEAR_SCHEDULE_DONE)}
+          </span>
+        ) : null}
+        {scheduleRefreshError ? (
+          <span role="alert" data-testid="assembly-schedule-refresh-error">
+            {scheduleRefreshError}{" "}
+            <button
+              type="button"
+              className={styles.slotBtn}
+              data-testid="assembly-schedule-refresh-retry"
+              disabled={postScheduleRefreshBusy}
+              onClick={() => void handleRetryScheduleRefresh()}
+            >
+              {message(ASSEMBLY_MSG.WORKFLOW_REFRESH)}
+            </button>
+          </span>
+        ) : null}
       </div>
+      {showScheduledTransitions && scheduledTransitionsOpen ? (
+        <section
+          className={styles.scheduledTransitionsPanel}
+          data-testid="assembly-scheduled-transitions-section"
+        >
+          <EditorScheduledTransitionsPanel
+            entries={scheduledTransitionEntries(scheduledTransitionsDates)}
+            loading={scheduledTransitionsBusy}
+            loadErrorKey={scheduledTransitionsLoadErrorKey}
+            loadErrorDetail={scheduledTransitionsLoadErrorDetail}
+            onRetryLoad={() => void loadScheduledTransitionsDates()}
+            canSet={canSetScheduledTransitions}
+            busy={
+              scheduleBusy ||
+              scheduleSaving ||
+              clearScheduleBusy ||
+              clearScheduleSaving ||
+              postScheduleRefreshBusy ||
+              savingFields ||
+              savingPageOverrides
+            }
+            onSetSchedule={() => void handleOpenSchedule()}
+            onClearSchedule={() => void handleOpenClearSchedule()}
+          />
+        </section>
+      ) : null}
       <div
         className={styles.sessionBar}
         data-testid="assembly-session-bar"
@@ -3586,6 +4111,8 @@ export function AssemblyHost({
             previewOnly ||
             savingFields ||
             savingPageOverrides ||
+            postScheduleRefreshBusy ||
+            scheduleRefreshError != null ||
             fieldPayload == null ||
             (overlayFields.length === 0 && !showMetadataPanel)
           }
@@ -4521,6 +5048,40 @@ export function AssemblyHost({
             setPublishServerError(null);
           }}
           onConfirm={() => void handleConfirmPublishNow()}
+        />
+      ) : null}
+      {scheduleOpen && scheduleCurrent ? (
+        <ScheduleDatesDialog
+          current={scheduleCurrent}
+          busy={scheduleSaving}
+          serverError={scheduleServerError}
+          onCancel={() => {
+            if (scheduleSaving) {
+              return;
+            }
+            setScheduleOpen(false);
+            setScheduleServerError(null);
+          }}
+          onSave={(dates) => {
+            void handleSaveSchedule(dates);
+          }}
+        />
+      ) : null}
+      {clearScheduleOpen && clearScheduleCurrent ? (
+        <EditorClearScheduleDialog
+          current={clearScheduleCurrent}
+          busy={clearScheduleSaving}
+          serverError={clearScheduleServerError}
+          onCancel={() => {
+            if (clearScheduleSaving) {
+              return;
+            }
+            setClearScheduleOpen(false);
+            setClearScheduleServerError(null);
+          }}
+          onConfirm={() => {
+            void handleConfirmClearSchedule();
+          }}
         />
       ) : null}
       {compareOpen && contentId != null ? (

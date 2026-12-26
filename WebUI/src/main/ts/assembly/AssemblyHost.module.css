@@ -529,6 +529,14 @@ input.fieldEdit {
   flex: 1 1 100%;
 }
 
+.scheduledTransitionsPanel {
+  padding: 8px 12px;
+  border-bottom: 1px solid #334155;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 12px;
+}
+
 .metadataPanel {
   display: flex;
   flex-direction: column;
