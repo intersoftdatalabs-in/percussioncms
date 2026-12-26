@@ -49,6 +49,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -95,6 +96,20 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
 
   private static final int GENERATED_PASSWORD_BYTES = 24;
   private static final int MAX_PAGE_COUNT = ScimDiscovery.MAX_RESULTS;
+
+  /**
+   * Striped monitors that make the If-Match version check and the following mutation atomic per
+   * resource (#9194): concurrent SCIM writes to the same user or group serialize on one monitor,
+   * so a stale writer re-reads the winner's new state and gets 412 instead of silently
+   * overwriting it (lost-update prevention).
+   */
+  private static final Object[] MUTATION_MONITORS = new Object[64];
+
+  static {
+    for (int i = 0; i < MUTATION_MONITORS.length; i++) {
+      MUTATION_MONITORS[i] = new Object();
+    }
+  }
 
   private final ScimConfigStore store;
   private final ScimDeactivationStore deactivations;
@@ -232,83 +247,90 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
 
   @Override
   public ScimUser replaceUser(String id, ScimUser body, String ifMatch) {
-    PSUser existing = loadUser(id);
-    ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forUser(toScimUser(existing)));
-    if (body != null
-        && StringUtils.isNotBlank(body.getUserName())
-        && !existing.getName().equalsIgnoreCase(body.getUserName().trim())) {
-      throw ScimException.invalidValue("userName in body must match the path id");
+    synchronized (mutationMonitor("user", id)) {
+      PSUser existing = loadUser(id);
+      ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forUser(toScimUser(existing)));
+      if (body != null
+          && StringUtils.isNotBlank(body.getUserName())
+          && !existing.getName().equalsIgnoreCase(body.getUserName().trim())) {
+        throw ScimException.invalidValue("userName in body must match the path id");
+      }
+      ScimUser safeBody = body == null ? new ScimUser() : body;
+      List<String> roles = withDefaultRoleIfEmpty(resolveRoles(groupValues(safeBody.getGroups())));
+      PSUser updated = loadUser(existing.getName());
+      updated.setEmail(primaryEmail(safeBody));
+      updated.setRoles(new ArrayList<>(roles));
+      try {
+        runPrivileged(() -> userService.update(updated));
+      } catch (PSDataServiceException e) {
+        throw ScimException.invalidValue("Unable to update user: " + rootMessage(e));
+      }
+      applyPassword(existing.getName(), safeBody.getPassword());
+      if (Boolean.FALSE.equals(safeBody.getActive())) {
+        bumpSessionVersionOrFail(existing.getName());
+        deactivations.markDeactivated(existing.getName());
+      } else {
+        deactivations.clearDeactivated(existing.getName());
+      }
+      return toScimUser(loadUser(existing.getName()));
     }
-    ScimUser safeBody = body == null ? new ScimUser() : body;
-    List<String> roles = withDefaultRoleIfEmpty(resolveRoles(groupValues(safeBody.getGroups())));
-    PSUser updated = loadUser(existing.getName());
-    updated.setEmail(primaryEmail(safeBody));
-    updated.setRoles(new ArrayList<>(roles));
-    try {
-      runPrivileged(() -> userService.update(updated));
-    } catch (PSDataServiceException e) {
-      throw ScimException.invalidValue("Unable to update user: " + rootMessage(e));
-    }
-    applyPassword(existing.getName(), safeBody.getPassword());
-    if (Boolean.FALSE.equals(safeBody.getActive())) {
-      bumpSessionVersionOrFail(existing.getName());
-      deactivations.markDeactivated(existing.getName());
-    } else {
-      deactivations.clearDeactivated(existing.getName());
-    }
-    return toScimUser(loadUser(existing.getName()));
   }
 
   @Override
   public ScimUser patchUser(String id, List<ScimPatchOp> ops, String ifMatch) {
-    PSUser existing = loadUser(id);
-    ScimUser working = toScimUser(existing);
-    ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forUser(working));
-    if (ops == null || ops.isEmpty()) {
-      throw ScimException.invalidValue("At least one PATCH operation is required");
-    }
-    String newPassword = null;
-    for (ScimPatchOp op : ops) {
-      PatchOperation patch = validatedPatchOperation(op);
-      switch (patch.path()) {
-        case "active" -> working.setActive(activeValue(op));
-        case "displayName" -> working.setDisplayName(stringValue(op.getValue()));
-        case "emails" ->
-            working.setEmails(parseEmails(op.getValue(), patch.kind().equals("remove")));
-        case "groups" -> applyUserGroupsPatch(working, patch.kind(), refValues(op.getValue()));
-        case "password" -> {
-          if (patch.kind().equals("remove")) {
-            throw ScimException.invalidValue("password cannot be removed via PATCH");
-          }
-          newPassword = stringValue(op.getValue());
-        }
-        default -> throw ScimException.invalidPath("Unsupported user PATCH path: " + patch.path());
+    synchronized (mutationMonitor("user", id)) {
+      PSUser existing = loadUser(id);
+      ScimUser working = toScimUser(existing);
+      ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forUser(working));
+      if (ops == null || ops.isEmpty()) {
+        throw ScimException.invalidValue("At least one PATCH operation is required");
       }
+      String newPassword = null;
+      for (ScimPatchOp op : ops) {
+        PatchOperation patch = validatedPatchOperation(op);
+        switch (patch.path()) {
+          case "active" -> working.setActive(activeValue(op));
+          case "displayName" -> working.setDisplayName(stringValue(op.getValue()));
+          case "emails" ->
+              working.setEmails(parseEmails(op.getValue(), patch.kind().equals("remove")));
+          case "groups" -> applyUserGroupsPatch(working, patch.kind(), refValues(op.getValue()));
+          case "password" -> {
+            if (patch.kind().equals("remove")) {
+              throw ScimException.invalidValue("password cannot be removed via PATCH");
+            }
+            newPassword = stringValue(op.getValue());
+          }
+          default -> throw ScimException.invalidPath("Unsupported user PATCH path: " + patch.path());
+        }
+      }
+      // replaceUser applies the working state (including the active=false session bump);
+      // the PATCH password is applied afterwards so it is never echoed back. The If-Match
+      // precondition was already enforced against the current state above; the monitor is
+      // reentrant so the nested replaceUser call stays inside the same atomic section.
+      ScimUser replaced = replaceUser(existing.getName(), working, null);
+      if (newPassword != null) {
+        applyPassword(existing.getName(), newPassword);
+      }
+      return replaced;
     }
-    // replaceUser applies the working state (including the active=false session bump);
-    // the PATCH password is applied afterwards so it is never echoed back. The If-Match
-    // precondition was already enforced against the current state above.
-    ScimUser replaced = replaceUser(existing.getName(), working, null);
-    if (newPassword != null) {
-      applyPassword(existing.getName(), newPassword);
-    }
-    return replaced;
   }
 
   @Override
   public void deleteUser(String id, String ifMatch) {
-    PSUser existing = loadUser(id);
-    ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forUser(toScimUser(existing)));
-    // Bump before deleting: if the bump fails the request surfaces a 500 and the
-    // user still exists, so the IdP can retry the DELETE instead of the user
-    // being gone while their sessions live on (#9148).
-    bumpSessionVersionOrFail(existing.getName());
-    try {
-      runPrivileged(() -> userService.delete(existing.getName()));
-    } catch (PSDataServiceException e) {
-      throw new ScimException(500, null, "Unable to delete user: " + rootMessage(e));
+    synchronized (mutationMonitor("user", id)) {
+      PSUser existing = loadUser(id);
+      ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forUser(toScimUser(existing)));
+      // Bump before deleting: if the bump fails the request surfaces a 500 and the
+      // user still exists, so the IdP can retry the DELETE instead of the user
+      // being gone while their sessions live on (#9148).
+      bumpSessionVersionOrFail(existing.getName());
+      try {
+        runPrivileged(() -> userService.delete(existing.getName()));
+      } catch (PSDataServiceException e) {
+        throw new ScimException(500, null, "Unable to delete user: " + rootMessage(e));
+      }
+      clearDeactivationQuietly(existing.getName());
     }
-    clearDeactivationQuietly(existing.getName());
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -353,64 +375,70 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
 
   @Override
   public ScimGroup replaceGroup(String id, ScimGroup body, String ifMatch) {
-    String role = canonicalRole(id);
-    ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forGroup(toScimGroup(role)));
-    if (body != null
-        && StringUtils.isNotBlank(body.getDisplayName())
-        && !role.equalsIgnoreCase(body.getDisplayName().trim())) {
-      throw ScimException.invalidValue("displayName in body must match the path id (roles cannot be renamed)");
+    synchronized (mutationMonitor("group", id)) {
+      String role = canonicalRole(id);
+      ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forGroup(toScimGroup(role)));
+      if (body != null
+          && StringUtils.isNotBlank(body.getDisplayName())
+          && !role.equalsIgnoreCase(body.getDisplayName().trim())) {
+        throw ScimException.invalidValue("displayName in body must match the path id (roles cannot be renamed)");
+      }
+      syncMembers(role, body == null ? List.of() : memberValues(body.getMembers()));
+      return toScimGroup(role);
     }
-    syncMembers(role, body == null ? List.of() : memberValues(body.getMembers()));
-    return toScimGroup(role);
   }
 
   @Override
   public ScimGroup patchGroup(String id, List<ScimPatchOp> ops, String ifMatch) {
-    String role = canonicalRole(id);
-    ScimGroup current = toScimGroup(role);
-    ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forGroup(current));
-    if (ops == null || ops.isEmpty()) {
-      throw ScimException.invalidValue("At least one PATCH operation is required");
-    }
-    Set<String> members = new LinkedHashSet<>(memberValues(current.getMembers()));
-    for (ScimPatchOp op : ops) {
-      PatchOperation patch = validatedPatchOperation(op);
-      switch (patch.path()) {
-        case "members" -> {
-          List<String> values = refValues(op.getValue());
-          if (patch.kind().equals("replace")) {
-            members = new LinkedHashSet<>(values);
-          } else if (patch.kind().equals("add")) {
-            members.addAll(values);
-          } else {
-            members.removeIf(m -> containsIgnoreCase(values, m));
-          }
-        }
-        case "displayName" -> {
-          String value = stringValue(op.getValue());
-          if (value != null && !role.equalsIgnoreCase(value.trim())) {
-            throw ScimException.invalidValue("displayName cannot be changed (roles cannot be renamed)");
-          }
-        }
-        default -> throw ScimException.invalidPath("Unsupported group PATCH path: " + patch.path());
+    synchronized (mutationMonitor("group", id)) {
+      String role = canonicalRole(id);
+      ScimGroup current = toScimGroup(role);
+      ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forGroup(current));
+      if (ops == null || ops.isEmpty()) {
+        throw ScimException.invalidValue("At least one PATCH operation is required");
       }
+      Set<String> members = new LinkedHashSet<>(memberValues(current.getMembers()));
+      for (ScimPatchOp op : ops) {
+        PatchOperation patch = validatedPatchOperation(op);
+        switch (patch.path()) {
+          case "members" -> {
+            List<String> values = refValues(op.getValue());
+            if (patch.kind().equals("replace")) {
+              members = new LinkedHashSet<>(values);
+            } else if (patch.kind().equals("add")) {
+              members.addAll(values);
+            } else {
+              members.removeIf(m -> containsIgnoreCase(values, m));
+            }
+          }
+          case "displayName" -> {
+            String value = stringValue(op.getValue());
+            if (value != null && !role.equalsIgnoreCase(value.trim())) {
+              throw ScimException.invalidValue("displayName cannot be changed (roles cannot be renamed)");
+            }
+          }
+          default -> throw ScimException.invalidPath("Unsupported group PATCH path: " + patch.path());
+        }
+      }
+      syncMembers(role, new ArrayList<>(members));
+      return toScimGroup(role);
     }
-    syncMembers(role, new ArrayList<>(members));
-    return toScimGroup(role);
   }
 
   @Override
   public void deleteGroup(String id, String ifMatch) {
-    String role = canonicalRole(id);
-    ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forGroup(toScimGroup(role)));
-    if (PSRoleService.SYSTEM_ROLES.contains(role)) {
-      throw ScimException.invalidValue("System groups cannot be deleted: " + role);
-    }
-    requireRoleService();
-    try {
-      runPrivileged(() -> roleService.delete(new PSStringWrapper(role)));
-    } catch (PSDataServiceException e) {
-      throw new ScimException(409, "uniqueness", "Unable to delete group: " + rootMessage(e));
+    synchronized (mutationMonitor("group", id)) {
+      String role = canonicalRole(id);
+      ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forGroup(toScimGroup(role)));
+      if (PSRoleService.SYSTEM_ROLES.contains(role)) {
+        throw ScimException.invalidValue("System groups cannot be deleted: " + role);
+      }
+      requireRoleService();
+      try {
+        runPrivileged(() -> roleService.delete(new PSStringWrapper(role)));
+      } catch (PSDataServiceException e) {
+        throw new ScimException(409, "uniqueness", "Unable to delete group: " + rootMessage(e));
+      }
     }
   }
 
@@ -884,6 +912,17 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     byte[] raw = new byte[GENERATED_PASSWORD_BYTES];
     new SecureRandom().nextBytes(raw);
     return Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+  }
+
+  /**
+   * Striped monitor for one SCIM resource (#9194). User/group ids compare case-insensitively, so
+   * the key is lower-cased; the same logical resource always maps to the same monitor and a
+   * nested call (PATCH → replace) re-enters it.
+   */
+  private static Object mutationMonitor(String kind, String id) {
+    String normalized = id == null ? "" : id.trim().toLowerCase(Locale.ROOT);
+    int hash = Objects.hash(kind, normalized);
+    return MUTATION_MONITORS[Math.floorMod(hash, MUTATION_MONITORS.length)];
   }
 
   private static String rootMessage(Throwable e) {

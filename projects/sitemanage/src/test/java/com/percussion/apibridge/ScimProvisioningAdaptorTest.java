@@ -50,6 +50,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -741,5 +749,64 @@ class ScimProvisioningAdaptorTest {
     assertTrue(users.get("alice").getRoles().contains("Editors"));
     adaptor.deleteGroup("Editors", "*");
     assertFalse(roles.contains("Editors"));
+  }
+
+  @Test
+  void concurrentConditionalReplaceSerializesCheckAndWrite() throws Exception {
+    IPSUserService service = fakeUserService();
+    CountDownLatch inFirstUpdate = new CountDownLatch(1);
+    CountDownLatch releaseFirstUpdate = new CountDownLatch(1);
+    AtomicBoolean firstUpdate = new AtomicBoolean(true);
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              PSUser updated = inv.getArgument(0);
+              if (firstUpdate.compareAndSet(true, false)) {
+                inFirstUpdate.countDown();
+                assertTrue(releaseFirstUpdate.await(5, TimeUnit.SECONDS));
+              }
+              users.put(updated.getName(), copy(updated));
+              return copy(updated);
+            })
+        .when(service)
+        .update(any(PSUser.class));
+
+    ScimProvisioningAdaptor concurrent =
+        new ScimProvisioningAdaptor(
+            () -> tempDir.resolve("scim-config.json"), service, fakeRoleService(), bumped::add);
+
+    String etag = ScimEtag.forUser(concurrent.getUser("alice"));
+    ScimUser firstBody = userBody("alice", "first@example.com");
+    ScimUser staleBody = userBody("alice", "stale@example.com");
+
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<ScimUser> winner = pool.submit(() -> concurrent.replaceUser("alice", firstBody, etag));
+      assertTrue(inFirstUpdate.await(5, TimeUnit.SECONDS), "first replace must reach update");
+
+      Future<ScimUser> stale = pool.submit(() -> concurrent.replaceUser("alice", staleBody, etag));
+      // The stale writer must wait behind the in-flight mutation instead of racing past the
+      // version check with the same ETag (lost-update prevention, #9194 re-review).
+      assertThrows(TimeoutException.class, () -> stale.get(200, TimeUnit.MILLISECONDS));
+
+      releaseFirstUpdate.countDown();
+      winner.get(5, TimeUnit.SECONDS);
+      ExecutionException failure =
+          assertThrows(ExecutionException.class, () -> stale.get(5, TimeUnit.SECONDS));
+      ScimException precondition = (ScimException) failure.getCause();
+      assertEquals(412, precondition.getHttpStatus());
+      assertEquals("first@example.com", concurrent.getUser("alice").getEmails().get(0).getValue());
+    } finally {
+      releaseFirstUpdate.countDown();
+      pool.shutdownNow();
+    }
+  }
+
+  private static ScimUser userBody(String name, String email) {
+    ScimUser body = new ScimUser();
+    body.setUserName(name);
+    body.setActive(Boolean.TRUE);
+    body.setEmails(List.of(new ScimEmail(email, "work", Boolean.TRUE)));
+    body.setGroups(List.of(new ScimGroupRef("Editors")));
+    return body;
   }
 }
