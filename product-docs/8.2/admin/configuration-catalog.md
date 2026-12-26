@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, plus read-only logging (log4j2.xml) and datasource (perc-datasources) domains
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml) and datasource (perc-datasources) domains
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -136,6 +136,31 @@ Choose **Backup history** in a key's detail panel to inspect every managed backu
   validated strictly against the managed backup directory: path-traversal attempts
   (`../`, separators, absolute paths) are rejected with HTTP 400 and unknown backup
   IDs with HTTP 404, and nothing is restored in either case.
+
+## Audit history: durable change trail (#9190)
+
+Choose **Audit history** in the catalog toolbar to review every accepted configuration change:
+
+- **What is recorded.** Each accepted value update (`UPDATE`), applied import row (`IMPORT`), and
+  rollback (`ROLLBACK`) appends one durable audit record with the key, action, actor (user name),
+  UTC ISO-8601 timestamp, source file, masked before/after values, restart-required flag, and the
+  managed backup file name when a backup was taken. Dry-run imports and rejected or no-op changes
+  (including blank/masked secret submissions that keep the stored secret) are never recorded.
+- **Durable and bounded.** Records persist in
+  `rxconfig/Server/configuration-catalog-audit.jsonl` (one JSON object per line, next to
+  `server.properties` / `config.xml`), rewritten atomically so a partial record cannot be left
+  behind. The newest 2,000 entries are retained; older entries are dropped as new changes arrive.
+- **Secret-masked before/after.** Old and new values are always masked server-side before they are
+  stored or returned: a secret key records `********` in both columns (or `<unset>` when the value
+  was unset), and there is no way to read a raw secret through audit history, the audit store file,
+  or the API. Non-secret keys show their before/after values.
+- **Filters and paging.** Filter by **Key** (exact), **Actor** (case-insensitive), **Source file**,
+  and inclusive **Since** / **Until** ISO-8601 instants, then choose **Apply filters**. Results are
+  newest first; **Previous** / **Next** page through the matches (25 per page in the screen) with a
+  *Showing X–Y of N* summary. Invalid date bounds are rejected with HTTP 400.
+- **Admin only.** Audit history requires the **Admin** role (HTTP 403 for Designer and non-Admin
+  callers, checked before any history is read). Audit failures surface inline and never blank the
+  browsable catalog.
 
 ## Exporting a redacted snapshot (#9068)
 
@@ -305,9 +330,9 @@ setting. None of the 32 keys is a secret, so none is masked.
 
 ## Who can edit
 
-Saving, importing, rolling back, and viewing backup history require the **Admin**
-role (HTTP 403 otherwise, enforced by the server on every write, rollback, import,
-and history request). Browsing and
+Saving, importing, rolling back, viewing backup history, and viewing audit history require the
+**Admin** role (HTTP 403 otherwise, enforced by the server on every write, rollback, import,
+history, and audit request). Browsing and
 exporting remain Admin-or-Designer. Read-only domain entries (#9122) cannot
 be saved, rolled back, or changed by import at any role (HTTP 405 /
 `INVALID`); edit their source files directly.
@@ -318,8 +343,10 @@ Secret entries (for example the transactional mail password,
 `auth.mail.password`) are **never returned raw** — not by the API, not in
 the UI, and not in exports or logs. A configured secret appears only as
 `********` with a *Configured (masked)* / *Not configured* state in the
-detail view. There is no reveal action. Treat any screen showing a raw
-password as a defect and report it.
+detail view. There is no reveal action. Secret changes are audited with
+`********` old/new values in both the durable audit history and the log, and
+the audit store file never contains a raw secret. Treat any screen or API
+response showing a raw password as a defect and report it.
 
 ## Configuration surfaces
 
@@ -383,6 +410,17 @@ REST (secrets masked in every response):
   instead (#9121); the pre-rollback file is backed up first and the restore is audited with
   masked values. Malformed backupIds (path traversal, separators, unrelated file
   names) return 400 with nothing restored; well-formed unknown backupIds return 404.
+- `GET /services/configcatalog/audit?key=<key>&actor=<actor>&sourceFile=<file>&since=<iso>&until=<iso>&offset=<n>&limit=<n>`
+  — **Admin only** (#9190; HTTP 403 fail-closed before any read or date parsing). Returns a paged
+  audit history `{ "entries": [...], "total": N, "offset": O, "limit": L }`, newest first. Each
+  entry carries `key`, `action` (`UPDATE`, `IMPORT` for applied import rows only, or `ROLLBACK`),
+  `actor`, ISO-8601 `timestamp`, `sourceFile`, secret-masked `oldValueMasked` /
+  `newValueMasked` (`********` or `<unset>` for secrets, never raw), `restartRequired`, and
+  `backupFileName`. Optional filters: exact `key`, case-insensitive `actor` and `sourceFile`,
+  and inclusive ISO-8601 instants `since`/`until` (invalid instants return 400). `offset` is
+  clamped to `>= 0`; a non-positive `limit` defaults to 50 and values above 200 are clamped to
+  200. Unknown keys simply match no rows (empty page, never 404). Durable records live in
+  `rxconfig/Server/configuration-catalog-audit.jsonl` (newest 2,000 retained).
 - `POST /services/configcatalog/import` with
   `{ "schemaVersion": "1", "dryRun": true, "entries": [ { "key": "bindPort", "currentValue": "8080" } ] }`
   — **Admin only** (HTTP 403 before parsing for non-Admins; #9120). `entries` uses the redacted

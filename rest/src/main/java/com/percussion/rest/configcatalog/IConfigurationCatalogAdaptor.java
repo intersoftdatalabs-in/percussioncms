@@ -115,6 +115,35 @@ public interface IConfigurationCatalogAdaptor {
   List<ConfigurationCatalogHistoryEntry> history(String key);
 
   /**
+   * Durable configuration change audit history (#9190). Admin role required (fail-closed before
+   * any read or date parsing — non-Admin callers always receive 403, so no audit metadata leaks).
+   * Returns a page of persisted audit entries newest first, filtered by optional exact key,
+   * case-insensitive actor, case-insensitive source file, and inclusive ISO-8601 {@code since} /
+   * {@code until} instants. Invalid instants raise {@link IllegalArgumentException} (400 at the
+   * resource). {@code offset} is clamped to {@code >= 0}; a non-positive {@code limit} defaults to
+   * 50 and values above 200 are clamped to 200. Old/new values are always secret-masked; an
+   * unknown key simply matches no rows (empty page, never 404). Empty audit history returns an
+   * empty page with {@code total=0}. Never {@code null}.
+   *
+   * @param key optional exact catalog key filter
+   * @param actor optional case-insensitive actor (user name) filter
+   * @param sourceFile optional case-insensitive source-file filter
+   * @param since optional inclusive lower bound as an ISO-8601 instant
+   * @param until optional inclusive upper bound as an ISO-8601 instant
+   * @param offset zero-based offset into the filtered, newest-first entries
+   * @param limit requested page size (server-clamped)
+   * @return the paged audit entries, never {@code null}
+   */
+  ConfigurationCatalogAuditPage auditEntries(
+      String key,
+      String actor,
+      String sourceFile,
+      String since,
+      String until,
+      int offset,
+      int limit);
+
+  /**
    * Restore a specific backup of the source file backing {@code key} (#9121). A {@code null} or
    * blank {@code backupId} restores the latest backup (the #9062 behavior). A supplied {@code
    * backupId} must be a managed backup file name from {@link #history(String)} — path-traversal

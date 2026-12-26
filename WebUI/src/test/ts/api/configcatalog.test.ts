@@ -17,6 +17,8 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  asConfigurationCatalogAuditEntry,
+  asConfigurationCatalogAuditPage,
   asConfigurationCatalogEntry,
   asConfigurationCatalogExport,
   asConfigurationCatalogHistoryEntry,
@@ -24,6 +26,9 @@ import {
   asConfigurationCatalogImportResult,
   asConfigurationCatalogList,
   buildConfigurationCatalogExportJson,
+  CONFIG_CATALOG_AUDIT_ACTION_IMPORT,
+  CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK,
+  CONFIG_CATALOG_AUDIT_ACTION_UPDATE,
   CONFIG_CATALOG_EXPORT_FILENAME,
   CONFIG_CATALOG_EXPORT_SCHEMA_VERSION,
   CONFIG_CATALOG_IMPORT_STATUS_CHANGED,
@@ -36,6 +41,7 @@ import {
   getConfigurationCatalogEntry,
   importConfigurationCatalog,
   listConfigurationCatalog,
+  listConfigurationCatalogAudit,
   listConfigurationCatalogHistory,
   parseConfigurationCatalogImportJson,
   rollbackConfigurationCatalogEntry,
@@ -633,5 +639,136 @@ describe("configcatalog api", () => {
     expect(scalar.restartRequiredKeys).toEqual(["bindPort"]);
     expect(scalar.rows).toHaveLength(1);
     expect(scalar.rows[0].key).toBe("bindPort");
+  });
+
+  it("audit history sends filters and pagination and unwraps a root-wrapped page (#9190)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          ConfigurationCatalogAuditPage: {
+            entries: [
+              {
+                key: "bindPort",
+                action: CONFIG_CATALOG_AUDIT_ACTION_UPDATE,
+                actor: "adminUser",
+                timestamp: "2026-02-01T00:00:00Z",
+                sourceFile: "server.properties",
+                oldValueMasked: "9992",
+                newValueMasked: "8080",
+                restartRequired: true,
+                backupFileName: "server.properties.bak.20260201000000000",
+              },
+              {
+                key: "auth.mail.password",
+                action: CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK,
+                actor: "adminUser",
+                timestamp: "2026-02-01T00:00:05Z",
+                sourceFile: "server.properties",
+                oldValueMasked: CONFIG_CATALOG_MASKED_VALUE,
+                newValueMasked: CONFIG_CATALOG_MASKED_VALUE,
+                restartRequired: true,
+              },
+            ],
+            total: 30,
+            offset: 25,
+            limit: 25,
+          },
+        },
+        200,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const page = await listConfigurationCatalogAudit({
+      key: " bindPort ",
+      actor: "adminUser",
+      sourceFile: "server.properties",
+      since: "2026-02-01T00:00:00Z",
+      until: "2026-02-02T00:00:00Z",
+      offset: 25,
+      limit: 25,
+    });
+
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("/configcatalog/audit?");
+    expect(url).toContain("key=bindPort");
+    expect(url).toContain("actor=adminUser");
+    expect(url).toContain("sourceFile=server.properties");
+    expect(url).toContain("since=2026-02-01T00%3A00%3A00Z");
+    expect(url).toContain("until=2026-02-02T00%3A00%3A00Z");
+    expect(url).toContain("offset=25");
+    expect(url).toContain("limit=25");
+    expect(page.total).toBe(30);
+    expect(page.offset).toBe(25);
+    expect(page.limit).toBe(25);
+    expect(page.entries).toHaveLength(2);
+    expect(page.entries[0].key).toBe("bindPort");
+    expect(page.entries[0].action).toBe(CONFIG_CATALOG_AUDIT_ACTION_UPDATE);
+    expect(page.entries[0].oldValueMasked).toBe("9992");
+    expect(page.entries[0].newValueMasked).toBe("8080");
+    expect(page.entries[1].action).toBe(CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK);
+    expect(page.entries[1].oldValueMasked).toBe(CONFIG_CATALOG_MASKED_VALUE);
+    expect(page.entries[1].newValueMasked).toBe(CONFIG_CATALOG_MASKED_VALUE);
+  });
+
+  it("audit history omits blank filters and tolerates bare arrays and junk (#9190)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        [
+          {
+            key: "requireHTTPS",
+            action: CONFIG_CATALOG_AUDIT_ACTION_IMPORT,
+            actor: "adminUser",
+            timestamp: "2026-02-01T00:00:00Z",
+            sourceFile: "server.properties",
+            oldValueMasked: "<unset>",
+            newValueMasked: "true",
+          },
+        ],
+        200,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const page = await listConfigurationCatalogAudit({ key: "  ", actor: "" });
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/configcatalog\/audit$/);
+    expect(page.entries).toHaveLength(1);
+    expect(page.total).toBe(1);
+    expect(page.offset).toBe(0);
+    expect(page.limit).toBe(1);
+    expect(page.entries[0].action).toBe(CONFIG_CATALOG_AUDIT_ACTION_IMPORT);
+
+    expect(asConfigurationCatalogAuditEntry({ unrelated: true })).toBeUndefined();
+    expect(asConfigurationCatalogAuditEntry(null)).toBeUndefined();
+    expect(asConfigurationCatalogAuditPage(null)).toEqual({
+      entries: [],
+      total: 0,
+      offset: 0,
+      limit: 0,
+    });
+    expect(asConfigurationCatalogAuditPage({ junk: [] }).entries).toEqual([]);
+  });
+
+  it("audit history maps 403 to forbidden and 400 malformed bounds to validation errors (#9190)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin role required" }, 403)),
+    );
+    await expect(listConfigurationCatalogAudit()).rejects.toBeInstanceOf(
+      ConfigurationCatalogForbiddenError,
+    );
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          { message: "Invalid since timestamp 'nope': expected an ISO-8601 instant" },
+          400,
+        ),
+      ),
+    );
+    await expect(listConfigurationCatalogAudit({ since: "nope" })).rejects.toBeInstanceOf(
+      ConfigurationCatalogValidationError,
+    );
   });
 });

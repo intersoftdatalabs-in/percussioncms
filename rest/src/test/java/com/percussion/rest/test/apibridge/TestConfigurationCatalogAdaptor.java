@@ -17,6 +17,8 @@
 
 package com.percussion.rest.test.apibridge;
 
+import com.percussion.rest.configcatalog.ConfigurationCatalogAuditEntry;
+import com.percussion.rest.configcatalog.ConfigurationCatalogAuditPage;
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogExport;
 import com.percussion.rest.configcatalog.ConfigurationCatalogHistoryEntry;
@@ -26,6 +28,8 @@ import com.percussion.rest.configcatalog.ConfigurationCatalogImportRow;
 import com.percussion.rest.configcatalog.IConfigurationCatalogAdaptor;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -245,6 +249,114 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
       }
     }
     return entry;
+  }
+
+  @Override
+  public ConfigurationCatalogAuditPage auditEntries(
+      String key,
+      String actor,
+      String sourceFile,
+      String since,
+      String until,
+      int offset,
+      int limit) {
+    // Test stub (#9190): deterministic masked audit history, newest first, with the same
+    // filter/pagination semantics as the production adaptor (secrets only ever show ********).
+    Instant sinceInstant = parseStubInstant(since, "since");
+    Instant untilInstant = parseStubInstant(until, "until");
+    String keyFilter = key == null ? null : key.trim();
+    String actorFilter = actor == null ? null : actor.trim();
+    String sourceFilter = sourceFile == null ? null : sourceFile.trim();
+    if (keyFilter != null && keyFilter.isEmpty()) {
+      keyFilter = null;
+    }
+    if (actorFilter != null && actorFilter.isEmpty()) {
+      actorFilter = null;
+    }
+    if (sourceFilter != null && sourceFilter.isEmpty()) {
+      sourceFilter = null;
+    }
+    int safeOffset = Math.max(0, offset);
+    int safeLimit = limit <= 0 ? 50 : Math.min(limit, 200);
+    List<ConfigurationCatalogAuditEntry> matching = new ArrayList<>();
+    for (ConfigurationCatalogAuditEntry entry : stubAuditEntries()) {
+      if (keyFilter != null && !keyFilter.equals(entry.getKey())) {
+        continue;
+      }
+      if (actorFilter != null
+          && (entry.getActor() == null || !actorFilter.equalsIgnoreCase(entry.getActor()))) {
+        continue;
+      }
+      if (sourceFilter != null
+          && (entry.getSourceFile() == null
+              || !sourceFilter.equalsIgnoreCase(entry.getSourceFile()))) {
+        continue;
+      }
+      if (sinceInstant != null || untilInstant != null) {
+        Instant ts = entry.getTimestamp() == null ? null : Instant.parse(entry.getTimestamp());
+        if (ts == null
+            || (sinceInstant != null && ts.isBefore(sinceInstant))
+            || (untilInstant != null && ts.isAfter(untilInstant))) {
+          continue;
+        }
+      }
+      matching.add(entry);
+    }
+    int total = matching.size();
+    if (safeOffset >= total) {
+      return new ConfigurationCatalogAuditPage(List.of(), total, safeOffset, safeLimit);
+    }
+    int end = Math.min(total, safeOffset + safeLimit);
+    return new ConfigurationCatalogAuditPage(
+        new ArrayList<>(matching.subList(safeOffset, end)), total, safeOffset, safeLimit);
+  }
+
+  private static Instant parseStubInstant(String raw, String name) {
+    if (raw == null || raw.isBlank()) {
+      return null;
+    }
+    try {
+      return Instant.parse(raw.trim());
+    } catch (DateTimeParseException e) {
+      throw new IllegalArgumentException(
+          "Invalid " + name + " timestamp '" + raw.trim() + "': expected an ISO-8601 instant");
+    }
+  }
+
+  private static List<ConfigurationCatalogAuditEntry> stubAuditEntries() {
+    ConfigurationCatalogAuditEntry rollback = new ConfigurationCatalogAuditEntry();
+    rollback.setKey("bindPort");
+    rollback.setAction("ROLLBACK");
+    rollback.setActor("adminUser");
+    rollback.setTimestamp("2026-01-03T00:00:00Z");
+    rollback.setSourceFile("server.properties");
+    rollback.setOldValueMasked("8080");
+    rollback.setNewValueMasked("9992");
+    rollback.setRestartRequired(true);
+    rollback.setBackupFileName("server.properties.bak.20260103000000000");
+
+    ConfigurationCatalogAuditEntry secretUpdate = new ConfigurationCatalogAuditEntry();
+    secretUpdate.setKey("auth.mail.password");
+    secretUpdate.setAction("UPDATE");
+    secretUpdate.setActor("adminUser");
+    secretUpdate.setTimestamp("2026-01-02T00:00:00Z");
+    secretUpdate.setSourceFile("server.properties");
+    secretUpdate.setOldValueMasked(ConfigurationCatalogEntry.MASKED_VALUE);
+    secretUpdate.setNewValueMasked(ConfigurationCatalogEntry.MASKED_VALUE);
+    secretUpdate.setRestartRequired(true);
+    secretUpdate.setBackupFileName("server.properties.bak.20260102000000000");
+
+    ConfigurationCatalogAuditEntry update = new ConfigurationCatalogAuditEntry();
+    update.setKey("bindPort");
+    update.setAction("UPDATE");
+    update.setActor("adminUser");
+    update.setTimestamp("2026-01-01T00:00:00Z");
+    update.setSourceFile("server.properties");
+    update.setOldValueMasked("9992");
+    update.setNewValueMasked("8080");
+    update.setRestartRequired(true);
+    update.setBackupFileName("server.properties.bak.20260101000000000");
+    return List.of(rollback, secretUpdate, update);
   }
 
   @Override
