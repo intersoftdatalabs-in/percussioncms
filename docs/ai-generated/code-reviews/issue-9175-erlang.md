@@ -51,9 +51,9 @@ approve
 
 Round 1 (`codex review --base origin/main`, medium reasoning) reported 3 [P2] findings, all verified against production consumers and fixed in the follow-up commit (true/false-only boolean validation for true-only/false-only consumers, `importPageMax` restart-required, `noCacheTemplates` live-reload):
 
-- [P2] Normalize boolean aliases for the newly exposed switches — /home/nate/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261226T094422Z/projects/sitemanage/src/main/java/com/percussion/apibridge/ConfigurationCatalog.java:427-432
-- [P2] Mark importPageMax as restart-required or refresh existing queues — /home/nate/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261226T094422Z/projects/sitemanage/src/main/java/com/percussion/apibridge/ConfigurationCatalog.java:449-451
-- [P2] Describe noCacheTemplates as live-applicable — /home/nate/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261226T094422Z/projects/sitemanage/src/main/java/com/percussion/apibridge/ConfigurationCatalog.java:417-419
+- [P2] Normalize boolean aliases for the newly exposed switches — ~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261226T094422Z/projects/sitemanage/src/main/java/com/percussion/apibridge/ConfigurationCatalog.java:427-432
+- [P2] Mark importPageMax as restart-required or refresh existing queues — ~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261226T094422Z/projects/sitemanage/src/main/java/com/percussion/apibridge/ConfigurationCatalog.java:449-451
+- [P2] Describe noCacheTemplates as live-applicable — ~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261226T094422Z/projects/sitemanage/src/main/java/com/percussion/apibridge/ConfigurationCatalog.java:417-419
 
 Round 2 after fixes:
 
