@@ -1507,6 +1507,108 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.queryByTestId("config-audit-panel")).toBeNull();
   });
 
+  it("audit pagination uses applied filters after an unapplied draft edit, and Apply restarts at offset 0 (#9190, #9215)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    const bindUpdate = {
+      key: "bindPort",
+      action: "UPDATE",
+      actor: "adminUser",
+      timestamp: "2026-02-01T00:00:00Z",
+      sourceFile: "server.properties",
+      oldValueMasked: "9992",
+      newValueMasked: "8080",
+      restartRequired: true,
+      backupFileName: "server.properties.bak.20260201000000000",
+    };
+    mockedAudit.mockResolvedValueOnce({
+      entries: [bindUpdate],
+      total: 30,
+      offset: 0,
+      limit: 25,
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-audit-button"));
+    await screen.findByTestId("config-audit-table");
+
+    // Edit the draft key filter but do NOT click Apply: the displayed page is
+    // still the applied ("") filter set, so Next must paginate that set at
+    // offset 25 — never the draft value with the previous offset (#9215).
+    fireEvent.change(screen.getByTestId("config-audit-filter-key"), {
+      target: { value: "auth.mail.password" },
+    });
+    mockedAudit.mockResolvedValueOnce({
+      entries: [{ ...bindUpdate, timestamp: "2026-01-31T00:00:00Z" }],
+      total: 30,
+      offset: 25,
+      limit: 25,
+    });
+    fireEvent.click(screen.getByTestId("config-audit-next"));
+    await waitFor(() =>
+      expect(mockedAudit).toHaveBeenLastCalledWith({
+        key: "",
+        actor: "",
+        sourceFile: "",
+        since: "",
+        until: "",
+        offset: 25,
+        limit: 25,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("config-audit-summary").textContent).toContain("26-26"),
+    );
+    // The unapplied draft edit is left intact in the input for Apply.
+    expect(
+      (screen.getByTestId("config-audit-filter-key") as HTMLInputElement).value,
+    ).toBe("auth.mail.password");
+
+    // Prev likewise replays the applied filters, not the draft.
+    mockedAudit.mockResolvedValueOnce({
+      entries: [bindUpdate],
+      total: 30,
+      offset: 0,
+      limit: 25,
+    });
+    fireEvent.click(screen.getByTestId("config-audit-prev"));
+    await waitFor(() =>
+      expect(mockedAudit).toHaveBeenLastCalledWith({
+        key: "",
+        actor: "",
+        sourceFile: "",
+        since: "",
+        until: "",
+        offset: 0,
+        limit: 25,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("config-audit-summary").textContent).toContain("1-1 of 30"),
+    );
+
+    // Apply promotes the draft to the applied snapshot and restarts at offset 0.
+    mockedAudit.mockResolvedValueOnce({
+      entries: [{ ...bindUpdate, key: "auth.mail.password" }],
+      total: 1,
+      offset: 0,
+      limit: 25,
+    });
+    fireEvent.click(screen.getByTestId("config-audit-apply"));
+    await waitFor(() =>
+      expect(mockedAudit).toHaveBeenLastCalledWith({
+        key: "auth.mail.password",
+        actor: "",
+        sourceFile: "",
+        since: "",
+        until: "",
+        offset: 0,
+        limit: 25,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("config-audit-summary").textContent).toContain("1-1 of 1"),
+    );
+  });
+
   it("audit panel shows the empty state and surfaces forbidden/validation errors inline (#9190)", async () => {
     mockedList.mockResolvedValue([PORT]);
     mockedAudit.mockResolvedValueOnce({ entries: [], total: 0, offset: 0, limit: 25 });

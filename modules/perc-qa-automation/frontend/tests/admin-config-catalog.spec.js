@@ -1556,6 +1556,10 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     ).toContainText("********");
     await expect(page.getByTestId("config-audit-summary")).toContainText("1-1 of 26");
 
+    // Edit the key filter draft but do not Apply: Next must paginate the
+    // applied (no-key) query at offset 25, never send the draft value with
+    // the previous offset (#9215).
+    await page.getByTestId("config-audit-filter-key").fill("auth.mail.password");
     await expect(page.getByTestId("config-audit-next")).toBeEnabled();
     await page.getByTestId("config-audit-next").click();
     await expect(page.getByTestId("config-audit-row-auth.mail.host-0")).toBeVisible({
@@ -1563,6 +1567,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     });
     await expect(page.getByTestId("config-audit-summary")).toContainText("26-26 of 26");
     expect(auditRequests.some((u) => u.includes("offset=25"))).toBe(true);
+    expect(auditRequests.some((u) => u.includes("key=auth.mail.password"))).toBe(false);
     assertQuietConsole(consoleErrors);
   });
 

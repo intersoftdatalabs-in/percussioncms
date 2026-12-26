@@ -64,6 +64,29 @@ const VISIBILITY_OPTIONS = ["", "ADMIN", "DEVELOPER"] as const;
 /** Audit history page size (#9190): matches a compact drawer page; server clamps its own limit. */
 const AUDIT_PAGE_SIZE = 25;
 
+/**
+ * Snapshot of the audit filters that produced the currently displayed page.
+ * Draft filter edits (the input values) only become the applied filters when
+ * the admin submits the audit form (Apply); pagination always replays this
+ * snapshot so an unapplied edit can never be sent with the previous page's
+ * offset (#9215, Erlang/Codex P2).
+ */
+interface AuditFilterSnapshot {
+  key: string;
+  actor: string;
+  sourceFile: string;
+  since: string;
+  until: string;
+}
+
+const EMPTY_AUDIT_FILTERS: AuditFilterSnapshot = {
+  key: "",
+  actor: "",
+  sourceFile: "",
+  since: "",
+  until: "",
+};
+
 /** Human label for a visibility value; unknown/absent values render as-is (or "Not set"). */
 function visibilityLabel(visibility: string | undefined): string {
   if (visibility === "ADMIN") {
@@ -216,6 +239,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [auditSourceFilter, setAuditSourceFilter] = useState("");
   const [auditSinceFilter, setAuditSinceFilter] = useState("");
   const [auditUntilFilter, setAuditUntilFilter] = useState("");
+  // Applied audit filters (#9215): the snapshot behind the displayed page.
+  // Draft edits above do not touch this until the audit form is submitted.
+  const [appliedAuditFilters, setAppliedAuditFilters] =
+    useState<AuditFilterSnapshot>(EMPTY_AUDIT_FILTERS);
   const [auditEntries, setAuditEntries] = useState<ConfigurationCatalogAuditEntry[]>([]);
   const [auditPage, setAuditPage] = useState<ConfigurationCatalogAuditPage | null>(null);
   const [auditOffset, setAuditOffset] = useState(0);
@@ -414,18 +441,21 @@ export const ConfigurationCatalogSection: React.FC = () => {
 
   // Audit history load (#9190): Admin-only server-side; failures surface inline in the audit
   // panel and never blank the browsable catalog. Filters/pagination go to the server.
+  // The filters are an explicit parameter — never the draft input state — so Prev/Next
+  // always paginate the applied snapshot for the displayed page, and the Apply submit
+  // is the only path that swaps in a new snapshot (at offset 0) (#9215).
   const loadAuditPage = useCallback(
-    async (offset: number) => {
+    async (offset: number, filters: AuditFilterSnapshot) => {
       const gen = ++auditLoadGen.current;
       setAuditLoading(true);
       setAuditError(null);
       try {
         const page = await listConfigurationCatalogAudit({
-          key: auditKeyFilter,
-          actor: auditActorFilter,
-          sourceFile: auditSourceFilter,
-          since: auditSinceFilter,
-          until: auditUntilFilter,
+          key: filters.key,
+          actor: filters.actor,
+          sourceFile: filters.sourceFile,
+          since: filters.since,
+          until: filters.until,
           offset,
           limit: AUDIT_PAGE_SIZE,
         });
@@ -455,13 +485,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         }
       }
     },
-    [
-      auditKeyFilter,
-      auditActorFilter,
-      auditSourceFilter,
-      auditSinceFilter,
-      auditUntilFilter,
-    ],
+    [],
   );
 
   const toggleAudit = useCallback(() => {
@@ -473,8 +497,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
       return;
     }
     setAuditOpen(true);
-    void loadAuditPage(0);
-  }, [auditOpen, loadAuditPage]);
+    // Reopening reloads the applied snapshot at offset 0; unapplied draft
+    // edits stay in the inputs until the admin submits the audit form.
+    void loadAuditPage(0, appliedAuditFilters);
+  }, [auditOpen, loadAuditPage, appliedAuditFilters]);
 
   const saveEdit = useCallback(
     async (e: React.FormEvent) => {
@@ -1183,7 +1209,17 @@ export const ConfigurationCatalogSection: React.FC = () => {
             }}
             onSubmit={(e) => {
               e.preventDefault();
-              void loadAuditPage(0);
+              // Apply: promote the draft inputs to the applied snapshot and
+              // restart pagination at offset 0 for the new filter set (#9215).
+              const filters: AuditFilterSnapshot = {
+                key: auditKeyFilter,
+                actor: auditActorFilter,
+                sourceFile: auditSourceFilter,
+                since: auditSinceFilter,
+                until: auditUntilFilter,
+              };
+              setAppliedAuditFilters(filters);
+              void loadAuditPage(0, filters);
             }}
           >
             <div>
@@ -1336,7 +1372,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
                 data-testid="config-audit-prev"
                 style={buttonStyle}
                 disabled={auditLoading || auditOffset <= 0}
-                onClick={() => void loadAuditPage(Math.max(0, auditOffset - AUDIT_PAGE_SIZE))}
+                onClick={() =>
+                  void loadAuditPage(
+                    Math.max(0, auditOffset - AUDIT_PAGE_SIZE),
+                    appliedAuditFilters,
+                  )
+                }
               >
                 {message(ADMIN_MSG.CONFIG_AUDIT_PREV)}
               </button>
@@ -1356,7 +1397,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
                   auditPage == null ||
                   auditOffset + AUDIT_PAGE_SIZE >= auditPage.total
                 }
-                onClick={() => void loadAuditPage(auditOffset + AUDIT_PAGE_SIZE)}
+                onClick={() =>
+                  void loadAuditPage(auditOffset + AUDIT_PAGE_SIZE, appliedAuditFilters)
+                }
               >
                 {message(ADMIN_MSG.CONFIG_AUDIT_NEXT)}
               </button>
