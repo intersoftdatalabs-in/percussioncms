@@ -194,6 +194,12 @@ public class PSSiteTemplateService implements IPSSiteTemplateService {
   private List<IPSFolderPath> findFolderPaths(String templateId) throws PSDataServiceException {
     rejectIfBlank("findSitesByTemplate", "templateId", templateId);
     var sum = templateService.find(templateId);
+    // Read-only base/assembly templates are stored by TEMPLATE-type GUIDs (0-4-N), not legacy
+    // content GUIDs, so they have no site-section folder metadata; section lookup would throw
+    // validateLegacyGuid and turn the endpoint into a 500 (#9157).
+    if (sum.isReadOnly()) {
+      return List.of();
+    }
     return siteSectionMetaDataService.findSections(TEMPLATES, sum.getId());
   }
 
