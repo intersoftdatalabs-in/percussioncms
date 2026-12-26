@@ -129,6 +129,10 @@ test.describe("Architecture nav landing & links (#3097)", () => {
         await expect(
           page.getByTestId("architecture-external-link-dialog"),
         ).toBeVisible({ timeout: 10_000 });
+        // #9203: URL placeholder comes from the architecture message catalog.
+        await expect(
+          page.getByTestId("architecture-external-link-url"),
+        ).toHaveAttribute("placeholder", "https://example.com");
         await page.getByTestId("architecture-external-link-cancel").click();
         await expect(
           page.getByTestId("architecture-external-link-dialog"),

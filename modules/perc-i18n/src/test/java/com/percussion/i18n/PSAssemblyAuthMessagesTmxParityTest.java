@@ -102,8 +102,13 @@ public class PSAssemblyAuthMessagesTmxParityTest {
     assertEquals(
         194,
         assemblyCount,
-        "perc.ui.assembly* TU count changed (#8833/#9017/#9048/#9197 scope)");
-    assertEquals(78, authCount, "perc.ui.auth* TU count changed (#8833 scope)");
+        "perc.ui.assembly* TU count changed (#8833/#9017/#9048/#9197 scope; 187 -> 194 with"
+            + " #9197 widget-asset binary keys)");
+    assertEquals(
+        79,
+        authCount,
+        "perc.ui.auth* TU count changed (#8833 scope; 78 -> 79 with #9203 setup code"
+            + " placeholder)");
   }
 
   @Test

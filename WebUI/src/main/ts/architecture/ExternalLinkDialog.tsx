@@ -209,7 +209,7 @@ export function ExternalLinkDialog({
             disabled={busy}
             maxLength={2048}
             aria-required="true"
-            placeholder="https://example.com"
+            placeholder={ARCH_MSG.EXTERNAL_LINK_URL_PLACEHOLDER}
             style={fieldStyle}
           />
           <label

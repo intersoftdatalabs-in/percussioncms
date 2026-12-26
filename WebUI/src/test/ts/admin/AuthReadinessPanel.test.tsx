@@ -154,9 +154,8 @@ describe("AuthReadinessPanel", () => {
       expect(screen.getByTestId("auth-readiness-mail-test-input")).toBeDefined();
     });
 
-    // #9128 adjudication: the example-address placeholder is intentionally NOT
-    // localized (language-neutral token; an @-bearing TMX key suffix would
-    // truncate under the no-TMX fallback — see AuthReadinessPanel.tsx #8823).
+    // #9203: placeholder externalized via ADMIN_MSG; fallbackLabelFromKey splits
+    // at the namespace @ so the example address renders intact without TMX.
     expect(
       (
         screen.getByTestId(

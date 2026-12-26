@@ -146,7 +146,7 @@ function TotpEnrollSection({
           type="text"
           inputMode="numeric"
           autoComplete="one-time-code"
-          placeholder="000000"
+          placeholder={message(PROFILE_MSG.MFA_CODE_PLACEHOLDER)}
           className={styles.input}
           aria-label={message(PROFILE_MSG.MFA_CODE_LABEL)}
           value={code}

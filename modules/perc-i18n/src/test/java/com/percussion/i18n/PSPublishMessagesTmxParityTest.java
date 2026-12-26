@@ -96,9 +96,6 @@ public class PSPublishMessagesTmxParityTest {
               PREFIX + "modern@No Sites", "No sites are available for publishing."),
           Map.entry(PREFIX + "modern@Publish Forbidden", "You are not allowed to publish."),
           Map.entry(PREFIX + "modern@Publish Related Items", "Publish related items"),
-          Map.entry(
-              PREFIX + "modern@Section Coming Soon",
-              "This Publishing section is not available yet."),
           Map.entry(PREFIX + "modern@Server Name", "Server name"),
           Map.entry(PREFIX + "modern@Set as Publish Now Server", "Set as Publish Now server"));
 

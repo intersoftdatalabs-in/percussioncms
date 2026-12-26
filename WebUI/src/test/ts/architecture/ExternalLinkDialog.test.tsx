@@ -34,6 +34,26 @@ describe("ExternalLinkDialog (#3097)", () => {
     cleanup();
   });
 
+  it("renders the catalog URL placeholder (#9203)", () => {
+    render(
+      <ExternalLinkDialog
+        open
+        mode="create"
+        parentTitle="Home"
+        busy={false}
+        onCancel={() => undefined}
+        onSubmit={() => undefined}
+      />,
+    );
+    expect(
+      (
+        screen.getByTestId(
+          "architecture-external-link-url",
+        ) as HTMLInputElement
+      ).placeholder,
+    ).toBe("https://example.com");
+  });
+
   it("validates required fields before submit", () => {
     const onSubmit = vi.fn();
     render(

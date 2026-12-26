@@ -66,6 +66,8 @@ export const AUTH_MSG = {
   MFA_SETUP_COPY_KEY: "perc.ui.auth.modern@Copy setup key",
   MFA_SETUP_COPIED: "perc.ui.auth.modern@Copied",
   MFA_SETUP_CODE_LABEL: "perc.ui.auth.modern@6-digit verification code",
+  /** Numeric code input placeholder (#9203); language-neutral token. */
+  MFA_SETUP_CODE_PLACEHOLDER: "perc.ui.auth.modern@000000",
   MFA_SETUP_CONFIRM: "perc.ui.auth.modern@Verify and activate",
   MFA_SETUP_CONFIRMING: "perc.ui.auth.modern@Activating…",
   MFA_SETUP_RECOVERY_TITLE:

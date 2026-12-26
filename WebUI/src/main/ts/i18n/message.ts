@@ -52,7 +52,10 @@ export function fallbackLabelFromKey(key: string, args?: unknown[]): string {
   if (!key) {
     return "";
   }
-  const at = key.lastIndexOf("@");
+  // Split at the FIRST @ (namespace separator), matching tmx.jsp ___psxTrimKey.
+  // Source text after the namespace separator may legitimately contain @ (e.g.
+  // example email placeholders); a lastIndexOf split would truncate it.
+  const at = key.indexOf("@");
   if (at >= 0 && at < key.length - 1) {
     label = key.slice(at + 1);
   } else {
@@ -564,7 +567,6 @@ export const MSG = {
   PUBLISH_BADCONFIG: "perc.ui.publish.modern@Bad Server Configuration",
   PUBLISH_SUCCESS: "perc.ui.publish.title@Publish Request",
   PUBLISH_SELECT_SERVER: "perc.ui.publish.title@Server",
-  PUBLISH_PLACEHOLDER_SECTION: "perc.ui.publish.modern@Section Coming Soon",
   PUBLISH_FOLDER: "perc.ui.publish.modern@Folder",
   PUBLISH_ADD_SERVER: "perc.ui.publish.modern@Add Server",
   PUBLISH_EDIT_SERVER: "perc.ui.publish.modern@Edit Server",
@@ -1390,6 +1392,7 @@ GADGET_DESC_DASHBOARD_CONFIG:
       IFRAME: {
         INVALID_URL:
           "perc.ui.dashboard.modern@Enter a valid http(s) URL (javascript: and data: are blocked).",
+        URL_PLACEHOLDER: "perc.ui.dashboard.modern@https://…",
         LOAD: "perc.ui.dashboard.modern@Load",
         HINT: "perc.ui.dashboard.modern@Enter an https URL to embed. Saved for this browser session only (http/https only; no CMS embed API).",
       },

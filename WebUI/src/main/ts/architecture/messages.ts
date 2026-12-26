@@ -235,6 +235,8 @@ const KEYS = {
   EXTERNAL_LINK_EDIT_TITLE: "perc.ui.architecture.modern@Edit external link",
   EXTERNAL_LINK_TEXT_LABEL: "perc.ui.architecture.modern@Link text",
   EXTERNAL_LINK_URL_LABEL: "perc.ui.architecture.modern@URL",
+  EXTERNAL_LINK_URL_PLACEHOLDER:
+    "perc.ui.architecture.modern@https://example.com",
   EXTERNAL_LINK_TARGET_LABEL: "perc.ui.architecture.modern@Target window",
   EXTERNAL_LINK_TARGET_SELF: "perc.ui.architecture.modern@Same window",
   EXTERNAL_LINK_TARGET_BLANK: "perc.ui.architecture.modern@New window",
@@ -519,6 +521,7 @@ export const ARCH_MSG: { readonly [K in ArchitectureMsgKey]: string } = {
   EXTERNAL_LINK_EDIT_TITLE: message(KEYS.EXTERNAL_LINK_EDIT_TITLE),
   EXTERNAL_LINK_TEXT_LABEL: message(KEYS.EXTERNAL_LINK_TEXT_LABEL),
   EXTERNAL_LINK_URL_LABEL: message(KEYS.EXTERNAL_LINK_URL_LABEL),
+  EXTERNAL_LINK_URL_PLACEHOLDER: message(KEYS.EXTERNAL_LINK_URL_PLACEHOLDER),
   EXTERNAL_LINK_TARGET_LABEL: message(KEYS.EXTERNAL_LINK_TARGET_LABEL),
   EXTERNAL_LINK_TARGET_SELF: message(KEYS.EXTERNAL_LINK_TARGET_SELF),
   EXTERNAL_LINK_TARGET_BLANK: message(KEYS.EXTERNAL_LINK_TARGET_BLANK),

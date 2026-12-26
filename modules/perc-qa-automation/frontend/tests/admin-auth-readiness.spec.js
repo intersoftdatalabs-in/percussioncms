@@ -231,6 +231,11 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       timeout: 20_000,
     });
 
+    // #9203: the example-address placeholder is cataloged via ADMIN_MSG.
+    await expect(
+      page.getByTestId("auth-readiness-mail-test-input"),
+    ).toHaveAttribute("placeholder", "admin@example.com");
+
     // Empty recipient is rejected client-side with the inline result alert.
     await page.getByTestId("auth-readiness-mail-test-submit").click();
     await expect(page.getByTestId("auth-readiness-mail-test-result")).toContainText(

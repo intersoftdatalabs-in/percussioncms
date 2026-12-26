@@ -365,6 +365,13 @@ describe("AuthApp", () => {
       );
     }, { timeout: 10000 });
 
+    expect(
+      (
+        screen.getByTestId(
+          "perc-auth-mfa-setup-code",
+        ) as HTMLInputElement
+      ).placeholder,
+    ).toBe("000000");
     fireEvent.change(screen.getByTestId("perc-auth-mfa-setup-code"), {
       target: { value: "654321" },
     });

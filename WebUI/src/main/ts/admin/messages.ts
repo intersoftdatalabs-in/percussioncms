@@ -233,6 +233,9 @@ export const ADMIN_MSG = {
   AUTH_READINESS_COL_REMEDIATION: "perc.ui.admin.authreadiness@Remediation",
   AUTH_READINESS_MAIL_TEST_TITLE: "perc.ui.admin.authreadiness@Send test auth email",
   AUTH_READINESS_MAIL_TEST_LABEL: "perc.ui.admin.authreadiness@Recipient email",
+  /** Example recipient address placeholder (#9203). */
+  AUTH_READINESS_MAIL_TEST_PLACEHOLDER:
+    "perc.ui.admin.authreadiness@admin@example.com",
   AUTH_READINESS_MAIL_TEST_SEND: "perc.ui.admin.authreadiness@Send test email",
   AUTH_READINESS_MAIL_TEST_SENDING: "perc.ui.admin.authreadiness@Sending…",
   AUTH_READINESS_ACCOUNTS_TITLE: "perc.ui.admin.authreadiness@Accounts requiring remediation",
