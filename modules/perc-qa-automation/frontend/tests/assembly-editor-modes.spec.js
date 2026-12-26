@@ -29,6 +29,11 @@
  * updates, workflow transitions through the shared workflow panel, embedded
  * revision compare, and Publish Now.</p>
  *
+ * <p>Spec 998 FR-009 (#9196) adds scheduled-transitions chrome coverage:
+ * the shared EditorScheduledTransitionsPanel toggle lists embargo/expiry and
+ * its Set/Clear dialogs persist through getitemdates/setitemdates without
+ * clobbering the unified dirty session.</p>
+ *
  * <p>Spec 998 T018–T020 (#8969) adds shared vs. local asset badges,
  * promote/detach, usage impact, and shared-asset drop placement in Layout
  * mode (route-mocked Pages REST asset operations, stateful scopes).</p>
@@ -104,6 +109,16 @@ async function installAssemblyRoutes(page) {
   let savedHead = '<meta name="generator" content="perc">';
   const workflowTransitions = [];
   const publishes = [];
+  // Spec 998 FR-009 scheduling parity (#9196): stateful item dates so the
+  // scheduled-transitions panel Set/Clear refresh reflects saved values.
+  const dateGets = [];
+  const datePosts = [];
+  const scheduleDates = {
+    itemId: "42",
+    startDate: "09/18/2026 09:00 am",
+    endDate: "09/19/2026 10:00 am",
+    comments: "",
+  };
   // Spec 998 Phase 4 (#8969): stateful widget asset scopes so promote /
   // detach reloads in the host observe the flipped badge.
   const promoteBodies = [];
@@ -421,6 +436,28 @@ async function installAssemblyRoutes(page) {
       body: "{}",
     });
   });
+  await page.route("**/itemmanagement/item/getitemdates/**", async (route) => {
+    dateGets.push(route.request().url());
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ItemDates: { ...scheduleDates } }),
+    });
+  });
+  await page.route("**/itemmanagement/item/setitemdates**", async (route) => {
+    datePosts.push(route.request().postData() || "");
+    const parsed = JSON.parse(route.request().postData() || "{}");
+    const next = parsed.ItemDates || parsed;
+    scheduleDates.itemId = String(next.itemId || "42");
+    scheduleDates.startDate = next.startDate || "";
+    scheduleDates.endDate = next.endDate || "";
+    scheduleDates.comments = next.comments || "";
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ operation: "Success" }),
+    });
+  });
   await page.route("**/itemmanagement/item/revisions/**", async (route) => {
     await route.fulfill({
       status: 200,
@@ -477,6 +514,8 @@ async function installAssemblyRoutes(page) {
     adminPageRequests,
     workflowTransitions,
     publishes,
+    dateGets,
+    datePosts,
     promoteBodies,
     detachUrls,
     assetState,
@@ -807,6 +846,109 @@ test.describe("assembly host editor modes and unified session", () => {
 
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="assembly-session-bar"]',
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "visual editor chrome inspects and manages scheduled transitions (#9196)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      const { dateGets, datePosts } = await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-overlay-field-displaytitle"]'),
+      ).toBeVisible({ timeout: 15_000 });
+
+      // Collapsed by default: no dates fetch fires and no panel renders.
+      const toggle = page.locator(
+        '[data-testid="assembly-scheduled-transitions-toggle"]',
+      );
+      await expect(toggle).toBeVisible();
+      await expect(toggle).toBeEnabled();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(
+        page.locator('[data-testid="editor-scheduled-transitions"]'),
+      ).toHaveCount(0);
+      expect(dateGets.length).toBe(0);
+      await toggle.click();
+      await expect(
+        page.locator('[data-testid="editor-scheduled-transitions-list"]'),
+      ).toBeVisible();
+      expect(dateGets.length).toBe(1);
+      await expect(
+        page.locator('[data-testid="editor-scheduled-transition-embargo-date"]'),
+      ).toContainText("09/18/2026 09:00 am");
+      await expect(
+        page.locator('[data-testid="editor-scheduled-transition-expiry-date"]'),
+      ).toContainText("09/19/2026 10:00 am");
+
+      // Dirty-state hook: unsaved Content edits survive the Set schedule save.
+      await page
+        .locator('[data-testid="assembly-overlay-field-displaytitle"]')
+        .fill("Edited before scheduling");
+      await expect(
+        page.locator('[data-testid="assembly-session-dirty"]'),
+      ).toBeVisible({ timeout: 10_000 });
+
+      await page
+        .locator('[data-testid="editor-scheduled-transitions-set"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="explorer-schedule-dialog"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="explorer-schedule-start"]'),
+      ).toHaveValue("2026-09-18T09:00");
+      await page
+        .locator('[data-testid="explorer-schedule-start"]')
+        .fill("2026-09-20T09:00");
+      await page
+        .locator('[data-testid="explorer-schedule-end"]')
+        .fill("2026-09-21T10:00");
+      await page.locator('[data-testid="explorer-schedule-save"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-schedule-done"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      expect(datePosts.length).toBe(1);
+      await expect(
+        page.locator('[data-testid="editor-scheduled-transition-embargo-date"]'),
+      ).toContainText("09/20/2026 09:00 am");
+      await expect(
+        page.locator('[data-testid="assembly-session-dirty"]'),
+      ).toBeVisible();
+
+      // Clear schedule confirms, writes empty dates, and refreshes to empty state.
+      await page
+        .locator('[data-testid="editor-scheduled-transitions-clear"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="editor-clear-schedule-dialog"]'),
+      ).toBeVisible();
+      await page
+        .locator('[data-testid="editor-clear-schedule-confirm"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-clear-schedule-done"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      expect(datePosts.length).toBe(2);
+      await expect(
+        page.locator('[data-testid="editor-scheduled-transitions-empty"]'),
+      ).toBeVisible();
+
+      // C5 Live Proof (#9196): committed copy under
+      // docs/ai-generated/proofs/issue-9196-assembly-scheduled-transitions.png
+      await page.screenshot({
+        path: "test-results/live-proof-9196-assembly-scheduled-transitions.png",
+        fullPage: true,
+      });
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-scheduled-transitions-section"]',
       });
       assertQuietConsole(consoleErrors);
     },
