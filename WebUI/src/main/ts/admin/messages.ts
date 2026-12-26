@@ -695,4 +695,33 @@ export const ADMIN_MSG = {
   CONFIG_HISTORY_ROLLBACKING: "perc.ui.admin.configcatalog@Rolling back...",
   CONFIG_HISTORY_ROLLBACK_OK:
     "perc.ui.admin.configcatalog@Rolled back to the selected backup.",
+  CONFIG_AUDIT: "perc.ui.admin.configcatalog@Audit history",
+  CONFIG_AUDIT_TITLE: "perc.ui.admin.configcatalog@Configuration change audit history",
+  CONFIG_AUDIT_HINT:
+    "perc.ui.admin.configcatalog@Durable history of accepted updates, imports, and rollbacks with secret-masked before/after values. Admin role required; rejected and dry-run changes are not recorded.",
+  CONFIG_AUDIT_KEY_LABEL: "perc.ui.admin.configcatalog@Key",
+  CONFIG_AUDIT_ACTOR_LABEL: "perc.ui.admin.configcatalog@Actor",
+  CONFIG_AUDIT_SOURCE_LABEL: "perc.ui.admin.configcatalog@Source file",
+  CONFIG_AUDIT_SINCE_LABEL: "perc.ui.admin.configcatalog@Since (ISO-8601)",
+  CONFIG_AUDIT_UNTIL_LABEL: "perc.ui.admin.configcatalog@Until (ISO-8601)",
+  CONFIG_AUDIT_APPLY: "perc.ui.admin.configcatalog@Apply filters",
+  CONFIG_AUDIT_CLOSE: "perc.ui.admin.configcatalog@Close audit",
+  CONFIG_AUDIT_LOADING: "perc.ui.admin.configcatalog@Loading audit history...",
+  CONFIG_AUDIT_EMPTY:
+    "perc.ui.admin.configcatalog@No configuration changes match these filters.",
+  CONFIG_AUDIT_ERROR: "perc.ui.admin.configcatalog@Failed to load audit history.",
+  CONFIG_AUDIT_FORBIDDEN:
+    "perc.ui.admin.configcatalog@Admin role is required to view configuration audit history.",
+  CONFIG_AUDIT_SUMMARY:
+    "perc.ui.admin.configcatalog@Showing {0}-{1} of {2} configuration changes",
+  CONFIG_AUDIT_PREV: "perc.ui.admin.configcatalog@Previous",
+  CONFIG_AUDIT_NEXT: "perc.ui.admin.configcatalog@Next",
+  CONFIG_AUDIT_COL_TIMESTAMP: "perc.ui.admin.configcatalog@Time",
+  CONFIG_AUDIT_COL_KEY: "perc.ui.admin.configcatalog@Key",
+  CONFIG_AUDIT_COL_ACTION: "perc.ui.admin.configcatalog@Action",
+  CONFIG_AUDIT_COL_ACTOR: "perc.ui.admin.configcatalog@Actor",
+  CONFIG_AUDIT_COL_SOURCE: "perc.ui.admin.configcatalog@Source",
+  CONFIG_AUDIT_COL_BEFORE: "perc.ui.admin.configcatalog@Before (masked)",
+  CONFIG_AUDIT_COL_AFTER: "perc.ui.admin.configcatalog@After (masked)",
+  CONFIG_AUDIT_COL_BACKUP: "perc.ui.admin.configcatalog@Backup",
 } as const;

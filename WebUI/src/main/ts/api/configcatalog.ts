@@ -111,6 +111,48 @@ export type ConfigurationCatalogHistoryEntry = {
   restartRequired?: boolean;
 };
 
+/** Action values carried by configuration change audit records (#9190). */
+export const CONFIG_CATALOG_AUDIT_ACTION_UPDATE = "UPDATE";
+export const CONFIG_CATALOG_AUDIT_ACTION_IMPORT = "IMPORT";
+export const CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK = "ROLLBACK";
+
+/**
+ * One durable configuration change audit record (#9190), returned by
+ * {@code GET /services/configcatalog/audit}. {@code oldValueMasked} / {@code newValueMasked}
+ * are ALWAYS secret-masked server-side — a secret key's audit values are the mask
+ * {@code ********} (or {@code <unset>}), never raw.
+ */
+export type ConfigurationCatalogAuditEntry = {
+  key?: string;
+  action?: string;
+  actor?: string;
+  timestamp?: string;
+  sourceFile?: string;
+  oldValueMasked?: string;
+  newValueMasked?: string;
+  restartRequired?: boolean;
+  backupFileName?: string;
+};
+
+/** Paged audit history result from {@code GET /services/configcatalog/audit} (#9190). */
+export type ConfigurationCatalogAuditPage = {
+  entries: ConfigurationCatalogAuditEntry[];
+  total: number;
+  offset: number;
+  limit: number;
+};
+
+/** Filters/pagination accepted by the audit history endpoint (#9190). */
+export type ConfigurationCatalogAuditFilters = {
+  key?: string;
+  actor?: string;
+  sourceFile?: string;
+  since?: string;
+  until?: string;
+  offset?: number;
+  limit?: number;
+};
+
 /** Export-shaped import payload: entries carry the proposed value in {@code currentValue}. */
 export type ConfigurationCatalogImportPayload = {
   schemaVersion?: string;
@@ -622,6 +664,119 @@ export async function updateConfigurationCatalogEntry(
       throw new ConfigurationCatalogNotFoundError();
     }
     return entry;
+  } catch (err) {
+    rethrowMapped(err);
+  }
+}
+
+/** Coerce one wire audit record (never throws on junk; tolerates CXF root wrapping). */
+export function asConfigurationCatalogAuditEntry(
+  value: unknown,
+): ConfigurationCatalogAuditEntry | undefined {
+  const rec = asRecord(value);
+  if (!rec) {
+    return undefined;
+  }
+  const inner =
+    asRecord(rec.ConfigurationCatalogAuditEntry) ??
+    asRecord(rec.configurationCatalogAuditEntry);
+  const body = inner ?? rec;
+  const entry: ConfigurationCatalogAuditEntry = {
+    key: textField(body.key),
+    action: textField(body.action),
+    actor: textField(body.actor),
+    timestamp: textField(body.timestamp),
+    sourceFile: textField(body.sourceFile),
+    oldValueMasked: textField(body.oldValueMasked),
+    newValueMasked: textField(body.newValueMasked),
+    restartRequired: boolField(body.restartRequired),
+    backupFileName: textField(body.backupFileName),
+  };
+  // A lone unrelated object must not become a phantom audit row.
+  return entry.key || entry.action || entry.timestamp ? entry : undefined;
+}
+
+/**
+ * Coerce an audit history wire payload to a page (never throws on junk). Tolerates the CXF/Jackson
+ * root wrap ({@code ConfigurationCatalogAuditPage}), a bare entries array, and missing pagination
+ * metadata.
+ */
+export function asConfigurationCatalogAuditPage(
+  value: unknown,
+): ConfigurationCatalogAuditPage {
+  if (Array.isArray(value)) {
+    const entries = value
+      .map(asConfigurationCatalogAuditEntry)
+      .filter((e): e is ConfigurationCatalogAuditEntry => e != null);
+    return { entries, total: entries.length, offset: 0, limit: entries.length };
+  }
+  const rec = asRecord(value);
+  const inner =
+    (rec &&
+      (asRecord(rec.ConfigurationCatalogAuditPage) ??
+        asRecord(rec.configurationCatalogAuditPage))) ??
+    rec;
+  let rawEntries: unknown[] = [];
+  if (inner) {
+    const entriesValue = inner.entries ?? inner.items ?? inner.audit;
+    if (Array.isArray(entriesValue)) {
+      rawEntries = entriesValue;
+    } else if (entriesValue != null && typeof entriesValue === "object") {
+      rawEntries = [entriesValue];
+    }
+  }
+  const entries = rawEntries
+    .map(asConfigurationCatalogAuditEntry)
+    .filter((e): e is ConfigurationCatalogAuditEntry => e != null);
+  const page = inner && !Array.isArray(inner) ? inner : undefined;
+  const total = (page && numberField(page.total)) ?? entries.length;
+  const offset = (page && numberField(page.offset)) ?? 0;
+  const limit = (page && numberField(page.limit)) ?? entries.length;
+  return { entries, total, offset, limit };
+}
+
+/**
+ * Durable configuration change audit history (#9190):
+ * {@code GET /services/configcatalog/audit?key=&actor=&sourceFile=&since=&until=&offset=&limit=}.
+ * Admin required server-side (403 → {@link ConfigurationCatalogForbiddenError}); malformed
+ * since/until instants are 400 (→ {@link ConfigurationCatalogValidationError}). Entries are
+ * newest first with masked old/new values; the page carries total/offset/limit for pagination.
+ */
+export async function listConfigurationCatalogAudit(
+  filters: ConfigurationCatalogAuditFilters = {},
+): Promise<ConfigurationCatalogAuditPage> {
+  const params = new URLSearchParams();
+  const key = filters.key?.trim();
+  if (key) {
+    params.set("key", key);
+  }
+  const actor = filters.actor?.trim();
+  if (actor) {
+    params.set("actor", actor);
+  }
+  const sourceFile = filters.sourceFile?.trim();
+  if (sourceFile) {
+    params.set("sourceFile", sourceFile);
+  }
+  const since = filters.since?.trim();
+  if (since) {
+    params.set("since", since);
+  }
+  const until = filters.until?.trim();
+  if (until) {
+    params.set("until", until);
+  }
+  if (filters.offset != null && Number.isFinite(filters.offset)) {
+    params.set("offset", String(Math.max(0, Math.trunc(filters.offset))));
+  }
+  if (filters.limit != null && Number.isFinite(filters.limit)) {
+    params.set("limit", String(Math.max(1, Math.trunc(filters.limit))));
+  }
+  const suffix = params.toString();
+  const url = `${PATHS.CONFIG_CATALOG}/audit${suffix ? `?${suffix}` : ""}`;
+  try {
+    const payload = await get<unknown>(url);
+    return asConfigurationCatalogAuditPage(payload);
   } catch (err) {
     rethrowMapped(err);
   }

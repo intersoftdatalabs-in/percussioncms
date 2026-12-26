@@ -24,10 +24,13 @@ import {
   getConfigurationCatalogEntry,
   importConfigurationCatalog,
   listConfigurationCatalog,
+  listConfigurationCatalogAudit,
   listConfigurationCatalogHistory,
   parseConfigurationCatalogImportJson,
   rollbackConfigurationCatalogEntry,
   updateConfigurationCatalogEntry,
+  type ConfigurationCatalogAuditEntry,
+  type ConfigurationCatalogAuditPage,
   type ConfigurationCatalogEntry,
   type ConfigurationCatalogHistoryEntry,
   type ConfigurationCatalogImportResult,
@@ -57,6 +60,9 @@ const CATEGORIES = [
 ] as const;
 
 const VISIBILITY_OPTIONS = ["", "ADMIN", "DEVELOPER"] as const;
+
+/** Audit history page size (#9190): matches a compact drawer page; server clamps its own limit. */
+const AUDIT_PAGE_SIZE = 25;
 
 /** Human label for a visibility value; unknown/absent values render as-is (or "Not set"). */
 function visibilityLabel(visibility: string | undefined): string {
@@ -203,6 +209,21 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [importConfirming, setImportConfirming] = useState(false);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [pendingRestartKeys, setPendingRestartKeys] = useState<string[]>([]);
+  // Audit history drawer (#9190): durable change trail, Admin-only server-side.
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [auditKeyFilter, setAuditKeyFilter] = useState("");
+  const [auditActorFilter, setAuditActorFilter] = useState("");
+  const [auditSourceFilter, setAuditSourceFilter] = useState("");
+  const [auditSinceFilter, setAuditSinceFilter] = useState("");
+  const [auditUntilFilter, setAuditUntilFilter] = useState("");
+  const [auditEntries, setAuditEntries] = useState<ConfigurationCatalogAuditEntry[]>([]);
+  const [auditPage, setAuditPage] = useState<ConfigurationCatalogAuditPage | null>(null);
+  const [auditOffset, setAuditOffset] = useState(0);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  // Audit-load generation (#9190 race guard, mirrors historyLoadGen): a stale/late response
+  // from a previous filter or pagination request must never overwrite the current page.
+  const auditLoadGen = useRef(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -390,6 +411,70 @@ export const ConfigurationCatalogSection: React.FC = () => {
       void loadHistoryFor(selected.key);
     }
   }, [historyOpen, selected, loadHistoryFor, detailLoading]);
+
+  // Audit history load (#9190): Admin-only server-side; failures surface inline in the audit
+  // panel and never blank the browsable catalog. Filters/pagination go to the server.
+  const loadAuditPage = useCallback(
+    async (offset: number) => {
+      const gen = ++auditLoadGen.current;
+      setAuditLoading(true);
+      setAuditError(null);
+      try {
+        const page = await listConfigurationCatalogAudit({
+          key: auditKeyFilter,
+          actor: auditActorFilter,
+          sourceFile: auditSourceFilter,
+          since: auditSinceFilter,
+          until: auditUntilFilter,
+          offset,
+          limit: AUDIT_PAGE_SIZE,
+        });
+        if (gen !== auditLoadGen.current) {
+          return;
+        }
+        setAuditPage(page);
+        setAuditOffset(page.offset ?? offset);
+        setAuditEntries(page.entries ?? []);
+      } catch (err) {
+        if (gen !== auditLoadGen.current) {
+          return;
+        }
+        if (isSessionRedirectError(err)) {
+          return;
+        }
+        setAuditEntries([]);
+        setAuditPage(null);
+        if (err instanceof ConfigurationCatalogForbiddenError) {
+          setAuditError(message(ADMIN_MSG.CONFIG_AUDIT_FORBIDDEN));
+        } else {
+          setAuditError(formatApiError(err, message(ADMIN_MSG.CONFIG_AUDIT_ERROR)));
+        }
+      } finally {
+        if (gen === auditLoadGen.current) {
+          setAuditLoading(false);
+        }
+      }
+    },
+    [
+      auditKeyFilter,
+      auditActorFilter,
+      auditSourceFilter,
+      auditSinceFilter,
+      auditUntilFilter,
+    ],
+  );
+
+  const toggleAudit = useCallback(() => {
+    if (auditOpen) {
+      auditLoadGen.current += 1;
+      setAuditOpen(false);
+      setAuditLoading(false);
+      setAuditError(null);
+      return;
+    }
+    setAuditOpen(true);
+    void loadAuditPage(0);
+  }, [auditOpen, loadAuditPage]);
 
   const saveEdit = useCallback(
     async (e: React.FormEvent) => {
@@ -833,6 +918,15 @@ export const ConfigurationCatalogSection: React.FC = () => {
         >
           {message(ADMIN_MSG.CONFIG_IMPORT)}
         </button>
+        <button
+          type="button"
+          data-testid="config-audit-button"
+          style={buttonStyle}
+          aria-expanded={auditOpen}
+          onClick={toggleAudit}
+        >
+          {message(ADMIN_MSG.CONFIG_AUDIT)}
+        </button>
       </form>
 
       {importOpen && (
@@ -1042,6 +1136,231 @@ export const ConfigurationCatalogSection: React.FC = () => {
                 </p>
               )}
             </>
+          )}
+        </section>
+      )}
+
+      {auditOpen && (
+        <section
+          aria-labelledby="config-audit-heading"
+          data-testid="config-audit-panel"
+          style={{
+            marginBottom: 12,
+            border: "1px solid #e2e8f0",
+            borderRadius: 8,
+            padding: 12,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <h3 id="config-audit-heading" style={{ margin: 0 }}>
+              {message(ADMIN_MSG.CONFIG_AUDIT_TITLE)}
+            </h3>
+            <button
+              type="button"
+              data-testid="config-audit-close"
+              style={buttonStyle}
+              disabled={auditLoading}
+              onClick={toggleAudit}
+            >
+              {message(ADMIN_MSG.CONFIG_AUDIT_CLOSE)}
+            </button>
+          </div>
+          <p style={{ color: "#475569" }}>{message(ADMIN_MSG.CONFIG_AUDIT_HINT)}</p>
+          <form
+            data-testid="config-audit-filters"
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 8,
+              alignItems: "end",
+              marginBottom: 8,
+            }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void loadAuditPage(0);
+            }}
+          >
+            <div>
+              <label htmlFor="perc-config-audit-key" style={{ display: "block", fontSize: 12 }}>
+                {message(ADMIN_MSG.CONFIG_AUDIT_KEY_LABEL)}
+              </label>
+              <input
+                id="perc-config-audit-key"
+                data-testid="config-audit-filter-key"
+                style={inputStyle}
+                value={auditKeyFilter}
+                onChange={(e) => setAuditKeyFilter(e.target.value)}
+                autoComplete="off"
+                disabled={auditLoading}
+              />
+            </div>
+            <div>
+              <label htmlFor="perc-config-audit-actor" style={{ display: "block", fontSize: 12 }}>
+                {message(ADMIN_MSG.CONFIG_AUDIT_ACTOR_LABEL)}
+              </label>
+              <input
+                id="perc-config-audit-actor"
+                data-testid="config-audit-filter-actor"
+                style={inputStyle}
+                value={auditActorFilter}
+                onChange={(e) => setAuditActorFilter(e.target.value)}
+                autoComplete="off"
+                disabled={auditLoading}
+              />
+            </div>
+            <div>
+              <label htmlFor="perc-config-audit-source" style={{ display: "block", fontSize: 12 }}>
+                {message(ADMIN_MSG.CONFIG_AUDIT_SOURCE_LABEL)}
+              </label>
+              <select
+                id="perc-config-audit-source"
+                data-testid="config-audit-filter-source"
+                style={inputStyle}
+                value={auditSourceFilter}
+                onChange={(e) => setAuditSourceFilter(e.target.value)}
+                disabled={auditLoading}
+              >
+                <option value="">{message(ADMIN_MSG.CONFIG_SOURCE_ALL)}</option>
+                {SOURCE_FILES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="perc-config-audit-since" style={{ display: "block", fontSize: 12 }}>
+                {message(ADMIN_MSG.CONFIG_AUDIT_SINCE_LABEL)}
+              </label>
+              <input
+                id="perc-config-audit-since"
+                data-testid="config-audit-filter-since"
+                style={inputStyle}
+                value={auditSinceFilter}
+                onChange={(e) => setAuditSinceFilter(e.target.value)}
+                placeholder="2026-01-01T00:00:00Z"
+                autoComplete="off"
+                disabled={auditLoading}
+              />
+            </div>
+            <div>
+              <label htmlFor="perc-config-audit-until" style={{ display: "block", fontSize: 12 }}>
+                {message(ADMIN_MSG.CONFIG_AUDIT_UNTIL_LABEL)}
+              </label>
+              <input
+                id="perc-config-audit-until"
+                data-testid="config-audit-filter-until"
+                style={inputStyle}
+                value={auditUntilFilter}
+                onChange={(e) => setAuditUntilFilter(e.target.value)}
+                placeholder="2026-12-31T23:59:59Z"
+                autoComplete="off"
+                disabled={auditLoading}
+              />
+            </div>
+            <button
+              type="submit"
+              data-testid="config-audit-apply"
+              style={buttonStyle}
+              disabled={auditLoading}
+            >
+              {message(ADMIN_MSG.CONFIG_AUDIT_APPLY)}
+            </button>
+          </form>
+          {auditLoading && (
+            <p data-testid="config-audit-loading" style={{ color: "#475569" }}>
+              {message(ADMIN_MSG.CONFIG_AUDIT_LOADING)}
+            </p>
+          )}
+          {auditError && (
+            <p role="alert" data-testid="config-audit-error" style={{ color: "#b91c1c" }}>
+              {auditError}
+            </p>
+          )}
+          {!auditLoading && !auditError && auditEntries.length === 0 && (
+            <p data-testid="config-audit-empty" style={{ color: "#475569" }}>
+              {message(ADMIN_MSG.CONFIG_AUDIT_EMPTY)}
+            </p>
+          )}
+          {!auditError && auditEntries.length > 0 && (
+            <SimpleCatalogTable
+              tableTestId="config-audit-table"
+              rowTestId="config-audit-row"
+              columns={[
+                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_TIMESTAMP), style: thStyle },
+                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_KEY), style: thStyle },
+                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_ACTION), style: thStyle },
+                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_ACTOR), style: thStyle },
+                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_SOURCE), style: thStyle },
+                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_BEFORE), style: thStyle },
+                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_AFTER), style: thStyle },
+                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_BACKUP), style: thStyle },
+              ]}
+              rows={auditEntries.map((entry, index): SimpleCatalogRow => {
+                const rowId = `${entry.key ?? "audit"}-${index}`;
+                return {
+                  key: `${rowId}-${entry.timestamp ?? ""}`,
+                  testId: `config-audit-row-${rowId}`,
+                  cells: [
+                    { style: tdStyle, content: entry.timestamp ?? "" },
+                    { style: tdStyle, content: entry.key ?? "" },
+                    { style: tdStyle, content: entry.action ?? "" },
+                    { style: tdStyle, content: entry.actor ?? "" },
+                    { style: tdStyle, content: entry.sourceFile ?? "" },
+                    {
+                      style: tdStyle,
+                      testId: `config-audit-before-${rowId}`,
+                      content: entry.oldValueMasked ?? message(ADMIN_MSG.CONFIG_NOT_SET),
+                    },
+                    {
+                      style: tdStyle,
+                      testId: `config-audit-after-${rowId}`,
+                      content: entry.newValueMasked ?? message(ADMIN_MSG.CONFIG_NOT_SET),
+                    },
+                    { style: tdStyle, content: entry.backupFileName ?? "" },
+                  ],
+                };
+              })}
+            />
+          )}
+          {auditPage && !auditError && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+              <button
+                type="button"
+                data-testid="config-audit-prev"
+                style={buttonStyle}
+                disabled={auditLoading || auditOffset <= 0}
+                onClick={() => void loadAuditPage(Math.max(0, auditOffset - AUDIT_PAGE_SIZE))}
+              >
+                {message(ADMIN_MSG.CONFIG_AUDIT_PREV)}
+              </button>
+              <span data-testid="config-audit-summary" style={{ color: "#475569", fontSize: 12 }}>
+                {message(ADMIN_MSG.CONFIG_AUDIT_SUMMARY, [
+                  auditEntries.length > 0 ? auditOffset + 1 : 0,
+                  auditEntries.length > 0 ? auditOffset + auditEntries.length : 0,
+                  auditPage.total,
+                ])}
+              </span>
+              <button
+                type="button"
+                data-testid="config-audit-next"
+                style={buttonStyle}
+                disabled={
+                  auditLoading ||
+                  auditPage == null ||
+                  auditOffset + AUDIT_PAGE_SIZE >= auditPage.total
+                }
+                onClick={() => void loadAuditPage(auditOffset + AUDIT_PAGE_SIZE)}
+              >
+                {message(ADMIN_MSG.CONFIG_AUDIT_NEXT)}
+              </button>
+            </div>
           )}
         </section>
       )}
