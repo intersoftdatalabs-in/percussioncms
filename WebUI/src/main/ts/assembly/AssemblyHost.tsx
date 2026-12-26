@@ -2186,11 +2186,12 @@ export function AssemblyHost({
 
   /**
    * Post-schedule state refresh (#9196): {@code setitemdates} auto-approves
-   * the item, which can check it in and advance its workflow state
-   * ({@code PSItemService.setItemDates -> performApproveTransition}). Refresh
-   * the workflow transitions and checkout owner from the server while leaving
-   * the unsaved field/metadata draft untouched — only the checkout owner is
-   * merged into the existing field payload, never the field values.
+   * the item, which can check it in and advance its workflow state and
+   * revision ({@code PSItemService.setItemDates -> performApproveTransition}).
+   * Refresh the workflow transitions, checkout owner and tip revision token
+   * from the server while leaving the unsaved field/metadata draft untouched —
+   * only {@code checkoutUser}/{@code revision} are merged into the existing
+   * field payload, never the field values.
    */
   const refreshWorkflowAndCheckout = useCallback(
     async (itemId: string, isCurrentItem: () => boolean): Promise<void> => {
@@ -2212,7 +2213,13 @@ export function AssemblyHost({
         setFieldPayload((prev) =>
           prev == null
             ? refreshed
-            : { ...prev, checkoutUser: refreshed.checkoutUser },
+            : {
+                ...prev,
+                checkoutUser: refreshed.checkoutUser,
+                ...(refreshed.revision != null
+                  ? { revision: refreshed.revision }
+                  : {}),
+              },
         );
         setLockInfo((prev) =>
           prev == null

@@ -426,6 +426,65 @@ describe("AssemblyHost scheduled transitions chrome (#9196)", () => {
     expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
   });
 
+  it("merges the refreshed tip revision so a Content save after scheduling uses the new token", async () => {
+    let stored = { ...STORED };
+    const loadScheduleDates = vi.fn(async () => ({ ...stored }));
+    const saveScheduleDates = vi.fn(async (dates) => {
+      stored = { ...dates };
+    });
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(pageFields)
+      .mockResolvedValue({ ...pageFields, checkoutUser: "", revision: 5 });
+    const saveFields = vi.fn((_id: string, payload: ItemEditorFields) =>
+      Promise.resolve({ ...payload, revision: 6 }),
+    );
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadScheduleDates,
+        saveScheduleDates,
+        loadFields,
+        saveFields,
+      }),
+    );
+    await awaitTitleField();
+    await openTransitionsPanel();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-scheduled-transitions-set"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-metadata-toggle"));
+    fireEvent.click(screen.getByTestId("editor-metadata-group-toggle-seo"));
+    fireEvent.change(screen.getByTestId("assembly-metadata-field-page_title"), {
+      target: { value: "Edited after scheduling" },
+    });
+    fireEvent.click(screen.getByTestId("editor-scheduled-transitions-set"));
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-schedule-dialog")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("explorer-schedule-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-schedule-done")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("assembly-field-save"));
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalled();
+    });
+    const body = saveFields.mock.calls[0]?.[1] as ItemEditorFields;
+    expect(body.revision).toBe(5);
+    expect(
+      body.fields.find((field) => field.name === "page_title")?.value,
+    ).toBe("Edited after scheduling");
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-field-notice").textContent).toMatch(
+        /saved/i,
+      );
+    });
+  });
+
   it("keeps the schedule dialog open on a save refusal and sends nothing on cancel", async () => {
     const saveScheduleDates = vi
       .fn()
