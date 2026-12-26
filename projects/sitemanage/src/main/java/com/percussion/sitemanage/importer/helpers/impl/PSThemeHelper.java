@@ -25,6 +25,7 @@ import com.percussion.sitemanage.importer.IPSSiteImportLogger.PSLogEntryType;
 import com.percussion.theme.data.PSThemeSummary;
 import com.percussion.theme.service.IPSThemeService;
 import java.io.File;
+import java.nio.file.Path;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,7 +76,7 @@ public class PSThemeHelper extends PSImportHelper {
     try {
       var newSiteName = processName(context.getSite().map(s -> s.getName()).orElse(""));
       newThemeSummary = themeService.createFromDefault(newSiteName);
-      logger.appendLogMessage(
+      appendLogMessage(
           PSLogEntryType.STATUS,
           helperCategory + " - " + themeCreationCategory,
           "Create theme: " + newThemeSummary.getName());
@@ -84,7 +85,7 @@ public class PSThemeHelper extends PSImportHelper {
       context.setThemesRootDirectory(themesRootDirectory);
     } catch (Exception e) {
       log.info("PSCreateThemeHelper: Couldn't create theme.");
-      logger.appendLogMessage(
+      appendLogMessage(
           PSLogEntryType.ERROR,
           helperCategory + " - " + themeCreationCategory,
           "Couldn't create theme folder.");
@@ -98,8 +99,32 @@ public class PSThemeHelper extends PSImportHelper {
 
   @Override
   public void rollback(PSPageContent pageContent, PSSiteImportCtx context) {
+    // Rollback can run before process(), so capture the logger from the context when absent.
+    if (logger == null && context != null) {
+      try {
+        logger = context.getLogger();
+      } catch (IllegalStateException e) {
+        log.debug("PSCreateThemeHelper: No site import logger available during rollback.");
+      }
+    }
     // if we created a theme we need to delete it
     context.getThemeSummary().ifPresent(ts -> deleteTheme(ts.getName()));
+  }
+
+  /**
+   * Appends a site-import log entry when a logger is available. Logging must never prevent theme
+   * cleanup, so a missing or failing logger is tolerated.
+   */
+  private void appendLogMessage(PSLogEntryType type, String category, String message) {
+    if (logger == null) {
+      log.debug("PSThemeHelper: {} - {}: {}", category, type, message);
+      return;
+    }
+    try {
+      logger.appendLogMessage(type, category, message);
+    } catch (RuntimeException e) {
+      log.warn("PSThemeHelper: Couldn't append site import log entry for {}.", category, e);
+    }
   }
 
   /**
@@ -110,24 +135,22 @@ public class PSThemeHelper extends PSImportHelper {
    * @param newSiteName the name of the new theme (using the original site name), never null
    */
   protected void renameBasicFiles(String newThemeName, String newSiteName) {
-    var newThemeRoot = themesRootDirectory + "/" + newThemeName;
-    var oldCSSfile = new File(newThemeRoot, "theme.css");
-    var newCSSfile = new File(newThemeRoot, newSiteName + ".css");
-    var oldImagefile = new File(newThemeRoot, "theme.png");
-    var newImagefile = new File(newThemeRoot, newSiteName + ".png");
+    var newThemeRoot = Path.of(themesRootDirectory, newThemeName);
+    var oldCSSfile = newThemeRoot.resolve("theme.css").toFile();
+    var newCSSfile = newThemeRoot.resolve(newSiteName + ".css").toFile();
+    var oldImagefile = newThemeRoot.resolve("theme.png").toFile();
+    var newImagefile = newThemeRoot.resolve(newSiteName + ".png").toFile();
 
-    logger.appendLogMessage(
-        PSLogEntryType.STATUS,
-        helperCategory + " - " + fileRenamingCategory,
-        "Renaming theme files");
+    appendLogMessage(
+        PSLogEntryType.STATUS, helperCategory + " - " + fileRenamingCategory, "Renaming theme files");
     if (!oldCSSfile.renameTo(newCSSfile)) {
-      logger.appendLogMessage(
+      appendLogMessage(
           PSLogEntryType.ERROR,
           helperCategory + " - " + fileRenamingCategory,
           "Couldn't rename file: " + oldCSSfile);
     }
     if (!oldImagefile.renameTo(newImagefile)) {
-      logger.appendLogMessage(
+      appendLogMessage(
           PSLogEntryType.ERROR,
           helperCategory + " - " + fileRenamingCategory,
           "Couldn't rename file: " + oldImagefile);
@@ -150,16 +173,17 @@ public class PSThemeHelper extends PSImportHelper {
    * @param newThemeName the name of the new theme (with collision detected and avoided), never null
    */
   protected void deleteTheme(String newThemeName) {
+    appendLogMessage(
+        PSLogEntryType.STATUS,
+        helperCategory + " - " + themeDeletionCategory,
+        "Delete new theme: " + newThemeName);
     try {
-      logger.appendLogMessage(
-          PSLogEntryType.STATUS,
-          helperCategory + " - " + themeDeletionCategory,
-          "Delete new theme: " + newThemeName);
       themeService.delete(newThemeName);
     } catch (Exception e) {
       log.info(
           "PSCreateThemeHelper: Couldn't delete theme template. The theme might not have been"
-              + " created");
+              + " created",
+          e);
     }
   }
 
