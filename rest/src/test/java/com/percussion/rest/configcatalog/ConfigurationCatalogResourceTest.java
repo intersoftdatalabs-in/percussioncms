@@ -135,6 +135,31 @@ public class ConfigurationCatalogResourceTest {
   }
 
   @Test
+  public void pendingRestartMetadataPassesThroughUnchanged() {
+    // Durable pending-restart metadata (#9189): the resource must not drop or alter the
+    // adaptor-stamped actor/timestamp fields on list or update responses.
+    ConfigurationCatalogEntry expected = entry("bindPort");
+    expected.setRestartRequired(true);
+    expected.setPendingRestart(true);
+    expected.setChangedBy("adminUser");
+    expected.setChangedAt("2026-01-01T10:00:00Z");
+    expected.setRestartRequiredSince("2026-01-01T10:00:00Z");
+    when(adaptor.listEntries(null, null, null)).thenReturn(List.of(expected));
+    when(adaptor.updateValue("bindPort", "8080")).thenReturn(expected);
+
+    ConfigurationCatalogEntry listed = resource.listEntries(null, null, null).get(0);
+    assertEquals("adminUser", listed.getChangedBy());
+    assertEquals("2026-01-01T10:00:00Z", listed.getChangedAt());
+    assertEquals("2026-01-01T10:00:00Z", listed.getRestartRequiredSince());
+
+    ConfigurationCatalogEntry updated =
+        resource.updateEntry("bindPort", new ConfigurationValueUpdate("8080"));
+    assertEquals("adminUser", updated.getChangedBy());
+    assertEquals("2026-01-01T10:00:00Z", updated.getChangedAt());
+    assertEquals("2026-01-01T10:00:00Z", updated.getRestartRequiredSince());
+  }
+
+  @Test
   public void updateNullBodyIs400() {
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> resource.updateEntry("bindPort", null));

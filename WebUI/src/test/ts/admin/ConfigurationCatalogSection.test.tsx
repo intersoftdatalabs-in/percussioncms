@@ -207,6 +207,75 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.getByTestId("config-current-bindPort").textContent).toContain("9090");
   });
 
+  it("durable pending-restart actor and timestamp render in banner, row, and detail (#9189)", async () => {
+    const pendingPort = {
+      ...PORT,
+      pendingRestart: true,
+      changedBy: "adminUser",
+      changedAt: "2026-01-01T10:00:00Z",
+      restartRequiredSince: "2026-01-01T10:00:00Z",
+    };
+    mockedList.mockResolvedValue([pendingPort]);
+    mockedGet.mockResolvedValue(pendingPort);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    // Banner carries the key plus the durable detail line (actor + timestamp, no value echo).
+    const banner = screen.getByTestId("config-pending-restart-banner");
+    expect(banner.textContent).toContain("bindPort");
+    expect(screen.getByTestId("config-pending-restart-detail-bindPort").textContent).toContain(
+      "adminUser",
+    );
+    expect(screen.getByTestId("config-pending-restart-detail-bindPort").textContent).toContain(
+      "2026-01-01T10:00:00Z",
+    );
+    // Row pending cell carries the same detail.
+    expect(screen.getByTestId("config-pending-detail-bindPort").textContent).toContain(
+      "adminUser",
+    );
+    expect(screen.getByTestId("config-pending-detail-bindPort").textContent).toContain(
+      "2026-01-01T10:00:00Z",
+    );
+    expect(screen.getByTestId("config-pending-bindPort").textContent).toMatch(/Pending restart/);
+
+    // Detail panel carries it too.
+    fireEvent.click(screen.getByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    expect(screen.getByTestId("config-detail-pending-detail").textContent).toContain("adminUser");
+    expect(screen.getByTestId("config-detail-pending-detail").textContent).toContain(
+      "2026-01-01T10:00:00Z",
+    );
+  });
+
+  it("saving a restart-required edit shows the server-returned pending detail (#9189)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedUpdate.mockResolvedValue({
+      ...PORT,
+      currentValue: "9090",
+      pendingRestart: true,
+      changedBy: "makerAdmin",
+      changedAt: "2026-01-02T08:30:00Z",
+      restartRequiredSince: "2026-01-02T08:30:00Z",
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "9090" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("9090"),
+    );
+    expect(screen.getByTestId("config-detail-pending-detail").textContent).toContain("makerAdmin");
+    expect(screen.getByTestId("config-detail-pending-detail").textContent).toContain(
+      "2026-01-02T08:30:00Z",
+    );
+    expect(screen.getByTestId("config-pending-detail-bindPort").textContent).toContain(
+      "makerAdmin",
+    );
+  });
+
   it("server validation error (400) surfaces inline and the detail value is unchanged", async () => {
     mockedList.mockResolvedValue([PORT]);
     mockedGet.mockResolvedValue(PORT);

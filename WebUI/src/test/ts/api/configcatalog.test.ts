@@ -116,6 +116,25 @@ describe("configcatalog api", () => {
     expect(asConfigurationCatalogEntry({ key: "bindPort" })?.readOnly).toBeUndefined();
   });
 
+  it("pending-restart metadata is coerced from the wire (#9189)", () => {
+    const entry = asConfigurationCatalogEntry({
+      ...PORT_ENTRY,
+      pendingRestart: true,
+      changedBy: "adminUser",
+      changedAt: "2026-01-01T10:00:00Z",
+      restartRequiredSince: "2026-01-01T10:00:00Z",
+    });
+    expect(entry?.pendingRestart).toBe(true);
+    expect(entry?.changedBy).toBe("adminUser");
+    expect(entry?.changedAt).toBe("2026-01-01T10:00:00Z");
+    expect(entry?.restartRequiredSince).toBe("2026-01-01T10:00:00Z");
+    // Older payloads without the metadata coerce to undefined, never junk.
+    const legacy = asConfigurationCatalogEntry({ key: "bindPort", pendingRestart: true });
+    expect(legacy?.changedBy).toBeUndefined();
+    expect(legacy?.changedAt).toBeUndefined();
+    expect(legacy?.restartRequiredSince).toBeUndefined();
+  });
+
   it("secret values are re-masked client-side even if the wire carried a raw value", () => {
     const entry = asConfigurationCatalogEntry({
       key: "auth.mail.password",
@@ -171,12 +190,25 @@ describe("configcatalog api", () => {
 
   it("update PUTs {value} to the encoded key URL and coerces pendingRestart", async () => {
     const fetchMock = vi.fn(async () =>
-      jsonResponse({ ...PORT_ENTRY, currentValue: "8080", pendingRestart: true }, 200),
+      jsonResponse(
+        {
+          ...PORT_ENTRY,
+          currentValue: "8080",
+          pendingRestart: true,
+          changedBy: "adminUser",
+          changedAt: "2026-01-01T10:00:00Z",
+          restartRequiredSince: "2026-01-01T10:00:00Z",
+        },
+        200,
+      ),
     );
     vi.stubGlobal("fetch", fetchMock);
     const entry = await updateConfigurationCatalogEntry("bindPort", "8080");
     expect(entry.currentValue).toBe("8080");
     expect(entry.pendingRestart).toBe(true);
+    expect(entry.changedBy).toBe("adminUser");
+    expect(entry.changedAt).toBe("2026-01-01T10:00:00Z");
+    expect(entry.restartRequiredSince).toBe("2026-01-01T10:00:00Z");
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toContain("/configcatalog/bindPort");
     expect(init.method).toBe("PUT");

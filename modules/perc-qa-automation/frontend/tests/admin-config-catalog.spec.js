@@ -1595,6 +1595,70 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     expect([403, 404]).toContain(result.status);
   });
 
+  test("durable pending-restart actor and timestamp render in banner, row, and detail (#9189)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: one restart-required entry carrying durable pending-restart
+    // metadata (changedBy/changedAt/restartRequiredSince, #9189). The banner, the row cell,
+    // and the detail panel must all show actor + timestamp — metadata only, no value echo.
+    const pendingEntry = {
+      ...PORT_ENTRY,
+      currentValue: "8080",
+      modifiedFromDefault: true,
+      pendingRestart: true,
+      changedBy: "adminUser",
+      changedAt: "2026-01-01T10:00:00Z",
+      restartRequiredSince: "2026-01-01T10:00:00Z",
+    };
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const url = route.request().url();
+      const payload = url.includes("/configcatalog/bindPort")
+        ? { ...pendingEntry }
+        : [{ ...pendingEntry }];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    await expect(page.getByTestId("config-pending-restart-banner")).toContainText("bindPort", {
+      timeout: 20_000,
+    });
+    await expect(
+      page.getByTestId("config-pending-restart-detail-bindPort"),
+    ).toContainText("adminUser");
+    await expect(
+      page.getByTestId("config-pending-restart-detail-bindPort"),
+    ).toContainText("2026-01-01T10:00:00Z");
+    await expect(page.getByTestId("config-pending-detail-bindPort")).toContainText("adminUser");
+    await expect(page.getByTestId("config-pending-detail-bindPort")).toContainText(
+      "2026-01-01T10:00:00Z",
+    );
+
+    await page.getByTestId("config-inspect-bindPort").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-detail-pending-detail")).toContainText("adminUser");
+    await expect(page.getByTestId("config-detail-pending-detail")).toContainText(
+      "2026-01-01T10:00:00Z",
+    );
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9189-config-pending-restart.png",
+      ),
+    });
+  });
+
   test("non-Admin never mounts the configuration tab", async ({ page }) => {
     await loginAsEditor(page);
     await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });

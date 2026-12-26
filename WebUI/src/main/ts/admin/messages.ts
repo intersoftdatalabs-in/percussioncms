@@ -646,6 +646,8 @@ export const ADMIN_MSG = {
   CONFIG_RESTART_PENDING_BANNER:
     "perc.ui.admin.configcatalog@Restart required: edited settings marked pending-restart take full effect only after a CMS restart: {0}",
   CONFIG_PENDING_RESTART: "perc.ui.admin.configcatalog@Pending restart",
+  CONFIG_PENDING_RESTART_DETAIL:
+    "perc.ui.admin.configcatalog@Pending restart since {0} by {1}",
   CONFIG_LIVE_RELOAD: "perc.ui.admin.configcatalog@Live-reload (no restart)",
   CONFIG_VISIBILITY_LABEL: "perc.ui.admin.configcatalog@Visibility",
   CONFIG_VISIBILITY_ALL: "perc.ui.admin.configcatalog@All visibilities",

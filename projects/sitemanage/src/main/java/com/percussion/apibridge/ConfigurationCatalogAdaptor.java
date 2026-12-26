@@ -39,6 +39,8 @@ import jakarta.ws.rs.core.Response;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.net.InetAddress;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -102,6 +104,15 @@ import org.w3c.dom.NodeList;
  * ({@code rxconfig/Server/configuration-catalog-audit.jsonl}) as well as the log line, readable
  * through {@link #auditEntries} (Admin only) with key/actor/sourceFile/date filters and
  * offset/limit pagination. Dry-run imports and rejected/no-op writes are never audited.
+ *
+ * <p>Pending-restart state is durable (#9189): restart-required edits record key/actor/instant/
+ * boot/node metadata in a sidecar beside {@code server.properties} ({@link
+ * ConfigurationCatalogPendingRestartStore}) — never any configuration value — so the banner
+ * survives adaptor re-instantiation, restarts prior to a newer boot, and is visible across cluster
+ * nodes sharing the rxconfig directory. A node booting strictly after an edit made on that node
+ * auto-clears its stale records; entries from other nodes are kept until their own node restarts.
+ * Entries expose the metadata as {@code pendingRestart}/{@code changedBy}/{@code changedAt}/
+ * {@code restartRequiredSince} on the wire DTO.
  */
 @PSSiteManageBean
 @Lazy
@@ -170,8 +181,35 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   private final Supplier<String> actorSupplier;
   private final Clock clock;
   private final Supplier<ReadOnlyConfigDomains.Discovery> readOnlyDiscovery;
+  // Durable audit history (#9190, merged in #9215).
   private final ConfigurationCatalogAuditStore auditStore;
-  private final Set<String> pendingRestartKeys = ConcurrentHashMap.newKeySet();
+
+  // Durable pending-restart state (#9189): the sidecar store below supersedes the former
+  // in-memory-only pendingRestartKeys set (see ConfigurationCatalogPendingRestartStore), so
+  // that set is intentionally not retained alongside the durable records.
+  private final Supplier<Path> pendingRestartPath;
+  private final Supplier<Instant> bootTimestampSupplier;
+  private final Supplier<String> bootIdSupplier;
+  private final Supplier<String> nodeIdSupplier;
+
+  /**
+   * JVM-stable boot identity (#9189): every adaptor instance in one JVM shares the runtime MXBean
+   * start instant/name, so a re-instantiated adaptor in the same run sees edits made before it as
+   * still pending, while a real restart (new JVM) starts later than those edits and auto-clears
+   * them. Computed once, defensively — never throws during class init.
+   */
+  private static final Instant JVM_BOOT_TIMESTAMP = jvmBootTimestamp();
+
+  private static final String JVM_BOOT_ID = jvmBootId();
+
+  private static final String JVM_NODE_ID = jvmNodeId();
+
+  /** Fallback pending-restart records when no sidecar path is resolvable (unit/embedded contexts). */
+  private final Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart>
+      inMemoryPendingRestarts = new ConcurrentHashMap<>();
+
+  /** Serializes sidecar load/merge/save so one JVM never loses a disjoint concurrent edit (#9189). */
+  private final Object pendingRestartLock = new Object();
 
   /** Injected by Spring in production; unused when checkers are overridden in tests. */
   @Autowired(required = false)
@@ -235,10 +273,12 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   }
 
   /**
-   * Full seam including the durable audit log file supplier (#9190). {@code auditLogPath == null}
-   * resolves {@code rxconfig/Server/configuration-catalog-audit.jsonl} lazily at audit time;
-   * when {@code auditSink} is {@code null} the default sink both logs the masked audit line and
-   * appends the durable audit record.
+   * Full seam including the durable audit log file supplier (#9190, preserved from merged
+   * #9215). {@code auditLogPath == null} resolves
+   * {@code rxconfig/Server/configuration-catalog-audit.jsonl} lazily at audit time; when
+   * {@code auditSink} is {@code null} the default sink both logs the masked audit line and
+   * appends the durable audit record. Pending-restart arguments default to the JVM-stable
+   * boot identity via the canonical constructor below.
    */
   ConfigurationCatalogAdaptor(
       BooleanSupplier readChecker,
@@ -253,6 +293,94 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       Clock clock,
       Supplier<ReadOnlyConfigDomains.Discovery> readOnlyDiscovery,
       Supplier<Path> auditLogPath) {
+    this(
+        readChecker,
+        adminChecker,
+        propertyLookup,
+        configXmlLookup,
+        serverPropertiesPath,
+        configXmlPath,
+        liveValueUpdater,
+        auditSink,
+        actorSupplier,
+        clock,
+        readOnlyDiscovery,
+        auditLogPath,
+        null,
+        null,
+        null,
+        null);
+  }
+
+  /**
+   * Full seam including pending-restart durability (#9189): explicit sidecar path and boot
+   * identity suppliers so tests can simulate a same-boot re-instantiation (state persists) and a
+   * newer-boot restart on the same node (stale entries auto-clear). {@code null} arguments fall
+   * back to the sidecar beside {@code server.properties} and the JVM-stable boot identity.
+   * The audit log path defaults (null) via the canonical constructor below.
+   */
+  ConfigurationCatalogAdaptor(
+      BooleanSupplier readChecker,
+      BooleanSupplier adminChecker,
+      Function<String, String> propertyLookup,
+      Supplier<Map<String, String>> configXmlLookup,
+      Supplier<Path> serverPropertiesPath,
+      Supplier<Path> configXmlPath,
+      BiConsumer<String, String> liveValueUpdater,
+      Consumer<ConfigurationChangeAudit> auditSink,
+      Supplier<String> actorSupplier,
+      Clock clock,
+      Supplier<ReadOnlyConfigDomains.Discovery> readOnlyDiscovery,
+      Supplier<Path> pendingRestartPath,
+      Supplier<Instant> bootTimestampSupplier,
+      Supplier<String> bootIdSupplier,
+      Supplier<String> nodeIdSupplier) {
+    this(
+        readChecker,
+        adminChecker,
+        propertyLookup,
+        configXmlLookup,
+        serverPropertiesPath,
+        configXmlPath,
+        liveValueUpdater,
+        auditSink,
+        actorSupplier,
+        clock,
+        readOnlyDiscovery,
+        null,
+        pendingRestartPath,
+        bootTimestampSupplier,
+        bootIdSupplier,
+        nodeIdSupplier);
+  }
+
+  /**
+   * Canonical seam combining the durable audit log (#9190/#9215) and durable pending-restart
+   * (#9189/#9216) suppliers. Both preserved overloads above delegate here so neither merged
+   * behavior is lost and existing test call sites on both sides keep compiling unchanged.
+   */
+  private ConfigurationCatalogAdaptor(
+      BooleanSupplier readChecker,
+      BooleanSupplier adminChecker,
+      Function<String, String> propertyLookup,
+      Supplier<Map<String, String>> configXmlLookup,
+      Supplier<Path> serverPropertiesPath,
+      Supplier<Path> configXmlPath,
+      BiConsumer<String, String> liveValueUpdater,
+      Consumer<ConfigurationChangeAudit> auditSink,
+      Supplier<String> actorSupplier,
+      Clock clock,
+      Supplier<ReadOnlyConfigDomains.Discovery> readOnlyDiscovery,
+      Supplier<Path> auditLogPath,
+      Supplier<Path> pendingRestartPath,
+      Supplier<Instant> bootTimestampSupplier,
+      Supplier<String> bootIdSupplier,
+      Supplier<String> nodeIdSupplier) {
+    this.pendingRestartPath = pendingRestartPath;
+    this.bootTimestampSupplier =
+        bootTimestampSupplier != null ? bootTimestampSupplier : () -> JVM_BOOT_TIMESTAMP;
+    this.bootIdSupplier = bootIdSupplier != null ? bootIdSupplier : () -> JVM_BOOT_ID;
+    this.nodeIdSupplier = nodeIdSupplier != null ? nodeIdSupplier : () -> JVM_NODE_ID;
     this.readChecker = readChecker != null ? readChecker : this::isCurrentUserAdminOrDesigner;
     this.adminChecker = adminChecker != null ? adminChecker : this::isCurrentUserAdmin;
     this.propertyLookup =
@@ -334,7 +462,11 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
           ConfigurationCatalog.toEntry(
               definition, rawValue(definition, xmlValues, discovery.rawValues())));
     }
-    entries.forEach(this::enrich);
+    // One pending-restart snapshot for the whole list (#9189): a single sidecar load (with
+    // boot-stale auto-clear) instead of a load per row.
+    Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> pending =
+        effectivePendingRestarts();
+    entries.forEach(entry -> enrich(entry, pending));
     return entries;
   }
 
@@ -606,7 +738,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         boolean secret = ConfigurationCatalog.isSecret(plan.definition());
         applyLiveValue(changedKey, plan.normalizedValue());
         if (plan.definition().restartRequired()) {
-          pendingRestartKeys.add(changedKey);
+          markPendingRestart(changedKey);
         }
         audit(
             new ConfigurationChangeAudit(
@@ -747,7 +879,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     }
     applyLiveValue(key, normalized);
     if (definition.restartRequired()) {
-      pendingRestartKeys.add(key);
+      markPendingRestart(key);
     }
     audit(
         new ConfigurationChangeAudit(
@@ -985,7 +1117,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       ConfigurationCatalogFileStore.atomicWrite(target, backupBytes, preRollbackBackup);
       applyLiveValue(key, restoredRaw);
       if (definition.restartRequired()) {
-        pendingRestartKeys.add(key);
+        markPendingRestart(key);
       }
       audit(
           new ConfigurationChangeAudit(
@@ -1202,14 +1334,257 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   }
 
   private ConfigurationCatalogEntry enrich(ConfigurationCatalogEntry entry) {
+    return enrich(entry, effectivePendingRestarts());
+  }
+
+  /**
+   * Stamp durable pending-restart metadata (#9189) onto one entry. Only restart-required keys
+   * with a live record are pending; metadata is cleared (null) otherwise so stale actor/time
+   * values can never ride along on a not-pending entry. No configuration values are involved —
+   * secret entries carry the same actor/timestamp metadata and their masked value only.
+   */
+  private ConfigurationCatalogEntry enrich(
+      ConfigurationCatalogEntry entry,
+      Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> pending) {
     if (entry == null) {
       return null;
     }
-    boolean pending =
-        Boolean.TRUE.equals(entry.getRestartRequired())
-            && pendingRestartKeys.contains(entry.getKey());
-    entry.setPendingRestart(pending);
+    ConfigurationCatalogPendingRestartStore.PendingRestart record =
+        Boolean.TRUE.equals(entry.getRestartRequired()) && pending != null
+            ? pending.get(entry.getKey())
+            : null;
+    if (record == null) {
+      entry.setPendingRestart(false);
+      entry.setChangedBy(null);
+      entry.setChangedAt(null);
+      entry.setRestartRequiredSince(null);
+    } else {
+      entry.setPendingRestart(true);
+      entry.setChangedBy(StringUtils.isNotBlank(record.changedBy()) ? record.changedBy() : null);
+      String changedAt =
+          record.changedAt() != null ? record.changedAt().toString() : null;
+      entry.setChangedAt(changedAt);
+      entry.setRestartRequiredSince(changedAt);
+    }
     return entry;
+  }
+
+  /**
+   * Record one restart-required edit durably (#9189): merge into the current sidecar content
+   * (reloaded under lock so disjoint edits from cluster peers sharing the directory are not
+   * lost), stamp actor + clock instant + this node's boot/node identity, and rewrite the sidecar
+   * atomically. Metadata only — never the edited value. A sidecar write failure must not fail the
+   * already-applied configuration edit, so it degrades to the in-memory map and logs.
+   */
+  private void markPendingRestart(String key) {
+    if (StringUtils.isBlank(key)) {
+      return;
+    }
+    ConfigurationCatalogPendingRestartStore.PendingRestart record =
+        new ConfigurationCatalogPendingRestartStore.PendingRestart(
+            key,
+            actor(),
+            Instant.now(clock),
+            safeSupplierValue(bootIdSupplier),
+            safeSupplierValue(nodeIdSupplier));
+    synchronized (pendingRestartLock) {
+      Path sidecar = resolvePendingRestartPath();
+      if (sidecar == null) {
+        inMemoryPendingRestarts.put(key, record);
+        return;
+      }
+      Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> current =
+          new LinkedHashMap<>(ConfigurationCatalogPendingRestartStore.load(sidecar));
+      // Prune stale-for-this-boot records first so a post-restart edit never resurrects them.
+      current = pruneStaleForThisBoot(current);
+      current.put(key, record);
+      try {
+        ConfigurationCatalogPendingRestartStore.save(sidecar, current);
+        inMemoryPendingRestarts.clear();
+        inMemoryPendingRestarts.putAll(current);
+      } catch (IOException | RuntimeException e) {
+        log.warn(
+            "Failed to persist pending-restart state for key {} (keeping in-memory copy): {}",
+            key,
+            e.getMessage());
+        inMemoryPendingRestarts.putAll(current);
+      }
+    }
+  }
+
+  /**
+   * Current effective pending-restart records (#9189): sidecar content (or the in-memory fallback
+   * when no path resolves), minus entries made before this node's current boot. Stale entries for
+   * this node are auto-cleared and the cleared state is persisted best-effort — the restart that
+   * applies the edited files is exactly the event that makes "pending restart" false. Entries
+   * recorded on <em>other</em> nodes are kept: this node's boot says nothing about theirs.
+   * Never throws.
+   */
+  private Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart>
+      effectivePendingRestarts() {
+    synchronized (pendingRestartLock) {
+      Path sidecar = resolvePendingRestartPath();
+      Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> raw;
+      if (sidecar == null) {
+        raw = new LinkedHashMap<>(inMemoryPendingRestarts);
+      } else {
+        raw = new LinkedHashMap<>(ConfigurationCatalogPendingRestartStore.load(sidecar));
+        if (raw.isEmpty()) {
+          // An unreadable/missing sidecar in a path-resolvable context still honors edits made
+          // earlier in this JVM (e.g. the sidecar directory became unwritable after the edit).
+          raw.putAll(inMemoryPendingRestarts);
+        }
+      }
+      Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> effective =
+          pruneStaleForThisBoot(raw);
+      if (effective.size() != raw.size()) {
+        // Persist the auto-clear so it is durable across later reads/restarts (#9189).
+        inMemoryPendingRestarts.clear();
+        inMemoryPendingRestarts.putAll(effective);
+        if (sidecar != null) {
+          try {
+            ConfigurationCatalogPendingRestartStore.save(sidecar, effective);
+          } catch (IOException | RuntimeException e) {
+            log.warn(
+                "Failed to persist auto-cleared pending-restart state: {}", e.getMessage());
+          }
+        }
+      }
+      return effective;
+    }
+  }
+
+  /** Drop records whose {@code changedAt} predates this node's boot on the same node (#9189). */
+  private Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> pruneStaleForThisBoot(
+      Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> raw) {
+    Instant boot = safeBootTimestamp();
+    if (boot == null || raw == null || raw.isEmpty()) {
+      return raw == null ? Map.of() : new LinkedHashMap<>(raw);
+    }
+    String nodeId = safeSupplierValue(nodeIdSupplier);
+    String bootId = safeSupplierValue(bootIdSupplier);
+    Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> kept =
+        new LinkedHashMap<>();
+    for (ConfigurationCatalogPendingRestartStore.PendingRestart record : raw.values()) {
+      if (record != null && isStaleForThisBoot(record, boot, bootId, nodeId)) {
+        log.debug(
+            "Auto-clearing stale pending-restart entry for key {} (changedAt {} predates this"
+                + " node's boot {})",
+            record.key(),
+            record.changedAt(),
+            boot);
+        continue;
+      }
+      if (record != null) {
+        kept.put(record.key(), record);
+      }
+    }
+    return kept;
+  }
+
+  /**
+   * A record is stale for this boot when this is a <em>newer boot</em> strictly after the edit
+   * <em>and</em> the edit was made on this node. "Newer boot" is proven two ways: a different
+   * {@code bootId} with a later boot timestamp (the production restart shape — a new JVM has a
+   * new runtime name and a later start; requiring the bootId change keeps same-JVM edits from
+   * being cleared by wall-clock skew or a fixed test clock that predates the JVM start). When
+   * either bootId is blank/unknown, the boot timestamp alone decides. Unknown node ids
+   * (hostname unavailable at record or read time) count as this node — both sides fell back to
+   * the same sentinel. A different known node id is never cleared by this node's boot.
+   */
+  private boolean isStaleForThisBoot(
+      ConfigurationCatalogPendingRestartStore.PendingRestart record,
+      Instant boot,
+      String bootId,
+      String nodeId) {
+    if (record.changedAt() == null || !boot.isAfter(record.changedAt())) {
+      return false;
+    }
+    String recordBoot = StringUtils.trimToEmpty(record.bootId());
+    String currentBoot = StringUtils.trimToEmpty(bootId);
+    boolean sameBoot =
+        !recordBoot.isEmpty()
+            && !currentBoot.isEmpty()
+            && (recordBoot.equals(currentBoot)
+                || "unknown-boot".equals(recordBoot)
+                || "unknown-boot".equals(currentBoot));
+    if (sameBoot) {
+      return false;
+    }
+    String recordNode = StringUtils.trimToEmpty(record.nodeId());
+    String currentNode = StringUtils.trimToEmpty(nodeId);
+    return recordNode.isEmpty()
+        || currentNode.isEmpty()
+        || recordNode.equals(currentNode)
+        || UNKNOWN_NODE_ID.equals(recordNode)
+        || UNKNOWN_NODE_ID.equals(currentNode);
+  }
+
+  /** Sidecar path: explicit seam wins; otherwise beside {@code server.properties}. Null = memory. */
+  private Path resolvePendingRestartPath() {
+    try {
+      if (pendingRestartPath != null) {
+        return pendingRestartPath.get();
+      }
+      Path props = serverPropertiesPath.get();
+      if (props == null) {
+        return null;
+      }
+      Path parent = props.toAbsolutePath().getParent();
+      return parent != null
+          ? parent.resolve(ConfigurationCatalogPendingRestartStore.FILE_NAME)
+          : null;
+    } catch (RuntimeException e) {
+      log.debug(
+          "Unable to resolve configuration pending-restart sidecar; using in-memory state: {}",
+          e.getMessage());
+      return null;
+    }
+  }
+
+  private Instant safeBootTimestamp() {
+    try {
+      return bootTimestampSupplier.get();
+    } catch (RuntimeException e) {
+      log.debug("Unable to resolve configuration boot timestamp: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  private static String safeSupplierValue(Supplier<String> supplier) {
+    try {
+      String value = supplier != null ? supplier.get() : null;
+      return value != null ? value.trim() : "";
+    } catch (RuntimeException e) {
+      return "";
+    }
+  }
+
+  private static Instant jvmBootTimestamp() {
+    try {
+      return Instant.ofEpochMilli(ManagementFactory.getRuntimeMXBean().getStartTime());
+    } catch (RuntimeException | LinkageError e) {
+      return Instant.EPOCH;
+    }
+  }
+
+  private static String jvmBootId() {
+    try {
+      return ManagementFactory.getRuntimeMXBean().getName();
+    } catch (RuntimeException | LinkageError e) {
+      return "unknown-boot";
+    }
+  }
+
+  private static final String UNKNOWN_NODE_ID = "unknown-node";
+
+  private static String jvmNodeId() {
+    try {
+      String host = InetAddress.getLocalHost().getHostName();
+      return StringUtils.isNotBlank(host) ? host.trim() : UNKNOWN_NODE_ID;
+    } catch (Exception e) {
+      return UNKNOWN_NODE_ID;
+    }
   }
 
   private String actor() {
