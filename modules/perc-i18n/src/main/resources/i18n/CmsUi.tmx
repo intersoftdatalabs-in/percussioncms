@@ -14928,7 +14928,7 @@ Fortsätta?</seg></tuv></tu>
       <tuv xml:lang="pt"><seg>Site inválido. Selecione outro site.</seg></tuv>
       <tuv xml:lang="te"><seg>చెల్లని సైట్, దయచేసి మరొక సైట్‌ని ఎంచుకోండి.</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>站点无效，请选择其他站点。</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>站点无效，请选择其他站点。</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>站點無效，請選擇其他站點。</seg></tuv>
     <tuv xml:lang="ru"><seg>Неверный сайт, выберите другой сайт.</seg></tuv><tuv xml:lang="he"><seg>אתר לא חוקי, אנא בחר אתר אחר.</seg></tuv><tuv xml:lang="uk"><seg>Недійсний сайт, виберіть інший сайт.</seg></tuv><tuv xml:lang="lou"><seg>Envalid sit, tanpri chwazi another site.</seg></tuv><tuv xml:lang="pl"><seg>Nieprawidłowa witryna. Wybierz inną witrynę.</seg></tuv><tuv xml:lang="tr"><seg>Geçersiz site, lütfen başka bir site seçin.</seg></tuv><tuv xml:lang="nb"><seg>Ugyldig nettsted. Velg et annet nettsted.</seg></tuv><tuv xml:lang="sv"><seg>Ogiltig webbplats, välj en annan webbplats.</seg></tuv></tu>
     <tu tuid="perc.ui.perc.pub.reports@Site Publish">
       <tuv xml:lang="en-us"><seg>Site Publish</seg></tuv>
