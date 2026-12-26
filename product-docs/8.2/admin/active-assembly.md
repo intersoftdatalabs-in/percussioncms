@@ -1,7 +1,7 @@
 ---
 id: admin-active-assembly
 title: Active Assembly
-description: React Active Assembly — preview-first page assembly with Content/Layout/Style modes over one editing session, in-canvas slot selection, drag-and-drop reordering, inline field editing (including image alt text and choice fields), page metadata/SEO chrome, workflow transitions, scheduled transitions, autosave draft recovery, RichTextToolbar, preview-only mode, embedded Assembly Compare, and Publish Now
+description: React Active Assembly — preview-first page assembly with Content/Layout/Style modes over one editing session, in-canvas slot selection, drag-and-drop reordering, inline field editing (including image alt text and choice fields), inline widget-asset binary/image replacement, page metadata/SEO chrome, workflow transitions, scheduled transitions, autosave draft recovery, RichTextToolbar, preview-only mode, embedded Assembly Compare, and Publish Now
 version: "8.2"
 order: 43
 tags: [admin, active assembly, assembling, slots, ui, preview]
@@ -177,6 +177,27 @@ under the public Pages REST resource: `POST
 /rest/pages/{id}/widgets/{widgetId}/asset/detach`, and `GET
 /rest/pages/{id}/widgets/{widgetId}/asset/usage` (see
 [REST API](id:developer-rest)).
+
+#### Replace an asset binary or image inline
+
+An editable widget whose asset is an image or file asset (`percImageAsset` /
+`percFileAsset`) also shows a **Replace image** or **Replace file** control on
+its row in **Page regions**, so you can upload a replacement binary without
+leaving the visual editor:
+
+- Image assets accept image files only; any upload is capped at the server's
+  50 MB limit.
+- Picking a file uploads it immediately through the existing item binary
+  endpoint (`PUT /rest/itemmanagement/item/binary/{id}/{field}`), then reloads
+  the fresh page override document and the canvas preview so the new file
+  appears right away. Layout edits you have not saved are kept.
+- The upload control is disabled while another user holds the page checkout,
+  and permission or upload failures appear inline on the widget row without
+  changing the page.
+- If the widget uses a **shared asset**, picking a file shows the shared-asset
+  warning first instead of uploading. Choose **Replace shared asset** to
+  confirm the change for every page using it, or **Detach to local** to run
+  the existing detach workflow and edit a local copy instead.
 
 The session strip above the tabs shows **Unsaved changes** (with a count)
 or **No unsaved changes**, and keeps **Save fields** and **Cancel**

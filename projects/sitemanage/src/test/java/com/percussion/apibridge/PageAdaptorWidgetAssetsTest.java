@@ -17,6 +17,8 @@
 package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -53,6 +55,7 @@ import com.percussion.pagemanagement.service.IPSWidgetService;
 import com.percussion.pathmanagement.data.PSPathItem;
 import com.percussion.pathmanagement.service.IPSPathService;
 import com.percussion.recent.service.rest.IPSRecentService;
+import com.percussion.rest.assets.Asset;
 import com.percussion.rest.assets.IAssetAdaptor;
 import com.percussion.rest.errors.NotAuthorizedException;
 import com.percussion.rest.pages.WidgetAssetPromoteRequest;
@@ -460,5 +463,36 @@ class PageAdaptorWidgetAssetsTest {
     assertEquals(0, usage.getUsageCount());
     assertEquals(List.of(), usage.getReferencingPages());
     assertEquals(List.of(), usage.getReferencingTemplates());
+  }
+
+  @Test
+  void localWidgetAsset_carriesIdentityTypeAndScalarFields() {
+    PSAsset item = new PSAsset();
+    item.setId(LOCAL_ASSET_ID);
+    item.setName("hero.jpg");
+    item.setType("percImageAsset");
+    Map<String, Object> fields = new java.util.HashMap<>();
+    fields.put("img_filename", "hero.jpg");
+    fields.put("img_type", "image/jpeg");
+    fields.put("sys_contentid", "55");
+    fields.put("revision", "1");
+    fields.put("jcr:title", "Hero");
+    fields.put("displaytitle", "Hero image");
+    item.setFields(fields);
+
+    Asset wire = PageAdaptor.localWidgetAsset(item);
+
+    assertEquals(LOCAL_ASSET_ID, wire.getId());
+    assertEquals("hero.jpg", wire.getName());
+    assertEquals("percImageAsset", wire.getType());
+    assertNotNull(wire.getFields());
+    List<String> names = new ArrayList<>();
+    wire.getFields().forEach((field) -> names.add(field.getName()));
+    assertTrue(names.contains("img_filename"));
+    assertTrue(names.contains("img_type"));
+    assertTrue(names.contains("displaytitle"));
+    assertFalse(names.contains("sys_contentid"));
+    assertFalse(names.contains("revision"));
+    assertFalse(names.contains("jcr:title"));
   }
 }

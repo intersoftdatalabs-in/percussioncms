@@ -52,7 +52,8 @@ import org.xml.sax.InputSource;
  * perc.ui.auth*} translation units carried no non-English segment at all (#9017 later backfilled
  * the 18 unified-session assembly keys from #9014, taking the assembly count to 139, and #9048
  * backfilled the 25 #8967 layout/style/region override keys, taking it to 164; #8969 added the
- * 23 widget-asset scope keys, taking it to 187). This test pins the
+ * 23 widget-asset scope keys, taking it to 187; #9197 added the 10 inline
+ * widget-asset binary/image upload keys, taking it to 197). This test pins the
  * #8833 backfill: every TU in scope must ship a non-blank segment for {@code en-us} and for each
  * of the 21 ship-matrix non-en locales (same {@code REQUIRED_NON_EN_LOCALES} contract as {@code
  * PSDesignMessagesTmxParityTest}), with message placeholders ({@code {0}}, {@code {1}})
@@ -99,7 +100,8 @@ public class PSAssemblyAuthMessagesTmxParityTest {
     long assemblyCount =
         segsByTuid.keySet().stream().filter(t -> t.startsWith(ASSEMBLY_PREFIX)).count();
     long authCount = segsByTuid.keySet().stream().filter(t -> t.startsWith(AUTH_PREFIX)).count();
-    assertEquals(187, assemblyCount, "perc.ui.assembly* TU count changed (#8833/#9017/#9048 scope)");
+    // #9197 added the 10 inline widget-asset binary/image upload keys (187 -> 197).
+    assertEquals(197, assemblyCount, "perc.ui.assembly* TU count changed (#8833/#9017/#9048/#9197 scope)");
     assertEquals(78, authCount, "perc.ui.auth* TU count changed (#8833 scope)");
   }
 

@@ -276,6 +276,38 @@
   background: #0b1220;
 }
 
+.assetBinaryPick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #bfdbfe;
+  font-size: 12px;
+}
+
+.assetBinaryInput {
+  max-width: 180px;
+  color: #e2e8f0;
+  font-size: 12px;
+}
+
+.assetBinaryWarning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 1px solid #f59e0b;
+  border-radius: 4px;
+  padding: 6px 10px;
+  background: #1f2937;
+  color: #fde68a;
+}
+
+.assetBinaryError {
+  width: 100%;
+  color: #fca5a5;
+}
+
 .overrideAddRow,
 .overrideActions,
 .styleControls {

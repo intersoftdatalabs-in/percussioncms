@@ -621,4 +621,329 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
       /placed/i,
     );
   });
+
+  function binaryPageDocument(shared: boolean): PageLayoutStyleOverridesWire {
+    const doc = pageDocument();
+    const main = doc.body?.find((region) => region.name === "Main");
+    if (main) {
+      main.widgets[0] = shared
+        ? {
+            id: "w2",
+            name: "Hero",
+            type: "hero",
+            editable: true,
+            scope: "shared",
+            asset: {
+              id: "1-101-99",
+              name: "hero.jpg",
+              folderPath: "Assets/SiteA",
+              type: "percImageAsset",
+            },
+          }
+        : {
+            id: "w2",
+            name: "Hero",
+            type: "hero",
+            editable: true,
+            scope: "local",
+            asset: {
+              id: "1-101-55",
+              name: "hero.jpg",
+              type: "percImageAsset",
+              fields: [{ name: "img_filename", value: "hero.jpg" }],
+            },
+          };
+    }
+    return doc;
+  }
+
+  function pngFile(name = "new-hero.png"): File {
+    return new File(["png"], name, { type: "image/png" });
+  }
+
+  function pickBinary(region: string, index: number, file: File): void {
+    const input = screen.getByTestId(
+      `assembly-region-widget-asset-binary-${region}-${index}`,
+    ) as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+  }
+
+  it("uploads a local image asset inline and refreshes the preview (#9197)", async () => {
+    const doc = binaryPageDocument(false);
+    const loadPageOverrides = vi
+      .fn()
+      .mockResolvedValue({ page: doc, theme: "perc-default" });
+    const uploadAssetBinary = vi.fn().mockResolvedValue({
+      contentId: "1-101-55",
+      field: "img",
+      filename: "new-hero.png",
+      contentType: "image/png",
+      present: true,
+    });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        checkout: vi.fn().mockResolvedValue({}),
+        loadPageOverrides,
+        uploadAssetBinary,
+      }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-preview-frame")).toBeTruthy();
+    });
+    const frameBefore = screen.getByTestId("assembly-preview-frame");
+    expect(loadPageOverrides).toHaveBeenCalledTimes(1);
+    expect(
+      screen
+        .getByTestId("assembly-region-widget-asset-binary-Main-0")
+        .getAttribute("accept"),
+    ).toBe("image/*");
+
+    const file = pngFile();
+    pickBinary("Main", 0, file);
+
+    await waitFor(() => {
+      expect(uploadAssetBinary).toHaveBeenCalledWith("1-101-55", "img", file);
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-layout-override-notice").textContent,
+      ).toMatch(/Asset file updated/);
+    });
+    // Fresh override read + preview iframe remount for the immediate refresh.
+    expect(loadPageOverrides).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-preview-frame")).not.toBe(frameBefore);
+    });
+  });
+
+  it("uploads a file asset binary through the attachment field (#9197)", async () => {
+    const doc = pageDocument();
+    const main = doc.body?.find((region) => region.name === "Main");
+    if (main) {
+      main.widgets[0] = {
+        id: "w2",
+        name: "Guide",
+        type: "file",
+        editable: true,
+        scope: "local",
+        asset: {
+          id: "1-101-77",
+          name: "guide.pdf",
+          type: "percFileAsset",
+          fields: [
+            { name: "item_file_attachment_filename", value: "guide.pdf" },
+          ],
+        },
+      };
+    }
+    const uploadAssetBinary = vi.fn().mockResolvedValue({
+      contentId: "1-101-77",
+      field: "item_file_attachment",
+      filename: "new-guide.pdf",
+      contentType: "application/pdf",
+      present: true,
+    });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        checkout: vi.fn().mockResolvedValue({}),
+        loadPageOverrides: vi
+          .fn()
+          .mockResolvedValue({ page: doc, theme: "perc-default" }),
+        uploadAssetBinary,
+      }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    const input = screen.getByTestId(
+      "assembly-region-widget-asset-binary-Main-0",
+    ) as HTMLInputElement;
+    expect(input.getAttribute("data-kind")).toBe("file");
+    expect(input.getAttribute("accept")).toBeNull();
+    const file = new File(["pdf"], "new-guide.pdf", {
+      type: "application/pdf",
+    });
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() => {
+      expect(uploadAssetBinary).toHaveBeenCalledWith(
+        "1-101-77",
+        "item_file_attachment",
+        file,
+      );
+    });
+  });
+
+  it("warns before mutating a shared asset and uploads only on confirm (#9197)", async () => {
+    const doc = binaryPageDocument(true);
+    const uploadAssetBinary = vi.fn().mockResolvedValue({
+      contentId: "1-101-99",
+      field: "img",
+      filename: "new-hero.png",
+      contentType: "image/png",
+      present: true,
+    });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        checkout: vi.fn().mockResolvedValue({}),
+        loadPageOverrides: vi
+          .fn()
+          .mockResolvedValue({ page: doc, theme: "perc-default" }),
+        uploadAssetBinary,
+      }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    pickBinary("Main", 0, pngFile());
+    const warning = await screen.findByTestId(
+      "assembly-region-widget-asset-binary-shared-warning-Main-0",
+    );
+    expect(warning.textContent).toMatch(/used elsewhere/i);
+    expect(uploadAssetBinary).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      screen.getByTestId(
+        "assembly-region-widget-asset-binary-shared-cancel-Main-0",
+      ),
+    );
+    expect(
+      screen.queryByTestId(
+        "assembly-region-widget-asset-binary-shared-warning-Main-0",
+      ),
+    ).toBeNull();
+    expect(uploadAssetBinary).not.toHaveBeenCalled();
+
+    pickBinary("Main", 0, pngFile("confirmed.png"));
+    fireEvent.click(
+      await screen.findByTestId(
+        "assembly-region-widget-asset-binary-shared-confirm-Main-0",
+      ),
+    );
+    await waitFor(() => {
+      expect(uploadAssetBinary).toHaveBeenCalledWith(
+        "1-101-99",
+        "img",
+        expect.any(File),
+      );
+    });
+  });
+
+  it("links the shared-asset warning to the existing detach flow (#9197)", async () => {
+    const doc = binaryPageDocument(true);
+    const uploadAssetBinary = vi.fn();
+    const detachWidgetAsset = vi.fn().mockResolvedValue({
+      assetId: "1-101-100",
+      name: "hero-copy.jpg",
+      scope: "local",
+    });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        checkout: vi.fn().mockResolvedValue({}),
+        loadPageOverrides: vi
+          .fn()
+          .mockResolvedValue({ page: doc, theme: "perc-default" }),
+        uploadAssetBinary,
+        detachWidgetAsset,
+      }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    pickBinary("Main", 0, pngFile());
+    fireEvent.click(
+      await screen.findByTestId(
+        "assembly-region-widget-asset-binary-shared-detach-Main-0",
+      ),
+    );
+    await waitFor(() => {
+      expect(detachWidgetAsset).toHaveBeenCalledWith(42, "w2", "hero");
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-layout-override-notice").textContent,
+      ).toMatch(/detached/i);
+    });
+    expect(uploadAssetBinary).not.toHaveBeenCalled();
+  });
+
+  it("surfaces invalid image and upload failures inline without mutating page state (#9197)", async () => {
+    const doc = binaryPageDocument(false);
+    const uploadAssetBinary = vi
+      .fn()
+      .mockRejectedValue({ status: 403, statusText: "Forbidden", body: null });
+    const savePageOverrides = saveEcho();
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        checkout: vi.fn().mockResolvedValue({}),
+        loadPageOverrides: vi
+          .fn()
+          .mockResolvedValue({ page: doc, theme: "perc-default" }),
+        uploadAssetBinary,
+        savePageOverrides,
+      }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    pickBinary("Main", 0, new File(["notes"], "notes.txt", { type: "text/plain" }));
+    const invalid = await screen.findByTestId(
+      "assembly-region-widget-asset-binary-error-Main-0",
+    );
+    expect(invalid.textContent).toMatch(/Only an image file/);
+    expect(uploadAssetBinary).not.toHaveBeenCalled();
+
+    pickBinary("Main", 0, pngFile());
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-asset-binary-error-Main-0")
+          .textContent,
+      ).toMatch(/not allowed to upload an image/);
+    });
+    expect(uploadAssetBinary).toHaveBeenCalledTimes(1);
+    expect(savePageOverrides).not.toHaveBeenCalled();
+    // The widget row and local scope badge stay intact after the failure.
+    expect(
+      screen.getByTestId("assembly-region-widget-asset-scope-Main-0").getAttribute(
+        "data-scope",
+      ),
+    ).toBe("local");
+  });
+
+  it("disables asset binary uploads while another user holds the checkout (#9197)", async () => {
+    const doc = binaryPageDocument(false);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadPageOverrides: vi
+          .fn()
+          .mockResolvedValue({ page: doc, theme: "perc-default" }),
+        loadFields: vi.fn().mockResolvedValue({
+          ...pageFields,
+          checkoutUser: "OtherUser",
+        }),
+        checkout: vi
+          .fn()
+          .mockRejectedValue({ status: 409, statusText: "Conflict", body: null }),
+      }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    const input = screen.getByTestId(
+      "assembly-region-widget-asset-binary-Main-0",
+    ) as HTMLInputElement;
+    expect(input.disabled).toBe(true);
+    expect(
+      screen.getByTestId(
+        "assembly-region-widget-asset-binary-locked-Main-0",
+      ).textContent,
+    ).toMatch(/checked out by another user/);
+  });
 });

@@ -48,6 +48,7 @@ import {
   isPageWidgetLocked,
   widgetAssetScope,
 } from "./pageLayoutOverrides";
+import { assetBinaryUploadTarget } from "./assetBinaryUpload";
 
 export interface PageRegionOverridesPanelProps {
   /** Working-copy regions, or {@code null} when overrides are unavailable. */
@@ -93,6 +94,23 @@ export interface PageRegionOverridesPanelProps {
   assetActionBusyKey?: string | null;
   /** Default shared folder offered in the promote form (CMS logical path). */
   defaultSharedFolder?: string;
+  /**
+   * Inline widget-asset binary/image upload (spec 998 FR-010 follow-up #9197).
+   * Shown on editable widget rows whose asset exposes a binary field; a shared
+   * asset warns before mutation and links to the existing detach workflow.
+   */
+  onUploadWidgetAssetBinary?: (
+    regionName: string,
+    widgetIndex: number,
+    widget: PageWidgetWire,
+    file: File,
+  ) => void;
+  /** Key of the widget row whose asset binary upload is in flight. */
+  assetBinaryBusyKey?: string | null;
+  /** Last inline upload/validation failure for one widget row. */
+  assetBinaryError?: { key: string; message: string } | null;
+  /** True when the page is checked out to another user (uploads disabled). */
+  assetBinaryLocked?: boolean;
 }
 
 function widgetLabel(widget: PageWidgetWire): string {
@@ -133,12 +151,58 @@ export function PageRegionOverridesPanel({
   onDropSharedAsset,
   assetActionBusyKey = null,
   defaultSharedFolder,
+  onUploadWidgetAssetBinary,
+  assetBinaryBusyKey = null,
+  assetBinaryError = null,
+  assetBinaryLocked = false,
 }: PageRegionOverridesPanelProps): React.ReactElement {
   const [addSelection, setAddSelection] = useState<Record<string, string>>({});
   const [promoteKey, setPromoteKey] = useState<string | null>(null);
   const [promoteName, setPromoteName] = useState("");
   const [promoteFolder, setPromoteFolder] = useState("");
   const [usageByKey, setUsageByKey] = useState<Record<string, UsageDrawerState>>({});
+  /** Picked binary waiting on the shared-asset confirmation warning (#9197). */
+  const [pendingBinary, setPendingBinary] = useState<{
+    key: string;
+    file: File;
+  } | null>(null);
+
+  const handleBinaryPick = (
+    event: React.ChangeEvent<HTMLInputElement>,
+    regionName: string,
+    widgetIndex: number,
+    widget: PageWidgetWire,
+  ): void => {
+    const input = event.currentTarget;
+    const file = input.files?.[0] ?? null;
+    // Clear the input so picking the same file again still fires change.
+    input.value = "";
+    if (file == null || onUploadWidgetAssetBinary == null) {
+      return;
+    }
+    const key = `${regionName}:${widgetIndex}`;
+    if (widgetAssetScope(widget) === "shared") {
+      // Shared asset: never mutate before the warning confirms (or the author
+      // detaches to a local copy through the existing workflow).
+      setPendingBinary({ key, file });
+      return;
+    }
+    setPendingBinary((prev) => (prev?.key === key ? null : prev));
+    onUploadWidgetAssetBinary(regionName, widgetIndex, widget, file);
+  };
+
+  const confirmSharedBinary = (
+    regionName: string,
+    widgetIndex: number,
+    widget: PageWidgetWire,
+  ): void => {
+    if (pendingBinary == null || onUploadWidgetAssetBinary == null) {
+      return;
+    }
+    const file = pendingBinary.file;
+    setPendingBinary(null);
+    onUploadWidgetAssetBinary(regionName, widgetIndex, widget, file);
+  };
 
   const openPromoteForm = (key: string, widget: PageWidgetWire): void => {
     setPromoteKey(key);
@@ -254,6 +318,23 @@ export function PageRegionOverridesPanel({
                       const assetKey = `${region.name}:${index}`;
                       const assetBusy = assetActionBusyKey === assetKey;
                       const usage = usageByKey[assetKey];
+                      const binaryTarget = editableWidget
+                        ? assetBinaryUploadTarget(widget)
+                        : null;
+                      const binaryBusy = assetBinaryBusyKey === assetKey;
+                      const binaryDisabled =
+                        saving ||
+                        assetBusy ||
+                        binaryBusy ||
+                        assetBinaryLocked;
+                      const binaryError =
+                        assetBinaryError?.key === assetKey
+                          ? assetBinaryError.message
+                          : null;
+                      const binaryActionKey =
+                        binaryTarget?.kind === "image"
+                          ? ASSEMBLY_MSG.ASSET_BINARY_IMAGE_ACTION
+                          : ASSEMBLY_MSG.ASSET_BINARY_FILE_ACTION;
                       return (
                         <li
                           key={`${region.name}-${index}-${widget.id ?? widget.name ?? widget.type ?? ""}`}
@@ -354,6 +435,107 @@ export function PageRegionOverridesPanel({
                                 >
                                   {message(ASSEMBLY_MSG.ASSET_USAGE)}
                                 </button>
+                              ) : null}
+                              {binaryTarget != null &&
+                              onUploadWidgetAssetBinary != null ? (
+                                <label
+                                  className={styles.assetBinaryPick}
+                                  data-testid={`assembly-region-widget-asset-binary-pick-${region.name}-${index}`}
+                                >
+                                  <span>{message(binaryActionKey)}</span>
+                                  <input
+                                    type="file"
+                                    className={styles.assetBinaryInput}
+                                    accept={
+                                      binaryTarget.kind === "image"
+                                        ? "image/*"
+                                        : undefined
+                                    }
+                                    data-testid={`assembly-region-widget-asset-binary-${region.name}-${index}`}
+                                    data-kind={binaryTarget.kind}
+                                    aria-label={`${message(binaryActionKey)} — ${label}`}
+                                    disabled={binaryDisabled}
+                                    onChange={(event) =>
+                                      handleBinaryPick(
+                                        event,
+                                        region.name,
+                                        index,
+                                        widget,
+                                      )
+                                    }
+                                  />
+                                </label>
+                              ) : null}
+                              {binaryTarget != null && binaryBusy ? (
+                                <span
+                                  role="status"
+                                  data-testid={`assembly-region-widget-asset-binary-busy-${region.name}-${index}`}
+                                >
+                                  {message(ASSEMBLY_MSG.ASSET_BINARY_UPLOADING)}
+                                </span>
+                              ) : null}
+                              {binaryTarget != null && assetBinaryLocked ? (
+                                <span
+                                  className={styles.overrideNote}
+                                  data-testid={`assembly-region-widget-asset-binary-locked-${region.name}-${index}`}
+                                >
+                                  {message(ASSEMBLY_MSG.ASSET_BINARY_LOCKED)}
+                                </span>
+                              ) : null}
+                              {binaryError != null ? (
+                                <span
+                                  className={styles.assetBinaryError}
+                                  role="alert"
+                                  data-testid={`assembly-region-widget-asset-binary-error-${region.name}-${index}`}
+                                >
+                                  {binaryError}
+                                </span>
+                              ) : null}
+                              {binaryTarget != null &&
+                              pendingBinary?.key === assetKey ? (
+                                <span
+                                  className={styles.assetBinaryWarning}
+                                  role="alert"
+                                  data-testid={`assembly-region-widget-asset-binary-shared-warning-${region.name}-${index}`}
+                                >
+                                  <span>
+                                    {message(ASSEMBLY_MSG.ASSET_USAGE_SHARED_WARNING)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className={styles.slotBtn}
+                                    data-testid={`assembly-region-widget-asset-binary-shared-confirm-${region.name}-${index}`}
+                                    disabled={binaryDisabled}
+                                    onClick={() =>
+                                      confirmSharedBinary(region.name, index, widget)
+                                    }
+                                  >
+                                    {message(ASSEMBLY_MSG.ASSET_BINARY_SHARED_CONFIRM)}
+                                  </button>
+                                  {onDetachWidgetAsset ? (
+                                    <button
+                                      type="button"
+                                      className={styles.slotBtn}
+                                      data-testid={`assembly-region-widget-asset-binary-shared-detach-${region.name}-${index}`}
+                                      disabled={binaryDisabled}
+                                      onClick={() => {
+                                        setPendingBinary(null);
+                                        onDetachWidgetAsset(region.name, index, widget);
+                                      }}
+                                    >
+                                      {message(ASSEMBLY_MSG.ASSET_DETACH)}
+                                    </button>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    className={styles.slotBtn}
+                                    data-testid={`assembly-region-widget-asset-binary-shared-cancel-${region.name}-${index}`}
+                                    disabled={binaryDisabled}
+                                    onClick={() => setPendingBinary(null)}
+                                  >
+                                    {message(ASSEMBLY_MSG.SLOT_CANCEL)}
+                                  </button>
+                                </span>
                               ) : null}
                             </>
                           ) : null}

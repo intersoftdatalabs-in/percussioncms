@@ -251,4 +251,24 @@ export const ASSEMBLY_MSG = {
   ASSET_PLACE_FAILED:
     "perc.ui.assembly@That shared asset cannot be placed in this region.",
   ASSET_DROP_HINT: "perc.ui.assembly@Drop a shared asset here",
+  /**
+   * Inline widget-asset binary/image upload (spec 998 FR-010 follow-up #9197).
+   * Reuses the shared-asset impact warning, Detach to local / Cancel labels,
+   * and the editor upload failure messages; the keys below cover the upload
+   * control and its upload-specific outcomes with full 21-locale TMX
+   * segments.
+   */
+  ASSET_BINARY_IMAGE_ACTION: "perc.ui.assembly@Replace image",
+  ASSET_BINARY_FILE_ACTION: "perc.ui.assembly@Replace file",
+  ASSET_BINARY_UPLOADING: "perc.ui.assembly@Uploading asset…",
+  ASSET_BINARY_UPLOADED: "perc.ui.assembly@Asset file updated.",
+  ASSET_BINARY_FAILED: "perc.ui.assembly@Could not upload the asset file.",
+  ASSET_BINARY_SHARED_CONFIRM: "perc.ui.assembly@Replace shared asset",
+  ASSET_BINARY_INVALID_IMAGE:
+    "perc.ui.assembly@Only an image file can replace an image asset.",
+  ASSET_BINARY_LOCKED:
+    "perc.ui.assembly@This item is checked out by another user; asset files cannot be replaced.",
+  ASSET_BINARY_TOO_LARGE:
+    "perc.ui.assembly@That file is larger than the 50 MB upload limit.",
+  ASSET_BINARY_EMPTY: "perc.ui.assembly@Choose a file to upload.",
 };

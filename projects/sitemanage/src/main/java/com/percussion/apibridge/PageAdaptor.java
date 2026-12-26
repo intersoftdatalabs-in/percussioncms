@@ -534,21 +534,7 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
                 throw new BackendException(e.getMessage(), e);
               }
               if (assetItem != null) {
-
-                AssetFieldList restAssetFields = new AssetFieldList();
-                asset.setFields(restAssetFields);
-
-                Map<String, Object> assetFields = assetItem.getFields();
-
-                for (Entry<String, Object> field : assetFields.entrySet()) {
-                  String fieldName = field.getKey();
-                  if (!fieldName.startsWith("sys_")
-                      && !fieldName.equals("revision")
-                      && !fieldName.startsWith("jcr:")) {
-                    String value = (field.getValue() == null) ? null : field.getValue().toString();
-                    restAssetFields.add(new AssetField(field.getKey(), value));
-                  }
-                }
+                itemWidget.setAsset(localWidgetAsset(assetItem));
               }
             }
           }
@@ -557,6 +543,36 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
         }
       }
     }
+  }
+
+  /**
+   * Maps a local widget asset item onto the public wire so the visual editor
+   * can address its binary fields (spec 998 FR-010 follow-up #9197): the id
+   * lets the inline upload target the existing item editor binary endpoint
+   * ({@code /itemmanagement/item/binary/{id}/{field}}), and the type names the
+   * image/file binary field. Scalar fields keep the previous wire payload.
+   */
+  static Asset localWidgetAsset(PSAsset assetItem) {
+    Asset asset = new Asset();
+    asset.setId(assetItem.getId());
+    asset.setName(assetItem.getName());
+    asset.setType(assetItem.getType());
+    AssetFieldList restAssetFields = new AssetFieldList();
+    asset.setFields(restAssetFields);
+    Map<String, Object> assetFields = assetItem.getFields();
+    if (assetFields == null) {
+      return asset;
+    }
+    for (Entry<String, Object> field : assetFields.entrySet()) {
+      String fieldName = field.getKey();
+      if (!fieldName.startsWith("sys_")
+          && !fieldName.equals("revision")
+          && !fieldName.startsWith("jcr:")) {
+        String value = (field.getValue() == null) ? null : field.getValue().toString();
+        restAssetFields.add(new AssetField(field.getKey(), value));
+      }
+    }
+    return asset;
   }
 
   private PSWidgetItem findWidget(List<PSWidgetInstance> existingInstances, Widget updateWidget) {

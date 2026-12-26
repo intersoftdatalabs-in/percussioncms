@@ -44,7 +44,11 @@
  * A yes-no field ({@code sys_SingleCheckBox} / {@code dataType} boolean) saves
  * {@code yes} or {@code no} through the same item field PUT. Cancel, a
  * read-only yes-no, and HTTP 400/403/409 do not claim success. A later slice
- * refuses a yes-no NUL.
+ * refuses a yes-no NUL. Layout mode also replaces a widget asset's binary or
+ * image inline through the item editor binary endpoint (image assets accept
+ * image files only, 50 MiB limit, shared assets warn before mutation and link
+ * to Detach to local, and uploads disable while another user holds the page
+ * checkout); the preview refreshes on success and failures stay inline.
  */
 
 import React, {
@@ -116,6 +120,10 @@ import {
   isCheckedOutToSelf,
   type EditorCheckoutUserInfo,
 } from "../editor/editorCheckout";
+import {
+  uploadItemEditorBinary,
+  type ItemEditorBinaryMeta,
+} from "../editor/itemBinaryApi";
 import { createEditorItem } from "../editor/itemCreateApi";
 import {
   checkoutEditorItem,
@@ -222,6 +230,13 @@ import {
   type CanvasTarget,
 } from "../visualCanvas";
 import { parsePositiveInt, withCmsContextPrefix } from "./assemblyHostUrl";
+import {
+  assetBinaryUploadErrorMessage,
+  assetBinaryUploadLocked,
+  assetBinaryUploadTarget,
+  assetBinaryValidationMessage,
+  validateAssetBinaryFile,
+} from "./assetBinaryUpload";
 import { AssemblyCompareHost } from "./AssemblyCompareHost";
 import styles from "./AssemblyHost.module.css";
 import { ASSEMBLY_MSG } from "./messages";
@@ -418,6 +433,16 @@ export interface AssemblyHostProps {
     pageId: number | string,
     widgetId: number | string,
   ) => Promise<WidgetAssetUsageWire>;
+  /**
+   * Inline widget-asset binary upload seam (spec 998 FR-010 follow-up #9197).
+   * Undefined resolves the existing item editor binary endpoint
+   * ({@code uploadItemEditorBinary}).
+   */
+  uploadAssetBinary?: (
+    itemId: string,
+    field: string,
+    file: File,
+  ) => Promise<ItemEditorBinaryMeta>;
   /** Publish Now seam (spec 998 T016); defaults to the editor demand publisher. */
   publishPage?: typeof publishEditorItem;
   /** Revision loaders for the embedded compare panel (spec 998 T016). */
@@ -918,6 +943,7 @@ export function AssemblyHost({
   promoteWidgetAsset = promotePageWidgetAsset,
   detachWidgetAsset = detachPageWidgetAsset,
   loadWidgetAssetUsage = fetchPageWidgetAssetUsage,
+  uploadAssetBinary = uploadItemEditorBinary,
   publishPage = publishEditorItem,
   loadCompare = fetchAssemblyRevisionCompare,
   loadRevisions = defaultLoadRevisions,
@@ -1040,6 +1066,12 @@ export function AssemblyHost({
   >("status");
   /** Widget asset scope action in flight ({@code region:index} key, spec 998 T019). */
   const [assetActionBusyKey, setAssetActionBusyKey] = useState<string | null>(null);
+  /** Inline widget-asset binary upload state (#9197): busy row + inline error. */
+  const [assetBinaryBusyKey, setAssetBinaryBusyKey] = useState<string | null>(null);
+  const [assetBinaryError, setAssetBinaryError] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
   /** Region targeted by the shared-asset content-browser picker (T020). */
   const [sharedAssetTargetRegion, setSharedAssetTargetRegion] = useState<string | null>(null);
   /** Shared Layout/Style save lock: both panels save through the same scoped override endpoint, so saves serialize (Codex P2). */
@@ -1317,6 +1349,8 @@ export function AssemblyHost({
     setClearScheduleLoadError("");
     setPostScheduleRefreshBusy(false);
     setScheduleRefreshError(null);
+    setAssetBinaryBusyKey(null);
+    setAssetBinaryError(null);
     if (contentId == null) {
       setFieldPayload(null);
       setSchemaFields([]);
@@ -1657,6 +1691,11 @@ export function AssemblyHost({
     lockInfo?.currentUser,
     fieldPayload?.checkoutUser,
     checkoutEstablished,
+  );
+  /** True when the page is checked out to another user (#9197 upload gate). */
+  const assetBinaryLocked = assetBinaryUploadLocked(
+    fieldPayload?.checkoutUser,
+    sessionCheckedOutToSelf,
   );
 
   /** Unsaved Layout/Style override state (T014–T015), guarding unload + check-in. */
@@ -3519,6 +3558,76 @@ export function AssemblyHost({
     }
   }
 
+  /**
+   * Inline widget-asset binary/image upload (spec 998 FR-010 follow-up #9197):
+   * validates the picked file with the Content Editor gates, uploads through
+   * the existing item editor binary endpoint against the asset item id/field,
+   * then refreshes the fresh override document (when Layout has no unsaved
+   * edits) and reloads the canvas preview immediately. Failures stay inline
+   * on the widget row without mutating the page working copy.
+   */
+  async function runWidgetAssetBinaryUpload(
+    regionName: string,
+    widgetIndex: number,
+    widget: PageWidgetWire,
+    file: File,
+  ): Promise<void> {
+    const busyKey = `${regionName}:${widgetIndex}`;
+    if (contentId == null || assetBinaryBusyKey != null) {
+      return;
+    }
+    const target = assetBinaryUploadTarget(widget);
+    if (target == null) {
+      return;
+    }
+    if (assetBinaryLocked) {
+      setAssetBinaryError({
+        key: busyKey,
+        message: message(ASSEMBLY_MSG.ASSET_BINARY_LOCKED),
+      });
+      return;
+    }
+    if (
+      overrideSaveBlockedByContentDirty(
+        setLayoutOverrideNoticeRole,
+        setLayoutOverrideNotice,
+      )
+    ) {
+      return;
+    }
+    const violation = validateAssetBinaryFile(target, file);
+    if (violation != null) {
+      setAssetBinaryError({
+        key: busyKey,
+        message: assetBinaryValidationMessage(violation, target.kind),
+      });
+      return;
+    }
+    setAssetBinaryBusyKey(busyKey);
+    setAssetBinaryError(null);
+    setLayoutOverrideNotice(null);
+    try {
+      await uploadAssetBinary(target.assetId, target.field, file);
+      if (!layoutOverridesDirty) {
+        // Best-effort fresh asset metadata; the upload already succeeded.
+        await reloadPageOverridesAfterAssetChange();
+      }
+      setLayoutOverrideNoticeRole("status");
+      setLayoutOverrideNotice(message(ASSEMBLY_MSG.ASSET_BINARY_UPLOADED));
+      setPreviewReloadTick((tick) => tick + 1);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      setAssetBinaryError({
+        key: busyKey,
+        message: assetBinaryUploadErrorMessage(err, target.kind),
+      });
+    } finally {
+      setAssetBinaryBusyKey(null);
+    }
+  }
+
   /** Usage/impact loader seam for the panel drawer (T019); the panel localizes failures. */
   async function handleLoadWidgetAssetUsage(
     _regionName: string,
@@ -4541,6 +4650,12 @@ export function AssemblyHost({
         onBrowseSharedAssets={handleBrowseSharedAssets}
         onDropSharedAsset={handleDropSharedAsset}
         assetActionBusyKey={assetActionBusyKey}
+        onUploadWidgetAssetBinary={(regionName, widgetIndex, widget, file) =>
+          void runWidgetAssetBinaryUpload(regionName, widgetIndex, widget, file)
+        }
+        assetBinaryBusyKey={assetBinaryBusyKey}
+        assetBinaryError={assetBinaryError}
+        assetBinaryLocked={assetBinaryLocked}
         defaultSharedFolder={
           pageOverrideContext?.page.siteName?.trim()
             ? `Assets/${pageOverrideContext.page.siteName.trim()}`

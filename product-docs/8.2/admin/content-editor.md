@@ -243,7 +243,10 @@ dates refresh). Layout mode also owns the shared vs.
 local asset workflow — Shared/Local badges on each widget asset, **Promote**
 to copy a local asset into `Assets/`, **Detach to local** to copy a shared
 asset for this page only, and **Usage** to list the pages and templates
-referencing a shared asset. Shared assets are browsable in
+referencing a shared asset. Image and file widget assets also show an inline
+**Replace image** / **Replace file** control that uploads through the item
+binary endpoint and refreshes the canvas preview; shared assets warn first and
+offer the detach flow. Shared assets are browsable in
 [Content Explorer](id:admin-content-explorer) and can be dragged onto an
 unlocked page region.
 
