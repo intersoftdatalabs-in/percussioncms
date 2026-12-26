@@ -1,0 +1,551 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
+import { describe, expect, it, vi } from "vitest";
+import { PageRegionOverridesPanel } from "../../../main/ts/assembly/PageRegionOverridesPanel";
+import type { PageRegionOverridesPanelProps } from "../../../main/ts/assembly/PageRegionOverridesPanel";
+import type { LayoutWidgetOption } from "../../../main/ts/api/design/types";
+import type {
+  PageRegionWire,
+  PageWidgetWire,
+} from "../../../main/ts/api/pages/pagesApi";
+import {
+  SHARED_ASSET_DRAG_MIME,
+  serializeSharedAssetDrag,
+} from "../../../main/ts/contentBrowser/sharedAssetDrag";
+
+const WIDGET_OPTIONS: LayoutWidgetOption[] = [
+  { id: "quote-def", name: "Quote" },
+  { id: "hero-def", name: "Hero", label: "Hero Banner" },
+];
+
+function unlockedRegion(): PageRegionWire {
+  return {
+    name: "Main",
+    type: "PAGE",
+    editable: true,
+    widgets: [
+      { id: "w2", name: "Hero", type: "hero", editable: true },
+      { id: "w3", name: "Text", type: "text", editable: true },
+      { id: "w4", name: "LockedPromo", type: "promo", editable: false },
+    ],
+  };
+}
+
+function lockedRegion(): PageRegionWire {
+  return {
+    name: "Header",
+    type: "TEMPLATE",
+    editable: false,
+    widgets: [{ id: "w1", name: "Nav", type: "nav", editable: false }],
+  };
+}
+
+function renderPanel(
+  overrides: Partial<PageRegionOverridesPanelProps> = {},
+): PageRegionOverridesPanelProps {
+  const props: PageRegionOverridesPanelProps = {
+    regions: [lockedRegion(), unlockedRegion()],
+    widgetOptions: WIDGET_OPTIONS,
+    saving: false,
+    dirty: false,
+    notice: null,
+    noticeRole: "status",
+    onMove: vi.fn(),
+    onRemove: vi.fn(),
+    onAdd: vi.fn(),
+    onSave: vi.fn(),
+    onDiscard: vi.fn(),
+    ...overrides,
+  };
+  render(<PageRegionOverridesPanel {...props} />);
+  return props;
+}
+
+function button(testId: string): HTMLButtonElement {
+  return screen.getByTestId(testId) as HTMLButtonElement;
+}
+
+describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
+  it("shows the unavailable note (and no save actions) when regions is null", () => {
+    renderPanel({ regions: null });
+
+    expect(screen.getByTestId("assembly-page-regions")).toBeTruthy();
+    expect(screen.getByTestId("assembly-page-regions-unavailable")).toBeTruthy();
+    expect(screen.queryByTestId("assembly-layout-override-save")).toBeNull();
+    expect(screen.queryByTestId("assembly-layout-override-discard")).toBeNull();
+  });
+
+  it("shows the empty note when there are no regions at all", () => {
+    renderPanel({ regions: [] });
+
+    expect(screen.getByTestId("assembly-page-regions-empty")).toBeTruthy();
+    expect(screen.queryByTestId("assembly-layout-override-save")).toBeNull();
+  });
+
+  it("protects locked regions: badge + hint, plain widget rows, and zero edit controls", () => {
+    renderPanel();
+
+    const header = screen.getByTestId("assembly-region-Header");
+    expect(header.getAttribute("data-locked")).toBe("true");
+    expect(screen.getByTestId("assembly-region-Header-locked")).toBeTruthy();
+    expect(header.textContent).toContain("Locked by the page template");
+    // The locked widget still lists, but nothing about it is actionable.
+    expect(screen.getByTestId("assembly-region-widget-Header-0").textContent).toContain(
+      "Nav",
+    );
+    expect(screen.queryByTestId("assembly-region-widget-move-up-Header-0")).toBeNull();
+    expect(screen.queryByTestId("assembly-region-widget-remove-Header-0")).toBeNull();
+    expect(screen.queryByTestId("assembly-region-add-type-Header")).toBeNull();
+    expect(screen.queryByTestId("assembly-region-add-Header")).toBeNull();
+  });
+
+  it("fails closed: a region without explicit editable=true is locked", () => {
+    const implicit: PageRegionWire = {
+      name: "Implicit",
+      widgets: [{ name: "Teaser", type: "teaser" }],
+    };
+    renderPanel({ regions: [implicit] });
+
+    expect(screen.getByTestId("assembly-region-Implicit").getAttribute("data-locked")).toBe(
+      "true",
+    );
+    expect(screen.queryByTestId("assembly-region-widget-move-down-Implicit-0")).toBeNull();
+  });
+
+  it("move/remove fire with region+index, boundaries disable, and locked widgets stay inert", () => {
+    const props = renderPanel();
+
+    // First widget: up disabled (boundary), down enabled. Last editable
+    // index is also bounded by the locked third widget's position.
+    expect(button("assembly-region-widget-move-up-Main-0").disabled).toBe(true);
+    expect(button("assembly-region-widget-move-down-Main-0").disabled).toBe(false);
+    expect(button("assembly-region-widget-move-up-Main-1").disabled).toBe(false);
+    expect(button("assembly-region-widget-move-down-Main-1").disabled).toBe(false);
+
+    fireEvent.click(button("assembly-region-widget-move-down-Main-0"));
+    expect(props.onMove).toHaveBeenLastCalledWith("Main", 0, "down");
+    fireEvent.click(button("assembly-region-widget-move-up-Main-1"));
+    expect(props.onMove).toHaveBeenLastCalledWith("Main", 1, "up");
+    fireEvent.click(button("assembly-region-widget-remove-Main-1"));
+    expect(props.onRemove).toHaveBeenCalledWith("Main", 1);
+
+    // Widget-level lock inside an unlocked region: no controls at all.
+    expect(screen.queryByTestId("assembly-region-widget-move-up-Main-2")).toBeNull();
+    expect(screen.queryByTestId("assembly-region-widget-remove-Main-2")).toBeNull();
+    expect(screen.getByTestId("assembly-region-widget-Main-2").textContent).toContain(
+      "LockedPromo",
+    );
+  });
+
+  it("the last widget's move-down is disabled even in an otherwise editable region", () => {
+    const single: PageRegionWire = {
+      name: "Only",
+      editable: true,
+      widgets: [{ name: "Solo", type: "text", editable: true }],
+    };
+    renderPanel({ regions: [single] });
+
+    expect(button("assembly-region-widget-move-up-Only-0").disabled).toBe(true);
+    expect(button("assembly-region-widget-move-down-Only-0").disabled).toBe(true);
+    expect(button("assembly-region-widget-remove-Only-0").disabled).toBe(false);
+  });
+
+  it("add-widget picker: Add stays disabled until a catalog option is picked, then passes the option object", () => {
+    const props = renderPanel();
+    const select = screen.getByTestId(
+      "assembly-region-add-type-Main",
+    ) as HTMLSelectElement;
+
+    expect(button("assembly-region-add-Main").disabled).toBe(true);
+    // Options render label-when-present, name otherwise.
+    expect(select.textContent).toContain("Quote");
+    expect(select.textContent).toContain("Hero Banner");
+
+    fireEvent.click(button("assembly-region-add-Main"));
+    expect(props.onAdd).not.toHaveBeenCalled();
+
+    fireEvent.change(select, { target: { value: "hero-def" } });
+    expect(button("assembly-region-add-Main").disabled).toBe(false);
+    fireEvent.click(button("assembly-region-add-Main"));
+    expect(props.onAdd).toHaveBeenCalledTimes(1);
+    expect(props.onAdd).toHaveBeenCalledWith("Main", WIDGET_OPTIONS[1]);
+  });
+
+  it("add-widget picker is disabled with an empty catalog", () => {
+    renderPanel({ widgetOptions: [] });
+
+    expect(
+      (screen.getByTestId(
+        "assembly-region-add-type-Main",
+      ) as HTMLSelectElement).disabled,
+    ).toBe(true);
+    expect(button("assembly-region-add-Main").disabled).toBe(true);
+  });
+
+  it("Save/Discard follow dirty, and the notice carries the caller's role", () => {
+    const clean = renderPanel({ dirty: false, notice: "Ready", noticeRole: "alert" });
+    expect(button("assembly-layout-override-save").disabled).toBe(true);
+    expect(button("assembly-layout-override-discard").disabled).toBe(true);
+    const notice = screen.getByTestId("assembly-layout-override-notice");
+    expect(notice.getAttribute("role")).toBe("alert");
+    expect(notice.textContent).toBe("Ready");
+
+    fireEvent.click(button("assembly-layout-override-save"));
+    expect(clean.onSave).not.toHaveBeenCalled();
+  });
+
+  it("fires Save and Discard when dirty; saving disables widget and add controls", () => {
+    const saving = renderPanel({ dirty: true, saving: true });
+
+    expect(button("assembly-layout-override-save").disabled).toBe(true);
+    expect(button("assembly-region-widget-move-down-Main-0").disabled).toBe(true);
+    expect(button("assembly-region-widget-remove-Main-0").disabled).toBe(true);
+    expect(
+      (screen.getByTestId(
+        "assembly-region-add-type-Main",
+      ) as HTMLSelectElement).disabled,
+    ).toBe(true);
+    fireEvent.click(button("assembly-layout-override-save"));
+    expect(saving.onSave).not.toHaveBeenCalled();
+  });
+
+  it("fires Save/Discard callbacks when dirty and not saving", () => {
+    const props = renderPanel({ dirty: true });
+
+    fireEvent.click(button("assembly-layout-override-save"));
+    fireEvent.click(button("assembly-layout-override-discard"));
+
+    expect(props.onSave).toHaveBeenCalledTimes(1);
+    expect(props.onDiscard).toHaveBeenCalledTimes(1);
+  });
+
+  it("labels widgets by name, then type, then the generic Widget fallback", () => {
+    const region: PageRegionWire = {
+      name: "Labels",
+      editable: true,
+      widgets: [
+        { name: "Named", type: "text", editable: true },
+        { type: "rawhtml-type", editable: true },
+        { editable: true },
+      ],
+    };
+    renderPanel({ regions: [region] });
+
+    expect(screen.getByTestId("assembly-region-widget-Labels-0").textContent).toContain(
+      "Named",
+    );
+    expect(screen.getByTestId("assembly-region-widget-Labels-1").textContent).toContain(
+      "rawhtml-type",
+    );
+    expect(screen.getByTestId("assembly-region-widget-Labels-2").textContent).toContain(
+      "Widget",
+    );
+  });
+
+  it("renders asset scope badges from scope/asset wire (shared vs local) and none without an asset", () => {
+    const region: PageRegionWire = {
+      name: "Assets",
+      editable: true,
+      widgets: [
+        {
+          name: "SharedImg",
+          type: "image",
+          editable: true,
+          scope: "shared",
+        },
+        {
+          name: "LocalImg",
+          type: "image",
+          editable: true,
+          asset: { name: "local.png", folderPath: "SiteLocal" },
+        },
+        { name: "PlainText", type: "text", editable: true },
+      ],
+    };
+    renderPanel({ regions: [region] });
+
+    const shared = screen.getByTestId(
+      "assembly-region-widget-asset-scope-Assets-0",
+    );
+    expect(shared.getAttribute("data-scope")).toBe("shared");
+    const local = screen.getByTestId(
+      "assembly-region-widget-asset-scope-Assets-1",
+    );
+    expect(local.getAttribute("data-scope")).toBe("local");
+    expect(
+      screen.queryByTestId("assembly-region-widget-asset-scope-Assets-2"),
+    ).toBeNull();
+  });
+
+  it("promote flow: opens prefilled, blocks blank name/folder, confirms trimmed, and cancel discards", () => {
+    const local: PageWidgetWire = {
+      name: "Hero",
+      type: "image",
+      editable: true,
+      asset: { name: "hero-local.png", folderPath: "SiteA/Page" },
+    };
+    const region: PageRegionWire = {
+      name: "Main",
+      editable: true,
+      widgets: [local],
+    };
+    const onPromoteWidgetAsset = vi.fn();
+    renderPanel({
+      regions: [region],
+      onPromoteWidgetAsset,
+      defaultSharedFolder: "Assets/SiteA",
+    });
+
+    fireEvent.click(button("assembly-region-widget-asset-promote-Main-0"));
+    const form = screen.getByTestId(
+      "assembly-region-widget-asset-promote-form-Main-0",
+    );
+    expect(form).toBeTruthy();
+    const nameInput = screen.getByTestId(
+      "assembly-region-widget-asset-promote-name-Main-0",
+    ) as HTMLInputElement;
+    const folderInput = screen.getByTestId(
+      "assembly-region-widget-asset-promote-folder-Main-0",
+    ) as HTMLInputElement;
+    // Prefilled from the wire asset name and the host's default folder.
+    expect(nameInput.value).toBe("hero-local.png");
+    expect(folderInput.value).toBe("Assets/SiteA");
+
+    fireEvent.change(nameInput, { target: { value: "   " } });
+    expect(button("assembly-region-widget-asset-promote-confirm-Main-0").disabled).toBe(true);
+
+    fireEvent.change(nameInput, { target: { value: "  hero-shared.png " } });
+    fireEvent.change(folderInput, { target: { value: " Assets/Shared " } });
+    fireEvent.click(button("assembly-region-widget-asset-promote-confirm-Main-0"));
+
+    expect(onPromoteWidgetAsset).toHaveBeenCalledWith("Main", 0, local, {
+      name: "hero-shared.png",
+      folderPath: "Assets/Shared",
+    });
+    // Confirm closes the form.
+    expect(
+      screen.queryByTestId("assembly-region-widget-asset-promote-form-Main-0"),
+    ).toBeNull();
+  });
+
+  it("promote defaults the folder to Assets/shared and Cancel closes without calling back", () => {
+    const local: PageWidgetWire = {
+      name: "Hero",
+      type: "image",
+      editable: true,
+      asset: { name: "hero.png", folderPath: "SiteA" },
+    };
+    const onPromoteWidgetAsset = vi.fn();
+    renderPanel({
+      regions: [{ name: "Main", editable: true, widgets: [local] }],
+      onPromoteWidgetAsset,
+    });
+
+    fireEvent.click(button("assembly-region-widget-asset-promote-Main-0"));
+    expect(
+      (
+        screen.getByTestId(
+          "assembly-region-widget-asset-promote-folder-Main-0",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("Assets/shared");
+
+    fireEvent.click(button("assembly-region-widget-asset-promote-cancel-Main-0"));
+    expect(onPromoteWidgetAsset).not.toHaveBeenCalled();
+    expect(
+      screen.queryByTestId("assembly-region-widget-asset-promote-form-Main-0"),
+    ).toBeNull();
+  });
+
+  it("shared assets offer Detach (not Promote) and no asset actions render without handlers", () => {
+    const shared: PageWidgetWire = {
+      name: "SharedHero",
+      type: "image",
+      editable: true,
+      scope: "SHARED",
+    };
+    const region: PageRegionWire = {
+      name: "Main",
+      editable: true,
+      widgets: [shared],
+    };
+
+    const onDetachWidgetAsset = vi.fn();
+    const first = renderPanel({
+      regions: [region],
+      onDetachWidgetAsset,
+    });
+    expect(first).toBeTruthy();
+    expect(screen.queryByTestId("assembly-region-widget-asset-promote-Main-0")).toBeNull();
+    fireEvent.click(button("assembly-region-widget-asset-detach-Main-0"));
+    expect(onDetachWidgetAsset).toHaveBeenCalledWith("Main", 0, shared);
+  });
+
+  it("usage drawer: loading → pages/templates, shared-usage warning, and error state", async () => {
+    const shared: PageWidgetWire = {
+      name: "SharedHero",
+      type: "image",
+      editable: true,
+      scope: "shared",
+    };
+    let resolveUsage: ((value: unknown) => void) | undefined;
+    const onLoadWidgetAssetUsage = vi.fn(
+      () =>
+        new Promise<never>((resolve) => {
+          resolveUsage = resolve as (value: unknown) => void;
+        }),
+    );
+    renderPanel({
+      regions: [{ name: "Main", editable: true, widgets: [shared] }],
+      onLoadWidgetAssetUsage: onLoadWidgetAssetUsage as never,
+    });
+
+    fireEvent.click(button("assembly-region-widget-asset-usage-Main-0"));
+    expect(onLoadWidgetAssetUsage).toHaveBeenCalledWith("Main", 0, shared);
+    const panel = screen.getByTestId(
+      "assembly-region-widget-asset-usage-panel-Main-0",
+    );
+    expect(panel.textContent).toContain("Loading asset usage");
+    expect(button("assembly-region-widget-asset-usage-Main-0").disabled).toBe(true);
+
+    resolveUsage?.({
+      referencingPages: ["/About/", "/Home/"],
+      referencingTemplates: ["Generic"],
+      usageCount: 3,
+    });
+    await waitFor(() => {
+      expect(panel.textContent).toContain("/About/");
+    });
+    expect(panel.textContent).toContain("/Home/");
+    expect(panel.textContent).toContain("Generic");
+    // Shared asset used in more than one place warns via an alert.
+    expect(panel.querySelector('[role="alert"]')).toBeTruthy();
+    expect(
+      button("assembly-region-widget-asset-usage-Main-0").getAttribute(
+        "aria-expanded",
+      ),
+    ).toBe("true");
+  });
+
+  it("usage drawer: a rejected load renders the failure alert, and an unused asset renders the none copy", async () => {
+    const local: PageWidgetWire = {
+      name: "LocalImg",
+      type: "image",
+      editable: true,
+      asset: { name: "local.png", folderPath: "SiteA" },
+    };
+    const onLoadWidgetAssetUsage = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("down"))
+      .mockResolvedValueOnce({
+        referencingPages: [],
+        referencingTemplates: [],
+        usageCount: 0,
+      });
+    renderPanel({
+      regions: [{ name: "Main", editable: true, widgets: [local] }],
+      onLoadWidgetAssetUsage,
+    });
+
+    fireEvent.click(button("assembly-region-widget-asset-usage-Main-0"));
+    const panel = screen.getByTestId(
+      "assembly-region-widget-asset-usage-panel-Main-0",
+    );
+    await waitFor(() => {
+      expect(panel.textContent).toContain("Could not load asset usage");
+    });
+
+    fireEvent.click(button("assembly-region-widget-asset-usage-Main-0"));
+    await waitFor(() => {
+      expect(panel.textContent).toContain("No other usage found");
+    });
+    // Local assets never get the shared-usage warning.
+    expect(panel.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("assetActionBusyKey disables only that widget's asset actions", () => {
+    const widgets: PageWidgetWire[] = [
+      {
+        name: "A",
+        type: "image",
+        editable: true,
+        asset: { name: "a.png", folderPath: "SiteA" },
+      },
+      {
+        name: "B",
+        type: "image",
+        editable: true,
+        asset: { name: "b.png", folderPath: "SiteA" },
+      },
+    ];
+    renderPanel({
+      regions: [{ name: "Main", editable: true, widgets }],
+      onPromoteWidgetAsset: vi.fn(),
+      assetActionBusyKey: "Main:0",
+    });
+
+    expect(button("assembly-region-widget-asset-promote-Main-0").disabled).toBe(true);
+    expect(button("assembly-region-widget-asset-promote-Main-1").disabled).toBe(false);
+    // Non-asset controls on the busy widget stay enabled.
+    expect(button("assembly-region-widget-remove-Main-0").disabled).toBe(false);
+  });
+
+  it("browse-shared button appears only on unlocked regions with a handler and passes the region name", () => {
+    const onBrowseSharedAssets = vi.fn();
+    renderPanel({ onBrowseSharedAssets, onDropSharedAsset: vi.fn() });
+
+    expect(screen.queryByTestId("assembly-region-browse-shared-Header")).toBeNull();
+    fireEvent.click(button("assembly-region-browse-shared-Main"));
+    expect(onBrowseSharedAssets).toHaveBeenCalledWith("Main");
+    expect(
+      screen.getByTestId("assembly-region-Main-asset-drop-hint"),
+    ).toBeTruthy();
+  });
+
+  it("drop of a valid shared-asset payload calls onDrop; malformed payloads are refused", () => {
+    const onDropSharedAsset = vi.fn();
+    renderPanel({ onDropSharedAsset });
+
+    const region = screen.getByTestId("assembly-region-Main");
+    expect(region.getAttribute("data-shared-asset-drop")).toBe("true");
+    expect(screen.getByTestId("assembly-region-Header").getAttribute("data-shared-asset-drop")).toBeNull();
+
+    const payload = {
+      assetPath: "Assets/SiteA/hero.jpg",
+      name: "hero.jpg",
+      type: "percImageAsset",
+    };
+    fireEvent.drop(region, {
+      dataTransfer: {
+        types: [SHARED_ASSET_DRAG_MIME],
+        getData: () => serializeSharedAssetDrag(payload),
+      },
+    });
+    expect(onDropSharedAsset).toHaveBeenCalledWith("Main", payload);
+
+    onDropSharedAsset.mockClear();
+    fireEvent.drop(region, {
+      dataTransfer: {
+        types: [SHARED_ASSET_DRAG_MIME],
+        getData: () => "not-json{",
+      },
+    });
+    expect(onDropSharedAsset).not.toHaveBeenCalled();
+  });
+});
