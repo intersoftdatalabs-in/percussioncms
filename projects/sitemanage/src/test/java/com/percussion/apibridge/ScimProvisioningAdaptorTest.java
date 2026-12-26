@@ -320,6 +320,200 @@ class ScimProvisioningAdaptorTest {
     assertEquals("invalidFilter", badFilter.getScimType());
   }
 
+  private ScimUser createUserWithExternalId(String name, String email, String externalId) {
+    ScimUser body = new ScimUser();
+    body.setUserName(name);
+    body.setExternalId(externalId);
+    body.setEmails(List.of(new ScimEmail(email, "work", Boolean.TRUE)));
+    return adaptor.createUser(body);
+  }
+
+  @Test
+  void extendedFilterGrammarEvaluatesCompoundUserFilters() {
+    createUserWithExternalId("charlie", "charlie@example.com", "ext-charlie");
+    createUserWithExternalId("dave", "dave@example.com", "ext-dave");
+
+    // Precedence and grouping: and binds tighter than or.
+    assertEquals(
+        1,
+        adaptor
+            .listUsers("userName eq \"alice\" or userName eq \"bob\" and active eq false", 1, 100)
+            .getTotalResults());
+    assertEquals(
+        2,
+        adaptor
+            .listUsers("(userName eq \"alice\" or userName eq \"bob\") and active pr", 1, 100)
+            .getTotalResults());
+    assertEquals(4, adaptor.listUsers("active pr", 1, 100).getTotalResults());
+
+    // Substring and ordering operators.
+    assertEquals(
+        2,
+        adaptor
+            .listUsers("userName gt \"bob\" and userName le \"dave\"", 1, 100)
+            .getTotalResults());
+    assertEquals(1, adaptor.listUsers("userName lt \"bob\"", 1, 100).getTotalResults());
+    assertEquals(
+        1,
+        adaptor
+            .listUsers("emails.value ew \"@example.com\" and userName sw \"ch\"", 1, 100)
+            .getTotalResults());
+    assertEquals(
+        1, adaptor.listUsers("userName co \"ave\" and userName ne \"bob\"", 1, 100).getTotalResults());
+
+    // externalId and meta.lastModified (only resources written through SCIM carry them).
+    assertEquals(1, adaptor.listUsers("externalId eq \"EXT-CHARLIE\"", 1, 100).getTotalResults());
+    var externalNe = adaptor.listUsers("externalId ne \"ext-charlie\"", 1, 100);
+    assertEquals(1, externalNe.getTotalResults());
+    assertEquals("dave", externalNe.getResources().get(0).getUserName());
+    assertEquals(2, adaptor.listUsers("externalId pr", 1, 100).getTotalResults());
+    assertEquals(2, adaptor.listUsers("not (externalId pr)", 1, 100).getTotalResults());
+    assertEquals(
+        2,
+        adaptor.listUsers("meta.lastModified gt \"2000-01-01T00:00:00Z\"", 1, 100).getTotalResults());
+    assertEquals(
+        1,
+        adaptor
+            .listUsers(
+                "meta.lastModified pr and userName eq \"charlie\"", 1, 100)
+            .getTotalResults());
+    assertEquals(
+        0,
+        adaptor.listUsers("meta.lastModified lt \"2000-01-01T00:00:00Z\"", 1, 100).getTotalResults());
+
+    // Negation and ne on the active flag.
+    ScimPatchOp deactivate = new ScimPatchOp();
+    deactivate.setOp("replace");
+    deactivate.setPath("active");
+    deactivate.setValue(Boolean.FALSE);
+    adaptor.patchUser("alice", List.of(deactivate));
+    assertEquals(1, adaptor.listUsers("not (active eq true)", 1, 100).getTotalResults());
+    assertEquals(1, adaptor.listUsers("active ne true", 1, 100).getTotalResults());
+    assertEquals(
+        4,
+        adaptor.listUsers("active eq true or active eq \"false\"", 1, 100).getTotalResults());
+
+    for (String invalid :
+        List.of(
+            "userName eq \"alice\" and",
+            "active gt true",
+            "unknown eq \"value\"",
+            "userName eq \"alice\" or (active eq true")) {
+      ScimException error =
+          assertThrows(ScimException.class, () -> adaptor.listUsers(invalid, 1, 100), invalid);
+      assertEquals(400, error.getHttpStatus(), invalid);
+      assertEquals("invalidFilter", error.getScimType(), invalid);
+    }
+  }
+
+  @Test
+  void extendedFilterGrammarEvaluatesCompoundGroupFilters() {
+    ScimGroup alpha = new ScimGroup();
+    alpha.setDisplayName("TeamAlpha");
+    alpha.setExternalId("grp-1");
+    adaptor.createGroup(alpha);
+    ScimGroup beta = new ScimGroup();
+    beta.setDisplayName("TeamBeta");
+    beta.setExternalId("grp-2");
+    adaptor.createGroup(beta);
+
+    assertEquals(
+        2,
+        adaptor
+            .listGroups("displayName co \"team\" and externalId pr", 1, 100)
+            .getTotalResults());
+    assertEquals(
+        1,
+        adaptor
+            .listGroups("displayName sw \"Team\" and externalId ne \"grp-1\"", 1, 100)
+            .getTotalResults());
+    assertEquals(
+        2,
+        adaptor
+            .listGroups("displayName eq \"Editors\" or displayName eq \"TeamAlpha\"", 1, 100)
+            .getTotalResults());
+    assertEquals(
+        3, adaptor.listGroups("not (displayName sw \"Team\")", 1, 100).getTotalResults());
+    assertEquals(
+        2,
+        adaptor
+            .listGroups("meta.lastModified gt \"2000-01-01T00:00:00Z\"", 1, 100)
+            .getTotalResults());
+    assertEquals(1, adaptor.listGroups("externalId eq \"GRP-2\"", 1, 100).getTotalResults());
+    assertEquals(1, adaptor.listGroups("id eq \"TeamAlpha\"", 1, 100).getTotalResults());
+    assertEquals(
+        2,
+        adaptor
+            .listGroups("displayName ge \"TeamAlpha\" and displayName le \"TeamBeta\"", 1, 100)
+            .getTotalResults());
+
+    ScimException unsupported =
+        assertThrows(
+            ScimException.class, () -> adaptor.listGroups("active eq true", 1, 100));
+    assertEquals(400, unsupported.getHttpStatus());
+    assertEquals("invalidFilter", unsupported.getScimType());
+
+    ScimException malformed =
+        assertThrows(
+            ScimException.class, () -> adaptor.listGroups("displayName eq \"Editors\" or", 1, 100));
+    assertEquals(400, malformed.getHttpStatus());
+    assertEquals("invalidFilter", malformed.getScimType());
+  }
+
+  @Test
+  void externalIdAndLastModifiedRoundTripOnUsersAndGroups() {
+    ScimUser charlie = createUserWithExternalId("charlie", "charlie@example.com", "ext-1");
+    assertEquals("ext-1", charlie.getExternalId());
+    assertNotNull(charlie.getMeta());
+    String firstModified = charlie.getMeta().getLastModified();
+    assertNotNull(firstModified);
+    ScimUser loaded = adaptor.getUser("charlie");
+    assertEquals("ext-1", loaded.getExternalId());
+    assertEquals(firstModified, loaded.getMeta().getLastModified());
+
+    ScimPatchOp setExternal = new ScimPatchOp();
+    setExternal.setOp("add");
+    setExternal.setPath("externalId");
+    setExternal.setValue("ext-2");
+    ScimUser patched = adaptor.patchUser("charlie", List.of(setExternal));
+    assertEquals("ext-2", patched.getExternalId());
+    assertEquals(1, adaptor.listUsers("externalId eq \"ext-2\"", 1, 100).getTotalResults());
+
+    ScimUser replacement = new ScimUser();
+    replacement.setUserName("charlie");
+    replacement.setEmails(List.of(new ScimEmail("charlie@example.com", "work", Boolean.TRUE)));
+    ScimUser replaced = adaptor.replaceUser("charlie", replacement);
+    assertNull(replaced.getExternalId());
+    assertEquals(0, adaptor.listUsers("externalId eq \"ext-2\"", 1, 100).getTotalResults());
+    assertNotNull(replaced.getMeta().getLastModified());
+
+    adaptor.deleteUser("charlie", null);
+    ScimUser recreated = createUserWithExternalId("charlie", "charlie@example.com", null);
+    assertNull(recreated.getExternalId());
+
+    ScimGroup alpha = new ScimGroup();
+    alpha.setDisplayName("TeamAlpha");
+    alpha.setExternalId("grp-1");
+    ScimGroup createdGroup = adaptor.createGroup(alpha);
+    assertEquals("grp-1", createdGroup.getExternalId());
+    assertNotNull(createdGroup.getMeta().getLastModified());
+    assertEquals("grp-1", adaptor.getGroup("TeamAlpha").getExternalId());
+
+    ScimGroup replacementGroup = new ScimGroup();
+    replacementGroup.setDisplayName("TeamAlpha");
+    replacementGroup.setExternalId("grp-2");
+    ScimGroup replacedGroup = adaptor.replaceGroup("TeamAlpha", replacementGroup, null);
+    assertEquals("grp-2", replacedGroup.getExternalId());
+    assertEquals(1, adaptor.listGroups("externalId eq \"grp-2\"", 1, 100).getTotalResults());
+
+    ScimPatchOp removeExternal = new ScimPatchOp();
+    removeExternal.setOp("remove");
+    removeExternal.setPath("externalId");
+    ScimGroup patchedGroup = adaptor.patchGroup("TeamAlpha", List.of(removeExternal), null);
+    assertNull(patchedGroup.getExternalId());
+    assertEquals(0, adaptor.listGroups("externalId eq \"grp-2\"", 1, 100).getTotalResults());
+  }
+
   @Test
   void replaceUserDeactivationBumpsSessionVersion() {
     ScimUser body = new ScimUser();

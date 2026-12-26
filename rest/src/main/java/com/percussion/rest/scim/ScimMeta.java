@@ -30,6 +30,7 @@ public class ScimMeta {
   private String resourceType;
   private String version;
   private String location;
+  private String lastModified;
 
   public ScimMeta() {}
 
@@ -60,5 +61,17 @@ public class ScimMeta {
 
   public void setLocation(String location) {
     this.location = location;
+  }
+
+  /**
+   * ISO-8601 UTC timestamp of the last SCIM mutation of this resource (#9195, RFC 7643 section
+   * 3.1); {@code null} for resources never written through SCIM.
+   */
+  public String getLastModified() {
+    return lastModified;
+  }
+
+  public void setLastModified(String lastModified) {
+    this.lastModified = lastModified;
   }
 }

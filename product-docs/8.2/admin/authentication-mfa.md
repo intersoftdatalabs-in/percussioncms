@@ -614,9 +614,9 @@ Provisioning**.
 | Endpoint | Methods | Purpose |
 |---|---|---|
 | `/services/scim/v2/Users` | `GET` (list/filter), `POST` | Create users; list with `filter`, `startIndex`, and `count`. |
-| `/services/scim/v2/Users/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, fully replace, patch, and deprovision one user. `PATCH` supports `active`, `displayName`, `emails`, `groups`, and `password` operations. |
+| `/services/scim/v2/Users/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, fully replace, patch, and deprovision one user. `PATCH` supports `active`, `displayName`, `externalId`, `emails`, `groups`, and `password` operations. |
 | `/services/scim/v2/Groups` | `GET` (list/filter), `POST` | Create groups; list with `filter`, `startIndex`, and `count`. |
-| `/services/scim/v2/Groups/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, replace membership, patch `members`, and delete one group. |
+| `/services/scim/v2/Groups/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, replace membership, patch `members`/`externalId`, and delete one group. |
 | `/services/scim/v2/ServiceProviderConfig` | `GET` | RFC 7644 discovery document describing the server's SCIM capabilities. |
 | `/services/scim/v2/ResourceTypes`, `/services/scim/v2/ResourceTypes/{id}` | `GET` | Discover the `User` and `Group` resource types (`/Users`, `/Groups`). |
 | `/services/scim/v2/Schemas`, `/services/scim/v2/Schemas/{id}` | `GET` | Discover the supported core schemas (`urn:ietf:params:scim:schemas:core:2.0:User` and `urn:ietf:params:scim:schemas:core:2.0:Group`) and their attributes. |
@@ -624,9 +624,9 @@ Provisioning**.
 **Discovery and capabilities.** The RFC 7644 discovery endpoints (`ServiceProviderConfig`,
 `ResourceTypes`, `Schemas`) require the same SCIM bearer token as the provisioning endpoints.
 `ServiceProviderConfig` reports the capabilities the server actually implements: `patch`
-supported, `filter` supported (`maxResults` = 1000; the equality/`co`/`sw` attributes listed
-below), `changePassword` supported, `etag` supported, `bulk` and `sort` **not** supported, and an
-`oauthbearertoken` authentication scheme. The **Admin → SSO Providers → SCIM Provisioning** panel
+supported, `filter` supported (`maxResults` = 1000; RFC 7644 filter grammar with the attributes
+listed below), `changePassword` supported, `etag` supported, `bulk` and `sort` **not** supported,
+and an `oauthbearertoken` authentication scheme. The **Admin → SSO Providers → SCIM Provisioning** panel
 displays the full discovery endpoint URLs alongside the SCIM base URL.
 
 **ETag and optimistic concurrency.** User and Group responses include a strong `ETag` header
@@ -644,10 +644,29 @@ with a follow-up group sync. A SCIM group is a CMS
 role: its `displayName` is the role name and `members[].value` entries are CMS user names
 (members must already exist). The primary SCIM email (`emails`, `type=work`) maps to the CMS
 email address. SCIM passwords are write-only and never returned; users created without a
-password receive a generated CMS password. Supported list filters are equality/`co`/`sw`
-comparisons on `userName`, `displayName`, `id`, and `emails.value` (users) and `displayName`/`id`
-(groups), plus `active eq true/false`. Role names are immutable: a group `displayName` that
+password receive a generated CMS password. Role names are immutable: a group `displayName` that
 differs from its id is rejected.
+
+**Filters.** List requests on both `/Users` and `/Groups` accept RFC 7644 filters: comparison
+operators `eq`, `ne`, `co`, `sw`, `ew`, `pr`, `gt`, `ge`, `lt`, and `le`; boolean logic `and`,
+`or`, and `not`; and parenthesized grouping (`not` binds tightest, then `and`, then `or`).
+Attribute names, operators, and string comparisons are case-insensitive. Filters are bounded to
+4096 characters, 10 nesting levels, and 100 clauses; malformed, unsupported, or excessively
+nested expressions return `400` with `scimType: "invalidFilter"`. `pr` matches resources where the
+attribute is present and non-empty; a comparison against an absent attribute evaluates to false
+(wrap it in `not (...)` to match missing values, for example `not (active eq true)`).
+
+| Resource | Filterable attributes | Type and allowed operators |
+|---|---|---|
+| Users | `userName`, `id`, `displayName`, `emails.value`, `externalId` | string — `eq`, `ne`, `co`, `sw`, `ew`, `pr`, `gt`, `ge`, `lt`, `le` |
+| Users | `active` | boolean — `eq`, `ne`, `pr` (`active eq "false"` prefers the inactive user) |
+| Users and Groups | `meta.lastModified` | ISO-8601 date-time — `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `pr` |
+| Groups | `id`, `displayName`, `externalId` | string — `eq`, `ne`, `co`, `sw`, `ew`, `pr`, `gt`, `ge`, `lt`, `le` |
+
+An `externalId` sent on `POST`, `PUT`, or `PATCH` is returned on the resource and stored beside
+the SCIM configuration in `rxconfig/Scim/scim-resource-metadata.json`; `meta.lastModified` records
+the last SCIM write, so both are filterable (for example `externalId eq "00u1abc"` or
+`displayName sw "Eng" and active eq true`).
 
 **Authentication.** Every `/services/scim/v2/*` request requires
 `Authorization: Bearer <token>`. Unauthenticated or invalid-bearer requests — including when
