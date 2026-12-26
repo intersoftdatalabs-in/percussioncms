@@ -302,6 +302,17 @@ class ConfigurationCatalogAdaptorWriteTest {
         IllegalArgumentException.class, () -> adaptor.updateValue("maxUsersAllowed", "-1"));
     assertThrows(
         IllegalArgumentException.class, () -> adaptor.updateValue("clientSessionWarning", "-1"));
+    // True-only / false-only consumers (#9175 codex review): yes/no would be persisted
+    // verbatim but read as the opposite setting (e.g. the S3/delivery handlers enable only
+    // on the literal "true"; allowTrueInlineTemplates enables on anything but "false").
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("publishNonPageMetadata", "yes"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("optimizePublishWithChecksum", "yes"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("allowTrueInlineTemplates", "no"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateValue("allowExternalAvatarFetch", "no"));
 
     assertEquals(
         new String(before, StandardCharsets.UTF_8), Files.readString(propsPath, StandardCharsets.UTF_8));
@@ -339,6 +350,16 @@ class ConfigurationCatalogAdaptorWriteTest {
     assertTrue(
         filterRoles.getPendingRestart(),
         "assignment filtering flag is cached statically after first read");
+
+    // Existing import queues cache their page limit at creation/init: restart pending.
+    ConfigurationCatalogEntry importMax = adaptor.updateValue("importPageMax", "10");
+    assertTrue(importMax.getPendingRestart(), "existing import queues cache importPageMax");
+    assertEquals("10", persistedProp("importPageMax"));
+
+    // PSVelocityAssembler re-reads noCacheTemplates on every assembly check: live.
+    ConfigurationCatalogEntry noCache = adaptor.updateValue("noCacheTemplates", "tplA");
+    assertFalse(noCache.getPendingRestart(), "noCacheTemplates is re-read per assembly");
+    assertEquals("tplA", persistedProp("noCacheTemplates"));
   }
 
   @Test

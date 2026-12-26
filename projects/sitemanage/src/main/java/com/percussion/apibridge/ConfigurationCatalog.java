@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
@@ -416,7 +417,7 @@ final class ConfigurationCatalog {
               "Cache", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, true, VISIBILITY_DEVELOPER),
           def("noCacheTemplates", "No-cache templates",
               "Comma-separated template names that are never cached (* means no templates are cached; blank caches all templates).",
-              "Cache", SOURCE_SERVER_PROPERTIES, "list", "", false, true, VISIBILITY_DEVELOPER),
+              "Cache", SOURCE_SERVER_PROPERTIES, "list", "", false, false, VISIBILITY_DEVELOPER),
           def("MAX_SUMMARY_CACHE_SIZE", "Max summary cache size",
               "Summary item query size limit for the summary cache; -1 or 0 means unlimited (shipped 10000).",
               "Cache", SOURCE_SERVER_PROPERTIES, "integer", "10000", false, true, VISIBILITY_DEVELOPER),
@@ -447,8 +448,8 @@ final class ConfigurationCatalog {
               "Maximum number of pages cataloged for a site during import cataloging; -1 means no limit.",
               "Import", SOURCE_SERVER_PROPERTIES, "integer", "-1", false, false, VISIBILITY_ADMIN),
           def("importPageMax", "Import page max",
-              "Maximum number of pages imported for a site; -1 means no limit.",
-              "Import", SOURCE_SERVER_PROPERTIES, "integer", "-1", false, false, VISIBILITY_ADMIN),
+              "Maximum number of pages imported for a site; -1 means no limit. Existing import queues cache this limit, so changes apply on restart.",
+              "Import", SOURCE_SERVER_PROPERTIES, "integer", "-1", false, true, VISIBILITY_ADMIN),
           def("importTimeOut", "Import timeout (seconds)",
               "Connect and retrieve timeout per connection, in seconds, when importing content; 0 applies no timeout.",
               "Import", SOURCE_SERVER_PROPERTIES, "integer", "30", false, false, VISIBILITY_ADMIN),
@@ -742,7 +743,35 @@ final class ConfigurationCatalog {
     return Long.toString(parsed);
   }
 
+  /**
+   * Keys (#9175) whose consumers enable the feature only for the literal value {@code true}
+   * ({@code equalsIgnoreCase("true")}, {@code Boolean.parseBoolean}/{@code getBoolean}, or
+   * {@code "true".equals(...)}), or disable it only for the literal {@code false} (any other
+   * value enables). Accepting {@code yes}/{@code no} for these keys would persist a value the
+   * consumer reads as the opposite setting, so only true/false are accepted — same treatment as
+   * the break-glass override below.
+   */
+  private static final Set<String> TRUE_FALSE_ONLY_KEYS =
+      Set.of(
+          "publishNonPageMetadata",
+          "optimizePublishWithChecksum",
+          "AUTO_MANAGE_LOCAL_PATHS",
+          "assignmentTypeCalculationFilterCommunityRoles",
+          "useXMLAssemblerCache",
+          "disableHTMLCleaningExtensions",
+          "allowLinksToOrphans",
+          "isWidgetBuilderActive",
+          "allowTrueInlineTemplates",
+          "allowExternalAvatarFetch");
+
   private static String validateBoolean(String key, String value) {
+    if (TRUE_FALSE_ONLY_KEYS.contains(key)) {
+      String lower = value.toLowerCase(Locale.ROOT);
+      if (lower.equals("true") || lower.equals("false")) {
+        return lower;
+      }
+      throw invalid(key, "must be true or false");
+    }
     // The break-glass override (#9119) is tri-state: empty clears the server-property
     // override so the per-provider flags govern again (consumer treats blank as unset),
     // and only true/false are honored by SsoLoginPolicyService.parseOverride (yes/no

@@ -262,11 +262,14 @@ Most of these are **Admin-visible**; pure tuning knobs (XML Assembler cache,
 no-cache templates, summary cache size, thumbnail width, screenshot command)
 are **Developer-visible**. Keys the server reads live per request or per
 publish (import timeout, publishing and link switches, licenses URL, session
-limits) apply with **no restart**; keys read once at startup or cached after
-first use (audit logging and retention, secure-key rotation, template/summary
-caches, `Cache-Control` headers, screenshot command, external avatar fetch)
-are flagged **Restart required**. None of the 32 keys is a secret, so none is
-masked.
+limits, the no-cache template list) apply with **no restart**; keys read once
+at startup or cached after first use (audit logging and retention, secure-key
+rotation, the import page maximum — existing import queues cache their limit —
+the summary cache size, `Cache-Control` headers, screenshot command, external
+avatar fetch) are flagged **Restart required**. Boolean switches whose
+consumer recognizes only the literal values `true`/`false` reject `yes`/`no`
+in the catalog editor, so a saved value can never be read back as the opposite
+setting. None of the 32 keys is a secret, so none is masked.
 
 ## Who can edit
 
