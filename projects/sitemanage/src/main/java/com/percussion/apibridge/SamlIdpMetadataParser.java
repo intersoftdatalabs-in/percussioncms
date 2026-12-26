@@ -45,8 +45,9 @@ import org.xml.sax.SAXException;
  * entities/DTD hard-disabled, XInclude off) plus an explicit {@code <!DOCTYPE}/{@code <!ENTITY}
  * pre-scan and a throwing entity resolver — the same posture as {@code SsoSamlLoginService}. No
  * unsafe XML factory is used. Extracts the IdP entityID, the selected SingleSignOnService (POST
- * binding preferred, then Redirect, then first) and SingleLogoutService (Redirect preferred, then
- * POST, then first) endpoints <em>with their bindings</em>, and every signing {@code KeyDescriptor}
+ * binding preferred, then Redirect) and SingleLogoutService (Redirect preferred, then POST)
+ * endpoints <em>with their bindings</em>, considering only HTTP-POST/HTTP-Redirect bindings — the
+ * only transports the SP can send — and every signing {@code KeyDescriptor}
  * X.509 certificate (validated as parseable X.509, deduplicated). Recording the binding alongside
  * the Location is essential when an IdP publishes different Locations per binding: the SP must
  * send each request with the binding the stored Location belongs to (#9219 follow-up). Endpoint
@@ -66,9 +67,11 @@ final class SamlIdpMetadataParser {
 
   /**
    * Parsed metadata fields ready to replace a stored SAML provider's values. {@code
-   * ssoServiceBinding}/{@code sloServiceBinding} are the short binding forms ({@code "post"} /
-   * {@code "redirect"}) of the selected endpoint, or {@code null} when the selected endpoint uses
-   * an unsupported binding (the transport can only honor POST/Redirect).
+   * ssoServiceBinding} is always the short form ({@code "post"}/{@code "redirect"}) of a
+   * supported selected endpoint — {@link #parse} rejects metadata with no supported (HTTP-POST /
+   * HTTP-Redirect) SingleSignOnService. {@code sloServiceUrl}/{@code sloServiceBinding} are
+   * {@code null} when the metadata offers no supported SingleLogoutService (unsupported-only SLO
+   * is omitted for local-only logout, never stored with a null binding).
    */
   record ParsedMetadata(
       String entityId,
@@ -124,7 +127,8 @@ final class SamlIdpMetadataParser {
     Element ssoService = preferredService(idpDescriptor, "SingleSignOnService", true);
     String ssoServiceUrl = serviceLocation(ssoService);
     if (ssoServiceUrl == null) {
-      throw new IllegalArgumentException("IdP metadata has no SingleSignOnService Location");
+      throw new IllegalArgumentException(
+          "IdP metadata has no supported (HTTP-POST/HTTP-Redirect) SingleSignOnService endpoint");
     }
     requireSafeUrl(ssoServiceUrl, "SSO service");
     Element sloService = preferredService(idpDescriptor, "SingleLogoutService", false);
@@ -174,8 +178,11 @@ final class SamlIdpMetadataParser {
   }
 
   /**
-   * Selected service endpoint element: the preferred binding first (POST when {@code preferPost},
-   * Redirect otherwise), then the other supported binding, then the first endpoint offered.
+   * Selected service endpoint element among supported bindings only: the preferred binding first
+   * (POST when {@code preferPost}, Redirect otherwise), then the other supported binding.
+   * Unsupported-binding endpoints (e.g. SOAP) are never selected — callers treat {@code null} as
+   * rejection (SSO, required) or omission (SLO, optional), so a stored Location always carries
+   * the binding the SP will actually use.
    */
   private static Element preferredService(
       Element idpDescriptor, String localName, boolean preferPost) {
@@ -197,9 +204,6 @@ final class SamlIdpMetadataParser {
       if (preferred == null && secondPreference.equals(binding)) {
         preferred = service;
       }
-    }
-    if (preferred == null && !services.isEmpty()) {
-      preferred = services.get(0);
     }
     return preferred;
   }

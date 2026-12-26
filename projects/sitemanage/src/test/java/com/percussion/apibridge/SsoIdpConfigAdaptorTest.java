@@ -1085,6 +1085,126 @@ class SsoIdpConfigAdaptorTest {
     assertEquals("redirect", stored.getSloServiceBinding());
   }
 
+  private static String metadataXmlWithServices(
+      String certBase64, String sloElements, String ssoElements) {
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        + "<md:EntityDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\""
+        + " entityID=\"https://idp.example.com/saml2\">"
+        + "<md:IdPSSODescriptor protocolSupportEnumeration=\"urn:oasis:names:tc:SAML:2.0:protocol\">"
+        + "<md:KeyDescriptor use=\"signing\"><ds:KeyInfo"
+        + " xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:X509Data>"
+        + "<ds:X509Certificate>" + certBase64 + "</ds:X509Certificate>"
+        + "</ds:X509Data></ds:KeyInfo></md:KeyDescriptor>"
+        + sloElements
+        + ssoElements
+        + "</md:IdPSSODescriptor></md:EntityDescriptor>";
+  }
+
+  private static String serviceElement(String localName, String binding, String location) {
+    return "<md:" + localName + " Binding=\"" + binding + "\" Location=\"" + location + "\"/>";
+  }
+
+  @Test
+  void metadataImportRejectsSoapOnlySsoEndpoint() throws Exception {
+    // #9219 round 2: the SP can only send HTTP-POST/HTTP-Redirect. A SOAP-only SSO endpoint
+    // must be rejected at import instead of stored with a null binding and then used as
+    // HTTP-Redirect; the previously stored provider stays untouched.
+    adaptor.saveConfig("adfs", samlBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    String soapSso =
+        serviceElement(
+            "SingleSignOnService",
+            "urn:oasis:names:tc:SAML:2.0:bindings:SOAP",
+            "https://idp.example.com/saml2/sso-soap");
+
+    IllegalArgumentException rejected =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                adaptor.importSamlMetadata(
+                    "adfs", metadataXmlWithServices(key.certificateBase64(), "", soapSso)));
+    assertTrue(rejected.getMessage().contains("SingleSignOnService"), rejected.getMessage());
+    assertTrue(rejected.getMessage().contains("HTTP-POST"), rejected.getMessage());
+
+    SsoIdpConfig stored = adaptor.getConfig("adfs");
+    assertEquals("https://idp.example.com/saml", stored.getEntityId());
+    assertEquals("https://idp.example.com/saml/sso", stored.getSsoServiceUrl());
+    assertNull(stored.getSsoServiceBinding());
+  }
+
+  @Test
+  void metadataImportOmitsSoapOnlySloEndpoint() throws Exception {
+    // #9219 round 2: SLO is optional. A SOAP-only SLO endpoint is omitted (local-only logout)
+    // rather than stored with a null binding that login/logout would treat as HTTP-Redirect.
+    adaptor.saveConfig("adfs", samlBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    String soapSlo =
+        serviceElement(
+            "SingleLogoutService",
+            "urn:oasis:names:tc:SAML:2.0:bindings:SOAP",
+            "https://idp.example.com/saml2/slo-soap");
+    String postSso =
+        serviceElement(
+            "SingleSignOnService",
+            "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST",
+            "https://idp.example.com/saml2/sso-post");
+
+    SsoIdpConfig updated =
+        adaptor.importSamlMetadata(
+            "adfs", metadataXmlWithServices(key.certificateBase64(), soapSlo, postSso));
+
+    assertEquals("https://idp.example.com/saml2/sso-post", updated.getSsoServiceUrl());
+    assertEquals("post", updated.getSsoServiceBinding());
+    assertNull(updated.getSloServiceUrl());
+    assertNull(updated.getSloServiceBinding());
+    SsoIdpConfig stored = adaptor.getConfig("adfs");
+    assertNull(stored.getSloServiceUrl());
+    assertNull(stored.getSloServiceBinding());
+  }
+
+  @Test
+  void metadataImportSkipsUnsupportedBindingsAndKeepsSupportedPreference() throws Exception {
+    // #9219 round 2: unsupported bindings listed first are skipped; POST/Redirect preference
+    // for the supported endpoints is unchanged (SSO POST, SLO Redirect).
+    adaptor.saveConfig("adfs", samlBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    String sloElements =
+        serviceElement(
+            "SingleLogoutService",
+            "urn:oasis:names:tc:SAML:2.0:bindings:SOAP",
+            "https://idp.example.com/saml2/slo-soap")
+            + serviceElement(
+                "SingleLogoutService",
+                "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST",
+                "https://idp.example.com/saml2/slo-post")
+            + serviceElement(
+                "SingleLogoutService",
+                "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect",
+                "https://idp.example.com/saml2/slo-redirect");
+    String ssoElements =
+        serviceElement(
+            "SingleSignOnService",
+            "urn:oasis:names:tc:SAML:2.0:bindings:SOAP",
+            "https://idp.example.com/saml2/sso-soap")
+            + serviceElement(
+                "SingleSignOnService",
+                "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect",
+                "https://idp.example.com/saml2/sso-redirect")
+            + serviceElement(
+                "SingleSignOnService",
+                "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST",
+                "https://idp.example.com/saml2/sso-post");
+
+    SsoIdpConfig updated =
+        adaptor.importSamlMetadata(
+            "adfs", metadataXmlWithServices(key.certificateBase64(), sloElements, ssoElements));
+
+    assertEquals("https://idp.example.com/saml2/sso-post", updated.getSsoServiceUrl());
+    assertEquals("post", updated.getSsoServiceBinding());
+    assertEquals("https://idp.example.com/saml2/slo-redirect", updated.getSloServiceUrl());
+    assertEquals("redirect", updated.getSloServiceBinding());
+  }
+
   @Test
   void samlBindingFieldsNormalizeOnSaveAndRejectUnknownBindings() {
     SsoIdpConfig body = samlBody();
