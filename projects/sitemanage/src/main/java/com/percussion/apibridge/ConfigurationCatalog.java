@@ -399,6 +399,113 @@ final class ConfigurationCatalog {
           def("sendErrorStackToClient", "Send error stack to client",
               "True returns server stack traces in REST error responses; debugging only, keep off in production.",
               "Security", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, true, VISIBILITY_ADMIN),
+          // --- server.properties: search / assembly / templates (#9175 remaining keys) ---
+          def("inlineSearchUsesContentBrowser", "Inline search uses content browser",
+              "True shows the Browse Content Dialog when adding inline links, images, templates, or slot content; false uses the legacy search dialog.",
+              "Search", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, false, VISIBILITY_ADMIN),
+          def("defaultActiveAssemblyMode", "Default Active Assembly mode",
+              "Default Active Assembly display mode: 0 shows icons and borders, 1 hides them.",
+              "Assembly", SOURCE_SERVER_PROPERTIES, "integer", "1", false, false, VISIBILITY_ADMIN),
+          def("notificationUrlTarget", "Notification URL target",
+              "Action Panel dispatch target for notification links: actionPanel (default when blank) or activeAssembly.",
+              "Assembly", SOURCE_SERVER_PROPERTIES, "string", "activeAssembly", false, false,
+              VISIBILITY_ADMIN),
+          def("allowTrueInlineTemplates", "Allow true inline templates",
+              "True stops wrapping inline templates in special div tags and applies the special attributes to the template root element instead.",
+              "Assembly", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, false, VISIBILITY_ADMIN),
+          def("useXMLAssemblerCache", "Use XML Assembler cache",
+              "True enables the legacy XML Assembler cache (XML Application page templates only, not Velocity); read at cache startup.",
+              "Cache", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, true, VISIBILITY_DEVELOPER),
+          def("noCacheTemplates", "No-cache templates",
+              "Comma-separated template names that are never cached (* means no templates are cached; blank caches all templates).",
+              "Cache", SOURCE_SERVER_PROPERTIES, "list", "", false, false, VISIBILITY_DEVELOPER),
+          def("MAX_SUMMARY_CACHE_SIZE", "Max summary cache size",
+              "Summary item query size limit for the summary cache; -1 or 0 means unlimited (shipped 10000).",
+              "Cache", SOURCE_SERVER_PROPERTIES, "integer", "10000", false, true, VISIBILITY_DEVELOPER),
+          // --- server.properties: publishing / links (#9175) ---
+          def("pubLogArchiveLocation", "Publishing log archive location",
+              "Directory for archived publishing log files; blank uses the default publogs.war location relative to the Rhythmyx directory.",
+              "Publishing", SOURCE_SERVER_PROPERTIES, "string", "", false, true, VISIBILITY_ADMIN),
+          def("publishNonPageMetadata", "Publish non-page metadata",
+              "True lets internal templates set $sys.metadata to send metadata for non-page items to the DTS metadata service.",
+              "Publishing", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, false, VISIBILITY_ADMIN),
+          def("optimizePublishWithChecksum", "Optimize publish with checksum",
+              "True compares file checksums with remote S3 objects during publishing and skips uploading unchanged objects.",
+              "Publishing", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, false, VISIBILITY_ADMIN),
+          def("brokenManagedLinkBehavior", "Broken managed link behavior",
+              "deadLink replaces broken managed links with a dead-link marker, removeLink removes them, leaveLink leaves them broken.",
+              "Publishing", SOURCE_SERVER_PROPERTIES, "string", "deadLink", false, false, VISIBILITY_ADMIN),
+          def("allowLinksToOrphans", "Allow links to orphans",
+              "True allows links to items that are not in any folder (orphans) without the orphan-relationship error.",
+              "Publishing", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, false, VISIBILITY_ADMIN),
+          def("AUTO_MANAGE_LOCAL_PATHS", "Auto-manage local paths",
+              "True processes image src and anchor href values on save: local links become managed links.",
+              "Publishing", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, false, VISIBILITY_ADMIN),
+          def("disableHTMLCleaningExtensions", "Disable HTML cleaning extensions",
+              "True disables the HTML cleaning extensions when content is saved.",
+              "Server", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: import / catalog (#9175) ---
+          def("catalogPageMax", "Catalog page max",
+              "Maximum number of pages cataloged for a site during import cataloging; -1 means no limit.",
+              "Import", SOURCE_SERVER_PROPERTIES, "integer", "-1", false, false, VISIBILITY_ADMIN),
+          def("importPageMax", "Import page max",
+              "Maximum number of pages imported for a site; -1 means no limit. Existing import queues cache this limit, so changes apply on restart.",
+              "Import", SOURCE_SERVER_PROPERTIES, "integer", "-1", false, true, VISIBILITY_ADMIN),
+          def("importTimeOut", "Import timeout (seconds)",
+              "Connect and retrieve timeout per connection, in seconds, when importing content; 0 applies no timeout.",
+              "Import", SOURCE_SERVER_PROPERTIES, "integer", "30", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: licensing / widgets / session (#9175) ---
+          def("CLOUD_LICENSES_URL", "Cloud licenses URL",
+              "Cloud license server URL that provides module licenses and verifies module licenses.",
+              "Licensing", SOURCE_SERVER_PROPERTIES, "string", "https://licensing.percussion.com", false,
+              false, VISIBILITY_ADMIN),
+          def("isWidgetBuilderActive", "Widget builder active",
+              "True makes the Widget Builder active for this instance.",
+              "Server", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, false, VISIBILITY_ADMIN),
+          def("clientSessionWarning", "Client session warning (minutes)",
+              "Minutes before session timeout at which the user is warned that the session will timeout.",
+              "Session", SOURCE_SERVER_PROPERTIES, "integer", "5", false, false, VISIBILITY_ADMIN),
+          def("maxUsersAllowed", "Max users allowed",
+              "Maximum number of users that can log in to the CMS at the same time; 0 means unlimited.",
+              "Session", SOURCE_SERVER_PROPERTIES, "integer", "0", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: cache-control headers (#9175; cached by PSSecurityUtility) ---
+          def("cacheControlRequired", "Require Cache-Control header",
+              "True adds the Cache-Control header to responses.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, true, VISIBILITY_ADMIN),
+          def("cacheControl", "Cache-Control header value",
+              "Cache-Control header value sent when the header is required.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string",
+              "no-cache='Set-Cookie, Set-Cookie2',must-revalidate", false, true, VISIBILITY_ADMIN),
+          // --- server.properties: audit logging + secure key rotation (#9175; read at startup) ---
+          def("enableAuditLogging", "Enable audit logging",
+              "True enables audit logging of instrumented system events.",
+              "Logging", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, true, VISIBILITY_ADMIN),
+          def("auditLogConfigurationFile", "Audit log configuration file",
+              "Location (file name) of the audit log configuration file.",
+              "Logging", SOURCE_SERVER_PROPERTIES, "string", "perc-auditlog.properties", false, true,
+              VISIBILITY_ADMIN),
+          def("systemAuditLogRetentionDays", "System audit log retention (days)",
+              "Days to keep system audit log rows; 0 or negative disables automatic deletion, values above 3650 are capped by the retention job.",
+              "Logging", SOURCE_SERVER_PROPERTIES, "integer", "365", false, true, VISIBILITY_ADMIN),
+          def("systemAuditLogSeedIfEmpty", "Seed system audit log if empty",
+              "True seeds clearly labeled demo audit rows when the system audit log table is empty at startup (QA aid; set false in production).",
+              "Logging", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, true, VISIBILITY_ADMIN),
+          def("secureKeyRotationTime", "Secure key rotation time (days)",
+              "Days after which the system secure key is rotated; 0 rotates as soon as Jetty starts (trial phase).",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "0", false, true, VISIBILITY_ADMIN),
+          // --- server.properties: images / thumbnails / avatars (#9175) ---
+          def("imageThumbnailWidth", "Image thumbnail width (px)",
+              "Width in pixels of generated thumbnail images.",
+              "Server", SOURCE_SERVER_PROPERTIES, "integer", "50", false, false, VISIBILITY_DEVELOPER),
+          def("screenshotCommandLine", "Screenshot command line",
+              "Screen-capture command template with @@file@@ and @@url@@ tokens (e.g. a headless Chromium screenshot invocation); blank disables screen capture.",
+              "Diagnostics", SOURCE_SERVER_PROPERTIES, "string", "", false, true, VISIBILITY_DEVELOPER),
+          def("allowExternalAvatarFetch", "Allow external avatar fetch",
+              "True allows fetching external (Gravatar) avatars; when false users without an uploaded avatar get accessible initials instead. Restart required after changing.",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, true, VISIBILITY_ADMIN),
+          def("assignmentTypeCalculationFilterCommunityRoles", "Filter assignment community roles",
+              "True filters the communities considered during assignment-type calculation by the item community roles (not applied for workflow Admins; defaults true when unspecified).",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, true, VISIBILITY_ADMIN),
           // --- config.xml ---
           def("requestRoot", "Request root",
               "Web application context / request root from config.xml (e.g. Rhythmyx).",
@@ -588,12 +695,19 @@ final class ConfigurationCatalog {
           throw invalid(key, "must be a port number between 1 and 65535");
         }
       }
-      case "requestQueueDepthMax", "maxSearchResult" -> {
+      case "requestQueueDepthMax", "maxSearchResult", "catalogPageMax", "importPageMax",
+          "MAX_SUMMARY_CACHE_SIZE" -> {
         if (parsed < -1) {
           throw invalid(key, "must be -1 or greater");
         }
       }
-      case "requestTimeMax", "consoleColumns", "fileCopyBufferSize", "auth.password.minLength",
+      case "defaultActiveAssemblyMode" -> {
+        if (parsed < 0 || parsed > 1) {
+          throw invalid(key, "must be 0 (icons and borders) or 1 (no icons and borders)");
+        }
+      }
+      case "requestTimeMax", "consoleColumns", "fileCopyBufferSize", "imageThumbnailWidth",
+          "auth.password.minLength",
           "maxIndexWriterRamBeforeFlush", "auth.mail.connectTimeoutMs",
           "auth.mail.socketTimeoutMs", "auth.mfa.maxFailedAttempts",
           "auth.mfa.challengeTtlMinutes", "auth.token.adminBreakGlassTtlMinutes",
@@ -613,6 +727,7 @@ final class ConfigurationCatalog {
         }
       }
       case "userThreadMin", "userThreadMax", "userThreadTimeout", "userSessionTimeout",
+          "importTimeOut", "clientSessionWarning", "maxUsersAllowed", "secureKeyRotationTime",
           "auth.mfa.totpAllowedDriftSteps", "auth.mfa.lockoutMinutes",
           "auth.mfa.stepUpWindowMinutes", "stricttransportsecuritymaxage" -> {
         if (parsed < 0) {
@@ -629,7 +744,35 @@ final class ConfigurationCatalog {
     return Long.toString(parsed);
   }
 
+  /**
+   * Keys (#9175) whose consumers enable the feature only for the literal value {@code true}
+   * ({@code equalsIgnoreCase("true")}, {@code Boolean.parseBoolean}/{@code getBoolean}, or
+   * {@code "true".equals(...)}), or disable it only for the literal {@code false} (any other
+   * value enables). Accepting {@code yes}/{@code no} for these keys would persist a value the
+   * consumer reads as the opposite setting, so only true/false are accepted — same treatment as
+   * the break-glass override below.
+   */
+  private static final Set<String> TRUE_FALSE_ONLY_KEYS =
+      Set.of(
+          "publishNonPageMetadata",
+          "optimizePublishWithChecksum",
+          "AUTO_MANAGE_LOCAL_PATHS",
+          "assignmentTypeCalculationFilterCommunityRoles",
+          "useXMLAssemblerCache",
+          "disableHTMLCleaningExtensions",
+          "allowLinksToOrphans",
+          "isWidgetBuilderActive",
+          "allowTrueInlineTemplates",
+          "allowExternalAvatarFetch");
+
   private static String validateBoolean(String key, String value) {
+    if (TRUE_FALSE_ONLY_KEYS.contains(key)) {
+      String lower = value.toLowerCase(Locale.ROOT);
+      if (lower.equals("true") || lower.equals("false")) {
+        return lower;
+      }
+      throw invalid(key, "must be true or false");
+    }
     // The break-glass override (#9119) is tri-state: empty clears the server-property
     // override so the per-provider flags govern again (consumer treats blank as unset),
     // and only true/false are honored by SsoLoginPolicyService.parseOverride (yes/no
@@ -710,7 +853,22 @@ final class ConfigurationCatalog {
               new EnumRule(Set.of("nosniff"), "must be nosniff", false, false)),
           Map.entry(
               "loginAutoComplete",
-              new EnumRule(Set.of("on", "off"), "must be on or off", false, false)));
+              new EnumRule(Set.of("on", "off"), "must be on or off", false, false)),
+          // Blank defers to the consumer default (actionPanel); see PSActionPanelServlet.TargetType.
+          Map.entry(
+              "notificationUrlTarget",
+              new EnumRule(
+                  Set.of("actionPanel", "activeAssembly"),
+                  "must be actionPanel or activeAssembly, or empty for the default",
+                  true,
+                  false)),
+          Map.entry(
+              "brokenManagedLinkBehavior",
+              new EnumRule(
+                  Set.of("deadLink", "removeLink", "leaveLink"),
+                  "must be deadLink, removeLink, or leaveLink",
+                  false,
+                  false)));
 
   private static void validateEnum(String key, String value) {
     EnumRule rule = ENUM_RULES.get(key);

@@ -23,6 +23,9 @@ import static com.percussion.test.TestAssertions.*;
 import com.percussion.pathmanagement.service.impl.PSAssetPathItemService;
 import com.percussion.pathmanagement.service.impl.PSPathUtils;
 import com.percussion.pathmanagement.service.impl.PSSitePathItemService;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 public class PSPathUtilsTest {
@@ -35,9 +38,19 @@ public class PSPathUtilsTest {
   public void testGetPath() {
     var asset = "testAsset";
     var site = "testSite";
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9166, same as
+    // #9102/#9066/#6359) — joins the CMS logical asset repository root (//Folders/$System$/Assets),
+    // never an OS filesystem path.
     var assetFolderPath = PSAssetPathItemService.ASSET_ROOT + '/' + asset;
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9166, same as
+    // #9102/#9066/#6359) — joins the CMS logical site repository root (//Sites), never an OS
+    // filesystem path.
     var siteFolderPath = PSSitePathItemService.SITE_ROOT + '/' + site;
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9166, same as
+    // #9102/#9066/#6359) — joins the CMS logical /Assets finder root, never an OS filesystem path.
     var assetFinderPath = PSPathUtils.ASSETS_FINDER_ROOT + '/' + asset;
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9166, same as
+    // #9102/#9066/#6359) — joins the CMS logical /Sites finder root, never an OS filesystem path.
     var siteFinderPath = PSPathUtils.SITES_FINDER_ROOT + '/' + site;
     var folderPath = "//path";
     var finderPath = "/path";
@@ -190,5 +203,63 @@ public class PSPathUtilsTest {
     assertEquals("/Sites/mysite", PSPathUtils.stripFolderNameFromPath(trailing));
     assertEquals("/Sites/mysite", PSPathUtils.stripFolderNameFromPath(doubleTrail));
     assertEquals("//Sites/mysite", PSPathUtils.stripFolderNameFromPath(notrail));
+  }
+
+  /**
+   * Pins the in-source {@code paths.hardcoded_sep} adjudication markers next to the four logical
+   * finder/repository path joins so a portability sweep cannot strip them and re-introduce the
+   * preexisting machine rows from issue #9166.
+   */
+  @Test
+  public void logicalPathFixturesKeepHardcodedSepAdjudicationMarkers() {
+    List<String> lines;
+    try {
+      lines = Files.readAllLines(locateOwnSource());
+    } catch (java.io.IOException e) {
+      throw new AssertionError("Unable to read PSPathUtilsTest source", e);
+    }
+    String joinToken = "'" + String.valueOf((char) 0x2F) + "'";
+    int markers = 0;
+    for (int i = 0; i < lines.size(); i++) {
+      String line = lines.get(i);
+      if (!line.trim().startsWith("//")
+          || !line.contains("mkd-code-review[paths.hardcoded_sep]")) {
+        continue;
+      }
+      markers++;
+      int end = Math.min(i + 5, lines.size());
+      String window = String.join("\n", lines.subList(i + 1, end));
+      assertTrue(
+          window.contains(joinToken),
+          "marker at line " + (i + 1) + " is not adjacent to a logical-path join: " + window);
+    }
+    assertEquals(4, markers, "all PSPathUtilsTest logical-path joins must keep the marker");
+  }
+
+  private static Path locateOwnSource() {
+    Path rel =
+        Path.of(
+            "src",
+            "test",
+            "java",
+            "com",
+            "percussion",
+            "pathmanagement",
+            "service",
+            "PSPathUtilsTest.java");
+    Path rootRel = Path.of("projects", "sitemanage").resolve(rel);
+    Path dir = Path.of(System.getProperty("user.dir")).toAbsolutePath();
+    while (dir != null) {
+      Path moduleCandidate = dir.resolve(rel);
+      if (Files.isRegularFile(moduleCandidate)) {
+        return moduleCandidate;
+      }
+      Path rootCandidate = dir.resolve(rootRel);
+      if (Files.isRegularFile(rootCandidate)) {
+        return rootCandidate;
+      }
+      dir = dir.getParent();
+    }
+    throw new IllegalStateException("PSPathUtilsTest.java not found under user.dir");
   }
 }

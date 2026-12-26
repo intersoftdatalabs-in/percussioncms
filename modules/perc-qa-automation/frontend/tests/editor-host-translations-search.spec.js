@@ -143,7 +143,10 @@ async function stubApis(page, { catalog = null } = {}) {
   await page.route("**/pagemanagement/template/summary/all/readonly**", (route) =>
     route.fulfill(emptyList),
   );
-  await page.route("**/services/locales", (route) => {
+  // Target locales load as GET /services/locales?contentUsableOnly=true
+  // (#6387); the Playwright glob is anchored, so allow the query string or
+  // the live cell catalog answers instead of this stub (#8781).
+  await page.route("**/services/locales**", (route) => {
     if (route.request().method() !== "GET") {
       return route.continue();
     }
