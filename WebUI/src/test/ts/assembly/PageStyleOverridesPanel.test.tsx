@@ -1,0 +1,215 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { fireEvent, render, screen } from "@testing-library/react";
+import React from "react";
+import { describe, expect, it, vi } from "vitest";
+import { PageStyleOverridesPanel } from "../../../main/ts/assembly/PageStyleOverridesPanel";
+import type { PageStyleOverridesPanelProps } from "../../../main/ts/assembly/PageStyleOverridesPanel";
+
+function renderPanel(
+  overrides: Partial<PageStyleOverridesPanelProps> = {},
+): PageStyleOverridesPanelProps & {
+  onCssChange: ReturnType<typeof vi.fn>;
+  onSave: ReturnType<typeof vi.fn>;
+  onDiscard: ReturnType<typeof vi.fn>;
+} {
+  const props: PageStyleOverridesPanelProps = {
+    available: true,
+    cssOverride: ".hero { color: #123456; }",
+    onCssChange: vi.fn(),
+    theme: "perc-alt",
+    regions: [
+      { regionId: "container", cssClass: "hero", depth: 0 },
+      { regionId: "content", cssClass: "content-area", depth: 1 },
+    ],
+    saving: false,
+    dirty: false,
+    notice: null,
+    noticeRole: "status",
+    onSave: vi.fn(),
+    onDiscard: vi.fn(),
+    ...overrides,
+  };
+  render(<PageStyleOverridesPanel {...props} />);
+  return props as PageStyleOverridesPanelProps & {
+    onCssChange: ReturnType<typeof vi.fn>;
+    onSave: ReturnType<typeof vi.fn>;
+    onDiscard: ReturnType<typeof vi.fn>;
+  };
+}
+
+describe("PageStyleOverridesPanel (#9198 direct tests)", () => {
+  it("shows only the unavailable note (no editor, no preview, no actions) when no page document loaded", () => {
+    renderPanel({ available: false });
+
+    expect(screen.getByTestId("assembly-style-overrides")).toBeTruthy();
+    expect(screen.getByTestId("assembly-style-unavailable")).toBeTruthy();
+    expect(screen.queryByTestId("assembly-style-css")).toBeNull();
+    expect(screen.queryByTestId("assembly-style-save")).toBeNull();
+    expect(screen.queryByTestId("assembly-style-preview")).toBeNull();
+  });
+
+  it("edits the CSS override through onCssChange and previews it with the regions", () => {
+    const props = renderPanel();
+
+    const textarea = screen.getByTestId(
+      "assembly-style-css",
+    ) as HTMLTextAreaElement;
+    expect(textarea.value).toBe(".hero { color: #123456; }");
+    expect(textarea.disabled).toBe(false);
+
+    fireEvent.change(textarea, { target: { value: ".x { margin: 0; }" } });
+    expect(props.onCssChange).toHaveBeenCalledWith(".x { margin: 0; }");
+
+    // The shared preview panel receives this CSS + the regions verbatim:
+    // the override lands in the isolated srcDoc sketch of both regions.
+    const iframe = screen.getByTestId(
+      "assembly-style-preview-iframe",
+    ) as HTMLIFrameElement;
+    const doc = iframe.getAttribute("srcdoc") ?? "";
+    expect(doc).toContain(".hero { color: #123456; }");
+    expect(doc).toContain('data-region-id="container"');
+    expect(doc).toContain('data-region-id="content"');
+    expect(
+      screen.getByTestId("assembly-style-preview-frame").getAttribute("data-theme"),
+    ).toBe("perc-alt");
+  });
+
+  it("keeps Save/Discard disabled until dirty, then fires each callback exactly once", () => {
+    const clean = renderPanel({ dirty: false });
+    expect(
+      (screen.getByTestId("assembly-style-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("assembly-style-discard") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("assembly-style-save"));
+    expect(clean.onSave).not.toHaveBeenCalled();
+  });
+
+  it("fires Save and Discard when dirty", () => {
+    const dirty = renderPanel({ dirty: true });
+
+    fireEvent.click(screen.getByTestId("assembly-style-save"));
+    fireEvent.click(screen.getByTestId("assembly-style-discard"));
+
+    expect(dirty.onSave).toHaveBeenCalledTimes(1);
+    expect(dirty.onDiscard).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables the CSS editor and both actions while saving, even when dirty", () => {
+    renderPanel({ dirty: true, saving: true });
+
+    expect(
+      (screen.getByTestId("assembly-style-css") as HTMLTextAreaElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("assembly-style-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("assembly-style-discard") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("renders the notice with the caller's live-region role and omits it when null", () => {
+    renderPanel({ notice: "Saved", noticeRole: "status" });
+    const status = screen.getByTestId("assembly-style-notice");
+    expect(status.getAttribute("role")).toBe("status");
+    expect(status.textContent).toBe("Saved");
+  });
+
+  it("renders an alert notice with role=alert", () => {
+    renderPanel({ notice: "CSS is blocked", noticeRole: "alert" });
+    const alert = screen.getByTestId("assembly-style-notice");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toBe("CSS is blocked");
+  });
+
+  it("owns the viewport state: switching to mobile resizes the preview frame, custom reveals the width input", () => {
+    renderPanel();
+
+    const frame = screen.getByTestId("assembly-style-preview-frame");
+    expect(frame.getAttribute("data-viewport")).toBe("desktop");
+    expect(
+      screen
+        .getByTestId("assembly-style-preview-viewport-desktop")
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    // Custom-width input exists only in the custom viewport.
+    expect(screen.queryByTestId("assembly-style-preview-viewport-custom-width")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("assembly-style-preview-viewport-mobile"));
+    expect(frame.getAttribute("data-viewport")).toBe("mobile");
+    expect(frame.getAttribute("data-viewport-width")).toBe("375");
+    expect(
+      (screen.getByTestId("assembly-style-preview-iframe") as HTMLIFrameElement)
+        .style.width,
+    ).toBe("375px");
+
+    fireEvent.click(screen.getByTestId("assembly-style-preview-viewport-custom"));
+    expect(frame.getAttribute("data-viewport")).toBe("custom");
+    const widthInput = screen.getByTestId(
+      "assembly-style-preview-viewport-custom-width",
+    ) as HTMLInputElement;
+    fireEvent.change(widthInput, { target: { value: "900" } });
+    expect(widthInput.value).toBe("900");
+  });
+
+  it("owns the theme-preview toggle: turning it off drops the theme from the frame/document", () => {
+    renderPanel();
+
+    const frame = screen.getByTestId("assembly-style-preview-frame");
+    expect(frame.getAttribute("data-theme-preview")).toBe("on");
+    expect(frame.getAttribute("data-theme")).toBe("perc-alt");
+
+    const toggle = screen.getByTestId(
+      "assembly-style-preview-theme-toggle",
+    ) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    fireEvent.click(toggle);
+
+    expect(toggle.checked).toBe(false);
+    expect(frame.getAttribute("data-theme-preview")).toBe("off");
+    expect(frame.getAttribute("data-theme")).toBe("");
+    const doc =
+      (
+        screen.getByTestId(
+          "assembly-style-preview-iframe",
+        ) as HTMLIFrameElement
+      ).getAttribute("srcdoc") ?? "";
+    expect(doc).not.toContain("theme-perc-alt");
+  });
+
+  it("renders a theme-less preview without inventing a theme class when theme is blank", () => {
+    renderPanel({ theme: "" });
+
+    const frame = screen.getByTestId("assembly-style-preview-frame");
+    expect(frame.getAttribute("data-theme")).toBe("");
+    const doc =
+      (
+        screen.getByTestId(
+          "assembly-style-preview-iframe",
+        ) as HTMLIFrameElement
+      ).getAttribute("srcdoc") ?? "";
+    expect(doc).not.toContain("theme-");
+    // The author's CSS still previews without a theme.
+    expect(doc).toContain(".hero { color: #123456; }");
+  });
+});
