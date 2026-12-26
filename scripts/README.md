@@ -323,7 +323,29 @@ stacking.
 ### `night-loop-tick.sh` / `night-loop-iteration.sh`
 
 Automation loop poll + single-iteration runner (Unix-only automation host),
-invoked every 15 minutes by the OpenCode automation trigger:
+polled every 15 minutes. Preferred driver is the systemd user timer
+(templates checked in under `scripts/systemd/`); an OpenCode automation
+`every` shell action calling `night-loop-tick.sh` is the fallback driver.
+Run only **one** driver at a time — pause the OpenCode automation when the
+timer is enabled, and vice versa. (2026-12-26: an exited OpenCode serve
+silently stopped its ticks for ~11h with no cycle running; systemd ticks
+survive OpenCode restarts and, with user linger, run from boot.)
+
+Install the timer (Linux automation host):
+
+```bash
+sed "s|__PERCUSSIONCMS_REPO_ROOT__|$PWD|g" scripts/systemd/night-issue-prs-tick.service \
+  > ~/.config/systemd/user/night-issue-prs-tick.service
+cp scripts/systemd/night-issue-prs-tick.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now night-issue-prs-tick.timer
+```
+
+The service is `Type=oneshot` with `KillMode=none`: the tick exits right
+after launching the cycle detached (`setsid` + `nohup`, up to 4h), and
+`KillMode=none` stops systemd reaping that iteration with the oneshot's
+cgroup. Tick output lands in the user journal
+(`journalctl --user -u night-issue-prs-tick.service`).
 
 - `night-loop-tick.sh`: checks lock/cooldown/adaptive idle backoff (`~/.cache/night-issue-prs`) and spawns `night-loop-iteration.sh` detached when eligible.
 - `night-loop-iteration.sh`: owns the single-cycle lock/heartbeat/zero-yield tracking and invokes `opencode-night-issue-prs.py --max-issues "$NIGHT_LOOP_MAX_ISSUES"` (**default `12`**; was temporarily `5` in `#7981`). Override via `NIGHT_LOOP_MAX_ISSUES`. Before backlog refill it runs the launcher's `--ensure-gh-account-only` pre-flight (switches the active `gh` account in the launcher process, never in a model) and aborts the cycle fast when the target account is unreachable; opt out with `NIGHT_GH_AUTH_SWITCH=0`, override the account with `NIGHT_GH_ACCOUNT`.

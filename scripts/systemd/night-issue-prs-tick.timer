@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Nathan A Chadwick
+# SPDX-License-Identifier: MIT
+
+[Unit]
+Description=Poll the night issue-PRs loop every 15 minutes (survives OpenCode restarts)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+AccuracySec=30s
+Unit=night-issue-prs-tick.service
+
+[Install]
+WantedBy=timers.target

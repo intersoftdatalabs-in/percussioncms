@@ -219,3 +219,25 @@ def test_iteration_opt_out_reaches_both_launcher_calls(tmp_path: Path) -> None:
     assert len(refill_calls) == 1
     assert "--expected-gh-account custom-acct" in refill_calls[0]
     assert (statedir / "night-loop.state").is_file()
+
+
+def test_systemd_tick_templates_launch_tick_and_survive_oneshot_exit() -> None:
+    systemd_dir = REPO_ROOT / "scripts" / "systemd"
+    service = (systemd_dir / "night-issue-prs-tick.service").read_text(encoding="utf-8")
+    timer = (systemd_dir / "night-issue-prs-tick.timer").read_text(encoding="utf-8")
+
+    assert "Type=oneshot" in service
+    assert "__PERCUSSIONCMS_REPO_ROOT__/scripts/night-loop-tick.sh" in service
+    # The tick launches the cycle detached and exits immediately; without
+    # KillMode=none systemd would reap the iteration with the oneshot cgroup.
+    assert "KillMode=none" in service
+
+    assert "OnUnitActiveSec=15min" in timer
+    assert "Unit=night-issue-prs-tick.service" in timer
+    assert "WantedBy=timers.target" in timer
+
+
+def test_tick_header_documents_systemd_driver_and_single_driver_rule() -> None:
+    header = "\n".join(TICK_SH.read_text(encoding="utf-8").splitlines()[:20])
+    assert "scripts/systemd/night-issue-prs-tick" in header
+    assert "Run only ONE driver" in header
