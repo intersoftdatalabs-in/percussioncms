@@ -35,3 +35,21 @@ The refactor preserves accepted values, case-matching semantics, empty-value han
 - Unicode regression test is behavioral (exercises `validateAndNormalize`, asserts exact rejection message for dotless-ı `requ\u0131red`, and asserts ASCII `REQUIRED` still passes) — not vacuous.
 - No `ConfigurationCatalogSection` / `ConfigurationCatalogFileStore` (PR #9164) files touched; diff is `ConfigurationCatalog.java` + new test + review artifact only.
 - Dual-model approval: Erlang LGTM + codex review (0 in-diff [BLOCK] / [P0]-[P2] findings) — authorizes merge with green checks.
+
+### Main-advance union (#9179 merged during review)
+
+PR #9179 (`2d1e357d82`) merged to `origin/main` (`baf5f6fd88`) while this review was
+running and added two enum cases to the old `validateEnum` switch. The branch was
+updated by merging `origin/main`; the conflict was resolved as the exact union —
+the two new cases enter `ENUM_RULES` with their main semantics unchanged:
+`notificationUrlTarget` (actionPanel/activeAssembly, empty allowed) and
+`brokenManagedLinkBehavior` (deadLink/removeLink/leaveLink). Both gates were
+re-run on the union head (mkd-code-review: 0 findings; codex: no actionable
+regressions), and a JDK 25 reactor run passed
+`ConfigurationCatalogValidateEnumTest` (12/12) and
+`ConfigurationCatalogAdaptorWriteTest` (16/16, covers the two new keys):
+`BUILD SUCCESS` (`./mvnw -pl rest,projects/sitemanage test`).
+
+Codex re-run on the union head (sanitized):
+
+The refactor preserves accepted values, matching semantics, empty-value handling, and rejection messages. No actionable regressions were found. Maven verification with JDK 25 was blocked by an unchanged adaptor’s incompatibility with the installed REST interface, so tests could not run.
