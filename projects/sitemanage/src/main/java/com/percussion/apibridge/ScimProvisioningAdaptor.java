@@ -271,6 +271,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       clearDeactivationQuietly(created.getName());
     }
     recordUserMetadataQuietly(created.getName(), body.getExternalId());
+    touchGroupMetadataQuietly(roles);
     return toScimUser(created);
   }
 
@@ -278,6 +279,8 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   public ScimUser replaceUser(String id, ScimUser body, String ifMatch) {
     synchronized (mutationMonitor("user", id)) {
       PSUser existing = loadUser(id);
+      List<String> previousRoles =
+          existing.getRoles() == null ? List.of() : new ArrayList<>(existing.getRoles());
       ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forUser(toScimUser(existing)));
       if (body != null
           && StringUtils.isNotBlank(body.getUserName())
@@ -302,6 +305,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
         deactivations.clearDeactivated(existing.getName());
       }
       recordUserMetadataQuietly(existing.getName(), safeBody.getExternalId());
+      touchGroupMetadataQuietly(changedRoleNames(previousRoles, roles));
       return toScimUser(loadUser(existing.getName()));
     }
   }
@@ -351,6 +355,8 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   public void deleteUser(String id, String ifMatch) {
     synchronized (mutationMonitor("user", id)) {
       PSUser existing = loadUser(id);
+      List<String> previousRoles =
+          existing.getRoles() == null ? List.of() : new ArrayList<>(existing.getRoles());
       ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forUser(toScimUser(existing)));
       // Bump before deleting: if the bump fails the request surfaces a 500 and the
       // user still exists, so the IdP can retry the DELETE instead of the user
@@ -363,6 +369,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       }
       clearDeactivationQuietly(existing.getName());
       removeUserMetadataQuietly(existing.getName());
+      touchGroupMetadataQuietly(previousRoles);
     }
   }
 
@@ -469,7 +476,8 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   public void deleteGroup(String id, String ifMatch) {
     synchronized (mutationMonitor("group", id)) {
       String role = canonicalRole(id);
-      ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forGroup(toScimGroup(role)));
+      ScimGroup current = toScimGroup(role);
+      ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forGroup(current));
       if (PSRoleService.SYSTEM_ROLES.contains(role)) {
         throw ScimException.invalidValue("System groups cannot be deleted: " + role);
       }
@@ -479,6 +487,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       } catch (PSDataServiceException e) {
         throw new ScimException(409, "uniqueness", "Unable to delete group: " + rootMessage(e));
       }
+      touchUserMetadataQuietly(memberValues(current.getMembers()));
       removeGroupMetadataQuietly(role);
     }
   }
@@ -727,36 +736,67 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     } catch (PSDataServiceException e) {
       throw new ScimException(500, null, "Unable to read group members: " + rootMessage(e));
     }
+    Set<String> affectedUsers = new LinkedHashSet<>();
+    Set<String> affectedGroups = new LinkedHashSet<>();
     for (String userName : desired) {
       if (!containsIgnoreCase(current, userName)) {
-        addRoleToUser(userName, role);
+        affectedUsers.add(userName);
+        affectedGroups.addAll(addRoleToUser(userName, role));
       }
     }
     for (String userName : current) {
       if (!containsIgnoreCase(desired, userName)) {
-        removeRoleFromUser(userName, role);
+        affectedUsers.add(userName);
+        affectedGroups.addAll(removeRoleFromUser(userName, role));
       }
     }
+    touchUserMetadataQuietly(affectedUsers);
+    touchGroupMetadataQuietly(affectedGroups);
   }
 
-  private void addRoleToUser(String userName, String role) {
+  private Set<String> addRoleToUser(String userName, String role) {
     PSUser user = loadUser(userName);
-    List<String> roles = user.getRoles() == null ? new ArrayList<>() : new ArrayList<>(user.getRoles());
+    List<String> previous =
+        user.getRoles() == null ? List.of() : new ArrayList<>(user.getRoles());
+    List<String> roles = new ArrayList<>(previous);
     if (!containsIgnoreCase(roles, role)) {
       roles.add(role);
     }
     user.setRoles(roles);
     updateUser(user);
+    return changedRoleNames(previous, roles);
   }
 
-  private void removeRoleFromUser(String userName, String role) {
+  private Set<String> removeRoleFromUser(String userName, String role) {
     PSUser user = loadUser(userName);
-    List<String> roles = user.getRoles() == null ? new ArrayList<>() : new ArrayList<>(user.getRoles());
+    List<String> previous =
+        user.getRoles() == null ? List.of() : new ArrayList<>(user.getRoles());
+    List<String> roles = new ArrayList<>(previous);
     roles.removeIf(r -> r != null && r.equalsIgnoreCase(role));
     // @NotEmpty on PSUser.roles: group-sync removal of the last role must fall
     // back to the default role, exactly like createUser/replaceUser.
-    user.setRoles(new ArrayList<>(withDefaultRoleIfEmpty(roles)));
+    List<String> next = new ArrayList<>(withDefaultRoleIfEmpty(roles));
+    user.setRoles(next);
     updateUser(user);
+    return changedRoleNames(previous, next);
+  }
+
+  /** Case-insensitive symmetric difference of two role-name lists (added + removed groups). */
+  private static Set<String> changedRoleNames(List<String> previous, List<String> current) {
+    List<String> before = previous == null ? List.of() : previous;
+    List<String> after = current == null ? List.of() : current;
+    Set<String> changed = new LinkedHashSet<>();
+    for (String role : before) {
+      if (role != null && !containsIgnoreCase(after, role)) {
+        changed.add(role);
+      }
+    }
+    for (String role : after) {
+      if (role != null && !containsIgnoreCase(before, role)) {
+        changed.add(role);
+      }
+    }
+    return changed;
   }
 
   private void updateUser(PSUser user) {
@@ -1079,6 +1119,30 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       metadata.removeGroup(roleName);
     } catch (RuntimeException e) {
       log.warn("Unable to remove SCIM metadata for group {}: {}", roleName, e.getMessage());
+    }
+  }
+
+  /**
+   * Refresh {@code meta.lastModified} on users whose serialized {@code groups} changed because of
+   * a group-side membership mutation (#9195 re-review), preserving each user's externalId.
+   */
+  private void touchUserMetadataQuietly(Iterable<String> userNames) {
+    try {
+      metadata.touchUsers(userNames, Instant.now());
+    } catch (RuntimeException e) {
+      log.warn("Unable to refresh SCIM metadata timestamps for users: {}", e.getMessage());
+    }
+  }
+
+  /**
+   * Refresh {@code meta.lastModified} on groups whose serialized {@code members} changed because
+   * of a user-side membership mutation (#9195 re-review), preserving each group's externalId.
+   */
+  private void touchGroupMetadataQuietly(Iterable<String> roleNames) {
+    try {
+      metadata.touchGroups(roleNames, Instant.now());
+    } catch (RuntimeException e) {
+      log.warn("Unable to refresh SCIM metadata timestamps for groups: {}", e.getMessage());
     }
   }
 

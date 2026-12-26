@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -80,6 +81,29 @@ class ScimResourceMetadataStoreTest {
 
     store.removeGroup("EDITORS");
     assertNull(store().snapshot().group("editors"));
+  }
+
+  @Test
+  void touchRefreshesTimestampsAndPreservesExternalIds() {
+    ScimResourceMetadataStore store = store();
+    Instant original = Instant.parse("2026-01-01T00:00:00Z");
+    Instant touched = Instant.parse("2026-02-01T00:00:00Z");
+    store.recordUser("alice", "ext-1", original);
+    store.recordGroup("Editors", "grp-1", original);
+
+    store.touchUsers(List.of("ALICE", "bob", "  "), touched);
+    store.touchGroups(List.of("editors", "NewTeam"), touched);
+    store.touchUsers(List.of("  "), original);
+
+    ScimResourceMetadataStore.Snapshot snapshot = store().snapshot();
+    assertEquals("ext-1", snapshot.user("alice").externalId());
+    assertEquals(touched, snapshot.user("alice").lastModified());
+    assertNull(snapshot.user("bob").externalId());
+    assertEquals(touched, snapshot.user("bob").lastModified());
+    assertEquals("grp-1", snapshot.group("Editors").externalId());
+    assertEquals(touched, snapshot.group("Editors").lastModified());
+    assertNull(snapshot.group("NewTeam").externalId());
+    assertEquals(touched, snapshot.group("NewTeam").lastModified());
   }
 
   @Test

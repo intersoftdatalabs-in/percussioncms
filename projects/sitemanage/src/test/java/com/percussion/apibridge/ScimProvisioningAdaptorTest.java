@@ -44,6 +44,7 @@ import com.percussion.user.data.PSUser;
 import com.percussion.user.data.PSUserList;
 import com.percussion.user.service.IPSUserService;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -512,6 +513,43 @@ class ScimProvisioningAdaptorTest {
     ScimGroup patchedGroup = adaptor.patchGroup("TeamAlpha", List.of(removeExternal), null);
     assertNull(patchedGroup.getExternalId());
     assertEquals(0, adaptor.listGroups("externalId eq \"grp-2\"", 1, 100).getTotalResults());
+  }
+
+  @Test
+  void membershipChangesRefreshAffectedResourceTimestamps() throws Exception {
+    ScimGroup alpha = new ScimGroup();
+    alpha.setDisplayName("TeamAlpha");
+    alpha.setExternalId("grp-1");
+    adaptor.createGroup(alpha);
+    createUserWithExternalId("charlie", "charlie@example.com", "ext-1");
+    String charlieBefore = adaptor.getUser("charlie").getMeta().getLastModified();
+
+    Instant threshold = Instant.now();
+    Thread.sleep(10);
+    ScimPatchOp add = new ScimPatchOp();
+    add.setOp("add");
+    add.setPath("members");
+    add.setValue(List.of(Map.of("value", "charlie")));
+    adaptor.patchGroup("TeamAlpha", List.of(add), null);
+
+    var changedUsers = adaptor.listUsers("meta.lastModified gt \"" + threshold + "\"", 1, 100);
+    assertEquals(1, changedUsers.getTotalResults());
+    assertEquals("charlie", changedUsers.getResources().get(0).getUserName());
+    assertNotEquals(charlieBefore, adaptor.getUser("charlie").getMeta().getLastModified());
+
+    Instant groupThreshold = Instant.now();
+    Thread.sleep(10);
+    ScimPatchOp replaceGroups = new ScimPatchOp();
+    replaceGroups.setOp("replace");
+    replaceGroups.setPath("groups");
+    replaceGroups.setValue(List.of());
+    adaptor.patchUser("charlie", List.of(replaceGroups), null);
+
+    var changedGroups =
+        adaptor.listGroups("meta.lastModified gt \"" + groupThreshold + "\"", 1, 100);
+    assertEquals(1, changedGroups.getTotalResults());
+    assertEquals("TeamAlpha", changedGroups.getResources().get(0).getDisplayName());
+    assertEquals("grp-1", adaptor.getGroup("TeamAlpha").getExternalId());
   }
 
   @Test

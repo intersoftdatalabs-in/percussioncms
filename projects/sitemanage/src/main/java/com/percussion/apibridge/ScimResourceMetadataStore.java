@@ -27,8 +27,10 @@ import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -125,6 +127,47 @@ final class ScimResourceMetadataStore {
 
   void removeGroup(String roleName) {
     remove(roleName, false);
+  }
+
+  /**
+   * Refresh {@code lastModified} for several resources in one registry write while preserving
+   * each resource's existing {@code externalId} (#9195). Used when a membership change on the
+   * opposite resource endpoint changes the serialized representation of these resources.
+   */
+  void touchUsers(Iterable<String> userNames, Instant lastModified) {
+    touch(userNames, lastModified, true);
+  }
+
+  void touchGroups(Iterable<String> roleNames, Instant lastModified) {
+    touch(roleNames, lastModified, false);
+  }
+
+  private void touch(Iterable<String> names, Instant lastModified, boolean user) {
+    Set<String> keys = new LinkedHashSet<>();
+    if (names != null) {
+      for (String name : names) {
+        String key = normalizeName(name);
+        if (key != null) {
+          keys.add(key);
+        }
+      }
+    }
+    if (keys.isEmpty()) {
+      return;
+    }
+    synchronized (registryLock) {
+      Snapshot current = readSnapshotStrict();
+      Map<String, Entry> users = new LinkedHashMap<>(current.users);
+      Map<String, Entry> groups = new LinkedHashMap<>(current.groups);
+      Map<String, Entry> target = user ? users : groups;
+      for (String key : keys) {
+        Entry previous = target.get(key);
+        target.put(
+            key,
+            new Entry(previous == null ? null : previous.externalId(), lastModified));
+      }
+      writeSnapshot(users, groups);
+    }
   }
 
   /** Trim and lowercase a resource name for case-insensitive lookup; blank/null becomes null. */
