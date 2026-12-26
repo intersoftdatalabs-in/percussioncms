@@ -83,7 +83,9 @@ public class ScimGroupsResource {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
-      return Response.ok(a.listGroups(filter, startIndex, count), ScimResponses.WIRE_JSON).build();
+      ScimGroupListResponse list = a.listGroups(filter, startIndex, count);
+      annotateAll(list);
+      return Response.ok(list, ScimResponses.WIRE_JSON).build();
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
@@ -106,7 +108,7 @@ public class ScimGroupsResource {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
-      return Response.ok(a.getGroup(id), ScimResponses.WIRE_JSON).build();
+      return okGroup(a.getGroup(id));
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
@@ -133,7 +135,11 @@ public class ScimGroupsResource {
       ScimGroup created = a.createGroup(group);
       Response.ResponseBuilder builder =
           Response.status(201).entity(created).type(ScimResponses.WIRE_JSON);
-      URI location = location(created.getId());
+      String etag = applyGroupMeta(created);
+      if (etag != null) {
+        builder.header("ETag", etag);
+      }
+      URI location = location(created == null ? null : created.getId());
       if (location != null) {
         builder.location(location);
       }
@@ -155,16 +161,18 @@ public class ScimGroupsResource {
         @ApiResponse(responseCode = "200", description = "OK"),
         @ApiResponse(responseCode = "400", description = "Invalid group"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
-        @ApiResponse(responseCode = "404", description = "Group not found")
+        @ApiResponse(responseCode = "404", description = "Group not found"),
+        @ApiResponse(responseCode = "412", description = "If-Match precondition failed")
       })
   public Response replaceGroup(
       @HeaderParam("Authorization") String authorization,
+      @HeaderParam("If-Match") String ifMatch,
       @PathParam("id") String id,
       ScimGroup group) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
-      return Response.ok(a.replaceGroup(id, group), ScimResponses.WIRE_JSON).build();
+      return okGroup(a.replaceGroup(id, group, ifMatch));
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
@@ -182,16 +190,19 @@ public class ScimGroupsResource {
         @ApiResponse(responseCode = "200", description = "OK"),
         @ApiResponse(responseCode = "400", description = "Invalid patch"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
-        @ApiResponse(responseCode = "404", description = "Group not found")
+        @ApiResponse(responseCode = "404", description = "Group not found"),
+        @ApiResponse(responseCode = "412", description = "If-Match precondition failed")
       })
   public Response patchGroup(
       @HeaderParam("Authorization") String authorization,
+      @HeaderParam("If-Match") String ifMatch,
       @PathParam("id") String id,
       ScimPatchRequest body) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
-      return Response.ok(a.patchGroup(id, body == null ? null : body.getOperations()), ScimResponses.WIRE_JSON).build();
+      return okGroup(
+          a.patchGroup(id, body == null ? null : body.getOperations(), ifMatch));
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
@@ -208,20 +219,65 @@ public class ScimGroupsResource {
         @ApiResponse(responseCode = "204", description = "Deleted"),
         @ApiResponse(responseCode = "400", description = "System group"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
-        @ApiResponse(responseCode = "404", description = "Group not found")
+        @ApiResponse(responseCode = "404", description = "Group not found"),
+        @ApiResponse(responseCode = "412", description = "If-Match precondition failed")
       })
   public Response deleteGroup(
-      @HeaderParam("Authorization") String authorization, @PathParam("id") String id) {
+      @HeaderParam("Authorization") String authorization,
+      @HeaderParam("If-Match") String ifMatch,
+      @PathParam("id") String id) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
-      a.deleteGroup(id);
+      a.deleteGroup(id, ifMatch);
       return Response.noContent().build();
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
       return ScimResponses.serverError(e);
     }
+  }
+
+  private Response okGroup(ScimGroup group) {
+    Response.ResponseBuilder builder = Response.ok(group, ScimResponses.WIRE_JSON);
+    String etag = applyGroupMeta(group);
+    if (etag != null) {
+      builder.header("ETag", etag);
+    }
+    return builder.build();
+  }
+
+  private void annotateAll(ScimGroupListResponse list) {
+    if (list == null || list.getResources() == null) {
+      return;
+    }
+    for (ScimGroup group : list.getResources()) {
+      applyGroupMeta(group);
+    }
+  }
+
+  /**
+   * Set {@code meta.resourceType}/{@code meta.location} and the strong ETag-derived {@code
+   * meta.version} on the returned group (#9194). Returns the ETag for the HTTP {@code ETag}
+   * header so header and {@code meta.version} always agree.
+   */
+  private String applyGroupMeta(ScimGroup group) {
+    if (group == null) {
+      return null;
+    }
+    String etag = ScimEtag.forGroup(group);
+    ScimMeta meta = group.getMeta();
+    if (meta == null) {
+      meta = new ScimMeta();
+      group.setMeta(meta);
+    }
+    meta.setResourceType("Group");
+    meta.setVersion(etag);
+    URI loc = location(group.getId());
+    if (loc != null) {
+      meta.setLocation(loc.toString());
+    }
+    return etag;
   }
 
   private URI location(String id) {

@@ -86,7 +86,9 @@ public class ScimUsersResource {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
-      return Response.ok(a.listUsers(filter, startIndex, count), ScimResponses.WIRE_JSON).build();
+      ScimUserListResponse list = a.listUsers(filter, startIndex, count);
+      annotateAll(list);
+      return Response.ok(list, ScimResponses.WIRE_JSON).build();
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
@@ -109,7 +111,7 @@ public class ScimUsersResource {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
-      return Response.ok(a.getUser(id), ScimResponses.WIRE_JSON).build();
+      return okUser(a.getUser(id));
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
@@ -136,7 +138,11 @@ public class ScimUsersResource {
       ScimUser created = a.createUser(user);
       Response.ResponseBuilder builder =
           Response.status(201).entity(created).type(ScimResponses.WIRE_JSON);
-      URI location = location(created.getId());
+      String etag = applyUserMeta(created);
+      if (etag != null) {
+        builder.header("ETag", etag);
+      }
+      URI location = location(created == null ? null : created.getId());
       if (location != null) {
         builder.location(location);
       }
@@ -158,16 +164,18 @@ public class ScimUsersResource {
         @ApiResponse(responseCode = "200", description = "OK"),
         @ApiResponse(responseCode = "400", description = "Invalid user"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
-        @ApiResponse(responseCode = "404", description = "User not found")
+        @ApiResponse(responseCode = "404", description = "User not found"),
+        @ApiResponse(responseCode = "412", description = "If-Match precondition failed")
       })
   public Response replaceUser(
       @HeaderParam("Authorization") String authorization,
+      @HeaderParam("If-Match") String ifMatch,
       @PathParam("id") String id,
       ScimUser user) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
-      return Response.ok(a.replaceUser(id, user), ScimResponses.WIRE_JSON).build();
+      return okUser(a.replaceUser(id, user, ifMatch));
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
@@ -185,16 +193,19 @@ public class ScimUsersResource {
         @ApiResponse(responseCode = "200", description = "OK"),
         @ApiResponse(responseCode = "400", description = "Invalid patch"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
-        @ApiResponse(responseCode = "404", description = "User not found")
+        @ApiResponse(responseCode = "404", description = "User not found"),
+        @ApiResponse(responseCode = "412", description = "If-Match precondition failed")
       })
   public Response patchUser(
       @HeaderParam("Authorization") String authorization,
+      @HeaderParam("If-Match") String ifMatch,
       @PathParam("id") String id,
       ScimPatchRequest body) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
-      return Response.ok(a.patchUser(id, body == null ? null : body.getOperations()), ScimResponses.WIRE_JSON).build();
+      return okUser(
+          a.patchUser(id, body == null ? null : body.getOperations(), ifMatch));
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
@@ -210,20 +221,65 @@ public class ScimUsersResource {
       responses = {
         @ApiResponse(responseCode = "204", description = "Deprovisioned"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
-        @ApiResponse(responseCode = "404", description = "User not found")
+        @ApiResponse(responseCode = "404", description = "User not found"),
+        @ApiResponse(responseCode = "412", description = "If-Match precondition failed")
       })
   public Response deleteUser(
-      @HeaderParam("Authorization") String authorization, @PathParam("id") String id) {
+      @HeaderParam("Authorization") String authorization,
+      @HeaderParam("If-Match") String ifMatch,
+      @PathParam("id") String id) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
-      a.deleteUser(id);
+      a.deleteUser(id, ifMatch);
       return Response.noContent().build();
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
       return ScimResponses.serverError(e);
     }
+  }
+
+  private Response okUser(ScimUser user) {
+    Response.ResponseBuilder builder = Response.ok(user, ScimResponses.WIRE_JSON);
+    String etag = applyUserMeta(user);
+    if (etag != null) {
+      builder.header("ETag", etag);
+    }
+    return builder.build();
+  }
+
+  private void annotateAll(ScimUserListResponse list) {
+    if (list == null || list.getResources() == null) {
+      return;
+    }
+    for (ScimUser user : list.getResources()) {
+      applyUserMeta(user);
+    }
+  }
+
+  /**
+   * Set {@code meta.resourceType}/{@code meta.location} and the strong ETag-derived {@code
+   * meta.version} on the returned user (#9194). Returns the ETag for the HTTP {@code ETag}
+   * header so header and {@code meta.version} always agree.
+   */
+  private String applyUserMeta(ScimUser user) {
+    if (user == null) {
+      return null;
+    }
+    String etag = ScimEtag.forUser(user);
+    ScimMeta meta = user.getMeta();
+    if (meta == null) {
+      meta = new ScimMeta();
+      user.setMeta(meta);
+    }
+    meta.setResourceType("User");
+    meta.setVersion(etag);
+    URI loc = location(user.getId());
+    if (loc != null) {
+      meta.setLocation(loc.toString());
+    }
+    return etag;
   }
 
   private URI location(String id) {

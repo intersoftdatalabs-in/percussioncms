@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -28,6 +29,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.percussion.rest.scim.ScimEmail;
+import com.percussion.rest.scim.ScimEtag;
 import com.percussion.rest.scim.ScimException;
 import com.percussion.rest.scim.ScimGroup;
 import com.percussion.rest.scim.ScimGroupRef;
@@ -640,5 +642,104 @@ class ScimProvisioningAdaptorTest {
 
     adaptor.deleteGroup("Editors");
     assertTrue(roles.stream().noneMatch(r -> r.equalsIgnoreCase("Editors")));
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // ETag / If-Match optimistic concurrency (#9194)
+  // -------------------------------------------------------------------------------------------
+
+  @Test
+  void userEtagChangesAfterMutationAndMatchingIfMatchSucceeds() {
+    String etag = ScimEtag.forUser(adaptor.getUser("alice"));
+
+    ScimUser body = new ScimUser();
+    body.setUserName("alice");
+    body.setActive(Boolean.TRUE);
+    body.setEmails(List.of(new ScimEmail("changed@example.com", "work", Boolean.TRUE)));
+    body.setGroups(List.of(new ScimGroupRef("Editors")));
+
+    ScimUser replaced = adaptor.replaceUser("alice", body, etag);
+    String next = ScimEtag.forUser(replaced);
+    assertNotEquals(etag, next, "email change must produce a new ETag");
+    assertEquals(next, ScimEtag.forUser(adaptor.getUser("alice")));
+
+    // The same ETag can be reused for another unconditional replacement and the wildcard works.
+    adaptor.replaceUser("alice", body, next);
+    adaptor.replaceUser("alice", body, "*");
+  }
+
+  @Test
+  void staleIfMatchOnUserReplacePatchAndDeleteIs412WithoutMutation() {
+    String etag = ScimEtag.forUser(adaptor.getUser("alice"));
+
+    ScimUser staleBody = new ScimUser();
+    staleBody.setUserName("alice");
+    staleBody.setEmails(List.of(new ScimEmail("stale@example.com", "work", Boolean.TRUE)));
+    staleBody.setGroups(List.of(new ScimGroupRef("Editors")));
+    ScimException replaceError =
+        assertThrows(ScimException.class, () -> adaptor.replaceUser("alice", staleBody, "\"stale\""));
+    assertEquals(412, replaceError.getHttpStatus());
+    assertNull(replaceError.getScimType());
+    assertEquals("alice@example.com", adaptor.getUser("alice").getEmails().get(0).getValue());
+
+    ScimPatchOp deactivate = new ScimPatchOp();
+    deactivate.setOp("replace");
+    deactivate.setPath("active");
+    deactivate.setValue(Boolean.FALSE);
+    ScimException patchError =
+        assertThrows(ScimException.class, () -> adaptor.patchUser("alice", List.of(deactivate), "\"stale\""));
+    assertEquals(412, patchError.getHttpStatus());
+    assertEquals(Boolean.TRUE, adaptor.getUser("alice").getActive());
+    assertTrue(bumped.isEmpty(), "stale PATCH must not bump sessions");
+
+    ScimException deleteError =
+        assertThrows(ScimException.class, () -> adaptor.deleteUser("alice", "\"stale\""));
+    assertEquals(412, deleteError.getHttpStatus());
+    assertTrue(users.containsKey("alice"));
+    assertTrue(bumped.isEmpty(), "stale DELETE must not bump sessions");
+
+    // Matching ETag still allows the conditional mutation to proceed.
+    adaptor.patchUser("alice", List.of(deactivate), etag);
+    assertEquals(Boolean.FALSE, adaptor.getUser("alice").getActive());
+  }
+
+  @Test
+  void groupEtagTracksMembershipAndStaleIfMatchIs412ForReplacePatchDelete() {
+    String etag = ScimEtag.forGroup(adaptor.getGroup("Editors"));
+
+    ScimGroup body = new ScimGroup();
+    body.setDisplayName("Editors");
+    body.setMembers(List.of(new ScimGroupRef("bob")));
+
+    ScimException replaceError =
+        assertThrows(ScimException.class, () -> adaptor.replaceGroup("Editors", body, "\"stale\""));
+    assertEquals(412, replaceError.getHttpStatus());
+    assertTrue(
+        users.get("alice").getRoles().contains("Editors"),
+        "stale group PUT must not change membership");
+
+    ScimGroup replaced = adaptor.replaceGroup("Editors", body, etag);
+    String next = ScimEtag.forGroup(replaced);
+    assertNotEquals(etag, next, "membership change must produce a new ETag");
+
+    ScimPatchOp add = new ScimPatchOp();
+    add.setOp("add");
+    add.setPath("members");
+    add.setValue(List.of(Map.of("value", "alice")));
+    assertEquals(
+        412,
+        assertThrows(ScimException.class, () -> adaptor.patchGroup("Editors", List.of(add), "\"stale\""))
+            .getHttpStatus());
+    assertEquals(
+        412,
+        assertThrows(ScimException.class, () -> adaptor.deleteGroup("Editors", "\"stale\""))
+            .getHttpStatus());
+    assertTrue(roles.contains("Editors"));
+
+    // Wildcard and matching ETag allow the conditional mutations.
+    adaptor.patchGroup("Editors", List.of(add), next);
+    assertTrue(users.get("alice").getRoles().contains("Editors"));
+    adaptor.deleteGroup("Editors", "*");
+    assertFalse(roles.contains("Editors"));
   }
 }

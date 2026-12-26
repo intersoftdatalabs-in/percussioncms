@@ -20,6 +20,7 @@ import {
   fetchScimAdminConfig,
   generateScimToken,
   revokeScimToken,
+  scimDiscoveryUrls,
   setScimEnabled,
 } from "../../../../main/ts/api/scim/scimApi";
 
@@ -88,5 +89,23 @@ describe("scimApi (#9124)", () => {
 
     await revokeScimToken();
     expect(client.del).toHaveBeenCalledWith(expect.stringContaining("/scim/admin/token"));
+  });
+
+  it("derives the RFC 7644 discovery endpoint URLs from the SCIM base URL (#9194)", () => {
+    const endpoints = scimDiscoveryUrls();
+
+    expect(endpoints.map((e) => e.id)).toEqual([
+      "service-provider-config",
+      "resource-types",
+      "schemas",
+    ]);
+    expect(endpoints.map((e) => e.label)).toEqual([
+      "ServiceProviderConfig",
+      "ResourceTypes",
+      "Schemas",
+    ]);
+    expect(endpoints[0].url).toMatch(/\/services\/scim\/v2\/ServiceProviderConfig$/);
+    expect(endpoints[1].url).toMatch(/\/services\/scim\/v2\/ResourceTypes$/);
+    expect(endpoints[2].url).toMatch(/\/services\/scim\/v2\/Schemas$/);
   });
 });

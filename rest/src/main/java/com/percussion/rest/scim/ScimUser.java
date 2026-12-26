@@ -44,6 +44,7 @@ public class ScimUser {
   private String password;
 
   private List<ScimGroupRef> groups;
+  private ScimMeta meta;
 
   public ScimUser() {}
 
@@ -123,5 +124,13 @@ public class ScimUser {
 
   public void setGroups(List<ScimGroupRef> groups) {
     this.groups = groups;
+  }
+
+  public ScimMeta getMeta() {
+    return meta;
+  }
+
+  public void setMeta(ScimMeta meta) {
+    this.meta = meta;
   }
 }

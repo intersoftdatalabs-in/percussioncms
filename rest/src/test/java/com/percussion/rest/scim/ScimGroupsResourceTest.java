@@ -10,7 +10,6 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
@@ -18,7 +17,10 @@
 package com.percussion.rest.scim;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -30,7 +32,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-/** SCIM Groups resource: bearer delegation and SCIM error/status contracts (#9124). */
+/** SCIM Groups resource: bearer delegation, ETag/meta.version, If-Match 412, and status contracts (#9124, #9194). */
 @Tag("UnitTest")
 public class ScimGroupsResourceTest {
 
@@ -62,14 +64,13 @@ public class ScimGroupsResourceTest {
 
   @Test
   public void createGroupReturns201AndDelete204() {
-    when(adaptor.createGroup(org.mockito.ArgumentMatchers.any(ScimGroup.class)))
-        .thenReturn(group("Editors"));
+    when(adaptor.createGroup(any(ScimGroup.class))).thenReturn(group("Editors"));
 
     assertEquals(201, resource.createGroup("Bearer tok", group("Editors")).getStatus());
-    assertEquals(204, resource.deleteGroup("Bearer tok", "Editors").getStatus());
+    assertEquals(204, resource.deleteGroup("Bearer tok", null, "Editors").getStatus());
 
-    verify(adaptor).createGroup(org.mockito.ArgumentMatchers.any(ScimGroup.class));
-    verify(adaptor).deleteGroup("Editors");
+    verify(adaptor).createGroup(any(ScimGroup.class));
+    verify(adaptor).deleteGroup("Editors", null);
   }
 
   @Test
@@ -80,23 +81,78 @@ public class ScimGroupsResourceTest {
     ScimPatchOp op = new ScimPatchOp();
     op.setOp("add");
     op.setPath("members");
-    when(adaptor.patchGroup("Editors", List.of(op))).thenReturn(group("Editors"));
+    when(adaptor.patchGroup("Editors", List.of(op), null)).thenReturn(group("Editors"));
 
     assertEquals(200, resource.listGroups("Bearer tok", null, 1, 100).getStatus());
     ScimPatchRequest patchBody = new ScimPatchRequest();
     patchBody.setOperations(List.of(op));
-    assertEquals(200, resource.patchGroup("Bearer tok", "Editors", patchBody).getStatus());
+    assertEquals(200, resource.patchGroup("Bearer tok", null, "Editors", patchBody).getStatus());
     verify(adaptor).listGroups(null, 1, 100);
-    verify(adaptor).patchGroup("Editors", List.of(op));
+    verify(adaptor).patchGroup("Editors", List.of(op), null);
+  }
+
+  @Test
+  public void getGroupEtagHeaderMatchesMetaVersion() {
+    ScimGroup editors = group("Editors");
+    when(adaptor.getGroup("Editors")).thenReturn(editors);
+
+    Response response = resource.getGroup("Bearer tok", "Editors");
+
+    assertEquals(200, response.getStatus());
+    String etag = response.getHeaderString("ETag");
+    assertNotNull(etag);
+    assertTrue(etag.startsWith("\"") && etag.endsWith("\""), "strong quoted ETag: " + etag);
+    assertNotNull(editors.getMeta());
+    assertEquals(etag, editors.getMeta().getVersion());
+    assertEquals("Group", editors.getMeta().getResourceType());
+  }
+
+  @Test
+  public void listGroupsAnnotatesEachResourceWithMetaVersion() {
+    ScimGroupListResponse expected = new ScimGroupListResponse();
+    expected.setResources(List.of(group("Editors"), group("Authors")));
+    when(adaptor.listGroups(null, 1, 100)).thenReturn(expected);
+
+    Response response = resource.listGroups("Bearer tok", null, 1, 100);
+
+    assertEquals(200, response.getStatus());
+    ScimGroupListResponse body = (ScimGroupListResponse) response.getEntity();
+    for (ScimGroup item : body.getResources()) {
+      assertNotNull(item.getMeta());
+      assertEquals(ScimEtag.forGroup(item), item.getMeta().getVersion());
+      assertEquals("Group", item.getMeta().getResourceType());
+    }
+  }
+
+  @Test
+  public void ifMatchHeaderIsDelegatedAndMismatchReturns412() {
+    ScimGroup body = group("Editors");
+    when(adaptor.replaceGroup("Editors", body, "\"g1\"")).thenReturn(group("Editors"));
+
+    Response ok = resource.replaceGroup("Bearer tok", "\"g1\"", "Editors", body);
+    assertEquals(200, ok.getStatus());
+    verify(adaptor).replaceGroup("Editors", body, "\"g1\"");
+
+    doThrow(ScimException.preconditionFailed("stale"))
+        .when(adaptor)
+        .patchGroup(eq("Editors"), any(), eq("\"old\""));
+    ScimPatchRequest patchBody = new ScimPatchRequest();
+    Response stalePatch = resource.patchGroup("Bearer tok", "\"old\"", "Editors", patchBody);
+    assertEquals(412, stalePatch.getStatus());
+
+    doThrow(ScimException.preconditionFailed("stale")).when(adaptor).deleteGroup("Editors", "\"old\"");
+    Response staleDelete = resource.deleteGroup("Bearer tok", "\"old\"", "Editors");
+    assertEquals(412, staleDelete.getStatus());
+    assertEquals("412", ((ScimError) staleDelete.getEntity()).getStatus());
   }
 
   @Test
   public void systemGroupDeleteReturns400() {
     doThrow(ScimException.invalidValue("System groups cannot be deleted: System"))
         .when(adaptor)
-        .deleteGroup("System");
+        .deleteGroup("System", null);
 
-    Response response = resource.deleteGroup("Bearer tok", "System");
+    Response response = resource.deleteGroup("Bearer tok", null, "System");
 
     assertEquals(400, response.getStatus());
     assertEquals("invalidValue", ((ScimError) response.getEntity()).getScimType());

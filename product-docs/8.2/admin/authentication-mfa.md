@@ -580,6 +580,24 @@ Provisioning**.
 | `/services/scim/v2/Users/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, fully replace, patch, and deprovision one user. `PATCH` supports `active`, `displayName`, `emails`, `groups`, and `password` operations. |
 | `/services/scim/v2/Groups` | `GET` (list/filter), `POST` | Create groups; list with `filter`, `startIndex`, and `count`. |
 | `/services/scim/v2/Groups/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, replace membership, patch `members`, and delete one group. |
+| `/services/scim/v2/ServiceProviderConfig` | `GET` | RFC 7644 discovery document describing the server's SCIM capabilities. |
+| `/services/scim/v2/ResourceTypes`, `/services/scim/v2/ResourceTypes/{id}` | `GET` | Discover the `User` and `Group` resource types (`/Users`, `/Groups`). |
+| `/services/scim/v2/Schemas`, `/services/scim/v2/Schemas/{id}` | `GET` | Discover the supported core schemas (`urn:ietf:params:scim:schemas:core:2.0:User` and `urn:ietf:params:scim:schemas:core:2.0:Group`) and their attributes. |
+
+**Discovery and capabilities.** The RFC 7644 discovery endpoints (`ServiceProviderConfig`,
+`ResourceTypes`, `Schemas`) require the same SCIM bearer token as the provisioning endpoints.
+`ServiceProviderConfig` reports the capabilities the server actually implements: `patch`
+supported, `filter` supported (`maxResults` = 1000; the equality/`co`/`sw` attributes listed
+below), `changePassword` supported, `etag` supported, `bulk` and `sort` **not** supported, and an
+`oauthbearertoken` authentication scheme. The **Admin → SSO Providers → SCIM Provisioning** panel
+displays the full discovery endpoint URLs alongside the SCIM base URL.
+
+**ETag and optimistic concurrency.** User and Group responses include a strong `ETag` header
+whose value matches `meta.version`; the version changes whenever the resource state changes
+(email, active flag, group memberships, or group members). Clients can send the `ETag` value in an
+`If-Match` header on `PUT`, `PATCH`, and `DELETE`: a stale value returns `412 Precondition Failed`
+in the SCIM error schema without mutating state. `If-Match: *` matches any existing resource,
+and omitting `If-Match` performs the mutation unconditionally.
 
 **Mapping.** A SCIM user id is the CMS user name; `groups[].value` entries are CMS role names
 (groups must already exist as roles before users can reference them). Because CMS users must
@@ -600,8 +618,8 @@ provisioning is disabled or no token is configured — return `401` in the SCIM 
 (`urn:ietf:params:scim:schemas:core:2.0:Error`); all SCIM errors use that schema. Generate or
 rotate the token in **Admin → SSO Providers → SCIM Provisioning** (the plaintext is shown
 exactly once; only its SHA-256 hash is stored in `rxconfig/Scim/scim-config.json`), copy the
-displayed SCIM base URL (`https://<cms-host>/Rhythmyx/services/scim/v2`) into the IdP, and
-enable provisioning. Rotating or revoking a token takes effect immediately.
+displayed SCIM base URL (`https://<cms-host>/Rhythmyx/services/scim/v2`) and discovery endpoint
+URLs into the IdP, and enable provisioning. Rotating or revoking a token takes effect immediately.
 
 **Deprovisioning.** Setting `active=false` (PUT/PATCH) records the user as deactivated in
 `rxconfig/Scim/scim-deactivated-users.json` and revokes the user's active CMS sessions

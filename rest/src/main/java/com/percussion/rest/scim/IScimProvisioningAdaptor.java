@@ -24,6 +24,11 @@ import java.util.List;
  * after {@link #authenticate(String)} succeeds; authentication uses the bearer token issued from
  * Admin SCIM configuration (stored hashed, constant-time compared), never a CMS session.
  * Failures are {@link ScimException}s so resources can emit the SCIM error schema.
+ *
+ * <p>Mutation methods accept an optional raw {@code If-Match} value for optimistic concurrency
+ * (#9194, RFC 7644 section 3.14): when present and stale the adaptor throws a 412 {@link
+ * ScimException} without mutating state. The two-argument overloads are the unconditional
+ * convenience form (no {@code If-Match}).
  */
 public interface IScimProvisioningAdaptor {
 
@@ -52,23 +57,48 @@ public interface IScimProvisioningAdaptor {
    */
   ScimUser createUser(ScimUser user);
 
+  /** Unconditional {@link #replaceUser(String, ScimUser, String)} (no {@code If-Match}). */
+  default ScimUser replaceUser(String id, ScimUser user) {
+    return replaceUser(id, user, null);
+  }
+
   /**
    * Replace a user's email, groups, and password (when supplied). {@code active=false} revokes
    * the user's CMS sessions immediately (SESSION_VERSION bump).
    *
-   * @throws ScimException 404 unknown id, 400 invalid body/groups
+   * @param ifMatch optional raw {@code If-Match} header value; stale value fails with 412 without
+   *     mutating state
+   * @throws ScimException 404 unknown id, 400 invalid body/groups, 412 If-Match mismatch
    */
-  ScimUser replaceUser(String id, ScimUser user);
+  ScimUser replaceUser(String id, ScimUser user, String ifMatch);
 
-  /** Apply PATCH operations (active, displayName, emails, groups, password). */
-  ScimUser patchUser(String id, List<ScimPatchOp> ops);
+  /** Unconditional {@link #patchUser(String, List, String)} (no {@code If-Match}). */
+  default ScimUser patchUser(String id, List<ScimPatchOp> ops) {
+    return patchUser(id, ops, null);
+  }
+
+  /**
+   * Apply PATCH operations (active, displayName, emails, groups, password).
+   *
+   * @param ifMatch optional raw {@code If-Match} header value; stale value fails with 412 without
+   *     mutating state
+   * @throws ScimException 400 invalid patch, 404 unknown id, 412 If-Match mismatch
+   */
+  ScimUser patchUser(String id, List<ScimPatchOp> ops, String ifMatch);
+
+  /** Unconditional {@link #deleteUser(String, String)} (no {@code If-Match}). */
+  default void deleteUser(String id) {
+    deleteUser(id, null);
+  }
 
   /**
    * Deprovision a user: revoke CMS sessions (SESSION_VERSION bump), then delete the CMS user.
    *
-   * @throws ScimException 404 unknown id
+   * @param ifMatch optional raw {@code If-Match} header value; stale value fails with 412 without
+   *     mutating state
+   * @throws ScimException 404 unknown id, 412 If-Match mismatch
    */
-  void deleteUser(String id);
+  void deleteUser(String id, String ifMatch);
 
   /** List groups (CMS roles) with optional SCIM filter and 1-based pagination. */
   ScimGroupListResponse listGroups(String filter, int startIndex, int count);
@@ -87,20 +117,46 @@ public interface IScimProvisioningAdaptor {
    */
   ScimGroup createGroup(ScimGroup group);
 
+  /** Unconditional {@link #replaceGroup(String, ScimGroup, String)} (no {@code If-Match}). */
+  default ScimGroup replaceGroup(String id, ScimGroup group) {
+    return replaceGroup(id, group, null);
+  }
+
   /**
    * Replace a group's membership. Role names are immutable (displayName must match the id).
    *
-   * @throws ScimException 404 unknown id, 400 displayName mismatch or unknown member
+   * @param ifMatch optional raw {@code If-Match} header value; stale value fails with 412 without
+   *     mutating state
+   * @throws ScimException 404 unknown id, 400 displayName mismatch or unknown member, 412
+   *     If-Match mismatch
    */
-  ScimGroup replaceGroup(String id, ScimGroup group);
+  ScimGroup replaceGroup(String id, ScimGroup group, String ifMatch);
 
-  /** Apply PATCH operations (members). */
-  ScimGroup patchGroup(String id, List<ScimPatchOp> ops);
+  /** Unconditional {@link #patchGroup(String, List, String)} (no {@code If-Match}). */
+  default ScimGroup patchGroup(String id, List<ScimPatchOp> ops) {
+    return patchGroup(id, ops, null);
+  }
+
+  /**
+   * Apply PATCH operations (members).
+   *
+   * @param ifMatch optional raw {@code If-Match} header value; stale value fails with 412 without
+   *     mutating state
+   * @throws ScimException 400 invalid patch, 404 unknown id, 412 If-Match mismatch
+   */
+  ScimGroup patchGroup(String id, List<ScimPatchOp> ops, String ifMatch);
+
+  /** Unconditional {@link #deleteGroup(String, String)} (no {@code If-Match}). */
+  default void deleteGroup(String id) {
+    deleteGroup(id, null);
+  }
 
   /**
    * Delete a group (CMS role link). System roles cannot be deleted.
    *
-   * @throws ScimException 404 unknown id, 400 system role
+   * @param ifMatch optional raw {@code If-Match} header value; stale value fails with 412 without
+   *     mutating state
+   * @throws ScimException 404 unknown id, 400 system role, 412 If-Match mismatch
    */
-  void deleteGroup(String id);
+  void deleteGroup(String id, String ifMatch);
 }

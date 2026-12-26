@@ -22,6 +22,7 @@ import {
   isScimForbiddenError,
   revokeScimToken,
   scimBaseUrl,
+  scimDiscoveryUrls,
   setScimEnabled,
 } from "../../api/scim/scimApi";
 import type { ScimAdminConfig } from "../../api/scim/types";
@@ -31,7 +32,8 @@ import { ADMIN_MSG } from "../messages";
 /**
  * Admin → SSO Providers tab, SCIM 2.0 panel (#9124, parent #8977).
  *
- * <p>Enables/disables SCIM provisioning, displays the copyable SCIM base URL for the identity
+ * <p>Enables/disables SCIM provisioning, displays the copyable SCIM base URL plus the RFC 7644
+ * discovery endpoint URLs (ServiceProviderConfig, ResourceTypes, Schemas, #9194) for the identity
  * provider, and generates/rotates/revokes the bearer token. The token plaintext is shown exactly
  * once (on generate/rotate) and never rendered again; the server stores only its hash.
  */
@@ -184,6 +186,18 @@ export const ScimProvisioningSection: React.FC = () => {
             <span>{message(ADMIN_MSG.SCIM_BASE_URL)}: </span>
             <code data-testid="scim-base-url">{scimBaseUrl()}</code>
           </p>
+
+          <div data-testid="scim-discovery-endpoints">
+            <span>{message(ADMIN_MSG.SCIM_DISCOVERY_ENDPOINTS)}:</span>
+            <ul>
+              {scimDiscoveryUrls().map((endpoint) => (
+                <li key={endpoint.id}>
+                  <span>{endpoint.label}: </span>
+                  <code data-testid={`scim-discovery-${endpoint.id}`}>{endpoint.url}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
 
           <p>
             <span>{message(ADMIN_MSG.SCIM_TOKEN_STATUS)}: </span>

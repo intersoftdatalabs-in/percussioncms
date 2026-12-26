@@ -65,6 +65,22 @@ describe("ScimProvisioningSection", () => {
     expect(document.body.textContent).not.toContain("fresh-plaintext-token");
   });
 
+  it("shows the RFC 7644 discovery endpoint URLs alongside the SCIM base URL (#9194)", async () => {
+    render(<ScimProvisioningSection />);
+
+    const endpoints = await screen.findByTestId("scim-discovery-endpoints");
+    expect(endpoints.textContent).toContain("Discovery endpoints");
+    expect(
+      screen.getByTestId("scim-discovery-service-provider-config").textContent,
+    ).toMatch(/\/scim\/v2\/ServiceProviderConfig$/);
+    expect(screen.getByTestId("scim-discovery-resource-types").textContent).toMatch(
+      /\/scim\/v2\/ResourceTypes$/,
+    );
+    expect(screen.getByTestId("scim-discovery-schemas").textContent).toMatch(
+      /\/scim\/v2\/Schemas$/,
+    );
+  });
+
   it("shows the forbidden message for non-Admin callers", async () => {
     vi.mocked(api.fetchScimAdminConfig).mockRejectedValue(new ScimForbiddenError());
 

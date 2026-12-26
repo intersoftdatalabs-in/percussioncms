@@ -18,12 +18,15 @@ package com.percussion.apibridge;
 
 import com.percussion.role.data.PSRole;
 import com.percussion.rest.scim.IScimProvisioningAdaptor;
+import com.percussion.rest.scim.ScimDiscovery;
 import com.percussion.rest.scim.ScimEmail;
+import com.percussion.rest.scim.ScimEtag;
 import com.percussion.rest.scim.ScimException;
 import com.percussion.rest.scim.ScimGroup;
 import com.percussion.rest.scim.ScimGroupListResponse;
 import com.percussion.rest.scim.ScimGroupRef;
 import com.percussion.rest.scim.ScimPatchOp;
+import com.percussion.rest.scim.ScimPreconditions;
 import com.percussion.rest.scim.ScimUser;
 import com.percussion.rest.scim.ScimUserListResponse;
 import com.percussion.role.service.impl.PSRoleService;
@@ -91,7 +94,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   private static final Pattern BEARER_RE = Pattern.compile("(?i)^Bearer\\s+(\\S+)\\s*$");
 
   private static final int GENERATED_PASSWORD_BYTES = 24;
-  private static final int MAX_PAGE_COUNT = 1000;
+  private static final int MAX_PAGE_COUNT = ScimDiscovery.MAX_RESULTS;
 
   private final ScimConfigStore store;
   private final ScimDeactivationStore deactivations;
@@ -228,8 +231,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   }
 
   @Override
-  public ScimUser replaceUser(String id, ScimUser body) {
+  public ScimUser replaceUser(String id, ScimUser body, String ifMatch) {
     PSUser existing = loadUser(id);
+    ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forUser(toScimUser(existing)));
     if (body != null
         && StringUtils.isNotBlank(body.getUserName())
         && !existing.getName().equalsIgnoreCase(body.getUserName().trim())) {
@@ -256,12 +260,13 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   }
 
   @Override
-  public ScimUser patchUser(String id, List<ScimPatchOp> ops) {
+  public ScimUser patchUser(String id, List<ScimPatchOp> ops, String ifMatch) {
     PSUser existing = loadUser(id);
+    ScimUser working = toScimUser(existing);
+    ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forUser(working));
     if (ops == null || ops.isEmpty()) {
       throw ScimException.invalidValue("At least one PATCH operation is required");
     }
-    ScimUser working = toScimUser(existing);
     String newPassword = null;
     for (ScimPatchOp op : ops) {
       PatchOperation patch = validatedPatchOperation(op);
@@ -281,8 +286,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       }
     }
     // replaceUser applies the working state (including the active=false session bump);
-    // the PATCH password is applied afterwards so it is never echoed back.
-    ScimUser replaced = replaceUser(existing.getName(), working);
+    // the PATCH password is applied afterwards so it is never echoed back. The If-Match
+    // precondition was already enforced against the current state above.
+    ScimUser replaced = replaceUser(existing.getName(), working, null);
     if (newPassword != null) {
       applyPassword(existing.getName(), newPassword);
     }
@@ -290,8 +296,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   }
 
   @Override
-  public void deleteUser(String id) {
+  public void deleteUser(String id, String ifMatch) {
     PSUser existing = loadUser(id);
+    ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forUser(toScimUser(existing)));
     // Bump before deleting: if the bump fails the request surfaces a 500 and the
     // user still exists, so the IdP can retry the DELETE instead of the user
     // being gone while their sessions live on (#9148).
@@ -345,8 +352,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   }
 
   @Override
-  public ScimGroup replaceGroup(String id, ScimGroup body) {
+  public ScimGroup replaceGroup(String id, ScimGroup body, String ifMatch) {
     String role = canonicalRole(id);
+    ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forGroup(toScimGroup(role)));
     if (body != null
         && StringUtils.isNotBlank(body.getDisplayName())
         && !role.equalsIgnoreCase(body.getDisplayName().trim())) {
@@ -357,12 +365,14 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   }
 
   @Override
-  public ScimGroup patchGroup(String id, List<ScimPatchOp> ops) {
+  public ScimGroup patchGroup(String id, List<ScimPatchOp> ops, String ifMatch) {
     String role = canonicalRole(id);
+    ScimGroup current = toScimGroup(role);
+    ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forGroup(current));
     if (ops == null || ops.isEmpty()) {
       throw ScimException.invalidValue("At least one PATCH operation is required");
     }
-    Set<String> members = new LinkedHashSet<>(memberValues(toScimGroup(role).getMembers()));
+    Set<String> members = new LinkedHashSet<>(memberValues(current.getMembers()));
     for (ScimPatchOp op : ops) {
       PatchOperation patch = validatedPatchOperation(op);
       switch (patch.path()) {
@@ -390,8 +400,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   }
 
   @Override
-  public void deleteGroup(String id) {
+  public void deleteGroup(String id, String ifMatch) {
     String role = canonicalRole(id);
+    ScimPreconditions.checkIfMatch(ifMatch, ScimEtag.forGroup(toScimGroup(role)));
     if (PSRoleService.SYSTEM_ROLES.contains(role)) {
       throw ScimException.invalidValue("System groups cannot be deleted: " + role);
     }

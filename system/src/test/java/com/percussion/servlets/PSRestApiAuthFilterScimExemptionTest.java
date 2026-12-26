@@ -34,7 +34,15 @@ public class PSRestApiAuthFilterScimExemptionTest {
   @Test
   public void scimPathsAreExemptFromAdminSessionFilter() throws Exception {
     PSRestApiAuthFilter filter = new PSRestApiAuthFilter();
-    for (String path : new String[] {"scim/v2/Users", "scim/v2/Groups/Editors", "/scim/v2/Users"}) {
+    for (String path :
+        new String[] {
+          "scim/v2/Users",
+          "scim/v2/Groups/Editors",
+          "/scim/v2/Users",
+          "scim/v2/ServiceProviderConfig",
+          "/scim/v2/ResourceTypes/User",
+          "scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:User"
+        }) {
       ContainerRequestContext ctx = contextFor(path);
       filter.filter(ctx); // must not abort (no Admin session in this unit context)
       Mockito.verify(ctx, Mockito.never()).abortWith(Mockito.any());
@@ -45,6 +53,9 @@ public class PSRestApiAuthFilterScimExemptionTest {
   public void scimPathDetectionIsExact() {
     assertTrue(PSRestApiAuthFilter.isScimProvisioningPath("scim/v2"));
     assertTrue(PSRestApiAuthFilter.isScimProvisioningPath("scim/v2/Users"));
+    assertTrue(PSRestApiAuthFilter.isScimProvisioningPath("scim/v2/ServiceProviderConfig"));
+    assertTrue(PSRestApiAuthFilter.isScimProvisioningPath("/scim/v2/ResourceTypes"));
+    assertTrue(PSRestApiAuthFilter.isScimProvisioningPath("/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:User"));
     assertTrue(PSRestApiAuthFilter.isScimProvisioningPath("/scim/v2/Groups"));
     assertTrue(PSRestApiAuthFilter.isScimProvisioningPath("scim/v2/"));
     assertFalse(PSRestApiAuthFilter.isScimProvisioningPath("scim/v2x/Users"));
