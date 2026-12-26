@@ -10,212 +10,215 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
 package com.percussion.sitemanage.importer;
 
-import static org.apache.commons.lang3.StringUtils.equalsIgnoreCase;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNotSame;
-import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.percussion.sitemanage.data.PSPageContent;
 import com.percussion.sitemanage.data.PSSiteImportCtx;
 import com.percussion.sitemanage.importer.IPSSiteImportLogger.PSLogObjectType;
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
-import org.jsoup.Connection;
-import org.jsoup.Connection.Response;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.jsoup.Jsoup;
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
+ * Hermetic tests for {@link PSSiteImporter} (issue #9200).
+ *
+ * <p>The previous version of this class was disabled at class and method level because every test
+ * fetched a live external site ({@code www.percussion.com}, {@code firefox.com}). Those cases are
+ * restored here against a loopback {@link HttpServer} bound to an ephemeral 127.0.0.1 port: parsing
+ * and redirect handling exercise the real JSoup HTTP path without any external network access.
+ * The unreachable-host case stops the loopback server first and then connects to its (now closed)
+ * port. Invalid-URL validation is checked directly against the {@code Validate.notNull} /
+ * {@code Jsoup.connect} contract the production code actually exposes.
+ *
  * @author LucasPiccoli
  */
-@Disabled
-public class PSSiteImporterTest {
+class PSSiteImporterTest {
 
-  private String USER_AGENT =
+  private static final String USER_AGENT =
       "Mozilla/5.0 (Windows NT 6.1; WOW64; rv:12.0) Gecko/20100101 Firefox/12.0";
 
-  /** Placeholder test to keep junit happy, all other tests ignored as tech debt */
+  private static final String PAGE_HTML =
+      "<html><head><title>Local Fixture</title>"
+          + "<link rel=\"stylesheet\" href=\"/site.css\">"
+          + "<script src=\"/app.js\"></script>"
+          + "<style>body { color: black; }</style></head>"
+          + "<body><h1>Fixture</h1><p>Body text</p></body></html>";
+
+  private HttpServer server;
+  private ExecutorService serverExecutor;
+  private String baseUrl;
+
+  @BeforeEach
+  void startLocalServer() throws IOException {
+    server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    serverExecutor = Executors.newCachedThreadPool();
+    server.setExecutor(serverExecutor);
+    server.createContext(
+        "/",
+        exchange -> {
+          String path = exchange.getRequestURI().getPath();
+          exchange.getResponseHeaders().set("Content-Type", "text/html; charset=UTF-8");
+          if (path.equals("/redirect301") || path.equals("/redirect302")) {
+            int status = path.endsWith("301") ? 301 : 302;
+            exchange.getResponseHeaders().set("Location", baseUrl + "/target");
+            exchange.sendResponseHeaders(status, -1);
+            exchange.close();
+            return;
+          }
+          byte[] body = PAGE_HTML.getBytes(StandardCharsets.UTF_8);
+          exchange.sendResponseHeaders(200, body.length);
+          try (OutputStream out = exchange.getResponseBody()) {
+            out.write(body);
+          }
+        });
+    server.start();
+    baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+  }
+
+  @AfterEach
+  void stopLocalServer() {
+    if (server != null) {
+      server.stop(0);
+      server = null;
+    }
+    if (serverExecutor != null) {
+      serverExecutor.shutdownNow();
+      serverExecutor = null;
+    }
+  }
+
+  private PSSiteImportCtx newContext(String url) {
+    var context = new PSSiteImportCtx();
+    context.setLogger(new PSSiteImportLogger(PSLogObjectType.SITE));
+    context.setUserAgent(USER_AGENT);
+    context.setSiteUrl(url);
+    return context;
+  }
+
   @Test
-  public void testNothing() {}
-
-  @Disabled
-  public void ignore_testConnectToUrl() {
-    PSSiteImportCtx importContext = new PSSiteImportCtx();
+  void testParsingLocalDocumentExtractsTitleHeadAndBody() {
+    PSSiteImportCtx importContext = newContext(baseUrl + "/");
     importContext.setLogger(new PSSiteImportLogger(PSLogObjectType.SITE));
-    importContext.setUserAgent(USER_AGENT);
 
-    try {
-      List<String> invalidUrls = new ArrayList<String>();
-      invalidUrls.add("");
-      invalidUrls.add(null);
-      invalidUrls.add("#$%");
-      invalidUrls.add("www.badurl-");
-      invalidUrls.add("www.urlwithouthttp.com");
+    var doc = Jsoup.parse(PAGE_HTML, baseUrl + "/");
+    var pageContent = PSSiteImporter.createPageContent(doc, importContext.getLogger());
 
-      for (String url : invalidUrls) {
-        try {
-          importContext.setSiteUrl(url);
-          PSSiteImporter.getPageContentFromSite(importContext);
-          fail("Invalid URL passed.");
-        } catch (Exception e) {
-          assertTrue(e.getClass().equals(IllegalArgumentException.class));
-        }
-      }
+    assertEquals("Local Fixture", pageContent.getTitle());
+    assertNotNull(pageContent.getHeadContent());
+    assertNotEquals("", pageContent.getHeadContent());
+    assertTrue(pageContent.getHeadContent().contains("/site.css"));
+    assertTrue(pageContent.getHeadContent().contains("/app.js"));
+    assertNotNull(pageContent.getBodyContent());
+    assertTrue(pageContent.getBodyContent().contains("Body text"));
+  }
 
-      String unreachableUrl = "http://www.unreachable123321123321123321.com";
-      try {
-        importContext.setSiteUrl(unreachableUrl);
-        PSSiteImporter.getPageContentFromSite(importContext);
-        fail("Unreachable URL didn't throw exception.");
-      } catch (IOException e) {
-      }
+  @Test
+  void testConnectToUrlFetchesLoopbackPage() throws IOException {
+    String url = baseUrl + "/index.html";
 
-      String validUrl = "http://www.percussion.com";
-      try {
-        importContext.setSiteUrl(validUrl);
-        PSSiteImporter.getPageContentFromSite(importContext);
-      } catch (IOException e) {
-        fail("Couldn't connect to existing URL.");
-      }
-    } catch (RuntimeException e) {
-      fail("The following error occurred: " + e.getMessage());
+    var pageContent = PSSiteImporter.getPageContentFromSite(newContext(url));
+
+    assertEquals(url, pageContent.getPath());
+    assertEquals("Local Fixture", pageContent.getTitle());
+    assertNotEquals("", pageContent.getHeadContent());
+    assertNotEquals("", pageContent.getBodyContent());
+  }
+
+  @Test
+  void testConnectToUrlRejectsNullSiteUrl() {
+    PSSiteImportCtx context = newContext(null);
+
+    // getPageContentFromSite validates the site URL with Validate.notNull, which throws NPE.
+    assertThrows(
+        NullPointerException.class, () -> PSSiteImporter.getPageContentFromSite(context));
+  }
+
+  @Test
+  void testConnectToUrlRejectsMalformedUrls() {
+    String[] invalidUrls = {"", "#$%", "www.badurl-", "www.urlwithouthttp.com"};
+
+    for (String url : invalidUrls) {
+      PSSiteImportCtx context = newContext(url);
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> PSSiteImporter.getPageContentFromSite(context),
+          "url: " + url);
     }
   }
 
-  @Disabled
-  public void ignore_testParsing() {
-    String validUrl = "http://www.percussion.com";
-    try {
-      PSSiteImportCtx importContext = new PSSiteImportCtx();
-      importContext.setLogger(new PSSiteImportLogger(PSLogObjectType.SITE));
-      importContext.setSiteUrl(validUrl);
-      importContext.setUserAgent(USER_AGENT);
+  @Test
+  void testConnectToUrlUnreachableHostThrowsIOException() {
+    String url = baseUrl + "/gone";
+    stopLocalServer();
 
-      PSPageContent pageContent = PSSiteImporter.getPageContentFromSite(importContext);
-      assertNotNull(pageContent.getTitle());
-      assertNotNull(pageContent.getHeadContent());
-      assertNotSame("", pageContent.getHeadContent());
-      assertNotNull(pageContent.getBodyContent());
-      assertNotSame("", pageContent.getBodyContent());
-    } catch (RuntimeException e) {
-      fail("The document couldn't be parsed: " + e.getMessage());
-    } catch (IOException e) {
-      fail("Couldn't connect to existing URL.");
-    }
+    assertThrows(
+        IOException.class, () -> PSSiteImporter.getPageContentFromSite(newContext(url)));
   }
 
-  @Disabled
-  public void ignore_testGetRedirectedUrl_302Response() {
-    try {
-      String url = "http://www.firefox.com";
+  @Test
+  void testGetRedirectedUrl301Response() throws IOException {
+    var logger = new PSSiteImportLogger(PSLogObjectType.TEMPLATE);
+    String url = baseUrl + "/redirect301";
 
-      if (!isHostReacheable(url)) {
-        return;
-      }
+    String redirectedUrl = PSSiteImporter.getRedirectedUrl(url, logger, USER_AGENT);
 
-      IPSSiteImportLogger logger = new PSSiteImportLogger(PSLogObjectType.TEMPLATE);
-      String redirectedUrl = PSSiteImporter.getRedirectedUrl(url, logger, USER_AGENT);
-
-      assertRedirection(url, redirectedUrl, logger);
-    } catch (IOException e) {
-      fail("No exception should have been thrown.");
-    }
+    assertRedirection(url, redirectedUrl, logger);
+    assertEquals(baseUrl + "/target", redirectedUrl);
   }
 
-  @Disabled
-  public void ignore_testGetRedirectedUrl_301Response() {
-    try {
-      String url = "http://firefox.com";
+  @Test
+  void testGetRedirectedUrl302Response() throws IOException {
+    var logger = new PSSiteImportLogger(PSLogObjectType.TEMPLATE);
+    String url = baseUrl + "/redirect302";
 
-      if (!isHostReacheable(url)) {
-        return;
-      }
+    String redirectedUrl = PSSiteImporter.getRedirectedUrl(url, logger, USER_AGENT);
 
-      IPSSiteImportLogger logger = new PSSiteImportLogger(PSLogObjectType.TEMPLATE);
-      String redirectedUrl = PSSiteImporter.getRedirectedUrl(url, logger, USER_AGENT);
-
-      assertRedirection(url, redirectedUrl, logger);
-    } catch (IOException e) {
-      fail("No exception should have been thrown.");
-    }
+    assertRedirection(url, redirectedUrl, logger);
+    assertEquals(baseUrl + "/target", redirectedUrl);
   }
 
-  @Disabled
-  public void ignore_testGetRedirectedUrl_notRedirected() {
-    try {
-      String url = "http://www.percussion.com";
+  @Test
+  void testGetRedirectedUrlNotRedirected() throws IOException {
+    var logger = new PSSiteImportLogger(PSLogObjectType.TEMPLATE);
+    String url = baseUrl + "/index.html";
 
-      if (!isHostReacheable(url)) {
-        return;
-      }
+    String redirectedUrl = PSSiteImporter.getRedirectedUrl(url, logger, USER_AGENT);
 
-      IPSSiteImportLogger logger = new PSSiteImportLogger(PSLogObjectType.TEMPLATE);
-      String redirectedUrl = PSSiteImporter.getRedirectedUrl(url, logger, USER_AGENT);
-
-      assertTrue(
-          "The original site should not have been redirected, but was redirected from '"
-              + url
-              + "' to '"
-              + redirectedUrl
-              + "'.",
-          equalsIgnoreCase(url, redirectedUrl));
-    } catch (IOException e) {
-      fail("No exception should have been thrown.");
-    }
-  }
-
-  /**
-   * Checks if the given host is reacheable or not.
-   *
-   * @param url {@link String} with the url to check. Assumed not <code>null</code>.
-   * @return <code>true</code> if the response to the request is lower than <code>HTTP 400 response
-   *     </code>. <code>false</code> otherwise.
-   */
-  private boolean isHostReacheable(String url) {
-    try {
-      Connection con = Jsoup.connect(url);
-      con.ignoreContentType(true);
-      con.followRedirects(true);
-      con.get();
-      Response response = con.response();
-
-      if (response.statusCode() >= 400) {
-        return false;
-      }
-      return true;
-    } catch (IOException e) {
-      return false;
-    }
+    assertEquals(url, redirectedUrl);
   }
 
   /**
    * Checks that the url was correctly changed and the logs reflect that situation.
    *
-   * @param url {@link String} with the original url. Assumed not <code>null</code>.
-   * @param newUrl {@link String} with the url that the request will be redirected to. Assumed not
-   *     <code>null</code>.
-   * @param redirectedUrl {@link String} with the url that the system will redirect the request.
-   *     Assumed not <code>null</code>.
-   * @param logger {@link IPSSiteImportLogger} to check the log messages. Assumed not <code>null
-   *     </code>.
+   * @param url the original url. Assumed not <code>null</code>.
+   * @param redirectedUrl the url that the system will redirect the request.
+   * @param logger to check the log messages. Assumed not <code>null</code>.
    */
   private void assertRedirection(String url, String redirectedUrl, IPSSiteImportLogger logger) {
-    assertTrue("The original site was not redirected.", !url.equalsIgnoreCase(redirectedUrl));
+    assertNotEquals(url, redirectedUrl, "The original site was not redirected.");
 
     String logLine = PSSiteImporter.REDIRECTED_FROM_URL.replace("{originalUrl}", url);
     int lineEnd = logLine.indexOf(url) + url.length();
     logLine = logLine.substring(0, lineEnd);
     assertTrue(
-        "The logging messages should contain the log line indicating the redirection",
-        logger.getLog().contains(logLine));
+        logger.getLog().contains(logLine),
+        "The logging messages should contain the log line indicating the redirection: "
+            + logger.getLog());
   }
 }

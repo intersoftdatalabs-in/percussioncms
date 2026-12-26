@@ -11,240 +11,235 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
 package com.percussion.sitemanage.importer.theme;
 
-import static com.percussion.test.TestAssertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.sitemanage.importer.IPSSiteImportLogger;
 import com.percussion.sitemanage.importer.IPSSiteImportLogger.PSLogObjectType;
 import com.percussion.sitemanage.importer.PSSiteImportLogger;
-import java.io.IOException;
+import java.nio.file.Path;
 import org.apache.commons.lang3.StringUtils;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
-import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Unit test to cover the use cases when importing the header.
+ * Hermetic unit tests for {@link PSHTMLHeaderImporter} (issue #9200).
  *
- * @author Leonardo M. Hildt, Sunny Sal (refactored)
+ * <p>The previous version of this test was disabled with "Uses P.com": its fixture document was an
+ * empty shell, while its assertions expected the links, scripts, images, and flash files of a
+ * live fetch from {@code www.percussion.com}. This rewrite builds the same kinds of elements into
+ * a local HTML fixture parsed with a fixed base URI, uses a JUnit {@code @TempDir} as the theme
+ * root instead of a hard-coded Windows install path, and asserts the same conversion rules: same
+ * site CSS/scripts become theme links, external resources stay absolute, and images/flash files
+ * move under the CMS assets import folder. No network access is required.
  */
-@Disabled("Uses P.com")
 class PSHTMLHeaderImporterTest {
 
-  private IPSSiteImportLogger logger = new PSSiteImportLogger(PSLogObjectType.SITE);
+  private static final String SITE_URL = "http://www.percussion.com";
+  private static final String SITE_NAME = "www.percussion.com";
+  private static final String THEME_NAME = "www.percussion.com";
+  private static final String THEME_PATH = "/web_resources/themes/" + THEME_NAME;
 
+  @TempDir Path themeRoot;
+
+  private IPSSiteImportLogger logger;
   private Document sourceDoc;
   private Element docHeader;
   private Element docBody;
-
-  private String installDir = "C:/DevEnv/Installs/dev/";
-  private String absoluteThemePath = "web_resources/themes/www.percussion.com";
-  private static final String siteName = "www.percussion.com";
-  private static final String themeName = "www.percussion.com";
-  private static final String themePath = "/web_resources/themes/" + themeName;
-  private static final String siteUrl = "http://www.percussion.com";
   private PSHTMLHeaderImporter headerImporter;
 
+  private static String fixtureHtml() {
+    return "<!DOCTYPE html><html><head>"
+        + "<link rel=\"stylesheet\" href=\"/Rhythmyx/web_resources/cm/css/perc_decoration.css\">"
+        + "<link rel=\"stylesheet\" href=\"perc_theme.css\">"
+        + "<link rel=\"stylesheet\" href=\"http://www.percussion.com/css/0.1/screen/common/masthead.css\">"
+        + "<link rel=\"stylesheet\" href=\"http://www.functravel.com/css/0.1/screen/common/masthead.css\">"
+        + "<link rel=\"shortcut icon\" href=\"/favicon.ico\">"
+        + "<link rel=\"stylesheet\" href=\"http://cache.boston.com/universal/newsprojects/widgets/slider/slider.css\">"
+        + "<style>.h { background: url(images/ui-bg_highlight-soft_100_eeeeee_1x100.png); }</style>"
+        + "<script src=\"/Rhythmyx/web_resources/cm/jslib/jquery.js\"></script>"
+        + "<script src=\"http://www.percussion.com/js/scriptaculous.js\"></script>"
+        + "<script src=\"http://www.functravel.com/js/utils/myscript.js\"></script>"
+        + "</head><body>"
+        + "<style>.b { background: url(images/grad.gif); }</style>"
+        + "<div style=\"background: url(images/grad3.gif)\"></div>"
+        + "<img src=\"/homepage/2011/047.jpg\">"
+        + "<img src=\"http://www.percussion.com/homepage/giveToCentral.gif\">"
+        + "<img src=\"http://img.centralcollege.info/homepage/2011/049.jpg\">"
+        + "<img src=\"images/menu/goteal.gif\">"
+        + "<object data=\"images/media/your_flash_file.swf\">"
+        + "<param name=\"movie\" value=\"images/media/your_flash_file.swf\">"
+        + "<embed src=\"images/media/your_flash_file.swf\">"
+        + "</object>"
+        + "<object data=\"flash_slider/slider.swf\">"
+        + "<param name=\"movie\" value=\"flash_slider/slider.swf\">"
+        + "<embed src=\"flash_slider/slider.swf\">"
+        + "</object>"
+        + "<script src=\"/templates/percussion/js/jquery.hoverIntent.minified.js\"></script>"
+        + "</body></html>";
+  }
+
   @BeforeEach
-  void setup() throws IOException {
-    if (System.getProperty("install.dir") != null) {
-      installDir = System.getProperty("install.dir");
-      if (!(installDir.endsWith("/") || installDir.endsWith("\\"))) {
-        installDir = installDir.concat("/");
-      }
-    }
-    absoluteThemePath = installDir + absoluteThemePath;
-    sourceDoc =
-        Jsoup.parse(
-            "<!DOCTYPE html><html><head></head><body></body></html>", "http://www.percussion.com");
+  void setup() {
+    logger = new PSSiteImportLogger(PSLogObjectType.SITE);
+    sourceDoc = Jsoup.parse(fixtureHtml(), SITE_URL);
     docHeader = sourceDoc.head();
     docBody = sourceDoc.body();
     headerImporter =
         new PSHTMLHeaderImporter(
-            sourceDoc, siteUrl, siteName, absoluteThemePath, themePath, logger);
+            sourceDoc, SITE_URL, SITE_NAME, themeRoot.toString(), THEME_PATH, logger);
   }
 
   @Test
   void testGetLinks() {
-    // ...existing code...
-    try {
-      var originalLinks = this.docHeader.select("link");
-      originalLinks.addAll(this.docBody.select("link"));
+    var originalLinks = docHeader.select("link");
+    assertEquals("/Rhythmyx/web_resources/cm/css/perc_decoration.css", originalLinks.get(0).attr("href"));
+    assertEquals("perc_theme.css", originalLinks.get(1).attr("href"));
+    assertEquals(
+        "http://www.percussion.com/css/0.1/screen/common/masthead.css",
+        originalLinks.get(2).attr("href"));
+    assertEquals(
+        "http://www.functravel.com/css/0.1/screen/common/masthead.css",
+        originalLinks.get(3).attr("href"));
 
-      assertTrue(
-          this.docHeader
-              .toString()
-              .contains("http://www.functravel.com/css/0.1/screen/common/masthead.css"));
+    var linkPaths = headerImporter.getLinkPaths();
 
-      assertEquals(
-          "/Rhythmyx/web_resources/cm/css/perc_decoration.css", originalLinks.get(0).attr("href"));
-      assertEquals("perc_theme.css", originalLinks.get(2).attr("href"));
-      assertEquals(
-          "http://www.percussion.com/css/0.1/screen/common/masthead.css",
-          originalLinks.get(3).attr("href"));
-      assertEquals(
-          "http://www.functravel.com/css/0.1/screen/common/masthead.css",
-          originalLinks.get(4).attr("href"));
+    assertNotNull(linkPaths);
+    assertEquals(6, linkPaths.size());
+    // Same-site stylesheet becomes a theme link; its filesystem path stays under the theme root.
+    assertTrue(
+        Path.of(linkPaths.get("http://www.percussion.com/Rhythmyx/web_resources/cm/css/perc_decoration.css"))
+            .endsWith(
+                Path.of(
+                    "import",
+                    "www.percussion.com",
+                    "Rhythmyx",
+                    "web_resources",
+                    "cm",
+                    "css",
+                    "perc_decoration.css")));
 
-      var linkPaths = headerImporter.getLinkPaths();
-      assertNotNull(linkPaths);
-      assertFalse(linkPaths.isEmpty());
-      assertEquals(12L, linkPaths.size());
-
-      var links = docHeader.select("link");
-      links.addAll(docBody.select("link"));
-
-      String newLinkExpected =
-          "/web_resources/themes/www.percussion.com/import/www.percussion.com/Rhythmyx/web_resources/cm/css/perc_decoration.css";
-      assertEquals(newLinkExpected, links.get(0).attr("href"));
-
-      newLinkExpected =
-          "/web_resources/themes/www.percussion.com/import/www.percussion.com/perc_theme.css";
-      assertEquals(newLinkExpected, links.get(2).attr("href"));
-
-      newLinkExpected =
-          "/web_resources/themes/www.percussion.com/import/www.percussion.com/css/0.1/screen/common/masthead.css";
-      assertEquals(newLinkExpected, links.get(3).attr("href"));
-
-      newLinkExpected =
-          "/web_resources/themes/www.percussion.com/import/www.percussion.com/s/en_US-j7rwzw/649/favicon.ico";
-      assertEquals(newLinkExpected, links.get(6).attr("href"));
-
-      newLinkExpected =
-          "/web_resources/themes/www.percussion.com/import/www.percussion.com/s/en_US-j7rwzw/649/icons/favicon.png";
-      assertEquals(newLinkExpected, links.get(7).attr("href"));
-
-      newLinkExpected =
-          "/web_resources/themes/www.percussion.com/import/www.percussion.com/favicon.ico";
-      assertEquals(newLinkExpected, links.get(8).attr("href"));
-
-      newLinkExpected =
-          "/web_resources/themes/www.percussion.com/import/cache.boston.com/universal/newsprojects/widgets/slider/slider.css";
-      assertEquals(newLinkExpected, links.get(9).attr("href"));
-
-      newLinkExpected =
-          "/web_resources/themes/www.percussion.com/import/www.percussion.com/CSS/homepage.cfm.css";
-      assertEquals(newLinkExpected, links.get(10).attr("href"));
-
-      newLinkExpected =
-          "/web_resources/themes/www.percussion.com/import/www.percussion.com/NewHome/engine3/style.css";
-      assertEquals(newLinkExpected, links.get(11).attr("href"));
-    } catch (Exception e) {
-      fail("No exception should have been thrown.");
-    }
+    var links = docHeader.select("link");
+    assertEquals(
+        THEME_PATH + "/import/www.percussion.com/Rhythmyx/web_resources/cm/css/perc_decoration.css",
+        links.get(0).attr("href"));
+    assertEquals(THEME_PATH + "/import/www.percussion.com/perc_theme.css", links.get(1).attr("href"));
+    assertEquals(
+        THEME_PATH + "/import/www.percussion.com/css/0.1/screen/common/masthead.css",
+        links.get(2).attr("href"));
+    // External stylesheets are left absolute and unchanged.
+    assertEquals(
+        "http://www.functravel.com/css/0.1/screen/common/masthead.css", links.get(3).attr("href"));
+    assertEquals(THEME_PATH + "/import/www.percussion.com/favicon.ico", links.get(4).attr("href"));
+    assertEquals(
+        "http://cache.boston.com/universal/newsprojects/widgets/slider/slider.css",
+        links.get(5).attr("href"));
   }
 
   @Test
   void testGetScripts() {
-    var originalLinks = this.docHeader.select("script");
-    originalLinks.addAll(this.docBody.select("script"));
-
-    assertTrue(
-        this.docHeader.toString().contains("http://www.functravel.com/js/utils/myscript.js"));
-    assertEquals("/Rhythmyx/web_resources/cm/jslib/jquery.js", originalLinks.get(0).attr("src"));
-    assertEquals("http://www.percussion.com/js/scriptaculous.js", originalLinks.get(4).attr("src"));
-    assertEquals(
-        "http://www.functravel.com/js/utils/myscript.js", originalLinks.get(5).attr("src"));
+    assertTrue(docHeader.toString().contains("http://www.functravel.com/js/utils/myscript.js"));
+    assertEquals("/Rhythmyx/web_resources/cm/jslib/jquery.js", docHeader.select("script").get(0).attr("src"));
     assertEquals(
         "/templates/percussion/js/jquery.hoverIntent.minified.js",
-        originalLinks.get(9).attr("src"));
+        docBody.select("script").get(0).attr("src"));
 
-    var scriptsPaths = headerImporter.getScriptPaths();
-    assertNotNull(scriptsPaths);
-    assertFalse(scriptsPaths.isEmpty());
-    assertEquals(9L, scriptsPaths.size());
+    var scriptPaths = headerImporter.getScriptPaths();
+
+    assertNotNull(scriptPaths);
+    assertEquals(4, scriptPaths.size());
 
     var headerScripts = docHeader.select("script");
-    String newSrcExpected =
-        "/web_resources/themes/www.percussion.com/import/www.percussion.com/Rhythmyx/web_resources/cm/jslib/jquery.js";
-    assertEquals(newSrcExpected, headerScripts.get(0).attr("src"));
     assertEquals(
-        "/web_resources/themes/www.percussion.com/import/www.percussion.com/js/scriptaculous.js",
-        headerScripts.get(4).attr("src"));
+        THEME_PATH + "/import/www.percussion.com/Rhythmyx/web_resources/cm/jslib/jquery.js",
+        headerScripts.get(0).attr("src"));
+    assertEquals(
+        THEME_PATH + "/import/www.percussion.com/js/scriptaculous.js",
+        headerScripts.get(1).attr("src"));
+    // External scripts stay absolute.
+    assertEquals("http://www.functravel.com/js/utils/myscript.js", headerScripts.get(2).attr("src"));
 
     var bodyScripts = docBody.select("script");
-    newSrcExpected =
-        "/web_resources/themes/www.percussion.com/import/www.percussion.com/templates/percussion/js/jquery.min.js";
-    assertEquals(newSrcExpected, bodyScripts.get(0).attr("src"));
     assertEquals(
-        "/web_resources/themes/www.percussion.com/import/www.percussion.com/templates/percussion/js/jquery.hoverIntent.minified.js",
-        bodyScripts.get(1).attr("src"));
+        THEME_PATH + "/import/www.percussion.com/templates/percussion/js/jquery.hoverIntent.minified.js",
+        bodyScripts.get(0).attr("src"));
   }
 
   @Test
   void testProcessInlineImages() {
     var inlineImages = headerImporter.processInlineStyles();
+
     assertNotNull(inlineImages);
     assertFalse(inlineImages.isEmpty());
-    assertEquals(5L, inlineImages.size());
+    assertEquals(3, inlineImages.size());
 
     assertTrue(
         inlineImages.containsKey(
             "http://www.percussion.com/images/ui-bg_highlight-soft_100_eeeeee_1x100.png"));
-    assertTrue(inlineImages.containsKey("http://www.percussion.com/images/bullet.png"));
-    assertTrue(inlineImages.containsKey("http://www.percussion.com/bullet.png"));
-
+    assertTrue(inlineImages.containsKey("http://www.percussion.com/images/grad.gif"));
+    assertTrue(inlineImages.containsKey("http://www.percussion.com/images/grad3.gif"));
     assertTrue(
-        inlineImages.containsValue(
-            "C:/DevEnv/Installs/dev/web_resources/themes/www.percussion.com/import/www.percussion.com/images/ui-bg_highlight-soft_100_eeeeee_1x100.png"));
-    assertTrue(
-        inlineImages.containsValue(
-            "C:/DevEnv/Installs/dev/web_resources/themes/www.percussion.com/import/www.percussion.com/images/bullet.png"));
-    assertTrue(
-        inlineImages.containsValue(
-            "C:/DevEnv/Installs/dev/web_resources/themes/www.percussion.com/import/www.percussion.com/bullet.png"));
+        Path.of(
+                inlineImages.get(
+                    "http://www.percussion.com/images/ui-bg_highlight-soft_100_eeeeee_1x100.png"))
+            .endsWith(
+                Path.of(
+                    "import",
+                    "www.percussion.com",
+                    "images",
+                    "ui-bg_highlight-soft_100_eeeeee_1x100.png")));
 
     assertTrue(
         StringUtils.contains(
             docHeader.toString(),
-            "/web_resources/themes/www.percussion.com/import/www.percussion.com/images/ui-bg_highlight-soft_100_eeeeee_1x100.png"));
-    assertTrue(
-        StringUtils.contains(
-            docHeader.toString(),
-            "/web_resources/themes/www.percussion.com/import/www.percussion.com/images/bullet.png"));
-
+            THEME_PATH
+                + "/import/www.percussion.com/images/ui-bg_highlight-soft_100_eeeeee_1x100.png"));
     assertTrue(
         StringUtils.contains(
             docBody.toString(),
-            "/web_resources/themes/www.percussion.com/import/www.percussion.com/images/grad.gif"));
-    assertTrue(StringUtils.contains(docBody.toString(), "images/grad3.gif"));
+            THEME_PATH + "/import/www.percussion.com/images/grad.gif"));
+    assertTrue(
+        StringUtils.contains(
+            docBody.toString(),
+            THEME_PATH + "/import/www.percussion.com/images/grad3.gif"));
   }
 
   @Test
   void testProcessHeaderAndBodyImages() {
     var imgElements = docBody.getElementsByTag("img");
-    assertNotNull(imgElements);
-    assertFalse(imgElements.isEmpty());
-    assertEquals(12L, imgElements.size());
-
-    assertEquals("/homepage/2011/047.jpg", imgElements.get(2).attr("src"));
+    assertEquals(4, imgElements.size());
+    assertEquals("/homepage/2011/047.jpg", imgElements.get(0).attr("src"));
     assertEquals(
-        "http://www.percussion.com/homepage/giveToCentral.gif", imgElements.get(9).attr("src"));
+        "http://www.percussion.com/homepage/giveToCentral.gif", imgElements.get(1).attr("src"));
     assertEquals(
-        "http://img.centralcollege.info/homepage/2011/049.jpg", imgElements.get(4).attr("src"));
+        "http://img.centralcollege.info/homepage/2011/049.jpg", imgElements.get(2).attr("src"));
 
     var bodyImages = headerImporter.processHeaderAndBodyImages();
+
     assertNotNull(bodyImages);
-    assertFalse(bodyImages.isEmpty());
-    assertEquals(13L, bodyImages.size());
-
+    assertEquals(4, bodyImages.size());
     assertTrue(bodyImages.containsKey("http://www.percussion.com/homepage/2011/047.jpg"));
-    assertTrue(
-        bodyImages.containsKey(
-            "http://www.percussion.com/homepage/studentProfiles/2011/KatieTokle.jpg"));
-
-    assertTrue(
-        bodyImages.containsValue(
-            "/Assets/uploads/www.percussion.com/import/www.percussion.com/homepage/2011/047.jpg"));
-    assertTrue(
-        bodyImages.containsValue(
-            "/Assets/uploads/www.percussion.com/import/www.percussion.com/homepage/studentProfiles/2011/KatieTokle.jpg"));
+    assertFalse(bodyImages.containsKey("http://www.percussion.com/homepage/studentProfiles/2011/KatieTokle.jpg"));
+    assertEquals(
+        "/Assets/uploads/www.percussion.com/import/www.percussion.com/homepage/2011/047.jpg",
+        bodyImages.get("http://www.percussion.com/homepage/2011/047.jpg"));
+    assertEquals(
+        "/Assets/uploads/www.percussion.com/import/www.percussion.com/images/menu/goteal.gif",
+        bodyImages.get("http://www.percussion.com/images/menu/goteal.gif"));
+    assertEquals(
+        "/Assets/uploads/www.percussion.com/import/img.centralcollege.info/homepage/2011/049.jpg",
+        bodyImages.get("http://img.centralcollege.info/homepage/2011/049.jpg"));
 
     assertTrue(
         StringUtils.contains(
@@ -254,42 +249,33 @@ class PSHTMLHeaderImporterTest {
         StringUtils.contains(
             docBody.toString(),
             "/Assets/uploads/www.percussion.com/import/www.percussion.com/homepage/2011/047.jpg"));
-    assertTrue(
-        StringUtils.contains(
-            docBody.toString(),
-            "/Assets/uploads/www.percussion.com/import/www.percussion.com/homepage/studentProfiles/2011/KatieTokle.jpg"));
-    assertTrue(
-        StringUtils.contains(
-            docBody.toString(),
-            "/Assets/uploads/www.percussion.com/import/www.google.com.ar/images/srpr/logo3w.png"));
   }
 
   @Test
   void testGetFlashFiles() {
-    var originalFlashFiles = this.docHeader.select("embed");
-    originalFlashFiles.addAll(this.docBody.select("embed"));
-
-    assertTrue(this.docBody.toString().contains("images/media/your_flash_file.swf"));
+    var originalFlashFiles = docBody.select("embed");
     assertEquals("images/media/your_flash_file.swf", originalFlashFiles.get(0).attr("src"));
 
-    var flashPaths = headerImporter.processFlashFiles(themeName);
+    var flashPaths = headerImporter.processFlashFiles(THEME_NAME);
+
     assertNotNull(flashPaths);
     assertFalse(flashPaths.isEmpty());
-    assertEquals(3L, flashPaths.size());
+    assertEquals(2, flashPaths.size());
 
     var objectFlash = docBody.select("object");
     var bodyFlashFiles = docBody.select("embed");
     var movieFlashFiles = docBody.select("param[name=movie]");
 
-    String newSrcExpected =
+    String expectedFirst =
         "/Assets/uploads/www.percussion.com/import/www.percussion.com/images/media/your_flash_file.swf";
-    assertEquals(newSrcExpected, bodyFlashFiles.get(0).attr("src"));
-    assertEquals(newSrcExpected, movieFlashFiles.get(0).attr("value"));
-    assertEquals(newSrcExpected, objectFlash.get(0).attr("data"));
+    assertEquals(expectedFirst, bodyFlashFiles.get(0).attr("src"));
+    assertEquals(expectedFirst, movieFlashFiles.get(0).attr("value"));
+    assertEquals(expectedFirst, objectFlash.get(0).attr("data"));
 
-    newSrcExpected =
+    String expectedSecond =
         "/Assets/uploads/www.percussion.com/import/www.percussion.com/flash_slider/slider.swf";
-    assertEquals(newSrcExpected, bodyFlashFiles.get(1).attr("src"));
-    assertEquals(newSrcExpected, movieFlashFiles.get(1).attr("value"));
+    assertEquals(expectedSecond, bodyFlashFiles.get(1).attr("src"));
+    assertEquals(expectedSecond, movieFlashFiles.get(1).attr("value"));
+    assertEquals(expectedSecond, objectFlash.get(1).attr("data"));
   }
 }
