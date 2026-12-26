@@ -212,6 +212,12 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
       entry.setCurrentValue(newValue);
     }
     entry.setPendingRestart(entry.getRestartRequired());
+    // Test stub (#9189): mirror production pending metadata on a restart-required update.
+    if (Boolean.TRUE.equals(entry.getPendingRestart())) {
+      entry.setChangedBy("adminUser");
+      entry.setChangedAt("2026-01-01T00:00:00Z");
+      entry.setRestartRequiredSince("2026-01-01T00:00:00Z");
+    }
     return entry;
   }
 

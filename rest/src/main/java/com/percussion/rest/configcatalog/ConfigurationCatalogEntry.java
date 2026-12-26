@@ -51,6 +51,9 @@ public class ConfigurationCatalogEntry {
   private String visibility;
   private Boolean modifiedFromDefault;
   private Boolean pendingRestart;
+  private String changedBy;
+  private String changedAt;
+  private String restartRequiredSince;
   private Boolean readOnly;
 
   public ConfigurationCatalogEntry() {}
@@ -174,6 +177,56 @@ public class ConfigurationCatalogEntry {
 
   public void setPendingRestart(Boolean pendingRestart) {
     this.pendingRestart = pendingRestart;
+  }
+
+  /**
+   * Actor who made the restart-required edit that left this key pending restart (#9189), or
+   * {@code null} when {@code pendingRestart} is not true. This is a user name only — never a
+   * configuration value, and never a secret.
+   */
+  @Schema(
+      description =
+          "User who edited this restart-required key and left it pending restart; null unless"
+              + " pendingRestart is true. Never carries a configuration or secret value")
+  public String getChangedBy() {
+    return changedBy;
+  }
+
+  public void setChangedBy(String changedBy) {
+    this.changedBy = changedBy;
+  }
+
+  /**
+   * ISO-8601 instant of the restart-required edit that left this key pending restart (#9189),
+   * or {@code null} when {@code pendingRestart} is not true.
+   */
+  @Schema(
+      description =
+          "ISO-8601 instant when this key was edited and became pending restart; null unless"
+              + " pendingRestart is true")
+  public String getChangedAt() {
+    return changedAt;
+  }
+
+  public void setChangedAt(String changedAt) {
+    this.changedAt = changedAt;
+  }
+
+  /**
+   * ISO-8601 instant since which a restart has been required for this key (#9189). Mirrors
+   * {@link #getChangedAt()} for the single durable pending-restart record per key; {@code null}
+   * when {@code pendingRestart} is not true.
+   */
+  @Schema(
+      description =
+          "ISO-8601 instant since which a restart is required for this key (same instant as"
+              + " changedAt); null unless pendingRestart is true")
+  public String getRestartRequiredSince() {
+    return restartRequiredSince;
+  }
+
+  public void setRestartRequiredSince(String restartRequiredSince) {
+    this.restartRequiredSince = restartRequiredSince;
   }
 
   /**

@@ -33,8 +33,17 @@ export type ConfigurationCatalogEntry = {
   restartRequired?: boolean;
   visibility?: string;
   modifiedFromDefault?: boolean;
-  /** True when edited this server run and a restart is needed to take effect (#9062). */
+  /** True when edited and a restart is still needed to take effect (#9062, durable #9189). */
   pendingRestart?: boolean;
+  /**
+   * Actor who made the pending restart-required edit (#9189); set only while
+   * {@code pendingRestart} is true. A user name only — never a secret/config value.
+   */
+  changedBy?: string;
+  /** ISO-8601 instant the pending restart-required edit was made (#9189). */
+  changedAt?: string;
+  /** ISO-8601 instant a restart has been required since (#9189; mirrors {@code changedAt}). */
+  restartRequiredSince?: string;
   /**
    * True for discovered read-only domain entries (#9122: log4j2.xml / perc-datasources):
    * inspectable/exportable, but writes and rollbacks are rejected (405).
@@ -273,6 +282,9 @@ export function asConfigurationCatalogEntry(
     visibility: textField(body.visibility),
     modifiedFromDefault: boolField(body.modifiedFromDefault),
     pendingRestart: boolField(body.pendingRestart),
+    changedBy: textField(body.changedBy),
+    changedAt: textField(body.changedAt),
+    restartRequiredSince: textField(body.restartRequiredSince),
     readOnly: boolField(body.readOnly),
   };
 }

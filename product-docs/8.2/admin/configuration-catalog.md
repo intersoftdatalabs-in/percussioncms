@@ -107,6 +107,29 @@ In the detail panel, set **New value** and choose **Save**:
   *Pending restart* until the CMS is restarted. Live-reload edits apply
   immediately and raise no banner.
 
+### Pending-restart state survives restarts and is shared across nodes (#9189)
+
+Pending-restart state is **durable**, not held only in server memory:
+
+- Editing a restart-required key (directly, by rollback, or by an import apply) records the
+  key, the **actor** (`changedBy`), and the **time** (`changedAt` / `restartRequiredSince`)
+  in a small sidecar file, `configuration-catalog-pending-restart.properties`, beside
+  `server.properties` in the rxconfig Server directory. Only this metadata is stored — never
+  the edited value, and never a secret.
+- The banner, the affected rows, and the key detail show *"Pending restart since
+  &lt;timestamp&gt; by &lt;actor&gt;"*, so an operator can see who changed what and when,
+  even after the server restarts or fails over — as long as the new boot is not later than
+  the edit.
+- When a node **starts after** (strictly later than) an edit made on that same node, the
+  restart applies the edited files and the stale pending entries for that node are
+  **auto-cleared** (durably, so they do not reappear). Entries made on a *different* node are
+  not cleared by this node's boot: in a cluster sharing the rxconfig directory, a pending
+  edit made on one node stays visible to its peers until that originating node restarts.
+- The REST entry carries `pendingRestart` plus `changedBy`, `changedAt`, and
+  `restartRequiredSince` (ISO-8601; all `null` unless `pendingRestart` is true). Secret
+  entries carry only the mask in their value fields — the pending-restart metadata never
+  includes a configuration value.
+
 ## Backup history, diff & targeted rollback (#9121)
 
 Choose **Backup history** in a key's detail panel to inspect every managed backup
@@ -396,7 +419,10 @@ REST (secrets masked in every response):
   keys return 404; **read-only keys (`log4j2.xml`/`perc-datasources`, #9122)
   return 405** with nothing written. For secret keys, `""` or `"********"`
   keeps the stored secret. The response entry carries `pendingRestart: true`
-  for restart-required keys edited in the current server run.
+  for restart-required keys, plus durable `changedBy`, `changedAt`, and
+  `restartRequiredSince` metadata (#9189) that survives restarts until the edited node
+  next boots after the edit (which auto-clears it). No secret value is ever stored in or
+  returned with this metadata.
 - `GET /services/configcatalog/{key}/history` — **Admin only** (#9121). Returns the
   managed backups of the key's source file, newest first, each with `backupId`,
   ISO-8601 `timestamp`, and the masked diff relative to rolling back to it

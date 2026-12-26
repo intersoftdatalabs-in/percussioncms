@@ -150,6 +150,24 @@ function yesNo(value: boolean | undefined): string {
   return value ? message(ADMIN_MSG.CONFIG_YES) : message(ADMIN_MSG.CONFIG_NO);
 }
 
+/**
+ * Durable pending-restart actor/timestamp detail (#9189): server entries edited for a restart
+ * carry changedBy/changedAt/restartRequiredSince (actor + ISO instant only — never a value).
+ * Returns the localized detail sentence, the single available datum, or null when the server
+ * sent no metadata (older payloads).
+ */
+function pendingRestartDetail(entry: ConfigurationCatalogEntry): string | null {
+  if (!entry.pendingRestart) {
+    return null;
+  }
+  const when = entry.restartRequiredSince ?? entry.changedAt;
+  const by = entry.changedBy;
+  if (when && by) {
+    return message(ADMIN_MSG.CONFIG_PENDING_RESTART_DETAIL, [when, by]);
+  }
+  return when ?? by ?? null;
+}
+
 /** Boolean vocab for an entry: yes/no keys keep yes/no so server semantics are preserved. */
 function booleanOptions(entry: ConfigurationCatalogEntry): string[] {
   const basis = (entry.currentValue ?? entry.defaultValue ?? "").toLowerCase();
@@ -813,6 +831,19 @@ export const ConfigurationCatalogSection: React.FC = () => {
           }}
         >
           {message(ADMIN_MSG.CONFIG_RESTART_PENDING_BANNER, [pendingRestartKeys.join(", ")])}
+          {pendingRestartKeys.map((pendingKey) => {
+            const pendingEntry = entries.find((e) => e.key === pendingKey);
+            const detail = pendingEntry ? pendingRestartDetail(pendingEntry) : null;
+            return detail ? (
+              <span
+                key={pendingKey}
+                data-testid={`config-pending-restart-detail-${pendingKey}`}
+                style={{ display: "block", marginTop: 4 }}
+              >
+                {pendingKey}: {detail}
+              </span>
+            ) : null;
+          })}
         </p>
       )}
 
@@ -1546,6 +1577,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
                           style={{ display: "block", color: "#92400e", fontWeight: 600 }}
                         >
                           {message(ADMIN_MSG.CONFIG_PENDING_RESTART)}
+                          {pendingRestartDetail(entry) && (
+                            <span
+                              data-testid={`config-pending-detail-${key}`}
+                              style={{ display: "block", fontWeight: 400, fontSize: 12 }}
+                            >
+                              {pendingRestartDetail(entry)}
+                            </span>
+                          )}
                         </span>
                       )}
                       {!entry.restartRequired && (
@@ -1637,6 +1676,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
                   style={{ display: "block", color: "#92400e", fontWeight: 600 }}
                 >
                   {message(ADMIN_MSG.CONFIG_PENDING_RESTART)}
+                  {pendingRestartDetail(selected) && (
+                    <span
+                      data-testid="config-detail-pending-detail"
+                      style={{ display: "block", fontWeight: 400, fontSize: 12 }}
+                    >
+                      {pendingRestartDetail(selected)}
+                    </span>
+                  )}
                 </span>
               )}
               {!selected.restartRequired && (
