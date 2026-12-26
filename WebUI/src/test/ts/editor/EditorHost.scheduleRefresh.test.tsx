@@ -638,4 +638,107 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
       await Promise.resolve();
     });
   });
+
+  it("refreshes workflow and revision even when the clear verification still reports dates", async () => {
+    // The clear write succeeds (and auto-approves server-side) but the
+    // verify read still returns dates: the host must not claim the clear
+    // worked, yet it also must not resume saves on the pre-write revision.
+    const loadScheduleDates = vi.fn().mockResolvedValue({ ...STORED });
+    const saveScheduleDates = vi.fn().mockResolvedValue(undefined);
+    const loadTransitions = vi
+      .fn()
+      .mockResolvedValueOnce({ stateName: "Draft", transitionTriggers: [] })
+      .mockResolvedValue({ stateName: "Live", transitionTriggers: [] });
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(loadedFields)
+      .mockResolvedValue(refreshedFields);
+    renderHost({
+      loadScheduleDates,
+      saveScheduleDates,
+      loadTransitions,
+      loadFields,
+    });
+    await openForm();
+    fireEvent.change(screen.getByTestId("editor-field-sys_title"), {
+      target: { value: "Keep me" },
+    });
+
+    await clearScheduleViaDialog();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-clear-schedule-error").textContent).toMatch(
+        /still has dates/i,
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-workflow-state").textContent).toContain(
+        "Live",
+      );
+    });
+    expect(screen.getByTestId("editor-revision").textContent).toContain("5");
+    expect(
+      (screen.getByTestId("editor-field-sys_title") as HTMLInputElement).value,
+    ).toBe("Keep me");
+    expect(screen.queryByTestId("editor-clear-schedule-done")).toBeNull();
+  });
+
+  it("does not call checkout after the editor unmounts with a refresh pending", async () => {
+    const pendingStates: Array<
+      (value: { stateName: string; transitionTriggers: string[] }) => void
+    > = [];
+    const pendingFields: Array<(value: ItemEditorFields) => void> = [];
+    let transitionsCalls = 0;
+    let fieldsCalls = 0;
+    const loadTransitions = vi.fn(() => {
+      transitionsCalls += 1;
+      if (transitionsCalls === 1) {
+        return Promise.resolve({ stateName: "Draft", transitionTriggers: [] });
+      }
+      return new Promise<{ stateName: string; transitionTriggers: string[] }>(
+        (resolve) => {
+          pendingStates.push(resolve);
+        },
+      );
+    });
+    const loadFields = vi.fn(() => {
+      fieldsCalls += 1;
+      if (fieldsCalls === 1) {
+        return Promise.resolve(loadedFields);
+      }
+      return new Promise<ItemEditorFields>((resolve) => {
+        pendingFields.push(resolve);
+      });
+    });
+    const checkout = vi
+      .fn()
+      .mockResolvedValue({ checkOutUser: "admin", currentUser: "admin" });
+    const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
+    const view = renderHost({
+      loadScheduleDates,
+      saveScheduleDates,
+      loadTransitions,
+      loadFields,
+      checkout,
+    });
+    await openForm();
+    expect(checkout).toHaveBeenCalledTimes(1);
+
+    await setScheduleViaDialog();
+    await waitFor(() => {
+      expect(pendingStates).toHaveLength(1);
+      expect(pendingFields).toHaveLength(1);
+    });
+
+    // Leave the editor route, then let the checked-in response land: the
+    // unmount cleanup must have invalidated the continuation before it can
+    // reach checkout().
+    view.unmount();
+    await act(async () => {
+      pendingStates[0]?.({ stateName: "Live", transitionTriggers: [] });
+      pendingFields[0]?.(refreshedFields);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(checkout).toHaveBeenCalledTimes(1);
+  });
 });

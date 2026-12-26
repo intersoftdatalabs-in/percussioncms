@@ -2110,6 +2110,17 @@ export function EditorHost({
     activeContentIdRef.current === guard.itemId &&
     activeModeRef.current === guard.mode &&
     scheduleEpochRef.current === guard.epoch;
+  // Unmount invalidation (#9212 Codex P2 round 3): the refs above keep their
+  // last values after the host leaves the route, so without this a pending
+  // refresh could still pass its guard after unmount and call checkout()
+  // on a closed editor (locking the item / moving it to Quick Edit). Bump
+  // the epoch + generation so every outstanding continuation goes stale.
+  useEffect(() => {
+    return () => {
+      scheduleEpochRef.current += 1;
+      scheduleRefreshGenRef.current += 1;
+    };
+  }, []);
   const [incrementalApproveOpen, setIncrementalApproveOpen] = useState(false);
   const [incrementalApproveBusy, setIncrementalApproveBusy] = useState(false);
   const [incrementalApproved, setIncrementalApproved] = useState(false);
@@ -5585,6 +5596,14 @@ export function EditorHost({
         } catch {
           ok = false;
         }
+        // A checkout rejection bypassed the in-try freshness checks: if the
+        // author navigated, switched mode, or a newer refresh superseded
+        // this one while checkout was pending, drop everything instead of
+        // applying the previous item's state to the current host (#9212
+        // Codex P1 round 3).
+        if (!isCurrentRefresh()) {
+          return false;
+        }
       }
       if (stateResult.status === "fulfilled") {
         const trans = stateResult.value;
@@ -5879,6 +5898,16 @@ export function EditorHost({
       if (!isCurrentItem()) {
         return;
       }
+      // Refresh workflow/revision independently of the dates verification
+      // below (#9212 Codex P2 round 3): the clear write may already have
+      // auto-approved and checked in the item, so if the dates read fails
+      // or still reports dates, Content Save must not resume on the old
+      // revision token. The refresh's own failure banner blocks saves
+      // until its retry succeeds.
+      await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+      if (!isCurrentItem()) {
+        return;
+      }
       const refreshed = await loadScheduleDates(itemId);
       if (!isCurrentItem()) {
         return;
@@ -5898,12 +5927,6 @@ export function EditorHost({
       setScheduleCurrent(next);
       setScheduledTransitionsDates(next);
       setClearScheduleOpen(false);
-      // Same post-write refresh as Set (#9212): a clear can also auto-approve
-      // and advance workflow state/revision behind the dates payload.
-      await refreshWorkflowAndCheckout(itemId, isCurrentItem);
-      if (!isCurrentItem()) {
-        return;
-      }
       setClearScheduleDone(true);
     } catch (err) {
       if (isSessionRedirectError(err) || !isCurrentItem()) {
