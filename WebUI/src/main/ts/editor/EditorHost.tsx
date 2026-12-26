@@ -1674,6 +1674,15 @@ export function EditorHost({
    * across an item switch (the ref still names the previous item then).
    */
   const pageTemplateChoiceItemRef = useRef<string | null>(null);
+  /**
+   * Schedule-refresh template window (#9212 Codex P2 round 7): opened by
+   * the post-schedule refresh when it swaps the payload, closed by the
+   * template effect when that swap's lookup settles (and by revision
+   * restore, which discards draft edits by design). Settle-time dirty
+   * preservation applies only inside this window, never to restore/save
+   * payload swaps.
+   */
+  const pageTemplateRefreshWindowRef = useRef(false);
   const loadTemplatesRef = useRef(loadTemplates);
   loadTemplatesRef.current = loadTemplates;
   const loadItemLocationRef = useRef(loadItemLocation);
@@ -2436,6 +2445,7 @@ export function EditorHost({
     setClearScheduleBusy(false);
     setScheduledTransitionsBusy(false);
     pageTemplatePreserveRef.current = false;
+    pageTemplateRefreshWindowRef.current = false;
     // Managed-link browse/preview state belongs to the previous item too
     // (#8204): a leaked preview or open picker would describe the wrong item,
     // and an in-flight resolve must not land on the new one.
@@ -2647,7 +2657,8 @@ export function EditorHost({
         pageTemplateChoiceItemRef.current ===
         (contentId != null ? String(contentId) : null);
       return (
-        pageTemplatePreserveRef.current || (dirtyNow && chosenForThisItem)
+        pageTemplatePreserveRef.current ||
+        (pageTemplateRefreshWindowRef.current && dirtyNow && chosenForThisItem)
       );
     };
     const fromType = templatesFromContentType(loadedAllowedTemplates);
@@ -2661,8 +2672,10 @@ export function EditorHost({
         // Post-schedule refresh (#9212): keep the author's unsaved template
         // choice, rebase only the baseline onto the server selection.
         pageTemplatePreserveRef.current = false;
+        pageTemplateRefreshWindowRef.current = false;
         setPageTemplateBaseline(selected);
       } else {
+        pageTemplateRefreshWindowRef.current = false;
         setPageTemplateId(selected);
         setPageTemplateBaseline(selected);
       }
@@ -2683,7 +2696,9 @@ export function EditorHost({
           // fallback lookup after the payload swap must not discard the
           // preserved unsaved choice, its choices, or its baseline.
           pageTemplatePreserveRef.current = false;
+          pageTemplateRefreshWindowRef.current = false;
         } else if (!cancelled) {
+          pageTemplateRefreshWindowRef.current = false;
           setPageTemplateChoices([]);
           setPageTemplateId("");
           setPageTemplateBaseline("");
@@ -2702,8 +2717,10 @@ export function EditorHost({
         setPageTemplateChoices(choices);
         if (preserveTemplateSelection()) {
           pageTemplatePreserveRef.current = false;
+          pageTemplateRefreshWindowRef.current = false;
           setPageTemplateBaseline(selected);
         } else {
+          pageTemplateRefreshWindowRef.current = false;
           setPageTemplateId(selected);
           setPageTemplateBaseline(selected);
         }
@@ -2712,7 +2729,9 @@ export function EditorHost({
           // Same preserve rule as the empty-folder branch above (#9212
           // Codex P2 round 4): keep choices/selection/baseline untouched.
           pageTemplatePreserveRef.current = false;
+          pageTemplateRefreshWindowRef.current = false;
         } else if (!cancelled) {
+          pageTemplateRefreshWindowRef.current = false;
           setPageTemplateChoices([]);
           setPageTemplateId("");
           setPageTemplateBaseline("");
@@ -5718,11 +5737,14 @@ export function EditorHost({
         // would reset an unsaved template choice to the server selection
         // (#9212 Codex P2). Flag it so the effect rebases only the baseline
         // and keeps the author's choice (mirrors the draft rebase above).
-        if (
-          snap.pageTemplateId !== snap.pageTemplateBaseline &&
-          isExplorerPageType(refreshed.contentType)
-        ) {
-          pageTemplatePreserveRef.current = true;
+        if (isExplorerPageType(refreshed.contentType)) {
+          // Open the refresh window for the template effect this payload
+          // swap triggers: settle-time selections made during a pending
+          // async lookup are preserved only inside this window (#9212).
+          pageTemplateRefreshWindowRef.current = true;
+          if (snap.pageTemplateId !== snap.pageTemplateBaseline) {
+            pageTemplatePreserveRef.current = true;
+          }
         }
         setPayload(refreshed);
         const nextLock = refreshed.checkoutUser ?? "";
@@ -7901,6 +7923,11 @@ export function EditorHost({
       const itemId = String(contentId);
       await restoreRevision(itemId, revId);
       const refreshed = await loadFields(itemId);
+      // Restore discards draft edits by design (#9212 Codex P2 round 7):
+      // close any schedule-refresh template window so its preservation
+      // cannot resurrect the pre-restore template choice.
+      pageTemplatePreserveRef.current = false;
+      pageTemplateRefreshWindowRef.current = false;
       setPayload(refreshed);
       syncChildDraft(refreshed);
       setDraft(

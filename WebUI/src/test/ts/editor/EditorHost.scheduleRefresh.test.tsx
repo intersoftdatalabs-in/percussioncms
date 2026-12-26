@@ -950,4 +950,81 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
       (screen.getByTestId("editor-page-template") as HTMLSelectElement).value,
     ).toBe("t2");
   });
+
+  it("does not preserve an unsaved template choice across a revision restore", async () => {
+    const restoredFields: ItemEditorFields = {
+      ...loadedFields,
+      revision: 9,
+      fields: [
+        { name: "sys_title", value: "Home" },
+        { name: "displaytitle", value: "Welcome" },
+        { name: "templateid", value: "t1" },
+      ],
+    };
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(loadedFields)
+      .mockResolvedValue(restoredFields);
+    const restoreRevision = vi.fn().mockResolvedValue(undefined);
+    renderHost({
+      loadFields,
+      restoreRevision,
+      confirmRestore: vi.fn().mockResolvedValue(true),
+      loadRevisions: vi.fn().mockResolvedValue({
+        itemId: "42",
+        restorable: true,
+        revisions: [
+          {
+            revId: 4,
+            status: "Live",
+            lastModifier: "admin",
+            lastModifiedDate: "2026-04-10",
+          },
+        ],
+        comments: [],
+      }),
+      loadTransitions: vi
+        .fn()
+        .mockResolvedValue({ stateName: "Draft", transitionTriggers: [] }),
+      loadType: vi.fn().mockResolvedValue({
+        fields: [
+          { name: "sys_title", label: "Title", readOnly: false },
+          { name: "displaytitle", label: "Display title", readOnly: false },
+        ],
+        allowedTemplates: [{ name: "t1" }, { name: "t2" }],
+      }),
+    });
+    await openForm();
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-page-template") as HTMLSelectElement).value,
+      ).toBe("t1");
+    });
+    fireEvent.change(screen.getByTestId("editor-page-template"), {
+      target: { value: "t2" },
+    });
+
+    // Restore discards draft edits by design: the restored template (t1)
+    // must win over the unsaved t2 choice (#9212 Codex P2 round 7).
+    fireEvent.click(screen.getByTestId("editor-restore-toggle"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-restore-select")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-restore-confirm") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("editor-restore-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-restore-done")).toBeTruthy();
+    });
+    expect(restoreRevision).toHaveBeenCalledWith("42", 4);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-page-template") as HTMLSelectElement).value,
+      ).toBe("t1");
+    });
+  });
 });
