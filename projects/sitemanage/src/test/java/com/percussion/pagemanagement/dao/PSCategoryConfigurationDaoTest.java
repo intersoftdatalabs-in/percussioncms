@@ -45,6 +45,10 @@ class PSCategoryConfigurationDaoTest {
         throws IOException, PSXmlFileDataRepository.PSXmlFileDataRepositoryException {
       return update(files);
     }
+
+    String repositoryDirectory() {
+      return getRepositoryDirectory();
+    }
   }
 
   @Test
@@ -70,7 +74,7 @@ class PSCategoryConfigurationDaoTest {
   @Test
   void repositoryDirectoryCanBeConfigured(@TempDir Path dir) {
     var dao = new TestableDao();
-    // Protected getter in the base class; a portable temp path is accepted as-is.
     dao.setRepositoryDirectory(dir.toString());
+    assertEquals(dir.toString(), dao.repositoryDirectory());
   }
 }

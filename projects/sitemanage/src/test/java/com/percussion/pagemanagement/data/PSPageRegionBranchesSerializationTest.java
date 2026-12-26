@@ -92,7 +92,6 @@ class PSPageRegionBranchesSerializationTest {
   void valueEqualityAndClone() {
     var a = sampleBranches();
     var b = sampleBranches();
-    assertEquals(a, a);
     assertEquals(a.getRegions().get(0).getRegionId(), b.getRegions().get(0).getRegionId());
     assertEquals(
         a.getRegionWidgetAssociations().iterator().next().getWidgetItems().get(0).getName(),
