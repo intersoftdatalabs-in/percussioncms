@@ -6,7 +6,7 @@ Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 27 analyzed
+- Files: 28 analyzed
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -25,4 +25,4 @@ _No issues._
 
 ### Codex review
 
-No actionable regressions were found in the changes against the supplied merge base. The affected frontend tests passed: 49 tests across 7 files. Maven and live-CMS Playwright suites were not run.
+No actionable regressions were found against the supplied merge base. All 49 affected frontend tests passed, and the new TMX entries parsed successfully with consistent locale coverage. Maven and live-CMS Playwright suites were not run.
