@@ -5168,7 +5168,11 @@ export function EditorHost({
   }
 
   async function handleTransition(trigger: string): Promise<void> {
-    if (contentId == null || workflowAssigneeDialog) {
+    // A transition mutates workflow state + revision server-side; running
+    // one while the post-schedule refresh is pending would let that refresh
+    // overwrite the newer state with its older reads (#9212 Codex P2
+    // round 5). The panel is busy-disabled in this window; guard here too.
+    if (contentId == null || workflowAssigneeDialog || postScheduleRefreshBusy) {
       return;
     }
     const gate = canRunEditorTransition({
@@ -5210,7 +5214,7 @@ export function EditorHost({
 
   async function handleAssigneeConfirm(): Promise<void> {
     const trigger = workflowAssigneeDialog;
-    if (!trigger || workflowBusy) {
+    if (!trigger || workflowBusy || postScheduleRefreshBusy) {
       return;
     }
     const gate = canRunEditorTransition({
@@ -5362,6 +5366,7 @@ export function EditorHost({
       contentId == null ||
       current == null ||
       approveRejectBusy ||
+      postScheduleRefreshBusy ||
       mode !== "edit"
     ) {
       return;
@@ -5440,7 +5445,7 @@ export function EditorHost({
   }
 
   async function handleChangeWorkflow(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || postScheduleRefreshBusy) {
       return;
     }
     const gate = canChangeEditorWorkflow({
@@ -9817,7 +9822,12 @@ export function EditorHost({
                 }
                 assigneeRequiredTriggers={assigneeRequiredTriggers}
                 onTransition={(t) => void handleTransition(t)}
-                busy={workflowBusy || saving || workflowAssigneeDialog != null}
+                busy={
+                  workflowBusy ||
+                  saving ||
+                  postScheduleRefreshBusy ||
+                  workflowAssigneeDialog != null
+                }
                 transitionRunning={workflowBusy}
                 errorKey={workflowAssigneeDialog ? null : workflowErrorKey}
                 errorDetail={workflowAssigneeDialog ? "" : workflowErrorDetail}

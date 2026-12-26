@@ -799,4 +799,78 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
       (screen.getByTestId("editor-page-template") as HTMLSelectElement).value,
     ).toBe("t2");
   });
+
+  it("keeps workflow transition actions disabled while the post-schedule refresh is pending", async () => {
+    const pendingStates: Array<
+      (value: { stateName: string; transitionTriggers: string[] }) => void
+    > = [];
+    const pendingFields: Array<(value: ItemEditorFields) => void> = [];
+    let transitionsCalls = 0;
+    let fieldsCalls = 0;
+    const loadTransitions = vi.fn(() => {
+      transitionsCalls += 1;
+      if (transitionsCalls === 1) {
+        return Promise.resolve({
+          stateName: "Draft",
+          transitionTriggers: ["Approve"],
+        });
+      }
+      return new Promise<{ stateName: string; transitionTriggers: string[] }>(
+        (resolve) => {
+          pendingStates.push(resolve);
+        },
+      );
+    });
+    const loadFields = vi.fn(() => {
+      fieldsCalls += 1;
+      if (fieldsCalls === 1) {
+        return Promise.resolve(loadedFields);
+      }
+      return new Promise<ItemEditorFields>((resolve) => {
+        pendingFields.push(resolve);
+      });
+    });
+    const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
+    renderHost({ loadScheduleDates, saveScheduleDates, loadTransitions, loadFields });
+    await openForm();
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-workflow-trigger-Approve") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+
+    await setScheduleViaDialog();
+    await waitFor(() => {
+      expect(pendingStates).toHaveLength(1);
+      expect(pendingFields).toHaveLength(1);
+    });
+    // A transition now would race the pending refresh reads and let them
+    // overwrite the newer workflow state/revision (#9212 Codex P2 round 5).
+    expect(
+      (screen.getByTestId("editor-workflow-trigger-Approve") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    await act(async () => {
+      pendingStates[0]?.({ stateName: "Live", transitionTriggers: ["Approve"] });
+      pendingFields[0]?.(refreshedFields);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(pendingStates).toHaveLength(2);
+      expect(pendingFields).toHaveLength(2);
+    });
+    await act(async () => {
+      pendingStates[1]?.({ stateName: "Live", transitionTriggers: ["Approve"] });
+      pendingFields[1]?.(refreshedFields);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-workflow-trigger-Approve") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+  });
 });
