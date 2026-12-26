@@ -574,7 +574,7 @@ export const ADMIN_MSG = {
   SSO_FORM_IDP_CERT_ADD: "perc.ui.admin.sso@Add Certificate",
   SSO_FORM_IDP_CERT_EXPIRY: "perc.ui.admin.sso@Expires: {0}",
   SSO_METADATA_IMPORT_LABEL: "perc.ui.admin.sso@IdP Metadata XML",
-  SSO_METADATA_IMPORT_BUTTON: "perc.ui.admin.sso@import Metadata",
+  SSO_METADATA_IMPORT_BUTTON: "perc.ui.admin.sso@Import Metadata",
   SSO_METADATA_IMPORTED: "perc.ui.admin.sso@IdP metadata imported.",
   SSO_METADATA_REFRESH_LABEL: "perc.ui.admin.sso@IdP Metadata URL (https)",
   SSO_METADATA_REFRESH_BUTTON: "perc.ui.admin.sso@Refresh Metadata",

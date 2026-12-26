@@ -57,7 +57,7 @@ final class SamlIdpMetadataParser {
   private static final String BINDING_REDIRECT = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect";
   private static final int MAX_METADATA_BYTES = 512 * 1024;
   private static final int MAX_ENTITY_LENGTH = 1024;
-  private static final int MAX_CERTIFICATES = 5;
+  private static final int MAX_CERTIFICATES = 6;
 
   private SamlIdpMetadataParser() {}
 
@@ -104,6 +104,10 @@ final class SamlIdpMetadataParser {
       throw new IllegalArgumentException("IdP metadata entityID is missing or too long");
     }
     Element idpDescriptor = firstChild(entityDescriptor, NS_MD, "IdPSSODescriptor");
+    if (idpDescriptor == null) {
+      List<Element> byLocalName = childElementsByLocalName(entityDescriptor, "IdPSSODescriptor");
+      idpDescriptor = byLocalName.isEmpty() ? null : byLocalName.get(0);
+    }
     String ssoServiceUrl = preferredServiceLocation(idpDescriptor, "SingleSignOnService");
     if (ssoServiceUrl == null) {
       throw new IllegalArgumentException("IdP metadata has no SingleSignOnService Location");
