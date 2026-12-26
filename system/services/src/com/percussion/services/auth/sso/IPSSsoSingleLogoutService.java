@@ -43,9 +43,29 @@ public interface IPSSsoSingleLogoutService {
    *
    * @param identity session identity stamped at SSO sign-in (never {@code null})
    * @param postLogoutRedirectUri absolute CMS URL the IdP should return the browser to
-   * @return redirect URL, or empty when the provider offers no usable SLO endpoint
+   * @return redirect URL, or empty when the provider offers no usable SLO endpoint. SAML
+   *     providers whose stored SingleLogoutService endpoint uses the HTTP-POST binding yield
+   *     empty here (a redirect would send the request with the wrong binding); use {@link
+   *     #buildLogoutStart} for those.
    */
   Optional<String> buildLogoutRedirect(PSSsoSessionIdentity identity, String postLogoutRedirectUri);
+
+  /**
+   * Build the IdP logout start for one SSO-authenticated session, honoring the binding of the
+   * stored SAML SingleLogoutService endpoint (#9219 follow-up): Redirect yields a redirect URL,
+   * POST yields an auto-submitting form. Defaults to {@link #buildLogoutRedirect} for
+   * back-compat with implementations that only build redirects.
+   *
+   * @param identity session identity stamped at SSO sign-in (never {@code null})
+   * @param postLogoutRedirectUri absolute CMS URL the IdP should return the browser to
+   * @return logout start (redirect URL or POST form), or empty when the provider offers no
+   *     usable SLO endpoint
+   */
+  default Optional<PSSsoLogoutStart> buildLogoutStart(
+      PSSsoSessionIdentity identity, String postLogoutRedirectUri) {
+    return buildLogoutRedirect(identity, postLogoutRedirectUri)
+        .map(url -> new PSSsoLogoutStart(url, null));
+  }
 
   /**
    * Verify an IdP-initiated SAML {@code LogoutRequest} before cross-session Single Logout

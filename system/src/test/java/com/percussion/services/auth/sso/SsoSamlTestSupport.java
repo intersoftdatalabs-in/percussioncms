@@ -236,6 +236,46 @@ public final class SsoSamlTestSupport {
     return new SignedResponse(serialize(doc));
   }
 
+  /**
+   * Sign the Assertion with {@code assertionKey} and the enclosing Response with a different
+   * {@code responseKey} (#9219 rollover): the mixed-key shape an IdP produces while staged and
+   * active signing keys overlap.
+   */
+  public static SignedResponse signAssertionAndResponse(
+      ResponseSpec spec, KeyMaterial assertionKey, KeyMaterial responseKey) throws Exception {
+    Document doc = buildResponseDocument(spec);
+    Element assertion =
+        (Element) doc.getElementsByTagNameNS(NS_SAML_ASSERTION, "Assertion").item(0);
+    signElement(doc, assertion, "#" + spec.assertionId, assertionKey);
+    Element response = doc.getDocumentElement();
+    signElement(doc, response, "", responseKey);
+    return new SignedResponse(serialize(doc));
+  }
+
+  private static void signElement(
+      Document doc, Element element, String referenceUri, KeyMaterial key) throws Exception {
+    XMLSignatureFactory sigFactory = XMLSignatureFactory.getInstance("DOM");
+    Reference reference =
+        sigFactory.newReference(
+            referenceUri,
+            sigFactory.newDigestMethod(DigestMethod.SHA256, null),
+            List.of(sigFactory.newTransform(Transform.ENVELOPED, (TransformParameterSpec) null)),
+            null,
+            null);
+    SignedInfo signedInfo =
+        sigFactory.newSignedInfo(
+            sigFactory.newCanonicalizationMethod(
+                CanonicalizationMethod.EXCLUSIVE, (C14NMethodParameterSpec) null),
+            sigFactory.newSignatureMethod(SignatureMethod.RSA_SHA256, null),
+            List.of(reference));
+    XMLSignature signature = sigFactory.newXMLSignature(signedInfo, null);
+    DOMSignContext signContext = new DOMSignContext(key.privateKey, element);
+    signContext.setDefaultNamespacePrefix("ds");
+    signContext.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
+    signContext.setIdAttributeNS(element, null, "ID");
+    signature.sign(signContext);
+  }
+
   public static SignedResponse unsignedResponse(ResponseSpec spec) throws Exception {
     return new SignedResponse(serialize(buildResponseDocument(spec)));
   }

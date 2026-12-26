@@ -20,6 +20,9 @@ export type SsoProviderType = "OIDC" | "SAML";
 
 export type SsoLoginPolicy = "HYBRID" | "SSO_ONLY";
 
+/** SAML endpoint binding recorded by metadata import (#9219 follow-up); unset defaults to redirect. */
+export type SsoSamlBinding = "redirect" | "post";
+
 /** OIDC token-endpoint client authentication override (#9056); `auto` defers to discovery. */
 export type SsoTokenEndpointAuthMethod =
   | "auto"
@@ -63,7 +66,11 @@ export interface SsoIdpConfig {
   // SAML
   entityId?: string;
   ssoServiceUrl?: string;
+  /** Binding of the stored SSO endpoint (metadata-derived; preserved on edit). */
+  ssoServiceBinding?: SsoSamlBinding;
   sloServiceUrl?: string;
+  /** Binding of the stored SLO endpoint (metadata-derived; preserved on edit). */
+  sloServiceBinding?: SsoSamlBinding;
   idpCertificate?: string;
   /** Additional trusted signing certificates for rollover (#9193). */
   idpCertificates?: SsoIdpCertificate[];

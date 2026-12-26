@@ -375,6 +375,27 @@ class SsoSamlLoginServiceTest {
   }
 
   @Test
+  void startLoginHonorsConfiguredBindingWhenRequestBindingBlank() throws Exception {
+    // #9219 follow-up: a metadata-imported provider whose SSO Location is the POST endpoint
+    // must start with the POST form by default; an explicit redirect request still wins.
+    SsoIdpConfig body = samlBody(false, List.of());
+    body.setSsoServiceBinding("post");
+    adaptor.saveConfig("corp-postbind", body);
+
+    PSSsoSamlLoginStart postStart =
+        service.startLogin("corp-postbind", BASE_URL, null, null, null);
+    assertTrue(postStart.isPostBinding());
+    assertNull(postStart.redirectUrl());
+    assertTrue(postStart.postHtml().contains("method=\"post\""));
+    assertTrue(postStart.postHtml().contains("action=\"" + IDP_SSO + "\""));
+
+    PSSsoSamlLoginStart redirectStart =
+        service.startLogin("corp-postbind", BASE_URL, null, null, "redirect");
+    assertFalse(redirectStart.isPostBinding());
+    assertTrue(redirectStart.redirectUrl().startsWith(IDP_SSO + "?"));
+  }
+
+  @Test
   void startLoginRejectsUnusableSigningKeyPair() {
     SsoIdpConfig broken = samlBody(false, List.of());
     broken.setSigningCertificate(key.certificatePem());
@@ -629,6 +650,42 @@ class SsoSamlLoginServiceTest {
     assertEquals(
         "alice",
         service.completeLogin("corp-rollover", byPrimary.base64, state, BASE_URL).userName());
+  }
+
+  @Test
+  void mixedKeyRolloverResponseValidatesEachSignatureIndependently() throws Exception {
+    // #9219 follow-up: Assertion signed with the staged key and Response re-signed with the
+    // primary key (and vice versa) must validate — each signature against the full trusted set,
+    // with no shared-key requirement.
+    KeyMaterial staged = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body =
+        samlBody(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "editor")));
+    body.setIdpCertificates(List.of(new SsoIdpCertificate(staged.certificatePem(), null)));
+    adaptor.saveConfig("corp-rollover", body);
+
+    PSSsoSamlLoginState state =
+        new PSSsoSamlLoginState(
+            "corp-rollover", REQUEST_ID, RELAY_STATE, "/cm/app/", "en-us", NOW.toEpochMilli());
+
+    ResponseSpec mixedSpec = validSpec(REQUEST_ID);
+    mixedSpec.destination = BASE_URL + "/auth/saml/corp-rollover/acs";
+    mixedSpec.audience = BASE_URL + "/auth/saml/corp-rollover";
+    mixedSpec.recipient = BASE_URL + "/auth/saml/corp-rollover/acs";
+    SignedResponse mixed =
+        SsoSamlTestSupport.signAssertionAndResponse(mixedSpec, staged, key);
+    assertEquals(
+        "alice",
+        service.completeLogin("corp-rollover", mixed.base64, state, BASE_URL).userName());
+
+    ResponseSpec mixedSpec2 = validSpec(REQUEST_ID);
+    mixedSpec2.destination = BASE_URL + "/auth/saml/corp-rollover/acs";
+    mixedSpec2.audience = BASE_URL + "/auth/saml/corp-rollover";
+    mixedSpec2.recipient = BASE_URL + "/auth/saml/corp-rollover/acs";
+    SignedResponse mixedReverse =
+        SsoSamlTestSupport.signAssertionAndResponse(mixedSpec2, key, staged);
+    assertEquals(
+        "alice",
+        service.completeLogin("corp-rollover", mixedReverse.base64, state, BASE_URL).userName());
   }
 
   @Test

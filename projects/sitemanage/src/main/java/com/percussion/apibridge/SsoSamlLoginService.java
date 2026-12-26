@@ -289,11 +289,15 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     if (ssoUrl == null || !isSafeServiceUrl(ssoUrl)) {
       throw new PSSsoSamlException(ErrorCode.CONFIG_ERROR, "IdP SSO URL is not allowed");
     }
-    String normalizedBinding = StringUtils.defaultIfBlank(binding, "redirect").trim();
+    // Binding selection (#9219 follow-up): an explicit request binding wins; a blank one honors
+    // the binding recorded for the stored SSO endpoint (set by metadata import, where POST and
+    // Redirect Locations may differ), defaulting to Redirect for legacy/manual entries.
     boolean postBinding;
-    if ("post".equalsIgnoreCase(normalizedBinding)) {
+    if (StringUtils.isBlank(binding)) {
+      postBinding = SsoIdpConfig.SAML_BINDING_POST.equalsIgnoreCase(cfg.getSsoServiceBinding());
+    } else if ("post".equalsIgnoreCase(binding.trim())) {
       postBinding = true;
-    } else if ("redirect".equalsIgnoreCase(normalizedBinding)) {
+    } else if ("redirect".equalsIgnoreCase(binding.trim())) {
       postBinding = false;
     } else {
       throw new PSSsoSamlException(ErrorCode.INVALID_BINDING, "Unsupported SAML binding");
@@ -701,8 +705,28 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       throw new PSSsoSamlException(
           ErrorCode.INVALID_SIGNATURE, "SAML Response or Assertion is not signed");
     }
-    // Rollover (#9193): every present signature must validate under one trusted certificate
-    // (active or staged); unknown certificates never validate.
+    // Rollover (#9193 + #9219 follow-up): each present signature must independently validate
+    // under some trusted certificate (active or staged). Assertion and Response signatures may
+    // legitimately be made with different rollover keys (e.g. Assertion with the staged key,
+    // Response re-signed with the active key), so requiring one shared key wrongly rejects
+    // valid mixed-key responses; unknown certificates never validate either signature.
+    if (!assertionSigs.isEmpty()) {
+      verifyWithAnyTrustedKey(
+          doc, assertionSigs.get(0), assertion, "Assertion", idpCerts);
+    }
+    if (!responseSigs.isEmpty()) {
+      verifyWithAnyTrustedKey(doc, responseSigs.get(0), response, "Response", idpCerts);
+    }
+  }
+
+  /** Validate one signature element against the first trusted certificate whose key verifies it. */
+  private static void verifyWithAnyTrustedKey(
+      Document doc,
+      Element signatureElement,
+      Element signedRoot,
+      String rootName,
+      List<X509Certificate> idpCerts)
+      throws PSSsoSamlException {
     PSSsoSamlException lastFailure = null;
     boolean anyKey = false;
     for (X509Certificate cert : idpCerts) {
@@ -712,12 +736,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       }
       anyKey = true;
       try {
-        if (!assertionSigs.isEmpty()) {
-          verifyOneSignature(doc, assertionSigs.get(0), assertion, "Assertion", key);
-        }
-        if (!responseSigs.isEmpty()) {
-          verifyOneSignature(doc, responseSigs.get(0), response, "Response", key);
-        }
+        verifyOneSignature(doc, signatureElement, signedRoot, rootName, key);
         return;
       } catch (PSSsoSamlException e) {
         lastFailure = e;

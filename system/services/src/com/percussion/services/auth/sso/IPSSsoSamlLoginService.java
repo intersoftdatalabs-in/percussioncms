@@ -55,7 +55,9 @@ public interface IPSSsoSamlLoginService {
    * @param baseUrl external base URL of this CMS installation
    * @param postLoginRedirect validated post-login target to honor after success (may be blank)
    * @param locale optional locale tag to apply on session finalization (may be null)
-   * @param binding {@code redirect} (default) or {@code post}
+   * @param binding {@code redirect} or {@code post}; blank honors the binding recorded for the
+   *     stored SSO endpoint (set by metadata import when POST/Redirect Locations differ) and
+   *     defaults to {@code redirect} for legacy/manual entries
    * @return redirect URL or HTML form plus pending login state
    * @throws PSSsoSamlException when the provider is missing/disabled/misconfigured
    */

@@ -479,6 +479,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         null,
         null,
         null,
+        null,
+        null,
         List.of(),
         null,
         null,
@@ -506,7 +508,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         null,
         cleanText(body.getEntityId(), "entityId", MAX_TEXT_LENGTH, null),
         cleanUrl(body.getSsoServiceUrl(), "ssoServiceUrl"),
+        cleanSamlBinding(body.getSsoServiceBinding(), "ssoServiceBinding"),
         cleanUrl(body.getSloServiceUrl(), "sloServiceUrl"),
+        cleanSamlBinding(body.getSloServiceBinding(), "sloServiceBinding"),
         cleanText(body.getIdpCertificate(), "idpCertificate", MAX_CERT_LENGTH, null),
         cleanIdpCertificates(body.getIdpCertificates()),
         cleanText(body.getSigningCertificate(), "signingCertificate", MAX_CERT_LENGTH, null),
@@ -921,7 +925,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             existing.scopes(),
             parsed.entityId(),
             parsed.ssoServiceUrl(),
+            parsed.ssoServiceBinding(),
             parsed.sloServiceUrl(),
+            parsed.sloServiceBinding(),
             certificates.get(0),
             certificates.size() > 1
                 ? List.copyOf(certificates.subList(1, certificates.size()))
@@ -1023,6 +1029,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
     if (StringUtils.isBlank(stored.ssoServiceUrl())) {
       problems.add("SAML ssoServiceUrl (IdP SingleSignOnService) is required");
+    }
+    if (StringUtils.isNotBlank(stored.ssoServiceBinding())
+        && StringUtils.isBlank(stored.ssoServiceUrl())) {
+      problems.add("SAML ssoServiceBinding requires ssoServiceUrl");
+    }
+    if (StringUtils.isNotBlank(stored.sloServiceBinding())
+        && StringUtils.isBlank(stored.sloServiceUrl())) {
+      problems.add("SAML sloServiceBinding requires sloServiceUrl");
     }
     if (stored.effectiveIdpCertificates().isEmpty()) {
       problems.add("SAML idpCertificate is required");
@@ -1161,6 +1175,45 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return TOKEN_AUTH_METHODS.contains(normalized)
         ? normalized
         : SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO;
+  }
+
+  private static final String SAML_BINDING_POST_URN =
+      "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST";
+  private static final String SAML_BINDING_REDIRECT_URN =
+      "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect";
+
+  /**
+   * Normalizes a SAML endpoint binding on save to its short form ({@code post}/{@code redirect});
+   * the full SAML binding URNs are accepted from API clients. Blank keeps {@code null} (legacy
+   * entries default to Redirect at sign-in/out); anything else is a 400.
+   */
+  private static String cleanSamlBinding(String value, String field) {
+    String normalized = normalizeSamlBinding(value);
+    if (normalized == null && StringUtils.isNotBlank(value)) {
+      throw new IllegalArgumentException(field + " must be 'post' or 'redirect'");
+    }
+    return normalized;
+  }
+
+  /**
+   * Tolerant registry-read normalization for stored SAML bindings: short forms and full binding
+   * URNs map to {@code post}/{@code redirect}; missing or unrecognized values read as {@code null}
+   * (Redirect default), mirroring {@link #tokenEndpointAuthMethodOrAuto}.
+   */
+  private static String normalizeSamlBinding(String value) {
+    if (value == null || value.isBlank()) {
+      return null;
+    }
+    String normalized = value.trim().toLowerCase(Locale.ROOT);
+    if (SsoIdpConfig.SAML_BINDING_POST.equals(normalized)
+        || SAML_BINDING_POST_URN.equalsIgnoreCase(value.trim())) {
+      return SsoIdpConfig.SAML_BINDING_POST;
+    }
+    if (SsoIdpConfig.SAML_BINDING_REDIRECT.equals(normalized)
+        || SAML_BINDING_REDIRECT_URN.equalsIgnoreCase(value.trim())) {
+      return SsoIdpConfig.SAML_BINDING_REDIRECT;
+    }
+    return null;
   }
 
   private static String cleanText(String value, String field, int maxLength, String fallback) {
@@ -1321,7 +1374,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     out.setScopes(new ArrayList<>(stored.scopes()));
     out.setEntityId(stored.entityId());
     out.setSsoServiceUrl(stored.ssoServiceUrl());
+    out.setSsoServiceBinding(stored.ssoServiceBinding());
     out.setSloServiceUrl(stored.sloServiceUrl());
+    out.setSloServiceBinding(stored.sloServiceBinding());
     out.setIdpCertificate(stored.idpCertificate());
     out.setIdpCertificates(toWireCertificates(stored.idpCertificates()));
     out.setSigningCertificate(stored.signingCertificate());
@@ -1482,7 +1537,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         stringListOrEmpty(node, "scopes"),
         textOrNull(node, "entityId"),
         textOrNull(node, "ssoServiceUrl"),
+        normalizeSamlBinding(textOrNull(node, "ssoServiceBinding")),
         textOrNull(node, "sloServiceUrl"),
+        normalizeSamlBinding(textOrNull(node, "sloServiceBinding")),
         textOrNull(node, "idpCertificate"),
         stringListOrEmpty(node, "idpCertificates"),
         textOrNull(node, "signingCertificate"),
@@ -1575,7 +1632,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         }
         putText(node, "entityId", s.entityId());
         putText(node, "ssoServiceUrl", s.ssoServiceUrl());
+        putText(node, "ssoServiceBinding", s.ssoServiceBinding());
         putText(node, "sloServiceUrl", s.sloServiceUrl());
+        putText(node, "sloServiceBinding", s.sloServiceBinding());
         putText(node, "idpCertificate", s.idpCertificate());
         for (String certificate : s.idpCertificates()) {
           node.withArrayProperty("idpCertificates").add(certificate);
@@ -1688,7 +1747,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       List<String> scopes,
       String entityId,
       String ssoServiceUrl,
+      String ssoServiceBinding,
       String sloServiceUrl,
+      String sloServiceBinding,
       String idpCertificate,
       List<String> idpCertificates,
       String signingCertificate,
@@ -1698,7 +1759,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         boolean breakGlassLocalAdminEnabled, boolean jitProvisioningEnabled, String issuer, String clientId, String encryptedClientSecret,
         String authorizationEndpoint, String tokenEndpoint, String tokenEndpointAuthMethod, String jwksUri, String userInfoEndpoint,
         String endSessionEndpoint, String redirectUri, List<String> scopes, String entityId,
-        String ssoServiceUrl, String sloServiceUrl, String idpCertificate, List<String> idpCertificates, String signingCertificate,
+        String ssoServiceUrl, String ssoServiceBinding, String sloServiceUrl, String sloServiceBinding,
+        String idpCertificate, List<String> idpCertificates, String signingCertificate,
         String encryptedSigningPrivateKey, List<ClaimRoleMapping> claimRoleMappings) {
       this.displayName = displayName;
       this.type = type;
@@ -1719,7 +1781,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       this.scopes = scopes != null ? List.copyOf(scopes) : List.of();
       this.entityId = entityId;
       this.ssoServiceUrl = ssoServiceUrl;
+      this.ssoServiceBinding = ssoServiceBinding;
       this.sloServiceUrl = sloServiceUrl;
+      this.sloServiceBinding = sloServiceBinding;
       this.idpCertificate = idpCertificate;
       this.idpCertificates =
           idpCertificates != null ? List.copyOf(idpCertificates) : List.of();
@@ -1770,7 +1834,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           scopes,
           entityId,
           ssoServiceUrl,
+          ssoServiceBinding,
           sloServiceUrl,
+          sloServiceBinding,
           idpCertificate,
           idpCertificates,
           signingCertificate,

@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.percussion.services.auth.sso.IPSSsoLoginPolicyService;
 import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
+import com.percussion.services.auth.sso.PSSsoLogoutStart;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -246,6 +247,47 @@ public class PSLoginServletTest {
             (id, uri) -> Optional.of("https://idp.example.com/logout?x=1"),
             Optional.of(identity),
             "https://cms/logout"));
+  }
+
+  @Test
+  public void testSloStartResolutionIsFailSoftAndBindingAware() {
+    // #9219 follow-up: POST-binding SLO starts surface as postHtml for the logout handler.
+    PSSsoSessionIdentity identity =
+        new PSSsoSessionIdentity("corp", "SAML", "alice@idp", "sess-9", null);
+    PSSsoLogoutStart postStart = new PSSsoLogoutStart(null, "<form method=\"post\"></form>");
+    IPSSsoSingleLogoutService postService =
+        new IPSSsoSingleLogoutService() {
+          @Override
+          public Optional<String> buildLogoutRedirect(PSSsoSessionIdentity id, String uri) {
+            return Optional.empty();
+          }
+
+          @Override
+          public Optional<PSSsoLogoutStart> buildLogoutStart(
+              PSSsoSessionIdentity id, String uri) {
+            return Optional.of(postStart);
+          }
+        };
+    assertEquals(
+        Optional.of(postStart),
+        PSLoginServlet.resolveSloStart(postService, Optional.of(identity), "https://cms/logout"));
+    assertTrue(postStart.isPostBinding());
+    assertTrue(
+        PSLoginServlet.resolveSloStart(null, Optional.of(identity), "https://cms/logout")
+            .isEmpty());
+    assertTrue(
+        PSLoginServlet.resolveSloStart(postService, Optional.empty(), "https://cms/logout")
+            .isEmpty());
+    IPSSsoSingleLogoutService throwing =
+        new IPSSsoSingleLogoutService() {
+          @Override
+          public Optional<String> buildLogoutRedirect(PSSsoSessionIdentity id, String uri) {
+            throw new IllegalStateException("down");
+          }
+        };
+    assertTrue(
+        PSLoginServlet.resolveSloStart(throwing, Optional.of(identity), "https://cms/logout")
+            .isEmpty());
   }
 
   @Test

@@ -45,6 +45,12 @@ public class SsoIdpConfig {
   /** Token-endpoint client authentication via form-body {@code client_id}/{@code client_secret}. */
   public static final String TOKEN_AUTH_METHOD_CLIENT_SECRET_POST = "client_secret_post";
 
+  /** SAML HTTP-Redirect binding ({@code urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect}). */
+  public static final String SAML_BINDING_REDIRECT = "redirect";
+
+  /** SAML HTTP-POST binding ({@code urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST}). */
+  public static final String SAML_BINDING_POST = "post";
+
   private String id;
   private String displayName;
   private SsoProviderType type;
@@ -73,7 +79,9 @@ public class SsoIdpConfig {
   // SAML 2.0 fields
   private String entityId;
   private String ssoServiceUrl;
+  private String ssoServiceBinding;
   private String sloServiceUrl;
+  private String sloServiceBinding;
   private String idpCertificate;
   private List<SsoIdpCertificate> idpCertificates = new ArrayList<>();
   private String signingCertificate;
@@ -285,6 +293,21 @@ public class SsoIdpConfig {
     this.ssoServiceUrl = ssoServiceUrl;
   }
 
+  @Schema(
+      description =
+          "SAML binding of the stored SingleSignOnService endpoint: redirect or post (short"
+              + " forms of the SAML binding URNs). Set by metadata import, which records the"
+              + " binding of the Location it selected, so sign-in uses that endpoint with its"
+              + " own binding when POST/Redirect Locations differ. Null (manual legacy entries)"
+              + " defaults to redirect.")
+  public String getSsoServiceBinding() {
+    return ssoServiceBinding;
+  }
+
+  public void setSsoServiceBinding(String ssoServiceBinding) {
+    this.ssoServiceBinding = ssoServiceBinding;
+  }
+
   @Schema(description = "SAML IdP SingleLogoutService URL, when SLO is offered")
   public String getSloServiceUrl() {
     return sloServiceUrl;
@@ -292,6 +315,18 @@ public class SsoIdpConfig {
 
   public void setSloServiceUrl(String sloServiceUrl) {
     this.sloServiceUrl = sloServiceUrl;
+  }
+
+  @Schema(
+      description =
+          "SAML binding of the stored SingleLogoutService endpoint: redirect or post. Set by"
+              + " metadata import alongside the selected Location; null defaults to redirect.")
+  public String getSloServiceBinding() {
+    return sloServiceBinding;
+  }
+
+  public void setSloServiceBinding(String sloServiceBinding) {
+    this.sloServiceBinding = sloServiceBinding;
   }
 
   @Schema(description = "SAML IdP signing certificate (PEM or base64; public, returned on read)")

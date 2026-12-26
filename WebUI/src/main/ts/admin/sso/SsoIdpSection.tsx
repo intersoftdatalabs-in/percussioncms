@@ -289,7 +289,11 @@ export const SsoIdpSection: React.FC = () => {
         isOidc && scopesText.trim() ? scopesText.trim().split(/\s+/) : [],
       entityId: isOidc ? undefined : cleanOptional(form.entityId),
       ssoServiceUrl: isOidc ? undefined : cleanOptional(form.ssoServiceUrl),
+      // Metadata-derived bindings (#9219 follow-up): preserved through edits so a later save
+      // does not drop the binding recorded for the stored endpoint Locations.
+      ssoServiceBinding: isOidc ? undefined : form.ssoServiceBinding,
       sloServiceUrl: isOidc ? undefined : cleanOptional(form.sloServiceUrl),
+      sloServiceBinding: isOidc ? undefined : form.sloServiceBinding,
       idpCertificate: isOidc ? undefined : cleanOptional(form.idpCertificate),
       idpCertificates: isOidc
         ? undefined

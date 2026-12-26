@@ -34,6 +34,7 @@ import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
 import com.percussion.services.auth.sso.PSSsoBackChannelLogoutUnavailableException;
 import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.services.auth.sso.PSSsoOidcLogoutToken;
+import com.percussion.services.auth.sso.PSSsoLogoutStart;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutResponse;
 import com.percussion.services.auth.sso.PSSsoSamlSpEndpoints;
@@ -94,11 +95,13 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Provider Single Logout redirects (#8981): OIDC {@code end_session_endpoint} with
- * {@code id_token_hint} + {@code post_logout_redirect_uri}, and SAML redirect-binding
- * {@code LogoutRequest} to the configured SingleLogoutService URL. Every endpoint passes
- * the issuer-origin allowlist shared with the login flows ({@link
- * SsoIdpConfigAdaptor#isSafeServiceUrl} plus same-origin checks); any failure yields
- * {@link Optional#empty()} so local logout always completes.
+ * {@code id_token_hint} + {@code post_logout_redirect_uri}, and SAML {@code LogoutRequest} to the
+ * configured SingleLogoutService URL using that endpoint's recorded binding (#9219 follow-up):
+ * Redirect yields a redirect URL, POST (when POST/Redirect Locations differ) yields an
+ * auto-submitting form via {@link #buildLogoutStart}. Every endpoint passes the issuer-origin
+ * allowlist shared with the login flows ({@link SsoIdpConfigAdaptor#isSafeServiceUrl} plus
+ * same-origin checks); any failure yields {@link Optional#empty()} so local logout always
+ * completes.
  */
 @PSSiteManageBean("sys_ssoSingleLogoutService")
 @Lazy
@@ -231,6 +234,17 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
   @Override
   public Optional<String> buildLogoutRedirect(
       PSSsoSessionIdentity identity, String postLogoutRedirectUri) {
+    // Redirect-only contract: a POST-binding SAML SLO endpoint yields empty here rather than a
+    // wrong-binding redirect to its Location (#9219 follow-up); callers that can render the
+    // POST form use buildLogoutStart.
+    return buildLogoutStart(identity, postLogoutRedirectUri)
+        .filter(start -> !start.isPostBinding())
+        .map(PSSsoLogoutStart::redirectUrl);
+  }
+
+  @Override
+  public Optional<PSSsoLogoutStart> buildLogoutStart(
+      PSSsoSessionIdentity identity, String postLogoutRedirectUri) {
     if (identity == null
         || StringUtils.isBlank(identity.providerId())
         || !isSafePostLogoutUri(postLogoutRedirectUri)) {
@@ -250,9 +264,10 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
         StringUtils.defaultIfBlank(identity.providerType(), String.valueOf(cfg.getType()));
     try {
       if (SsoProviderType.SAML.name().equalsIgnoreCase(type)) {
-        return buildSamlLogoutRedirect(cfg, identity, postLogoutRedirectUri.trim());
+        return buildSamlLogoutStart(cfg, identity, postLogoutRedirectUri.trim());
       }
-      return buildOidcLogoutRedirect(cfg, identity, postLogoutRedirectUri.trim());
+      return buildOidcLogoutRedirect(cfg, identity, postLogoutRedirectUri.trim())
+          .map(url -> new PSSsoLogoutStart(url, null));
     } catch (RuntimeException e) {
       log.debug("SSO SLO redirect unavailable for provider {}: {}", cfg.getId(), e.getMessage());
       return Optional.empty();
@@ -350,6 +365,18 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
 
   Optional<String> buildSamlLogoutRedirect(
       SsoIdpConfig cfg, PSSsoSessionIdentity identity, String postLogoutRedirectUri) {
+    return buildSamlLogoutStart(cfg, identity, postLogoutRedirectUri)
+        .filter(start -> !start.isPostBinding())
+        .map(PSSsoLogoutStart::redirectUrl);
+  }
+
+  /**
+   * Build the SAML logout start honoring the stored SLO endpoint binding (#9219 follow-up):
+   * {@code post} yields an auto-submitting POST form to the SLO Location; otherwise (recorded
+   * Redirect or legacy unspecified) the deflated redirect-binding URL.
+   */
+  Optional<PSSsoLogoutStart> buildSamlLogoutStart(
+      SsoIdpConfig cfg, PSSsoSessionIdentity identity, String postLogoutRedirectUri) {
     String sloUrl = StringUtils.trimToNull(cfg.getSloServiceUrl());
     if (sloUrl == null || !SsoIdpConfigAdaptor.isSafeServiceUrl(sloUrl)) {
       return Optional.empty();
@@ -374,13 +401,29 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
     String xml =
         buildSamlLogoutRequestXml(
             requestId, clock.instant().toString(), sloUrl, endpoints.entityId(), subject, sessionIndex);
+    SamlSpSigner spSigner;
+    try {
+      spSigner = SamlSpSigner.resolveForProvider(cfg, configAdaptor);
+    } catch (RuntimeException e) {
+      log.debug("SAML LogoutRequest signing unavailable for provider {}: {}", cfg.getId(), e.getMessage());
+      return Optional.empty();
+    }
+    if (SsoIdpConfig.SAML_BINDING_POST.equalsIgnoreCase(cfg.getSloServiceBinding())) {
+      try {
+        String postXml = spSigner == null ? xml : spSigner.signAuthnRequestXml(xml);
+        return Optional.of(
+            new PSSsoLogoutStart(
+                null, buildSamlLogoutPostHtml(sloUrl, postXml, postLogoutRedirectUri)));
+      } catch (RuntimeException e) {
+        log.debug("SAML LogoutRequest signing unavailable for provider {}: {}", cfg.getId(), e.getMessage());
+        return Optional.empty();
+      }
+    }
     String encodedRequest = urlEncode(deflateAndBase64(xml));
     String separator = sloUrl.indexOf('?') >= 0 ? "&" : "?";
     String query =
         "SAMLRequest=" + encodedRequest + "&RelayState=" + urlEncode(postLogoutRedirectUri);
-    SamlSpSigner spSigner;
     try {
-      spSigner = SamlSpSigner.resolveForProvider(cfg, configAdaptor);
       if (spSigner != null) {
         query = spSigner.appendRedirectSignature(query);
       }
@@ -388,7 +431,31 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
       log.debug("SAML LogoutRequest signing unavailable for provider {}: {}", cfg.getId(), e.getMessage());
       return Optional.empty();
     }
-    return Optional.of(sloUrl + separator + query);
+    return Optional.of(new PSSsoLogoutStart(sloUrl + separator + query, null));
+  }
+
+  /**
+   * Auto-submitting HTTP-POST form carrying the (possibly enveloped-signed) LogoutRequest XML
+   * Base64-encoded — POST binding carries plain XML, never the deflated redirect form.
+   */
+  static String buildSamlLogoutPostHtml(String sloUrl, String logoutRequestXml, String relayState) {
+    String encodedRequest =
+        Base64.getEncoder().encodeToString(logoutRequestXml.getBytes(StandardCharsets.UTF_8));
+    return "<!DOCTYPE html><html><head><meta charset=\"UTF-8\">"
+        + "<title>SAML 2.0 Sign-out</title></head>"
+        + "<body onload=\"document.forms[0].submit()\">"
+        + "<noscript><p>JavaScript is required to continue SAML sign-out.</p></noscript>"
+        + "<form method=\"post\" action=\""
+        + escapeXml(sloUrl)
+        + "\">"
+        + "<input type=\"hidden\" name=\"SAMLRequest\" value=\""
+        + escapeXml(encodedRequest)
+        + "\"/>"
+        + "<input type=\"hidden\" name=\"RelayState\" value=\""
+        + escapeXml(relayState)
+        + "\"/>"
+        + "<noscript><button type=\"submit\">Continue</button></noscript>"
+        + "</form></body></html>";
   }
 
   /** Record one SP-initiated LogoutRequest id for later LogoutResponse correlation (#9193). */

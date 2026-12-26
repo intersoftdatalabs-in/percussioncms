@@ -17,12 +17,11 @@
 import { del, get, isApiError, post, put } from "../client";
 import { PATHS } from "../paths";
 import type {
-  SsoIdpConfig,
-  SsoIdpConfigTestResult,
-  SsoJwksDiagnostics,
   SsoIdpCertificate,
   SsoIdpConfig,
   SsoIdpConfigTestResult,
+  SsoJwksDiagnostics,
+  SsoSamlBinding,
 } from "./types";
 
 export class SsoIdpForbiddenError extends Error {
@@ -98,6 +97,10 @@ function unwrapOne(raw: unknown): Record<string, unknown> | null {
 
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function asSamlBinding(value: unknown): SsoSamlBinding | undefined {
+  return value === "post" || value === "redirect" ? value : undefined;
 }
 
 function asBoolean(value: unknown): boolean | undefined {
@@ -184,7 +187,9 @@ function mapConfig(raw: unknown): SsoIdpConfig | null {
     scopes: asStringArray(rec.scopes),
     entityId: asString(rec.entityId),
     ssoServiceUrl: asString(rec.ssoServiceUrl),
+    ssoServiceBinding: asSamlBinding(rec.ssoServiceBinding),
     sloServiceUrl: asString(rec.sloServiceUrl),
+    sloServiceBinding: asSamlBinding(rec.sloServiceBinding),
     idpCertificate: asString(rec.idpCertificate),
     idpCertificates: mapCertificates(rec.idpCertificates),
     signingCertificate: asString(rec.signingCertificate),

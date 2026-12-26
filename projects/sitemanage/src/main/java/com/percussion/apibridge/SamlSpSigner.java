@@ -67,8 +67,8 @@ import org.w3c.dom.Node;
  * <ul>
  *   <li>HTTP-Redirect binding: query-string signature per SAML Bindings §3.4.4.1
  *       ({@code SigAlg} + {@code Signature} appended over the exact query string bytes).
- *   <li>HTTP-POST binding: enveloped XML signature over the AuthnRequest element with the
- *       SP certificate embedded in {@code ds:KeyInfo}.
+ *   <li>HTTP-POST binding: enveloped XML signature over the AuthnRequest/LogoutRequest element
+ *       with the SP certificate embedded in {@code ds:KeyInfo}.
  * </ul>
  *
  * <p>Supported private key encodings: PKCS#8 PEM/base64 ({@code BEGIN PRIVATE KEY}) and
@@ -207,13 +207,14 @@ final class SamlSpSigner {
   }
 
   /**
-   * Sign an AuthnRequest XML document with an enveloped XML signature over the request element
-   * and return the serialized signed XML. The signature is inserted after {@code Issuer} to
-   * satisfy the AuthnRequest schema order.
+   * Sign an AuthnRequest (or LogoutRequest, POST-binding SLO #9219 follow-up) XML document with
+   * an enveloped XML signature over the request element and return the serialized signed XML.
+   * The signature is inserted after {@code Issuer} to satisfy the request schema order (both
+   * elements carry {@code Issuer} first).
    */
   String signAuthnRequestXml(String authnRequestXml) {
     if (StringUtils.isBlank(authnRequestXml)) {
-      throw new IllegalArgumentException("AuthnRequest XML is required");
+      throw new IllegalArgumentException("SAML request XML is required");
     }
     try {
       DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -239,8 +240,12 @@ final class SamlSpSigner {
                       new java.io.StringReader(authnRequestXml)));
       Element root = doc.getDocumentElement();
       String requestId = StringUtils.trimToEmpty(root.getAttribute("ID"));
-      if (!"AuthnRequest".equals(root.getLocalName()) || requestId.isEmpty()) {
-        throw new IllegalArgumentException("SAML AuthnRequest has no ID");
+      if (!"AuthnRequest".equals(root.getLocalName())
+          && !"LogoutRequest".equals(root.getLocalName())) {
+        throw new IllegalArgumentException("SAML request element is not AuthnRequest/LogoutRequest");
+      }
+      if (requestId.isEmpty()) {
+        throw new IllegalArgumentException("SAML request has no ID");
       }
       Node nextSibling = signatureInsertionPoint(root);
 
@@ -279,7 +284,7 @@ final class SamlSpSigner {
     } catch (IllegalArgumentException e) {
       throw e;
     } catch (Exception e) {
-      throw new IllegalStateException("SP AuthnRequest XML signing failed", e);
+      throw new IllegalStateException("SP SAML request XML signing failed", e);
     }
   }
 

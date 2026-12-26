@@ -1037,12 +1037,67 @@ class SsoIdpConfigAdaptorTest {
 
     assertEquals("https://idp.example.com/saml2", updated.getEntityId());
     assertEquals("https://idp.example.com/saml2/sso", updated.getSsoServiceUrl());
+    assertEquals("post", updated.getSsoServiceBinding());
     assertEquals("https://idp.example.com/saml2/slo", updated.getSloServiceUrl());
+    assertEquals("post", updated.getSloServiceBinding());
     assertEquals(key.certificateBase64(), updated.getIdpCertificate());
     assertEquals(1, updated.getIdpCertificates().size());
     assertEquals(staged.certificateBase64(), updated.getIdpCertificates().get(0).getCertificate());
     assertTrue(updated.getIdpCertificates().get(0).getNotAfter() != null);
     assertEquals(updated.getEntityId(), adaptor.getConfig("adfs").getEntityId());
+  }
+
+  @Test
+  void metadataImportRecordsBindingOfSelectedEndpointWhenLocationsDiffer() throws Exception {
+    // #9219 follow-up: POST and Redirect Locations differ per service. SSO selection prefers
+    // POST, SLO selection prefers Redirect, and the binding of the stored Location is recorded
+    // so sign-in/out uses that endpoint with its own binding instead of discarding it.
+    adaptor.saveConfig("adfs", samlBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    String xml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            + "<md:EntityDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\""
+            + " entityID=\"https://idp.example.com/saml2\">"
+            + "<md:IdPSSODescriptor protocolSupportEnumeration=\"urn:oasis:names:tc:SAML:2.0:protocol\">"
+            + "<md:KeyDescriptor use=\"signing\"><ds:KeyInfo"
+            + " xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:X509Data>"
+            + "<ds:X509Certificate>" + key.certificateBase64() + "</ds:X509Certificate>"
+            + "</ds:X509Data></ds:KeyInfo></md:KeyDescriptor>"
+            + "<md:SingleLogoutService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\""
+            + " Location=\"https://idp.example.com/saml2/slo-post\"/>"
+            + "<md:SingleLogoutService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect\""
+            + " Location=\"https://idp.example.com/saml2/slo-redirect\"/>"
+            + "<md:SingleSignOnService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect\""
+            + " Location=\"https://idp.example.com/saml2/sso-redirect\"/>"
+            + "<md:SingleSignOnService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\""
+            + " Location=\"https://idp.example.com/saml2/sso-post\"/>"
+            + "</md:IdPSSODescriptor></md:EntityDescriptor>";
+
+    SsoIdpConfig updated = adaptor.importSamlMetadata("adfs", xml);
+
+    assertEquals("https://idp.example.com/saml2/sso-post", updated.getSsoServiceUrl());
+    assertEquals("post", updated.getSsoServiceBinding());
+    assertEquals("https://idp.example.com/saml2/slo-redirect", updated.getSloServiceUrl());
+    assertEquals("redirect", updated.getSloServiceBinding());
+    // Bindings survive the registry round-trip (written JSON, read back).
+    SsoIdpConfig stored = adaptor.getConfig("adfs");
+    assertEquals("post", stored.getSsoServiceBinding());
+    assertEquals("redirect", stored.getSloServiceBinding());
+  }
+
+  @Test
+  void samlBindingFieldsNormalizeOnSaveAndRejectUnknownBindings() {
+    SsoIdpConfig body = samlBody();
+    body.setSloServiceUrl("https://idp.example.com/saml/slo");
+    body.setSsoServiceBinding("urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST");
+    body.setSloServiceBinding("REDIRECT");
+    SsoIdpConfig stored = adaptor.saveConfig("adfs", body);
+    assertEquals("post", stored.getSsoServiceBinding());
+    assertEquals("redirect", stored.getSloServiceBinding());
+
+    SsoIdpConfig invalid = samlBody();
+    invalid.setSsoServiceBinding("soap");
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", invalid));
   }
 
   @Test

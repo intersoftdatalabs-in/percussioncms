@@ -35,6 +35,7 @@ import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.auth.sso.PSSsoBackChannelLogoutUnavailableException;
 import com.percussion.services.auth.sso.PSSsoOidcLogoutToken;
+import com.percussion.services.auth.sso.PSSsoLogoutStart;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutResponse;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
@@ -390,6 +391,41 @@ class SsoSingleLogoutServiceTest {
     assertTrue(xml.contains("<saml:Issuer>https://cms.example.com/Rhythmyx/auth/saml/corp</saml:Issuer>"), xml);
     assertTrue(xml.contains(">alice@idp</saml:NameID>"), xml);
     assertTrue(xml.contains("<samlp:SessionIndex>sess-9</samlp:SessionIndex>"), xml);
+  }
+
+  @Test
+  void samlPostBindingSloYieldsPostFormStartAndNoRedirect() throws Exception {
+    // #9219 follow-up: the stored SLO Location belongs to the POST binding (POST/Redirect
+    // Locations differ), so buildLogoutStart honors it with a POST form and the redirect-only
+    // contract yields empty instead of a wrong-binding redirect.
+    SsoIdpConfig body = samlBody("https://idp.example.com/saml/slo-post");
+    body.setSloServiceBinding("post");
+    adaptor.saveConfig("corp-postslo", body);
+    PSSsoSessionIdentity identity =
+        new PSSsoSessionIdentity("corp-postslo", "SAML", "alice@idp", "sess-9", null);
+
+    Optional<PSSsoLogoutStart> start = service.buildLogoutStart(identity, POST_LOGOUT);
+
+    assertTrue(start.isPresent());
+    assertTrue(start.get().isPostBinding());
+    assertNull(start.get().redirectUrl());
+    String html = start.get().postHtml();
+    assertTrue(html.contains("<form method=\"post\""), html);
+    assertTrue(html.contains("action=\"https://idp.example.com/saml/slo-post\""), html);
+    assertTrue(html.contains("name=\"RelayState\" value=\"" + POST_LOGOUT + "\""), html);
+    var requestMatcher =
+        java.util.regex.Pattern.compile("name=\"SAMLRequest\" value=\"([^\"]+)\"")
+            .matcher(html);
+    assertTrue(requestMatcher.find(), html);
+    String xml =
+        new String(
+            Base64.getDecoder().decode(requestMatcher.group(1)), StandardCharsets.UTF_8);
+    assertTrue(xml.startsWith("<?xml"), xml);
+    assertTrue(xml.contains("<samlp:LogoutRequest"), xml);
+    assertTrue(xml.contains("Destination=\"https://idp.example.com/saml/slo-post\""), xml);
+    assertTrue(xml.contains(">alice@idp</saml:NameID>"), xml);
+
+    assertTrue(service.buildLogoutRedirect(identity, POST_LOGOUT).isEmpty());
   }
 
   @Test

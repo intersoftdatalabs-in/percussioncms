@@ -44,9 +44,12 @@ import org.xml.sax.SAXException;
  * <p>Parses only through {@link PSSecureXMLUtils}' secured factory (DOCTYPE forbidden, external
  * entities/DTD hard-disabled, XInclude off) plus an explicit {@code <!DOCTYPE}/{@code <!ENTITY}
  * pre-scan and a throwing entity resolver — the same posture as {@code SsoSamlLoginService}. No
- * unsafe XML factory is used. Extracts the IdP entityID, preferred SingleSignOnService (POST
- * binding, then Redirect, then first) and SingleLogoutService locations, and every signing
- * {@code KeyDescriptor} X.509 certificate (validated as parseable X.509, deduplicated). Endpoint
+ * unsafe XML factory is used. Extracts the IdP entityID, the selected SingleSignOnService (POST
+ * binding preferred, then Redirect, then first) and SingleLogoutService (Redirect preferred, then
+ * POST, then first) endpoints <em>with their bindings</em>, and every signing {@code KeyDescriptor}
+ * X.509 certificate (validated as parseable X.509, deduplicated). Recording the binding alongside
+ * the Location is essential when an IdP publishes different Locations per binding: the SP must
+ * send each request with the binding the stored Location belongs to (#9219 follow-up). Endpoint
  * URLs must pass the same https/loopback rule as stored SSO configuration.
  */
 final class SamlIdpMetadataParser {
@@ -61,9 +64,19 @@ final class SamlIdpMetadataParser {
 
   private SamlIdpMetadataParser() {}
 
-  /** Parsed metadata fields ready to replace a stored SAML provider's values. */
+  /**
+   * Parsed metadata fields ready to replace a stored SAML provider's values. {@code
+   * ssoServiceBinding}/{@code sloServiceBinding} are the short binding forms ({@code "post"} /
+   * {@code "redirect"}) of the selected endpoint, or {@code null} when the selected endpoint uses
+   * an unsupported binding (the transport can only honor POST/Redirect).
+   */
   record ParsedMetadata(
-      String entityId, String ssoServiceUrl, String sloServiceUrl, List<String> certificates) {}
+      String entityId,
+      String ssoServiceUrl,
+      String ssoServiceBinding,
+      String sloServiceUrl,
+      String sloServiceBinding,
+      List<String> certificates) {}
 
   static ParsedMetadata parse(String metadataXml) {
     if (StringUtils.isBlank(metadataXml)) {
@@ -108,12 +121,14 @@ final class SamlIdpMetadataParser {
       List<Element> byLocalName = childElementsByLocalName(entityDescriptor, "IdPSSODescriptor");
       idpDescriptor = byLocalName.isEmpty() ? null : byLocalName.get(0);
     }
-    String ssoServiceUrl = preferredServiceLocation(idpDescriptor, "SingleSignOnService");
+    Element ssoService = preferredService(idpDescriptor, "SingleSignOnService", true);
+    String ssoServiceUrl = serviceLocation(ssoService);
     if (ssoServiceUrl == null) {
       throw new IllegalArgumentException("IdP metadata has no SingleSignOnService Location");
     }
     requireSafeUrl(ssoServiceUrl, "SSO service");
-    String sloServiceUrl = preferredServiceLocation(idpDescriptor, "SingleLogoutService");
+    Element sloService = preferredService(idpDescriptor, "SingleLogoutService", false);
+    String sloServiceUrl = serviceLocation(sloService);
     if (sloServiceUrl != null) {
       requireSafeUrl(sloServiceUrl, "SLO service");
     }
@@ -121,7 +136,13 @@ final class SamlIdpMetadataParser {
     if (certificates.isEmpty()) {
       throw new IllegalArgumentException("IdP metadata has no signing certificate");
     }
-    return new ParsedMetadata(entityId, ssoServiceUrl, sloServiceUrl, certificates);
+    return new ParsedMetadata(
+        entityId,
+        ssoServiceUrl,
+        shortBinding(ssoService),
+        sloServiceUrl,
+        shortBinding(sloService),
+        certificates);
   }
 
   private static void requireSafeUrl(String url, String label) {
@@ -152,28 +173,54 @@ final class SamlIdpMetadataParser {
     return (Element) all.item(0);
   }
 
-  private static String preferredServiceLocation(Element idpDescriptor, String localName) {
+  /**
+   * Selected service endpoint element: the preferred binding first (POST when {@code preferPost},
+   * Redirect otherwise), then the other supported binding, then the first endpoint offered.
+   */
+  private static Element preferredService(
+      Element idpDescriptor, String localName, boolean preferPost) {
     List<Element> services = childElements(idpDescriptor, NS_MD, localName);
     if (services.isEmpty() && idpDescriptor != null) {
       // Namespace-tolerant fallback (local-name match) for documents with a nonstandard prefix
       // binding; namespace-aware parsing still binds production metadata correctly above.
       services = childElementsByLocalName(idpDescriptor, localName);
     }
+    String firstPreference = preferPost ? BINDING_POST : BINDING_REDIRECT;
+    String secondPreference = preferPost ? BINDING_REDIRECT : BINDING_POST;
     Element preferred = null;
     for (Element service : services) {
       String binding = StringUtils.trimToEmpty(service.getAttribute("Binding"));
-      if (BINDING_POST.equals(binding)) {
+      if (firstPreference.equals(binding)) {
         preferred = service;
         break;
       }
-      if (preferred == null && BINDING_REDIRECT.equals(binding)) {
+      if (preferred == null && secondPreference.equals(binding)) {
         preferred = service;
       }
     }
     if (preferred == null && !services.isEmpty()) {
       preferred = services.get(0);
     }
-    return preferred == null ? null : StringUtils.trimToNull(preferred.getAttribute("Location"));
+    return preferred;
+  }
+
+  private static String serviceLocation(Element service) {
+    return service == null ? null : StringUtils.trimToNull(service.getAttribute("Location"));
+  }
+
+  /** Short binding form ({@code "post"}/{@code "redirect"}) of the selected endpoint, or null. */
+  private static String shortBinding(Element service) {
+    if (service == null) {
+      return null;
+    }
+    String binding = StringUtils.trimToEmpty(service.getAttribute("Binding"));
+    if (BINDING_POST.equals(binding)) {
+      return "post";
+    }
+    if (BINDING_REDIRECT.equals(binding)) {
+      return "redirect";
+    }
+    return null;
   }
 
   private static List<String> signingCertificates(Element idpDescriptor) {

@@ -415,7 +415,11 @@ into **IdP Metadata XML** and choose **Import Metadata**
 (`POST /services/sso/idp-configs/{providerId}/metadata/import`), or enter an `https` metadata URL
 and choose **Refresh Metadata** (`POST /services/sso/idp-configs/{providerId}/metadata/refresh`).
 Import and refresh replace the provider's Entity ID, SSO URL, SLO URL, and signing certificates
-from the metadata document. Both paths parse with XXE protections (DOCTYPE/ENTITY declarations
+from the metadata document. When the metadata publishes different SSO or SLO Locations for the
+HTTP-POST and HTTP-Redirect bindings, import records the Location *and its binding* for each
+service (SSO prefers POST, SLO prefers Redirect), and sign-in/sign-out use the stored endpoint
+with its own binding — POST endpoints receive an auto-submitting form instead of a redirect.
+Both paths parse with XXE protections (DOCTYPE/ENTITY declarations
 and external entities are forbidden); refresh additionally requires an absolute `https` URL
 (loopback `http` only for mock IdPs), rejects embedded credentials, never follows redirects, and
 bounds fetch time and response size. Documents without a usable SSO service or signing
@@ -491,7 +495,7 @@ Configured SAML 2.0 providers expose Service Provider endpoints under `/auth/sam
 | Endpoint | Method | Purpose |
 |---|---|---|
 | `/auth/saml/{providerId}/metadata` | `GET` | Download SP metadata XML (entityID, HTTP-POST ACS URL, SLO URL, and the configured SP signing certificate) for import into the IdP. |
-| `/auth/saml/{providerId}/login` | `GET` | Start SP-initiated sign-in. Uses HTTP-Redirect by default; add `binding=post` for an auto-submitting HTTP-POST form. Optional `sys_redirect` and `j_locale` parameters preserve the post-login target and locale. |
+| `/auth/saml/{providerId}/login` | `GET` | Start SP-initiated sign-in. Uses the binding recorded for the provider's SSO endpoint (from metadata import; HTTP-Redirect for manually entered endpoints); add `binding=post` or `binding=redirect` to override for one request. Optional `sys_redirect` and `j_locale` parameters preserve the post-login target and locale. |
 | `/auth/saml/{providerId}/acs` | `POST` | Assertion Consumer Service callback receiving the IdP's `SAMLResponse` and `RelayState`. |
 | `/auth/saml/{providerId}/slo` | `GET`/`POST` | Single Logout Service endpoint; clears the local CMS session and returns to sign-in. Also receives the IdP `LogoutResponse` that completes SP-initiated logout (see below). |
 

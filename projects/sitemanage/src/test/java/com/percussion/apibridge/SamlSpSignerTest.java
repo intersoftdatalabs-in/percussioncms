@@ -226,4 +226,39 @@ class SamlSpSignerTest {
     XMLSignature tamperedSig = factory.unmarshalXMLSignature(tamperedContext);
     assertFalse(tamperedSig.validate(tamperedContext));
   }
+
+  @Test
+  void signLogoutRequestXmlEmbedsValidEnvelopedSignatureAfterIssuer() throws Exception {
+    // #9219 follow-up: POST-binding SLO signs the LogoutRequest with the same enveloped signer.
+    KeyMaterial material = SsoSamlTestSupport.newKeyMaterial();
+    SamlSpSigner signer =
+        SamlSpSigner.create(material.certificatePem(), material.privateKeyPkcs8Pem());
+    String xml =
+        SsoSingleLogoutService.buildSamlLogoutRequestXml(
+            "_logout1234567890abcdefgh",
+            "2026-12-25T00:00:00Z",
+            "https://idp.example.com/saml/slo-post",
+            "https://cms.example.com/auth/saml/corp",
+            "alice@idp",
+            "sess-9");
+
+    String signedXml = signer.signAuthnRequestXml(xml);
+    Document doc = SsoSamlTestSupport.parseXml(signedXml);
+    Element root = doc.getDocumentElement();
+    assertEquals("LogoutRequest", root.getLocalName());
+    Element signature =
+        (Element)
+            doc.getElementsByTagNameNS("http://www.w3.org/2000/09/xmldsig#", "Signature").item(0);
+    assertNotNull(signature);
+    assertEquals("Issuer", root.getFirstChild().getLocalName());
+    assertEquals("Signature", root.getFirstChild().getNextSibling().getLocalName());
+
+    DOMValidateContext context =
+        new DOMValidateContext(material.certificate.getPublicKey(), signature);
+    context.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
+    context.setIdAttributeNS(root, null, "ID");
+    XMLSignatureFactory factory = XMLSignatureFactory.getInstance("DOM");
+    XMLSignature xmlSignature = factory.unmarshalXMLSignature(context);
+    assertTrue(xmlSignature.validate(context));
+  }
 }
