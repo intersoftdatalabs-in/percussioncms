@@ -1106,6 +1106,13 @@ export function AssemblyHost({
     string | null
   >(null);
   const [clearScheduleLoadError, setClearScheduleLoadError] = useState("");
+  /**
+   * Active item id mirror for async schedule continuations (#9196): a
+   * response that lands after navigating to another item is dropped so it
+   * cannot reopen A's dialog over B.
+   */
+  const activeContentIdRef = useRef<string | null>(null);
+  activeContentIdRef.current = contentId != null ? String(contentId) : null;
   /** Inline HTML region the rich-text toolbar currently edits (R15 / #8118). */
   const [richField, setRichField] = useState<{
     name: string;
@@ -2661,19 +2668,25 @@ export function AssemblyHost({
     if (contentId == null || !canViewScheduledTransitionsFromEditor("edit")) {
       return;
     }
+    const itemId = String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
     setScheduledTransitionsBusy(true);
     setScheduledTransitionsLoadErrorKey(null);
     setScheduledTransitionsLoadErrorDetail("");
     try {
-      const dates = await loadScheduleDates(String(contentId));
+      const dates = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
       setScheduledTransitionsDates({
-        itemId: String(contentId),
+        itemId,
         startDate: dates.startDate ?? "",
         endDate: dates.endDate ?? "",
         comments: dates.comments ?? "",
       });
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setScheduledTransitionsDates(null);
@@ -2687,7 +2700,9 @@ export function AssemblyHost({
         ),
       );
     } finally {
-      setScheduledTransitionsBusy(false);
+      if (isCurrentItem()) {
+        setScheduledTransitionsBusy(false);
+      }
     }
   }
 
@@ -2712,12 +2727,17 @@ export function AssemblyHost({
       return;
     }
     const itemId = String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
     setScheduleBusy(true);
     setScheduleDone(false);
     setScheduleLoadError("");
     setScheduleServerError(null);
     try {
       const dates = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
       setScheduleCurrent({
         itemId,
         startDate: dates.startDate ?? "",
@@ -2726,7 +2746,7 @@ export function AssemblyHost({
       });
       setScheduleOpen(true);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setScheduleOpen(false);
@@ -2735,24 +2755,32 @@ export function AssemblyHost({
           message(EDITOR_MSG.SCHEDULE_LOAD_FAILED),
       );
     } finally {
-      setScheduleBusy(false);
+      if (isCurrentItem()) {
+        setScheduleBusy(false);
+      }
     }
   }
 
   async function handleSaveSchedule(dates: ItemScheduleDates): Promise<void> {
+    const itemId = dates.itemId.trim();
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
     setScheduleSaving(true);
     setScheduleServerError(null);
     setScheduleDone(false);
     setScheduleLoadError("");
     try {
       await saveScheduleDates(dates);
+      if (!isCurrentItem()) {
+        return;
+      }
       setScheduleCurrent(dates);
       setScheduledTransitionsDates(dates);
       setScheduleOpen(false);
       setScheduleDone(true);
       setClearScheduleDone(false);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setScheduleDone(false);
@@ -2760,7 +2788,9 @@ export function AssemblyHost({
         editorScheduleFailureMessage(err) || message(EDITOR_MSG.SCHEDULE_FAILED),
       );
     } finally {
-      setScheduleSaving(false);
+      if (isCurrentItem()) {
+        setScheduleSaving(false);
+      }
     }
   }
 
@@ -2772,12 +2802,17 @@ export function AssemblyHost({
       return;
     }
     const itemId = String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
     setClearScheduleBusy(true);
     setClearScheduleDone(false);
     setClearScheduleLoadError("");
     setClearScheduleServerError(null);
     try {
       const dates = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
       setClearScheduleCurrent({
         itemId,
         startDate: dates.startDate ?? "",
@@ -2786,7 +2821,7 @@ export function AssemblyHost({
       });
       setClearScheduleOpen(true);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setClearScheduleOpen(false);
@@ -2795,7 +2830,9 @@ export function AssemblyHost({
           message(EDITOR_MSG.CLEAR_SCHEDULE_FAILED),
       );
     } finally {
-      setClearScheduleBusy(false);
+      if (isCurrentItem()) {
+        setClearScheduleBusy(false);
+      }
     }
   }
 
@@ -2804,13 +2841,21 @@ export function AssemblyHost({
       return;
     }
     const itemId = clearScheduleCurrent.itemId || String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
     setClearScheduleSaving(true);
     setClearScheduleServerError(null);
     setClearScheduleDone(false);
     setScheduleDone(false);
     try {
       await saveScheduleDates(clearedEditorScheduleDates(itemId));
+      if (!isCurrentItem()) {
+        return;
+      }
       const refreshed = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
       const next: ItemScheduleDates = {
         itemId,
         startDate: refreshed.startDate ?? "",
@@ -2828,7 +2873,7 @@ export function AssemblyHost({
       setClearScheduleOpen(false);
       setClearScheduleDone(true);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setClearScheduleDone(false);
@@ -2837,7 +2882,9 @@ export function AssemblyHost({
           message(EDITOR_MSG.CLEAR_SCHEDULE_FAILED),
       );
     } finally {
-      setClearScheduleSaving(false);
+      if (isCurrentItem()) {
+        setClearScheduleSaving(false);
+      }
     }
   }
 

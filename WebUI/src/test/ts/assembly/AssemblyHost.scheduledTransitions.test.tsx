@@ -15,9 +15,16 @@
  * limitations under the License.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import React from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AssemblyHost } from "../../../main/ts/assembly/AssemblyHost";
 import type { MenuAction } from "../../../main/ts/api/contentExplorer/types";
@@ -116,6 +123,19 @@ function renderHost(
         <Route path="/assembly" element={<AssemblyHost {...props} />} />
       </Routes>
     </MemoryRouter>,
+  );
+}
+
+function NavProbe(): React.ReactElement {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      data-testid="nav-probe"
+      onClick={() => navigate("/assembly?contentId=43&templateId=7")}
+    >
+      Navigate to another item
+    </button>
   );
 }
 
@@ -455,6 +475,71 @@ describe("AssemblyHost scheduled transitions chrome (#9196)", () => {
       screen.queryByTestId("editor-scheduled-transitions-actions"),
     ).toBeNull();
     expect(screen.queryByTestId("assembly-publish-now")).toBeNull();
+  });
+
+  it("drops a stale schedule load response after navigating to another item", async () => {
+    let resolveFor42: ((dates: typeof STORED) => void) | null = null;
+    const loadScheduleDates = vi
+      .fn()
+      .mockResolvedValueOnce({ ...STORED })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFor42 = resolve;
+          }),
+      )
+      .mockResolvedValue({
+        itemId: "43",
+        startDate: "10/01/2026 10:00 am",
+        endDate: "",
+        comments: "",
+      });
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields,
+      contentId: id,
+      name: id === "42" ? "Home" : "About",
+    }));
+    render(
+      <MemoryRouter initialEntries={["/assembly?contentId=42&templateId=7"]}>
+        <Routes>
+          <Route
+            path="/assembly"
+            element={
+              <>
+                <AssemblyHost
+                  {...baseProps({ loadScheduleDates, loadFields })}
+                />
+                <NavProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await awaitTitleField();
+    await openTransitionsPanel();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-scheduled-transitions-set"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-scheduled-transitions-set"));
+    await waitFor(() => {
+      expect(loadScheduleDates).toHaveBeenCalledTimes(2);
+    });
+
+    fireEvent.click(screen.getByTestId("nav-probe"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-content-id").textContent).toContain(
+        "43",
+      );
+    });
+    await act(async () => {
+      resolveFor42?.({ ...STORED });
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("explorer-schedule-dialog")).toBeNull();
+    expect(screen.queryByTestId("assembly-schedule-error")).toBeNull();
   });
 
   it("disables schedule actions while a field save is in flight", async () => {
