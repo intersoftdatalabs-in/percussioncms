@@ -91,6 +91,26 @@ export type ConfigurationCatalogImportResult = {
   rows: ConfigurationCatalogImportRow[];
 };
 
+/**
+ * One timestamped backup snapshot in a key's history (#9121). The diff is relative to a rollback
+ * to this snapshot: {@code currentValue} is the live value before the rollback and {@code
+ * backupValue} is the value stored in the backup. Secret values are always masked (client-side
+ * defense-in-depth re-masking in the coercion below).
+ */
+export type ConfigurationCatalogHistoryEntry = {
+  key?: string;
+  sourceFile?: string;
+  /** Managed backup file name accepted by the targeted rollback (#9121). */
+  backupId?: string;
+  /** ISO-8601 instant the backup was taken. */
+  timestamp?: string;
+  currentValue?: string;
+  backupValue?: string;
+  changed?: boolean;
+  secret?: boolean;
+  restartRequired?: boolean;
+};
+
 /** Export-shaped import payload: entries carry the proposed value in {@code currentValue}. */
 export type ConfigurationCatalogImportPayload = {
   schemaVersion?: string;
@@ -607,21 +627,106 @@ export async function updateConfigurationCatalogEntry(
   }
 }
 
+/** Coerce one wire history snapshot (never throws on junk; secrets re-masked defense-in-depth). */
+export function asConfigurationCatalogHistoryEntry(
+  value: unknown,
+): ConfigurationCatalogHistoryEntry | undefined {
+  const rec = asRecord(value);
+  if (!rec) {
+    return undefined;
+  }
+  const inner =
+    asRecord(rec.ConfigurationCatalogHistoryEntry) ??
+    asRecord(rec.configurationCatalogHistoryEntry);
+  const body = inner ?? rec;
+  const secret = boolField(body.secret);
+  return {
+    key: textField(body.key),
+    sourceFile: textField(body.sourceFile),
+    backupId: textField(body.backupId),
+    timestamp: textField(body.timestamp),
+    currentValue: maskIfSecret(textField(body.currentValue), secret),
+    backupValue: maskIfSecret(textField(body.backupValue), secret),
+    changed: boolField(body.changed),
+    secret,
+    restartRequired: boolField(body.restartRequired),
+  };
+}
+
+/** Coerce a history payload (bare array or CXF/Jackson wrapped roots) to snapshots. */
+export function asConfigurationCatalogHistoryList(
+  value: unknown,
+): ConfigurationCatalogHistoryEntry[] {
+  if (Array.isArray(value)) {
+    return value
+      .map(asConfigurationCatalogHistoryEntry)
+      .filter((e): e is ConfigurationCatalogHistoryEntry => e != null);
+  }
+  const rec = asRecord(value);
+  if (!rec) {
+    return [];
+  }
+  for (const key of [
+    "ArrayList",
+    "ConfigurationCatalogHistoryEntry",
+    "configurationCatalogHistoryEntry",
+    "entries",
+    "items",
+    "history",
+  ]) {
+    const wrapped = rec[key];
+    if (Array.isArray(wrapped)) {
+      return asConfigurationCatalogHistoryList(wrapped);
+    }
+  }
+  const single = asConfigurationCatalogHistoryEntry(value);
+  return single?.backupId || single?.key ? [single] : [];
+}
+
 /**
- * Roll back the latest backup for a key's source file (#9062):
- * {@code POST /services/configcatalog/{key}/rollback}. Admin required; 404 when no backup exists.
+ * Timestamped backup history with masked key-level diffs (#9121):
+ * {@code GET /services/configcatalog/{key}/history}. Admin required server-side (403 → {@link
+ * ConfigurationCatalogForbiddenError}); unknown keys are 404. Entries are newest-first; each
+ * carries the {@code backupId} a targeted rollback accepts.
  */
-export async function rollbackConfigurationCatalogEntry(
+export async function listConfigurationCatalogHistory(
   key: string,
-): Promise<ConfigurationCatalogEntry> {
+): Promise<ConfigurationCatalogHistoryEntry[]> {
   const trimmed = (key ?? "").trim();
   if (!trimmed) {
     throw new ConfigurationCatalogNotFoundError();
   }
   try {
-    const payload = await post<unknown>(
-      `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/rollback`,
+    const payload = await get<unknown>(
+      `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/history`,
     );
+    return asConfigurationCatalogHistoryList(payload);
+  } catch (err) {
+    rethrowMapped(err);
+  }
+}
+
+/**
+ * Roll back a key's source file to a backup snapshot (#9062 latest by default; #9121 targeted
+ * when {@code backupId} is given): {@code POST
+ * /services/configcatalog/{key}/rollback?backupId=<id>}. Admin required server-side; malformed
+ * backupIds are 400 (→ {@link ConfigurationCatalogValidationError}) and unknown backupIds 404.
+ * The pre-rollback file is backed up first server-side, so a rollback can be undone.
+ */
+export async function rollbackConfigurationCatalogEntry(
+  key: string,
+  backupId?: string,
+): Promise<ConfigurationCatalogEntry> {
+  const trimmed = (key ?? "").trim();
+  if (!trimmed) {
+    throw new ConfigurationCatalogNotFoundError();
+  }
+  const trimmedBackupId = backupId?.trim();
+  const url =
+    `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/rollback` +
+    (trimmedBackupId ? `?backupId=${encodeURIComponent(trimmedBackupId)}` : "");
+  try {
+    const payload = await post<unknown>(url);
     const entry = asConfigurationCatalogEntry(payload);
     if (!entry?.key) {
       throw new ConfigurationCatalogNotFoundError();

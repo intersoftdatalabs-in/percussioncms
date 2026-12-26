@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
+import com.percussion.rest.configcatalog.ConfigurationCatalogHistoryEntry;
 import com.percussion.util.PSProperties;
 import jakarta.ws.rs.WebApplicationException;
 import java.nio.charset.StandardCharsets;
@@ -444,6 +445,162 @@ class ConfigurationCatalogAdaptorWriteTest {
         assertThrows(
             WebApplicationException.class, () -> adaptor(() -> true).rollback("bindPort"));
     assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void historyListsBackupsNewestFirstWithKeyLevelDiff() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    adaptor.updateValue("bindPort", "8080");
+    // An older managed snapshot (distinct stamp avoids same-millisecond collisions).
+    Files.writeString(
+        tempDir.resolve("server.properties.bak.20200101000000000"),
+        "bindPort=7777\n",
+        StandardCharsets.UTF_8);
+
+    List<ConfigurationCatalogHistoryEntry> history = adaptor.history("bindPort");
+
+    assertEquals(2, history.size());
+    ConfigurationCatalogHistoryEntry newest = history.get(0);
+    assertEquals("server.properties", newest.getSourceFile());
+    assertTrue(newest.getBackupId().startsWith("server.properties.bak."));
+    assertNotNull(newest.getTimestamp());
+    assertEquals("8080", newest.getCurrentValue());
+    assertEquals("9992", newest.getBackupValue());
+    assertTrue(newest.getChanged());
+    assertFalse(newest.getSecret());
+    ConfigurationCatalogHistoryEntry oldest = history.get(1);
+    assertEquals("server.properties.bak.20200101000000000", oldest.getBackupId());
+    assertEquals("2020-01-01T00:00:00Z", oldest.getTimestamp());
+    assertEquals("7777", oldest.getBackupValue());
+    assertEquals("8080", oldest.getCurrentValue());
+  }
+
+  @Test
+  void historyMasksSecretValuesAndChangedFlagComparesRawInternally() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    adaptor.updateValue("auth.mail.password", NEW_SECRET);
+
+    List<ConfigurationCatalogHistoryEntry> history = adaptor.history("auth.mail.password");
+
+    assertEquals(1, history.size());
+    ConfigurationCatalogHistoryEntry entry = history.get(0);
+    assertTrue(entry.getSecret());
+    assertEquals("********", entry.getCurrentValue());
+    assertEquals("********", entry.getBackupValue());
+    assertTrue(entry.getChanged(), "differing raw secrets still report changed=true");
+    String wireValues =
+        entry.getKey()
+            + entry.getSourceFile()
+            + entry.getBackupId()
+            + entry.getTimestamp()
+            + entry.getCurrentValue()
+            + entry.getBackupValue();
+    assertFalse(wireValues.contains(OLD_SECRET), "history must never carry a raw secret");
+    assertFalse(wireValues.contains(NEW_SECRET), "history must never carry a raw secret");
+  }
+
+  @Test
+  void historyIsAdminOnlyAndUnknownKeyReturnsNull() {
+    ConfigurationCatalogAdaptor denied = adaptor(() -> false);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> denied.history("bindPort"));
+    assertEquals(403, ex.getResponse().getStatus());
+    // Unknown keys also 403 first — no existence oracle for non-admins.
+    WebApplicationException oracle =
+        assertThrows(WebApplicationException.class, () -> denied.history("no.such.key"));
+    assertEquals(403, oracle.getResponse().getStatus());
+
+    assertNull(adaptor(() -> true).history("no.such.key"));
+  }
+
+  @Test
+  void targetedRollbackRestoresSpecificBackupAndCreatesSafetyBackup() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    adaptor.updateValue("bindPort", "8080");
+    String olderBackupId = "server.properties.bak.20200101000000000";
+    Files.writeString(
+        tempDir.resolve(olderBackupId), "bindPort=7777\n", StandardCharsets.UTF_8);
+
+    ConfigurationCatalogEntry rolled = adaptor.rollback("bindPort", olderBackupId);
+
+    assertEquals("7777", rolled.getCurrentValue());
+    assertEquals("7777", persistedProp("bindPort"));
+    assertEquals("7777", propsMap.get("bindPort"));
+    assertEquals(2, audits.size());
+    var audit = audits.get(1);
+    assertEquals("ROLLBACK", audit.action());
+    assertEquals("8080", audit.oldValueMasked());
+    assertEquals("7777", audit.newValueMasked());
+    // A safety backup of the pre-rollback file (bindPort=8080) exists so the targeted
+    // rollback can itself be undone by a plain latest rollback.
+    boolean safetyBackupExists;
+    try (Stream<Path> stream = Files.list(tempDir)) {
+      safetyBackupExists =
+          stream
+              .filter(p -> p.getFileName().toString().contains(".bak."))
+              .anyMatch(
+                  p -> {
+                    try {
+                      return Files.readString(p, StandardCharsets.UTF_8).contains("8080");
+                    } catch (Exception e) {
+                      return false;
+                    }
+                  });
+    }
+    assertTrue(safetyBackupExists, "targeted rollback must take a safety backup first");
+    assertEquals("8080", adaptor.rollback("bindPort").getCurrentValue());
+  }
+
+  @Test
+  void targetedRollbackRejectsTraversalAndUnknownBackupIdsWithoutTouchingFile() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    adaptor.updateValue("bindPort", "8080");
+    byte[] before = Files.readAllBytes(propsPath);
+
+    for (String invalidId :
+        List.of(
+            "../server.properties.bak.20200101000000000",
+            "..\\server.properties.bak.20200101000000000",
+            "server.properties.bak.",
+            "other.properties.bak.20200101000000000")) {
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> adaptor.rollback("bindPort", invalidId),
+          "expected rejection for backupId: " + invalidId);
+    }
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.rollback("bindPort", "server.properties.bak.19990101000000000"));
+    assertEquals(404, ex.getResponse().getStatus());
+
+    assertEquals(new String(before, StandardCharsets.UTF_8), Files.readString(propsPath));
+    assertEquals("8080", propsMap.get("bindPort"));
+    assertEquals(1, audits.size(), "rejected rollbacks must not be audited as changes");
+  }
+
+  @Test
+  void blankBackupIdRollsBackLatestAndWritesPruneBackupsToBound() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    // Seed more managed backups than the retention bound, then write: the write's backup
+    // prunes the oldest beyond the bound while the active file stays intact (#9121).
+    int seeded = ConfigurationCatalogFileStore.MAX_BACKUPS_PER_SOURCE + 5;
+    for (int i = 0; i < seeded; i++) {
+      Files.writeString(
+          tempDir.resolve(String.format("server.properties.bak.2020010100000%04d", i)),
+          "bindPort=" + (7000 + i) + "\n",
+          StandardCharsets.UTF_8);
+    }
+    adaptor.updateValue("bindPort", "8080");
+
+    List<ConfigurationCatalogHistoryEntry> history = adaptor.history("bindPort");
+    assertEquals(ConfigurationCatalogFileStore.MAX_BACKUPS_PER_SOURCE, history.size());
+    assertTrue(Files.isRegularFile(propsPath));
+    assertEquals("8080", persistedProp("bindPort"));
+
+    // Blank backupId keeps the #9062 latest-backup behavior.
+    assertEquals("9992", adaptor.rollback("bindPort", "  ").getCurrentValue());
+    assertEquals("9992", persistedProp("bindPort"));
   }
 
   @Test

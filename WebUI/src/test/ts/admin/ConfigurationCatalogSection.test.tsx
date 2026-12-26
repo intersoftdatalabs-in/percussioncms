@@ -16,7 +16,7 @@
  */
 
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigurationCatalogSection } from "../../../main/ts/admin/configuration/ConfigurationCatalogSection";
 import * as configApi from "../../../main/ts/api/configcatalog";
@@ -35,6 +35,7 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     getConfigurationCatalogEntry: vi.fn(),
     updateConfigurationCatalogEntry: vi.fn(),
     rollbackConfigurationCatalogEntry: vi.fn(),
+    listConfigurationCatalogHistory: vi.fn(),
     exportRedactedConfigurationCatalog: vi.fn(),
     importConfigurationCatalog: vi.fn(),
   };
@@ -44,8 +45,17 @@ const mockedList = vi.mocked(configApi.listConfigurationCatalog);
 const mockedGet = vi.mocked(configApi.getConfigurationCatalogEntry);
 const mockedUpdate = vi.mocked(configApi.updateConfigurationCatalogEntry);
 const mockedRollback = vi.mocked(configApi.rollbackConfigurationCatalogEntry);
+const mockedHistory = vi.mocked(configApi.listConfigurationCatalogHistory);
 const mockedExport = vi.mocked(configApi.exportRedactedConfigurationCatalog);
 const mockedImport = vi.mocked(configApi.importConfigurationCatalog);
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
 
 const PORT = {
   key: "bindPort",
@@ -252,6 +262,588 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
     expect(mockedRollback).toHaveBeenCalledWith("bindPort");
     expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Rolled back/);
+  });
+
+  it("history panel shows masked before/after diffs and rolls back to the selected snapshot (#9121)", async () => {
+    const newestId = "server.properties.bak.20260102000000000";
+    const oldestId = "server.properties.bak.20260101000000000";
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedHistory.mockResolvedValue([
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId: newestId,
+        timestamp: "2026-01-02T00:00:00Z",
+        currentValue: "8080",
+        backupValue: "9090",
+        changed: true,
+        secret: false,
+        restartRequired: true,
+      },
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId: oldestId,
+        timestamp: "2026-01-01T00:00:00Z",
+        currentValue: "8080",
+        backupValue: "9992",
+        changed: true,
+        secret: false,
+        restartRequired: true,
+      },
+    ]);
+    mockedRollback.mockResolvedValue({ ...PORT, currentValue: "9090", pendingRestart: true });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-history-button"));
+
+    await screen.findByTestId("config-history-table");
+    expect(mockedHistory).toHaveBeenCalledWith("bindPort");
+    expect(screen.getByTestId(`config-history-row-${newestId}`).textContent).toContain(
+      "20260102000000000",
+    );
+    expect(screen.getByTestId(`config-history-current-${newestId}`).textContent).toContain(
+      "8080",
+    );
+    expect(screen.getByTestId(`config-history-backup-${newestId}`).textContent).toContain("9090");
+    expect(screen.getByTestId(`config-history-backup-${oldestId}`).textContent).toContain("9992");
+
+    fireEvent.click(screen.getByTestId(`config-history-rollback-${newestId}`));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("9090"),
+    );
+    expect(mockedRollback).toHaveBeenCalledWith("bindPort", newestId);
+    expect(screen.getByTestId("config-edit-success").textContent).toMatch(
+      /Rolled back to the selected backup/,
+    );
+  });
+
+  it("history diffs for secret entries render masked only, never raw values (#9121)", async () => {
+    mockedList.mockResolvedValue([MAIL_SECRET]);
+    mockedGet.mockResolvedValue(MAIL_SECRET);
+    mockedHistory.mockResolvedValue([
+      {
+        key: "auth.mail.password",
+        sourceFile: "server.properties",
+        backupId: "server.properties.bak.20260101000000000",
+        timestamp: "2026-01-01T00:00:00Z",
+        currentValue: "raw-current-secret-9121",
+        backupValue: "raw-backup-secret-9121",
+        changed: true,
+        secret: true,
+        restartRequired: true,
+      },
+    ]);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-auth.mail.password"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-history-button"));
+
+    await screen.findByTestId("config-history-table");
+    expect(
+      screen.getByTestId("config-history-current-server.properties.bak.20260101000000000")
+        .textContent,
+    ).toContain("********");
+    expect(
+      screen.getByTestId("config-history-backup-server.properties.bak.20260101000000000")
+        .textContent,
+    ).toContain("********");
+    const section = screen.getByTestId("perc-configuration-section").textContent ?? "";
+    expect(section).not.toContain("raw-current-secret-9121");
+    expect(section).not.toContain("raw-backup-secret-9121");
+  });
+
+  it("history panel shows the empty state and surfaces load failures inline (#9121)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedHistory.mockResolvedValue([]);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-history-button"));
+    expect(await screen.findByTestId("config-history-empty")).toBeDefined();
+    expect(screen.queryByTestId("config-history-table")).toBeNull();
+
+    mockedHistory.mockRejectedValue(new Error("history exploded"));
+    fireEvent.click(screen.getByTestId("config-history-button")); // close
+    fireEvent.click(screen.getByTestId("config-history-button")); // reopen -> reload fails
+    await screen.findByTestId("config-history-error");
+    // The detail panel/catalog stays mounted on a history failure.
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("8080");
+  });
+
+  it("ignores a stale history response for a previously selected key (#9121)", async () => {
+    const staleBindPort = deferred<
+      Awaited<ReturnType<typeof configApi.listConfigurationCatalogHistory>>
+    >();
+    const freshConsole = deferred<
+      Awaited<ReturnType<typeof configApi.listConfigurationCatalogHistory>>
+    >();
+    mockedList.mockResolvedValue([PORT, CONSOLE_COLUMNS]);
+    mockedGet.mockImplementation(async (key) =>
+      key === "consoleColumns" ? CONSOLE_COLUMNS : PORT,
+    );
+    mockedHistory.mockImplementation((key) =>
+      key === "bindPort" ? staleBindPort.promise : freshConsole.promise,
+    );
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    // Open bindPort history and leave its request pending...
+    fireEvent.click(screen.getByTestId("config-history-button"));
+    expect(await screen.findByTestId("config-history-loading")).toBeDefined();
+
+    // ...then switch to another key and open its history before A returns.
+    fireEvent.click(screen.getByTestId("config-inspect-consoleColumns"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("110"),
+    );
+    fireEvent.click(screen.getByTestId("config-history-button"));
+    expect(await screen.findByTestId("config-history-loading")).toBeDefined();
+
+    // A's late response arrives while B is still loading: it must be discarded
+    // entirely — no entries, and B's loading state must not be cleared.
+    await act(async () => {
+      staleBindPort.resolve([
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          backupId: "server.properties.bak.20260101000000000",
+          timestamp: "2026-01-01T00:00:00Z",
+          currentValue: "8080",
+          backupValue: "stale-bindPort-value",
+          changed: true,
+          secret: false,
+          restartRequired: true,
+        },
+      ]);
+    });
+    expect(screen.queryByTestId("config-history-table")).toBeNull();
+    expect(screen.getByTestId("config-history-loading")).toBeDefined();
+    expect(screen.getByTestId("perc-configuration-section").textContent).not.toContain(
+      "stale-bindPort-value",
+    );
+
+    // B's own response then populates B's panel — B's values only.
+    await act(async () => {
+      freshConsole.resolve([
+        {
+          key: "consoleColumns",
+          sourceFile: "server.properties",
+          backupId: "server.properties.bak.20260102000000000",
+          timestamp: "2026-01-02T00:00:00Z",
+          currentValue: "110",
+          backupValue: "fresh-console-value",
+          changed: true,
+          secret: false,
+          restartRequired: false,
+        },
+      ]);
+    });
+    await screen.findByTestId("config-history-table");
+    expect(screen.getByTestId("perc-configuration-section").textContent).toContain(
+      "fresh-console-value",
+    );
+    expect(screen.getByTestId("perc-configuration-section").textContent).not.toContain(
+      "stale-bindPort-value",
+    );
+    expect(screen.queryByTestId("config-history-loading")).toBeNull();
+    expect(
+      (screen.getByTestId("config-history-button") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("disables Save and roll-back-last while a targeted rollback is pending (#9121)", async () => {
+    const backupId = "server.properties.bak.20260102000000000";
+    const pendingRollback = deferred<
+      Awaited<ReturnType<typeof configApi.rollbackConfigurationCatalogEntry>>
+    >();
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedHistory.mockResolvedValue([
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId,
+        timestamp: "2026-01-02T00:00:00Z",
+        currentValue: "8080",
+        backupValue: "9090",
+        changed: true,
+        secret: false,
+        restartRequired: true,
+      },
+    ]);
+    mockedRollback.mockImplementation((_key, targetedId) =>
+      targetedId ? pendingRollback.promise : Promise.resolve(PORT),
+    );
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.click(screen.getByTestId("config-history-button"));
+    await screen.findByTestId("config-history-table");
+
+    const saveButton = screen.getByTestId("config-save-button") as HTMLButtonElement;
+    const rollbackButton = screen.getByTestId(
+      "config-rollback-button",
+    ) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(false);
+    expect(rollbackButton.disabled).toBe(false);
+
+    fireEvent.click(screen.getByTestId(`config-history-rollback-${backupId}`));
+
+    // While the targeted rollback is in flight, no competing write may start.
+    await waitFor(() => expect(saveButton.disabled).toBe(true));
+    expect(rollbackButton.disabled).toBe(true);
+    fireEvent.click(saveButton);
+    fireEvent.click(rollbackButton);
+    expect(mockedUpdate).not.toHaveBeenCalled();
+    expect(mockedRollback).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      pendingRollback.resolve({ ...PORT, currentValue: "9090" });
+    });
+    await waitFor(() => expect(saveButton.disabled).toBe(false));
+    expect(rollbackButton.disabled).toBe(false);
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("9090");
+
+    // Symmetric guard: while a Save is pending, targeted rollback is disabled.
+    const pendingSave = deferred<
+      Awaited<ReturnType<typeof configApi.updateConfigurationCatalogEntry>>
+    >();
+    mockedUpdate.mockImplementationOnce(() => pendingSave.promise);
+    await screen.findByTestId("config-history-table");
+    fireEvent.click(saveButton);
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByTestId(
+            `config-history-rollback-${backupId}`,
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true),
+    );
+    await act(async () => {
+      pendingSave.resolve({ ...PORT, currentValue: "7070" });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("7070"),
+    );
+  });
+
+  it("keeps the write lock when history resets during a pending targeted rollback (#9121)", async () => {
+    const backupId = "server.properties.bak.20260102000000000";
+    const pendingRollback = deferred<
+      Awaited<ReturnType<typeof configApi.rollbackConfigurationCatalogEntry>>
+    >();
+    mockedList.mockResolvedValue([PORT, CONSOLE_COLUMNS]);
+    mockedGet.mockImplementation(async (key) =>
+      key === "consoleColumns" ? CONSOLE_COLUMNS : PORT,
+    );
+    mockedHistory.mockResolvedValue([
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId,
+        timestamp: "2026-01-02T00:00:00Z",
+        currentValue: "8080",
+        backupValue: "9090",
+        changed: true,
+        secret: false,
+        restartRequired: true,
+      },
+    ]);
+    mockedRollback.mockImplementation((_key, targetedId) =>
+      targetedId ? pendingRollback.promise : Promise.resolve(PORT),
+    );
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.click(screen.getByTestId("config-history-button"));
+    await screen.findByTestId("config-history-table");
+
+    fireEvent.click(screen.getByTestId(`config-history-rollback-${backupId}`));
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("config-save-button") as HTMLButtonElement).disabled,
+      ).toBe(true),
+    );
+
+    // Closing the detail (resetHistory) and inspecting another key must NOT
+    // drop the pending rollback's write lock.
+    fireEvent.click(screen.getByTestId("config-detail-close"));
+    expect(screen.queryByTestId("config-detail")).toBeNull();
+    fireEvent.click(screen.getByTestId("config-inspect-consoleColumns"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("110"),
+    );
+    expect(screen.queryByTestId("config-history-table")).toBeNull();
+    const saveButton = screen.getByTestId("config-save-button") as HTMLButtonElement;
+    const rollbackButton = screen.getByTestId("config-rollback-button") as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+    expect(rollbackButton.disabled).toBe(true);
+    fireEvent.click(saveButton);
+    fireEvent.click(rollbackButton);
+    expect(mockedUpdate).not.toHaveBeenCalled();
+    expect(mockedRollback).toHaveBeenCalledTimes(1);
+
+    // Unsaved editor state for B typed while A's rollback is still pending.
+    fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "115" } });
+    const historyCallsBeforeResolve = mockedHistory.mock.calls.length;
+
+    // The lock is released only when the rollback itself settles.
+    await act(async () => {
+      pendingRollback.resolve({ ...PORT, currentValue: "9090" });
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("config-save-button") as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    expect(
+      (screen.getByTestId("config-rollback-button") as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    // #9172: A's late completion must not flip selection back to A or discard
+    // B's editor state — B's detail, unsaved edit value, and closed history
+    // panel all survive; A's success message is not shown in B's panel.
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("110");
+    expect(
+      (screen.getByTestId("config-edit-input") as HTMLInputElement).value,
+    ).toBe("115");
+    expect(screen.queryByTestId("config-edit-success")).toBeNull();
+    expect(screen.queryByTestId("config-history-table")).toBeNull();
+    expect(mockedHistory.mock.calls.length).toBe(historyCallsBeforeResolve);
+    // The catalog row for A still reflects the completed rollback.
+    expect(screen.getByTestId("config-current-bindPort").textContent).toContain("9090");
+  });
+
+  it("does not reopen a closed detail when a targeted rollback completes (#9172)", async () => {
+    const backupId = "server.properties.bak.20260102000000000";
+    const pendingRollback = deferred<
+      Awaited<ReturnType<typeof configApi.rollbackConfigurationCatalogEntry>>
+    >();
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedHistory.mockResolvedValue([
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId,
+        timestamp: "2026-01-02T00:00:00Z",
+        currentValue: "8080",
+        backupValue: "9090",
+        changed: true,
+        secret: false,
+        restartRequired: true,
+      },
+    ]);
+    mockedRollback.mockImplementation((_key, targetedId) =>
+      targetedId ? pendingRollback.promise : Promise.resolve(PORT),
+    );
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.click(screen.getByTestId("config-history-button"));
+    await screen.findByTestId("config-history-table");
+    fireEvent.click(screen.getByTestId(`config-history-rollback-${backupId}`));
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("config-save-button") as HTMLButtonElement).disabled,
+      ).toBe(true),
+    );
+
+    // Close the detail while the targeted rollback is pending.
+    fireEvent.click(screen.getByTestId("config-detail-close"));
+    expect(screen.queryByTestId("config-detail")).toBeNull();
+    const historyCallsBeforeResolve = mockedHistory.mock.calls.length;
+
+    await act(async () => {
+      pendingRollback.resolve({ ...PORT, currentValue: "9090", pendingRestart: true });
+    });
+
+    // The closed detail stays closed and no history reload is started, but
+    // the catalog row and pending-restart banner settle from the result.
+    await waitFor(() =>
+      expect(screen.getByTestId("config-current-bindPort").textContent).toContain("9090"),
+    );
+    expect(screen.queryByTestId("config-detail")).toBeNull();
+    expect(screen.queryByTestId("config-history-table")).toBeNull();
+    expect(mockedHistory.mock.calls.length).toBe(historyCallsBeforeResolve);
+    expect(screen.getByTestId("config-pending-restart-banner").textContent).toContain("bindPort");
+  });
+
+  it("does not flip selection back when a save completes after inspecting another key (#9172)", async () => {
+    const pendingSave = deferred<
+      Awaited<ReturnType<typeof configApi.updateConfigurationCatalogEntry>>
+    >();
+    mockedList.mockResolvedValue([PORT, CONSOLE_COLUMNS]);
+    mockedGet.mockImplementation(async (key) =>
+      key === "consoleColumns" ? CONSOLE_COLUMNS : PORT,
+    );
+    mockedUpdate.mockImplementation(() => pendingSave.promise);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "7070" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("config-save-button") as HTMLButtonElement).disabled,
+      ).toBe(true),
+    );
+
+    // Inspect B while A's save is pending, and type unsaved B editor state.
+    fireEvent.click(screen.getByTestId("config-inspect-consoleColumns"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("110"),
+    );
+    fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "115" } });
+
+    await act(async () => {
+      pendingSave.resolve({ ...PORT, currentValue: "7070" });
+    });
+
+    // B survives A's late save completion; A's catalog row still updates and
+    // the write lock clears.
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("config-save-button") as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("110");
+    expect((screen.getByTestId("config-edit-input") as HTMLInputElement).value).toBe("115");
+    expect(screen.queryByTestId("config-edit-success")).toBeNull();
+    expect(screen.getByTestId("config-current-bindPort").textContent).toContain("7070");
+  });
+
+  it("does not flip selection back when roll-back-last completes after inspecting another key (#9172)", async () => {
+    const pendingRollback = deferred<
+      Awaited<ReturnType<typeof configApi.rollbackConfigurationCatalogEntry>>
+    >();
+    mockedList.mockResolvedValue([PORT, CONSOLE_COLUMNS]);
+    mockedGet.mockImplementation(async (key) =>
+      key === "consoleColumns" ? CONSOLE_COLUMNS : PORT,
+    );
+    mockedRollback.mockImplementation(() => pendingRollback.promise);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.click(screen.getByTestId("config-rollback-button"));
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("config-rollback-button") as HTMLButtonElement).disabled,
+      ).toBe(true),
+    );
+
+    fireEvent.click(screen.getByTestId("config-inspect-consoleColumns"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("110"),
+    );
+    fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "115" } });
+
+    await act(async () => {
+      pendingRollback.resolve({ ...PORT, currentValue: "9992" });
+    });
+
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("config-rollback-button") as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("110");
+    expect((screen.getByTestId("config-edit-input") as HTMLInputElement).value).toBe("115");
+    expect(screen.queryByTestId("config-edit-success")).toBeNull();
+    expect(screen.getByTestId("config-current-bindPort").textContent).toContain("9992");
+  });
+
+  it("does not start the previous key's history while the next detail is loading (#9121)", async () => {
+    const pendingDetail = deferred<
+      Awaited<ReturnType<typeof configApi.getConfigurationCatalogEntry>>
+    >();
+    const staleHistory = deferred<
+      Awaited<ReturnType<typeof configApi.listConfigurationCatalogHistory>>
+    >();
+    mockedList.mockResolvedValue([PORT, CONSOLE_COLUMNS]);
+    mockedGet.mockImplementation((key) =>
+      key === "consoleColumns" ? pendingDetail.promise : Promise.resolve(PORT),
+    );
+    mockedHistory.mockImplementation((key) =>
+      key === "bindPort"
+        ? staleHistory.promise
+        : Promise.resolve([
+            {
+              key: "consoleColumns",
+              sourceFile: "server.properties",
+              backupId: "server.properties.bak.20260102000000000",
+              timestamp: "2026-01-02T00:00:00Z",
+              currentValue: "110",
+              backupValue: "fresh-console-value",
+              changed: true,
+              secret: false,
+              restartRequired: false,
+            },
+          ]),
+    );
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    // Inspect B and leave its detail load pending: the panel still shows A, but
+    // A's history toggle must be disabled (and guarded) during detailLoading.
+    fireEvent.click(screen.getByTestId("config-inspect-consoleColumns"));
+    const historyButton = screen.getByTestId("config-history-button") as HTMLButtonElement;
+    await waitFor(() => expect(historyButton.disabled).toBe(true));
+    fireEvent.click(historyButton);
+    expect(mockedHistory).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("config-history-panel")).toBeNull();
+
+    // B arrives; a late A history response must never populate B's panel.
+    await act(async () => {
+      pendingDetail.resolve(CONSOLE_COLUMNS);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("110"),
+    );
+    await act(async () => {
+      staleHistory.resolve([
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          backupId: "server.properties.bak.20260101000000000",
+          timestamp: "2026-01-01T00:00:00Z",
+          currentValue: "8080",
+          backupValue: "stale-bindPort-value",
+          changed: true,
+          secret: false,
+          restartRequired: true,
+        },
+      ]);
+    });
+    expect(screen.queryByTestId("config-history-panel")).toBeNull();
+    expect(screen.getByTestId("perc-configuration-section").textContent).not.toContain(
+      "stale-bindPort-value",
+    );
+
+    // Opening history now loads B's entries only.
+    expect(
+      (screen.getByTestId("config-history-button") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    fireEvent.click(screen.getByTestId("config-history-button"));
+    await screen.findByTestId("config-history-table");
+    expect(mockedHistory).toHaveBeenCalledTimes(1);
+    expect(mockedHistory).toHaveBeenCalledWith("consoleColumns");
+    expect(screen.getByTestId("perc-configuration-section").textContent).toContain(
+      "fresh-console-value",
+    );
+    expect(screen.getByTestId("perc-configuration-section").textContent).not.toContain(
+      "stale-bindPort-value",
+    );
   });
 
   it("live-reload keys are distinguished from restart-required keys in the detail", async () => {
@@ -734,6 +1326,9 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     ).toBe(true);
     expect(
       (screen.getByTestId("config-rollback-button") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("config-history-button") as HTMLButtonElement).disabled,
     ).toBe(true);
   });
 

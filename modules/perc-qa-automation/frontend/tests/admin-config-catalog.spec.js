@@ -1116,6 +1116,276 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     }
   });
 
+  test("Admin can inspect backup history diffs and roll back to a specific snapshot (#9121)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // responseCloseDelay is a live-reload integer key (catalog minimum 10) — safe to edit
+    // on the QA cell. Two saves create two snapshots: before-first (initial) and
+    // before-second (first edited). Targeted rollback must restore the initial snapshot,
+    // with a safety snapshot of the pre-rollback value appearing in the refreshed history.
+    await page.getByTestId("config-search-input").fill("responseCloseDelay");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-responseCloseDelay")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-inspect-responseCloseDelay").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+
+    const initial = await page.getByTestId("config-edit-input").inputValue();
+    const choices = ["25", "30", "35"].filter((v) => v !== initial);
+    const [firstEdited, secondEdited] = choices;
+
+    try {
+      await page.getByTestId("config-edit-input").fill(firstEdited);
+      await page.getByTestId("config-save-button").click();
+      await expect(page.getByTestId("config-detail-current")).toContainText(firstEdited, {
+        timeout: 20_000,
+      });
+
+      await page.getByTestId("config-edit-input").fill(secondEdited);
+      await page.getByTestId("config-save-button").click();
+      await expect(page.getByTestId("config-detail-current")).toContainText(secondEdited, {
+        timeout: 20_000,
+      });
+
+      await page.getByTestId("config-history-button").click();
+      await expect(page.getByTestId("config-history-table")).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByTestId("config-history-table")).toContainText(initial);
+      await expect(page.getByTestId("config-history-table")).toContainText(firstEdited);
+
+      // Identify the pre-first-edit snapshot through the masked history API itself.
+      const debug = await page.evaluate(
+        async ({ baseUrl, initialValue }) => {
+          const meta = (name) =>
+            document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+          const token =
+            (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+          const headers = { Accept: "application/json" };
+          if (token) {
+            headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+          }
+          const response = await fetch(
+            `${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay/history`,
+            { headers },
+          );
+          const body = JSON.parse(await response.text());
+          const findEntries = (payload) => {
+            if (Array.isArray(payload)) {
+              return payload;
+            }
+            if (payload && typeof payload === "object") {
+              for (const value of Object.values(payload)) {
+                if (Array.isArray(value)) {
+                  return value;
+                }
+              }
+              const single =
+                payload.ConfigurationCatalogHistoryEntry ||
+                payload.configurationCatalogHistoryEntry;
+              if (single && typeof single === "object") {
+                return [single];
+              }
+            }
+            return [];
+          };
+          const entries = findEntries(body);
+          return {
+            status: response.status,
+            keys:
+              body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [],
+            backupValues: entries.map((e) => String(e.backupValue)),
+            target:
+              entries.find((e) => String(e.backupValue) === initialValue) || null,
+          };
+        },
+        { baseUrl: BASE_URL, initialValue: initial },
+      );
+      expect(debug.status, JSON.stringify(debug)).toBe(200);
+      const target = debug.target;
+      expect(target?.backupId, "a snapshot holding the initial value must exist").toBeTruthy();
+
+      await page.getByTestId(`config-history-rollback-${target.backupId}`).click();
+      await expect(page.getByTestId("config-detail-current")).toContainText(initial, {
+        timeout: 20_000,
+      });
+      // The refreshed history proves the safety backup: the pre-rollback value is now
+      // itself a restorable snapshot.
+      await expect(page.getByTestId("config-history-table")).toContainText(secondEdited, {
+        timeout: 20_000,
+      });
+
+      await page.screenshot({
+        path: path.join(
+          __dirname,
+          "..",
+          "test-results",
+          "live-proof-9121-config-history.png",
+        ),
+      });
+    } finally {
+      // Failure-safe restore (#9121 review): any assertion/request failure above
+      // must not leave responseCloseDelay changed on the shared QA cell. Restore
+      // the captured initial value via the typed-write API, best-effort, so the
+      // original failure (if any) still surfaces instead of being masked here.
+      try {
+        await page.evaluate(
+          async ({ baseUrl, initialValue }) => {
+            const meta = (name) =>
+              document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+            const token =
+              (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+            const headers = { Accept: "application/json", "Content-Type": "application/json" };
+            if (token) {
+              headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+            }
+            await fetch(`${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay`, {
+              method: "PUT",
+              headers,
+              body: JSON.stringify({ ConfigurationValueUpdate: { value: initialValue } }),
+            });
+          },
+          { baseUrl: BASE_URL, initialValue: initial },
+        );
+      } catch {
+        // Best-effort cleanup only: swallow restore failures so the original
+        // test outcome (pass or failure) is never masked by this finally block.
+      }
+    }
+  });
+
+  test("history diffs for secret entries render masked only (#9121)", async ({ page }) => {
+    // Deterministic intercept: feed raw secret values on the wire — the client must
+    // re-mask them (defense in depth) so they can never render in the diff drawer.
+    const rawCurrent = "raw-history-current-secret-9121";
+    const rawBackup = "raw-history-backup-secret-9121";
+    const consoleErrors = watchConsole(page);
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const url = route.request().url();
+      const payload = url.includes("/history")
+        ? [
+            {
+              key: "auth.mail.password",
+              sourceFile: "server.properties",
+              backupId: "server.properties.bak.20260101000000000",
+              timestamp: "2026-01-01T00:00:00Z",
+              currentValue: rawCurrent,
+              backupValue: rawBackup,
+              changed: true,
+              secret: true,
+              restartRequired: true,
+            },
+          ]
+        : url.includes("/configcatalog/auth.mail.password")
+          ? SECRET_ENTRY
+          : [{ ...PORT_ENTRY }, { ...SECRET_ENTRY }];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+    await page.getByTestId("config-inspect-auth.mail.password").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+
+    await page.getByTestId("config-history-button").click();
+    await expect(page.getByTestId("config-history-table")).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.getByTestId(
+        "config-history-current-server.properties.bak.20260101000000000",
+      ),
+    ).toContainText("********");
+    await expect(
+      page.getByTestId(
+        "config-history-backup-server.properties.bak.20260101000000000",
+      ),
+    ).toContainText("********");
+    await expect(page.getByTestId("perc-configuration-section")).not.toContainText(rawCurrent);
+    await expect(page.getByTestId("perc-configuration-section")).not.toContainText(rawBackup);
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live history API rejects traversal backupIds and unknown snapshots (#9121)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      // No Content-Type on these no-body POSTs (mirrors the WebUI client): an entity
+      // Content-Type with an empty body is a client error before the resource runs.
+      const headers = { Accept: "application/json" };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const historyResponse = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/bindPort/history`,
+        { headers },
+      );
+      const traversalId = encodeURIComponent("../server.properties.bak.19990101000000000");
+      const traversalResponse = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/bindPort/rollback?backupId=${traversalId}`,
+        { method: "POST", headers },
+      );
+      const unknownResponse = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/bindPort/rollback?backupId=server.properties.bak.19990101000000000`,
+        { method: "POST", headers },
+      );
+      const unknownKeyResponse = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/no.such.key/history`,
+        { headers },
+      );
+      return {
+        historyStatus: historyResponse.status,
+        traversalStatus: traversalResponse.status,
+        unknownStatus: unknownResponse.status,
+        unknownKeyStatus: unknownKeyResponse.status,
+      };
+    }, BASE_URL);
+
+    expect(result.historyStatus).toBe(200);
+    expect(result.traversalStatus).toBe(400);
+    expect(result.unknownStatus).toBe(404);
+    expect(result.unknownKeyStatus).toBe(404);
+  });
+
+  test("non-Admin history request is rejected (#9121)", async ({ page }) => {
+    await loginAsEditor(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+    const result = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = { Accept: "application/json" };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const response = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/bindPort/history`,
+        { headers },
+      );
+      return { status: response.status };
+    }, BASE_URL);
+    // History is Admin-only in the adaptor (403); the platform REST filter may also
+    // deny non-Admin callers earlier (404) — either way it can never return snapshots.
+    expect([403, 404]).toContain(result.status);
+  });
+
   test("non-Admin never mounts the configuration tab", async ({ page }) => {
     await loginAsEditor(page);
     await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
