@@ -139,16 +139,29 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
 
   it("refreshes workflow, checkout, and revision after Set and Clear while preserving the dirty draft", async () => {
     const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
+    // The check-out re-read consumes a second transitions read per write
+    // (#9212 Codex P1): Draft (load) -> Live, Live (Set read + re-read)
+    // -> Archived, Archived (Clear read + re-read).
     const loadTransitions = vi
       .fn()
       .mockResolvedValueOnce({ stateName: "Draft", transitionTriggers: ["Approve"] })
+      .mockResolvedValueOnce({ stateName: "Live", transitionTriggers: ["Unapprove"] })
       .mockResolvedValueOnce({ stateName: "Live", transitionTriggers: ["Unapprove"] })
       .mockResolvedValue({ stateName: "Archived", transitionTriggers: [] });
     const loadFields = vi
       .fn()
       .mockResolvedValueOnce(loadedFields)
       .mockResolvedValue(refreshedFields);
-    renderHost({ loadScheduleDates, saveScheduleDates, loadTransitions, loadFields });
+    const checkout = vi
+      .fn()
+      .mockResolvedValue({ checkOutUser: "admin", currentUser: "admin" });
+    renderHost({
+      loadScheduleDates,
+      saveScheduleDates,
+      loadTransitions,
+      loadFields,
+      checkout,
+    });
     await openForm();
     await waitFor(() => {
       expect(screen.getByTestId("editor-workflow-state").textContent).toContain(
@@ -174,6 +187,9 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
         "Live",
       );
     });
+    // Load check-out + the refresh re-check-out before the re-read (#9212 P1).
+    expect(checkout).toHaveBeenCalledTimes(2);
+    expect(loadTransitions).toHaveBeenCalledTimes(3);
     // The auto-approve checked the item in; the refresh re-checks it out to
     // the session user (the transition-handler recovery), so the header lock
     // is truthful and editing stays enabled on the new revision.
@@ -260,28 +276,35 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
   });
 
   it("keeps Content Save disabled until the post-schedule refresh settles", async () => {
-    let resolveRefreshFields: ((value: ItemEditorFields) => void) | null = null;
-    let resolveRefreshState:
-      | ((value: { stateName: string; transitionTriggers: string[] }) => void)
-      | null = null;
-    const loadTransitions = vi
-      .fn()
-      .mockResolvedValueOnce({ stateName: "Draft", transitionTriggers: [] })
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveRefreshState = resolve;
-          }),
+    // Every post-load read stays pending until the test resolves it; the
+    // refresh reads twice when the auto-approve check-in is re-checked out
+    // (#9212 Codex P1), so resolvers accumulate per read round.
+    const pendingStates: Array<
+      (value: { stateName: string; transitionTriggers: string[] }) => void
+    > = [];
+    const pendingFields: Array<(value: ItemEditorFields) => void> = [];
+    let transitionsCalls = 0;
+    let fieldsCalls = 0;
+    const loadTransitions = vi.fn(() => {
+      transitionsCalls += 1;
+      if (transitionsCalls === 1) {
+        return Promise.resolve({ stateName: "Draft", transitionTriggers: [] });
+      }
+      return new Promise<{ stateName: string; transitionTriggers: string[] }>(
+        (resolve) => {
+          pendingStates.push(resolve);
+        },
       );
-    const loadFields = vi
-      .fn()
-      .mockResolvedValueOnce(loadedFields)
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveRefreshFields = resolve;
-          }),
-      );
+    });
+    const loadFields = vi.fn(() => {
+      fieldsCalls += 1;
+      if (fieldsCalls === 1) {
+        return Promise.resolve(loadedFields);
+      }
+      return new Promise<ItemEditorFields>((resolve) => {
+        pendingFields.push(resolve);
+      });
+    });
     const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
     renderHost({ loadScheduleDates, saveScheduleDates, loadTransitions, loadFields });
     await openForm();
@@ -297,9 +320,22 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
     });
     expect(screen.queryByTestId("editor-schedule-done")).toBeNull();
 
+    // First read round resolves with the checked-in payload, which triggers
+    // the re-check-out and a second read round; resolve that round too
+    // before the done notice (and Save) may resume.
     await act(async () => {
-      resolveRefreshState?.({ stateName: "Live", transitionTriggers: [] });
-      resolveRefreshFields?.(refreshedFields);
+      pendingStates[0]?.({ stateName: "Live", transitionTriggers: [] });
+      pendingFields[0]?.(refreshedFields);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(pendingStates).toHaveLength(2);
+      expect(pendingFields).toHaveLength(2);
+    });
+    expect(screen.queryByTestId("editor-schedule-done")).toBeNull();
+    await act(async () => {
+      pendingStates[1]?.({ stateName: "Live", transitionTriggers: [] });
+      pendingFields[1]?.(refreshedFields);
       await Promise.resolve();
     });
     await waitFor(() => {
@@ -365,5 +401,61 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
     expect(
       (screen.getByTestId("editor-field-sys_title") as HTMLInputElement).value,
     ).toBe("Keep me");
+  });
+
+  it("preserves an unsaved page-template choice across the post-schedule refresh", async () => {
+    const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(loadedFields)
+      .mockResolvedValue(refreshedFields);
+    const saveFields = vi.fn((_id: string, payload: ItemEditorFields) =>
+      Promise.resolve({ ...payload, revision: 6 }),
+    );
+    const changeTemplate = vi.fn().mockResolvedValue(undefined);
+    renderHost({
+      loadScheduleDates,
+      saveScheduleDates,
+      loadFields,
+      saveFields,
+      changeTemplate,
+      loadTransitions: vi
+        .fn()
+        .mockResolvedValue({ stateName: "Draft", transitionTriggers: [] }),
+      loadType: vi.fn().mockResolvedValue({
+        fields: [
+          { name: "sys_title", label: "Title", readOnly: false },
+          { name: "displaytitle", label: "Display title", readOnly: false },
+        ],
+        allowedTemplates: [{ name: "t1" }, { name: "t2" }],
+      }),
+    });
+    await openForm();
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-page-template") as HTMLSelectElement).value,
+      ).toBe("t1");
+    });
+    fireEvent.change(screen.getByTestId("editor-page-template"), {
+      target: { value: "t2" },
+    });
+
+    // Replacing the payload on refresh must not silently discard t2.
+    await setScheduleViaDialog();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-schedule-done")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("editor-page-template") as HTMLSelectElement).value,
+    ).toBe("t2");
+
+    // The preserved choice still syncs on the next Content save, which
+    // submits the refreshed revision token.
+    fireEvent.click(screen.getByTestId("editor-save"));
+    await waitFor(() => {
+      expect(changeTemplate).toHaveBeenCalledWith("42", "t2");
+    });
+    const body = saveFields.mock.calls[0]?.[1] as ItemEditorFields;
+    expect(body.revision).toBe(5);
   });
 });

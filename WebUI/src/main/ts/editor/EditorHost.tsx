@@ -1657,6 +1657,16 @@ export function EditorHost({
   );
   const [pageTemplateId, setPageTemplateId] = useState("");
   const [pageTemplateBaseline, setPageTemplateBaseline] = useState("");
+  /**
+   * One-shot preserve flag for the template-selection effect (#9212 Codex
+   * P2): the post-schedule refresh replaces {@code payload}, which would
+   * make that effect reset an unsaved page-template choice back to the
+   * server selection. The refresh sets this flag when the selection is
+   * locally dirty; the effect then rebases only the baseline onto the
+   * refreshed server selection and keeps the author's choice. Cleared on
+   * item change in the load effect below.
+   */
+  const pageTemplatePreserveRef = useRef(false);
   const loadTemplatesRef = useRef(loadTemplates);
   loadTemplatesRef.current = loadTemplates;
   const loadItemLocationRef = useRef(loadItemLocation);
@@ -2357,6 +2367,13 @@ export function EditorHost({
     setScheduleRefreshError(null);
     setScheduleSaving(false);
     setClearScheduleSaving(false);
+    // The guarded schedule finalizers skip clearing busy flags for a stale
+    // item (#9212 Codex P2), so reset the loaders here too or the new item's
+    // Schedule/Clear controls and scheduled-transitions panel stay stuck.
+    setScheduleBusy(false);
+    setClearScheduleBusy(false);
+    setScheduledTransitionsBusy(false);
+    pageTemplatePreserveRef.current = false;
     // Managed-link browse/preview state belongs to the previous item too
     // (#8204): a leaked preview or open picker would describe the wrong item,
     // and an in-flight resolve must not land on the new one.
@@ -2565,8 +2582,15 @@ export function EditorHost({
         fromType,
       );
       setPageTemplateChoices(fromType);
-      setPageTemplateId(selected);
-      setPageTemplateBaseline(selected);
+      if (pageTemplatePreserveRef.current) {
+        // Post-schedule refresh (#9212): keep the author's unsaved template
+        // choice, rebase only the baseline onto the server selection.
+        pageTemplatePreserveRef.current = false;
+        setPageTemplateBaseline(selected);
+      } else {
+        setPageTemplateId(selected);
+        setPageTemplateBaseline(selected);
+      }
       return;
     }
     let cancelled = false;
@@ -2596,8 +2620,13 @@ export function EditorHost({
           choices,
         );
         setPageTemplateChoices(choices);
-        setPageTemplateId(selected);
-        setPageTemplateBaseline(selected);
+        if (pageTemplatePreserveRef.current) {
+          pageTemplatePreserveRef.current = false;
+          setPageTemplateBaseline(selected);
+        } else {
+          setPageTemplateId(selected);
+          setPageTemplateBaseline(selected);
+        }
       } catch {
         if (!cancelled) {
           setPageTemplateChoices([]);
@@ -5465,7 +5494,7 @@ export function EditorHost({
   ): Promise<boolean> {
     setPostScheduleRefreshBusy(true);
     try {
-      const [stateResult, fieldsResult] = await Promise.allSettled([
+      let [stateResult, fieldsResult] = await Promise.allSettled([
         loadTransitions(itemId),
         loadFields(itemId),
       ]);
@@ -5473,6 +5502,43 @@ export function EditorHost({
         return false;
       }
       let ok = true;
+      let checkoutInfo: EditorCheckoutUserInfo | void = undefined;
+      // The auto-approve check-in leaves the item checked out to nobody,
+      // which would flip {@code heldBySelf}/{@code canEdit} off and take the
+      // workflow panel and Save button with it. Re-check-out to self — the
+      // same recovery the transition handlers use after a check-in
+      // transition (see {@code handleTransition}) — BEFORE the reads below
+      // are applied: production check-out ({@code PSContentWs.prepareForEdit})
+      // moves publishable items into Quick Edit and advances the tip
+      // revision, so state read before it is already stale (#9212 Codex P1).
+      // When the first fields read shows the check-in, check out and re-read
+      // transitions + fields so the applied state, revision token, and
+      // checkout owner are all post-check-out. A failed check-out (e.g.
+      // another author grabbed the item) fails the refresh instead: the
+      // retry re-runs only these reads plus the check-out, never the
+      // schedule write.
+      if (
+        !readOnly &&
+        fieldsResult.status === "fulfilled" &&
+        (fieldsResult.value.checkoutUser ?? "").trim() === ""
+      ) {
+        try {
+          checkoutInfo = await checkout(itemId);
+          if (!isCurrentItem()) {
+            return false;
+          }
+          const secondReads = await Promise.allSettled([
+            loadTransitions(itemId),
+            loadFields(itemId),
+          ]);
+          if (!isCurrentItem()) {
+            return false;
+          }
+          [stateResult, fieldsResult] = secondReads;
+        } catch {
+          ok = false;
+        }
+      }
       if (stateResult.status === "fulfilled") {
         const trans = stateResult.value;
         setWorkflowTriggers(
@@ -5548,38 +5614,32 @@ export function EditorHost({
         // The refreshed payload carries the new tip revision and checkout
         // owner, so the header and the next fields PUT both stop using the
         // pre-auto-approve tokens without discarding the draft above.
+        // Replacing the payload retriggers the page-template effect, which
+        // would reset an unsaved template choice to the server selection
+        // (#9212 Codex P2). Flag it so the effect rebases only the baseline
+        // and keeps the author's choice (mirrors the draft rebase above).
+        if (
+          snap.pageTemplateId !== snap.pageTemplateBaseline &&
+          isExplorerPageType(refreshed.contentType)
+        ) {
+          pageTemplatePreserveRef.current = true;
+        }
         setPayload(refreshed);
         const nextLock = refreshed.checkoutUser ?? "";
         setLockUser(nextLock);
         setRestLockUser(nextLock);
-        // The auto-approve check-in leaves the item checked out to nobody,
-        // which would flip {@code heldBySelf}/{@code canEdit} off and take
-        // the workflow panel and Save button with it. Re-check-out to self
-        // best-effort — the same recovery the transition handlers use after
-        // a check-in transition (see {@code handleTransition}) — so the
-        // refreshed Live state stays editable on the new revision. A failed
-        // re-check-out (e.g. another author grabbed the item) fails the
-        // refresh instead: the retry re-runs only these reads plus the
-        // check-out, never the schedule write.
-        if (!readOnly && nextLock.trim() === "") {
-          try {
-            const info = await checkout(itemId);
-            if (!isCurrentItem()) {
-              return false;
-            }
-            if (info) {
-              const nextRestLock = (info.checkOutUser ?? "").trim();
-              const nextSession = (info.currentUser ?? "").trim();
-              setRestLockUser(nextRestLock);
-              if (nextRestLock) {
-                setLockUser(nextRestLock);
-              }
-              if (nextSession) {
-                setSessionUser(nextSession);
-              }
-            }
-          } catch {
-            ok = false;
+        // Apply the re-check-out lock info last (same merge as the initial
+        // load): it wins over the refreshed payload's pre-check-out owner
+        // so {@code heldBySelf} sees the session holder after the re-read.
+        if (checkoutInfo) {
+          const nextRestLock = (checkoutInfo.checkOutUser ?? "").trim();
+          const nextSession = (checkoutInfo.currentUser ?? "").trim();
+          setRestLockUser(nextRestLock);
+          if (nextRestLock) {
+            setLockUser(nextRestLock);
+          }
+          if (nextSession) {
+            setSessionUser(nextSession);
           }
         }
       } else {
