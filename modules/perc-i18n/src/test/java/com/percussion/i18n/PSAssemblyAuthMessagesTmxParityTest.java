@@ -99,7 +99,10 @@ public class PSAssemblyAuthMessagesTmxParityTest {
     long assemblyCount =
         segsByTuid.keySet().stream().filter(t -> t.startsWith(ASSEMBLY_PREFIX)).count();
     long authCount = segsByTuid.keySet().stream().filter(t -> t.startsWith(AUTH_PREFIX)).count();
-    assertEquals(187, assemblyCount, "perc.ui.assembly* TU count changed (#8833/#9017/#9048 scope)");
+    assertEquals(
+        194,
+        assemblyCount,
+        "perc.ui.assembly* TU count changed (#8833/#9017/#9048/#9197 scope)");
     assertEquals(78, authCount, "perc.ui.auth* TU count changed (#8833 scope)");
   }
 

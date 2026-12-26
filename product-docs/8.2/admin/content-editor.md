@@ -252,8 +252,16 @@ dates refresh). Layout mode also owns the shared vs.
 local asset workflow — Shared/Local badges on each widget asset, **Promote**
 to copy a local asset into `Assets/`, **Detach to local** to copy a shared
 asset for this page only, and **Usage** to list the pages and templates
-referencing a shared asset. Shared assets are browsable in
-[Content Explorer](id:admin-content-explorer) and can be dragged onto an
+referencing a shared asset. **Upload or replace binary** on an editable widget
+whose asset content type has image or file fields opens the inline upload
+panel right in Layout mode: picking an image or file saves it through the
+item binary endpoint, shows inline validation errors (wrong image type, a
+filename with an unstorable character, or over the 50 MiB upload limit) and
+lock state without changing the page working copy, and refreshes the canvas
+preview immediately. A shared asset shows a warning that editing affects every
+page using it before the upload proceeds, with **Detach to local** one click
+away to switch to the local detach workflow first. Shared assets are browsable
+in [Content Explorer](id:admin-content-explorer) and can be dragged onto an
 unlocked page region.
 
 To change a page template's own layout (regions, widgets, theme/CSS,

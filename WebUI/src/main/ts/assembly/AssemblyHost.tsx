@@ -117,6 +117,7 @@ import {
   type EditorCheckoutUserInfo,
 } from "../editor/editorCheckout";
 import { createEditorItem } from "../editor/itemCreateApi";
+import { uploadItemEditorBinary } from "../editor/itemBinaryApi";
 import {
   checkoutEditorItem,
   fetchItemEditorFields,
@@ -247,6 +248,15 @@ import {
 import { PageRegionOverridesPanel } from "./PageRegionOverridesPanel";
 import { PageStyleOverridesPanel } from "./PageStyleOverridesPanel";
 import { RichTextToolbar } from "./RichTextToolbar";
+import {
+  widgetAssetBinaryFields,
+  widgetAssetCheckoutUser,
+  widgetAssetIdOf,
+  widgetAssetLockedByOther,
+  widgetAssetTypeOf,
+  type ResolvedWidgetAssetBinary,
+  type WidgetAssetBinaryField,
+} from "./widgetAssetBinary";
 import {
   applyFieldOverlay,
   applyOverlayDraft,
@@ -418,6 +428,15 @@ export interface AssemblyHostProps {
     pageId: number | string,
     widgetId: number | string,
   ) => Promise<WidgetAssetUsageWire>;
+  /**
+   * Inline widget-asset binary upload seam (spec 998 FR-010 / #9197).
+   * Undefined resolves {@code uploadItemEditorBinary}.
+   */
+  uploadWidgetAssetBinary?: (
+    assetId: string,
+    field: string,
+    file: File,
+  ) => Promise<unknown>;
   /** Publish Now seam (spec 998 T016); defaults to the editor demand publisher. */
   publishPage?: typeof publishEditorItem;
   /** Revision loaders for the embedded compare panel (spec 998 T016). */
@@ -918,6 +937,7 @@ export function AssemblyHost({
   promoteWidgetAsset = promotePageWidgetAsset,
   detachWidgetAsset = detachPageWidgetAsset,
   loadWidgetAssetUsage = fetchPageWidgetAssetUsage,
+  uploadWidgetAssetBinary = uploadItemEditorBinary,
   publishPage = publishEditorItem,
   loadCompare = fetchAssemblyRevisionCompare,
   loadRevisions = defaultLoadRevisions,
@@ -1040,6 +1060,18 @@ export function AssemblyHost({
   >("status");
   /** Widget asset scope action in flight ({@code region:index} key, spec 998 T019). */
   const [assetActionBusyKey, setAssetActionBusyKey] = useState<string | null>(null);
+  /**
+   * Widget-asset binary field support by asset content type (#9197): loaded
+   * once per distinct asset type so the Layout upload action only appears
+   * when the asset actually has an image or file field.
+   */
+  const [assetBinaryFieldsByType, setAssetBinaryFieldsByType] = useState<
+    Record<string, WidgetAssetBinaryField[]>
+  >({});
+  const assetBinaryTypeCacheRef = useRef<
+    Record<string, WidgetAssetBinaryField[]>
+  >({});
+  const assetBinaryTypePendingRef = useRef<Set<string>>(new Set());
   /** Region targeted by the shared-asset content-browser picker (T020). */
   const [sharedAssetTargetRegion, setSharedAssetTargetRegion] = useState<string | null>(null);
   /** Shared Layout/Style save lock: both panels save through the same scoped override endpoint, so saves serialize (Codex P2). */
@@ -1658,6 +1690,17 @@ export function AssemblyHost({
     fieldPayload?.checkoutUser,
     checkoutEstablished,
   );
+  /**
+   * Page checkout owner when another user holds the page lock (#9197): the
+   * widget-asset upload action respects the page lock state as well as the
+   * asset item's own checkout owner.
+   */
+  const pageLockOwner = widgetAssetLockedByOther(
+    fieldPayload?.checkoutUser,
+    lockInfo?.currentUser,
+  )
+    ? (fieldPayload?.checkoutUser ?? "").trim()
+    : "";
 
   /** Unsaved Layout/Style override state (T014–T015), guarding unload + check-in. */
   const layoutOverridesDirty =
@@ -2130,6 +2173,58 @@ export function AssemblyHost({
       cancelled = true;
     };
   }, [contentId, pageOverrideContext, loadLayoutWidgets]);
+
+  /**
+   * Preloads binary-field support for each distinct widget-asset content
+   * type in Layout mode (#9197). A type that fails to load stays uncached and
+   * offers no upload action (fail closed); legacy wires without a type
+   * resolve lazily when the author opens the upload panel.
+   */
+  useEffect(() => {
+    if (
+      editorMode !== "layout" ||
+      contentId == null ||
+      pageOverrideContext == null
+    ) {
+      return;
+    }
+    const types = new Set<string>();
+    for (const region of pageRegions) {
+      for (const widget of region.widgets) {
+        const type = widgetAssetTypeOf(widget);
+        if (type) {
+          types.add(type);
+        }
+      }
+    }
+    for (const type of types) {
+      if (
+        Object.prototype.hasOwnProperty.call(
+          assetBinaryTypeCacheRef.current,
+          type,
+        ) ||
+        assetBinaryTypePendingRef.current.has(type)
+      ) {
+        continue;
+      }
+      assetBinaryTypePendingRef.current.add(type);
+      void loadType(type)
+        .then((detail) => {
+          const fields = widgetAssetBinaryFields(detail.fields ?? []);
+          assetBinaryTypeCacheRef.current = {
+            ...assetBinaryTypeCacheRef.current,
+            [type]: fields,
+          };
+          setAssetBinaryFieldsByType((prev) => ({ ...prev, [type]: fields }));
+        })
+        .catch(() => {
+          // Leave uncached; a later layout change may retry.
+        })
+        .finally(() => {
+          assetBinaryTypePendingRef.current.delete(type);
+        });
+    }
+  }, [editorMode, contentId, pageOverrideContext, pageRegions, loadType]);
 
   useEffect(() => {
     setWorkflowState(null);
@@ -3519,6 +3614,58 @@ export function AssemblyHost({
     }
   }
 
+  /**
+   * Resolves the inline binary upload target for one widget asset (#9197):
+   * the asset item id (wire id, or the existing widget-asset usage read when
+   * a local asset wire omits it), the content type's image/file fields
+   * (cached by type), and the asset checkout owner. Throws when the asset or
+   * its editor fields cannot be loaded; the panel surfaces that inline.
+   */
+  async function resolveWidgetAssetBinary(
+    widget: PageWidgetWire,
+  ): Promise<ResolvedWidgetAssetBinary> {
+    const widgetId = (widget.id ?? "").trim();
+    let assetId = widgetAssetIdOf(widget);
+    if (!assetId) {
+      if (contentId == null || !widgetId) {
+        throw new Error("Widget asset id unavailable");
+      }
+      const usage = await loadWidgetAssetUsage(contentId, widgetId);
+      assetId = (usage.assetId ?? "").trim();
+    }
+    if (!assetId) {
+      throw new Error("Widget asset id unavailable");
+    }
+    const payload = await loadFields(assetId);
+    const contentType = (payload.contentType ?? "").trim();
+    let binaryFields =
+      contentType !== ""
+        ? assetBinaryTypeCacheRef.current[contentType]
+        : undefined;
+    if (binaryFields == null && contentType !== "") {
+      const detail = await loadType(contentType);
+      const loaded = widgetAssetBinaryFields(detail.fields ?? []);
+      assetBinaryTypeCacheRef.current = {
+        ...assetBinaryTypeCacheRef.current,
+        [contentType]: loaded,
+      };
+      setAssetBinaryFieldsByType((prev) => ({ ...prev, [contentType]: loaded }));
+      binaryFields = loaded;
+    }
+    const checkoutUser =
+      (payload.checkoutUser ?? "").trim() || widgetAssetCheckoutUser(widget);
+    return {
+      assetId,
+      checkoutUser,
+      binaryFields: binaryFields ?? [],
+    };
+  }
+
+  /** Refreshes the canvas preview immediately after a binary upload (#9197). */
+  function handleWidgetAssetBinaryUploaded(): void {
+    setPreviewReloadTick((tick) => tick + 1);
+  }
+
   /** Usage/impact loader seam for the panel drawer (T019); the panel localizes failures. */
   async function handleLoadWidgetAssetUsage(
     _regionName: string,
@@ -4546,6 +4693,12 @@ export function AssemblyHost({
             ? `Assets/${pageOverrideContext.page.siteName.trim()}`
             : "Assets/shared"
         }
+        assetBinaryFieldsByType={assetBinaryFieldsByType}
+        currentUser={lockInfo?.currentUser ?? ""}
+        pageLockOwner={pageLockOwner}
+        onResolveWidgetAssetBinary={resolveWidgetAssetBinary}
+        onUploadWidgetAssetBinary={uploadWidgetAssetBinary}
+        onWidgetAssetBinaryUploaded={handleWidgetAssetBinaryUploaded}
       />
       ) : null}
       </div>
