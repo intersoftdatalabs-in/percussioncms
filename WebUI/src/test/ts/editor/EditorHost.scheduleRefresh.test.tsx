@@ -1,0 +1,369 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EditorHost } from "../../../main/ts/editor/EditorHost";
+import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
+
+/**
+ * Post-schedule workflow/checkout/revision refresh (#9212, parent #4530):
+ * {@code setitemdates} auto-approves schedulable items, so after a Set or
+ * Clear the host must refresh workflow transitions and merge the refreshed
+ * checkout owner + tip revision while preserving the unsaved draft, block
+ * Content saves until the refresh settles, and offer a retry on failure.
+ * Mirrors the AssemblyHost cases from #9196.
+ */
+
+const loadedFields: ItemEditorFields = {
+  contentId: "42",
+  contentType: "percPage",
+  name: "Home",
+  checkoutUser: "admin",
+  revision: 3,
+  fields: [
+    { name: "sys_title", value: "Home" },
+    { name: "displaytitle", value: "Welcome" },
+  ],
+};
+
+/** Server state after the auto-approve check-in: checked in, tip advanced. */
+const refreshedFields: ItemEditorFields = {
+  ...loadedFields,
+  checkoutUser: "",
+  revision: 5,
+  fields: [
+    { name: "sys_title", value: "Home" },
+    { name: "displaytitle", value: "Welcome" },
+  ],
+};
+
+const STORED = {
+  itemId: "42",
+  startDate: "09/18/2026 09:00 am",
+  endDate: "09/19/2026 10:00 am",
+  comments: "",
+};
+
+/**
+ * Stable-identity default seams: the host's load effect depends on these
+ * props, so inline arrows would rerun the load on every render and consume
+ * the per-test {@code mockResolvedValueOnce} chains. The checkout seam must
+ * resolve a lock held by the session user or {@code canEdit} stays false
+ * (no Save button / workflow panel renders).
+ */
+const stableCheckout = async () => ({
+  checkOutUser: "admin",
+  currentUser: "admin",
+});
+const stableLoadType = async () => ({
+  fields: [
+    { name: "sys_title", label: "Title", readOnly: false },
+    { name: "displaytitle", label: "Display title", readOnly: false },
+  ],
+});
+const stableLoadWorkflowChoices = async () => ({ choices: [] });
+
+function renderHost(extra: Partial<React.ComponentProps<typeof EditorHost>>) {
+  return render(
+    <MemoryRouter initialEntries={["/editor?contentId=42&mode=edit"]}>
+      <Routes>
+        <Route
+          path="/editor"
+          element={
+            <EditorHost
+              checkout={stableCheckout}
+              loadType={stableLoadType}
+              loadWorkflowChoices={stableLoadWorkflowChoices}
+              {...extra}
+            />
+          }
+        />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+async function openForm(): Promise<void> {
+  await waitFor(() => {
+    expect(screen.getByTestId("editor-form")).toBeTruthy();
+  });
+}
+
+function statefulSchedule() {
+  let stored = { ...STORED };
+  return {
+    loadScheduleDates: vi.fn(async () => ({ ...stored })),
+    saveScheduleDates: vi.fn(async (dates: typeof STORED) => {
+      stored = { ...dates };
+    }),
+  };
+}
+
+async function setScheduleViaDialog(): Promise<void> {
+  fireEvent.click(screen.getByTestId("editor-schedule"));
+  await waitFor(() => {
+    expect(screen.getByTestId("explorer-schedule-dialog")).toBeTruthy();
+  });
+  fireEvent.click(screen.getByTestId("explorer-schedule-save"));
+}
+
+async function clearScheduleViaDialog(): Promise<void> {
+  fireEvent.click(screen.getByTestId("editor-clear-schedule"));
+  await waitFor(() => {
+    expect(screen.getByTestId("editor-clear-schedule-confirm")).toBeTruthy();
+  });
+  fireEvent.click(screen.getByTestId("editor-clear-schedule-confirm"));
+}
+
+describe("EditorHost post-schedule refresh (#9212)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("refreshes workflow, checkout, and revision after Set and Clear while preserving the dirty draft", async () => {
+    const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
+    const loadTransitions = vi
+      .fn()
+      .mockResolvedValueOnce({ stateName: "Draft", transitionTriggers: ["Approve"] })
+      .mockResolvedValueOnce({ stateName: "Live", transitionTriggers: ["Unapprove"] })
+      .mockResolvedValue({ stateName: "Archived", transitionTriggers: [] });
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(loadedFields)
+      .mockResolvedValue(refreshedFields);
+    renderHost({ loadScheduleDates, saveScheduleDates, loadTransitions, loadFields });
+    await openForm();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-workflow-state").textContent).toContain(
+        "Draft",
+      );
+    });
+    expect(screen.getByTestId("editor-checkout-user").textContent).toContain(
+      "admin",
+    );
+    expect(screen.getByTestId("editor-revision").textContent).toContain("3");
+
+    fireEvent.change(screen.getByTestId("editor-field-sys_title"), {
+      target: { value: "Draft survives scheduling" },
+    });
+
+    // Set: setitemdates auto-approves and checks the item in server-side.
+    await setScheduleViaDialog();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-schedule-done")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-workflow-state").textContent).toContain(
+        "Live",
+      );
+    });
+    // The auto-approve checked the item in; the refresh re-checks it out to
+    // the session user (the transition-handler recovery), so the header lock
+    // is truthful and editing stays enabled on the new revision.
+    expect(screen.getByTestId("editor-checkout-user").textContent).toContain(
+      "admin",
+    );
+    expect(screen.getByTestId("editor-revision").textContent).toContain("5");
+    expect(
+      (screen.getByTestId("editor-field-sys_title") as HTMLInputElement).value,
+    ).toBe("Draft survives scheduling");
+
+    // Clear refreshes the same chrome again.
+    await clearScheduleViaDialog();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-clear-schedule-done")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-workflow-state").textContent).toContain(
+        "Archived",
+      );
+    });
+    expect(
+      (screen.getByTestId("editor-field-sys_title") as HTMLInputElement).value,
+    ).toBe("Draft survives scheduling");
+  });
+
+  it("merges the refreshed tip revision and rebases untouched fields so the next Content save uses the new token", async () => {
+    const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
+    const rebasedFields: ItemEditorFields = {
+      ...refreshedFields,
+      fields: [
+        { name: "sys_title", value: "Home" },
+        { name: "displaytitle", value: "Other author title" },
+      ],
+    };
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(loadedFields)
+      .mockResolvedValue(rebasedFields);
+    const saveFields = vi.fn((_id: string, payload: ItemEditorFields) =>
+      Promise.resolve({ ...payload, revision: 6 }),
+    );
+    renderHost({
+      loadScheduleDates,
+      saveScheduleDates,
+      loadFields,
+      saveFields,
+      loadTransitions: vi
+        .fn()
+        .mockResolvedValue({ stateName: "Draft", transitionTriggers: [] }),
+    });
+    await openForm();
+    fireEvent.change(screen.getByTestId("editor-field-sys_title"), {
+      target: { value: "Local edit" },
+    });
+
+    await setScheduleViaDialog();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-schedule-done")).toBeTruthy();
+    });
+    // Untouched field adopts the refreshed server value; local draft survives.
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-field-displaytitle") as HTMLInputElement)
+          .value,
+      ).toBe("Other author title");
+    });
+    expect(
+      (screen.getByTestId("editor-field-sys_title") as HTMLInputElement).value,
+    ).toBe("Local edit");
+
+    fireEvent.click(screen.getByTestId("editor-save"));
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalled();
+    });
+    const body = saveFields.mock.calls[0]?.[1] as ItemEditorFields;
+    expect(body.revision).toBe(5);
+    expect(body.fields.find((field) => field.name === "sys_title")?.value).toBe(
+      "Local edit",
+    );
+    expect(
+      body.fields.find((field) => field.name === "displaytitle")?.value,
+    ).toBe("Other author title");
+  });
+
+  it("keeps Content Save disabled until the post-schedule refresh settles", async () => {
+    let resolveRefreshFields: ((value: ItemEditorFields) => void) | null = null;
+    let resolveRefreshState:
+      | ((value: { stateName: string; transitionTriggers: string[] }) => void)
+      | null = null;
+    const loadTransitions = vi
+      .fn()
+      .mockResolvedValueOnce({ stateName: "Draft", transitionTriggers: [] })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRefreshState = resolve;
+          }),
+      );
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(loadedFields)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRefreshFields = resolve;
+          }),
+      );
+    const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
+    renderHost({ loadScheduleDates, saveScheduleDates, loadTransitions, loadFields });
+    await openForm();
+    fireEvent.change(screen.getByTestId("editor-field-sys_title"), {
+      target: { value: "Draft during refresh" },
+    });
+
+    await setScheduleViaDialog();
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-save") as HTMLButtonElement).disabled,
+      ).toBe(true);
+    });
+    expect(screen.queryByTestId("editor-schedule-done")).toBeNull();
+
+    await act(async () => {
+      resolveRefreshState?.({ stateName: "Live", transitionTriggers: [] });
+      resolveRefreshFields?.(refreshedFields);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-schedule-done")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-save") as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+    expect(
+      (screen.getByTestId("editor-field-sys_title") as HTMLInputElement).value,
+    ).toBe("Draft during refresh");
+  });
+
+  it("surfaces a failed post-schedule refresh and retries while keeping the draft", async () => {
+    const loadTransitions = vi
+      .fn()
+      .mockResolvedValueOnce({ stateName: "Draft", transitionTriggers: [] })
+      .mockRejectedValueOnce(new Error("transitions down"))
+      .mockResolvedValue({ stateName: "Live", transitionTriggers: [] });
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(loadedFields)
+      .mockRejectedValueOnce(new Error("fields down"))
+      .mockResolvedValue({ ...refreshedFields, revision: 7 });
+    const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
+    renderHost({ loadScheduleDates, saveScheduleDates, loadTransitions, loadFields });
+    await openForm();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-workflow-state").textContent).toContain(
+        "Draft",
+      );
+    });
+    fireEvent.change(screen.getByTestId("editor-field-sys_title"), {
+      target: { value: "Keep me" },
+    });
+
+    await setScheduleViaDialog();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-schedule-refresh-error")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("editor-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("editor-field-sys_title") as HTMLInputElement).value,
+    ).toBe("Keep me");
+
+    fireEvent.click(screen.getByTestId("editor-schedule-refresh-retry"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("editor-schedule-refresh-error")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-save") as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+    expect(screen.getByTestId("editor-workflow-state").textContent).toContain(
+      "Live",
+    );
+    expect(screen.getByTestId("editor-revision").textContent).toContain("7");
+    expect(
+      (screen.getByTestId("editor-field-sys_title") as HTMLInputElement).value,
+    ).toBe("Keep me");
+  });
+});

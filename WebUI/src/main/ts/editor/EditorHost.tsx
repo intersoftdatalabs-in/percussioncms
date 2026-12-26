@@ -2036,6 +2036,27 @@ export function EditorHost({
     string | null
   >(null);
   const [clearScheduleLoadError, setClearScheduleLoadError] = useState("");
+  /**
+   * Post-schedule state refresh (#9212, parent #4530): {@code setitemdates}
+   * auto-approves schedulable items, which can check the item in and advance
+   * its workflow state and tip revision
+   * ({@code PSItemService.setItemDates -> performApproveTransition}). True
+   * while that refresh is in flight; Content saves stay blocked until it
+   * settles so a stale revision token cannot be submitted.
+   */
+  const [postScheduleRefreshBusy, setPostScheduleRefreshBusy] = useState(false);
+  /** Post-schedule refresh failure; offers a draft-preserving retry (#9212). */
+  const [scheduleRefreshError, setScheduleRefreshError] = useState<string | null>(
+    null,
+  );
+  /**
+   * Active item id mirror for async schedule continuations (#9212): a
+   * response that lands after navigating to another item is dropped so it
+   * cannot reopen A's schedule dialog (or refresh B with A's state) over B.
+   * Mirrors the AssemblyHost guard from #9196.
+   */
+  const activeContentIdRef = useRef<string | null>(null);
+  activeContentIdRef.current = contentId != null ? String(contentId) : null;
   const [incrementalApproveOpen, setIncrementalApproveOpen] = useState(false);
   const [incrementalApproveBusy, setIncrementalApproveBusy] = useState(false);
   const [incrementalApproved, setIncrementalApproved] = useState(false);
@@ -2329,6 +2350,13 @@ export function EditorHost({
     // upload or clear a file the operator already discarded.
     setPendingFiles({});
     setPendingClears({});
+    // Post-schedule refresh session state belongs to the previous item
+    // (#9212): a late refresh for A must not block (or error-flag) saves on B,
+    // and a stuck busy flag from a guarded finally must not leak across items.
+    setPostScheduleRefreshBusy(false);
+    setScheduleRefreshError(null);
+    setScheduleSaving(false);
+    setClearScheduleSaving(false);
     // Managed-link browse/preview state belongs to the previous item too
     // (#8204): a leaked preview or open picker would describe the wrong item,
     // and an in-flight resolve must not land on the new one.
@@ -4355,7 +4383,16 @@ export function EditorHost({
    * is never a false success.
    */
   async function handleRetryStaleSave(): Promise<void> {
-    if (contentId == null || payload == null || !canEdit) {
+    // A stale-revision retry is still a fields PUT: it stays blocked while
+    // the post-schedule refresh is in flight or failed (#9212), so it can
+    // never submit the pre-refresh revision token.
+    if (
+      contentId == null ||
+      payload == null ||
+      !canEdit ||
+      postScheduleRefreshBusy ||
+      scheduleRefreshError != null
+    ) {
       return;
     }
     const stalePayload = payload;
@@ -4496,7 +4533,16 @@ export function EditorHost({
    * unsaved-changes dialog navigate only on true.
    */
   async function handleSave(): Promise<boolean> {
-    if (contentId == null || payload == null) {
+    // Blocked while the post-schedule workflow/revision refresh is in flight
+    // or failed (#9212): submitting now would PUT the stale revision token
+    // that the auto-approve check-in may have advanced, losing this draft
+    // on the 409 path. The schedule-refresh retry unblocks the save.
+    if (
+      contentId == null ||
+      payload == null ||
+      postScheduleRefreshBusy ||
+      scheduleRefreshError != null
+    ) {
       return false;
     }
     setSaving(true);
@@ -5399,6 +5445,177 @@ export function EditorHost({
     }
   }
 
+  /**
+   * Post-schedule state refresh (#9212, parent #4530; mirrors the AssemblyHost
+   * refresh from #9196): {@code setitemdates} auto-approves the item, which
+   * can check it in and advance its workflow state and tip revision
+   * ({@code PSItemService.setItemDates -> performApproveTransition}). Refresh
+   * workflow transitions, checkout owner and tip revision from the server,
+   * rebasing the draft onto the refreshed payload so untouched fields (and
+   * untouched child grids) adopt the server's newer values while local draft
+   * edits — text, schema-only rows, staged binaries, page-template choice —
+   * are preserved. The refreshed payload becomes the new dirty baseline, so
+   * preserved edits stay dirty against it. Failures leave a retry that keeps
+   * the draft, and Content saves stay blocked until the refresh settles
+   * (stale revision guard in {@code handleSave}).
+   */
+  async function refreshWorkflowAndCheckout(
+    itemId: string,
+    isCurrentItem: () => boolean,
+  ): Promise<boolean> {
+    setPostScheduleRefreshBusy(true);
+    try {
+      const [stateResult, fieldsResult] = await Promise.allSettled([
+        loadTransitions(itemId),
+        loadFields(itemId),
+      ]);
+      if (!isCurrentItem()) {
+        return false;
+      }
+      let ok = true;
+      if (stateResult.status === "fulfilled") {
+        const trans = stateResult.value;
+        setWorkflowTriggers(
+          uniqueTransitionTriggers(trans.transitionTriggers),
+        );
+        setWorkflowState(trans.stateName ?? "");
+        setServerCommentRequiredTriggers(
+          trans.commentRequiredTriggers == null
+            ? null
+            : uniqueTransitionTriggers(trans.commentRequiredTriggers),
+        );
+        setAssigneeRequiredTriggers(
+          uniqueTransitionTriggers(trans.assigneeRequiredTriggers),
+        );
+        if (trans.workflowId) {
+          setCurrentWorkflowId(trans.workflowId);
+        }
+        setWorkflowLoadErrorKey(null);
+        setWorkflowLoadErrorDetail("");
+      } else {
+        ok = false;
+        setWorkflowTriggers([]);
+        setWorkflowState("");
+        setServerCommentRequiredTriggers(null);
+        setAssigneeRequiredTriggers([]);
+        setWorkflowLoadErrorKey(EDITOR_MSG.WORKFLOW_LOAD_FAILED);
+        setWorkflowLoadErrorDetail(formatApiError(stateResult.reason, ""));
+      }
+      if (fieldsResult.status === "fulfilled") {
+        const refreshed = fieldsResult.value;
+        // Read the draft/baseline mirrors at settle time, not call time: an
+        // edit committed while the refresh was in flight must survive the
+        // rebase exactly like one made before the schedule save.
+        const snap = guardStateRef.current;
+        const baselineFields = snap.payloadFields ?? payload?.fields ?? [];
+        const currentDraft = snap.draft;
+        const editedNames = new Set<string>();
+        for (const field of baselineFields) {
+          if (
+            Object.prototype.hasOwnProperty.call(currentDraft, field.name) &&
+            currentDraft[field.name] !== fieldValueAsString(field.value)
+          ) {
+            editedNames.add(field.name);
+          }
+        }
+        // Schema-injected rows (rendered from the content-type schema but
+        // absent from the loaded fields) never appear in the baseline: a
+        // non-blank draft entry for such a name is an author edit and must
+        // be kept (same rule as the stale-revision retry, #7586).
+        const baselineNames = new Set(baselineFields.map((field) => field.name));
+        for (const [name, value] of Object.entries(currentDraft)) {
+          if (!baselineNames.has(name) && value !== "") {
+            editedNames.add(name);
+          }
+        }
+        const nextDraft: Record<string, string> = Object.fromEntries(
+          refreshed.fields.map((field) => [
+            field.name,
+            fieldValueAsString(field.value),
+          ]),
+        );
+        for (const name of editedNames) {
+          if (currentDraft[name] !== undefined) {
+            nextDraft[name] = currentDraft[name];
+          }
+        }
+        setDraft(nextDraft);
+        // An untouched child grid rebases onto the refreshed server grid;
+        // only a locally edited grid keeps its draft (same rule as #8202).
+        if (!childDraftIsDirty(snap.payloadChildTables, snap.childTables)) {
+          syncChildDraft(refreshed);
+        }
+        // The refreshed payload carries the new tip revision and checkout
+        // owner, so the header and the next fields PUT both stop using the
+        // pre-auto-approve tokens without discarding the draft above.
+        setPayload(refreshed);
+        const nextLock = refreshed.checkoutUser ?? "";
+        setLockUser(nextLock);
+        setRestLockUser(nextLock);
+        // The auto-approve check-in leaves the item checked out to nobody,
+        // which would flip {@code heldBySelf}/{@code canEdit} off and take
+        // the workflow panel and Save button with it. Re-check-out to self
+        // best-effort — the same recovery the transition handlers use after
+        // a check-in transition (see {@code handleTransition}) — so the
+        // refreshed Live state stays editable on the new revision. A failed
+        // re-check-out (e.g. another author grabbed the item) fails the
+        // refresh instead: the retry re-runs only these reads plus the
+        // check-out, never the schedule write.
+        if (!readOnly && nextLock.trim() === "") {
+          try {
+            const info = await checkout(itemId);
+            if (!isCurrentItem()) {
+              return false;
+            }
+            if (info) {
+              const nextRestLock = (info.checkOutUser ?? "").trim();
+              const nextSession = (info.currentUser ?? "").trim();
+              setRestLockUser(nextRestLock);
+              if (nextRestLock) {
+                setLockUser(nextRestLock);
+              }
+              if (nextSession) {
+                setSessionUser(nextSession);
+              }
+            }
+          } catch {
+            ok = false;
+          }
+        }
+      } else {
+        ok = false;
+      }
+      if (ok) {
+        setScheduleRefreshError(null);
+      } else {
+        setScheduleRefreshError(message(EDITOR_MSG.SCHEDULE_REFRESH_FAILED));
+      }
+      return ok;
+    } finally {
+      if (isCurrentItem()) {
+        setPostScheduleRefreshBusy(false);
+      }
+    }
+  }
+
+  /**
+   * Retries the post-schedule refresh for the active item (#9212). Re-runs
+   * only the workflow/fields reloads — never the schedule write — so a
+   * transient failure cannot double-apply dates, and the draft rebase in
+   * {@code refreshWorkflowAndCheckout} keeps local edits intact.
+   */
+  async function handleRetryScheduleRefresh(): Promise<void> {
+    if (contentId == null) {
+      return;
+    }
+    const itemId = String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
+    setWorkflowLoadErrorKey(null);
+    setWorkflowLoadErrorDetail("");
+    await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+  }
+
   async function handleOpenSchedule(): Promise<void> {
     if (contentId == null) {
       return;
@@ -5411,12 +5628,17 @@ export function EditorHost({
     if (!canPublishFromEditor(mode, kind)) {
       return;
     }
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
     setScheduleBusy(true);
     setScheduleDone(false);
     setScheduleLoadError("");
     setScheduleServerError(null);
     try {
       const dates = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
       setScheduleCurrent({
         itemId,
         startDate: dates.startDate ?? "",
@@ -5425,7 +5647,7 @@ export function EditorHost({
       });
       setScheduleOpen(true);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setScheduleOpen(false);
@@ -5434,24 +5656,41 @@ export function EditorHost({
           message(EDITOR_MSG.SCHEDULE_LOAD_FAILED),
       );
     } finally {
-      setScheduleBusy(false);
+      if (isCurrentItem()) {
+        setScheduleBusy(false);
+      }
     }
   }
 
   async function handleSaveSchedule(dates: ItemScheduleDates): Promise<void> {
+    const itemId =
+      dates.itemId?.trim() ||
+      (contentId != null ? String(contentId) : "");
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
     setScheduleSaving(true);
     setScheduleServerError(null);
     setScheduleDone(false);
     setScheduleLoadError("");
     try {
       await saveScheduleDates(dates);
+      if (!isCurrentItem()) {
+        return;
+      }
       setScheduleCurrent(dates);
       setScheduledTransitionsDates(dates);
       setScheduleOpen(false);
+      // The write may have auto-approved/checked-in the item (#9212): refresh
+      // workflow transitions, checkout owner and tip revision, rebasing the
+      // draft, before the done notice (and Content saves) resume.
+      await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+      if (!isCurrentItem()) {
+        return;
+      }
       setScheduleDone(true);
       setClearScheduleDone(false);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setScheduleDone(false);
@@ -5459,7 +5698,9 @@ export function EditorHost({
         editorScheduleFailureMessage(err) || message(EDITOR_MSG.SCHEDULE_FAILED),
       );
     } finally {
-      setScheduleSaving(false);
+      if (isCurrentItem()) {
+        setScheduleSaving(false);
+      }
     }
   }
 
@@ -5475,12 +5716,17 @@ export function EditorHost({
     if (!canPublishFromEditor(mode, kind)) {
       return;
     }
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
     setClearScheduleBusy(true);
     setClearScheduleDone(false);
     setClearScheduleLoadError("");
     setClearScheduleServerError(null);
     try {
       const dates = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
       setClearScheduleCurrent({
         itemId,
         startDate: dates.startDate ?? "",
@@ -5489,7 +5735,7 @@ export function EditorHost({
       });
       setClearScheduleOpen(true);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setClearScheduleOpen(false);
@@ -5498,7 +5744,9 @@ export function EditorHost({
           message(EDITOR_MSG.CLEAR_SCHEDULE_FAILED),
       );
     } finally {
-      setClearScheduleBusy(false);
+      if (isCurrentItem()) {
+        setClearScheduleBusy(false);
+      }
     }
   }
 
@@ -5507,13 +5755,21 @@ export function EditorHost({
       return;
     }
     const itemId = clearScheduleCurrent.itemId || String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
     setClearScheduleSaving(true);
     setClearScheduleServerError(null);
     setClearScheduleDone(false);
     setScheduleDone(false);
     try {
       await saveScheduleDates(clearedEditorScheduleDates(itemId));
+      if (!isCurrentItem()) {
+        return;
+      }
       const refreshed = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
       const next: ItemScheduleDates = {
         itemId,
         startDate: refreshed.startDate ?? "",
@@ -5529,9 +5785,15 @@ export function EditorHost({
       setScheduleCurrent(next);
       setScheduledTransitionsDates(next);
       setClearScheduleOpen(false);
+      // Same post-write refresh as Set (#9212): a clear can also auto-approve
+      // and advance workflow state/revision behind the dates payload.
+      await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+      if (!isCurrentItem()) {
+        return;
+      }
       setClearScheduleDone(true);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setClearScheduleDone(false);
@@ -5540,7 +5802,9 @@ export function EditorHost({
           message(EDITOR_MSG.CLEAR_SCHEDULE_FAILED),
       );
     } finally {
-      setClearScheduleSaving(false);
+      if (isCurrentItem()) {
+        setClearScheduleSaving(false);
+      }
     }
   }
 
@@ -7241,19 +7505,25 @@ export function EditorHost({
     if (contentId == null || !canViewScheduledTransitionsFromEditor(mode)) {
       return;
     }
+    const itemId = String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
     setScheduledTransitionsBusy(true);
     setScheduledTransitionsLoadErrorKey(null);
     setScheduledTransitionsLoadErrorDetail("");
     try {
-      const dates = await loadScheduleDates(String(contentId));
+      const dates = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
       setScheduledTransitionsDates({
-        itemId: String(contentId),
+        itemId,
         startDate: dates.startDate ?? "",
         endDate: dates.endDate ?? "",
         comments: dates.comments ?? "",
       });
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setScheduledTransitionsDates(null);
@@ -7267,7 +7537,9 @@ export function EditorHost({
         ),
       );
     } finally {
-      setScheduledTransitionsBusy(false);
+      if (isCurrentItem()) {
+        setScheduledTransitionsBusy(false);
+      }
     }
   }
 
@@ -7714,6 +7986,24 @@ export function EditorHost({
               {message(EDITOR_MSG.CLEAR_SCHEDULE_DONE)}
             </span>
           ) : null}
+          {scheduleRefreshError ? (
+            <span
+              className={styles.meta}
+              role="alert"
+              data-testid="editor-schedule-refresh-error"
+            >
+              {scheduleRefreshError}{" "}
+              <button
+                type="button"
+                className={styles.button}
+                data-testid="editor-schedule-refresh-retry"
+                disabled={postScheduleRefreshBusy}
+                onClick={() => void handleRetryScheduleRefresh()}
+              >
+                {message(EDITOR_MSG.LOAD_RETRY)}
+              </button>
+            </span>
+          ) : null}
           {incrementalApproved ? (
             <span className={styles.meta} data-testid="editor-incremental-approved">
               {message(EDITOR_MSG.APPROVE_INCREMENTAL_DONE)}
@@ -7780,7 +8070,13 @@ export function EditorHost({
               ref={saveButtonRef}
               className={`${styles.button} ${styles.buttonPrimary}`}
               data-testid="editor-save"
-              disabled={saving || loading || payload == null}
+              disabled={
+                saving ||
+                loading ||
+                payload == null ||
+                postScheduleRefreshBusy ||
+                scheduleRefreshError != null
+              }
               onClick={() => void handleSave()}
             >
               {message(saving ? EDITOR_MSG.SAVING : EDITOR_MSG.SAVE)}
@@ -7791,7 +8087,13 @@ export function EditorHost({
               type="button"
               className={styles.button}
               data-testid="editor-save-close"
-              disabled={saving || loading || payload == null}
+              disabled={
+                saving ||
+                loading ||
+                payload == null ||
+                postScheduleRefreshBusy ||
+                scheduleRefreshError != null
+              }
               onClick={() => void handleSaveAndClose()}
             >
               {message(saving ? EDITOR_MSG.SAVING : EDITOR_MSG.SAVE_AND_CLOSE)}
@@ -9423,7 +9725,13 @@ export function EditorHost({
                 loadErrorDetail={scheduledTransitionsLoadErrorDetail}
                 onRetryLoad={() => void loadScheduledTransitionsDates()}
                 canSet={mode === "edit"}
-                busy={scheduleBusy || scheduleSaving || clearScheduleBusy}
+                busy={
+                  scheduleBusy ||
+                  scheduleSaving ||
+                  clearScheduleBusy ||
+                  clearScheduleSaving ||
+                  postScheduleRefreshBusy
+                }
                 onSetSchedule={() => void handleOpenSchedule()}
                 onClearSchedule={() => void handleOpenClearSchedule()}
               />

@@ -203,6 +203,15 @@ inside, **Escape** or **Cancel** closes without sending, and a server
 failure stays in the dialog where the fix happens. HTTP **400**, **403**,
 and **409** stay in the workflow panel and do not change the state label.
 
+Saving or clearing a publish schedule (**Schedule** / **Clear schedule** in
+the header) can auto-approve the item on the server, advancing its workflow
+state and revision and checking it in. The editor refreshes the workflow
+panel, check-out owner, and revision after the write: untouched fields take
+the server's newer values, your unsaved edits stay in place, and the item is
+checked out to you again so you can keep editing. Save stays disabled while
+that refresh runs or if it fails; retry the refresh from the notice in the
+header to re-enable saving without losing your edits.
+
 ## Revisions
 
 The editor keeps the item's revisions one click away. You can:
