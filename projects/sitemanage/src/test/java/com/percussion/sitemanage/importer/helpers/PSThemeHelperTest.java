@@ -19,6 +19,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -26,6 +29,7 @@ import static org.mockito.Mockito.when;
 import com.percussion.sitemanage.data.PSSite;
 import com.percussion.sitemanage.data.PSSiteImportCtx;
 import com.percussion.sitemanage.error.PSSiteImportException;
+import com.percussion.sitemanage.importer.IPSSiteImportLogger;
 import com.percussion.sitemanage.importer.IPSSiteImportLogger.PSLogObjectType;
 import com.percussion.sitemanage.importer.PSSiteImportLogger;
 import com.percussion.sitemanage.importer.helpers.impl.PSThemeHelper;
@@ -136,10 +140,61 @@ class PSThemeHelperTest {
     var helper = new PSThemeHelper(themeService);
     helper.setThemesRootDirectory(themesRoot.toString());
 
-    // Rollback follows process() in the import lifecycle; process() is what sets the
-    // helper logger that deleteTheme() writes to before calling the theme service.
+    // Rollback follows process() in the import lifecycle in the happy path.
     PSSiteImportCtx context = newContext("example.com");
     helper.process(null, context);
+
+    helper.rollback(null, context);
+
+    verify(themeService).delete("example-com");
+  }
+
+  @Test
+  void rollbackWithoutPriorProcessStillDeletesTheme() throws Exception {
+    IPSThemeService themeService = mock(IPSThemeService.class);
+    var summary = new PSThemeSummary();
+    summary.setName("example-com");
+    var context = newContext("example.com");
+    context.setThemeSummary(summary);
+
+    // process() never ran on this helper instance, so its logger field is still null.
+    var helper = new PSThemeHelper(themeService);
+
+    helper.rollback(null, context);
+
+    verify(themeService).delete("example-com");
+    assertTrue(context.getLogger().getLog().contains("Delete new theme: example-com"));
+  }
+
+  @Test
+  void rollbackWithoutPriorProcessOrContextLoggerStillDeletesTheme() throws Exception {
+    IPSThemeService themeService = mock(IPSThemeService.class);
+    var summary = new PSThemeSummary();
+    summary.setName("example-com");
+    var context = new PSSiteImportCtx();
+    context.setThemeSummary(summary);
+
+    var helper = new PSThemeHelper(themeService);
+
+    helper.rollback(null, context);
+
+    verify(themeService).delete("example-com");
+  }
+
+  @Test
+  void rollbackDeletesThemeEvenWhenLoggerThrows() throws Exception {
+    IPSThemeService themeService = mock(IPSThemeService.class);
+    IPSSiteImportLogger throwingLogger = mock(IPSSiteImportLogger.class);
+    doThrow(new IllegalStateException("log failure"))
+        .when(throwingLogger)
+        .appendLogMessage(any(), anyString(), anyString());
+    var summary = new PSThemeSummary();
+    summary.setName("example-com");
+    var context = new PSSiteImportCtx();
+    context.setThemeSummary(summary);
+    context.setLogger(throwingLogger);
+
+    var helper = new PSThemeHelper(themeService);
 
     helper.rollback(null, context);
 
