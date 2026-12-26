@@ -318,6 +318,76 @@ class ConfigurationCatalogAdaptorTest {
   }
 
   @Test
+  void catalogCoversRemainingServerKeysWithAccurateMetadata9175() {
+    // #9175: the last 32 shipped server.properties keys, absent from the catalog at the
+    // #9119 baseline, pinned against the shipped values in system/config/server.properties.
+    // Columns: key, dataType, defaultValue, restartRequired, visibility.
+    List<ConfigurationCatalogEntry> all = adaptor(Map.of()).listEntries(null, null, null);
+    assertTrue(all.size() >= 133, "101 prior definitions + 32 remaining keys, was " + all.size());
+    String[][] expected =
+        {
+          {"inlineSearchUsesContentBrowser", "boolean", "true", "false", "ADMIN"},
+          {"pubLogArchiveLocation", "string", "", "true", "ADMIN"},
+          {"defaultActiveAssemblyMode", "integer", "1", "false", "ADMIN"},
+          {"notificationUrlTarget", "string", "activeAssembly", "false", "ADMIN"},
+          {"allowTrueInlineTemplates", "boolean", "false", "false", "ADMIN"},
+          {"catalogPageMax", "integer", "-1", "false", "ADMIN"},
+          {"importPageMax", "integer", "-1", "true", "ADMIN"},
+          {"importTimeOut", "integer", "30", "false", "ADMIN"},
+          {"assignmentTypeCalculationFilterCommunityRoles", "boolean", "false", "true", "ADMIN"},
+          {"CLOUD_LICENSES_URL", "string", "https://licensing.percussion.com", "false", "ADMIN"},
+          {"isWidgetBuilderActive", "boolean", "true", "false", "ADMIN"},
+          {"AUTO_MANAGE_LOCAL_PATHS", "boolean", "true", "false", "ADMIN"},
+          {"publishNonPageMetadata", "boolean", "true", "false", "ADMIN"},
+          {"clientSessionWarning", "integer", "5", "false", "ADMIN"},
+          {"useXMLAssemblerCache", "boolean", "false", "true", "DEVELOPER"},
+          {"imageThumbnailWidth", "integer", "50", "false", "DEVELOPER"},
+          {"cacheControlRequired", "boolean", "true", "true", "ADMIN"},
+          {"cacheControl", "string", "no-cache='Set-Cookie, Set-Cookie2',must-revalidate", "true",
+              "ADMIN"},
+          {"enableAuditLogging", "boolean", "true", "true", "ADMIN"},
+          {"auditLogConfigurationFile", "string", "perc-auditlog.properties", "true", "ADMIN"},
+          {"systemAuditLogRetentionDays", "integer", "365", "true", "ADMIN"},
+          {"systemAuditLogSeedIfEmpty", "boolean", "true", "true", "ADMIN"},
+          {"optimizePublishWithChecksum", "boolean", "false", "false", "ADMIN"},
+          {"brokenManagedLinkBehavior", "string", "deadLink", "false", "ADMIN"},
+          {"maxUsersAllowed", "integer", "0", "false", "ADMIN"},
+          {"secureKeyRotationTime", "integer", "0", "true", "ADMIN"},
+          {"noCacheTemplates", "list", "", "false", "DEVELOPER"},
+          {"MAX_SUMMARY_CACHE_SIZE", "integer", "10000", "true", "DEVELOPER"},
+          {"disableHTMLCleaningExtensions", "boolean", "false", "false", "ADMIN"},
+          {"allowLinksToOrphans", "boolean", "true", "false", "ADMIN"},
+          {"screenshotCommandLine", "string", "", "true", "DEVELOPER"},
+          {"allowExternalAvatarFetch", "boolean", "true", "true", "ADMIN"},
+        };
+    for (String[] row : expected) {
+      ConfigurationCatalogEntry entry = byKey(all, row[0]);
+      assertEquals(row[1], entry.getDataType(), row[0] + " dataType");
+      assertEquals(row[2], entry.getDefaultValue(), row[0] + " defaultValue");
+      assertEquals("server.properties", entry.getSourceFile(), row[0] + " sourceFile");
+      assertEquals(
+          Boolean.valueOf(row[3]), entry.getRestartRequired(), row[0] + " restartRequired");
+      assertEquals(row[4], entry.getVisibility(), row[0] + " visibility");
+      assertNotNull(entry.getCategory(), row[0] + " category");
+      assertFalse(entry.getSecret(), row[0] + " must not be secret");
+      assertFalse(entry.getReadOnly(), row[0] + " must be writable");
+    }
+    // Every shipped server.properties key is now cataloged: the 32 rows above are exactly
+    // the keys missing at the #9119 baseline. DEVELOPER tuning keys stay visible to
+    // Designer callers; ADMIN keys remain unprobeable (404 at the resource).
+    ConfigurationCatalogAdaptor designer = adaptor(Map.of(), false);
+    assertNotNull(designer.findEntryByKey("screenshotCommandLine"));
+    assertNotNull(designer.findEntryByKey("MAX_SUMMARY_CACHE_SIZE"));
+    assertNull(designer.findEntryByKey("cacheControl"));
+    assertNull(designer.findEntryByKey("enableAuditLogging"));
+    // Live values surface verbatim and flag modified-from-default for the new keys.
+    ConfigurationCatalogAdaptor live = adaptor(Map.of("importTimeOut", "60", "catalogPageMax", "25"));
+    assertEquals("60", live.findEntryByKey("importTimeOut").getCurrentValue());
+    assertTrue(live.findEntryByKey("importTimeOut").getModifiedFromDefault());
+    assertEquals("25", live.findEntryByKey("catalogPageMax").getCurrentValue());
+  }
+
+  @Test
   void designerOnlyCallerSeesOnlyDeveloperEntriesAndCannotProbeAdminKeys() {
     ConfigurationCatalogAdaptor designer = adaptor(Map.of("bindPort", "8080"), false);
     List<ConfigurationCatalogEntry> visible = designer.listEntries(null, null, null);
