@@ -28,6 +28,7 @@
 
 const { test, expect } = require("@playwright/test");
 const { BASE_URL } = require("./helpers/auth");
+const { proofScreenshot } = require("./helpers/proof-shot");
 
 test.describe("MFA setup page placeholder catalog @auth @mfa", () => {
   test("renders the localized numeric code placeholder (#9203)", async ({
@@ -119,6 +120,8 @@ test.describe("MFA setup page placeholder catalog @auth @mfa", () => {
       return keys.map((key) => Object.prototype.hasOwnProperty.call(map, key));
     }, catalogKeys);
     expect(catalogPresence).toEqual(catalogKeys.map(() => true));
+    await page.getByTestId("perc-auth-mfa-setup-code").scrollIntoViewIfNeeded();
+    await proofScreenshot(page, "issue-9203-mfa-setup-placeholder.png");
     expect(pageErrors, `page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     expect(consoleErrors, `console errors: ${consoleErrors.join(" | ")}`).toEqual([]);
   });
