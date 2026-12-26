@@ -733,6 +733,32 @@ describe("SsoIdpSection", () => {
     ]);
   });
 
+  it("omits the SLO binding when the optional SLO URL is cleared (#9219 round 3)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleSamlConfig(),
+        ssoServiceBinding: "post",
+        sloServiceBinding: "post",
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    // Clear the optional SLO endpoint: its stale imported binding must not be submitted.
+    fireEvent.change(screen.getByTestId("sso-idp-slo-url"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.sloServiceUrl).toBeUndefined();
+    expect(payload.sloServiceBinding).toBeUndefined();
+    // The SSO binding is still honoured while its (required) URL remains.
+    expect(payload.ssoServiceUrl).toBe("https://idp.example.com/saml/sso");
+    expect(payload.ssoServiceBinding).toBe("post");
+  });
+
   it("imports IdP metadata XML and repopulates the edited form (#9193)", async () => {
     vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
     const imported: SsoIdpConfig = {

@@ -290,10 +290,14 @@ export const SsoIdpSection: React.FC = () => {
       entityId: isOidc ? undefined : cleanOptional(form.entityId),
       ssoServiceUrl: isOidc ? undefined : cleanOptional(form.ssoServiceUrl),
       // Metadata-derived bindings (#9219 follow-up): preserved through edits so a later save
-      // does not drop the binding recorded for the stored endpoint Locations.
-      ssoServiceBinding: isOidc ? undefined : form.ssoServiceBinding,
+      // does not drop the binding recorded for the stored endpoint Locations — but only while
+      // the endpoint URL remains. Clearing the optional SLO URL must omit its stale binding,
+      // otherwise the server rejects binding-without-URL and the endpoint cannot be removed.
+      ssoServiceBinding:
+        isOidc || !cleanOptional(form.ssoServiceUrl) ? undefined : form.ssoServiceBinding,
       sloServiceUrl: isOidc ? undefined : cleanOptional(form.sloServiceUrl),
-      sloServiceBinding: isOidc ? undefined : form.sloServiceBinding,
+      sloServiceBinding:
+        isOidc || !cleanOptional(form.sloServiceUrl) ? undefined : form.sloServiceBinding,
       idpCertificate: isOidc ? undefined : cleanOptional(form.idpCertificate),
       idpCertificates: isOidc
         ? undefined

@@ -1221,6 +1221,39 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void samlBindingWithoutUrlIsTreatedAsAbsentOnSave() {
+    // #9219 round 3: clearing the optional SLO URL (stale binding still supplied) must be
+    // accepted and drop the binding, so the endpoint can be removed through the UI/API.
+    SsoIdpConfig body = samlBody();
+    body.setSsoServiceBinding("post");
+    body.setSloServiceBinding("post");
+    SsoIdpConfig stored = adaptor.saveConfig("adfs", body);
+    assertEquals("post", stored.getSsoServiceBinding());
+    assertNull(stored.getSloServiceUrl());
+    assertNull(stored.getSloServiceBinding());
+    assertEquals(Boolean.TRUE, adaptor.testConfig("adfs").getValid());
+
+    // An unsupported binding value is still rejected, with or without its URL.
+    SsoIdpConfig invalidWithoutUrl = samlBody();
+    invalidWithoutUrl.setSloServiceBinding("soap");
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", invalidWithoutUrl));
+    SsoIdpConfig invalidWithUrl = samlBody();
+    invalidWithUrl.setSloServiceUrl("https://idp.example.com/saml/slo");
+    invalidWithUrl.setSloServiceBinding("soap");
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", invalidWithUrl));
+
+    // A blank (required) SSO URL is still rejected for the missing URL itself.
+    SsoIdpConfig noSsoUrl = samlBody();
+    noSsoUrl.setSsoServiceUrl(null);
+    noSsoUrl.setSsoServiceBinding("post");
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", noSsoUrl));
+    assertTrue(ex.getMessage().contains("ssoServiceUrl"), ex.getMessage());
+  }
+
+  @Test
   void metadataImportRejectsXxeInvalidDocumentsAndWrongProviderType() throws Exception {
     adaptor.saveConfig("adfs", samlBody());
     adaptor.saveConfig("okta", oidcBody());

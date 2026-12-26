@@ -488,6 +488,15 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   }
 
   private StoredIdp samlCandidate(String key, SsoIdpConfig body, EffectiveSecrets secrets) {
+    // A binding without its endpoint URL is treated as absent (#9219 round 3): clearing the
+    // optional SLO URL in the admin UI (or an API client sending only a stale binding) must
+    // remove the endpoint, not be rejected. The binding value is still validated first, so an
+    // unsupported binding value remains a 400 via cleanSamlBinding, with or without its URL.
+    String entityId = cleanText(body.getEntityId(), "entityId", MAX_TEXT_LENGTH, null);
+    String ssoServiceUrl = cleanUrl(body.getSsoServiceUrl(), "ssoServiceUrl");
+    String ssoServiceBinding = cleanSamlBinding(body.getSsoServiceBinding(), "ssoServiceBinding");
+    String sloServiceUrl = cleanUrl(body.getSloServiceUrl(), "sloServiceUrl");
+    String sloServiceBinding = cleanSamlBinding(body.getSloServiceBinding(), "sloServiceBinding");
     return new StoredIdp(
         cleanDisplayName(body, key),
         body.getType(),
@@ -506,11 +515,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         null,
         null,
         null,
-        cleanText(body.getEntityId(), "entityId", MAX_TEXT_LENGTH, null),
-        cleanUrl(body.getSsoServiceUrl(), "ssoServiceUrl"),
-        cleanSamlBinding(body.getSsoServiceBinding(), "ssoServiceBinding"),
-        cleanUrl(body.getSloServiceUrl(), "sloServiceUrl"),
-        cleanSamlBinding(body.getSloServiceBinding(), "sloServiceBinding"),
+        entityId,
+        ssoServiceUrl,
+        ssoServiceUrl == null ? null : ssoServiceBinding,
+        sloServiceUrl,
+        sloServiceUrl == null ? null : sloServiceBinding,
         cleanText(body.getIdpCertificate(), "idpCertificate", MAX_CERT_LENGTH, null),
         cleanIdpCertificates(body.getIdpCertificates()),
         cleanText(body.getSigningCertificate(), "signingCertificate", MAX_CERT_LENGTH, null),
@@ -1030,14 +1039,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     if (StringUtils.isBlank(stored.ssoServiceUrl())) {
       problems.add("SAML ssoServiceUrl (IdP SingleSignOnService) is required");
     }
-    if (StringUtils.isNotBlank(stored.ssoServiceBinding())
-        && StringUtils.isBlank(stored.ssoServiceUrl())) {
-      problems.add("SAML ssoServiceBinding requires ssoServiceUrl");
-    }
-    if (StringUtils.isNotBlank(stored.sloServiceBinding())
-        && StringUtils.isBlank(stored.sloServiceUrl())) {
-      problems.add("SAML sloServiceBinding requires sloServiceUrl");
-    }
+    // A binding without its endpoint URL is treated as absent, not a problem (#9219 round 3):
+    // a blank SSO URL is already reported above, and a blank SLO URL means local-only logout
+    // at runtime. Save drops such bindings in samlCandidate; this keeps testConfig tolerant
+    // of legacy stored entries that still carry a stale binding.
     if (stored.effectiveIdpCertificates().isEmpty()) {
       problems.add("SAML idpCertificate is required");
     }
