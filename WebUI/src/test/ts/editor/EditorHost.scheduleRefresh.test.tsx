@@ -741,4 +741,62 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
     });
     expect(checkout).toHaveBeenCalledTimes(1);
   });
+
+  it("preserves an unsaved template choice when the fallback lookup fails after scheduling", async () => {
+    const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(loadedFields)
+      .mockResolvedValue(refreshedFields);
+    const loadTemplates = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { id: "t1", name: "t1" },
+        { id: "t2", name: "t2" },
+      ])
+      .mockRejectedValue(new Error("templates down"));
+    renderHost({
+      loadScheduleDates,
+      saveScheduleDates,
+      loadFields,
+      loadTransitions: vi
+        .fn()
+        .mockResolvedValue({ stateName: "Draft", transitionTriggers: [] }),
+      // No allowedTemplates on the type: choices come from the folder
+      // fallback lookup (loadItemLocation + loadTemplates).
+      loadType: vi.fn().mockResolvedValue({
+        fields: [
+          { name: "sys_title", label: "Title", readOnly: false },
+          { name: "displaytitle", label: "Display title", readOnly: false },
+        ],
+      }),
+      loadItemLocation: vi.fn().mockResolvedValue({ path: "//Folders/Lab/Home" }),
+      loadTemplates,
+    });
+    await openForm();
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-page-template") as HTMLSelectElement).value,
+      ).toBe("t1");
+    });
+    fireEvent.change(screen.getByTestId("editor-page-template"), {
+      target: { value: "t2" },
+    });
+
+    await setScheduleViaDialog();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-schedule-done")).toBeTruthy();
+    });
+    // The payload swap retriggered the fallback lookup, which failed; the
+    // preserved t2 choice (and its choices) must survive.
+    await waitFor(() => {
+      expect(loadTemplates).toHaveBeenCalledTimes(2);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(
+      (screen.getByTestId("editor-page-template") as HTMLSelectElement).value,
+    ).toBe("t2");
+  });
 });

@@ -2658,7 +2658,12 @@ export function EditorHost({
         folder = "";
       }
       if (!folder.trim()) {
-        if (!cancelled) {
+        if (!cancelled && pageTemplatePreserveRef.current) {
+          // Post-schedule refresh (#9212 Codex P2 round 4): a failed/empty
+          // fallback lookup after the payload swap must not discard the
+          // preserved unsaved choice, its choices, or its baseline.
+          pageTemplatePreserveRef.current = false;
+        } else if (!cancelled) {
           setPageTemplateChoices([]);
           setPageTemplateId("");
           setPageTemplateBaseline("");
@@ -2683,7 +2688,11 @@ export function EditorHost({
           setPageTemplateBaseline(selected);
         }
       } catch {
-        if (!cancelled) {
+        if (!cancelled && pageTemplatePreserveRef.current) {
+          // Same preserve rule as the empty-folder branch above (#9212
+          // Codex P2 round 4): keep choices/selection/baseline untouched.
+          pageTemplatePreserveRef.current = false;
+        } else if (!cancelled) {
           setPageTemplateChoices([]);
           setPageTemplateId("");
           setPageTemplateBaseline("");
