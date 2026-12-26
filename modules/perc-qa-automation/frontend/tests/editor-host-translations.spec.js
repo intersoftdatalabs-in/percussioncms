@@ -152,7 +152,10 @@ async function stubApis(page, { variantsStatus = 200, createStatus = 200 } = {})
   // Hermetic host chrome for the #6386 locale-readout test is registered
   // locally in that test, below, so this shared helper stays merge-compatible
   // with the #6442 quiet-stubs slice above.
-  await page.route("**/services/locales", (route) => {
+  // Target locales load as GET /services/locales?contentUsableOnly=true
+  // (#6387); allow the query string in the anchored Playwright glob so this
+  // stub (not the live cell catalog) answers the create form (#8781).
+  await page.route("**/services/locales**", (route) => {
     if (route.request().method() !== "GET") {
       return route.continue();
     }
