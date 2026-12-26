@@ -21,6 +21,7 @@ import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
@@ -793,74 +794,102 @@ final class ConfigurationCatalog {
     throw invalid(key, "must be true, false, yes, or no");
   }
 
+  /**
+   * Table-driven enum domain for {@link #validateEnum}: the accepted values, the exact rejection
+   * message, whether an empty — unset — value is permitted, and the matching semantics to
+   * preserve per key. Most keys were matched case-insensitively ({@code equalsIgnoreCase});
+   * {@code auth.mfa.mode} and {@code auth.webauthn.userVerification} were matched by
+   * {@code toLowerCase(Locale.ROOT)} equality, and their consumers ({@code PSAuthPolicyService},
+   * WebAuthn settings) read the persisted value the same way with an exact-token switch — so
+   * those two keys keep lowercase matching ({@code lowercaseRootMatch}) rather than
+   * {@code equalsIgnoreCase}, which would accept Unicode lookalikes (e.g. dotless ı for i) that
+   * the consumers then silently treat as unset/default. Keys absent from {@link #ENUM_RULES} are
+   * free-form strings with no enum constraint beyond line-break rejection. Table-driving (#9167)
+   * replaces the former per-key branch ladder in {@code validateEnum} (cognitive 27 / cyclomatic
+   * 24) with a single lookup; allowed values and messages are unchanged.
+   */
+  private record EnumRule(
+      Set<String> allowedValues, String message, boolean allowEmpty, boolean lowercaseRootMatch) {}
+
+  private static final Map<String, EnumRule> ENUM_RULES =
+      Map.ofEntries(
+          Map.entry(
+              "logTo", new EnumRule(Set.of("FILE", "DBMS"), "must be FILE or DBMS", false, false)),
+          Map.entry(
+              "proxyScheme",
+              new EnumRule(Set.of("http", "https"), "must be http or https", false, false)),
+          // Unset (empty) is the shipped state when no fronting proxy is used.
+          Map.entry(
+              "proxyProtocol",
+              new EnumRule(
+                  Set.of("http", "https"),
+                  "must be http or https, or empty when not behind a proxy",
+                  true,
+                  false)),
+          Map.entry(
+              "sameSiteCookieMode",
+              new EnumRule(
+                  Set.of("None", "Strict", "Lax"), "must be None, Strict, or Lax", false, false)),
+          Map.entry(
+              "auth.mfa.mode",
+              new EnumRule(
+                  Set.of("off", "disabled", "optional", "cohort", "required"),
+                  "must be off, disabled, optional, cohort, or required",
+                  false,
+                  true)),
+          Map.entry(
+              "auth.webauthn.userVerification",
+              new EnumRule(
+                  Set.of("required", "preferred", "discouraged"),
+                  "must be required, preferred, or discouraged",
+                  false,
+                  true)),
+          Map.entry(
+              "xFrameOptions",
+              new EnumRule(
+                  Set.of("DENY", "SAMEORIGIN"), "must be DENY or SAMEORIGIN", false, false)),
+          Map.entry(
+              "xContentTypeOptions",
+              new EnumRule(Set.of("nosniff"), "must be nosniff", false, false)),
+          Map.entry(
+              "loginAutoComplete",
+              new EnumRule(Set.of("on", "off"), "must be on or off", false, false)),
+          // Blank defers to the consumer default (actionPanel); see PSActionPanelServlet.TargetType.
+          Map.entry(
+              "notificationUrlTarget",
+              new EnumRule(
+                  Set.of("actionPanel", "activeAssembly"),
+                  "must be actionPanel or activeAssembly, or empty for the default",
+                  true,
+                  false)),
+          Map.entry(
+              "brokenManagedLinkBehavior",
+              new EnumRule(
+                  Set.of("deadLink", "removeLink", "leaveLink"),
+                  "must be deadLink, removeLink, or leaveLink",
+                  false,
+                  false)));
+
   private static void validateEnum(String key, String value) {
-    switch (key) {
-      case "logTo" -> {
-        if (!value.equalsIgnoreCase("FILE") && !value.equalsIgnoreCase("DBMS")) {
-          throw invalid(key, "must be FILE or DBMS");
-        }
-      }
-      case "proxyScheme" -> {
-        if (!value.equalsIgnoreCase("http") && !value.equalsIgnoreCase("https")) {
-          throw invalid(key, "must be http or https");
-        }
-      }
-      case "proxyProtocol" -> {
-        // Unset (empty) is the shipped state when no fronting proxy is used.
-        if (!value.isEmpty() && !value.equalsIgnoreCase("http") && !value.equalsIgnoreCase("https")) {
-          throw invalid(key, "must be http or https, or empty when not behind a proxy");
-        }
-      }
-      case "sameSiteCookieMode" -> {
-        if (!value.equalsIgnoreCase("None") && !value.equalsIgnoreCase("Strict")
-            && !value.equalsIgnoreCase("Lax")) {
-          throw invalid(key, "must be None, Strict, or Lax");
-        }
-      }
-      case "auth.mfa.mode" -> {
-        String lower = value.toLowerCase(Locale.ROOT);
-        if (!lower.equals("off") && !lower.equals("disabled") && !lower.equals("optional")
-            && !lower.equals("cohort") && !lower.equals("required")) {
-          throw invalid(key, "must be off, disabled, optional, cohort, or required");
-        }
-      }
-      case "auth.webauthn.userVerification" -> {
-        String lower = value.toLowerCase(Locale.ROOT);
-        if (!lower.equals("required") && !lower.equals("preferred") && !lower.equals("discouraged")) {
-          throw invalid(key, "must be required, preferred, or discouraged");
-        }
-      }
-      case "xFrameOptions" -> {
-        if (!value.equalsIgnoreCase("DENY") && !value.equalsIgnoreCase("SAMEORIGIN")) {
-          throw invalid(key, "must be DENY or SAMEORIGIN");
-        }
-      }
-      case "xContentTypeOptions" -> {
-        if (!value.equalsIgnoreCase("nosniff")) {
-          throw invalid(key, "must be nosniff");
-        }
-      }
-      case "loginAutoComplete" -> {
-        if (!value.equalsIgnoreCase("on") && !value.equalsIgnoreCase("off")) {
-          throw invalid(key, "must be on or off");
-        }
-      }
-      case "notificationUrlTarget" -> {
-        // Blank defers to the consumer default (actionPanel); see PSActionPanelServlet.TargetType.
-        if (!value.isEmpty() && !value.equalsIgnoreCase("actionPanel")
-            && !value.equalsIgnoreCase("activeAssembly")) {
-          throw invalid(key, "must be actionPanel or activeAssembly, or empty for the default");
-        }
-      }
-      case "brokenManagedLinkBehavior" -> {
-        if (!value.equalsIgnoreCase("deadLink") && !value.equalsIgnoreCase("removeLink")
-            && !value.equalsIgnoreCase("leaveLink")) {
-          throw invalid(key, "must be deadLink, removeLink, or leaveLink");
-        }
-      }
-      default -> {
-        // Free-form string keys: no enum constraint beyond line-break rejection.
-      }
+    EnumRule rule = ENUM_RULES.get(key);
+    if (rule == null) {
+      // Free-form string keys: no enum constraint beyond line-break rejection.
+      return;
+    }
+    if (rule.allowEmpty() && value.isEmpty()) {
+      return;
+    }
+    boolean allowed;
+    if (rule.lowercaseRootMatch()) {
+      String lower = value.toLowerCase(Locale.ROOT);
+      allowed = rule.allowedValues().stream().anyMatch(lower::equals);
+    } else {
+      allowed =
+          rule.allowedValues().stream()
+              .anyMatch(allowedValue -> allowedValue.equalsIgnoreCase(value));
+    }
+    if (!allowed) {
+      throw invalid(key, rule.message());
     }
   }
 
