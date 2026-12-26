@@ -4071,6 +4071,7 @@ export function AssemblyHost({
               scheduleBusy ||
               scheduleSaving ||
               clearScheduleBusy ||
+              clearScheduleSaving ||
               postScheduleRefreshBusy ||
               savingFields ||
               savingPageOverrides
