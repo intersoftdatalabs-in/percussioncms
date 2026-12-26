@@ -1138,92 +1138,122 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     const choices = ["25", "30", "35"].filter((v) => v !== initial);
     const [firstEdited, secondEdited] = choices;
 
-    await page.getByTestId("config-edit-input").fill(firstEdited);
-    await page.getByTestId("config-save-button").click();
-    await expect(page.getByTestId("config-detail-current")).toContainText(firstEdited, {
-      timeout: 20_000,
-    });
+    try {
+      await page.getByTestId("config-edit-input").fill(firstEdited);
+      await page.getByTestId("config-save-button").click();
+      await expect(page.getByTestId("config-detail-current")).toContainText(firstEdited, {
+        timeout: 20_000,
+      });
 
-    await page.getByTestId("config-edit-input").fill(secondEdited);
-    await page.getByTestId("config-save-button").click();
-    await expect(page.getByTestId("config-detail-current")).toContainText(secondEdited, {
-      timeout: 20_000,
-    });
+      await page.getByTestId("config-edit-input").fill(secondEdited);
+      await page.getByTestId("config-save-button").click();
+      await expect(page.getByTestId("config-detail-current")).toContainText(secondEdited, {
+        timeout: 20_000,
+      });
 
-    await page.getByTestId("config-history-button").click();
-    await expect(page.getByTestId("config-history-table")).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId("config-history-table")).toContainText(initial);
-    await expect(page.getByTestId("config-history-table")).toContainText(firstEdited);
+      await page.getByTestId("config-history-button").click();
+      await expect(page.getByTestId("config-history-table")).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByTestId("config-history-table")).toContainText(initial);
+      await expect(page.getByTestId("config-history-table")).toContainText(firstEdited);
 
-    // Identify the pre-first-edit snapshot through the masked history API itself.
-    const debug = await page.evaluate(
-      async ({ baseUrl, initialValue }) => {
-        const meta = (name) =>
-          document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
-        const token =
-          (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
-        const headers = { Accept: "application/json" };
-        if (token) {
-          headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
-        }
-        const response = await fetch(
-          `${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay/history`,
-          { headers },
-        );
-        const body = JSON.parse(await response.text());
-        const findEntries = (payload) => {
-          if (Array.isArray(payload)) {
-            return payload;
+      // Identify the pre-first-edit snapshot through the masked history API itself.
+      const debug = await page.evaluate(
+        async ({ baseUrl, initialValue }) => {
+          const meta = (name) =>
+            document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+          const token =
+            (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+          const headers = { Accept: "application/json" };
+          if (token) {
+            headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
           }
-          if (payload && typeof payload === "object") {
-            for (const value of Object.values(payload)) {
-              if (Array.isArray(value)) {
-                return value;
+          const response = await fetch(
+            `${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay/history`,
+            { headers },
+          );
+          const body = JSON.parse(await response.text());
+          const findEntries = (payload) => {
+            if (Array.isArray(payload)) {
+              return payload;
+            }
+            if (payload && typeof payload === "object") {
+              for (const value of Object.values(payload)) {
+                if (Array.isArray(value)) {
+                  return value;
+                }
+              }
+              const single =
+                payload.ConfigurationCatalogHistoryEntry ||
+                payload.configurationCatalogHistoryEntry;
+              if (single && typeof single === "object") {
+                return [single];
               }
             }
-            const single =
-              payload.ConfigurationCatalogHistoryEntry ||
-              payload.configurationCatalogHistoryEntry;
-            if (single && typeof single === "object") {
-              return [single];
+            return [];
+          };
+          const entries = findEntries(body);
+          return {
+            status: response.status,
+            keys:
+              body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [],
+            backupValues: entries.map((e) => String(e.backupValue)),
+            target:
+              entries.find((e) => String(e.backupValue) === initialValue) || null,
+          };
+        },
+        { baseUrl: BASE_URL, initialValue: initial },
+      );
+      expect(debug.status, JSON.stringify(debug)).toBe(200);
+      const target = debug.target;
+      expect(target?.backupId, "a snapshot holding the initial value must exist").toBeTruthy();
+
+      await page.getByTestId(`config-history-rollback-${target.backupId}`).click();
+      await expect(page.getByTestId("config-detail-current")).toContainText(initial, {
+        timeout: 20_000,
+      });
+      // The refreshed history proves the safety backup: the pre-rollback value is now
+      // itself a restorable snapshot.
+      await expect(page.getByTestId("config-history-table")).toContainText(secondEdited, {
+        timeout: 20_000,
+      });
+
+      await page.screenshot({
+        path: path.join(
+          __dirname,
+          "..",
+          "test-results",
+          "live-proof-9121-config-history.png",
+        ),
+      });
+    } finally {
+      // Failure-safe restore (#9121 review): any assertion/request failure above
+      // must not leave responseCloseDelay changed on the shared QA cell. Restore
+      // the captured initial value via the typed-write API, best-effort, so the
+      // original failure (if any) still surfaces instead of being masked here.
+      try {
+        await page.evaluate(
+          async ({ baseUrl, initialValue }) => {
+            const meta = (name) =>
+              document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+            const token =
+              (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+            const headers = { Accept: "application/json", "Content-Type": "application/json" };
+            if (token) {
+              headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
             }
-          }
-          return [];
-        };
-        const entries = findEntries(body);
-        return {
-          status: response.status,
-          keys:
-            body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [],
-          backupValues: entries.map((e) => String(e.backupValue)),
-          target:
-            entries.find((e) => String(e.backupValue) === initialValue) || null,
-        };
-      },
-      { baseUrl: BASE_URL, initialValue: initial },
-    );
-    expect(debug.status, JSON.stringify(debug)).toBe(200);
-    const target = debug.target;
-    expect(target?.backupId, "a snapshot holding the initial value must exist").toBeTruthy();
-
-    await page.getByTestId(`config-history-rollback-${target.backupId}`).click();
-    await expect(page.getByTestId("config-detail-current")).toContainText(initial, {
-      timeout: 20_000,
-    });
-    // The refreshed history proves the safety backup: the pre-rollback value is now
-    // itself a restorable snapshot.
-    await expect(page.getByTestId("config-history-table")).toContainText(secondEdited, {
-      timeout: 20_000,
-    });
-
-    await page.screenshot({
-      path: path.join(
-        __dirname,
-        "..",
-        "test-results",
-        "live-proof-9121-config-history.png",
-      ),
-    });
+            await fetch(`${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay`, {
+              method: "PUT",
+              headers,
+              body: JSON.stringify({ ConfigurationValueUpdate: { value: initialValue } }),
+            });
+          },
+          { baseUrl: BASE_URL, initialValue: initial },
+        );
+      } catch {
+        // Best-effort cleanup only: swallow restore failures so the original
+        // test outcome (pass or failure) is never masked by this finally block.
+      }
+    }
   });
 
   test("history diffs for secret entries render masked only (#9121)", async ({ page }) => {

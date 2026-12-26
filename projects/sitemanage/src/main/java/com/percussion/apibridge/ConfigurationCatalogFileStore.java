@@ -82,7 +82,11 @@ final class ConfigurationCatalogFileStore {
     String stamp = BACKUP_STAMP.format(Instant.now(clock));
     Path backup = parent.resolve(target.getFileName() + BACKUP_INFIX + stamp);
     Files.copy(target, backup, StandardCopyOption.REPLACE_EXISTING);
-    pruneBackups(target);
+    // Exclude the just-created backup from pruning (#9121): if 20+ existing
+    // backups sort after its stamp (server clock was ahead, then corrected
+    // back), a plain newest-first prune would delete this recovery backup —
+    // the caller's restore-on-failure snapshot — and return a nonexistent path.
+    pruneBackups(target, backup);
     return backup;
   }
 
@@ -196,12 +200,34 @@ final class ConfigurationCatalogFileStore {
    * never fail the write that triggered it.
    */
   static void pruneBackups(Path target) throws IOException {
+    pruneBackups(target, null);
+  }
+
+  /**
+   * {@link #pruneBackups(Path)} variant that always retains {@code preserve} (when non-null) in
+   * addition to the newest backups by name order, keeping retention bounded at {@link
+   * #MAX_BACKUPS_PER_SOURCE} total. {@link #backup(Path, Clock)} passes its just-created backup so
+   * pruning can never delete the recovery snapshot it is about to return, even when the new
+   * backup's stamp sorts oldest because the server clock was corrected backwards (#9121).
+   */
+  private static void pruneBackups(Path target, Path preserve) throws IOException {
     List<Path> backups = listBackups(target);
     if (backups.size() <= MAX_BACKUPS_PER_SOURCE) {
       return;
     }
-    for (int i = MAX_BACKUPS_PER_SOURCE; i < backups.size(); i++) {
-      Path stale = backups.get(i);
+    Path preserved = preserve == null ? null : preserve.toAbsolutePath().normalize();
+    // Retention slots left for other backups once the preserved backup is counted.
+    int otherLimit = preserved == null ? MAX_BACKUPS_PER_SOURCE : MAX_BACKUPS_PER_SOURCE - 1;
+    int othersKept = 0;
+    for (Path candidate : backups) {
+      if (preserved != null && candidate.toAbsolutePath().normalize().equals(preserved)) {
+        continue;
+      }
+      if (othersKept < otherLimit) {
+        othersKept++;
+        continue;
+      }
+      Path stale = candidate;
       try {
         if (Files.deleteIfExists(stale)) {
           log.debug("Pruned stale configuration backup {}", stale.getFileName());

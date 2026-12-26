@@ -249,7 +249,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setHistoryEntries([]);
     setHistoryLoading(false);
     setHistoryError(null);
-    setRollingBackId(null);
+    // Deliberately do NOT clear rollingBackId here: a pending targeted rollback
+    // owns that write lock until its own finally settles it (see
+    // rollbackToBackup). Clearing it on inspect/close would drop writeBusy and
+    // re-enable competing Save/roll-back writes against the same file (#9121).
   }, []);
 
   const inspect = useCallback(
@@ -263,6 +266,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
         setEditValue(initialEditValue(detail));
         setEditError(null);
         setEditSuccess(null);
+        // Invalidate any history load started for the previously selected key
+        // during this detail-loading window, so a late response for the old key
+        // can never populate the newly selected key's history panel (#9121).
+        resetHistory();
       } catch (err) {
         if (isSessionRedirectError(err)) {
           return;
@@ -342,6 +349,13 @@ export const ConfigurationCatalogSection: React.FC = () => {
   }, []);
 
   const toggleHistory = useCallback(() => {
+    // While a detail load is pending `selected` still names the PREVIOUS key;
+    // starting its history load now would make that stale load the current
+    // generation and populate the next key's panel (#9121). The button is also
+    // disabled during detailLoading — this guard covers programmatic clicks.
+    if (detailLoading) {
+      return;
+    }
     if (historyOpen) {
       setHistoryOpen(false);
       return;
@@ -350,7 +364,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     if (selected?.key) {
       void loadHistoryFor(selected.key);
     }
-  }, [historyOpen, selected, loadHistoryFor]);
+  }, [historyOpen, selected, loadHistoryFor, detailLoading]);
 
   const saveEdit = useCallback(
     async (e: React.FormEvent) => {
@@ -1287,7 +1301,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
               type="button"
               data-testid="config-history-button"
               style={buttonStyle}
-              disabled={historyLoading || selected.readOnly}
+              disabled={historyLoading || detailLoading || selected.readOnly}
               onClick={toggleHistory}
             >
               {historyLoading

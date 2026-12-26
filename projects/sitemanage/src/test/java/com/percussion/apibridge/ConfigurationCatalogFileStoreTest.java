@@ -199,4 +199,28 @@ class ConfigurationCatalogFileStoreTest {
     assertEquals(created, remaining.get(0));
     assertFalse(remaining.stream().anyMatch(p -> p.equals(target)));
   }
+
+  @Test
+  void backupPreservesJustCreatedBackupWhenClockCorrectedBackwards() throws Exception {
+    // Seed more future-stamped backups than the retention bound: the new backup's
+    // stamp (clock fixed earlier, as after a backwards clock correction) sorts
+    // oldest, so a plain newest-first prune would delete it immediately and
+    // return a nonexistent path (#9121).
+    int seeded = ConfigurationCatalogFileStore.MAX_BACKUPS_PER_SOURCE + 5;
+    for (int i = 0; i < seeded; i++) {
+      writeBackup(String.format("2027010100000%04d", i), "bindPort=" + i + "\n");
+    }
+    Clock fixed = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
+
+    Path created = ConfigurationCatalogFileStore.backup(target, fixed);
+
+    assertEquals("server.properties.bak.20260101000000000", created.getFileName().toString());
+    assertTrue(Files.isRegularFile(created));
+    assertEquals("bindPort=9992\n", Files.readString(created, StandardCharsets.UTF_8));
+    List<Path> remaining = ConfigurationCatalogFileStore.listBackups(target);
+    assertTrue(remaining.contains(created));
+    // Retention stays bounded at MAX total, including the preserved backup.
+    assertEquals(ConfigurationCatalogFileStore.MAX_BACKUPS_PER_SOURCE, remaining.size());
+    assertTrue(Files.isRegularFile(target));
+  }
 }
