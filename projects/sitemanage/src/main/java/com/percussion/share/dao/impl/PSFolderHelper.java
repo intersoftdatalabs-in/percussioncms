@@ -65,6 +65,7 @@ import com.percussion.recycle.service.impl.PSRecycleService;
 import com.percussion.security.PSSecurityProvider;
 import com.percussion.security.SecureStringUtils;
 import com.percussion.security.error.PSExceptionUtils;
+import com.percussion.services.assembly.PSAssemblyServiceLocator;
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.content.data.PSItemSummary;
 import com.percussion.services.error.PSNotFoundException;
@@ -1085,10 +1086,69 @@ public class PSFolderHelper implements IPSFolderHelper {
       log.error(msg, e);
       throw new LoadException(msg, e);
     }
-    IPSGuid guid = idMapper.getGuid(templateId);
+    return resolveTemplateName(templateId, item.getLabel());
+  }
 
-    List<PSItemSummary> templates = contentWs.findItems(Collections.singletonList(guid), false);
-    return templates.get(0).getName();
+  /**
+   * Resolves the display name for a page's {@code rx:templateid} value (#9154). User/site
+   * templates are legacy content items, so their guids (finder-form {@code 16777215-101-<id>} or
+   * legacy-form {@code 1-101-<id>}) resolve through {@code contentWs.findItems}. Base/assembly
+   * templates carry a TEMPLATE-type guid (for example {@code 0-4-1016}); {@code findItems}
+   * validates {@code PSLegacyGuid} and rejected those ids, failing the whole {@code
+   * findItemPropertiesById} enrichment so site-impact owner pages never landed in {@code
+   * ownerPages}. Resolve those through the assembly service instead, and fall back to {@code
+   * fallback} (the item label) whenever the name cannot be resolved — a display-name lookup must
+   * not fail item enrichment.
+   *
+   * @param templateId the raw {@code rx:templateid} property value, may be blank
+   * @param fallback label returned when the template name cannot be resolved, may be {@code null}
+   * @return the template name, or {@code fallback} when unresolvable
+   */
+  String resolveTemplateName(String templateId, String fallback) {
+    if (StringUtils.isBlank(templateId)) {
+      return fallback;
+    }
+    IPSGuid guid;
+    try {
+      guid = idMapper.getGuid(templateId.trim());
+    } catch (Exception e) {
+      log.warn(
+          "Could not parse template id {} for display name; using fallback. Error: {}",
+          templateId,
+          PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      return fallback;
+    }
+    if (guid instanceof PSLegacyGuid) {
+      try {
+        List<PSItemSummary> templates =
+            contentWs.findItems(Collections.singletonList(guid), false);
+        if (templates != null && !templates.isEmpty() && templates.get(0) != null
+            && StringUtils.isNotBlank(templates.get(0).getName())) {
+          return templates.get(0).getName();
+        }
+      } catch (Exception e) {
+        log.warn(
+            "Could not resolve legacy template name for {}; using fallback. Error: {}",
+            templateId,
+            PSExceptionUtils.getMessageForLog(e));
+        log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      }
+      return fallback;
+    }
+    try {
+      var tpl = PSAssemblyServiceLocator.getAssemblyService().loadUnmodifiableTemplate(guid);
+      if (tpl != null && StringUtils.isNotBlank(tpl.getName())) {
+        return tpl.getName();
+      }
+    } catch (Exception e) {
+      log.warn(
+          "Could not resolve base template name for {}; using fallback. Error: {}",
+          templateId,
+          PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+    }
+    return fallback;
   }
 
   public String findPathFromLegacyFolderId(Number id) throws Exception {
