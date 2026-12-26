@@ -90,6 +90,7 @@ public class PSMaintenanceManagerRestService {
           return Response.status(Status.FORBIDDEN).build();
         }
         maintMgr.clearFailures();
+        status = Status.OK;
       }
     }
     return Response.status(status).build();
