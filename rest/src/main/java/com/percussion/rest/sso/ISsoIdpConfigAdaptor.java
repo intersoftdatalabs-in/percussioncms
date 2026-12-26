@@ -126,4 +126,35 @@ public interface ISsoIdpConfigAdaptor {
   default SsoJwksDiagnostics refreshJwks(String id) {
     return null;
   }
+
+  /**
+   * Import SAML 2.0 IdP metadata XML into one stored SAML provider (#9193, Admin). The XML is
+   * parsed XXE-hardened; entityID, SSO/SLO URLs, and signing certificates replace the stored
+   * values. The default implementation exists only so existing test stubs keep compiling; the
+   * sitemanage production adaptor overrides it.
+   *
+   * @param id provider id
+   * @param metadataXml IdP metadata XML document
+   * @return updated stored configuration with secrets redacted
+   */
+  default SsoIdpConfig importSamlMetadata(String id, String metadataXml) {
+    throw new jakarta.ws.rs.WebApplicationException(
+        "SAML metadata import is not available", jakarta.ws.rs.core.Response.Status.NOT_IMPLEMENTED);
+  }
+
+  /**
+   * Refresh one stored SAML provider from an IdP metadata URL (#9193, Admin), SSRF-safe: https
+   * only (http loopback for mock IdPs), no embedded credentials, redirects never followed, bounded
+   * size/timeouts, then the same XXE-hardened parse as import. The default implementation exists
+   * only so existing test stubs keep compiling; the sitemanage production adaptor overrides it.
+   *
+   * @param id provider id
+   * @param metadataUrl metadata document URL supplied by the Admin caller
+   * @return updated stored configuration with secrets redacted
+   */
+  default SsoIdpConfig refreshSamlMetadata(String id, String metadataUrl) {
+    throw new jakarta.ws.rs.WebApplicationException(
+        "SAML metadata refresh is not available",
+        jakarta.ws.rs.core.Response.Status.NOT_IMPLEMENTED);
+  }
 }

@@ -28,11 +28,13 @@ import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.percussion.rest.sso.ClaimRoleMapping;
+import com.percussion.rest.sso.SsoIdpCertificate;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoIdpConfigTestResult;
 import com.percussion.rest.sso.SsoJwksDiagnostics;
 import com.percussion.rest.sso.SsoLoginPolicy;
 import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.services.auth.sso.SsoSamlTestSupport;
 import jakarta.ws.rs.WebApplicationException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -979,5 +981,131 @@ class SsoIdpConfigAdaptorTest {
     assertEquals(1, discoveryCalls.get(), "diagnostics must reuse the remembered JWKS URI");
     assertEquals(List.of("kid-1"), after.getKeyIds());
     assertEquals(Boolean.TRUE, after.getCached());
+  }
+
+  private static String metadataXml(String... certBase64) {
+    StringBuilder keys = new StringBuilder();
+    for (String cert : certBase64) {
+      keys.append("<md:KeyDescriptor use=\"signing\"><ds:KeyInfo")
+          .append(" xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:X509Data>")
+          .append("<ds:X509Certificate>").append(cert).append("</ds:X509Certificate>")
+          .append("</ds:X509Data></ds:KeyInfo></md:KeyDescriptor>");
+    }
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        + "<md:EntityDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\""
+        + " entityID=\"https://idp.example.com/saml2\">"
+        + "<md:IdPSSODescriptor protocolSupportEnumeration=\"urn:oasis:names:tc:SAML:2.0:protocol\">"
+        + keys
+        + "<md:SingleLogoutService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\""
+        + " Location=\"https://idp.example.com/saml2/slo\"/>"
+        + "<md:SingleSignOnService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\""
+        + " Location=\"https://idp.example.com/saml2/sso\"/>"
+        + "</md:IdPSSODescriptor></md:EntityDescriptor>";
+  }
+
+  @Test
+  void additionalCertificatesRoundTripAndLegacyRegistryStillParses() throws Exception {
+    SsoIdpConfig body = samlBody();
+    body.setIdpCertificates(
+        List.of(new SsoIdpCertificate("MIICertStaged", null), new SsoIdpCertificate("MIICertStaged", null)));
+    SsoIdpConfig stored = adaptor.saveConfig("adfs", body);
+
+    assertEquals(1, stored.getIdpCertificates().size(), "duplicates must be deduplicated");
+    assertEquals("MIICertStaged", stored.getIdpCertificates().get(0).getCertificate());
+    assertEquals(List.of("MIICertIdp", "MIICertStaged"), stored.effectiveIdpCertificates());
+    String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertTrue(fileText.contains("\"idpCertificates\""), fileText);
+
+    // Legacy registry entries written before #9193 carry no idpCertificates array.
+    String legacy =
+        "{\"providers\":{\"adfs\":{\"displayName\":\"adfs\",\"type\":\"SAML\","
+            + "\"enabled\":true,\"policy\":\"HYBRID\",\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\",\"idpCertificate\":\"MIICertIdp\"}}}";
+    var parsed = SsoIdpConfigAdaptor.parseRegistryText(legacy);
+    assertEquals(List.of("MIICertIdp"), parsed.get("adfs").effectiveIdpCertificates());
+  }
+
+  @Test
+  void metadataImportPopulatesEntityUrlsAndCertificates() throws Exception {
+    adaptor.saveConfig("adfs", samlBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    var staged = SsoSamlTestSupport.newKeyMaterial();
+
+    SsoIdpConfig updated =
+        adaptor.importSamlMetadata(
+            "adfs", metadataXml(key.certificateBase64(), staged.certificateBase64()));
+
+    assertEquals("https://idp.example.com/saml2", updated.getEntityId());
+    assertEquals("https://idp.example.com/saml2/sso", updated.getSsoServiceUrl());
+    assertEquals("https://idp.example.com/saml2/slo", updated.getSloServiceUrl());
+    assertEquals(key.certificateBase64(), updated.getIdpCertificate());
+    assertEquals(1, updated.getIdpCertificates().size());
+    assertEquals(staged.certificateBase64(), updated.getIdpCertificates().get(0).getCertificate());
+    assertTrue(updated.getIdpCertificates().get(0).getNotAfter() != null);
+    assertEquals(updated.getEntityId(), adaptor.getConfig("adfs").getEntityId());
+  }
+
+  @Test
+  void metadataImportRejectsXxeInvalidDocumentsAndWrongProviderType() throws Exception {
+    adaptor.saveConfig("adfs", samlBody());
+    adaptor.saveConfig("okta", oidcBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+
+    String xxe =
+        "<?xml version=\"1.0\"?><!DOCTYPE md:EntityDescriptor [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>"
+            + metadataXml(key.certificateBase64());
+    IllegalArgumentException xxeEx =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.importSamlMetadata("adfs", xxe));
+    assertTrue(xxeEx.getMessage().contains("XXE"), xxeEx.getMessage());
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.importSamlMetadata("adfs", metadataXml("not-a-certificate")));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.importSamlMetadata("okta", metadataXml(key.certificateBase64())));
+    WebApplicationException missing =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.importSamlMetadata("missing", metadataXml(key.certificateBase64())));
+    assertEquals(404, missing.getResponse().getStatus());
+  }
+
+  @Test
+  void metadataRefreshFetchesAppliesAndRejectsUnsafeTargets() throws Exception {
+    adaptor.saveConfig("adfs", samlBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    String xml = metadataXml(key.certificateBase64());
+    SsoIdpConfigAdaptor fetching =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            (url, accept) ->
+                new SsoLiveIdpProbe.FetchOutcome(
+                    200, xml.getBytes(StandardCharsets.UTF_8)));
+
+    SsoIdpConfig updated = fetching.refreshSamlMetadata("adfs", "https://idp.example.com/metadata.xml");
+    assertEquals("https://idp.example.com/saml2", updated.getEntityId());
+    assertEquals(key.certificateBase64(), updated.getIdpCertificate());
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> fetching.refreshSamlMetadata("adfs", "http://idp.example.com/metadata.xml"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> fetching.refreshSamlMetadata("adfs", "https://user:pw@idp.example.com/metadata.xml"));
+
+    SsoIdpConfigAdaptor redirecting =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            (url, accept) -> new SsoLiveIdpProbe.FetchOutcome(302, new byte[0]));
+    WebApplicationException redirect =
+        assertThrows(
+            WebApplicationException.class,
+            () -> redirecting.refreshSamlMetadata("adfs", "https://idp.example.com/metadata.xml"));
+    assertEquals(502, redirect.getResponse().getStatus());
   }
 }

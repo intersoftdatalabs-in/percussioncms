@@ -570,6 +570,15 @@ export const ADMIN_MSG = {
   SSO_JWKS_LAST_SIGNATURE_ERROR: "perc.ui.admin.sso@Last signature error",
   SSO_JWKS_REFRESH: "perc.ui.admin.sso@Refresh JWKS",
   SSO_JWKS_NOT_FETCHED: "perc.ui.admin.sso@JWKS has not been fetched yet.",
+  SSO_FORM_IDP_CERTS_ADD: "perc.ui.admin.sso@Additional IdP Signing Certificates",
+  SSO_FORM_IDP_CERT_ADD: "perc.ui.admin.sso@Add Certificate",
+  SSO_FORM_IDP_CERT_EXPIRY: "perc.ui.admin.sso@Expires: {0}",
+  SSO_METADATA_IMPORT_LABEL: "perc.ui.admin.sso@IdP Metadata XML",
+  SSO_METADATA_IMPORT_BUTTON: "perc.ui.admin.sso@import Metadata",
+  SSO_METADATA_IMPORTED: "perc.ui.admin.sso@IdP metadata imported.",
+  SSO_METADATA_REFRESH_LABEL: "perc.ui.admin.sso@IdP Metadata URL (https)",
+  SSO_METADATA_REFRESH_BUTTON: "perc.ui.admin.sso@Refresh Metadata",
+  SSO_METADATA_REFRESHED: "perc.ui.admin.sso@IdP metadata refreshed.",
 
   /** SCIM 2.0 provisioning panel (#9124, parent #8977) */
   SCIM_TITLE: "perc.ui.admin.scim@SCIM Provisioning",

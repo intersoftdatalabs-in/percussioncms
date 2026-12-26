@@ -261,6 +261,87 @@ test.describe("SAML login page and SP endpoints (#9123)", () => {
     );
   });
 
+  test("imports IdP metadata XML and repopulates provider fields (#9193)", async () => {
+    test.setTimeout(120_000);
+    // Mock-only certificate (generated for QA, signs nothing): the metadata import validates
+    // that each signing certificate is parseable X.509.
+    const certBase64 = "MIIC7DCCAdSgAwIBAgIUcyWPSCm7uDlq7+eavOkwaykLvlMwDQYJKoZIhvcNAQELBQAwFjEUMBIGA1UEAwwLUUEgU0FNTCBJZFAwHhcNMjYxMjI2MTgzMjIxWhcNMzYxMjIzMTgzMjIxWjAWMRQwEgYDVQQDDAtRQSBTQU1MIElkUDCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAKPpbj5gSByvHp0KS5u6qjZ3CknKrWIHex1kjEL8sSPI2LL8L0oWZ4Ha2mFv0g5sjQ+aCgLSU851OERg8cLPJIjICo/hjTgsMyQehBhZElSAAHyT5kWKGq167QvqYZ6tEhWGfAh1gFYVOj/sDzcCzKtm9fWV40KJUY3NaBFkaivA8LrUnlKai3tZhh6jgAvlpEhOKgn5bVKYpy02NSGwAGvJ2q7JGmFlV0R9krky5wCw3PMIZ64cyph79R4VaVc8zJ0XW230FFcndgr3RH6elvXNcmOWa0+wfulCL5Qvi6wLAP/e0cFG0RsPco6N1qBVEofywbv3qiwK6VkK+vfsOscCAwEAAaMyMDAwHQYDVR0OBBYEFCJbGlVDAenfJP9KakicwcrCrRRlMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBADgYyFOrC5Ys1HyCf+JiUKhYLMp0UQwosMCCHjHzgs1kOFzbo7zDH+1NxvvDL7CeBTSp2FfhWlnd0085RuD6lEwdoWj4A2m+6fvgV1iFNVH9ABn9vxaLZVWcYvfqztXIxpUawDFs67YxanJzng1qW4G6/Ig5nXt3TwAuo1PZo5WiaYThlCbTt8u24v2E8h90IN3chbO/3hRFbzHL2b8wdfwMDxAtDkdfv+4Dyz9q1ntD8VHsWuirzyi2T2HBjWXI8ewxFWEKH2HzQMWCcNizb/BCk5o4s2W2EekFJCy1cppSKn92gR2KUNWgbkdCqPbWKZWct3TCyMvNkpUoiCZ4DBQ=";
+    const metadataXml =
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://idp.example.com/imported-saml">' +
+      '<md:IdPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">' +
+      '<md:KeyDescriptor use="signing"><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#">' +
+      "<ds:X509Data><ds:X509Certificate>" + certBase64 + "</ds:X509Certificate></ds:X509Data>" +
+      "</ds:KeyInfo></md:KeyDescriptor>" +
+      '<md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://idp.example.com/imported-saml/slo"/>' +
+      '<md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://idp.example.com/imported-saml/sso"/>' +
+      "</md:IdPSSODescriptor></md:EntityDescriptor>";
+
+    await adminPage.goto(
+      `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=sso&_=${Date.now()}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    await adminPage.getByTestId(`sso-idp-edit-${PROVIDER_ID}`).click();
+    await adminPage.getByTestId("sso-idp-metadata-xml").fill(metadataXml);
+    await adminPage.getByTestId("sso-idp-metadata-import-btn").click();
+
+    await expect(
+      adminPage.getByTestId("sso-idp-notice"),
+    ).toContainText(/imported/i, { timeout: 30_000 });
+    await expect(adminPage.getByTestId("sso-idp-entity-id")).toHaveValue(
+      "https://idp.example.com/imported-saml",
+    );
+    await expect(adminPage.getByTestId("sso-idp-sso-url")).toHaveValue(
+      "https://idp.example.com/imported-saml/sso",
+    );
+    await expect(adminPage.getByTestId("sso-idp-slo-url")).toHaveValue(
+      "https://idp.example.com/imported-saml/slo",
+    );
+    const certValue = await adminPage.getByTestId("sso-idp-idp-cert").inputValue();
+    expect(certValue).toContain(certBase64.slice(0, 40));
+
+    // XXE-bearing documents are rejected without changing the stored provider.
+    const xxe = await apiViaPage(
+      adminPage,
+      "POST",
+      `/sso/idp-configs/${PROVIDER_ID}/metadata/import`,
+      {
+        SsoSamlMetadataImportRequest: {
+          metadataXml:
+            '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><foo/>',
+        },
+      },
+    );
+    expect(xxe.ok).toBe(false);
+    expect(xxe.status).toBe(400);
+  });
+
+  test("returns cleanly to sign-in on an SLO LogoutResponse return (#9193)", async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    try {
+      const logoutResponseXml =
+        '<samlp:LogoutResponse xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" ' +
+        'xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_qaLogoutResp1" Version="2.0">' +
+        "<saml:Issuer>https://idp.example.com/imported-saml</saml:Issuer>" +
+        '<samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>' +
+        "</samlp:LogoutResponse>";
+      const encoded = Buffer.from(logoutResponseXml, "utf8").toString("base64");
+      await page.goto(
+        `${BASE_URL}/Rhythmyx/auth/saml/${PROVIDER_ID}/slo?SAMLResponse=${encodeURIComponent(encoded)}`,
+        { waitUntil: "domcontentloaded" },
+      );
+      await expect(page.getByTestId("perc-login-form")).toBeVisible({
+        timeout: 30_000,
+      });
+    } finally {
+      await context.close();
+    }
+  });
+
   test("rejects an ACS callback with unknown RelayState without issuing a session", async ({
     browser,
   }) => {

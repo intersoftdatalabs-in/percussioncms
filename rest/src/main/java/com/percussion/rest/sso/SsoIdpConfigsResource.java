@@ -291,6 +291,80 @@ public class SsoIdpConfigsResource {
     }
   }
 
+  @POST
+  @Path("/{id}/metadata/import")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Import SAML IdP metadata XML into a stored SAML provider",
+      description =
+          "Admin. XXE-hardened parse (DOCTYPE/ENTITY forbidden, external entities disabled) of"
+              + " the supplied IdP metadata XML; entityID, SSO/SLO URLs, and signing"
+              + " certificates replace the stored values. Returns the updated configuration.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Updated configuration",
+            content = @Content(schema = @Schema(implementation = SsoIdpConfig.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid metadata XML or provider type"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SsoIdpConfig importSamlMetadata(
+      @PathParam("id") String id, SsoSamlMetadataImportRequest body) {
+    try {
+      if (body == null) {
+        throw new IllegalArgumentException("body is required");
+      }
+      SsoIdpConfig updated = requireAdaptor().importSamlMetadata(id, body.getMetadataXml());
+      if (updated == null) {
+        throw new WebApplicationException("Identity provider not found", 404);
+      }
+      return updated;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
+  @POST
+  @Path("/{id}/metadata/refresh")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Refresh SAML IdP metadata from a metadata URL",
+      description =
+          "Admin. SSRF-safe fetch of the supplied metadata URL: absolute https only (http only"
+              + " for loopback mock IdPs), no embedded credentials, redirects never followed,"
+              + " bounded timeouts/size; the document is then parsed exactly like import.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Updated configuration",
+            content = @Content(schema = @Schema(implementation = SsoIdpConfig.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid metadata URL or document"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SsoIdpConfig refreshSamlMetadata(
+      @PathParam("id") String id, SsoSamlMetadataRefreshRequest body) {
+    try {
+      if (body == null) {
+        throw new IllegalArgumentException("body is required");
+      }
+      SsoIdpConfig updated = requireAdaptor().refreshSamlMetadata(id, body.getMetadataUrl());
+      if (updated == null) {
+        throw new WebApplicationException("Identity provider not found", 404);
+      }
+      return updated;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
   /**
    * Map adaptor write failures to HTTP status. Admin 403 and not-found 404 are already {@link
    * WebApplicationException}s from the adaptor when applicable.

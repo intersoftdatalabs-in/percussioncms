@@ -22,6 +22,8 @@ import {
   fetchSsoJwksDiagnostics,
   isSsoIdpForbiddenError,
   refreshSsoJwks,
+  importSamlMetadata,
+  refreshSamlMetadata,
   saveSsoIdpConfig,
   testSsoIdpConfig,
   testSsoIdpConfigLive,
@@ -106,6 +108,9 @@ export const SsoIdpSection: React.FC = () => {
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState<boolean>(false);
 
+  const [metadataXmlText, setMetadataXmlText] = useState<string>("");
+  const [metadataUrlText, setMetadataUrlText] = useState<string>("");
+  const [metadataBusy, setMetadataBusy] = useState<boolean>(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<SsoIdpConfigTestResult | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -150,6 +155,8 @@ export const SsoIdpSection: React.FC = () => {
     setEditingId(null);
     setForm(blankForm());
     setScopesText("");
+    setMetadataXmlText("");
+    setMetadataUrlText("");
     setFormErrors([]);
     setTestResult(null);
     setFormOpen(true);
@@ -168,6 +175,8 @@ export const SsoIdpSection: React.FC = () => {
           : [{ sourceClaim: "", externalValue: "", roleName: "" }],
     });
     setScopesText((config.scopes ?? []).join(" "));
+    setMetadataXmlText("");
+    setMetadataUrlText("");
     setFormErrors([]);
     setFormOpen(true);
   };
@@ -199,7 +208,10 @@ export const SsoIdpSection: React.FC = () => {
       } else if (!isSafeServiceUrl(form.ssoServiceUrl ?? "")) {
         errors.push(message(ADMIN_MSG.SSO_ERR_URL_HTTPS));
       }
-      if (!cleanOptional(form.idpCertificate)) {
+      const hasAdditionalCert = (form.idpCertificates ?? []).some((entry) =>
+        cleanOptional(entry.certificate),
+      );
+      if (!cleanOptional(form.idpCertificate) && !hasAdditionalCert) {
         errors.push(message(ADMIN_MSG.SSO_ERR_IDP_CERT_REQUIRED));
       }
       const certPresent = Boolean(cleanOptional(form.signingCertificate));
@@ -279,6 +291,11 @@ export const SsoIdpSection: React.FC = () => {
       ssoServiceUrl: isOidc ? undefined : cleanOptional(form.ssoServiceUrl),
       sloServiceUrl: isOidc ? undefined : cleanOptional(form.sloServiceUrl),
       idpCertificate: isOidc ? undefined : cleanOptional(form.idpCertificate),
+      idpCertificates: isOidc
+        ? undefined
+        : (form.idpCertificates ?? [])
+            .map((entry) => ({ certificate: cleanOptional(entry.certificate) ?? "" }))
+            .filter((entry) => entry.certificate),
       signingCertificate: isOidc ? undefined : cleanOptional(form.signingCertificate),
       signingPrivateKeyConfigured: isOidc
         ? undefined
@@ -450,6 +467,60 @@ export const SsoIdpSection: React.FC = () => {
     }
   };
 
+  const applyMetadataOutcome = async (
+    updated: SsoIdpConfig,
+    noticeKey: string,
+  ): Promise<void> => {
+    setNotice(message(noticeKey));
+    await load();
+    openEdit(updated);
+  };
+
+  const handleApiError = (err: unknown): void => {
+    if (isSessionRedirectError(err)) {
+      return;
+    }
+    if (isSsoIdpForbiddenError(err)) {
+      setForbidden(true);
+    } else {
+      setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+    }
+  };
+
+  /** Import pasted IdP metadata XML into the edited provider (#9193). */
+  const onImportMetadata = async (): Promise<void> => {
+    if (!editingId || !metadataXmlText.trim()) {
+      return;
+    }
+    setMetadataBusy(true);
+    setError(null);
+    try {
+      const updated = await importSamlMetadata(editingId, metadataXmlText);
+      await applyMetadataOutcome(updated, ADMIN_MSG.SSO_METADATA_IMPORTED);
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setMetadataBusy(false);
+    }
+  };
+
+  /** SSRF-safe refresh of the edited provider from an https metadata URL (#9193). */
+  const onRefreshMetadata = async (): Promise<void> => {
+    if (!editingId || !metadataUrlText.trim()) {
+      return;
+    }
+    setMetadataBusy(true);
+    setError(null);
+    try {
+      const updated = await refreshSamlMetadata(editingId, metadataUrlText.trim());
+      await applyMetadataOutcome(updated, ADMIN_MSG.SSO_METADATA_REFRESHED);
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setMetadataBusy(false);
+    }
+  };
+
   const updateMapping = (index: number, patch: Partial<ClaimRoleMapping>): void => {
     setForm((prev) => ({
       ...prev,
@@ -472,6 +543,7 @@ export const SsoIdpSection: React.FC = () => {
             ssoServiceUrl: undefined,
             sloServiceUrl: undefined,
             idpCertificate: undefined,
+            idpCertificates: undefined,
             signingCertificate: undefined,
             signingPrivateKey: undefined,
             signingPrivateKeyConfigured: undefined,
@@ -964,6 +1036,105 @@ export const SsoIdpSection: React.FC = () => {
                 <p data-testid="sso-idp-signing-key-keep">
                   {message(ADMIN_MSG.SSO_FORM_SIGNING_KEY_KEEP)}
                 </p>
+              )}
+              <span>{message(ADMIN_MSG.SSO_FORM_IDP_CERTS_ADD)}</span>
+              {(form.idpCertificates ?? []).map((entry, index) => (
+                <div key={index} data-testid={`sso-idp-cert-${index}`}>
+                  <label htmlFor={`sso-idp-cert-text-${index}`}>
+                    {message(ADMIN_MSG.SSO_FORM_IDP_CERTS_ADD)}
+                  </label>
+                  <textarea
+                    id={`sso-idp-cert-text-${index}`}
+                    data-testid={`sso-idp-cert-text-${index}`}
+                    value={entry.certificate ?? ""}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        idpCertificates: (prev.idpCertificates ?? []).map(
+                          (item, i) =>
+                            i === index
+                              ? { ...item, certificate: e.target.value }
+                              : item,
+                        ),
+                      }))
+                    }
+                  />
+                  {entry.notAfter && (
+                    <p data-testid={`sso-idp-cert-expiry-${index}`}>
+                      {message(ADMIN_MSG.SSO_FORM_IDP_CERT_EXPIRY).replace(
+                        "{0}",
+                        entry.notAfter,
+                      )}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    data-testid={`sso-idp-cert-remove-${index}`}
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        idpCertificates: (prev.idpCertificates ?? []).filter(
+                          (_, i) => i !== index,
+                        ),
+                      }))
+                    }
+                  >
+                    {message(ADMIN_MSG.SSO_MAPPING_REMOVE)}
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                data-testid="sso-idp-cert-add"
+                onClick={() =>
+                  setForm((prev) => ({
+                    ...prev,
+                    idpCertificates: [
+                      ...(prev.idpCertificates ?? []),
+                      { certificate: "" },
+                    ],
+                  }))
+                }
+              >
+                {message(ADMIN_MSG.SSO_FORM_IDP_CERT_ADD)}
+              </button>
+              {editingId != null && (
+                <>
+                  <label htmlFor="sso-idp-metadata-xml">
+                    {message(ADMIN_MSG.SSO_METADATA_IMPORT_LABEL)}
+                  </label>
+                  <textarea
+                    id="sso-idp-metadata-xml"
+                    data-testid="sso-idp-metadata-xml"
+                    value={metadataXmlText}
+                    onChange={(e) => setMetadataXmlText(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    data-testid="sso-idp-metadata-import-btn"
+                    disabled={metadataBusy || !metadataXmlText.trim()}
+                    onClick={() => void onImportMetadata()}
+                  >
+                    {message(ADMIN_MSG.SSO_METADATA_IMPORT_BUTTON)}
+                  </button>{" "}
+                  <label htmlFor="sso-idp-metadata-url">
+                    {message(ADMIN_MSG.SSO_METADATA_REFRESH_LABEL)}
+                  </label>
+                  <input
+                    id="sso-idp-metadata-url"
+                    data-testid="sso-idp-metadata-url"
+                    value={metadataUrlText}
+                    onChange={(e) => setMetadataUrlText(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    data-testid="sso-idp-metadata-refresh-btn"
+                    disabled={metadataBusy || !metadataUrlText.trim()}
+                    onClick={() => void onRefreshMetadata()}
+                  >
+                    {message(ADMIN_MSG.SSO_METADATA_REFRESH_BUTTON)}
+                  </button>
+                </>
               )}
             </>
           )}

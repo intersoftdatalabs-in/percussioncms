@@ -384,7 +384,7 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 | Provision new users on first SSO sign-in (JIT) | both | Create CMS accounts automatically on first successful SSO sign-in. |
 | Issuer URL, Client ID, Client Secret, Scopes | OIDC | Issuer and client ID are required; the client secret is required when creating a provider and is **write-only** — it is encrypted at rest with the cluster encryption key, never returned by the API or shown in the UI, and blank-on-edit keeps the stored secret. |
 | Token Endpoint Auth Method | OIDC | How client credentials are presented at the token endpoint: **Automatic (from discovery)** (default), **Client secret (HTTP Basic header)** (`client_secret_basic`), or **Client secret (form body)** (`client_secret_post`). An explicit basic/post choice always wins over discovery metadata — including when explicit endpoint overrides skip discovery. Set this explicitly for IdPs that require Basic authentication but whose discovery metadata is unavailable or omits `token_endpoint_auth_methods_supported`. |
-| IdP Entity ID, IdP SSO URL, IdP SLO URL, IdP Signing Certificate | SAML | Entity ID, SSO URL, and the IdP signing certificate are required. The SP signing certificate and private key must be supplied together; the private key is likewise write-only and encrypted at rest. |
+| IdP Entity ID, IdP SSO URL, IdP SLO URL, IdP Signing Certificate, Additional IdP Signing Certificates | SAML | Entity ID and SSO URL are required, as is at least one trusted IdP signing certificate: the primary certificate, or an entry under **Additional IdP Signing Certificates** for rollover. The SP signing certificate and private key must be supplied together; the private key is likewise write-only and encrypted at rest. |
 | Claim Role Mappings | both | External claim/attribute → CMS role rules (for example IdP `groups` value `cms-editors` → CMS role `Editor`). An empty external value matches any value for that claim. |
 
 Service URLs must use `https` (plain `http` is accepted only for `localhost` loopback mock
@@ -402,6 +402,24 @@ redirects, is bounded by connect/read timeouts and a response-size cap, sends no
 never echoes credential or response-body content in its result messages. For saved SAML providers,
 **Download SP Metadata** on the provider row downloads this CMS's SP metadata XML
 (`GET /auth/saml/{providerId}/metadata`) for import into the IdP.
+
+**SAML certificate rollover and IdP metadata import/refresh.** When an IdP rotates its signing
+certificate, add the new certificate under **Additional IdP Signing Certificates** before the IdP
+switches signing keys: assertions and logout messages signed by the primary *or* any additional
+certificate validate, so rollover needs no sign-out gap. Each additional certificate shows its
+expiry date (derived by the server from the X.509 certificate) so a staged certificate can be
+retired deliberately once the old primary is no longer used; remove the retired entry, and keep at
+least one trusted certificate configured at all times. Certificates signed by an unknown key are
+always rejected. For a saved SAML provider, administrators can also paste the IdP's metadata XML
+into **IdP Metadata XML** and choose **Import Metadata**
+(`POST /services/sso/idp-configs/{providerId}/metadata/import`), or enter an `https` metadata URL
+and choose **Refresh Metadata** (`POST /services/sso/idp-configs/{providerId}/metadata/refresh`).
+Import and refresh replace the provider's Entity ID, SSO URL, SLO URL, and signing certificates
+from the metadata document. Both paths parse with XXE protections (DOCTYPE/ENTITY declarations
+and external entities are forbidden); refresh additionally requires an absolute `https` URL
+(loopback `http` only for mock IdPs), rejects embedded credentials, never follows redirects, and
+bounds fetch time and response size. Documents without a usable SSO service or signing
+certificate, or with a non-`https` endpoint, are rejected without changing the stored provider.
 
 ### OIDC sign-in (live handshake)
 
@@ -475,7 +493,7 @@ Configured SAML 2.0 providers expose Service Provider endpoints under `/auth/sam
 | `/auth/saml/{providerId}/metadata` | `GET` | Download SP metadata XML (entityID, HTTP-POST ACS URL, SLO URL, and the configured SP signing certificate) for import into the IdP. |
 | `/auth/saml/{providerId}/login` | `GET` | Start SP-initiated sign-in. Uses HTTP-Redirect by default; add `binding=post` for an auto-submitting HTTP-POST form. Optional `sys_redirect` and `j_locale` parameters preserve the post-login target and locale. |
 | `/auth/saml/{providerId}/acs` | `POST` | Assertion Consumer Service callback receiving the IdP's `SAMLResponse` and `RelayState`. |
-| `/auth/saml/{providerId}/slo` | `GET`/`POST` | Single Logout Service endpoint; clears the local CMS session and returns to sign-in. |
+| `/auth/saml/{providerId}/slo` | `GET`/`POST` | Single Logout Service endpoint; clears the local CMS session and returns to sign-in. Also receives the IdP `LogoutResponse` that completes SP-initiated logout (see below). |
 
 Absolute SP URLs use `auth.publicBaseUrl` from `rxconfig/Server/server.properties` when configured
 (for example `https://cms.example.com/Rhythmyx`); otherwise they are derived from the incoming
@@ -503,9 +521,10 @@ fixed error message and **no** CMS session is issued:
 - The XML Response is parsed with DOCTYPE, external entities, and external DTDs disabled (XXE-safe),
   contains exactly one Assertion, and its `Destination` matches this SP's ACS URL.
 - Status is `Success` and Issuer matches the configured IdP Entity ID.
-- The Response or Assertion carries a valid XML signature from the configured IdP certificate
-  (RSA/ECDSA SHA-256/384/512; SHA-1 and unrecognized transforms are rejected). Tampered or
-  unsigned assertions are rejected.
+- The Response or Assertion carries a valid XML signature from a trusted IdP certificate — the
+  primary certificate or any additional (staged) rollover certificate — (RSA/ECDSA
+  SHA-256/384/512; SHA-1 and unrecognized transforms are rejected). Tampered or unsigned
+  assertions, and assertions signed by an unknown certificate, are rejected.
 - `Conditions` `NotBefore`/`NotOnOrAfter` are valid with a bounded 2-minute clock skew, and an
   `AudienceRestriction` contains this SP's entityID.
 - Bearer `SubjectConfirmationData` has `Recipient` equal to the ACS URL, `InResponseTo` equal to
@@ -569,7 +588,14 @@ session. When the request carries a valid IdP signature (redirect-binding query
 `SigAlg`/`Signature` or POST-binding XML signature) and a matching Issuer, the server
 also terminates every other active CMS session registered for the same provider and
 NameID/SessionIndex (cross-session single logout); unsigned or unverifiable requests
-never affect another user's session. Local-only sign-out (password/passkey sessions, or
+never affect another user's session. When the IdP answers an SP-initiated logout, its SAML
+`LogoutResponse` returns to the same `/auth/saml/{providerId}/slo` endpoint (POST binding with an
+XML signature, or redirect binding with a signed query string): the server verifies the signature
+against a trusted IdP certificate (primary or staged), the Issuer, the Destination, and — when
+present — the `InResponseTo` correlation with the pending SP-initiated `LogoutRequest` it issued
+(single-use, 10-minute lifetime), then clears the local session and returns to sign-in. A verified
+non-`Success` status is reported the same clean way; unsigned, tampered, or uncorrelated responses
+never keep the browser signed in. Local-only sign-out (password/passkey sessions, or
 providers without an SLO endpoint) behaves as before and shows the signed-out page.
 
 ### OIDC back-channel logout and JWKS rotation diagnostics

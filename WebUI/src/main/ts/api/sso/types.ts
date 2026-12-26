@@ -32,6 +32,12 @@ export interface ClaimRoleMapping {
   roleName: string;
 }
 
+export interface SsoIdpCertificate {
+  certificate?: string;
+  /** Server-derived certificate expiry (ISO instant) on read; ignored on write (#9193). */
+  notAfter?: string;
+}
+
 export interface SsoIdpConfig {
   id: string;
   displayName?: string;
@@ -59,6 +65,8 @@ export interface SsoIdpConfig {
   ssoServiceUrl?: string;
   sloServiceUrl?: string;
   idpCertificate?: string;
+  /** Additional trusted signing certificates for rollover (#9193). */
+  idpCertificates?: SsoIdpCertificate[];
   signingCertificate?: string;
   /** Write-only: sent on PUT, never returned by reads. */
   signingPrivateKey?: string;

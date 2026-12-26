@@ -35,6 +35,7 @@ import com.percussion.services.auth.sso.PSSsoBackChannelLogoutUnavailableExcepti
 import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.services.auth.sso.PSSsoOidcLogoutToken;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
+import com.percussion.services.auth.sso.PSSsoSamlLogoutResponse;
 import com.percussion.services.auth.sso.PSSsoSamlSpEndpoints;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import com.percussion.system.utils.PSSiteManageBean;
@@ -65,6 +66,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -174,6 +176,15 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
   private final int maxReplayEntries;
   private transient SsoOidcJwksCache jwksCache;
   private final Map<String, Long> seenLogoutJtis = new LinkedHashMap<>();
+
+  private static final long PENDING_LOGOUT_TTL_MILLIS = 10L * 60L * 1000L;
+  private static final int MAX_PENDING_LOGOUTS = 10_000;
+  private static final String STATUS_SUCCESS = "urn:oasis:names:tc:SAML:2.0:status:Success";
+
+  /** SP-initiated LogoutRequest ids awaiting a LogoutResponse (#9193 correlation, single-use). */
+  private record PendingLogout(String providerId, long expiresAtMs) {}
+
+  private final Map<String, PendingLogout> pendingLogouts = new LinkedHashMap<>();
 
   @Autowired
   public SsoSingleLogoutService(SsoIdpConfigAdaptor configAdaptor) {
@@ -359,6 +370,7 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
       return Optional.empty();
     }
     String requestId = "_" + randomToken(24);
+    recordPendingLogout(cfg.getId().trim(), requestId);
     String xml =
         buildSamlLogoutRequestXml(
             requestId, clock.instant().toString(), sloUrl, endpoints.entityId(), subject, sessionIndex);
@@ -377,6 +389,37 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
       return Optional.empty();
     }
     return Optional.of(sloUrl + separator + query);
+  }
+
+  /** Record one SP-initiated LogoutRequest id for later LogoutResponse correlation (#9193). */
+  private void recordPendingLogout(String providerId, String requestId) {
+    long nowMs = clock.millis();
+    synchronized (pendingLogouts) {
+      pendingLogouts.entrySet().removeIf(e -> e.getValue().expiresAtMs() <= nowMs);
+      while (pendingLogouts.size() >= MAX_PENDING_LOGOUTS) {
+        var iterator = pendingLogouts.entrySet().iterator();
+        if (!iterator.hasNext()) {
+          break;
+        }
+        iterator.next();
+        iterator.remove();
+      }
+      pendingLogouts.put(requestId, new PendingLogout(providerId, nowMs + PENDING_LOGOUT_TTL_MILLIS));
+    }
+  }
+
+  /**
+   * Consume (single-use) one pending LogoutRequest id. Returns true only when the id exists, is
+   * unexpired, and belongs to {@code providerId}.
+   */
+  private boolean consumePendingLogout(String providerId, String requestId) {
+    long nowMs = clock.millis();
+    synchronized (pendingLogouts) {
+      PendingLogout pending = pendingLogouts.remove(requestId);
+      return pending != null
+          && pending.expiresAtMs() > nowMs
+          && pending.providerId().equals(providerId);
+    }
   }
 
   // ---------------------------------------------------------------- IdP-initiated logout
@@ -405,12 +448,12 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
     if (cfg == null) {
       return Optional.empty();
     }
-    PublicKey idpKey = resolveIdpPublicKey(cfg);
-    if (idpKey == null) {
+    List<PublicKey> idpKeys = resolveIdpPublicKeys(cfg);
+    if (idpKeys.isEmpty()) {
       return Optional.empty();
     }
     PSSsoSamlSpEndpoints endpoints = resolveEndpoints(baseUrl, id);
-    VerifiedPayload verified = resolveVerifiedPayload(samlRequest, rawQueryString, idpKey);
+    VerifiedPayload verified = resolveVerifiedPayload(samlRequest, rawQueryString, idpKeys);
     if (verified == null) {
       return Optional.empty();
     }
@@ -423,7 +466,7 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
       return Optional.empty();
     }
     if (!verified.redirectSignatureVerified()
-        && !verifyLogoutRequestXmlSignature(doc, root, idpKey)) {
+        && !verifyXmlSignatureWithAnyKey(doc, root, idpKeys)) {
       return Optional.empty();
     }
     if (!validateLogoutRequestEnvelope(root, cfg.getEntityId().trim(), endpoints)) {
@@ -435,6 +478,105 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
       return Optional.empty();
     }
     return Optional.of(new PSSsoSamlLogoutIdentity(id, nameId, sessionIndex));
+  }
+
+  // ---------------------------------------------------------- LogoutResponse (#9193)
+
+  @Override
+  public Optional<PSSsoSamlLogoutResponse> verifySamlLogoutResponse(
+      String providerId, String samlResponse, String rawQueryString, String baseUrl) {
+    try {
+      return verifySamlLogoutResponseInternal(providerId, samlResponse, rawQueryString, baseUrl);
+    } catch (RuntimeException e) {
+      log.debug("SAML LogoutResponse verification failed: {}", e.getMessage());
+      return Optional.empty();
+    }
+  }
+
+  private Optional<PSSsoSamlLogoutResponse> verifySamlLogoutResponseInternal(
+      String providerId, String samlResponse, String rawQueryString, String baseUrl) {
+    String id = StringUtils.trimToNull(providerId);
+    if (id == null || !PROVIDER_ID.matcher(id).matches()) {
+      return Optional.empty();
+    }
+    SsoIdpConfig cfg = findUsableSamlConfig(id);
+    if (cfg == null) {
+      return Optional.empty();
+    }
+    List<PublicKey> idpKeys = resolveIdpPublicKeys(cfg);
+    if (idpKeys.isEmpty()) {
+      return Optional.empty();
+    }
+    PSSsoSamlSpEndpoints endpoints = resolveEndpoints(baseUrl, id);
+    VerifiedPayload verified =
+        resolveVerifiedLogoutResponsePayload(samlResponse, rawQueryString, idpKeys);
+    if (verified == null) {
+      return Optional.empty();
+    }
+    Document doc = parseSamlXmlPayload(verified.payload());
+    if (doc == null) {
+      return Optional.empty();
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null
+        || !"LogoutResponse".equals(root.getLocalName())
+        || !NS_SAML_PROTOCOL.equals(root.getNamespaceURI())) {
+      return Optional.empty();
+    }
+    if (!verified.redirectSignatureVerified()
+        && !verifyXmlSignatureWithAnyKey(doc, root, idpKeys)) {
+      return Optional.empty();
+    }
+    if (!validateLogoutRequestEnvelope(root, cfg.getEntityId().trim(), endpoints)) {
+      return Optional.empty();
+    }
+    String statusCode = logoutResponseStatusCode(root);
+    if (statusCode == null) {
+      return Optional.empty();
+    }
+    String inResponseTo = StringUtils.trimToNull(root.getAttribute("InResponseTo"));
+    boolean correlated = false;
+    if (inResponseTo != null) {
+      if (!consumePendingLogout(id, inResponseTo)) {
+        return Optional.empty();
+      }
+      correlated = true;
+    }
+    return Optional.of(
+        new PSSsoSamlLogoutResponse(
+            id, inResponseTo, STATUS_SUCCESS.equals(statusCode), statusCode, correlated));
+  }
+
+  /**
+   * Admit a LogoutResponse payload: a verified signed redirect query (never an unsigned one), or
+   * the POST {@code SAMLResponse} parameter whose embedded XML signature is checked afterwards.
+   */
+  private VerifiedPayload resolveVerifiedLogoutResponsePayload(
+      String samlResponse, String rawQueryString, List<PublicKey> idpKeys) {
+    if (rawQueryString != null && hasQueryParam(rawQueryString, "SAMLResponse")) {
+      if (!hasQueryParam(rawQueryString, "Signature")) {
+        return null;
+      }
+      RedirectQuery redirect = parseSignedRedirectQuery(rawQueryString, "SAMLResponse");
+      if (redirect == null || !verifyRedirectSignatureWithAnyKey(redirect, idpKeys)) {
+        return null;
+      }
+      return new VerifiedPayload(redirect.payload(), true);
+    }
+    String payload = StringUtils.trimToNull(samlResponse);
+    return payload == null ? null : new VerifiedPayload(payload, false);
+  }
+
+  private static String logoutResponseStatusCode(Element root) {
+    List<Element> statuses = childElements(root, NS_SAML_PROTOCOL, "Status");
+    if (statuses.isEmpty()) {
+      return null;
+    }
+    List<Element> codes = childElements(statuses.get(0), NS_SAML_PROTOCOL, "StatusCode");
+    if (codes.isEmpty()) {
+      return null;
+    }
+    return StringUtils.trimToNull(codes.get(0).getAttribute("Value"));
   }
 
   /** SAML config for {@code id}, or {@code null} when missing, disabled, or incomplete. */
@@ -453,12 +595,26 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
         && cfg.getType() == SsoProviderType.SAML
         && Boolean.TRUE.equals(cfg.getEnabled())
         && StringUtils.isNotBlank(cfg.getEntityId())
-        && StringUtils.isNotBlank(cfg.getIdpCertificate());
+        && !cfg.effectiveIdpCertificates().isEmpty();
   }
 
-  private static PublicKey resolveIdpPublicKey(SsoIdpConfig cfg) {
-    X509Certificate idpCert = SamlSpSigner.parseX509Certificate(cfg.getIdpCertificate());
-    return idpCert.getPublicKey();
+  /**
+   * Trusted IdP public keys (#9193 rollover): primary plus additional certificates, skipping
+   * unparseable entries. Signature valid under any one key is trusted.
+   */
+  private static List<PublicKey> resolveIdpPublicKeys(SsoIdpConfig cfg) {
+    List<PublicKey> keys = new ArrayList<>();
+    for (String raw : cfg.effectiveIdpCertificates()) {
+      try {
+        X509Certificate cert = SamlSpSigner.parseX509Certificate(raw);
+        if (cert.getPublicKey() != null) {
+          keys.add(cert.getPublicKey());
+        }
+      } catch (RuntimeException e) {
+        log.debug("Skipping unparseable IdP certificate during SLO verification");
+      }
+    }
+    return keys;
   }
 
   /**
@@ -467,15 +623,13 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
    * later). An unsigned redirect query is never admitted. Returns {@code null} to reject.
    */
   private VerifiedPayload resolveVerifiedPayload(
-      String samlRequest, String rawQueryString, PublicKey idpKey) {
+      String samlRequest, String rawQueryString, List<PublicKey> idpKeys) {
     if (StringUtils.isNotBlank(rawQueryString) && hasQueryParam(rawQueryString, "Signature")) {
-      RedirectQuery redirect = parseSignedRedirectQuery(rawQueryString);
-      if (redirect == null
-          || !verifyRedirectSignature(
-              redirect.signedContent, redirect.sigAlgUri, redirect.signatureBase64, idpKey)) {
+      RedirectQuery redirect = parseSignedRedirectQuery(rawQueryString, "SAMLRequest");
+      if (redirect == null || !verifyRedirectSignatureWithAnyKey(redirect, idpKeys)) {
         return null;
       }
-      return new VerifiedPayload(redirect.samlRequest, true);
+      return new VerifiedPayload(redirect.payload(), true);
     }
     if (rawQueryString != null && hasQueryParam(rawQueryString, "SAMLRequest")) {
       // Unsigned redirect-binding requests are never trusted for cross-session logout.
@@ -563,7 +717,7 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
 
   // -------------------------------------------------- redirect-binding signature verification
 
-  private record RedirectQuery(String samlRequest, String signedContent, String sigAlgUri, String signatureBase64) {}
+  private record RedirectQuery(String payload, String signedContent, String sigAlgUri, String signatureBase64) {}
 
   private static boolean hasQueryParam(String rawQuery, String name) {
     if (rawQuery == null || rawQuery.isEmpty()) {
@@ -586,7 +740,7 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
   }
 
   /** Parse and structurally validate a signed redirect-binding query string. */
-  private static RedirectQuery parseSignedRedirectQuery(String rawQuery) {
+  private static RedirectQuery parseSignedRedirectQuery(String rawQuery, String payloadParam) {
     if (rawQuery == null
         || rawQuery.isEmpty()
         || rawQuery.length() > MAX_REDIRECT_QUERY_LENGTH
@@ -594,11 +748,11 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
       return null;
     }
     String[] segments = rawQuery.split("&", -1);
-    String samlRequest = null;
+    String payload = null;
     String sigAlg = null;
     String signature = null;
     String signedContent = null;
-    int samlRequestCount = 0;
+    int payloadCount = 0;
     int sigAlgCount = 0;
     int signatureCount = 0;
     int relayStateCount = 0;
@@ -617,9 +771,12 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
         return null;
       }
       switch (key) {
-        case "SAMLRequest" -> {
-          samlRequestCount++;
-          samlRequest = value;
+        case "SAMLRequest", "SAMLResponse" -> {
+          if (!key.equals(payloadParam)) {
+            return null;
+          }
+          payloadCount++;
+          payload = value;
         }
         case "SigAlg" -> {
           sigAlgCount++;
@@ -645,16 +802,16 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
         }
       }
     }
-    if (samlRequestCount != 1
+    if (payloadCount != 1
         || sigAlgCount != 1
         || signatureCount != 1
-        || samlRequest == null
+        || payload == null
         || sigAlg == null
         || signature == null
         || signedContent == null) {
       return null;
     }
-    return new RedirectQuery(samlRequest, signedContent, sigAlg, signature);
+    return new RedirectQuery(payload, signedContent, sigAlg, signature);
   }
 
   private static boolean verifyRedirectSignature(
@@ -680,6 +837,27 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
     } catch (GeneralSecurityException e) {
       return false;
     }
+  }
+
+  private static boolean verifyRedirectSignatureWithAnyKey(
+      RedirectQuery redirect, List<PublicKey> keys) {
+    for (PublicKey key : keys) {
+      if (verifyRedirectSignature(
+          redirect.signedContent(), redirect.sigAlgUri(), redirect.signatureBase64(), key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean verifyXmlSignatureWithAnyKey(
+      Document doc, Element root, List<PublicKey> keys) {
+    for (PublicKey key : keys) {
+      if (verifyLogoutRequestXmlSignature(doc, root, key)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // --------------------------------------------------------- POST-binding XML signature
@@ -808,6 +986,14 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
     } catch (Exception e) {
       return null;
     }
+  }
+
+  /**
+   * Parse one Base64 SAML payload (redirect DEFLATE or POST plain XML) with the same XXE-hardened
+   * posture as {@link #parseLogoutRequestXml}; shared by LogoutRequest and LogoutResponse (#9193).
+   */
+  private static Document parseSamlXmlPayload(String base64Payload) {
+    return parseLogoutRequestXml(base64Payload);
   }
 
   private static byte[] inflateBounded(byte[] input) {

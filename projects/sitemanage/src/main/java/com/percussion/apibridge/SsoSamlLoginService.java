@@ -348,7 +348,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     requireNonBlankProviderId(providerId);
     SsoIdpConfig cfg = requireUsableSamlProvider(providerId, true);
     PSSsoSamlSpEndpoints endpoints = resolveSpEndpoints(baseUrl, cfg);
-    X509Certificate idpCert = requireIdpCertificate(cfg);
+    List<X509Certificate> idpCerts = requireIdpCertificates(cfg);
 
     Document doc =
         parseSecureXml(
@@ -361,7 +361,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     requireValidResponseEnvelope(response, endpoints, pendingState);
     Element assertion = requireSingleAssertion(doc, response);
 
-    verifySignatures(doc, response, assertion, idpCert);
+    verifySignatures(doc, response, assertion, idpCerts);
 
     validateIssuer(response, assertion, cfg.getEntityId());
     String userName = extractNameId(assertion);
@@ -427,14 +427,32 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     }
   }
 
-  private static X509Certificate requireIdpCertificate(SsoIdpConfig cfg)
+  /**
+   * Trusted IdP signing certificates for rollover (#9193): the primary certificate plus any
+   * additional staged certificates. Unparseable entries are skipped when at least one trusted
+   * certificate parses; when none parse (or none are configured) the provider is a config error.
+   */
+  private static List<X509Certificate> requireIdpCertificates(SsoIdpConfig cfg)
       throws PSSsoSamlException {
-    try {
-      return parseCertificate(cfg.getIdpCertificate());
-    } catch (CertificateException | IllegalArgumentException e) {
+    List<String> effective = cfg.effectiveIdpCertificates();
+    if (effective.isEmpty()) {
       throw new PSSsoSamlException(
-          ErrorCode.CONFIG_ERROR, "IdP signing certificate is not a valid X.509 certificate", e);
+          ErrorCode.CONFIG_ERROR, "SAML identity provider configuration is incomplete");
     }
+    List<X509Certificate> certs = new ArrayList<>();
+    for (String raw : effective) {
+      try {
+        certs.add(parseCertificate(raw));
+      } catch (CertificateException | IllegalArgumentException e) {
+        log.debug("Skipping unparseable IdP signing certificate during rollover verification");
+      }
+    }
+    if (certs.isEmpty()) {
+      throw new PSSsoSamlException(
+          ErrorCode.CONFIG_ERROR,
+          "IdP signing certificates are not valid X.509 certificates");
+    }
+    return certs;
   }
 
   private static void requireValidResponseEnvelope(
@@ -531,7 +549,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     }
     if (StringUtils.isBlank(cfg.getEntityId())
         || StringUtils.isBlank(cfg.getSsoServiceUrl())
-        || StringUtils.isBlank(cfg.getIdpCertificate())) {
+        || cfg.effectiveIdpCertificates().isEmpty()) {
       throw new PSSsoSamlException(
           ErrorCode.CONFIG_ERROR, "SAML identity provider configuration is incomplete");
     }
@@ -672,7 +690,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   }
 
   private static void verifySignatures(
-      Document doc, Element response, Element assertion, X509Certificate idpCert)
+      Document doc, Element response, Element assertion, List<X509Certificate> idpCerts)
       throws PSSsoSamlException {
     List<Element> assertionSigs = childElements(assertion, NS_XMLDSIG, "Signature");
     List<Element> responseSigs = childElements(response, NS_XMLDSIG, "Signature");
@@ -683,16 +701,35 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       throw new PSSsoSamlException(
           ErrorCode.INVALID_SIGNATURE, "SAML Response or Assertion is not signed");
     }
-    PublicKey key = idpCert.getPublicKey();
-    if (key == null) {
+    // Rollover (#9193): every present signature must validate under one trusted certificate
+    // (active or staged); unknown certificates never validate.
+    PSSsoSamlException lastFailure = null;
+    boolean anyKey = false;
+    for (X509Certificate cert : idpCerts) {
+      PublicKey key = cert.getPublicKey();
+      if (key == null) {
+        continue;
+      }
+      anyKey = true;
+      try {
+        if (!assertionSigs.isEmpty()) {
+          verifyOneSignature(doc, assertionSigs.get(0), assertion, "Assertion", key);
+        }
+        if (!responseSigs.isEmpty()) {
+          verifyOneSignature(doc, responseSigs.get(0), response, "Response", key);
+        }
+        return;
+      } catch (PSSsoSamlException e) {
+        lastFailure = e;
+      }
+    }
+    if (!anyKey) {
       throw new PSSsoSamlException(ErrorCode.CONFIG_ERROR, "IdP certificate has no public key");
     }
-    if (!assertionSigs.isEmpty()) {
-      verifyOneSignature(doc, assertionSigs.get(0), assertion, "Assertion", key);
-    }
-    if (!responseSigs.isEmpty()) {
-      verifyOneSignature(doc, responseSigs.get(0), response, "Response", key);
-    }
+    throw lastFailure != null
+        ? lastFailure
+        : new PSSsoSamlException(
+            ErrorCode.INVALID_SIGNATURE, "SAML XML signature validation failed");
   }
 
   private static void verifyOneSignature(

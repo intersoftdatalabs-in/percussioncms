@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.rest.sso.ClaimRoleMapping;
+import com.percussion.rest.sso.SsoIdpCertificate;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.auth.sso.PSSsoSamlException;
@@ -597,6 +598,62 @@ class SsoSamlLoginServiceTest {
     SignedResponse changed = SsoSamlTestSupport.responseFromXml(tampered);
 
     assertEquals(ErrorCode.INVALID_SIGNATURE, rejection(changed));
+  }
+
+  @Test
+  void stagedCertificateValidatesDuringRollover() throws Exception {
+    // #9193: assertions signed by a staged (additional) certificate validate like the primary.
+    KeyMaterial staged = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body =
+        samlBody(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "editor")));
+    body.setIdpCertificates(List.of(new SsoIdpCertificate(staged.certificatePem(), null)));
+    adaptor.saveConfig("corp-rollover", body);
+
+    PSSsoSamlLoginState state =
+        new PSSsoSamlLoginState(
+            "corp-rollover", REQUEST_ID, RELAY_STATE, "/cm/app/", "en-us", NOW.toEpochMilli());
+    ResponseSpec stagedSpec = validSpec(REQUEST_ID);
+    stagedSpec.destination = BASE_URL + "/auth/saml/corp-rollover/acs";
+    stagedSpec.audience = BASE_URL + "/auth/saml/corp-rollover";
+    stagedSpec.recipient = BASE_URL + "/auth/saml/corp-rollover/acs";
+    SignedResponse byStaged = SsoSamlTestSupport.signAssertion(stagedSpec, staged);
+    assertEquals(
+        "alice",
+        service.completeLogin("corp-rollover", byStaged.base64, state, BASE_URL).userName());
+
+    ResponseSpec primarySpec = validSpec(REQUEST_ID);
+    primarySpec.destination = BASE_URL + "/auth/saml/corp-rollover/acs";
+    primarySpec.audience = BASE_URL + "/auth/saml/corp-rollover";
+    primarySpec.recipient = BASE_URL + "/auth/saml/corp-rollover/acs";
+    SignedResponse byPrimary = SsoSamlTestSupport.signAssertion(primarySpec, key);
+    assertEquals(
+        "alice",
+        service.completeLogin("corp-rollover", byPrimary.base64, state, BASE_URL).userName());
+  }
+
+  @Test
+  void unknownCertificateIsRejectedDuringRollover() throws Exception {
+    // #9193: a certificate outside the trusted effective set never validates.
+    KeyMaterial staged = SsoSamlTestSupport.newKeyMaterial();
+    KeyMaterial unknown = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body =
+        samlBody(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "editor")));
+    body.setIdpCertificates(List.of(new SsoIdpCertificate(staged.certificatePem(), null)));
+    adaptor.saveConfig("corp-rollover", body);
+
+    PSSsoSamlLoginState state =
+        new PSSsoSamlLoginState(
+            "corp-rollover", REQUEST_ID, RELAY_STATE, "/cm/app/", "en-us", NOW.toEpochMilli());
+    ResponseSpec unknownSpec = validSpec(REQUEST_ID);
+    unknownSpec.destination = BASE_URL + "/auth/saml/corp-rollover/acs";
+    unknownSpec.audience = BASE_URL + "/auth/saml/corp-rollover";
+    unknownSpec.recipient = BASE_URL + "/auth/saml/corp-rollover/acs";
+    SignedResponse byUnknown = SsoSamlTestSupport.signAssertion(unknownSpec, unknown);
+    PSSsoSamlException ex =
+        assertThrows(
+            PSSsoSamlException.class,
+            () -> service.completeLogin("corp-rollover", byUnknown.base64, state, BASE_URL));
+    assertEquals(ErrorCode.INVALID_SIGNATURE, ex.getErrorCode());
   }
 
   @Test

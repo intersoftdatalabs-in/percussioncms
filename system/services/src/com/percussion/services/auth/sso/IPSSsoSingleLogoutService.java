@@ -99,4 +99,26 @@ public interface IPSSsoSingleLogoutService {
    * @param logoutToken the previously verified {@code logout_token} JWT
    */
   default void releaseOidcBackChannelLogoutReplay(String providerId, String logoutToken) {}
+
+  /**
+   * Verify an IdP {@code LogoutResponse} returned to this SP's SLO endpoint after SP-initiated
+   * logout (#9193). POST-binding responses must carry a valid XML signature against a trusted IdP
+   * certificate (any effective rollover certificate); redirect-binding responses must carry a
+   * valid {@code SigAlg}/{@code Signature} over the raw query string. The Issuer must match the
+   * configured IdP entityID, Destination (when present) must match this SP's SLO URL, and
+   * {@code InResponseTo} (when present) must correlate with a pending SP-initiated logout request
+   * recorded by {@link #buildLogoutRedirect} for the same provider (single-use consumption).
+   *
+   * @param providerId provider id from the SLO endpoint path
+   * @param samlResponse {@code SAMLResponse} parameter value (POST binding), may be {@code null}
+   *     for redirect binding when the value is read from the raw query string
+   * @param rawQueryString raw request query string (redirect binding), may be {@code null}
+   * @param baseUrl external base URL of this CMS installation, may be {@code null}
+   * @return verified logout response (including a verified non-Success status), or empty when the
+   *     response is unsigned, invalid, uncorrelated, or the provider is unknown/disabled
+   */
+  default Optional<PSSsoSamlLogoutResponse> verifySamlLogoutResponse(
+      String providerId, String samlResponse, String rawQueryString, String baseUrl) {
+    return Optional.empty();
+  }
 }

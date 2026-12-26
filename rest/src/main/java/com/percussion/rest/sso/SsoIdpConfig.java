@@ -75,6 +75,7 @@ public class SsoIdpConfig {
   private String ssoServiceUrl;
   private String sloServiceUrl;
   private String idpCertificate;
+  private List<SsoIdpCertificate> idpCertificates = new ArrayList<>();
   private String signingCertificate;
 
   @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
@@ -300,6 +301,48 @@ public class SsoIdpConfig {
 
   public void setIdpCertificate(String idpCertificate) {
     this.idpCertificate = idpCertificate;
+  }
+
+  @Schema(
+      description =
+          "Additional trusted SAML IdP signing certificates for zero-downtime rollover (#9193)."
+              + " The effective trusted set is the primary idpCertificate (when present) plus"
+              + " every entry here, deduplicated; signatures by any of them validate.")
+  public List<SsoIdpCertificate> getIdpCertificates() {
+    return idpCertificates;
+  }
+
+  public void setIdpCertificates(List<SsoIdpCertificate> idpCertificates) {
+    this.idpCertificates =
+        idpCertificates != null ? new ArrayList<>(idpCertificates) : new ArrayList<>();
+  }
+
+  /**
+   * Effective trusted IdP signing-certificate strings (#9193): the primary {@code idpCertificate}
+   * first, then each {@code idpCertificates} entry, trimmed and deduplicated. Not a bean getter —
+   * never serialized as its own wire field.
+   */
+  public List<String> effectiveIdpCertificates() {
+    List<String> out = new ArrayList<>();
+    java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+    if (idpCertificate != null && !idpCertificate.isBlank()) {
+      String trimmed = idpCertificate.trim();
+      if (seen.add(trimmed)) {
+        out.add(trimmed);
+      }
+    }
+    if (idpCertificates != null) {
+      for (SsoIdpCertificate entry : idpCertificates) {
+        if (entry == null || entry.getCertificate() == null) {
+          continue;
+        }
+        String trimmed = entry.getCertificate().trim();
+        if (!trimmed.isEmpty() && seen.add(trimmed)) {
+          out.add(trimmed);
+        }
+      }
+    }
+    return out;
   }
 
   @Schema(description = "SP signing certificate presented to the IdP (public)")
