@@ -296,7 +296,6 @@ describe("AssemblyHost scheduled transitions chrome (#9196)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
     });
-    const fieldLoadsBefore = loadFields.mock.calls.length;
 
     fireEvent.click(screen.getByTestId("editor-scheduled-transitions-set"));
     await waitFor(() => {
@@ -329,7 +328,102 @@ describe("AssemblyHost scheduled transitions chrome (#9196)", () => {
     ).toBe("09/20/2026 09:00 am");
     // Dirty-state hook: unsaved Content edits survive the schedule refresh.
     expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
-    expect(loadFields.mock.calls.length).toBe(fieldLoadsBefore);
+    expect(
+      (screen.getByTestId("assembly-metadata-field-page_title") as HTMLInputElement)
+        .value,
+    ).toBe("SEO home title");
+  });
+
+  it("refreshes workflow and checkout chrome after schedule writes while preserving the dirty draft", async () => {
+    let stored = { ...STORED };
+    const loadScheduleDates = vi.fn(async () => ({ ...stored }));
+    const saveScheduleDates = vi.fn(async (dates) => {
+      stored = { ...dates };
+    });
+    const loadTransitions = vi
+      .fn()
+      .mockResolvedValueOnce({ stateName: "Draft", transitionTriggers: [] })
+      .mockResolvedValueOnce({ stateName: "Live", transitionTriggers: [] })
+      .mockResolvedValue({ stateName: "Archived", transitionTriggers: [] });
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(pageFields)
+      .mockResolvedValue({ ...pageFields, checkoutUser: "" });
+    const checkout = vi.fn().mockResolvedValue({
+      checkOutUser: "Admin",
+      currentUser: "Admin",
+      itemName: "Home",
+      assignmentType: "Assignee",
+    });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadScheduleDates,
+        saveScheduleDates,
+        loadTransitions,
+        loadFields,
+        checkout,
+      }),
+    );
+    await awaitTitleField();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-workflow-state").textContent,
+      ).toContain("Draft");
+    });
+    expect(
+      screen.getByTestId("assembly-checkout-owner").textContent,
+    ).toContain("Admin");
+    await openTransitionsPanel();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-scheduled-transitions-set"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-metadata-toggle"));
+    fireEvent.click(screen.getByTestId("editor-metadata-group-toggle-seo"));
+    fireEvent.change(screen.getByTestId("assembly-metadata-field-page_title"), {
+      target: { value: "Draft survives scheduling" },
+    });
+
+    // Set schedule: setitemdates can auto-approve/check-in the item.
+    fireEvent.click(screen.getByTestId("editor-scheduled-transitions-set"));
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-schedule-dialog")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("explorer-schedule-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-schedule-done")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-workflow-state").textContent,
+      ).toContain("Live");
+    });
+    expect(
+      screen.getByTestId("assembly-checkout-owner").textContent,
+    ).not.toContain("Admin");
+    expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+    expect(
+      (screen.getByTestId("assembly-metadata-field-page_title") as HTMLInputElement)
+        .value,
+    ).toBe("Draft survives scheduling");
+
+    // Clear schedule refreshes the same chrome again.
+    fireEvent.click(screen.getByTestId("editor-scheduled-transitions-clear"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-clear-schedule-confirm"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-clear-schedule-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-clear-schedule-done")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("assembly-workflow-state").textContent,
+    ).toContain("Archived");
+    expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
   });
 
   it("keeps the schedule dialog open on a save refusal and sends nothing on cancel", async () => {

@@ -2184,6 +2184,46 @@ export function AssemblyHost({
     return refreshed;
   }, [contentId, loadTransitions, loadFields]);
 
+  /**
+   * Post-schedule state refresh (#9196): {@code setitemdates} auto-approves
+   * the item, which can check it in and advance its workflow state
+   * ({@code PSItemService.setItemDates -> performApproveTransition}). Refresh
+   * the workflow transitions and checkout owner from the server while leaving
+   * the unsaved field/metadata draft untouched — only the checkout owner is
+   * merged into the existing field payload, never the field values.
+   */
+  const refreshWorkflowAndCheckout = useCallback(
+    async (itemId: string, isCurrentItem: () => boolean): Promise<void> => {
+      const [stateResult, fieldsResult] = await Promise.allSettled([
+        loadTransitions(itemId),
+        loadFields(itemId),
+      ]);
+      if (!isCurrentItem()) {
+        return;
+      }
+      if (stateResult.status === "fulfilled") {
+        setWorkflowState(stateResult.value);
+      } else {
+        setWorkflowNoticeRole("alert");
+        setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_LOAD_FAILED));
+      }
+      if (fieldsResult.status === "fulfilled") {
+        const refreshed = fieldsResult.value;
+        setFieldPayload((prev) =>
+          prev == null
+            ? refreshed
+            : { ...prev, checkoutUser: refreshed.checkoutUser },
+        );
+        setLockInfo((prev) =>
+          prev == null
+            ? prev
+            : { ...prev, checkOutUser: refreshed.checkoutUser },
+        );
+      }
+    },
+    [loadTransitions, loadFields],
+  );
+
   const effectiveCommentRequiredTriggers = resolveCommentRequiredTriggers(
     undefined,
     workflowState?.commentRequiredTriggers,
@@ -2777,6 +2817,10 @@ export function AssemblyHost({
       setScheduleCurrent(dates);
       setScheduledTransitionsDates(dates);
       setScheduleOpen(false);
+      await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+      if (!isCurrentItem()) {
+        return;
+      }
       setScheduleDone(true);
       setClearScheduleDone(false);
     } catch (err) {
@@ -2871,6 +2915,10 @@ export function AssemblyHost({
       setScheduleCurrent(next);
       setScheduledTransitionsDates(next);
       setClearScheduleOpen(false);
+      await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+      if (!isCurrentItem()) {
+        return;
+      }
       setClearScheduleDone(true);
     } catch (err) {
       if (isSessionRedirectError(err) || !isCurrentItem()) {
