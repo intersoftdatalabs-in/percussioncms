@@ -1,8 +1,13 @@
 #!/bin/bash
 # night-loop-tick.sh — poll entry for the unattended night-issue-prs loop.
 #
-# Invoked every 15 minutes (opencode automation `every`). Launches ONE
-# detached iteration via night-loop-iteration.sh when ALL hold:
+# Invoked every 15 minutes by the systemd user timer (templates:
+# scripts/systemd/night-issue-prs-tick.{service,timer}); an OpenCode
+# automation `every` shell action calling this script is the fallback
+# driver. Run only ONE driver at a time — when switching, pause the
+# other (an exited OpenCode serve silently stops its ticks; systemd
+# does not). Launches ONE detached iteration via
+# night-loop-iteration.sh when ALL hold:
 #   1. no live iteration lock (scratch/night-loop.lock with a live pid), and
 #   2. the 15-minute post-finish cooldown has elapsed (scratch/night-loop.state).
 #

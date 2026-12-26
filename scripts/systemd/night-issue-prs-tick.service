@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Nathan A Chadwick
+# SPDX-License-Identifier: MIT
+#
+# Template — replace __PERCUSSIONCMS_REPO_ROOT__ with the absolute path of
+# your percussioncms checkout, then install to ~/.config/systemd/user/
+# (see scripts/README.md, "night-loop-tick.sh / night-loop-iteration.sh").
+[Unit]
+Description=Night issue-PRs loop tick (launch one cycle when idle)
+
+[Service]
+Type=oneshot
+ExecStart=__PERCUSSIONCMS_REPO_ROOT__/scripts/night-loop-tick.sh
+# The tick launches the cycle detached (setsid + nohup, up to 4h) and exits
+# immediately. KillMode=none keeps systemd from reaping that iteration when
+# this oneshot finishes; the iteration owns its own lock/cooldown state.
+KillMode=none
+Nice=10
