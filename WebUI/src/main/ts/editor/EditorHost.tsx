@@ -1657,6 +1657,8 @@ export function EditorHost({
   );
   const [pageTemplateId, setPageTemplateId] = useState("");
   const [pageTemplateBaseline, setPageTemplateBaseline] = useState("");
+  /** True while the async fallback template lookup is pending; Content saves wait for it (#9212). */
+  const [pageTemplateLookupBusy, setPageTemplateLookupBusy] = useState(false);
   /**
    * One-shot preserve flag for the template-selection effect (#9212 Codex
    * P2): the post-schedule refresh replaces {@code payload}, which would
@@ -2446,6 +2448,7 @@ export function EditorHost({
     setScheduledTransitionsBusy(false);
     pageTemplatePreserveRef.current = false;
     pageTemplateRefreshWindowRef.current = false;
+    setPageTemplateLookupBusy(false);
     // Managed-link browse/preview state belongs to the previous item too
     // (#8204): a leaked preview or open picker would describe the wrong item,
     // and an in-flight resolve must not land on the new one.
@@ -2642,6 +2645,7 @@ export function EditorHost({
       setPageTemplateChoices([]);
       setPageTemplateId("");
       setPageTemplateBaseline("");
+      setPageTemplateLookupBusy(false);
       return;
     }
     if (loadedAllowedTemplates == null) {
@@ -2673,9 +2677,11 @@ export function EditorHost({
         // choice, rebase only the baseline onto the server selection.
         pageTemplatePreserveRef.current = false;
         pageTemplateRefreshWindowRef.current = false;
+        setPageTemplateLookupBusy(false);
         setPageTemplateBaseline(selected);
       } else {
         pageTemplateRefreshWindowRef.current = false;
+        setPageTemplateLookupBusy(false);
         setPageTemplateId(selected);
         setPageTemplateBaseline(selected);
       }
@@ -2683,6 +2689,12 @@ export function EditorHost({
     }
     let cancelled = false;
     void (async () => {
+      // Only the schedule-refresh lookup blocks saves (#9212 round 9):
+      // an initial-load lookup cannot stale-submit (no selection exists
+      // yet), and blocking on it would stall saves behind a slow lookup.
+      if (pageTemplateRefreshWindowRef.current) {
+        setPageTemplateLookupBusy(true);
+      }
       let folder = "";
       try {
         const loc = await loadItemLocationRef.current(String(contentId));
@@ -2697,8 +2709,10 @@ export function EditorHost({
           // preserved unsaved choice, its choices, or its baseline.
           pageTemplatePreserveRef.current = false;
           pageTemplateRefreshWindowRef.current = false;
+          setPageTemplateLookupBusy(false);
         } else if (!cancelled) {
           pageTemplateRefreshWindowRef.current = false;
+          setPageTemplateLookupBusy(false);
           setPageTemplateChoices([]);
           setPageTemplateId("");
           setPageTemplateBaseline("");
@@ -2718,9 +2732,11 @@ export function EditorHost({
         if (preserveTemplateSelection()) {
           pageTemplatePreserveRef.current = false;
           pageTemplateRefreshWindowRef.current = false;
+          setPageTemplateLookupBusy(false);
           setPageTemplateBaseline(selected);
         } else {
           pageTemplateRefreshWindowRef.current = false;
+          setPageTemplateLookupBusy(false);
           setPageTemplateId(selected);
           setPageTemplateBaseline(selected);
         }
@@ -2730,8 +2746,10 @@ export function EditorHost({
           // Codex P2 round 4): keep choices/selection/baseline untouched.
           pageTemplatePreserveRef.current = false;
           pageTemplateRefreshWindowRef.current = false;
+          setPageTemplateLookupBusy(false);
         } else if (!cancelled) {
           pageTemplateRefreshWindowRef.current = false;
+          setPageTemplateLookupBusy(false);
           setPageTemplateChoices([]);
           setPageTemplateId("");
           setPageTemplateBaseline("");
@@ -4523,7 +4541,8 @@ export function EditorHost({
       payload == null ||
       !canEdit ||
       postScheduleRefreshBusy ||
-      scheduleRefreshError != null
+      scheduleRefreshError != null ||
+      pageTemplateLookupBusy
     ) {
       return;
     }
@@ -4673,7 +4692,8 @@ export function EditorHost({
       contentId == null ||
       payload == null ||
       postScheduleRefreshBusy ||
-      scheduleRefreshError != null
+      scheduleRefreshError != null ||
+      pageTemplateLookupBusy
     ) {
       return false;
     }
@@ -5546,7 +5566,7 @@ export function EditorHost({
   }
 
   async function handleConfirmPublish(): Promise<void> {
-    if (contentId == null || publishBusy || mode !== "edit") {
+    if (contentId == null || publishBusy || postScheduleRefreshBusy || mode !== "edit") {
       return;
     }
     const itemId = String(contentId);
@@ -5744,6 +5764,18 @@ export function EditorHost({
           pageTemplateRefreshWindowRef.current = true;
           if (snap.pageTemplateId !== snap.pageTemplateBaseline) {
             pageTemplatePreserveRef.current = true;
+          } else if (pageTemplateChoices.length > 0) {
+            // Untouched selection: rebase it synchronously onto the
+            // refreshed server template so a save landing before the
+            // async fallback lookup settles cannot submit the stale
+            // templateid (#9212 Codex P2 round 9). Saves also stay
+            // blocked while that lookup is pending (lookupBusy).
+            const serverSelection = resolvePageTemplateSelection(
+              pageTemplateIdFromFields(refreshed.fields),
+              pageTemplateChoices,
+            );
+            setPageTemplateId(serverSelection);
+            setPageTemplateBaseline(serverSelection);
           }
         }
         setPayload(refreshed);
@@ -6004,6 +6036,7 @@ export function EditorHost({
     if (
       contentId == null ||
       mode !== "edit" ||
+      postScheduleRefreshBusy ||
       publishOpen ||
       incrementalUnapproveOpen ||
       incrementalRemoveOpen ||
@@ -6016,7 +6049,7 @@ export function EditorHost({
   }
 
   async function handleConfirmIncrementalApprove(): Promise<void> {
-    if (contentId == null || incrementalApproveBusy || mode !== "edit") {
+    if (contentId == null || incrementalApproveBusy || postScheduleRefreshBusy || mode !== "edit") {
       return;
     }
     const itemId = String(contentId);
@@ -6061,6 +6094,7 @@ export function EditorHost({
     if (
       contentId == null ||
       mode !== "edit" ||
+      postScheduleRefreshBusy ||
       publishOpen ||
       incrementalApproveOpen ||
       incrementalRemoveOpen ||
@@ -6073,7 +6107,7 @@ export function EditorHost({
   }
 
   async function handleConfirmIncrementalUnapprove(): Promise<void> {
-    if (contentId == null || incrementalUnapproveBusy || mode !== "edit") {
+    if (contentId == null || incrementalUnapproveBusy || postScheduleRefreshBusy || mode !== "edit") {
       return;
     }
     const itemId = String(contentId);
@@ -6118,6 +6152,7 @@ export function EditorHost({
     if (
       contentId == null ||
       mode !== "edit" ||
+      postScheduleRefreshBusy ||
       publishOpen ||
       incrementalApproveOpen ||
       incrementalUnapproveOpen ||
@@ -6130,7 +6165,7 @@ export function EditorHost({
   }
 
   async function handleConfirmIncrementalRemove(): Promise<void> {
-    if (contentId == null || incrementalRemoveBusy || mode !== "edit") {
+    if (contentId == null || incrementalRemoveBusy || postScheduleRefreshBusy || mode !== "edit") {
       return;
     }
     const itemId = String(contentId);
@@ -6191,7 +6226,7 @@ export function EditorHost({
   }
 
   async function handleStage(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || postScheduleRefreshBusy) {
       return;
     }
     const itemId = String(contentId);
@@ -6218,7 +6253,7 @@ export function EditorHost({
   }
 
   async function handleRemoveFromStaging(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || postScheduleRefreshBusy) {
       return;
     }
     const itemId = String(contentId);
@@ -6258,7 +6293,7 @@ export function EditorHost({
   }
 
   async function handleTakedown(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || postScheduleRefreshBusy) {
       return;
     }
     const itemId = String(contentId);
@@ -7938,6 +7973,7 @@ export function EditorHost({
       // cannot resurrect the pre-restore template choice.
       pageTemplatePreserveRef.current = false;
       pageTemplateRefreshWindowRef.current = false;
+      setPageTemplateLookupBusy(false);
       setPayload(refreshed);
       syncChildDraft(refreshed);
       setDraft(
@@ -8295,6 +8331,7 @@ export function EditorHost({
                 saving ||
                 loading ||
                 payload == null ||
+                pageTemplateLookupBusy ||
                 postScheduleRefreshBusy ||
                 scheduleRefreshError != null
               }
@@ -8312,6 +8349,7 @@ export function EditorHost({
                 saving ||
                 loading ||
                 payload == null ||
+                pageTemplateLookupBusy ||
                 postScheduleRefreshBusy ||
                 scheduleRefreshError != null
               }
@@ -8349,7 +8387,12 @@ export function EditorHost({
               className={styles.button}
               data-testid="editor-publish-now"
               disabled={
-                publishBusy || publishOpen || loading || payload == null || saving
+                publishBusy ||
+                publishOpen ||
+                postScheduleRefreshBusy ||
+                loading ||
+                payload == null ||
+                saving
               }
               onClick={(e) => {
                 captureDialogOpener(e.currentTarget);
@@ -8415,6 +8458,7 @@ export function EditorHost({
                 incrementalRemoveBusy ||
                 incrementalRemoveOpen ||
                 publishOpen ||
+                postScheduleRefreshBusy ||
                 loading ||
                 payload == null ||
                 saving
@@ -8434,6 +8478,7 @@ export function EditorHost({
                 incrementalApproveBusy ||
                 incrementalApproveOpen ||
                 publishOpen ||
+                postScheduleRefreshBusy ||
                 incrementalRemoveBusy ||
                 incrementalRemoveOpen ||
                 loading ||
@@ -8459,6 +8504,7 @@ export function EditorHost({
                 incrementalApproveBusy ||
                 incrementalApproveOpen ||
                 publishOpen ||
+                postScheduleRefreshBusy ||
                 incrementalUnapproveBusy ||
                 incrementalUnapproveOpen ||
                 loading ||
@@ -8541,7 +8587,9 @@ export function EditorHost({
               type="button"
               className={styles.button}
               data-testid="editor-stage-item"
-              disabled={stageBusy || loading || payload == null || saving}
+              disabled={
+                stageBusy || loading || payload == null || saving || postScheduleRefreshBusy
+              }
               onClick={() => void handleStage()}
             >
               {message(stageBusy ? EDITOR_MSG.STAGING : EDITOR_MSG.STAGE)}
@@ -8552,7 +8600,9 @@ export function EditorHost({
               type="button"
               className={styles.button}
               data-testid="editor-unstage-item"
-              disabled={unstageBusy || loading || payload == null || saving}
+              disabled={
+                unstageBusy || loading || payload == null || saving || postScheduleRefreshBusy
+              }
               onClick={() => void handleRemoveFromStaging()}
             >
               {message(
@@ -8567,7 +8617,9 @@ export function EditorHost({
               type="button"
               className={styles.button}
               data-testid="editor-takedown"
-              disabled={takedownBusy || loading || payload == null || saving}
+              disabled={
+                takedownBusy || loading || payload == null || saving || postScheduleRefreshBusy
+              }
               onClick={() => void handleTakedown()}
             >
               {message(takedownBusy ? EDITOR_MSG.TAKING_DOWN : EDITOR_MSG.TAKE_DOWN)}

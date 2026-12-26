@@ -856,6 +856,10 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
     expect(
       (screen.getByTestId("editor-checkin") as HTMLButtonElement).disabled,
     ).toBe(true);
+    // Publishing mutations serialize as well (#9212 Codex P2 round 9).
+    expect(
+      (screen.getByTestId("editor-publish-now") as HTMLButtonElement).disabled,
+    ).toBe(true);
 
     await act(async () => {
       pendingStates[0]?.({ stateName: "Live", transitionTriggers: ["Approve"] });
@@ -880,6 +884,103 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
     expect(
       (screen.getByTestId("editor-checkin") as HTMLButtonElement).disabled,
     ).toBe(false);
+    expect(
+      (screen.getByTestId("editor-publish-now") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("rebases an untouched template selection and blocks save until the fallback lookup settles", async () => {
+    const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
+    // Server template moved t1 -> t2 behind the schedule write.
+    const serverTemplateFields: ItemEditorFields = {
+      ...refreshedFields,
+      fields: [
+        ...refreshedFields.fields,
+        { name: "templateid", value: "t2" },
+      ],
+    };
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(loadedFields)
+      .mockResolvedValue(serverTemplateFields);
+    const saveFields = vi.fn((_id: string, payload: ItemEditorFields) =>
+      Promise.resolve({ ...payload, revision: 6 }),
+    );
+    let resolveLookup: ((value: { id: string; name: string }[]) => void) | null =
+      null;
+    let templatesCalls = 0;
+    const loadTemplates = vi.fn(() => {
+      templatesCalls += 1;
+      if (templatesCalls === 1) {
+        return Promise.resolve([
+          { id: "t1", name: "t1" },
+          { id: "t2", name: "t2" },
+        ]);
+      }
+      return new Promise<{ id: string; name: string }[]>((resolve) => {
+        resolveLookup = resolve;
+      });
+    });
+    renderHost({
+      loadScheduleDates,
+      saveScheduleDates,
+      loadFields,
+      saveFields,
+      loadTransitions: vi
+        .fn()
+        .mockResolvedValue({ stateName: "Draft", transitionTriggers: [] }),
+      loadType: vi.fn().mockResolvedValue({
+        fields: [
+          { name: "sys_title", label: "Title", readOnly: false },
+          { name: "displaytitle", label: "Display title", readOnly: false },
+        ],
+      }),
+      loadItemLocation: vi.fn().mockResolvedValue({ path: "//Folders/Lab/Home" }),
+      loadTemplates,
+    });
+    await openForm();
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-page-template") as HTMLSelectElement).value,
+      ).toBe("t1");
+    });
+
+    await setScheduleViaDialog();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-schedule-done")).toBeTruthy();
+      expect(loadTemplates).toHaveBeenCalledTimes(2);
+    });
+    // Untouched selection rebased synchronously to the server template...
+    expect(
+      (screen.getByTestId("editor-page-template") as HTMLSelectElement).value,
+    ).toBe("t2");
+    // ...and Save stays blocked until the fallback lookup settles, so the
+    // stale t1 can never be submitted in the window (#9212 round 9).
+    expect(
+      (screen.getByTestId("editor-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    await act(async () => {
+      resolveLookup?.([
+        { id: "t1", name: "t1" },
+        { id: "t2", name: "t2" },
+      ]);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-save") as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("editor-save"));
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalled();
+    });
+    const body = saveFields.mock.calls[0]?.[1] as ItemEditorFields;
+    expect(body.revision).toBe(5);
+    expect(body.fields.find((field) => field.name === "templateid")?.value).toBe(
+      "t2",
+    );
   });
 
   it("preserves a template choice made while the fallback lookup is pending", async () => {
