@@ -48,6 +48,12 @@ import {
   isPageWidgetLocked,
   widgetAssetScope,
 } from "./pageLayoutOverrides";
+import { WidgetAssetBinaryControl } from "./WidgetAssetBinaryControl";
+import {
+  widgetAssetTypeOf,
+  type ResolvedWidgetAssetBinary,
+  type WidgetAssetBinaryField,
+} from "./widgetAssetBinary";
 
 export interface PageRegionOverridesPanelProps {
   /** Working-copy regions, or {@code null} when overrides are unavailable. */
@@ -93,6 +99,25 @@ export interface PageRegionOverridesPanelProps {
   assetActionBusyKey?: string | null;
   /** Default shared folder offered in the promote form (CMS logical path). */
   defaultSharedFolder?: string;
+  /**
+   * Inline widget-asset binary/image upload seams (spec 998 FR-010 / #9197).
+   * Optional so the panel unit tests and callers without the asset binary
+   * contract render no upload action.
+   */
+  assetBinaryFieldsByType?: Readonly<
+    Record<string, readonly WidgetAssetBinaryField[]>
+  >;
+  currentUser?: string;
+  pageLockOwner?: string;
+  onResolveWidgetAssetBinary?: (
+    widget: PageWidgetWire,
+  ) => Promise<ResolvedWidgetAssetBinary>;
+  onUploadWidgetAssetBinary?: (
+    assetId: string,
+    fieldName: string,
+    file: File,
+  ) => Promise<unknown>;
+  onWidgetAssetBinaryUploaded?: () => void;
 }
 
 function widgetLabel(widget: PageWidgetWire): string {
@@ -133,6 +158,12 @@ export function PageRegionOverridesPanel({
   onDropSharedAsset,
   assetActionBusyKey = null,
   defaultSharedFolder,
+  assetBinaryFieldsByType,
+  currentUser,
+  pageLockOwner,
+  onResolveWidgetAssetBinary,
+  onUploadWidgetAssetBinary,
+  onWidgetAssetBinaryUploaded,
 }: PageRegionOverridesPanelProps): React.ReactElement {
   const [addSelection, setAddSelection] = useState<Record<string, string>>({});
   const [promoteKey, setPromoteKey] = useState<string | null>(null);
@@ -254,6 +285,17 @@ export function PageRegionOverridesPanel({
                       const assetKey = `${region.name}:${index}`;
                       const assetBusy = assetActionBusyKey === assetKey;
                       const usage = usageByKey[assetKey];
+                      const assetType = widgetAssetTypeOf(widget);
+                      const knownBinaryFields = assetType
+                        ? assetBinaryFieldsByType?.[assetType]
+                        : undefined;
+                      // Typed assets show the upload action only when their
+                      // asset content type has image/file fields; legacy
+                      // wires without a type resolve lazily on click.
+                      const binaryFieldsKnown =
+                        assetType === "" ||
+                        (knownBinaryFields != null &&
+                          knownBinaryFields.length > 0);
                       return (
                         <li
                           key={`${region.name}-${index}-${widget.id ?? widget.name ?? widget.type ?? ""}`}
@@ -354,6 +396,35 @@ export function PageRegionOverridesPanel({
                                 >
                                   {message(ASSEMBLY_MSG.ASSET_USAGE)}
                                 </button>
+                              ) : null}
+                              {assetScope != null &&
+                              binaryFieldsKnown &&
+                              onResolveWidgetAssetBinary != null &&
+                              onUploadWidgetAssetBinary != null ? (
+                                <WidgetAssetBinaryControl
+                                  regionName={region.name}
+                                  widgetIndex={index}
+                                  assetScope={assetScope}
+                                  disabled={saving || assetBusy}
+                                  currentUser={currentUser}
+                                  pageLockOwner={pageLockOwner}
+                                  resolveBinary={() =>
+                                    onResolveWidgetAssetBinary(widget)
+                                  }
+                                  uploadBinary={onUploadWidgetAssetBinary}
+                                  onDetach={
+                                    assetScope === "shared" &&
+                                    onDetachWidgetAsset != null
+                                      ? () =>
+                                          onDetachWidgetAsset(
+                                            region.name,
+                                            index,
+                                            widget,
+                                          )
+                                      : undefined
+                                  }
+                                  onUploaded={onWidgetAssetBinaryUploaded}
+                                />
                               ) : null}
                             </>
                           ) : null}

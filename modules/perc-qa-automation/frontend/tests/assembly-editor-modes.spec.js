@@ -38,6 +38,11 @@
  * promote/detach, usage impact, and shared-asset drop placement in Layout
  * mode (route-mocked Pages REST asset operations, stateful scopes).</p>
  *
+ * <p>Spec 998 FR-010 (#9197) adds inline widget-asset binary/image upload in
+ * Layout mode: local upload with immediate preview refresh, client validation
+ * and server-error inline feedback, and the shared-asset warning before
+ * mutating a shared asset with the detach link.</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -123,6 +128,9 @@ async function installAssemblyRoutes(page) {
   // detach reloads in the host observe the flipped badge.
   const promoteBodies = [];
   const detachUrls = [];
+  const binaryRequests = [];
+  const binaryState = { failNext: false };
+  let previewRenders = 0;
   const assetState = { promoted: false, detached: false };
   function pageBody() {
     return [
@@ -156,7 +164,12 @@ async function installAssemblyRoutes(page) {
                 type: "hero",
                 editable: true,
                 scope: "local",
-                asset: { fields: [{ name: "text", value: "Hero copy" }] },
+                asset: {
+                  // Legacy local wire omits the asset id; the panel resolves
+                  // it through the widget-asset usage read (#9197).
+                  type: "percImageAsset",
+                  fields: [{ name: "text", value: "Hero copy" }],
+                },
               },
           assetState.detached
             ? {
@@ -174,9 +187,11 @@ async function installAssemblyRoutes(page) {
                 editable: true,
                 scope: "shared",
                 asset: {
-                  id: "98",
+                  id: "98-101-5",
                   name: "shared-text",
                   folderPath: "Assets/SiteA",
+                  type: "percImageAsset",
+                  workflow: { checkedOutUser: "Admin" },
                 },
               },
         ],
@@ -220,10 +235,18 @@ async function installAssemblyRoutes(page) {
     });
   });
   await page.route("**/itemmanagement/workflow/checkOut/**", async (route) => {
-    await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ checkOutUser: "Admin", currentUser: "Admin" }),
+    });
   });
   await page.route("**/rest/editor/items/**/checkout", async (route) => {
-    await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ checkOutUser: "Admin", currentUser: "Admin" }),
+    });
   });
   await page.route("**/services/itemmanagement/workflow/getTransitions/**", (route) =>
     route.fulfill({
@@ -239,8 +262,24 @@ async function installAssemblyRoutes(page) {
     }),
   );
   await page.route("**/itemmanagement/item/fields/**", async (route) => {
+    const url = route.request().url();
     if (route.request().method() === "PUT") {
       puts.push(route.request().postData() || "");
+    }
+    if (url.includes("77-101-5") || url.includes("98-101-5")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          contentId: url.includes("77-101-5") ? "77-101-5" : "98-101-5",
+          contentType: "percImageAsset",
+          name: url.includes("77-101-5") ? "hero-local" : "shared-text",
+          checkoutUser: "Admin",
+          revision: 1,
+          fields: [{ name: "displaytitle", value: "Image asset" }],
+        }),
+      });
+      return;
     }
     await route.fulfill({
       status: 200,
@@ -249,6 +288,33 @@ async function installAssemblyRoutes(page) {
     });
   });
   await page.route("**/services/contenttypes/**", async (route) => {
+    const url = route.request().url();
+    if (url.includes("percImageAsset")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          name: "percImageAsset",
+          fields: [
+            { name: "displaytitle", label: "Title", control: "sys_EditBox" },
+            { name: "img", label: "Hero image", control: "sys_Image" },
+            { name: "img_filename", label: "Filename", control: "sys_EditBox" },
+          ],
+        }),
+      });
+      return;
+    }
+    if (url.includes("percRichTextAsset")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          name: "percRichTextAsset",
+          fields: [{ name: "text", label: "Text", control: "sys_TextArea" }],
+        }),
+      });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -293,6 +359,7 @@ async function installAssemblyRoutes(page) {
     });
   });
   await page.route("**/assembler/render**", async (route) => {
+    previewRenders += 1;
     await route.fulfill({ status: 200, contentType: "text/html", body: previewHtml() });
   });
   // Spec 998 T014–T015 (#8967) + author-authorized scoped contract (#9052):
@@ -415,6 +482,54 @@ async function installAssemblyRoutes(page) {
       }),
     });
   });
+  await page.route("**/rest/pages/42/widgets/w2/asset/usage", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        assetId: "77-101-5",
+        name: "hero-local",
+        scope: "local",
+        usageCount: 0,
+        referencingPages: [],
+        referencingTemplates: [],
+      }),
+    });
+  });
+  // Spec 998 FR-010 (#9197): inline widget-asset binary upload
+  // ({@code PUT /services/itemmanagement/item/binary/{id}/{field}}).
+  await page.route("**/itemmanagement/item/binary/**", async (route) => {
+    const url = route.request().url();
+    let body = "";
+    try {
+      body = route.request().postData() || "";
+    } catch {
+      body = "";
+    }
+    binaryRequests.push({ url, body });
+    if (body.includes("fail.png") || binaryState.failNext) {
+      binaryState.failNext = false;
+      await route.fulfill({
+        status: 403,
+        contentType: "application/json",
+        body: JSON.stringify({ message: "Checked out by another user" }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ItemEditorBinaryMeta: {
+          contentId: url.includes("77-101-5") ? "77-101-5" : "98-101-5",
+          field: "img",
+          filename: "pixel.png",
+          contentType: "image/png",
+          present: true,
+        },
+      }),
+    });
+  });
   // Spec 998 T016-T017 (#8968): workflow transition, demand publish, and
   // revision compare endpoints behind the visual editor chrome.
   await page.route(
@@ -519,6 +634,9 @@ async function installAssemblyRoutes(page) {
     promoteBodies,
     detachUrls,
     assetState,
+    binaryRequests,
+    binaryState,
+    previewRenders: () => previewRenders,
   };
 }
 
@@ -1164,6 +1282,158 @@ test.describe("assembly host author layout/style overrides (non-admin)", () => {
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="assembly-mode-tabs"]',
       });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "Layout mode uploads widget asset images inline with validation, shared warning, and preview refresh (#9197)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      test.setTimeout(120_000);
+      const consoleErrors = watchConsole(page);
+      await loginAsAdmin(page);
+      await page.evaluate(() => localStorage.clear());
+      const { binaryRequests, binaryState, detachUrls, previewRenders } =
+        await installAssemblyRoutes(page);
+      const pixelPng = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2n2UAAAAASUVORK5CYII=",
+        "base64",
+      );
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const title = page.locator('[data-testid="assembly-overlay-field-displaytitle"]');
+      await expect(title).toBeVisible({ timeout: 15_000 });
+      await title.fill("Keep me after upload");
+      await expect(page.locator('[data-testid="assembly-session-dirty"]')).toBeVisible();
+
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await expect(page.locator('[data-testid="assembly-layout-panel"]')).toBeVisible();
+
+      // Local widget asset (legacy wire without asset id -> usage resolve):
+      // validation failure stays inline, then a valid image uploads with an
+      // immediate preview refresh.
+      const localToggle = page.locator(
+        '[data-testid="assembly-region-widget-asset-binary-Main-0"]',
+      );
+      await expect(localToggle).toBeVisible({ timeout: 15_000 });
+      const rendersBefore = previewRenders();
+      await localToggle.click();
+      const localInput = page.locator(
+        '[data-testid="assembly-region-widget-asset-binary-Main-0-input-img"]',
+      );
+      await expect(localInput).toBeVisible({ timeout: 10_000 });
+      await localInput.setInputFiles({
+        name: "notes.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("not an image"),
+      });
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-binary-Main-0-error"]'),
+      ).toContainText(/image could not be uploaded/i);
+      expect(binaryRequests).toHaveLength(0);
+
+      await localInput.setInputFiles({
+        name: "pixel.png",
+        mimeType: "image/png",
+        buffer: pixelPng,
+      });
+      await expect
+        .poll(() => binaryRequests.length, { timeout: 10_000 })
+        .toBe(1);
+      expect(binaryRequests[0].url).toContain(
+        "/itemmanagement/item/binary/77-101-5/img",
+      );
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-binary-Main-0-notice"]'),
+      ).toContainText(/updated/i);
+      await expect
+        .poll(() => previewRenders(), { timeout: 10_000 })
+        .toBeGreaterThan(rendersBefore);
+
+      // Shared widget asset: warning before any mutation, server error stays
+      // inline, retry succeeds, and the existing detach flow is one click away.
+      const sharedToggle = page.locator(
+        '[data-testid="assembly-region-widget-asset-binary-Main-1"]',
+      );
+      await expect(sharedToggle).toBeVisible({ timeout: 15_000 });
+      await sharedToggle.click();
+      const sharedInput = page.locator(
+        '[data-testid="assembly-region-widget-asset-binary-Main-1-input-img"]',
+      );
+      await expect(sharedInput).toBeVisible({ timeout: 10_000 });
+      binaryState.failNext = true;
+      await sharedInput.setInputFiles({
+        name: "fail.png",
+        mimeType: "image/png",
+        buffer: pixelPng,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-binary-Main-1-shared-warning"]'),
+      ).toContainText(/used elsewhere/i);
+      expect(binaryRequests).toHaveLength(1);
+      await page
+        .locator('[data-testid="assembly-region-widget-asset-binary-Main-1-continue"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-binary-Main-1-error"]'),
+      ).toContainText(/not allowed to upload an image/i, { timeout: 10_000 });
+      expect(binaryRequests).toHaveLength(2);
+
+      await sharedInput.setInputFiles({
+        name: "shared-pixel.png",
+        mimeType: "image/png",
+        buffer: pixelPng,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-binary-Main-1-shared-warning"]'),
+      ).toBeVisible();
+      // C5 Live Proof (#9197): committed copy under
+      // docs/ai-generated/proofs/issue-9197-assembly-shared-warning.png
+      await page.screenshot({
+        path: "test-results/live-proof-9197-assembly-shared-warning.png",
+        fullPage: true,
+      });
+      await page
+        .locator('[data-testid="assembly-region-widget-asset-binary-Main-1-continue"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-binary-Main-1-notice"]'),
+      ).toContainText(/updated/i, { timeout: 10_000 });
+      expect(binaryRequests).toHaveLength(3);
+      expect(binaryRequests[2].url).toContain(
+        "/itemmanagement/item/binary/98-101-5/img",
+      );
+      await page.screenshot({
+        path: "test-results/live-proof-9197-assembly-binary-upload.png",
+        fullPage: true,
+      });
+
+      await sharedInput.setInputFiles({
+        name: "detach-me.png",
+        mimeType: "image/png",
+        buffer: pixelPng,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-binary-Main-1-shared-warning"]'),
+      ).toBeVisible();
+      await page
+        .locator('[data-testid="assembly-region-widget-asset-binary-Main-1-detach"]')
+        .click();
+      await expect
+        .poll(() => detachUrls.length, { timeout: 10_000 })
+        .toBe(1);
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-scope-Main-1"]'),
+      ).toContainText(/Local asset/i, { timeout: 10_000 });
+      expect(binaryRequests).toHaveLength(3);
+
+      // The unsaved Content edit survived every upload and error untouched.
+      await page.locator('[data-testid="assembly-mode-tab-content"]').click();
+      await expect(title).toHaveValue("Keep me after upload");
+      await expect(page.locator('[data-testid="assembly-session-dirty"]')).toBeVisible();
       assertQuietConsole(consoleErrors);
     },
   );

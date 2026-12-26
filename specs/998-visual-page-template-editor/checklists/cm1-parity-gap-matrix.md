@@ -34,6 +34,14 @@ revision compare & Publish Now bar* row moves from **Partial** to **Present**
 with Vitest + Playwright evidence (unsaved visual-editor edits survive the
 schedule refresh; Set/Clear share `EditorHost`'s permission gate).
 
+**Refresh (inline asset binary upload, #9197, 2026-12-26)**: Layout mode now
+integrates binary/image upload for an editable widget's asset inline through
+the shared `itemBinaryApi` contract, so the *Shared asset editing &
+binary/image upload* row moves from **Partial** to **Present** with Vitest +
+Playwright evidence (client validation and server errors stay inline, shared
+assets warn before mutation with the detach action linked, and the canvas
+preview refreshes immediately).
+
 ## 1. Page Template Editor (`view=design` / `editTemplate`)
 
 | Capability | Current React Surface | Status | Target FR | Owner | Verified evidence (2026-12-23) | Closeout Evidence |
@@ -70,7 +78,7 @@ schedule refresh; Set/Clear share `EditorHost`'s permission gate).
 
 | Capability | Current React Surface | Status | Target FR | Owner | Verified evidence (2026-12-23) | Closeout Evidence |
 |---|---|---|---|---|---|---|
-| Shared asset editing & binary/image upload | `WebUI/src/main/ts/editor/EditorHost.tsx`, `itemBinaryApi.ts` | Partial | FR-010 | #8969 | Form-host editing + binary API present; public `AssetsResource` binary GET/POST and upsert present. Not integrated into a visual canvas. | — |
+| Shared asset editing & binary/image upload | `WebUI/src/main/ts/editor/EditorHost.tsx`, `itemBinaryApi.ts`, `assembly/AssemblyHost.tsx`, `assembly/WidgetAssetBinaryControl.tsx`, `assembly/widgetAssetBinary.ts` | Present | FR-010 | #9197 | Layout-mode inline **Upload or replace binary** for an editable widget's asset: content-type image/file field discovery, asset id via wire or widget-asset usage fallback, `itemBinaryApi.uploadItemEditorBinary` PUT, NUL / 50 MiB / image-type client validation mirroring `PSItemEditorBinarySupport`, shared-asset warning before mutation with the existing detach flow linked, asset/page checkout lock state, inline errors, and immediate preview refresh; 21-locale TMX keys. Vitest `widgetAssetBinary`/`WidgetAssetBinaryControl`/`AssemblyHost.widgetAssetBinary`; Playwright `assembly-editor-modes.spec.js`. | #9197 |
 | Shared vs. Local asset badges in visual editor | `WebUI/src/main/ts/assembly/PageRegionOverridesPanel.tsx`, `widgetAssetScope` in `pageLayoutOverrides.ts` | Present | FR-010 | #8969 | Badge per widget row from server `Widget.scope` (folder-path fallback), rendered for asset-bearing widgets in locked and unlocked regions alike. Vitest `pageLayoutOverrides`/`AssemblyHost.pageOverrides`; Playwright `assembly-editor-modes.spec.js`. | #8969 |
 | Promote local asset to shared asset | `POST /rest/pages/{id}/widgets/{widgetId}/asset/promote` (`PagesResource`/`PageAdaptor`, via `IPSAssetService.shareLocalContent`); Layout-mode Promote form | Present | FR-010 | #8969 | Dedicated author-authorized operation (assignee/admin + checkout conflict, target-exists 409) with `PageTestAdaptor` stub, `PagesWidgetAssetsTest` + `PageAdaptorWidgetAssetsTest`; WebUI form reloads the fresh page scope on success. Playwright `assembly-editor-modes.spec.js`. | #8969 |
 | Detach/copy shared asset to local asset | `POST /rest/pages/{id}/widgets/{widgetId}/asset/detach` (`PagesResource`/`PageAdaptor` → new `IPSAssetService.detachSharedContent`); Layout-mode Detach action | Present | FR-010 | #8969 | Shared asset is copied (generated local name, local-content workflow) and only this widget's relationship is re-pointed local; the shared original and other referencing pages are untouched. Same test companions as promote; Playwright `assembly-editor-modes.spec.js`. | #8969 |

@@ -276,6 +276,30 @@
   background: #0b1220;
 }
 
+.assetBinaryPanel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  width: 100%;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  padding: 6px 10px;
+  background: #0b1220;
+}
+
+.assetBinarySharedWarning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  width: 100%;
+  border: 1px solid #f59e0b;
+  border-radius: 4px;
+  padding: 4px 8px;
+  color: #fbbf24;
+}
+
 .overrideAddRow,
 .overrideActions,
 .styleControls {

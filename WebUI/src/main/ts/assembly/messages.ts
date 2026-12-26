@@ -251,4 +251,17 @@ export const ASSEMBLY_MSG = {
   ASSET_PLACE_FAILED:
     "perc.ui.assembly@That shared asset cannot be placed in this region.",
   ASSET_DROP_HINT: "perc.ui.assembly@Drop a shared asset here",
+  /**
+   * Inline widget-asset binary/image upload (spec 998 FR-010 / #9197).
+   * Binary upload errors reuse the cataloged editor file/image keys so this
+   * slice adds only the upload action, status, lock, and shared-warning
+   * controls.
+   */
+  ASSET_BINARY_ACTION: "perc.ui.assembly@Upload or replace binary",
+  ASSET_BINARY_UPLOADING: "perc.ui.assembly@Uploading…",
+  ASSET_BINARY_DONE: "perc.ui.assembly@Asset binary updated.",
+  ASSET_BINARY_EMPTY: "perc.ui.assembly@This asset has no image or file field.",
+  ASSET_BINARY_LOCKED: "perc.ui.assembly@This asset is checked out to {0}.",
+  ASSET_BINARY_SHARED_CONTINUE: "perc.ui.assembly@Upload to shared asset",
+  ASSET_BINARY_RESOLVE_FAILED: "perc.ui.assembly@Could not load this widget asset.",
 };
