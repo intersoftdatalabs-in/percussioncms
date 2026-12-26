@@ -58,6 +58,13 @@ public class PSSecurityFilterScimAuthTypeTest {
     assertEquals(
         PSSecurityFilter.AuthType.ANONYMOUS, authTypeFor("/services/scim/v2/Groups/Editors", "DELETE"));
     assertEquals(PSSecurityFilter.AuthType.ANONYMOUS, authTypeFor("/services/scim/v2", "GET"));
+    assertEquals(
+        PSSecurityFilter.AuthType.ANONYMOUS,
+        authTypeFor("/services/scim/v2/ServiceProviderConfig", "GET"));
+    assertEquals(
+        PSSecurityFilter.AuthType.ANONYMOUS, authTypeFor("/services/scim/v2/ResourceTypes", "GET"));
+    assertEquals(
+        PSSecurityFilter.AuthType.ANONYMOUS, authTypeFor("/services/scim/v2/Schemas", "GET"));
   }
 
   @Test
@@ -70,6 +77,9 @@ public class PSSecurityFilterScimAuthTypeTest {
   @Test
   public void scimPathDetectionIsExact() {
     assertTrue(PSSecurityFilter.isScimProvisioningRequest("/services/scim/v2/Users"));
+    assertTrue(PSSecurityFilter.isScimProvisioningRequest("/services/scim/v2/ServiceProviderConfig"));
+    assertTrue(PSSecurityFilter.isScimProvisioningRequest("/services/scim/v2/ResourceTypes/User"));
+    assertTrue(PSSecurityFilter.isScimProvisioningRequest("/services/scim/v2/Schemas"));
     assertTrue(PSSecurityFilter.isScimProvisioningRequest("/services/scim/v2"));
     assertTrue(PSSecurityFilter.isScimProvisioningRequest("/services/scim/v2/"));
     assertFalse(PSSecurityFilter.isScimProvisioningRequest("/services/scim/v2x/Users"));

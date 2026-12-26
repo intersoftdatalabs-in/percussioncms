@@ -58,17 +58,17 @@ public class TestScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   }
 
   @Override
-  public ScimUser replaceUser(String id, ScimUser user) {
+  public ScimUser replaceUser(String id, ScimUser user, String ifMatch) {
     return user;
   }
 
   @Override
-  public ScimUser patchUser(String id, List<ScimPatchOp> ops) {
+  public ScimUser patchUser(String id, List<ScimPatchOp> ops, String ifMatch) {
     return null;
   }
 
   @Override
-  public void deleteUser(String id) {
+  public void deleteUser(String id, String ifMatch) {
     // Test stub: no user store to mutate.
   }
 
@@ -88,17 +88,17 @@ public class TestScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   }
 
   @Override
-  public ScimGroup replaceGroup(String id, ScimGroup group) {
+  public ScimGroup replaceGroup(String id, ScimGroup group, String ifMatch) {
     return group;
   }
 
   @Override
-  public ScimGroup patchGroup(String id, List<ScimPatchOp> ops) {
+  public ScimGroup patchGroup(String id, List<ScimPatchOp> ops, String ifMatch) {
     return null;
   }
 
   @Override
-  public void deleteGroup(String id) {
+  public void deleteGroup(String id, String ifMatch) {
     // Test stub: no role store to mutate.
   }
 }

@@ -159,6 +159,8 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <ref bean="restScimUsersResource" />
             <ref bean="restScimGroupsResource" />
             <ref bean="restScimAdminResource" />
+            <!-- #9194 SCIM 2.0 RFC 7644 discovery endpoints (missing → CXF 404) -->
+            <ref bean="restScimDiscoveryResource" />
         </jaxrs:serviceBeans>
         <jaxrs:extensionMappings>
             <entry key="json" value="application/json" />

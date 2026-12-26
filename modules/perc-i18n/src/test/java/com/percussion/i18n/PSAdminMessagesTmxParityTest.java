@@ -87,21 +87,24 @@ public class PSAdminMessagesTmxParityTest {
    * every locale from #9124, and issue #9142 replaced those fallbacks with real per-locale
    * segments (see {@link #scimTus_carryRealTranslations()})), plus 76 added by #9119
    * ({@code perc.ui.admin.configcatalog@*} Configuration Catalog strings, full
-   * 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest).
+   * 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 1 added by #9194
+   * ({@code perc.ui.admin.scim@Discovery endpoints} SCIM discovery panel label, full
+   * 21-locale parity with the real translations shipped in the same PR).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 422;
+  private static final int EXPECTED_TOTAL_COUNT = 423;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
 
-  /** Total {@code perc.ui.admin.scim@*} translation units in {@code CmsUi.tmx} (#9142). */
-  private static final int EXPECTED_SCIM_COUNT = 17;
+  /** Total {@code perc.ui.admin.scim@*} translation units in {@code CmsUi.tmx} (#9142, #9194). */
+  private static final int EXPECTED_SCIM_COUNT = 18;
 
   /**
    * TUs backfilled by #8892 (incomplete on {@code main} at the slice start; 289), plus the 17
-   * {@code perc.ui.admin.scim@*} TUs whose en-us fallbacks were backfilled by #9142 (306).
+   * {@code perc.ui.admin.scim@*} TUs whose en-us fallbacks were backfilled by #9142, plus the
+   * #9194 {@code perc.ui.admin.scim@Discovery endpoints} TU (307).
    */
-  private static final int EXPECTED_BACKFILLED_COUNT = 306;
+  private static final int EXPECTED_BACKFILLED_COUNT = 307;
 
   /** Sources that must stay byte-identical to en-us for every locale. */
   private static final Set<String> IDENTITY_SOURCES = Set.of("AUTH", "1.0.0", "Doctor");
@@ -329,6 +332,7 @@ public class PSAdminMessagesTmxParityTest {
           "perc.ui.admin.scim@Configured",
           "perc.ui.admin.scim@Copy this token now. It will not be shown again.",
           "perc.ui.admin.scim@Created {0}",
+          "perc.ui.admin.scim@Discovery endpoints",
           "perc.ui.admin.scim@Enable SCIM provisioning",
           "perc.ui.admin.scim@Generate token",
           "perc.ui.admin.scim@New bearer token generated.",
@@ -1585,7 +1589,8 @@ public class PSAdminMessagesTmxParityTest {
    * every locale. Each ship-matrix locale (except the {@code lou} offline draft mirror, which
    * stays at the en-us source by design) must now carry a real, non-English segment. The
    * placeholder, embedded-literal ({@code Admin}), sense-pin, and cache-agreement guards above
-   * cover the SCIM TUs through {@code BACKFILLED_TUIDS}.
+   * cover the SCIM TUs through {@code BACKFILLED_TUIDS}. The 18th TU ({@code Discovery endpoints},
+   * #9194) ships real translations and the matching cache entries in the same change.
    */
   @Test
   public void scimTus_carryRealTranslations() throws Exception {

@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -28,6 +29,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.percussion.rest.scim.ScimEmail;
+import com.percussion.rest.scim.ScimEtag;
 import com.percussion.rest.scim.ScimException;
 import com.percussion.rest.scim.ScimGroup;
 import com.percussion.rest.scim.ScimGroupRef;
@@ -48,6 +50,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -640,5 +650,163 @@ class ScimProvisioningAdaptorTest {
 
     adaptor.deleteGroup("Editors");
     assertTrue(roles.stream().noneMatch(r -> r.equalsIgnoreCase("Editors")));
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // ETag / If-Match optimistic concurrency (#9194)
+  // -------------------------------------------------------------------------------------------
+
+  @Test
+  void userEtagChangesAfterMutationAndMatchingIfMatchSucceeds() {
+    String etag = ScimEtag.forUser(adaptor.getUser("alice"));
+
+    ScimUser body = new ScimUser();
+    body.setUserName("alice");
+    body.setActive(Boolean.TRUE);
+    body.setEmails(List.of(new ScimEmail("changed@example.com", "work", Boolean.TRUE)));
+    body.setGroups(List.of(new ScimGroupRef("Editors")));
+
+    ScimUser replaced = adaptor.replaceUser("alice", body, etag);
+    String next = ScimEtag.forUser(replaced);
+    assertNotEquals(etag, next, "email change must produce a new ETag");
+    assertEquals(next, ScimEtag.forUser(adaptor.getUser("alice")));
+
+    // The same ETag can be reused for another unconditional replacement and the wildcard works.
+    adaptor.replaceUser("alice", body, next);
+    adaptor.replaceUser("alice", body, "*");
+  }
+
+  @Test
+  void staleIfMatchOnUserReplacePatchAndDeleteIs412WithoutMutation() {
+    String etag = ScimEtag.forUser(adaptor.getUser("alice"));
+
+    ScimUser staleBody = new ScimUser();
+    staleBody.setUserName("alice");
+    staleBody.setEmails(List.of(new ScimEmail("stale@example.com", "work", Boolean.TRUE)));
+    staleBody.setGroups(List.of(new ScimGroupRef("Editors")));
+    ScimException replaceError =
+        assertThrows(ScimException.class, () -> adaptor.replaceUser("alice", staleBody, "\"stale\""));
+    assertEquals(412, replaceError.getHttpStatus());
+    assertNull(replaceError.getScimType());
+    assertEquals("alice@example.com", adaptor.getUser("alice").getEmails().get(0).getValue());
+
+    ScimPatchOp deactivate = new ScimPatchOp();
+    deactivate.setOp("replace");
+    deactivate.setPath("active");
+    deactivate.setValue(Boolean.FALSE);
+    ScimException patchError =
+        assertThrows(ScimException.class, () -> adaptor.patchUser("alice", List.of(deactivate), "\"stale\""));
+    assertEquals(412, patchError.getHttpStatus());
+    assertEquals(Boolean.TRUE, adaptor.getUser("alice").getActive());
+    assertTrue(bumped.isEmpty(), "stale PATCH must not bump sessions");
+
+    ScimException deleteError =
+        assertThrows(ScimException.class, () -> adaptor.deleteUser("alice", "\"stale\""));
+    assertEquals(412, deleteError.getHttpStatus());
+    assertTrue(users.containsKey("alice"));
+    assertTrue(bumped.isEmpty(), "stale DELETE must not bump sessions");
+
+    // Matching ETag still allows the conditional mutation to proceed.
+    adaptor.patchUser("alice", List.of(deactivate), etag);
+    assertEquals(Boolean.FALSE, adaptor.getUser("alice").getActive());
+  }
+
+  @Test
+  void groupEtagTracksMembershipAndStaleIfMatchIs412ForReplacePatchDelete() {
+    String etag = ScimEtag.forGroup(adaptor.getGroup("Editors"));
+
+    ScimGroup body = new ScimGroup();
+    body.setDisplayName("Editors");
+    body.setMembers(List.of(new ScimGroupRef("bob")));
+
+    ScimException replaceError =
+        assertThrows(ScimException.class, () -> adaptor.replaceGroup("Editors", body, "\"stale\""));
+    assertEquals(412, replaceError.getHttpStatus());
+    assertTrue(
+        users.get("alice").getRoles().contains("Editors"),
+        "stale group PUT must not change membership");
+
+    ScimGroup replaced = adaptor.replaceGroup("Editors", body, etag);
+    String next = ScimEtag.forGroup(replaced);
+    assertNotEquals(etag, next, "membership change must produce a new ETag");
+
+    ScimPatchOp add = new ScimPatchOp();
+    add.setOp("add");
+    add.setPath("members");
+    add.setValue(List.of(Map.of("value", "alice")));
+    assertEquals(
+        412,
+        assertThrows(ScimException.class, () -> adaptor.patchGroup("Editors", List.of(add), "\"stale\""))
+            .getHttpStatus());
+    assertEquals(
+        412,
+        assertThrows(ScimException.class, () -> adaptor.deleteGroup("Editors", "\"stale\""))
+            .getHttpStatus());
+    assertTrue(roles.contains("Editors"));
+
+    // Wildcard and matching ETag allow the conditional mutations.
+    adaptor.patchGroup("Editors", List.of(add), next);
+    assertTrue(users.get("alice").getRoles().contains("Editors"));
+    adaptor.deleteGroup("Editors", "*");
+    assertFalse(roles.contains("Editors"));
+  }
+
+  @Test
+  void concurrentConditionalReplaceSerializesCheckAndWrite() throws Exception {
+    IPSUserService service = fakeUserService();
+    CountDownLatch inFirstUpdate = new CountDownLatch(1);
+    CountDownLatch releaseFirstUpdate = new CountDownLatch(1);
+    AtomicBoolean firstUpdate = new AtomicBoolean(true);
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              PSUser updated = inv.getArgument(0);
+              if (firstUpdate.compareAndSet(true, false)) {
+                inFirstUpdate.countDown();
+                assertTrue(releaseFirstUpdate.await(5, TimeUnit.SECONDS));
+              }
+              users.put(updated.getName(), copy(updated));
+              return copy(updated);
+            })
+        .when(service)
+        .update(any(PSUser.class));
+
+    ScimProvisioningAdaptor concurrent =
+        new ScimProvisioningAdaptor(
+            () -> tempDir.resolve("scim-config.json"), service, fakeRoleService(), bumped::add);
+
+    String etag = ScimEtag.forUser(concurrent.getUser("alice"));
+    ScimUser firstBody = userBody("alice", "first@example.com");
+    ScimUser staleBody = userBody("alice", "stale@example.com");
+
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<ScimUser> winner = pool.submit(() -> concurrent.replaceUser("alice", firstBody, etag));
+      assertTrue(inFirstUpdate.await(5, TimeUnit.SECONDS), "first replace must reach update");
+
+      Future<ScimUser> stale = pool.submit(() -> concurrent.replaceUser("alice", staleBody, etag));
+      // The stale writer must wait behind the in-flight mutation instead of racing past the
+      // version check with the same ETag (lost-update prevention, #9194 re-review).
+      assertThrows(TimeoutException.class, () -> stale.get(200, TimeUnit.MILLISECONDS));
+
+      releaseFirstUpdate.countDown();
+      winner.get(5, TimeUnit.SECONDS);
+      ExecutionException failure =
+          assertThrows(ExecutionException.class, () -> stale.get(5, TimeUnit.SECONDS));
+      ScimException precondition = (ScimException) failure.getCause();
+      assertEquals(412, precondition.getHttpStatus());
+      assertEquals("first@example.com", concurrent.getUser("alice").getEmails().get(0).getValue());
+    } finally {
+      releaseFirstUpdate.countDown();
+      pool.shutdownNow();
+    }
+  }
+
+  private static ScimUser userBody(String name, String email) {
+    ScimUser body = new ScimUser();
+    body.setUserName(name);
+    body.setActive(Boolean.TRUE);
+    body.setEmails(List.of(new ScimEmail(email, "work", Boolean.TRUE)));
+    body.setGroups(List.of(new ScimGroupRef("Editors")));
+    return body;
   }
 }

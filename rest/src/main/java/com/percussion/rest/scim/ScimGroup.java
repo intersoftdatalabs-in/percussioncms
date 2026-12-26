@@ -35,6 +35,7 @@ public class ScimGroup {
   private String displayName;
   private String externalId;
   private List<ScimGroupRef> members;
+  private ScimMeta meta;
 
   public ScimGroup() {}
 
@@ -79,5 +80,13 @@ public class ScimGroup {
 
   public void setMembers(List<ScimGroupRef> members) {
     this.members = members;
+  }
+
+  public ScimMeta getMeta() {
+    return meta;
+  }
+
+  public void setMeta(ScimMeta meta) {
+    this.meta = meta;
   }
 }

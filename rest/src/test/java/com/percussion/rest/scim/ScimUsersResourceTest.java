@@ -21,6 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -33,8 +36,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * SCIM Users resource: bearer delegation, SCIM error schema mapping (401/404/409), and
- * create/list/patch/delete status contracts (#9124).
+ * SCIM Users resource: bearer delegation, SCIM error schema mapping (401/404/409/412), ETag +
+ * meta.version consistency, and create/list/patch/delete status contracts (#9124, #9194).
  */
 @Tag("UnitTest")
 public class ScimUsersResourceTest {
@@ -97,22 +100,57 @@ public class ScimUsersResourceTest {
   }
 
   @Test
-  public void createUserReturns201WithoutPasswordEcho() {
+  public void getUserEtagHeaderMatchesMetaVersion() {
+    ScimUser alice = user("alice");
+    when(adaptor.getUser("alice")).thenReturn(alice);
+
+    Response response = resource.getUser("Bearer tok", "alice");
+
+    assertEquals(200, response.getStatus());
+    String etag = response.getHeaderString("ETag");
+    assertNotNull(etag);
+    assertTrue(etag.startsWith("\"") && etag.endsWith("\""), "strong quoted ETag: " + etag);
+    assertNotNull(alice.getMeta());
+    assertEquals(etag, alice.getMeta().getVersion());
+    assertEquals("User", alice.getMeta().getResourceType());
+  }
+
+  @Test
+  public void createReturns201WithoutPasswordEchoAndWithEtag() {
     ScimUser created = user("alice");
-    when(adaptor.createUser(org.mockito.ArgumentMatchers.any(ScimUser.class))).thenReturn(created);
+    when(adaptor.createUser(any(ScimUser.class))).thenReturn(created);
 
     Response response = resource.createUser("Bearer tok", user("alice"));
 
     assertEquals(201, response.getStatus());
     assertNotNull(response.getEntity());
     assertNull(((ScimUser) response.getEntity()).getPassword());
+    assertEquals(created.getMeta().getVersion(), response.getHeaderString("ETag"));
+  }
+
+  @Test
+  public void listUsersAnnotatesEachResourceWithMetaVersion() {
+    ScimUserListResponse expected = new ScimUserListResponse();
+    expected.setTotalResults(2);
+    expected.setResources(List.of(user("alice"), user("bob")));
+    when(adaptor.listUsers(null, 1, 100)).thenReturn(expected);
+
+    Response response = resource.listUsers("Bearer tok", null, 1, 100);
+
+    assertEquals(200, response.getStatus());
+    ScimUserListResponse body = (ScimUserListResponse) response.getEntity();
+    for (ScimUser item : body.getResources()) {
+      assertNotNull(item.getMeta());
+      assertEquals(ScimEtag.forUser(item), item.getMeta().getVersion());
+      assertEquals("User", item.getMeta().getResourceType());
+    }
   }
 
   @Test
   public void createDuplicateReturns409Uniqueness() {
     doThrow(ScimException.uniqueness("User already exists: alice"))
         .when(adaptor)
-        .createUser(org.mockito.ArgumentMatchers.any(ScimUser.class));
+        .createUser(any(ScimUser.class));
 
     Response response = resource.createUser("Bearer tok", user("alice"));
 
@@ -126,20 +164,45 @@ public class ScimUsersResourceTest {
     op.setOp("replace");
     op.setPath("active");
     op.setValue(Boolean.FALSE);
-    when(adaptor.patchUser("alice", List.of(op))).thenReturn(user("alice"));
-    when(adaptor.replaceUser(
-            org.mockito.ArgumentMatchers.eq("alice"),
-            org.mockito.ArgumentMatchers.any(ScimUser.class)))
+    when(adaptor.patchUser("alice", List.of(op), null)).thenReturn(user("alice"));
+    when(adaptor.replaceUser(eq("alice"), any(ScimUser.class), isNull()))
         .thenReturn(user("alice"));
 
     ScimPatchRequest patchBody = new ScimPatchRequest();
     patchBody.setOperations(List.of(op));
-    assertEquals(200, resource.patchUser("Bearer tok", "alice", patchBody).getStatus());
-    assertEquals(200, resource.replaceUser("Bearer tok", "alice", user("alice")).getStatus());
-    assertEquals(204, resource.deleteUser("Bearer tok", "alice").getStatus());
+    assertEquals(200, resource.patchUser("Bearer tok", null, "alice", patchBody).getStatus());
+    assertEquals(200, resource.replaceUser("Bearer tok", null, "alice", user("alice")).getStatus());
+    assertEquals(204, resource.deleteUser("Bearer tok", null, "alice").getStatus());
 
-    verify(adaptor).patchUser("alice", List.of(op));
-    verify(adaptor).deleteUser("alice");
+    verify(adaptor).patchUser("alice", List.of(op), null);
+    verify(adaptor).deleteUser("alice", null);
+  }
+
+  @Test
+  public void ifMatchHeaderIsDelegatedAndMismatchReturns412() {
+    ScimPatchOp op = new ScimPatchOp();
+    op.setOp("replace");
+    op.setPath("active");
+    op.setValue(Boolean.FALSE);
+    when(adaptor.patchUser("alice", List.of(op), "\"v1\"")).thenReturn(user("alice"));
+    ScimPatchRequest patchBody = new ScimPatchRequest();
+    patchBody.setOperations(List.of(op));
+
+    Response ok = resource.patchUser("Bearer tok", "\"v1\"", "alice", patchBody);
+    assertEquals(200, ok.getStatus());
+    verify(adaptor).patchUser("alice", List.of(op), "\"v1\"");
+
+    doThrow(ScimException.preconditionFailed("stale"))
+        .when(adaptor)
+        .replaceUser(eq("alice"), any(ScimUser.class), eq("\"old\""));
+    Response stalePut = resource.replaceUser("Bearer tok", "\"old\"", "alice", user("alice"));
+    assertEquals(412, stalePut.getStatus());
+    assertEquals("412", ((ScimError) stalePut.getEntity()).getStatus());
+
+    doThrow(ScimException.preconditionFailed("stale")).when(adaptor).deleteUser("alice", "\"old\"");
+    Response staleDelete = resource.deleteUser("Bearer tok", "\"old\"", "alice");
+    assertEquals(412, staleDelete.getStatus());
+    assertEquals("412", ((ScimError) staleDelete.getEntity()).getStatus());
   }
 
   @Test

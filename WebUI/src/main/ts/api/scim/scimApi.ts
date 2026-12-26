@@ -142,3 +142,37 @@ export function scimBaseUrl(): string {
     typeof window !== "undefined" && window.location ? window.location.origin : "";
   return `${origin}${path.startsWith("/") ? path : `/${path}`}`;
 }
+
+export interface ScimDiscoveryEndpoint {
+  /** Stable test-id suffix: service-provider-config, resource-types, schemas. */
+  id: string;
+  /** RFC 7644 endpoint identifier shown to the administrator (technical name, not prose). */
+  label: string;
+  url: string;
+}
+
+/**
+ * RFC 7644 discovery endpoint URLs derived from the SCIM base URL (#9194): ServiceProviderConfig,
+ * ResourceTypes and Schemas. The endpoint names are RFC-defined identifiers, so they are shown
+ * verbatim rather than translated.
+ */
+export function scimDiscoveryUrls(): ScimDiscoveryEndpoint[] {
+  const base = scimBaseUrl().replace(/\/+$/, "");
+  return [
+    {
+      id: "service-provider-config",
+      label: "ServiceProviderConfig",
+      url: `${base}/ServiceProviderConfig`,
+    },
+    {
+      id: "resource-types",
+      label: "ResourceTypes",
+      url: `${base}/ResourceTypes`,
+    },
+    {
+      id: "schemas",
+      label: "Schemas",
+      url: `${base}/Schemas`,
+    },
+  ];
+}

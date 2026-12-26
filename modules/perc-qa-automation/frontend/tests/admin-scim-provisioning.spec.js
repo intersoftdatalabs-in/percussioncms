@@ -88,6 +88,18 @@ test.describe("Admin SCIM Provisioning (#9124)", () => {
     await expect(baseUrl).toBeVisible();
     expect(await baseUrl.textContent()).toMatch(/\/services\/scim\/v2$/);
 
+    // RFC 7644 discovery endpoint URLs are displayed alongside the SCIM base URL (#9194).
+    await expect(page.getByTestId("scim-discovery-endpoints")).toBeVisible();
+    expect(
+      await page.getByTestId("scim-discovery-service-provider-config").textContent(),
+    ).toMatch(/\/services\/scim\/v2\/ServiceProviderConfig$/);
+    expect(await page.getByTestId("scim-discovery-resource-types").textContent()).toMatch(
+      /\/services\/scim\/v2\/ResourceTypes$/,
+    );
+    expect(await page.getByTestId("scim-discovery-schemas").textContent()).toMatch(
+      /\/services\/scim\/v2\/Schemas$/,
+    );
+
     // Generate: plaintext shown exactly once in the fresh-token field.
     await page.getByTestId("scim-generate-token").click();
     const freshValue = page.getByTestId("scim-fresh-token-value");

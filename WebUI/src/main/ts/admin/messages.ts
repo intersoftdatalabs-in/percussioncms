@@ -574,6 +574,7 @@ export const ADMIN_MSG = {
     "perc.ui.admin.scim@Allow identity providers to provision and deprovision users and groups automatically over SCIM 2.0. Requires the Admin role; the bearer token is stored hashed and shown only once.",
   SCIM_ENABLED: "perc.ui.admin.scim@Enable SCIM provisioning",
   SCIM_BASE_URL: "perc.ui.admin.scim@SCIM base URL",
+  SCIM_DISCOVERY_ENDPOINTS: "perc.ui.admin.scim@Discovery endpoints",
   SCIM_TOKEN_STATUS: "perc.ui.admin.scim@Bearer token",
   SCIM_TOKEN_CONFIGURED: "perc.ui.admin.scim@Configured",
   SCIM_TOKEN_MISSING: "perc.ui.admin.scim@Not configured",

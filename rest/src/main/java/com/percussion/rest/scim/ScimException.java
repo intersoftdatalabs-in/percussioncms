@@ -21,7 +21,7 @@ package com.percussion.rest.scim;
  * SCIM provisioning failure carrying the HTTP status, {@code scimType}, and detail that the
  * resources serialize as a {@link ScimError} body (RFC 7644 section 3.12). Adaptors throw this for
  * every expected client-visible failure (401 invalid bearer, 404 unknown id, 409 duplicate user,
- * 400 invalid filter/value/path); unexpected failures surface as 500.
+ * 400 invalid filter/value/path, 412 stale If-Match); unexpected failures surface as 500.
  */
 public class ScimException extends RuntimeException {
 
@@ -56,6 +56,11 @@ public class ScimException extends RuntimeException {
 
   public static ScimException uniqueness(String detail) {
     return new ScimException(409, "uniqueness", detail);
+  }
+
+  /** 412 Precondition Failed: an {@code If-Match} header did not match the current ETag. */
+  public static ScimException preconditionFailed(String detail) {
+    return new ScimException(412, null, detail);
   }
 
   public int getHttpStatus() {
