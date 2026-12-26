@@ -1657,6 +1657,34 @@ export function EditorHost({
   );
   const [pageTemplateId, setPageTemplateId] = useState("");
   const [pageTemplateBaseline, setPageTemplateBaseline] = useState("");
+  /** True while the async fallback template lookup is pending; Content saves wait for it (#9212). */
+  const [pageTemplateLookupBusy, setPageTemplateLookupBusy] = useState(false);
+  /**
+   * One-shot preserve flag for the template-selection effect (#9212 Codex
+   * P2): the post-schedule refresh replaces {@code payload}, which would
+   * make that effect reset an unsaved page-template choice back to the
+   * server selection. The refresh sets this flag when the selection is
+   * locally dirty; the effect then rebases only the baseline onto the
+   * refreshed server selection and keeps the author's choice. Cleared on
+   * item change in the load effect below.
+   */
+  const pageTemplatePreserveRef = useRef(false);
+  /**
+   * Item the author's latest template selection was made for (#9212 Codex
+   * P2 round 6): the template effect also preserves a selection that only
+   * became dirty while its async fallback lookup was pending, but never
+   * across an item switch (the ref still names the previous item then).
+   */
+  const pageTemplateChoiceItemRef = useRef<string | null>(null);
+  /**
+   * Schedule-refresh template window (#9212 Codex P2 round 7): opened by
+   * the post-schedule refresh when it swaps the payload, closed by the
+   * template effect when that swap's lookup settles (and by revision
+   * restore, which discards draft edits by design). Settle-time dirty
+   * preservation applies only inside this window, never to restore/save
+   * payload swaps.
+   */
+  const pageTemplateRefreshWindowRef = useRef(false);
   const loadTemplatesRef = useRef(loadTemplates);
   loadTemplatesRef.current = loadTemplates;
   const loadItemLocationRef = useRef(loadItemLocation);
@@ -2036,6 +2064,81 @@ export function EditorHost({
     string | null
   >(null);
   const [clearScheduleLoadError, setClearScheduleLoadError] = useState("");
+  /**
+   * Post-schedule state refresh (#9212, parent #4530): {@code setitemdates}
+   * auto-approves schedulable items, which can check the item in and advance
+   * its workflow state and tip revision
+   * ({@code PSItemService.setItemDates -> performApproveTransition}). True
+   * while that refresh is in flight; Content saves stay blocked until it
+   * settles so a stale revision token cannot be submitted.
+   */
+  const [postScheduleRefreshBusy, setPostScheduleRefreshBusy] = useState(false);
+  /** Post-schedule refresh failure; offers a draft-preserving retry (#9212). */
+  const [scheduleRefreshError, setScheduleRefreshError] = useState<string | null>(
+    null,
+  );
+  /**
+   * Active item id mirror for async schedule continuations (#9212): a
+   * response that lands after navigating to another item is dropped so it
+   * cannot reopen A's schedule dialog (or refresh B with A's state) over B.
+   * Mirrors the AssemblyHost guard from #9196.
+   */
+  const activeContentIdRef = useRef<string | null>(null);
+  activeContentIdRef.current = contentId != null ? String(contentId) : null;
+  /**
+   * Mode/epoch mirrors for schedule continuations (#9212 Codex P2 round 2):
+   * switching Edit -> View (same contentId) must also invalidate an
+   * in-flight schedule refresh, or its late check-in response would call
+   * {@code checkout()} over the View host and move the item into Quick
+   * Edit. The epoch bumps on every mode change so even Edit -> View -> Edit
+   * cannot resurrect a stale continuation. Captured guards compare all
+   * three (item, mode, epoch).
+   */
+  const activeModeRef = useRef(mode);
+  const scheduleEpochRef = useRef(0);
+  const prevScheduleModeRef = useRef(mode);
+  if (prevScheduleModeRef.current !== mode) {
+    prevScheduleModeRef.current = mode;
+    scheduleEpochRef.current += 1;
+  }
+  activeModeRef.current = mode;
+  /**
+   * Refresh generation (#9212 Codex P2 round 2): overlapping refreshes (a
+   * retry racing a later schedule write) must not let the older result
+   * overwrite the newer payload/revision when it resolves last. Each
+   * refresh run takes the next generation; superseded runs stop after
+   * their current await and never clear the shared busy flag.
+   */
+  const scheduleRefreshGenRef = useRef(0);
+  type ScheduleContinuationGuard = {
+    itemId: string;
+    mode: EditorHostMode;
+    epoch: number;
+  };
+  const captureScheduleGuard = (
+    itemId: string,
+  ): ScheduleContinuationGuard => ({
+    itemId,
+    mode,
+    epoch: scheduleEpochRef.current,
+  });
+  const isScheduleGuardCurrent = (
+    guard: ScheduleContinuationGuard,
+  ): boolean =>
+    activeContentIdRef.current === guard.itemId &&
+    activeModeRef.current === guard.mode &&
+    scheduleEpochRef.current === guard.epoch;
+  // Unmount invalidation (#9212 Codex P2 round 3): the refs above keep their
+  // last values after the host leaves the route, so without this a pending
+  // refresh could still pass its guard after unmount and call checkout()
+  // on a closed editor (locking the item / moving it to Quick Edit). Bump
+  // the epoch + generation so every outstanding continuation goes stale.
+  useEffect(() => {
+    return () => {
+      scheduleEpochRef.current += 1;
+      scheduleRefreshGenRef.current += 1;
+    };
+  }, []);
   const [incrementalApproveOpen, setIncrementalApproveOpen] = useState(false);
   const [incrementalApproveBusy, setIncrementalApproveBusy] = useState(false);
   const [incrementalApproved, setIncrementalApproved] = useState(false);
@@ -2329,6 +2432,23 @@ export function EditorHost({
     // upload or clear a file the operator already discarded.
     setPendingFiles({});
     setPendingClears({});
+    // Post-schedule refresh session state belongs to the previous item
+    // (#9212): a late refresh for A must not block (or error-flag) saves on B,
+    // and a stuck busy flag from a guarded finally must not leak across items.
+    setPostScheduleRefreshBusy(false);
+    scheduleRefreshGenRef.current += 1;
+    setScheduleRefreshError(null);
+    setScheduleSaving(false);
+    setClearScheduleSaving(false);
+    // The guarded schedule finalizers skip clearing busy flags for a stale
+    // item (#9212 Codex P2), so reset the loaders here too or the new item's
+    // Schedule/Clear controls and scheduled-transitions panel stay stuck.
+    setScheduleBusy(false);
+    setClearScheduleBusy(false);
+    setScheduledTransitionsBusy(false);
+    pageTemplatePreserveRef.current = false;
+    pageTemplateRefreshWindowRef.current = false;
+    setPageTemplateLookupBusy(false);
     // Managed-link browse/preview state belongs to the previous item too
     // (#8204): a leaked preview or open picker would describe the wrong item,
     // and an in-flight resolve must not land on the new one.
@@ -2525,11 +2645,26 @@ export function EditorHost({
       setPageTemplateChoices([]);
       setPageTemplateId("");
       setPageTemplateBaseline("");
+      setPageTemplateLookupBusy(false);
       return;
     }
     if (loadedAllowedTemplates == null) {
       return;
     }
+    // Preserve an unsaved selection made before the payload swap (flag) or
+    // while this effect's async lookup was pending (settle-time dirty check
+    // scoped to this item via the choice ref, #9212 Codex P2 round 6).
+    const preserveTemplateSelection = (): boolean => {
+      const snap = guardStateRef.current;
+      const dirtyNow = snap.pageTemplateId !== snap.pageTemplateBaseline;
+      const chosenForThisItem =
+        pageTemplateChoiceItemRef.current ===
+        (contentId != null ? String(contentId) : null);
+      return (
+        pageTemplatePreserveRef.current ||
+        (pageTemplateRefreshWindowRef.current && dirtyNow && chosenForThisItem)
+      );
+    };
     const fromType = templatesFromContentType(loadedAllowedTemplates);
     if (fromType.length > 0) {
       const selected = resolvePageTemplateSelection(
@@ -2537,12 +2672,29 @@ export function EditorHost({
         fromType,
       );
       setPageTemplateChoices(fromType);
-      setPageTemplateId(selected);
-      setPageTemplateBaseline(selected);
+      if (preserveTemplateSelection()) {
+        // Post-schedule refresh (#9212): keep the author's unsaved template
+        // choice, rebase only the baseline onto the server selection.
+        pageTemplatePreserveRef.current = false;
+        pageTemplateRefreshWindowRef.current = false;
+        setPageTemplateLookupBusy(false);
+        setPageTemplateBaseline(selected);
+      } else {
+        pageTemplateRefreshWindowRef.current = false;
+        setPageTemplateLookupBusy(false);
+        setPageTemplateId(selected);
+        setPageTemplateBaseline(selected);
+      }
       return;
     }
     let cancelled = false;
     void (async () => {
+      // Only the schedule-refresh lookup blocks saves (#9212 round 9):
+      // an initial-load lookup cannot stale-submit (no selection exists
+      // yet), and blocking on it would stall saves behind a slow lookup.
+      if (pageTemplateRefreshWindowRef.current) {
+        setPageTemplateLookupBusy(true);
+      }
       let folder = "";
       try {
         const loc = await loadItemLocationRef.current(String(contentId));
@@ -2551,7 +2703,16 @@ export function EditorHost({
         folder = "";
       }
       if (!folder.trim()) {
-        if (!cancelled) {
+        if (!cancelled && preserveTemplateSelection()) {
+          // Post-schedule refresh (#9212 Codex P2 round 4): a failed/empty
+          // fallback lookup after the payload swap must not discard the
+          // preserved unsaved choice, its choices, or its baseline.
+          pageTemplatePreserveRef.current = false;
+          pageTemplateRefreshWindowRef.current = false;
+          setPageTemplateLookupBusy(false);
+        } else if (!cancelled) {
+          pageTemplateRefreshWindowRef.current = false;
+          setPageTemplateLookupBusy(false);
           setPageTemplateChoices([]);
           setPageTemplateId("");
           setPageTemplateBaseline("");
@@ -2568,10 +2729,27 @@ export function EditorHost({
           choices,
         );
         setPageTemplateChoices(choices);
-        setPageTemplateId(selected);
-        setPageTemplateBaseline(selected);
+        if (preserveTemplateSelection()) {
+          pageTemplatePreserveRef.current = false;
+          pageTemplateRefreshWindowRef.current = false;
+          setPageTemplateLookupBusy(false);
+          setPageTemplateBaseline(selected);
+        } else {
+          pageTemplateRefreshWindowRef.current = false;
+          setPageTemplateLookupBusy(false);
+          setPageTemplateId(selected);
+          setPageTemplateBaseline(selected);
+        }
       } catch {
-        if (!cancelled) {
+        if (!cancelled && preserveTemplateSelection()) {
+          // Same preserve rule as the empty-folder branch above (#9212
+          // Codex P2 round 4): keep choices/selection/baseline untouched.
+          pageTemplatePreserveRef.current = false;
+          pageTemplateRefreshWindowRef.current = false;
+          setPageTemplateLookupBusy(false);
+        } else if (!cancelled) {
+          pageTemplateRefreshWindowRef.current = false;
+          setPageTemplateLookupBusy(false);
           setPageTemplateChoices([]);
           setPageTemplateId("");
           setPageTemplateBaseline("");
@@ -4355,7 +4533,17 @@ export function EditorHost({
    * is never a false success.
    */
   async function handleRetryStaleSave(): Promise<void> {
-    if (contentId == null || payload == null || !canEdit) {
+    // A stale-revision retry is still a fields PUT: it stays blocked while
+    // the post-schedule refresh is in flight or failed (#9212), so it can
+    // never submit the pre-refresh revision token.
+    if (
+      contentId == null ||
+      payload == null ||
+      !canEdit ||
+      postScheduleRefreshBusy ||
+      scheduleRefreshError != null ||
+      pageTemplateLookupBusy
+    ) {
       return;
     }
     const stalePayload = payload;
@@ -4496,7 +4684,17 @@ export function EditorHost({
    * unsaved-changes dialog navigate only on true.
    */
   async function handleSave(): Promise<boolean> {
-    if (contentId == null || payload == null) {
+    // Blocked while the post-schedule workflow/revision refresh is in flight
+    // or failed (#9212): submitting now would PUT the stale revision token
+    // that the auto-approve check-in may have advanced, losing this draft
+    // on the 409 path. The schedule-refresh retry unblocks the save.
+    if (
+      contentId == null ||
+      payload == null ||
+      postScheduleRefreshBusy ||
+      scheduleRefreshError != null ||
+      pageTemplateLookupBusy
+    ) {
       return false;
     }
     setSaving(true);
@@ -5029,7 +5227,11 @@ export function EditorHost({
   }
 
   async function handleTransition(trigger: string): Promise<void> {
-    if (contentId == null || workflowAssigneeDialog) {
+    // A transition mutates workflow state + revision server-side; running
+    // one while the post-schedule refresh is pending would let that refresh
+    // overwrite the newer state with its older reads (#9212 Codex P2
+    // round 5). The panel is busy-disabled in this window; guard here too.
+    if (contentId == null || workflowAssigneeDialog || postScheduleRefreshBusy) {
       return;
     }
     const gate = canRunEditorTransition({
@@ -5071,7 +5273,7 @@ export function EditorHost({
 
   async function handleAssigneeConfirm(): Promise<void> {
     const trigger = workflowAssigneeDialog;
-    if (!trigger || workflowBusy) {
+    if (!trigger || workflowBusy || postScheduleRefreshBusy) {
       return;
     }
     const gate = canRunEditorTransition({
@@ -5223,6 +5425,7 @@ export function EditorHost({
       contentId == null ||
       current == null ||
       approveRejectBusy ||
+      postScheduleRefreshBusy ||
       mode !== "edit"
     ) {
       return;
@@ -5301,7 +5504,7 @@ export function EditorHost({
   }
 
   async function handleChangeWorkflow(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || postScheduleRefreshBusy) {
       return;
     }
     const gate = canChangeEditorWorkflow({
@@ -5363,7 +5566,7 @@ export function EditorHost({
   }
 
   async function handleConfirmPublish(): Promise<void> {
-    if (contentId == null || publishBusy || mode !== "edit") {
+    if (contentId == null || publishBusy || postScheduleRefreshBusy || mode !== "edit") {
       return;
     }
     const itemId = String(contentId);
@@ -5399,6 +5602,236 @@ export function EditorHost({
     }
   }
 
+  /**
+   * Post-schedule state refresh (#9212, parent #4530; mirrors the AssemblyHost
+   * refresh from #9196): {@code setitemdates} auto-approves the item, which
+   * can check it in and advance its workflow state and tip revision
+   * ({@code PSItemService.setItemDates -> performApproveTransition}). Refresh
+   * workflow transitions, checkout owner and tip revision from the server,
+   * rebasing the draft onto the refreshed payload so untouched fields (and
+   * untouched child grids) adopt the server's newer values while local draft
+   * edits — text, schema-only rows, staged binaries, page-template choice —
+   * are preserved. The refreshed payload becomes the new dirty baseline, so
+   * preserved edits stay dirty against it. Failures leave a retry that keeps
+   * the draft, and Content saves stay blocked until the refresh settles
+   * (stale revision guard in {@code handleSave}).
+   */
+  async function refreshWorkflowAndCheckout(
+    itemId: string,
+    isCurrentItem: () => boolean,
+  ): Promise<boolean> {
+    const refreshGen = ++scheduleRefreshGenRef.current;
+    const isCurrentRefresh = (): boolean =>
+      refreshGen === scheduleRefreshGenRef.current && isCurrentItem();
+    setPostScheduleRefreshBusy(true);
+    try {
+      let [stateResult, fieldsResult] = await Promise.allSettled([
+        loadTransitions(itemId),
+        loadFields(itemId),
+      ]);
+      if (!isCurrentRefresh()) {
+        return false;
+      }
+      let ok = true;
+      let checkoutInfo: EditorCheckoutUserInfo | void = undefined;
+      // The auto-approve check-in leaves the item checked out to nobody,
+      // which would flip {@code heldBySelf}/{@code canEdit} off and take the
+      // workflow panel and Save button with it. Re-check-out to self — the
+      // same recovery the transition handlers use after a check-in
+      // transition (see {@code handleTransition}) — BEFORE the reads below
+      // are applied: production check-out ({@code PSContentWs.prepareForEdit})
+      // moves publishable items into Quick Edit and advances the tip
+      // revision, so state read before it is already stale (#9212 Codex P1).
+      // When the first fields read shows the check-in, check out and re-read
+      // transitions + fields so the applied state, revision token, and
+      // checkout owner are all post-check-out. A failed check-out (e.g.
+      // another author grabbed the item) fails the refresh instead: the
+      // retry re-runs only these reads plus the check-out, never the
+      // schedule write.
+      if (
+        !readOnly &&
+        fieldsResult.status === "fulfilled" &&
+        (fieldsResult.value.checkoutUser ?? "").trim() === ""
+      ) {
+        try {
+          checkoutInfo = await checkout(itemId);
+          if (!isCurrentRefresh()) {
+            return false;
+          }
+          const secondReads = await Promise.allSettled([
+            loadTransitions(itemId),
+            loadFields(itemId),
+          ]);
+          if (!isCurrentRefresh()) {
+            return false;
+          }
+          [stateResult, fieldsResult] = secondReads;
+        } catch {
+          ok = false;
+        }
+        // A checkout rejection bypassed the in-try freshness checks: if the
+        // author navigated, switched mode, or a newer refresh superseded
+        // this one while checkout was pending, drop everything instead of
+        // applying the previous item's state to the current host (#9212
+        // Codex P1 round 3).
+        if (!isCurrentRefresh()) {
+          return false;
+        }
+      }
+      if (stateResult.status === "fulfilled") {
+        const trans = stateResult.value;
+        setWorkflowTriggers(
+          uniqueTransitionTriggers(trans.transitionTriggers),
+        );
+        setWorkflowState(trans.stateName ?? "");
+        setServerCommentRequiredTriggers(
+          trans.commentRequiredTriggers == null
+            ? null
+            : uniqueTransitionTriggers(trans.commentRequiredTriggers),
+        );
+        setAssigneeRequiredTriggers(
+          uniqueTransitionTriggers(trans.assigneeRequiredTriggers),
+        );
+        if (trans.workflowId) {
+          setCurrentWorkflowId(trans.workflowId);
+        }
+        setWorkflowLoadErrorKey(null);
+        setWorkflowLoadErrorDetail("");
+      } else {
+        ok = false;
+        setWorkflowTriggers([]);
+        setWorkflowState("");
+        setServerCommentRequiredTriggers(null);
+        setAssigneeRequiredTriggers([]);
+        setWorkflowLoadErrorKey(EDITOR_MSG.WORKFLOW_LOAD_FAILED);
+        setWorkflowLoadErrorDetail(formatApiError(stateResult.reason, ""));
+      }
+      if (fieldsResult.status === "fulfilled") {
+        const refreshed = fieldsResult.value;
+        // Read the draft/baseline mirrors at settle time, not call time: an
+        // edit committed while the refresh was in flight must survive the
+        // rebase exactly like one made before the schedule save.
+        const snap = guardStateRef.current;
+        const baselineFields = snap.payloadFields ?? payload?.fields ?? [];
+        const currentDraft = snap.draft;
+        const editedNames = new Set<string>();
+        for (const field of baselineFields) {
+          if (
+            Object.prototype.hasOwnProperty.call(currentDraft, field.name) &&
+            currentDraft[field.name] !== fieldValueAsString(field.value)
+          ) {
+            editedNames.add(field.name);
+          }
+        }
+        // Schema-injected rows (rendered from the content-type schema but
+        // absent from the loaded fields) never appear in the baseline: a
+        // non-blank draft entry for such a name is an author edit and must
+        // be kept (same rule as the stale-revision retry, #7586).
+        const baselineNames = new Set(baselineFields.map((field) => field.name));
+        for (const [name, value] of Object.entries(currentDraft)) {
+          if (!baselineNames.has(name) && value !== "") {
+            editedNames.add(name);
+          }
+        }
+        const nextDraft: Record<string, string> = Object.fromEntries(
+          refreshed.fields.map((field) => [
+            field.name,
+            fieldValueAsString(field.value),
+          ]),
+        );
+        for (const name of editedNames) {
+          if (currentDraft[name] !== undefined) {
+            nextDraft[name] = currentDraft[name];
+          }
+        }
+        setDraft(nextDraft);
+        // An untouched child grid rebases onto the refreshed server grid;
+        // only a locally edited grid keeps its draft (same rule as #8202).
+        if (!childDraftIsDirty(snap.payloadChildTables, snap.childTables)) {
+          syncChildDraft(refreshed);
+        }
+        // The refreshed payload carries the new tip revision and checkout
+        // owner, so the header and the next fields PUT both stop using the
+        // pre-auto-approve tokens without discarding the draft above.
+        // Replacing the payload retriggers the page-template effect, which
+        // would reset an unsaved template choice to the server selection
+        // (#9212 Codex P2). Flag it so the effect rebases only the baseline
+        // and keeps the author's choice (mirrors the draft rebase above).
+        if (isExplorerPageType(refreshed.contentType)) {
+          // Open the refresh window for the template effect this payload
+          // swap triggers: settle-time selections made during a pending
+          // async lookup are preserved only inside this window (#9212).
+          pageTemplateRefreshWindowRef.current = true;
+          if (snap.pageTemplateId !== snap.pageTemplateBaseline) {
+            pageTemplatePreserveRef.current = true;
+          } else if (pageTemplateChoices.length > 0) {
+            // Untouched selection: rebase it synchronously onto the
+            // refreshed server template so a save landing before the
+            // async fallback lookup settles cannot submit the stale
+            // templateid (#9212 Codex P2 round 9). Saves also stay
+            // blocked while that lookup is pending (lookupBusy).
+            const serverSelection = resolvePageTemplateSelection(
+              pageTemplateIdFromFields(refreshed.fields),
+              pageTemplateChoices,
+            );
+            setPageTemplateId(serverSelection);
+            setPageTemplateBaseline(serverSelection);
+          }
+        }
+        setPayload(refreshed);
+        const nextLock = refreshed.checkoutUser ?? "";
+        setLockUser(nextLock);
+        setRestLockUser(nextLock);
+        // Apply the re-check-out lock info last (same merge as the initial
+        // load): it wins over the refreshed payload's pre-check-out owner
+        // so {@code heldBySelf} sees the session holder after the re-read.
+        if (checkoutInfo) {
+          const nextRestLock = (checkoutInfo.checkOutUser ?? "").trim();
+          const nextSession = (checkoutInfo.currentUser ?? "").trim();
+          setRestLockUser(nextRestLock);
+          if (nextRestLock) {
+            setLockUser(nextRestLock);
+          }
+          if (nextSession) {
+            setSessionUser(nextSession);
+          }
+        }
+      } else {
+        ok = false;
+      }
+      if (ok) {
+        setScheduleRefreshError(null);
+      } else {
+        setScheduleRefreshError(message(EDITOR_MSG.SCHEDULE_REFRESH_FAILED));
+      }
+      return ok;
+    } finally {
+      // A superseded run must not clear the busy flag the newer run owns.
+      if (isCurrentRefresh()) {
+        setPostScheduleRefreshBusy(false);
+      }
+    }
+  }
+
+  /**
+   * Retries the post-schedule refresh for the active item (#9212). Re-runs
+   * only the workflow/fields reloads — never the schedule write — so a
+   * transient failure cannot double-apply dates, and the draft rebase in
+   * {@code refreshWorkflowAndCheckout} keeps local edits intact.
+   */
+  async function handleRetryScheduleRefresh(): Promise<void> {
+    if (contentId == null) {
+      return;
+    }
+    const itemId = String(contentId);
+    const scheduleGuard = captureScheduleGuard(itemId);
+    const isCurrentItem = (): boolean =>
+      isScheduleGuardCurrent(scheduleGuard);
+    setWorkflowLoadErrorKey(null);
+    setWorkflowLoadErrorDetail("");
+    await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+  }
+
   async function handleOpenSchedule(): Promise<void> {
     if (contentId == null) {
       return;
@@ -5411,12 +5844,18 @@ export function EditorHost({
     if (!canPublishFromEditor(mode, kind)) {
       return;
     }
+    const scheduleGuard = captureScheduleGuard(itemId);
+    const isCurrentItem = (): boolean =>
+      isScheduleGuardCurrent(scheduleGuard);
     setScheduleBusy(true);
     setScheduleDone(false);
     setScheduleLoadError("");
     setScheduleServerError(null);
     try {
       const dates = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
       setScheduleCurrent({
         itemId,
         startDate: dates.startDate ?? "",
@@ -5425,7 +5864,7 @@ export function EditorHost({
       });
       setScheduleOpen(true);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setScheduleOpen(false);
@@ -5434,24 +5873,42 @@ export function EditorHost({
           message(EDITOR_MSG.SCHEDULE_LOAD_FAILED),
       );
     } finally {
-      setScheduleBusy(false);
+      if (isCurrentItem()) {
+        setScheduleBusy(false);
+      }
     }
   }
 
   async function handleSaveSchedule(dates: ItemScheduleDates): Promise<void> {
+    const itemId =
+      dates.itemId?.trim() ||
+      (contentId != null ? String(contentId) : "");
+    const scheduleGuard = captureScheduleGuard(itemId);
+    const isCurrentItem = (): boolean =>
+      isScheduleGuardCurrent(scheduleGuard);
     setScheduleSaving(true);
     setScheduleServerError(null);
     setScheduleDone(false);
     setScheduleLoadError("");
     try {
       await saveScheduleDates(dates);
+      if (!isCurrentItem()) {
+        return;
+      }
       setScheduleCurrent(dates);
       setScheduledTransitionsDates(dates);
       setScheduleOpen(false);
+      // The write may have auto-approved/checked-in the item (#9212): refresh
+      // workflow transitions, checkout owner and tip revision, rebasing the
+      // draft, before the done notice (and Content saves) resume.
+      await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+      if (!isCurrentItem()) {
+        return;
+      }
       setScheduleDone(true);
       setClearScheduleDone(false);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setScheduleDone(false);
@@ -5459,7 +5916,9 @@ export function EditorHost({
         editorScheduleFailureMessage(err) || message(EDITOR_MSG.SCHEDULE_FAILED),
       );
     } finally {
-      setScheduleSaving(false);
+      if (isCurrentItem()) {
+        setScheduleSaving(false);
+      }
     }
   }
 
@@ -5475,12 +5934,18 @@ export function EditorHost({
     if (!canPublishFromEditor(mode, kind)) {
       return;
     }
+    const scheduleGuard = captureScheduleGuard(itemId);
+    const isCurrentItem = (): boolean =>
+      isScheduleGuardCurrent(scheduleGuard);
     setClearScheduleBusy(true);
     setClearScheduleDone(false);
     setClearScheduleLoadError("");
     setClearScheduleServerError(null);
     try {
       const dates = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
       setClearScheduleCurrent({
         itemId,
         startDate: dates.startDate ?? "",
@@ -5489,7 +5954,7 @@ export function EditorHost({
       });
       setClearScheduleOpen(true);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setClearScheduleOpen(false);
@@ -5498,7 +5963,9 @@ export function EditorHost({
           message(EDITOR_MSG.CLEAR_SCHEDULE_FAILED),
       );
     } finally {
-      setClearScheduleBusy(false);
+      if (isCurrentItem()) {
+        setClearScheduleBusy(false);
+      }
     }
   }
 
@@ -5507,13 +5974,32 @@ export function EditorHost({
       return;
     }
     const itemId = clearScheduleCurrent.itemId || String(contentId);
+    const scheduleGuard = captureScheduleGuard(itemId);
+    const isCurrentItem = (): boolean =>
+      isScheduleGuardCurrent(scheduleGuard);
     setClearScheduleSaving(true);
     setClearScheduleServerError(null);
     setClearScheduleDone(false);
     setScheduleDone(false);
     try {
       await saveScheduleDates(clearedEditorScheduleDates(itemId));
+      if (!isCurrentItem()) {
+        return;
+      }
+      // Refresh workflow/revision independently of the dates verification
+      // below (#9212 Codex P2 round 3): the clear write may already have
+      // auto-approved and checked in the item, so if the dates read fails
+      // or still reports dates, Content Save must not resume on the old
+      // revision token. The refresh's own failure banner blocks saves
+      // until its retry succeeds.
+      await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+      if (!isCurrentItem()) {
+        return;
+      }
       const refreshed = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
       const next: ItemScheduleDates = {
         itemId,
         startDate: refreshed.startDate ?? "",
@@ -5531,7 +6017,7 @@ export function EditorHost({
       setClearScheduleOpen(false);
       setClearScheduleDone(true);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setClearScheduleDone(false);
@@ -5540,7 +6026,9 @@ export function EditorHost({
           message(EDITOR_MSG.CLEAR_SCHEDULE_FAILED),
       );
     } finally {
-      setClearScheduleSaving(false);
+      if (isCurrentItem()) {
+        setClearScheduleSaving(false);
+      }
     }
   }
 
@@ -5548,6 +6036,7 @@ export function EditorHost({
     if (
       contentId == null ||
       mode !== "edit" ||
+      postScheduleRefreshBusy ||
       publishOpen ||
       incrementalUnapproveOpen ||
       incrementalRemoveOpen ||
@@ -5560,7 +6049,7 @@ export function EditorHost({
   }
 
   async function handleConfirmIncrementalApprove(): Promise<void> {
-    if (contentId == null || incrementalApproveBusy || mode !== "edit") {
+    if (contentId == null || incrementalApproveBusy || postScheduleRefreshBusy || mode !== "edit") {
       return;
     }
     const itemId = String(contentId);
@@ -5605,6 +6094,7 @@ export function EditorHost({
     if (
       contentId == null ||
       mode !== "edit" ||
+      postScheduleRefreshBusy ||
       publishOpen ||
       incrementalApproveOpen ||
       incrementalRemoveOpen ||
@@ -5617,7 +6107,7 @@ export function EditorHost({
   }
 
   async function handleConfirmIncrementalUnapprove(): Promise<void> {
-    if (contentId == null || incrementalUnapproveBusy || mode !== "edit") {
+    if (contentId == null || incrementalUnapproveBusy || postScheduleRefreshBusy || mode !== "edit") {
       return;
     }
     const itemId = String(contentId);
@@ -5662,6 +6152,7 @@ export function EditorHost({
     if (
       contentId == null ||
       mode !== "edit" ||
+      postScheduleRefreshBusy ||
       publishOpen ||
       incrementalApproveOpen ||
       incrementalUnapproveOpen ||
@@ -5674,7 +6165,7 @@ export function EditorHost({
   }
 
   async function handleConfirmIncrementalRemove(): Promise<void> {
-    if (contentId == null || incrementalRemoveBusy || mode !== "edit") {
+    if (contentId == null || incrementalRemoveBusy || postScheduleRefreshBusy || mode !== "edit") {
       return;
     }
     const itemId = String(contentId);
@@ -5735,7 +6226,7 @@ export function EditorHost({
   }
 
   async function handleStage(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || postScheduleRefreshBusy) {
       return;
     }
     const itemId = String(contentId);
@@ -5762,7 +6253,7 @@ export function EditorHost({
   }
 
   async function handleRemoveFromStaging(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || postScheduleRefreshBusy) {
       return;
     }
     const itemId = String(contentId);
@@ -5802,7 +6293,7 @@ export function EditorHost({
   }
 
   async function handleTakedown(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || postScheduleRefreshBusy) {
       return;
     }
     const itemId = String(contentId);
@@ -6981,7 +7472,15 @@ export function EditorHost({
   }
 
   async function handleCheckout(): Promise<void> {
-    if (contentId == null || !canUseEditorCheckoutActions(mode)) {
+    // Lock actions serialize with the post-schedule refresh (#9212 Codex
+    // P2 round 6): a check-out/check-in landing mid-refresh would be
+    // overwritten (or undo the author's lock action) when the refresh's
+    // re-check-out continuation applies its older lock information.
+    if (
+      contentId == null ||
+      !canUseEditorCheckoutActions(mode) ||
+      postScheduleRefreshBusy
+    ) {
       return;
     }
     setLockBusy(true);
@@ -7022,7 +7521,7 @@ export function EditorHost({
   }
 
   async function handleCheckin(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || postScheduleRefreshBusy) {
       return;
     }
     const missing = requiredErrorsForDraft();
@@ -7044,7 +7543,7 @@ export function EditorHost({
   }
 
   async function confirmCheckin(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || postScheduleRefreshBusy) {
       return;
     }
     const comment = checkinComment.trim();
@@ -7099,6 +7598,7 @@ export function EditorHost({
     const owner = (restLockUser || lockUser || payload?.checkoutUser || "").trim();
     if (
       contentId == null ||
+      postScheduleRefreshBusy ||
       !canForceCheckInFromEditor(mode, owner, sessionUser)
     ) {
       return;
@@ -7146,7 +7646,11 @@ export function EditorHost({
   }
 
   async function handleRestoreOpen(): Promise<void> {
-    if (contentId == null || !canRestoreFromEditor(mode)) {
+    if (
+      contentId == null ||
+      !canRestoreFromEditor(mode) ||
+      postScheduleRefreshBusy
+    ) {
       return;
     }
     setRestoreOpen((prev) => !prev);
@@ -7241,19 +7745,26 @@ export function EditorHost({
     if (contentId == null || !canViewScheduledTransitionsFromEditor(mode)) {
       return;
     }
+    const itemId = String(contentId);
+    const scheduleGuard = captureScheduleGuard(itemId);
+    const isCurrentItem = (): boolean =>
+      isScheduleGuardCurrent(scheduleGuard);
     setScheduledTransitionsBusy(true);
     setScheduledTransitionsLoadErrorKey(null);
     setScheduledTransitionsLoadErrorDetail("");
     try {
-      const dates = await loadScheduleDates(String(contentId));
+      const dates = await loadScheduleDates(itemId);
+      if (!isCurrentItem()) {
+        return;
+      }
       setScheduledTransitionsDates({
-        itemId: String(contentId),
+        itemId,
         startDate: dates.startDate ?? "",
         endDate: dates.endDate ?? "",
         comments: dates.comments ?? "",
       });
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (isSessionRedirectError(err) || !isCurrentItem()) {
         return;
       }
       setScheduledTransitionsDates(null);
@@ -7267,7 +7778,9 @@ export function EditorHost({
         ),
       );
     } finally {
-      setScheduledTransitionsBusy(false);
+      if (isCurrentItem()) {
+        setScheduledTransitionsBusy(false);
+      }
     }
   }
 
@@ -7414,7 +7927,7 @@ export function EditorHost({
   }, [compareFieldRestored]);
 
   async function handleRestoreConfirm(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || postScheduleRefreshBusy) {
       return;
     }    if (!canRestoreFromEditor(mode)) {
       setRestoreErrorKey(EDITOR_MSG.RESTORE_UNAVAILABLE);
@@ -7447,8 +7960,20 @@ export function EditorHost({
     setRestoreDone(false);
     try {
       const itemId = String(contentId);
+      // Invalidate any refresh that started before this restore (#9212
+      // Codex P2 round 8): its late reads must not overwrite the restored
+      // payload/draft. Clear busy here because a superseded refresh
+      // never clears the shared flag itself.
+      scheduleRefreshGenRef.current += 1;
+      setPostScheduleRefreshBusy(false);
       await restoreRevision(itemId, revId);
       const refreshed = await loadFields(itemId);
+      // Restore discards draft edits by design (#9212 Codex P2 round 7):
+      // close any schedule-refresh template window so its preservation
+      // cannot resurrect the pre-restore template choice.
+      pageTemplatePreserveRef.current = false;
+      pageTemplateRefreshWindowRef.current = false;
+      setPageTemplateLookupBusy(false);
       setPayload(refreshed);
       syncChildDraft(refreshed);
       setDraft(
@@ -7637,7 +8162,11 @@ export function EditorHost({
               disabled={
                 !canEdit || saving || loading || pageTemplateChoices.length < 2
               }
-              onChange={(e) => setPageTemplateId(e.target.value)}
+              onChange={(e) => {
+                pageTemplateChoiceItemRef.current =
+                  contentId != null ? String(contentId) : null;
+                setPageTemplateId(e.target.value);
+              }}
             >
               {pageTemplateChoices.map((choice) => (
                 <option key={choice.id} value={choice.id}>
@@ -7714,6 +8243,24 @@ export function EditorHost({
               {message(EDITOR_MSG.CLEAR_SCHEDULE_DONE)}
             </span>
           ) : null}
+          {scheduleRefreshError ? (
+            <span
+              className={styles.meta}
+              role="alert"
+              data-testid="editor-schedule-refresh-error"
+            >
+              {scheduleRefreshError}{" "}
+              <button
+                type="button"
+                className={styles.button}
+                data-testid="editor-schedule-refresh-retry"
+                disabled={postScheduleRefreshBusy}
+                onClick={() => void handleRetryScheduleRefresh()}
+              >
+                {message(EDITOR_MSG.LOAD_RETRY)}
+              </button>
+            </span>
+          ) : null}
           {incrementalApproved ? (
             <span className={styles.meta} data-testid="editor-incremental-approved">
               {message(EDITOR_MSG.APPROVE_INCREMENTAL_DONE)}
@@ -7780,7 +8327,14 @@ export function EditorHost({
               ref={saveButtonRef}
               className={`${styles.button} ${styles.buttonPrimary}`}
               data-testid="editor-save"
-              disabled={saving || loading || payload == null}
+              disabled={
+                saving ||
+                loading ||
+                payload == null ||
+                pageTemplateLookupBusy ||
+                postScheduleRefreshBusy ||
+                scheduleRefreshError != null
+              }
               onClick={() => void handleSave()}
             >
               {message(saving ? EDITOR_MSG.SAVING : EDITOR_MSG.SAVE)}
@@ -7791,7 +8345,14 @@ export function EditorHost({
               type="button"
               className={styles.button}
               data-testid="editor-save-close"
-              disabled={saving || loading || payload == null}
+              disabled={
+                saving ||
+                loading ||
+                payload == null ||
+                pageTemplateLookupBusy ||
+                postScheduleRefreshBusy ||
+                scheduleRefreshError != null
+              }
               onClick={() => void handleSaveAndClose()}
             >
               {message(saving ? EDITOR_MSG.SAVING : EDITOR_MSG.SAVE_AND_CLOSE)}
@@ -7826,7 +8387,12 @@ export function EditorHost({
               className={styles.button}
               data-testid="editor-publish-now"
               disabled={
-                publishBusy || publishOpen || loading || payload == null || saving
+                publishBusy ||
+                publishOpen ||
+                postScheduleRefreshBusy ||
+                loading ||
+                payload == null ||
+                saving
               }
               onClick={(e) => {
                 captureDialogOpener(e.currentTarget);
@@ -7844,6 +8410,7 @@ export function EditorHost({
               disabled={
                 scheduleBusy ||
                 scheduleSaving ||
+                postScheduleRefreshBusy ||
                 loading ||
                 payload == null ||
                 saving
@@ -7865,6 +8432,7 @@ export function EditorHost({
                 clearScheduleSaving ||
                 scheduleBusy ||
                 scheduleSaving ||
+                postScheduleRefreshBusy ||
                 loading ||
                 payload == null ||
                 saving
@@ -7890,6 +8458,7 @@ export function EditorHost({
                 incrementalRemoveBusy ||
                 incrementalRemoveOpen ||
                 publishOpen ||
+                postScheduleRefreshBusy ||
                 loading ||
                 payload == null ||
                 saving
@@ -7909,6 +8478,7 @@ export function EditorHost({
                 incrementalApproveBusy ||
                 incrementalApproveOpen ||
                 publishOpen ||
+                postScheduleRefreshBusy ||
                 incrementalRemoveBusy ||
                 incrementalRemoveOpen ||
                 loading ||
@@ -7934,6 +8504,7 @@ export function EditorHost({
                 incrementalApproveBusy ||
                 incrementalApproveOpen ||
                 publishOpen ||
+                postScheduleRefreshBusy ||
                 incrementalUnapproveBusy ||
                 incrementalUnapproveOpen ||
                 loading ||
@@ -8016,7 +8587,9 @@ export function EditorHost({
               type="button"
               className={styles.button}
               data-testid="editor-stage-item"
-              disabled={stageBusy || loading || payload == null || saving}
+              disabled={
+                stageBusy || loading || payload == null || saving || postScheduleRefreshBusy
+              }
               onClick={() => void handleStage()}
             >
               {message(stageBusy ? EDITOR_MSG.STAGING : EDITOR_MSG.STAGE)}
@@ -8027,7 +8600,9 @@ export function EditorHost({
               type="button"
               className={styles.button}
               data-testid="editor-unstage-item"
-              disabled={unstageBusy || loading || payload == null || saving}
+              disabled={
+                unstageBusy || loading || payload == null || saving || postScheduleRefreshBusy
+              }
               onClick={() => void handleRemoveFromStaging()}
             >
               {message(
@@ -8042,7 +8617,9 @@ export function EditorHost({
               type="button"
               className={styles.button}
               data-testid="editor-takedown"
-              disabled={takedownBusy || loading || payload == null || saving}
+              disabled={
+                takedownBusy || loading || payload == null || saving || postScheduleRefreshBusy
+              }
               onClick={() => void handleTakedown()}
             >
               {message(takedownBusy ? EDITOR_MSG.TAKING_DOWN : EDITOR_MSG.TAKE_DOWN)}
@@ -8162,7 +8739,9 @@ export function EditorHost({
               type="button"
               className={styles.button}
               data-testid="editor-checkout"
-              disabled={lockBusy || loading || payload == null}
+              disabled={
+                lockBusy || loading || payload == null || postScheduleRefreshBusy
+              }
               onClick={() => void handleCheckout()}
             >
               {message(EDITOR_MSG.CHECKOUT_ACTION)}
@@ -8173,7 +8752,9 @@ export function EditorHost({
               type="button"
               className={styles.button}
               data-testid="editor-force-checkin"
-              disabled={lockBusy || loading || payload == null}
+              disabled={
+                lockBusy || loading || payload == null || postScheduleRefreshBusy
+              }
               onClick={() => void handleForceCheckin()}
             >
               {message(EDITOR_MSG.FORCE_CHECKIN)}
@@ -8184,7 +8765,9 @@ export function EditorHost({
               type="button"
               className={styles.button}
               data-testid="editor-checkin"
-              disabled={lockBusy || loading || payload == null}
+              disabled={
+                lockBusy || loading || payload == null || postScheduleRefreshBusy
+              }
               onClick={() => void handleCheckin()}
             >
               {message(EDITOR_MSG.CHECKIN)}
@@ -8208,7 +8791,12 @@ export function EditorHost({
               data-testid="editor-restore-toggle"
               aria-expanded={restoreOpen}
               aria-controls="editor-restore-panel"
-              disabled={restoreBusy || loading || payload == null}
+              disabled={
+                restoreBusy ||
+                postScheduleRefreshBusy ||
+                loading ||
+                payload == null
+              }
               onClick={() => void handleRestoreOpen()}
             >
               {message(
@@ -8947,6 +9535,7 @@ export function EditorHost({
                     data-testid="editor-restore-confirm"
                     disabled={
                       restoreBusy ||
+                      postScheduleRefreshBusy ||
                       restoreRevisions.length === 0 ||
                       !restoreRestorable ||
                       parseRevisionId(restoreSelected) == null
@@ -9367,7 +9956,12 @@ export function EditorHost({
                 }
                 assigneeRequiredTriggers={assigneeRequiredTriggers}
                 onTransition={(t) => void handleTransition(t)}
-                busy={workflowBusy || saving || workflowAssigneeDialog != null}
+                busy={
+                  workflowBusy ||
+                  saving ||
+                  postScheduleRefreshBusy ||
+                  workflowAssigneeDialog != null
+                }
                 transitionRunning={workflowBusy}
                 errorKey={workflowAssigneeDialog ? null : workflowErrorKey}
                 errorDetail={workflowAssigneeDialog ? "" : workflowErrorDetail}
@@ -9423,7 +10017,13 @@ export function EditorHost({
                 loadErrorDetail={scheduledTransitionsLoadErrorDetail}
                 onRetryLoad={() => void loadScheduledTransitionsDates()}
                 canSet={mode === "edit"}
-                busy={scheduleBusy || scheduleSaving || clearScheduleBusy}
+                busy={
+                  scheduleBusy ||
+                  scheduleSaving ||
+                  clearScheduleBusy ||
+                  clearScheduleSaving ||
+                  postScheduleRefreshBusy
+                }
                 onSetSchedule={() => void handleOpenSchedule()}
                 onClearSchedule={() => void handleOpenClearSchedule()}
               />

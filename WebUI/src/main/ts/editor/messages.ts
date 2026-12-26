@@ -462,6 +462,8 @@ export const EDITOR_MSG = {
   SCHEDULE_DONE: "perc.ui.editor@Schedule saved.",
   SCHEDULE_FAILED: "perc.ui.editor@Could not save the publish schedule.",
   SCHEDULE_LOAD_FAILED: "perc.ui.editor@Could not load the publish schedule.",
+  SCHEDULE_REFRESH_FAILED:
+    "perc.ui.editor@The schedule was saved, but the workflow and check-out state could not be refreshed. Your changes are preserved; retry the refresh before saving.",
   SCHEDULE_FORBIDDEN:
     "perc.ui.editor@You are not allowed to change the publish schedule.",
   SCHEDULE_INVALID:

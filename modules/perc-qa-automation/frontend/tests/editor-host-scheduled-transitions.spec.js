@@ -347,4 +347,147 @@ test.describe("EditorHost scheduled transitions", () => {
       expect(pageErrors).toEqual([]);
     },
   );
+
+  test(
+    "Set and Clear refresh workflow, checkout, and revision while preserving the draft (#9212)",
+    { tag: ["@explorer-content-editor", "@editor", "@workflow"] },
+    async ({ page }) => {
+      const pageErrors = trackErrors(page);
+      await page.addInitScript(() => {
+        window.close = () => undefined;
+      });
+      // Phase drives the stubbed server: 0 = Draft/checked-out/rev 3,
+      // 1 = auto-approved Live/checked-in/rev 5 after a Set write,
+      // 2 = Archived after a Clear write. Mirrors setitemdates running
+      // performApproveTransition server-side (#9212).
+      const store = {
+        dates: {
+          itemId: "42",
+          startDate: "09/18/2026 09:00 am",
+          endDate: "09/19/2026 10:00 am",
+          comments: "",
+        },
+        posts: [],
+        phase: 0,
+      };
+      await stubCommon(page, store);
+      const fieldsForPhase = (phase) => ({
+        ItemEditorFields: {
+          contentId: "42",
+          contentType: "percPage",
+          name: "Home",
+          checkoutUser: phase === 0 ? "admin" : "",
+          revision: phase === 0 ? 3 : 5,
+          fields: [{ name: "sys_title", value: "Home" }],
+        },
+      });
+      await page.unroute("**/services/itemmanagement/item/fields/**");
+      await page.route("**/services/itemmanagement/item/fields/**", (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(fieldsForPhase(store.phase)),
+        }),
+      );
+      const transitionsForPhase = (phase) => ({
+        ItemStateTransition: {
+          itemId: "42",
+          stateName: phase === 0 ? "Draft" : phase === 1 ? "Live" : "Archived",
+          transitionTriggers: phase === 1 ? ["Unapprove"] : [],
+        },
+      });
+      await page.unroute("**/services/itemmanagement/workflow/getTransitions/**");
+      await page.route(
+        "**/services/itemmanagement/workflow/getTransitions/**",
+        (route) =>
+          route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify(transitionsForPhase(store.phase)),
+          }),
+      );
+      await page.unroute("**/services/itemmanagement/item/setitemdates**");
+      await page.route(
+        "**/services/itemmanagement/item/setitemdates**",
+        async (route) => {
+          store.posts.push(route.request().postData() || "");
+          const raw = route.request().postData() || "{}";
+          const parsed = JSON.parse(raw);
+          const next = parsed.ItemDates || parsed;
+          store.dates = {
+            itemId: String(next.itemId || "42"),
+            startDate: next.startDate || "",
+            endDate: next.endDate || "",
+            comments: next.comments || "",
+          };
+          // An empty-dates write is the Clear path; anything else is Set.
+          store.phase =
+            store.dates.startDate === "" && store.dates.endDate === "" ? 2 : 1;
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({ operation: "Success" }),
+          });
+        },
+      );
+
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      await expect(page.getByTestId(TEST_IDS.form)).toBeVisible();
+      await expect(page.getByTestId("editor-workflow-state")).toContainText(
+        "Draft",
+      );
+      await expect(page.getByTestId("editor-revision")).toContainText("3");
+
+      // Dirty the draft, then schedule: the refresh must keep the edit.
+      await page.getByTestId("editor-field-sys_title").fill(
+        "Draft survives scheduling",
+      );
+      await page.getByTestId("editor-scheduled-transitions-toggle").click();
+      await page.getByTestId("editor-scheduled-transitions-set").click();
+      await expect(page.getByTestId("explorer-schedule-dialog")).toBeVisible();
+      await page.getByTestId("explorer-schedule-save").click();
+
+      await expect(page.getByTestId("editor-schedule-done")).toBeVisible();
+      await expect(page.getByTestId("editor-workflow-state")).toContainText(
+        "Live",
+      );
+      await expect(page.getByTestId("editor-revision")).toContainText("5");
+      await expect(page.getByTestId("editor-field-sys_title")).toHaveValue(
+        "Draft survives scheduling",
+      );
+      await expect(page.getByTestId(TEST_IDS.save)).toBeEnabled();
+      await expect(
+        page.getByTestId("editor-scheduled-transition-embargo-date"),
+      ).toContainText("09/18/2026 09:00 am");
+
+      // Clear refreshes the same chrome to the next workflow state.
+      await page.getByTestId("editor-scheduled-transitions-clear").click();
+      await expect(
+        page.getByTestId("editor-clear-schedule-dialog"),
+      ).toBeVisible();
+      await page.getByTestId("editor-clear-schedule-confirm").click();
+      await expect(
+        page.getByTestId("editor-clear-schedule-done"),
+      ).toBeVisible();
+      await expect(page.getByTestId("editor-workflow-state")).toContainText(
+        "Archived",
+      );
+      await expect(page.getByTestId("editor-field-sys_title")).toHaveValue(
+        "Draft survives scheduling",
+      );
+      await expect(
+        page.getByTestId("editor-scheduled-transitions-empty"),
+      ).toBeVisible();
+
+      // C5 Live Proof (#9212): committed copy under
+      // docs/ai-generated/proofs/issue-9212-editor-schedule-refresh.png
+      await page.screenshot({
+        path: "test-results/live-proof-9212-editor-schedule-refresh.png",
+      });
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="editor-workflow"]',
+      });
+      expect(pageErrors).toEqual([]);
+    },
+  );
 });
