@@ -15,10 +15,16 @@ describe("message / TMX fallback", () => {
     __resetMessageTrackingForTests();
   });
 
-  it("fallbackLabelFromKey uses text after @", () => {
+  it("fallbackLabelFromKey uses text after the first @", () => {
     expect(fallbackLabelFromKey("perc.ui.home.modern@Home")).toBe("Home");
     expect(fallbackLabelFromKey("perc.ui.home@My Recent")).toBe("My Recent");
     expect(fallbackLabelFromKey("no-at-sign")).toBe("no-at-sign");
+  });
+
+  it("fallbackLabelFromKey keeps @ characters inside the source text (#9203)", () => {
+    expect(
+      fallbackLabelFromKey("perc.ui.admin.authreadiness@admin@example.com"),
+    ).toBe("admin@example.com");
   });
 
   it("message falls back when I18N missing", () => {
@@ -51,13 +57,16 @@ describe("message / TMX fallback", () => {
 
   it("message interpolates args when I18N returns the server-trimmed label (#7106)", () => {
     // Real tmx.jsp behavior for a missing TU: ___psxTrimKey returns the text
-    // after @ with NO arg substitution (not a full-key echo).
+    // after the first @ with NO arg substitution (not a full-key echo).
     (window as unknown as { I18N: { message: (k: string) => string } }).I18N = {
-      message: (k: string) => k.slice(k.lastIndexOf("@") + 1),
+      message: (k: string) => k.slice(k.indexOf("@") + 1),
     };
     expect(
       message("perc.ui.publish.modern@Unknown file driver: {0}", ["WEIRD"]),
     ).toBe("Unknown file driver: WEIRD");
+    expect(
+      message("perc.ui.admin.authreadiness@admin@example.com"),
+    ).toBe("admin@example.com");
   });
 
   it("message does not double-substitute a genuine translation (#7106)", () => {

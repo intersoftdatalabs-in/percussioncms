@@ -34,7 +34,8 @@ describe("IframeWidget", () => {
   it("prompts for URL when empty", () => {
     render(<IframeWidget />);
     expect(screen.getByTestId("iframe-widget")).toBeDefined();
-    expect(screen.getByTestId("iframe-src-input")).toBeDefined();
+    const input = screen.getByTestId("iframe-src-input") as HTMLInputElement;
+    expect(input.placeholder).toBe("https://…");
     expect(screen.getByText(/Enter an https URL/i)).toBeDefined();
   });
 

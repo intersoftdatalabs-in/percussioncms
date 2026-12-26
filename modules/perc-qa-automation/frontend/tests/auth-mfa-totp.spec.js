@@ -104,6 +104,10 @@ test.describe("Two-Step Verification (TOTP & Boundary) @auth @mfa", () => {
     await expect(page.getByTestId("perc-profile-mfa-qr")).toBeVisible({
       timeout: 15_000,
     });
+    // #9203: numeric code placeholder is cataloged via PROFILE_MSG.
+    await expect(
+      page.getByTestId("perc-profile-mfa-enroll-code"),
+    ).toHaveAttribute("placeholder", "000000");
     // mkd-code-review[secrets.heuristic]: adjudicated FP (issue #53, precedent #5946) - Playwright DOM test ID, not credential material.
     const manualSecretLocator = page.getByTestId("perc-profile-mfa-manual-secret");
     await expect(manualSecretLocator).toBeVisible();

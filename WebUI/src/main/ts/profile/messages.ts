@@ -212,6 +212,8 @@ export const PROFILE_MSG = {
   MFA_COPY_KEY: "perc.ui.profile.modern@Copy key",
   MFA_COPIED: "perc.ui.profile.modern@Copied",
   MFA_CODE_LABEL: "perc.ui.profile.modern@6-digit verification code",
+  /** Numeric code input placeholder (#9203); language-neutral token. */
+  MFA_CODE_PLACEHOLDER: "perc.ui.profile.modern@000000",
   MFA_ENROLL_CONFIRM: "perc.ui.profile.modern@Verify and enable",
   MFA_ENROLL_CANCEL: "perc.ui.profile.modern@Cancel setup",
   MFA_DISABLE: "perc.ui.profile.modern@Disable authenticator app",

@@ -142,7 +142,7 @@ export const IframeWidget: React.FC<IframeWidgetProps> = ({
             type="url"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="https://…"
+            placeholder={message(MSG.DASHBOARD.WIDGETS.IFRAME.URL_PLACEHOLDER)}
             data-testid="iframe-src-input"
             style={{
               flex: 1,

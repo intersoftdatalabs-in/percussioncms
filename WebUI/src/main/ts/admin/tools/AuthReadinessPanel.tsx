@@ -336,16 +336,18 @@ export const AuthReadinessPanel: React.FC = () => {
                 <label htmlFor="auth-mail-test-recipient" style={{ fontSize: 12, fontWeight: 600 }}>
                   {message(ADMIN_MSG.AUTH_READINESS_MAIL_TEST_LABEL)}
                 </label>
-                {/* #8823, re-adjudicated by #9128: intentionally NOT localized -
-                    language-neutral example address; an @-bearing TMX key suffix
-                    would truncate under the no-TMX fallback. Pinned by
+                {/* #9203: externalized to ADMIN_MSG; fallbackLabelFromKey now splits
+                    at the first @ so the example address after the namespace
+                    separator is preserved without TMX. Pinned by
                     AuthReadinessPanel.test.tsx. */}
                 <input
                   id="auth-mail-test-recipient"
                   type="email"
                   value={recipient}
                   onChange={(e) => setRecipient(e.target.value)}
-                  placeholder="admin@example.com"
+                  placeholder={message(
+                    ADMIN_MSG.AUTH_READINESS_MAIL_TEST_PLACEHOLDER,
+                  )}
                   data-testid="auth-readiness-mail-test-input"
                   style={{
                     padding: "6px 10px",

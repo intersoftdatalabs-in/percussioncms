@@ -89,9 +89,10 @@ public class PSAdminMessagesTmxParityTest {
    * ({@code perc.ui.admin.configcatalog@*} Configuration Catalog strings, full
    * 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 1 added by #9194
    * ({@code perc.ui.admin.scim@Discovery endpoints} SCIM discovery panel label, full
-   * 21-locale parity with the real translations shipped in the same PR).
+   * 21-locale parity with the real translations shipped in the same PR), plus 1 added by #9203
+   * ({@code perc.ui.admin.authreadiness@admin@example.com} mail-test placeholder token).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 423;
+  private static final int EXPECTED_TOTAL_COUNT = 424;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";

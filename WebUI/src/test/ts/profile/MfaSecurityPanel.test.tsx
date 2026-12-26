@@ -90,6 +90,13 @@ describe("MfaSecurityPanel", () => {
         sampleKey,
       );
     }, { timeout: 10000 });
+    expect(
+      (
+        screen.getByTestId(
+          "perc-profile-mfa-enroll-code",
+        ) as HTMLInputElement
+      ).placeholder,
+    ).toBe("000000");
 
     fireEvent.change(screen.getByTestId("perc-profile-mfa-enroll-code"), {
       target: { value: "123456" },

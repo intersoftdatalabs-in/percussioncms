@@ -249,12 +249,16 @@ public class PSArchitectureProfileMessagesTmxParityTest {
         segsByTuid.keySet().stream().filter(t -> t.startsWith(ARCHITECTURE_PREFIX)).count();
     long profileCount =
         segsByTuid.keySet().stream().filter(t -> t.startsWith(PROFILE_PREFIX)).count();
-    assertEquals(196, architectureCount, "perc.ui.architecture.modern@* TU count changed (#8893)");
     assertEquals(
-        170,
+        197,
+        architectureCount,
+        "perc.ui.architecture.modern@* TU count changed (#8893; 196 -> 197 with #9203"
+            + " external-link URL placeholder)");
+    assertEquals(
+        171,
         profileCount,
         "perc.ui.profile.modern@* TU count changed (#8893; 160 -> 170 with #9092 SSO"
-            + " account-linking keys)");
+            + " account-linking keys; 170 -> 171 with #9203 MFA code placeholder)");
     assertEquals(147, BACKFILLED_TUIDS.size(), "Backfilled TU pin changed (#8893)");
     for (String tuid : BACKFILLED_TUIDS) {
       assertTrue(segsByTuid.containsKey(tuid), "Backfilled TU missing from CmsUi.tmx: " + tuid);

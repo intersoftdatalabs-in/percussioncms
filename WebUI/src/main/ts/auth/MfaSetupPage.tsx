@@ -476,7 +476,9 @@ export function MfaSetupPage({
                         name="code"
                         inputMode="numeric"
                         autoComplete="one-time-code"
-                        placeholder="000000"
+                        placeholder={message(
+                          AUTH_MSG.MFA_SETUP_CODE_PLACEHOLDER,
+                        )}
                         className={styles.input}
                         value={code}
                         onChange={(e) => {

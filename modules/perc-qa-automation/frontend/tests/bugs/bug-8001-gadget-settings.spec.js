@@ -226,6 +226,11 @@ test.describe("Gadget settings menu (bug #8001)", () => {
         });
 
         const tile = page.getByTestId("gadget-tile-iframe");
+        // #9203: iframe URL placeholder is cataloged via MSG.DASHBOARD.WIDGETS.IFRAME.
+        await expect(tile.getByTestId("iframe-src-input")).toHaveAttribute(
+          "placeholder",
+          "https://…",
+        );
         await expect(tile.getByTestId("iframe-src-input")).toHaveValue(
           "https://example.com/8011-sync",
           { timeout: 10_000 },

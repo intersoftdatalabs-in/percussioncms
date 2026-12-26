@@ -74,8 +74,11 @@ public class PSPublishModernMessagesTmxParityTest {
   /** Prefix pinned by issue #8890: Publish Modern messages in {@code CmsUi.tmx}. */
   private static final String PREFIX = "perc.ui.publish.modern@";
 
-  /** Total {@code perc.ui.publish.modern@} translation units at #8890 scope. */
-  private static final int EXPECTED_TOTAL_COUNT = 537;
+  /**
+   * Total {@code perc.ui.publish.modern@} translation units at #8890 scope (537 -> 536 after the
+   * dead {@code Section Coming Soon} TU was removed by #9203).
+   */
+  private static final int EXPECTED_TOTAL_COUNT = 536;
 
   /** TUs backfilled by #8890 (incomplete on {@code main}). */
   private static final int EXPECTED_BACKFILL_COUNT = 293;
