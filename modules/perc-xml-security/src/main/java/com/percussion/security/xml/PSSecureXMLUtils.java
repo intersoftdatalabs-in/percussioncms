@@ -100,6 +100,15 @@ public class PSSecureXMLUtils {
   public static final String SAX_EXTERNAL_PARAMETER_ENTITIES_FEATURE =
       "http://xml.org/sax/features/external-parameter-entities";
 
+  /**
+   * SAX feature URI for namespace processing. {@link #getSecuredSaxSource} enables it so JAXB
+   * schema validation against {@code elementFormDefault="qualified"} schemas (for example
+   * {@code DeliveryServerConfig.xsd} and {@code ProxyConfigurations.xsd}, which have no target
+   * namespace) can match element declarations; with namespaces off, validation rejects every such
+   * document (#9202).
+   */
+  public static final String SAX_NAMESPACES_FEATURE = "http://xml.org/sax/features/namespaces";
+
   /** Xerces feature URI used to disable loading of external DTDs. Always set to {@code false}. */
   public static final String LOAD_EXTERNAL_DTD =
       "http://apache.org/xml/features/nonvalidating/load-external-dtd";
@@ -525,7 +534,15 @@ public class PSSecureXMLUtils {
   public static Source getSecuredSaxSource(InputStream inputStream, PSXmlSecurityOptions options)
       throws Exception {
     SAXParserFactory spf = getSecuredSaxParserFactory(options);
+    // Namespace-aware parsing is required for JAXB schema validation via
+    // PSSerializerUtils.unmarshalWithValidation: Xerces cannot match
+    // elementFormDefault="qualified" declarations (DeliveryServerConfig.xsd,
+    // ProxyConfigurations.xsd) from non-namespace-aware SAX events, so every
+    // validated delivery/proxy config load failed and callers silently fell
+    // back to empty configurations (#9202).
+    spf.setNamespaceAware(true);
     XMLReader xmlReader = spf.newSAXParser().getXMLReader();
+    setFeatureSafe(xmlReader, SAX_NAMESPACES_FEATURE, true);
 
     // Defense-in-depth: explicitly set the XXE-prevention features on the
     // XMLReader itself, in addition to the SAXParserFactory. CodeQL's
