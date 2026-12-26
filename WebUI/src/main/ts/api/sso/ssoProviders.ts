@@ -78,6 +78,25 @@ export function ssoSamlSpMetadataPath(providerId: string): string {
   return withCmsContextPrefix(`/auth/saml/${encoded}/metadata`);
 }
 
+/**
+ * OIDC back-channel logout endpoint path (#9192): {@code /auth/sso/{id}/backchannel-logout}.
+ * Admins register this URL at the IdP as its back-channel logout URI; the endpoint accepts
+ * IdP-initiated POSTs only (signed {@code logout_token}).
+ */
+export function ssoOidcBackChannelLogoutPath(providerId: string): string {
+  const encoded = encodeURIComponent(providerId);
+  return withCmsContextPrefix(`/auth/sso/${encoded}/backchannel-logout`);
+}
+
+/** Absolute back-channel logout URL for display/copy (browser origin + context-prefixed path). */
+export function ssoOidcBackChannelLogoutUrl(providerId: string): string {
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "";
+  return `${origin}${ssoOidcBackChannelLogoutPath(providerId)}`;
+}
+
 /** Protocol login-start path: OIDC {@code /auth/sso/{id}/login}, SAML {@code /auth/saml/{id}/login}. */
 export function ssoLoginStartPath(providerId: string, providerType?: string): string {
   const encoded = encodeURIComponent(providerId);

@@ -16,9 +16,24 @@
 
 package com.percussion.apibridge;
 
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.JWSVerifier;
+import com.nimbusds.jose.crypto.ECDSAVerifier;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jose.jwk.ECKey;
+import com.nimbusds.jose.jwk.JWK;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
+import com.percussion.services.auth.sso.PSSsoBackChannelLogoutUnavailableException;
+import com.percussion.services.auth.sso.PSSsoLoginException;
+import com.percussion.services.auth.sso.PSSsoOidcLogoutToken;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
 import com.percussion.services.auth.sso.PSSsoSamlSpEndpoints;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
@@ -39,12 +54,15 @@ import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.Signature;
 import java.security.cert.X509Certificate;
+import java.text.ParseException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -104,6 +122,20 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
   private static final int MAX_BASE64_DECODED_BYTES = 512 * 1024;
   private static final long CLOCK_SKEW_MILLIS = 2L * 60L * 1000L;
 
+  /** OIDC Back-Channel Logout 1.0 token bounds (#9192). */
+  private static final int MAX_LOGOUT_TOKEN_LENGTH = 16 * 1024;
+  private static final long MAX_LOGOUT_TOKEN_AGE_MILLIS = 15L * 60L * 1000L;
+  /**
+   * Replay retention covers the full acceptance window: a token with {@code iat} up to {@link
+   * #CLOCK_SKEW_MILLIS} in the future stays fresh until {@code iat + MAX_LOGOUT_TOKEN_AGE_MILLIS},
+   * i.e. up to age-plus-skew after first receipt (Codex P2, #9192).
+   */
+  private static final long LOGOUT_REPLAY_TTL_MILLIS =
+      MAX_LOGOUT_TOKEN_AGE_MILLIS + CLOCK_SKEW_MILLIS + 60_000L;
+  static final int DEFAULT_MAX_REPLAY_ENTRIES = 100_000;
+  private static final String BACKCHANNEL_LOGOUT_EVENT =
+      "http://schemas.openid.net/event/backchannel-logout";
+
   private static final Pattern PROVIDER_ID = Pattern.compile("[A-Za-z][A-Za-z0-9_.-]{0,63}");
 
   private static final Map<String, String> SAML_REDIRECT_SIG_ALGORITHMS =
@@ -139,6 +171,9 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
   private final SsoIdpConfigAdaptor configAdaptor;
   private final HttpClient httpClient;
   private final Clock clock;
+  private final int maxReplayEntries;
+  private transient SsoOidcJwksCache jwksCache;
+  private final Map<String, Long> seenLogoutJtis = new LinkedHashMap<>();
 
   @Autowired
   public SsoSingleLogoutService(SsoIdpConfigAdaptor configAdaptor) {
@@ -147,12 +182,32 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
 
   /** Package-visible constructor for isolated tests (mock discovery server). */
   SsoSingleLogoutService(SsoIdpConfigAdaptor configAdaptor, HttpClient httpClient, Clock clock) {
+    this(configAdaptor, httpClient, clock, DEFAULT_MAX_REPLAY_ENTRIES);
+  }
+
+  /** Package-visible constructor with an explicit replay-cache capacity (tests). */
+  SsoSingleLogoutService(
+      SsoIdpConfigAdaptor configAdaptor,
+      HttpClient httpClient,
+      Clock clock,
+      int maxReplayEntries) {
     if (configAdaptor == null) {
       throw new IllegalArgumentException("configAdaptor may not be null");
     }
     this.configAdaptor = configAdaptor;
     this.httpClient = httpClient != null ? httpClient : defaultHttpClient();
     this.clock = clock != null ? clock : Clock.systemUTC();
+    this.maxReplayEntries = maxReplayEntries > 0 ? maxReplayEntries : DEFAULT_MAX_REPLAY_ENTRIES;
+    this.jwksCache = new SsoOidcJwksCache();
+  }
+
+  /**
+   * Shared JWKS cache (#9192), injected by Spring so back-channel logout validation shares the
+   * login service's cached key set and diagnostics.
+   */
+  @Autowired(required = false)
+  public void setJwksCache(SsoOidcJwksCache jwksCache) {
+    this.jwksCache = jwksCache != null ? jwksCache : new SsoOidcJwksCache();
   }
 
   static HttpClient defaultHttpClient() {
@@ -841,6 +896,372 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
     }
     sb.append("</samlp:LogoutRequest>");
     return sb.toString();
+  }
+
+  // ------------------------------------------------- OIDC back-channel logout
+
+  @Override
+  public Optional<PSSsoOidcLogoutToken> verifyOidcBackChannelLogout(
+      String providerId, String logoutToken) {
+    try {
+      return verifyOidcBackChannelLogoutInternal(providerId, logoutToken);
+    } catch (PSSsoBackChannelLogoutUnavailableException e) {
+      // Transient JWKS/discovery/replay-capacity failure: let the servlet answer retryable 5xx.
+      throw e;
+    } catch (RuntimeException e) {
+      log.debug("OIDC back-channel logout verification failed: {}", e.getMessage());
+      return Optional.empty();
+    }
+  }
+
+  /**
+   * Release the single-use replay record for a verified {@code logout_token} whose downstream
+   * session invalidation failed (or was incomplete), so a retried delivery is accepted (#9192,
+   * Codex P1). The retry still has to pass every signature and claim validation again.
+   */
+  @Override
+  public void releaseOidcBackChannelLogoutReplay(String providerId, String logoutToken) {
+    String id = StringUtils.trimToNull(providerId);
+    String token = StringUtils.trimToNull(logoutToken);
+    if (id == null || token == null || token.length() > MAX_LOGOUT_TOKEN_LENGTH) {
+      return;
+    }
+    try {
+      SignedJWT jwt = SignedJWT.parse(token);
+      String jti = StringUtils.trimToNull(jwt.getJWTClaimsSet().getJWTID());
+      if (jti == null) {
+        return;
+      }
+      String key = id + "\u0000" + jti;
+      synchronized (seenLogoutJtis) {
+        seenLogoutJtis.remove(key);
+      }
+    } catch (ParseException | RuntimeException e) {
+      log.debug("OIDC back-channel logout replay release skipped: {}", e.getMessage());
+    }
+  }
+
+  /**
+   * OIDC Back-Channel Logout 1.0 §2.6 token validation (#9192): signed JWT verified against the
+   * provider JWKS (with one throttled rotation refresh), {@code iss} = configured issuer, {@code
+   * aud} containing the client id, fresh {@code iat}, the back-channel-logout {@code events}
+   * member, no {@code nonce}, single-use {@code jti}, and at least one of {@code sid}/{@code
+   * sub}. Any failure yields {@link Optional#empty()} before any replay state is recorded.
+   */
+  private Optional<PSSsoOidcLogoutToken> verifyOidcBackChannelLogoutInternal(
+      String providerId, String logoutToken) {
+    String id = StringUtils.trimToNull(providerId);
+    if (id == null || !PROVIDER_ID.matcher(id).matches()) {
+      return Optional.empty();
+    }
+    String token = StringUtils.trimToNull(logoutToken);
+    if (token == null || token.length() > MAX_LOGOUT_TOKEN_LENGTH) {
+      return Optional.empty();
+    }
+    SsoIdpConfig cfg = findUsableOidcConfig(id);
+    if (cfg == null) {
+      return Optional.empty();
+    }
+    String issuer = StringUtils.trimToNull(cfg.getIssuer());
+    String clientId = StringUtils.trimToNull(cfg.getClientId());
+    if (issuer == null || clientId == null || !SsoIdpConfigAdaptor.isSafeServiceUrl(issuer)) {
+      return Optional.empty();
+    }
+    String normalizedIssuer = stripTrailingSlash(issuer);
+
+    SignedJWT jwt;
+    try {
+      jwt = SignedJWT.parse(token);
+    } catch (ParseException e) {
+      return Optional.empty();
+    }
+    JWSHeader header = jwt.getHeader();
+    JWSAlgorithm algorithm = header == null ? null : header.getAlgorithm();
+    if (!isAllowedLogoutAlgorithm(algorithm)) {
+      return Optional.empty();
+    }
+    String jwksUri = resolveOidcJwksUri(cfg, normalizedIssuer);
+    if (jwksUri == null) {
+      return Optional.empty();
+    }
+    jwksCache.rememberProviderJwksUri(id, jwksUri);
+    if (!verifyLogoutTokenSignature(jwt, algorithm, header.getKeyID(), jwksUri)) {
+      return Optional.empty();
+    }
+    JWTClaimsSet claims;
+    try {
+      claims = jwt.getJWTClaimsSet();
+    } catch (ParseException e) {
+      return Optional.empty();
+    }
+    LogoutClaims logoutClaims = validateLogoutClaims(claims, normalizedIssuer, clientId);
+    if (logoutClaims == null) {
+      return Optional.empty();
+    }
+    // All validations passed: now enforce single-use jti (replay guard).
+    if (!markLogoutJtiFresh(id, logoutClaims.jti(), clock.millis())) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        new PSSsoOidcLogoutToken(id, logoutClaims.subject(), logoutClaims.sessionId()));
+  }
+
+  /** Validated logout-token claims needed for session termination. */
+  private record LogoutClaims(String jti, String subject, String sessionId) {}
+
+  private static boolean isAllowedLogoutAlgorithm(JWSAlgorithm algorithm) {
+    return algorithm != null
+        && !JWSAlgorithm.NONE.equals(algorithm)
+        && (JWSAlgorithm.Family.RSA.contains(algorithm)
+            || JWSAlgorithm.Family.EC.contains(algorithm));
+  }
+
+  /** Verify the logout token signature against the provider JWKS (one rotation refresh). */
+  private boolean verifyLogoutTokenSignature(
+      SignedJWT jwt, JWSAlgorithm algorithm, String keyId, String jwksUri) {
+    JWKSet jwks;
+    try {
+      jwks = jwksCache.getJwks(jwksUri);
+    } catch (PSSsoLoginException e) {
+      // No cached key set and the JWKS could not be retrieved: transient, retryable by the IdP.
+      log.debug("OIDC back-channel logout JWKS unavailable: {}", e.getMessage());
+      throw new PSSsoBackChannelLogoutUnavailableException("Provider JWKS is unavailable");
+    }
+    boolean verified = verifySignedJwt(jwt, algorithm, jwks, keyId);
+    if (!verified) {
+      // Signing-key rotation (#9192): one throttled forced refresh before rejecting. A refresh
+      // failure is provider unavailability (retryable 503), not an invalid token (400).
+      JWKSet refreshed;
+      try {
+        refreshed = jwksCache.refreshForRotation(jwksUri);
+      } catch (PSSsoLoginException e) {
+        log.debug("OIDC back-channel logout rotation refresh unavailable: {}", e.getMessage());
+        throw new PSSsoBackChannelLogoutUnavailableException(
+            "Provider JWKS rotation refresh unavailable");
+      }
+      if (refreshed != null && refreshed != jwks) {
+        verified = verifySignedJwt(jwt, algorithm, refreshed, keyId);
+      }
+    }
+    if (!verified) {
+      jwksCache.recordSignatureFailure(jwksUri, "Logout token signature could not be verified");
+      return false;
+    }
+    jwksCache.recordSignatureSuccess(jwksUri);
+    return true;
+  }
+
+  /**
+   * Validate the OIDC Back-Channel Logout 1.0 claim set: {@code iss}, {@code aud} containing the
+   * client id, fresh {@code iat}, the back-channel-logout {@code events} member, no {@code
+   * nonce}, non-blank {@code jti}, string {@code sid}/{@code sub} with at least one present.
+   */
+  private LogoutClaims validateLogoutClaims(
+      JWTClaimsSet claims, String normalizedIssuer, String clientId) {
+    if (claims == null
+        || !matchesLogoutIssuer(claims, normalizedIssuer)
+        || !audienceContainsClient(claims, clientId)
+        || !isFreshLogoutIssuedAt(claims)
+        || !isLogoutTokenNotExpired(claims)
+        || !hasBackChannelLogoutEvent(claims)) {
+      return null;
+    }
+    // Back-Channel Logout 1.0: a logout token MUST NOT contain a nonce claim.
+    if (claims.getClaim("nonce") != null) {
+      return null;
+    }
+    String jti = StringUtils.trimToNull(claims.getJWTID());
+    if (jti == null || jti.length() > 512) {
+      return null;
+    }
+    // sid/sub must be strings when present; at least one is required.
+    if (!isValidOptionalIdentityClaim(claims, "sub")
+        || !isValidOptionalIdentityClaim(claims, "sid")) {
+      return null;
+    }
+    String subject = StringUtils.trimToNull(claimAsString(claims, "sub"));
+    String sessionId = StringUtils.trimToNull(claimAsString(claims, "sid"));
+    if (subject == null && sessionId == null) {
+      return null;
+    }
+    return new LogoutClaims(jti, subject, sessionId);
+  }
+
+  private static boolean matchesLogoutIssuer(JWTClaimsSet claims, String normalizedIssuer) {
+    String tokenIssuer = claims.getIssuer();
+    return tokenIssuer != null
+        && constantTimeEquals(stripTrailingSlash(tokenIssuer), normalizedIssuer);
+  }
+
+  private static boolean audienceContainsClient(JWTClaimsSet claims, String clientId) {
+    List<String> audience = claims.getAudience();
+    return audience != null && !audience.isEmpty() && audience.contains(clientId);
+  }
+
+  private boolean isFreshLogoutIssuedAt(JWTClaimsSet claims) {
+    Date issuedAt = claims.getIssueTime();
+    if (issuedAt == null) {
+      return false;
+    }
+    long now = clock.millis();
+    long iat = issuedAt.getTime();
+    return now - iat <= MAX_LOGOUT_TOKEN_AGE_MILLIS && iat - now <= CLOCK_SKEW_MILLIS;
+  }
+
+  /**
+   * {@code exp} is optional for Back-Channel Logout tokens (the spec relies on {@code iat} and
+   * {@code jti}, but a JWT may carry it); when present, an expired token is rejected with the
+   * shared clock skew (#9192 Codex P2).
+   */
+  private boolean isLogoutTokenNotExpired(JWTClaimsSet claims) {
+    Date expiration = claims.getExpirationTime();
+    return expiration == null || expiration.getTime() + CLOCK_SKEW_MILLIS >= clock.millis();
+  }
+
+  private static boolean hasBackChannelLogoutEvent(JWTClaimsSet claims) {
+    Object eventsRaw = claims.getClaim("events");
+    return eventsRaw instanceof Map<?, ?> events
+        && events.get(BACKCHANNEL_LOGOUT_EVENT) instanceof Map<?, ?>;
+  }
+
+  /** OIDC provider config for {@code id}, or {@code null} when missing/disabled/non-OIDC. */
+  private SsoIdpConfig findUsableOidcConfig(String id) {
+    SsoIdpConfig cfg;
+    try {
+      cfg = configAdaptor.findConfigForLogin(id).orElse(null);
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+    if (cfg == null
+        || cfg.getType() != SsoProviderType.OIDC
+        || !Boolean.TRUE.equals(cfg.getEnabled())) {
+      return null;
+    }
+    return cfg;
+  }
+
+  /**
+   * Resolve the provider's JWKS URI (configured override or discovery {@code jwks_uri}), enforcing
+   * the same issuer-origin SSRF allowlist as the login flow. Returns {@code null} when missing or
+   * unsafe.
+   */
+  private String resolveOidcJwksUri(SsoIdpConfig cfg, String normalizedIssuer) {
+    String jwksUri = StringUtils.trimToNull(cfg.getJwksUri());
+    if (jwksUri == null) {
+      String discoveryUrl = normalizedIssuer + "/.well-known/openid-configuration";
+      if (!SsoIdpConfigAdaptor.isSafeServiceUrl(discoveryUrl)) {
+        return null;
+      }
+      JsonNode discovery = fetchDiscovery(discoveryUrl);
+      if (discovery == null) {
+        // Discovery fetch/parse failure is a transient provider outage, not an invalid token.
+        throw new PSSsoBackChannelLogoutUnavailableException(
+            "Provider OIDC discovery is unavailable");
+      }
+      JsonNode discoveredIssuer = discovery.get("issuer");
+      if (discoveredIssuer == null
+          || !discoveredIssuer.isString()
+          || !stripTrailingSlash(StringUtils.trimToEmpty(discoveredIssuer.stringValue()))
+              .equalsIgnoreCase(normalizedIssuer)) {
+        return null;
+      }
+      JsonNode node = discovery.get("jwks_uri");
+      if (node == null || !node.isString()) {
+        return null;
+      }
+      jwksUri = StringUtils.trimToNull(node.stringValue());
+      if (jwksUri == null) {
+        return null;
+      }
+    }
+    if (!SsoIdpConfigAdaptor.isSafeServiceUrl(jwksUri)
+        || !isSameOrigin(jwksUri, normalizedIssuer)) {
+      return null;
+    }
+    return jwksUri;
+  }
+
+  private static boolean verifySignedJwt(
+      SignedJWT jwt, JWSAlgorithm algorithm, JWKSet jwks, String keyId) {
+    List<JWK> keys = jwks == null ? null : jwks.getKeys();
+    if (keys == null || keys.isEmpty()) {
+      return false;
+    }
+    for (JWK key : keys) {
+      if (key == null) {
+        continue;
+      }
+      if (keyId != null && !keyId.equals(key.getKeyID())) {
+        continue;
+      }
+      JWSVerifier verifier = verifierFor(key, algorithm);
+      if (verifier == null) {
+        continue;
+      }
+      try {
+        if (jwt.verify(verifier)) {
+          return true;
+        }
+      } catch (JOSEException | RuntimeException e) {
+        // Try the next candidate key.
+      }
+    }
+    return false;
+  }
+
+  private static JWSVerifier verifierFor(JWK key, JWSAlgorithm algorithm) {
+    try {
+      if (JWSAlgorithm.Family.RSA.contains(algorithm) && key instanceof RSAKey rsaKey) {
+        return new RSASSAVerifier(rsaKey.toRSAPublicKey());
+      }
+      if (JWSAlgorithm.Family.EC.contains(algorithm) && key instanceof ECKey ecKey) {
+        return new ECDSAVerifier(ecKey.toECPublicKey());
+      }
+    } catch (JOSEException | RuntimeException e) {
+      // Unusable key material: skip this key.
+    }
+    return null;
+  }
+
+  private static boolean isValidOptionalIdentityClaim(JWTClaimsSet claims, String name) {
+    Object raw = claims.getClaim(name);
+    if (raw == null) {
+      return true;
+    }
+    return raw instanceof String value && StringUtils.isNotBlank(value) && value.trim().length() <= 256;
+  }
+
+  private static String claimAsString(JWTClaimsSet claims, String name) {
+    Object raw = claims.getClaim(name);
+    return raw instanceof String value ? value : null;
+  }
+
+  /**
+   * Single-use {@code jti} guard keyed by provider. Entries live at least as long as the maximum
+   * accepted token age plus clock skew. At capacity, unexpired entries are never evicted (which
+   * would reopen a replay window); instead new admissions fail closed with a retryable {@link
+   * PSSsoBackChannelLogoutUnavailableException} (#9192 Codex P2).
+   */
+  private boolean markLogoutJtiFresh(String providerId, String jti, long nowMs) {
+    String key = providerId + "\u0000" + jti;
+    synchronized (seenLogoutJtis) {
+      long expiryCutoff = clock.millis();
+      var it = seenLogoutJtis.entrySet().iterator();
+      while (it.hasNext()) {
+        if (it.next().getValue() <= expiryCutoff) {
+          it.remove();
+        }
+      }
+      if (seenLogoutJtis.containsKey(key)) {
+        return false;
+      }
+      if (seenLogoutJtis.size() >= maxReplayEntries) {
+        throw new PSSsoBackChannelLogoutUnavailableException(
+            "OIDC logout replay cache is at capacity");
+      }
+      seenLogoutJtis.put(key, nowMs + LOGOUT_REPLAY_TTL_MILLIS);
+      return true;
+    }
   }
 
   // ---------------------------------------------------------------- helpers

@@ -16,6 +16,7 @@
 package com.percussion.servlets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -45,11 +46,13 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockHttpSession;
 
 @Tag("UnitTest")
 class PSAuthServletTest {
@@ -624,6 +627,78 @@ class PSAuthServletTest {
     MockHttpServletResponse limitRes = new MockHttpServletResponse();
     passkeyServlet.doPost(newLoginPasskeyVerifyRequest(getReq.getSession(), csrf), limitRes);
     assertEquals(429, limitRes.getStatus());
+  }
+
+  @Test
+  void mfaCompletionRejectedWhenBackChannelLogoutRevokesSessionDuringVerification()
+      throws Exception {
+    PSAuthCsrfGuard guard = new PSAuthCsrfGuard(Properties::new);
+    AtomicBoolean finalized = new AtomicBoolean(false);
+    PSAuthServlet mfaServlet =
+        new PSAuthServlet(
+            accountService,
+            mfaService,
+            recoveryService,
+            guard,
+            (req, res, sub, locale) -> {
+              finalized.set(true);
+              return req;
+            });
+    MockHttpServletRequest getReq = new MockHttpServletRequest("GET", "/auth/challenge");
+    getReq.setPathInfo("/challenge");
+    getReq.setCookies(new Cookie(PSSecurityFilter.AUTH_TX_COOKIE_NAME, "tx-race"));
+    when(mfaService.getTransactionStatus("tx-race"))
+        .thenReturn(
+            new PSMfaTxStatus(
+                true,
+                "tx-race",
+                "MFA_CHALLENGE",
+                "alice",
+                "/cm/app/",
+                "en-us",
+                List.of("Editor"),
+                false,
+                false,
+                0L,
+                Instant.now().plusSeconds(300)));
+    mfaServlet.doGet(getReq, new MockHttpServletResponse());
+    String csrf = (String) getReq.getAttribute(PSAuthServlet.ATTR_CSRF_TOKEN);
+    MockHttpSession browserSession = (MockHttpSession) getReq.getSession();
+    PSSsoOidcSessionRegistry.register(browserSession, "corp", "sub-alice", "sid", "alice");
+
+    when(mfaService.verifyChallengeTotp("tx-race", "123456", "127.0.0.1"))
+        .thenAnswer(
+            invocation -> {
+              // Back-channel logout revokes the registered session mid-verification.
+              PSSsoOidcSessionRegistry.markLoggedOut(browserSession);
+              browserSession.invalidate();
+              return new PSMfaChallengeOutcome(
+                  true,
+                  PSMfaChallengeOutcome.STATUS_VERIFIED,
+                  "ok",
+                  "alice",
+                  "/cm/app/",
+                  "en-us",
+                  List.of("Editor"),
+                  8L);
+            });
+    MockHttpServletRequest post = new MockHttpServletRequest("POST", "/auth/challenge/totp");
+    post.setPathInfo("/challenge/totp");
+    post.setSession(browserSession);
+    post.setCookies(new Cookie(PSSecurityFilter.AUTH_TX_COOKIE_NAME, "tx-race"));
+    post.setRemoteAddr("127.0.0.1");
+    post.addHeader(PSAuthCsrfGuard.HEADER_NAME, csrf);
+    post.setContentType("application/json");
+    post.setContent("{\"code\":\"123456\"}".getBytes(StandardCharsets.UTF_8));
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    try {
+      mfaServlet.doPost(post, res);
+
+      assertEquals(401, res.getStatus());
+      assertFalse(finalized.get(), "revoked MFA session must never finalize a CMS session");
+    } finally {
+      PSSsoOidcSessionRegistry.clear();
+    }
   }
 
   private static MockHttpServletRequest newLoginPasskeyVerifyRequest(

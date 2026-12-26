@@ -36,11 +36,14 @@ import com.percussion.security.PSRoleEntry;
 import com.percussion.security.PSUserEntry;
 import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
+import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
+import com.percussion.services.auth.sso.PSSsoBackChannelLogoutUnavailableException;
 import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.services.auth.sso.PSSsoLoginException.ErrorCode;
 import com.percussion.services.auth.sso.PSSsoLoginResult;
 import com.percussion.services.auth.sso.PSSsoLoginStart;
 import com.percussion.services.auth.sso.PSSsoLoginState;
+import com.percussion.services.auth.sso.PSSsoOidcLogoutToken;
 import com.percussion.services.auth.sso.PSSsoProviderSummary;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import com.percussion.services.security.PSJaasUtils;
@@ -54,13 +57,19 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.security.auth.Subject;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockHttpSession;
 
 /** OIDC login servlet routes, state lifecycle, clean rejections, and session finalization (#8979). */
 @Tag("UnitTest")
@@ -507,5 +516,552 @@ class PSSsoAuthServletTest {
       assertNotNull(msg);
       assertFalse(msg.isBlank(), "blank message for " + code);
     }
+  }
+
+  // ------------------------------------------------ OIDC back-channel logout (#9192)
+
+  @AfterEach
+  void clearOidcSessionRegistry() {
+    PSSsoOidcSessionRegistry.clear();
+  }
+
+  private static MockHttpServletRequest postRequest(String pathInfo) {
+    MockHttpServletRequest req = new MockHttpServletRequest("POST", "/auth/sso" + pathInfo);
+    req.setPathInfo(pathInfo);
+    return req;
+  }
+
+  @Test
+  void backChannelLogoutValidTokenBumpsSessionVersionAndTerminatesMatchingSession()
+      throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcBackChannelLogout("corp", "signed-logout-token"))
+        .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", "sub-1", "sid-1")));
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    when(links.resolveLinkedUserName("corp", "sub-1")).thenReturn(Optional.of("linked-user"));
+    servlet.setAccountLinkService(links);
+    List<String> bumped = new ArrayList<>();
+    servlet.setSessionVersionBumper(bumped::add);
+
+    MockHttpSession registered = new MockHttpSession();
+    PSSsoOidcSessionRegistry.register(registered, "corp", "sub-1", "sid-1", "reg-user");
+
+    MockHttpServletRequest req = postRequest("/corp/backchannel-logout");
+    req.setParameter("logout_token", "signed-logout-token");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doPost(req, res);
+
+    assertEquals(200, res.getStatus());
+    assertTrue(bumped.contains("reg-user"), "registry user must be bumped: " + bumped);
+    assertTrue(bumped.contains("linked-user"), "linked user must be bumped: " + bumped);
+    assertTrue(registered.isInvalid(), "matching registered session must be invalidated");
+  }
+
+  @Test
+  void backChannelLogoutInvalidTokenReturns400WithNoSessionSideEffects() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcBackChannelLogout(eq("corp"), anyString())).thenReturn(Optional.empty());
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    servlet.setAccountLinkService(links);
+    List<String> bumped = new ArrayList<>();
+    servlet.setSessionVersionBumper(bumped::add);
+    MockHttpSession registered = new MockHttpSession();
+    PSSsoOidcSessionRegistry.register(registered, "corp", "sub-1", "sid-1", "reg-user");
+
+    MockHttpServletRequest req = postRequest("/corp/backchannel-logout");
+    req.setParameter("logout_token", "invalid-token");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doPost(req, res);
+
+    assertEquals(400, res.getStatus());
+    assertTrue(bumped.isEmpty(), "invalid token must not bump SESSION_VERSION");
+    assertFalse(registered.isInvalid(), "invalid token must not invalidate sessions");
+    verify(links, never()).resolveLinkedUserName(anyString(), anyString());
+  }
+
+  @Test
+  void backChannelLogoutMissingTokenReturns400AndSkipsVerification() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+
+    MockHttpServletRequest req = postRequest("/corp/backchannel-logout");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doPost(req, res);
+
+    assertEquals(400, res.getStatus());
+    verify(slo, never()).verifyOidcBackChannelLogout(anyString(), anyString());
+  }
+
+  @Test
+  void backChannelLogoutGetIsMethodNotAllowedAndUnknownPostIsNotFound() throws Exception {
+    MockHttpServletRequest getReq = request("/corp/backchannel-logout");
+    MockHttpServletResponse getRes = new MockHttpServletResponse();
+    servlet.doGet(getReq, getRes);
+    assertEquals(405, getRes.getStatus());
+    assertEquals("POST", getRes.getHeader("Allow"));
+
+    MockHttpServletRequest postReq = postRequest("/corp/not-a-route");
+    MockHttpServletResponse postRes = new MockHttpServletResponse();
+    servlet.doPost(postReq, postRes);
+    assertEquals(404, postRes.getStatus());
+  }
+
+  @Test
+  void backChannelLogoutBumpFailureReturnsRetryable500AndReleasesReplay() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcBackChannelLogout("corp", "retry-token"))
+        .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", "sub-1", "sid-1")));
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    when(links.resolveLinkedUserName("corp", "sub-1")).thenReturn(Optional.empty());
+    servlet.setAccountLinkService(links);
+    servlet.setSessionVersionBumper(
+        userName -> {
+          throw new IllegalStateException("database unavailable");
+        });
+    MockHttpSession registered = new MockHttpSession();
+    PSSsoOidcSessionRegistry.register(registered, "corp", "sub-1", "sid-1", "reg-user");
+
+    MockHttpServletRequest req = postRequest("/corp/backchannel-logout");
+    req.setParameter("logout_token", "retry-token");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doPost(req, res);
+
+    assertEquals(500, res.getStatus(), "failed invalidation must be a retryable server error");
+    verify(slo).releaseOidcBackChannelLogoutReplay("corp", "retry-token");
+    assertFalse(registered.isInvalid(), "failed invalidation must not claim session success");
+  }
+
+  @Test
+  void backChannelLogoutAccountLinkLookupFailureIsRetryable() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcBackChannelLogout("corp", "link-token"))
+        .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", "sub-1", null)));
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    when(links.resolveLinkedUserName("corp", "sub-1"))
+        .thenThrow(new IllegalStateException("link store unavailable"));
+    servlet.setAccountLinkService(links);
+    List<String> bumped = new ArrayList<>();
+    servlet.setSessionVersionBumper(bumped::add);
+
+    MockHttpServletRequest req = postRequest("/corp/backchannel-logout");
+    req.setParameter("logout_token", "link-token");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doPost(req, res);
+
+    assertEquals(500, res.getStatus());
+    assertTrue(bumped.isEmpty(), "link lookup failure must not bump an arbitrary user");
+    verify(slo).releaseOidcBackChannelLogoutReplay("corp", "link-token");
+  }
+
+  @Test
+  void backChannelLogoutVerificationUnavailableReturnsRetryable503() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcBackChannelLogout("corp", "jwks-token"))
+        .thenThrow(new PSSsoBackChannelLogoutUnavailableException("JWKS unavailable"));
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    servlet.setAccountLinkService(links);
+    List<String> bumped = new ArrayList<>();
+    servlet.setSessionVersionBumper(bumped::add);
+
+    MockHttpServletRequest req = postRequest("/corp/backchannel-logout");
+    req.setParameter("logout_token", "jwks-token");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doPost(req, res);
+
+    assertEquals(503, res.getStatus(), "transient JWKS failure must be retryable");
+    assertTrue(bumped.isEmpty());
+    verify(slo, never()).releaseOidcBackChannelLogoutReplay(anyString(), anyString());
+  }
+
+  @Test
+  void backChannelLogoutMissingAccountLinkServiceIsRetryable() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcBackChannelLogout("corp", "nolink-token"))
+        .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", "sub-1", null)));
+    // No account-link service override and no Spring context: resolveLinkService() is null.
+    servlet.setAccountLinkService(null);
+    List<String> bumped = new ArrayList<>();
+    servlet.setSessionVersionBumper(bumped::add);
+
+    MockHttpServletRequest req = postRequest("/corp/backchannel-logout");
+    req.setParameter("logout_token", "nolink-token");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doPost(req, res);
+
+    assertEquals(500, res.getStatus(), "missing link service must not silently claim success");
+    assertTrue(bumped.isEmpty());
+    verify(slo).releaseOidcBackChannelLogoutReplay("corp", "nolink-token");
+  }
+
+  @Test
+  void backChannelLogoutCancelsPendingMfaTransactionBeforeInvalidatingSession() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcBackChannelLogout("corp", "mfa-token"))
+        .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", "sub-1", "sid-1")));
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    when(links.resolveLinkedUserName("corp", "sub-1")).thenReturn(Optional.empty());
+    servlet.setAccountLinkService(links);
+    List<String> bumped = new ArrayList<>();
+    servlet.setSessionVersionBumper(bumped::add);
+    List<String> cancelled = new ArrayList<>();
+    servlet.setMfaTransactionCanceller(cancelled::add);
+    MockHttpSession registered = new MockHttpSession();
+    PSSsoOidcSessionRegistry.register(registered, "corp", "sub-1", "sid-1", "reg-user");
+    registered.setAttribute(
+        PSSecurityFilter.ATTR_PENDING_MFA_TX,
+        new PSSecurityFilter.PendingMfaContext("tx-awaiting-mfa", "reg-user", null));
+
+    MockHttpServletRequest req = postRequest("/corp/backchannel-logout");
+    req.setParameter("logout_token", "mfa-token");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doPost(req, res);
+
+    assertEquals(200, res.getStatus());
+    assertEquals(List.of("tx-awaiting-mfa"), cancelled);
+    assertTrue(registered.isInvalid());
+  }
+
+  @Test
+  void backChannelLogoutMfaCancelFailureIsRetryable500() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcBackChannelLogout("corp", "mfa-fail-token"))
+        .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", "sub-1", "sid-1")));
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    when(links.resolveLinkedUserName("corp", "sub-1")).thenReturn(Optional.empty());
+    servlet.setAccountLinkService(links);
+    servlet.setSessionVersionBumper(userName -> {});
+    servlet.setMfaTransactionCanceller(
+        txId -> {
+          throw new IllegalStateException("mfa store down");
+        });
+    MockHttpSession registered = new MockHttpSession();
+    PSSsoOidcSessionRegistry.register(registered, "corp", "sub-1", "sid-1", "reg-user");
+    registered.setAttribute(
+        PSSecurityFilter.ATTR_PENDING_MFA_TX,
+        new PSSecurityFilter.PendingMfaContext("tx-awaiting-mfa", "reg-user", null));
+
+    MockHttpServletRequest req = postRequest("/corp/backchannel-logout");
+    req.setParameter("logout_token", "mfa-fail-token");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doPost(req, res);
+
+    assertEquals(500, res.getStatus());
+    verify(slo).releaseOidcBackChannelLogoutReplay("corp", "mfa-fail-token");
+    assertFalse(registered.isInvalid(), "session must not be invalidated before MFA cancel");
+  }
+
+  @Test
+  void backChannelLogoutContinuesWhenMatchedSessionIsAlreadyInvalidated() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcBackChannelLogout("corp", "race-token"))
+        .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", "sub-1", "sid-1")));
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    when(links.resolveLinkedUserName("corp", "sub-1")).thenReturn(Optional.empty());
+    servlet.setAccountLinkService(links);
+    List<String> bumped = new ArrayList<>();
+    servlet.setSessionVersionBumper(bumped::add);
+    MockHttpSession expired = new MockHttpSession() {
+      @Override
+      public Object getAttribute(String name) {
+        if (PSSecurityFilter.ATTR_PENDING_MFA_TX.equals(name)) {
+          throw new IllegalStateException("session already invalidated");
+        }
+        return super.getAttribute(name);
+      }
+    };
+    MockHttpSession active = new MockHttpSession();
+    PSSsoOidcSessionRegistry.register(expired, "corp", "sub-1", "sid-1", "user-1");
+    PSSsoOidcSessionRegistry.register(active, "corp", "sub-1", "sid-1", "user-1");
+
+    MockHttpServletRequest req = postRequest("/corp/backchannel-logout");
+    req.setParameter("logout_token", "race-token");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doPost(req, res);
+
+    assertEquals(200, res.getStatus(), "an expired matched session must not abort logout");
+    assertTrue(active.isInvalid(), "remaining matched sessions must still be terminated");
+    verify(slo, never()).releaseOidcBackChannelLogoutReplay(anyString(), anyString());
+  }
+
+  @Test
+  void callbackAbortsWhenBackChannelLogoutLandsDuringPolicyEvaluation() throws Exception {
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenReturn(
+            new PSSsoLoginResult(
+                "oidc-user", List.of("Editor"), "sub-123", "id-token-value", "sid-1"));
+    AtomicReference<MockHttpServletResponse> backChannelRes = new AtomicReference<>();
+    AtomicReference<PSSsoAuthServlet> holder = new AtomicReference<>();
+    PSSsoAuthServlet.PolicyEvaluator evaluator =
+        (req, res, sub, userName) -> {
+          try {
+            MockHttpServletRequest backReq = postRequest("/corp/backchannel-logout");
+            backReq.setParameter("logout_token", "race-token");
+            MockHttpServletResponse backRes = new MockHttpServletResponse();
+            holder.get().doPost(backReq, backRes);
+            backChannelRes.set(backRes);
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
+          }
+          return PSLoginPolicyDecision.ALLOW_DIRECT_SESSION;
+        };
+    PSSsoAuthServlet.MfaChallengeStarter noopMfa =
+        (req, res, sub, decision, safeRedirect, locale) -> {};
+    PSSsoAuthServlet interleaved =
+        new PSSsoAuthServlet(service, finalizer, evaluator, noopMfa);
+    holder.set(interleaved);
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    when(slo.verifyOidcBackChannelLogout("corp", "race-token"))
+        .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", "sub-123", "sid-1")));
+    interleaved.setSingleLogoutService(slo);
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    when(links.resolveLinkedUserName("corp", "sub-123")).thenReturn(Optional.empty());
+    interleaved.setAccountLinkService(links);
+    interleaved.setSessionVersionBumper(userName -> {});
+
+    when(service.startLogin(anyString(), anyString(), anyString(), any()))
+        .thenReturn(new PSSsoLoginStart(AUTH_URL, state(System.currentTimeMillis())));
+    MockHttpServletRequest start = request("/corp/login");
+    start.setParameter("sys_redirect", "/cm/app/");
+    start.setParameter("j_locale", "en-us");
+    MockHttpServletResponse startRes = new MockHttpServletResponse();
+    interleaved.doGet(start, startRes);
+    assertEquals(AUTH_URL, startRes.getRedirectedUrl());
+
+    MockHttpServletRequest req = request("/corp/callback");
+    req.setSession(start.getSession());
+    req.setParameter("code", "code-1");
+    req.setParameter("state", STATE);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    interleaved.doGet(req, res);
+
+    assertNotNull(backChannelRes.get());
+    assertEquals(200, backChannelRes.get().getStatus());
+    assertNull(finalizedSubject.get(), "aborted callback must not finalize a CMS session");
+    assertTrue(res.getRedirectedUrl().startsWith("/login?j_error="));
+    assertTrue(
+        res.getRedirectedUrl()
+            .contains(
+                URLEncoder.encode(
+                    PSSsoAuthServlet.messageFor(ErrorCode.INVALID_STATE),
+                    StandardCharsets.UTF_8)));
+  }
+
+  @Test
+  void callbackFinalizationSerializesWithConcurrentBackChannelLogout() throws Exception {
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenReturn(
+            new PSSsoLoginResult(
+                "oidc-user", List.of("Editor"), "sub-123", "id-token-value", "sid-1"));
+    AtomicReference<PSSsoAuthServlet> holder = new AtomicReference<>();
+    AtomicReference<MockHttpServletResponse> backChannelRes = new AtomicReference<>();
+    AtomicReference<Exception> logoutError = new AtomicReference<>();
+    AtomicBoolean logoutFinishedDuringFinalize = new AtomicBoolean(false);
+    AtomicBoolean callbackFinalized = new AtomicBoolean(false);
+    CountDownLatch logoutDone = new CountDownLatch(1);
+    PSSsoAuthServlet.SessionFinalizer blockingFinalizer =
+        (freq, fres, sub, locale) -> {
+          Thread logout =
+              new Thread(
+                  () -> {
+                    try {
+                      MockHttpServletRequest backReq = postRequest("/corp/backchannel-logout");
+                      backReq.setParameter("logout_token", "race-token");
+                      MockHttpServletResponse backRes = new MockHttpServletResponse();
+                      holder.get().doPost(backReq, backRes);
+                      backChannelRes.set(backRes);
+                    } catch (Exception e) {
+                      logoutError.set(e);
+                    } finally {
+                      logoutDone.countDown();
+                    }
+                  },
+                  "test-backchannel-logout");
+          logout.start();
+          try {
+            logoutFinishedDuringFinalize.set(logoutDone.await(250, TimeUnit.MILLISECONDS));
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+          callbackFinalized.set(true);
+          return freq;
+        };
+    PSSsoAuthServlet interleaved =
+        new PSSsoAuthServlet(
+            service,
+            blockingFinalizer,
+            (req, res, sub, userName) -> PSLoginPolicyDecision.ALLOW_DIRECT_SESSION,
+            (req, res, sub, decision, safeRedirect, locale) -> {});
+    holder.set(interleaved);
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    when(slo.verifyOidcBackChannelLogout("corp", "race-token"))
+        .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", "sub-123", "sid-1")));
+    interleaved.setSingleLogoutService(slo);
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    when(links.resolveLinkedUserName("corp", "sub-123")).thenReturn(Optional.empty());
+    interleaved.setAccountLinkService(links);
+    interleaved.setSessionVersionBumper(userName -> {});
+
+    when(service.startLogin(anyString(), anyString(), anyString(), any()))
+        .thenReturn(new PSSsoLoginStart(AUTH_URL, state(System.currentTimeMillis())));
+    MockHttpServletRequest start = request("/corp/login");
+    start.setParameter("sys_redirect", "/cm/app/");
+    start.setParameter("j_locale", "en-us");
+    MockHttpServletResponse startRes = new MockHttpServletResponse();
+    interleaved.doGet(start, startRes);
+
+    MockHttpServletRequest req = request("/corp/callback");
+    MockHttpSession callbackSession = (MockHttpSession) start.getSession();
+    req.setSession(callbackSession);
+    req.setParameter("code", "code-1");
+    req.setParameter("state", STATE);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    interleaved.doGet(req, res);
+
+    assertTrue(callbackFinalized.get());
+    assertFalse(
+        logoutFinishedDuringFinalize.get(),
+        "back-channel logout must wait for an in-flight callback finalization to finish");
+    assertTrue(logoutDone.await(5, TimeUnit.SECONDS), "logout must complete after finalization");
+    assertNull(logoutError.get());
+    assertNotNull(backChannelRes.get());
+    assertEquals(200, backChannelRes.get().getStatus());
+    assertTrue(
+        callbackSession.isInvalid(), "logout after finalization must terminate the session");
+    assertEquals("/cm/app/", res.getRedirectedUrl());
+  }
+
+  @Test
+  void callbackAbortsWithoutStampingWhenSessionIsLoggedOutDuringTokenExchange() throws Exception {
+    MockHttpServletRequest start = startRequest();
+    MockHttpSession callbackSession = (MockHttpSession) start.getSession();
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenAnswer(
+            invocation -> {
+              // Back-channel logout invalidates the pending browser session mid-exchange.
+              PSSsoOidcSessionRegistry.markLoggedOut(callbackSession);
+              callbackSession.invalidate();
+              return new PSSsoLoginResult(
+                  "oidc-user", List.of("Editor"), "sub-123", "id-token-value", "sid-1");
+            });
+    MockHttpServletRequest req = request("/corp/callback");
+    req.setSession(callbackSession);
+    req.setParameter("code", "code-1");
+    req.setParameter("state", STATE);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    assertNull(finalizedUser.get(), "logged-out callback must not finalize a session");
+    assertTrue(res.getRedirectedUrl().startsWith("/login?j_error="));
+    assertTrue(
+        PSSsoSessionAttributes.read(req).isEmpty(),
+        "logged-out callback must not stamp an SLO identity");
+  }
+
+  @Test
+  void callbackAbortsWhenBackChannelLogoutArrivesBeforeFirstRegistrationDuringTokenExchange()
+      throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcBackChannelLogout("corp", "early-token"))
+        .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", "sub-123", "sid-1")));
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    when(links.resolveLinkedUserName("corp", "sub-123")).thenReturn(Optional.empty());
+    servlet.setAccountLinkService(links);
+    servlet.setSessionVersionBumper(userName -> {});
+    AtomicReference<MockHttpServletResponse> logoutRes = new AtomicReference<>();
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenAnswer(
+            invocation -> {
+              // Back-channel logout arrives during the browser's first token exchange, before
+              // any OIDC session has been registered.
+              MockHttpServletRequest backReq = postRequest("/corp/backchannel-logout");
+              backReq.setParameter("logout_token", "early-token");
+              MockHttpServletResponse backRes = new MockHttpServletResponse();
+              servlet.doPost(backReq, backRes);
+              logoutRes.set(backRes);
+              return new PSSsoLoginResult(
+                  "oidc-user", List.of("Editor"), "sub-123", "id-token-value", "sid-1");
+            });
+    MockHttpServletRequest start = startRequest();
+    MockHttpServletRequest req = request("/corp/callback");
+    req.setSession(start.getSession());
+    req.setParameter("code", "code-1");
+    req.setParameter("state", STATE);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    assertNotNull(logoutRes.get());
+    assertEquals(200, logoutRes.get().getStatus());
+    assertNull(finalizedUser.get(), "sign-in revoked during token exchange must not finalize");
+    assertTrue(res.getRedirectedUrl().startsWith("/login?j_error="));
+    assertTrue(PSSsoSessionAttributes.read(req).isEmpty());
+  }
+
+  @Test
+  void delayedCallbackCannotUndoLogoutThatArrivedAfterLoginStarted() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcBackChannelLogout("corp", "early-token"))
+        .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", "sub-123", "sid-1")));
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    when(links.resolveLinkedUserName("corp", "sub-123")).thenReturn(Optional.empty());
+    servlet.setAccountLinkService(links);
+    servlet.setSessionVersionBumper(userName -> {});
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenReturn(
+            new PSSsoLoginResult(
+                "oidc-user", List.of("Editor"), "sub-123", "id-token-value", "sid-1"));
+    MockHttpServletRequest start = startRequest();
+    // Back-channel logout arrives while the browser is still at the IdP (nothing registered yet).
+    MockHttpServletRequest backReq = postRequest("/corp/backchannel-logout");
+    backReq.setParameter("logout_token", "early-token");
+    MockHttpServletResponse backRes = new MockHttpServletResponse();
+    servlet.doPost(backReq, backRes);
+    assertEquals(200, backRes.getStatus());
+    Thread.sleep(5);
+    MockHttpServletRequest req = request("/corp/callback");
+    req.setSession(start.getSession());
+    req.setParameter("code", "code-1");
+    req.setParameter("state", STATE);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    assertNull(finalizedUser.get(), "delayed callback must not undo an intervening logout");
+    assertTrue(res.getRedirectedUrl().startsWith("/login?j_error="));
+    assertTrue(PSSsoSessionAttributes.read(req).isEmpty());
+  }
+
+  @Test
+  void callbackSuccessRegistersOidcSessionForBackChannelLogout() throws Exception {
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenReturn(
+            new PSSsoLoginResult(
+                "oidc-user", List.of("Editor"), "sub-123", "id-token-value", "idp-session-1"));
+    MockHttpServletRequest start = startRequest();
+    MockHttpServletRequest req = request("/corp/callback");
+    req.setSession(start.getSession());
+    req.setParameter("code", "code-1");
+    req.setParameter("state", STATE);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    assertEquals("/cm/app/", res.getRedirectedUrl());
+    List<PSSsoOidcSessionRegistry.Match> matches =
+        PSSsoOidcSessionRegistry.findMatching("corp", "sub-123", "idp-session-1");
+    assertEquals(1, matches.size());
+    assertEquals("oidc-user", matches.get(0).userName());
   }
 }

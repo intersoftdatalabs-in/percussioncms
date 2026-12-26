@@ -74,3 +74,20 @@ export interface SsoIdpConfigTestResult {
   live?: boolean;
   messages?: string[];
 }
+
+/** Cached OIDC JWKS diagnostics for one IdP (#9192; read-cache only, refresh is explicit). */
+export interface SsoJwksDiagnostics {
+  id: string;
+  type?: SsoProviderType;
+  jwksUri?: string;
+  cached?: boolean;
+  keyIds?: string[];
+  keyCount?: number;
+  lastFetchAt?: string;
+  nextRefreshAt?: string;
+  lastError?: string;
+  lastSignatureError?: string;
+  lastRotationAt?: string;
+  valid?: boolean;
+  messages?: string[];
+}

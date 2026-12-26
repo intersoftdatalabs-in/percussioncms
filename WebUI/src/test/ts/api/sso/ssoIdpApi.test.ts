@@ -18,7 +18,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../../main/ts/api/client";
 import {
   fetchSsoIdpConfigs,
+  fetchSsoJwksDiagnostics,
+  refreshSsoJwks,
   saveSsoIdpConfig,
+  SsoIdpForbiddenError,
   SSO_IDP_CONFIG_ROOT,
   testSsoIdpConfigLive,
   wrapSsoIdpConfigForWire,
@@ -131,5 +134,74 @@ describe("fetchSsoIdpConfigs", () => {
       "auto",
       "auto",
     ]);
+  });
+});
+
+describe("JWKS diagnostics API (#9192)", () => {
+  it("GETs cached diagnostics and unwraps the SsoJwksDiagnostics root", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      SsoJwksDiagnostics: {
+        id: "okta",
+        type: "OIDC",
+        jwksUri: "https://idp.example.com/jwks",
+        cached: true,
+        keyIds: ["kid-1", "kid-2"],
+        keyCount: 2,
+        lastFetchAt: "2026-12-26T12:00:00Z",
+        nextRefreshAt: "2026-12-26T12:05:00Z",
+        lastSignatureError: "Logout token signature could not be verified",
+        valid: false,
+        messages: ["JWKS cache has recorded errors."],
+      },
+    });
+
+    const out = await fetchSsoJwksDiagnostics("okta");
+
+    const [url] = vi.mocked(client.get).mock.calls[0] as unknown as [string];
+    expect(url).toContain("/sso/idp-configs/okta/jwks");
+    expect(out.id).toBe("okta");
+    expect(out.cached).toBe(true);
+    expect(out.keyIds).toEqual(["kid-1", "kid-2"]);
+    expect(out.keyCount).toBe(2);
+    expect(out.lastFetchAt).toBe("2026-12-26T12:00:00Z");
+    expect(out.nextRefreshAt).toBe("2026-12-26T12:05:00Z");
+    expect(out.lastSignatureError).toBe("Logout token signature could not be verified");
+    expect(out.valid).toBe(false);
+    expect(out.messages).toEqual(["JWKS cache has recorded errors."]);
+  });
+
+  it("POSTs the manual refresh to /jwks/refresh and maps the refreshed keys", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      SsoJwksDiagnostics: {
+        id: "okta",
+        type: "OIDC",
+        cached: true,
+        keyIds: ["kid-2"],
+        keyCount: 1,
+        lastRotationAt: "2026-12-26T12:01:00Z",
+        valid: true,
+        messages: ["JWKS refreshed from the stored provider endpoint."],
+      },
+    });
+
+    const out = await refreshSsoJwks("okta");
+
+    const [url] = vi.mocked(client.post).mock.calls[0] as unknown as [string];
+    expect(url).toContain("/sso/idp-configs/okta/jwks/refresh");
+    expect(out.keyIds).toEqual(["kid-2"]);
+    expect(out.lastRotationAt).toBe("2026-12-26T12:01:00Z");
+    expect(out.valid).toBe(true);
+  });
+
+  it("maps 403 to the typed forbidden error for diagnostics calls", async () => {
+    vi.mocked(client.get).mockRejectedValue({ status: 403, message: "Admin required" });
+    await expect(fetchSsoJwksDiagnostics("okta")).rejects.toBeInstanceOf(
+      SsoIdpForbiddenError,
+    );
+
+    vi.mocked(client.post).mockRejectedValue({ status: 403, message: "Admin required" });
+    await expect(refreshSsoJwks("okta")).rejects.toBeInstanceOf(
+      SsoIdpForbiddenError,
+    );
   });
 });

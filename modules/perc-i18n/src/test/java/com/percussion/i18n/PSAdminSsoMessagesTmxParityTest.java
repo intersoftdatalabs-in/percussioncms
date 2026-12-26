@@ -76,7 +76,7 @@ public class PSAdminSsoMessagesTmxParityTest {
           "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
 
   /** Total {@code perc.ui.admin.sso@*} translation units in {@code CmsUi.tmx}. */
-  private static final int EXPECTED_TOTAL_COUNT = 62;
+  private static final int EXPECTED_TOTAL_COUNT = 74;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");

@@ -211,4 +211,60 @@ public class SsoIdpConfigsResourceTest {
     assertEquals(true, result.getLive());
     verify(adaptor).testConfig(eq("adfs"), eq(true));
   }
+
+  // ------------------------------------------------ OIDC JWKS diagnostics (#9192)
+
+  @Test
+  public void getJwksDiagnosticsDelegatesAndMissingIs404() {
+    SsoJwksDiagnostics expected = new SsoJwksDiagnostics();
+    expected.setId("okta");
+    expected.setType(SsoProviderType.OIDC);
+    expected.setCached(true);
+    expected.setKeyIds(List.of("kid-1"));
+    when(adaptor.getJwksDiagnostics(eq("okta"))).thenReturn(expected);
+    when(adaptor.getJwksDiagnostics(eq("missing"))).thenReturn(null);
+
+    SsoJwksDiagnostics out = resource.getJwksDiagnostics("okta");
+    assertEquals(true, out.getCached());
+    assertEquals(List.of("kid-1"), out.getKeyIds());
+    verify(adaptor).getJwksDiagnostics(eq("okta"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getJwksDiagnostics("missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void getJwksDiagnosticsForbiddenAndNonOidcPreserved() {
+    when(adaptor.getJwksDiagnostics(eq("okta")))
+        .thenThrow(new WebApplicationException("Admin required", 403));
+    when(adaptor.getJwksDiagnostics(eq("adfs")))
+        .thenThrow(
+            new IllegalArgumentException("JWKS diagnostics are only available for OIDC providers"));
+
+    WebApplicationException forbidden =
+        assertThrows(WebApplicationException.class, () -> resource.getJwksDiagnostics("okta"));
+    assertEquals(403, forbidden.getResponse().getStatus());
+    WebApplicationException badRequest =
+        assertThrows(WebApplicationException.class, () -> resource.getJwksDiagnostics("adfs"));
+    assertEquals(400, badRequest.getResponse().getStatus());
+  }
+
+  @Test
+  public void refreshJwksDelegatesAndMissingIs404() {
+    SsoJwksDiagnostics expected = new SsoJwksDiagnostics();
+    expected.setId("okta");
+    expected.setCached(true);
+    expected.setLastFetchAt("2026-12-26T12:00:00Z");
+    when(adaptor.refreshJwks(eq("okta"))).thenReturn(expected);
+    when(adaptor.refreshJwks(eq("missing"))).thenReturn(null);
+
+    SsoJwksDiagnostics out = resource.refreshJwks("okta");
+    assertEquals("2026-12-26T12:00:00Z", out.getLastFetchAt());
+    verify(adaptor).refreshJwks(eq("okta"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.refreshJwks("missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
 }

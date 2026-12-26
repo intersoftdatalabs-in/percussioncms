@@ -457,8 +457,11 @@ Admin-only JSON endpoints: `GET` list/get one (secrets redacted, `…Configured`
 `PUT /{id}` create or replace (secrets accepted once and encrypted at rest), `DELETE /{id}`,
 `POST /{id}/test` for the local configuration test, and `POST /{id}/test?live=true` to also run
 the SSRF-safe live IdP reachability probe described above (the result's `live` flag marks
-live-mode outcomes). Saved SAML providers also expose the SP metadata download in Admin
-(**Download SP Metadata**, `GET /auth/saml/{providerId}/metadata`).
+live-mode outcomes). OIDC providers also expose `GET /{id}/jwks` (cached JWKS diagnostics: key
+ids, last fetch time, next refresh time, last fetch/signature error; reads the in-memory cache
+only and never contacts the IdP) and `POST /{id}/jwks/refresh` (SSRF-safe manual refresh against
+the stored provider's validated JWKS URI). Saved SAML providers also expose the SP metadata
+download in Admin (**Download SP Metadata**, `GET /auth/saml/{providerId}/metadata`).
 
 ### SAML 2.0 Service Provider sign-in
 
@@ -565,6 +568,40 @@ also terminates every other active CMS session registered for the same provider 
 NameID/SessionIndex (cross-session single logout); unsigned or unverifiable requests
 never affect another user's session. Local-only sign-out (password/passkey sessions, or
 providers without an SLO endpoint) behaves as before and shows the signed-out page.
+
+### OIDC back-channel logout and JWKS rotation diagnostics
+
+OIDC providers can end CMS sessions from the identity provider using **OpenID Connect
+Back-Channel Logout 1.0**. Register this CMS's endpoint URL at the IdP as its back-channel logout
+URI:
+
+```text
+POST /auth/sso/{providerId}/backchannel-logout
+```
+
+The IdP POSTs a form-encoded `logout_token` JWT. The server accepts the request (HTTP `200`) only
+when the token is signed by a key in the provider's JWKS and:
+
+- `iss` matches the configured Issuer URL and `aud` contains the configured Client ID;
+- `iat` is present and no older than 15 minutes;
+- `events` contains the `http://schemas.openid.net/event/backchannel-logout` member;
+- `nonce` is absent and `jti` is present and not previously used (single-use replay guard);
+- at least one of `sid` or `sub` is present.
+
+A valid token terminates the matching CMS session(s) and bumps the `SESSION_VERSION` of every
+resolved CMS user, which invalidates the user's remaining sessions on their next request. An
+invalid signature, wrong issuer/audience, missing `events`, nonce present, or replayed `jti`
+returns HTTP `400` and has **no** session side effects. `GET` on the endpoint returns HTTP `405`.
+
+Admins can inspect OIDC signing-key state from **Admin → SSO Providers → JWKS Diagnostics** on an
+OIDC provider row. The panel shows the provider's back-channel logout endpoint URL with a Copy
+button, the cached signing key ids (`kid`), the last fetch time, the next scheduled refresh, and
+the last JWKS fetch or token-signature error. **Refresh JWKS** performs an SSRF-safe manual
+refresh: the server re-fetches only the stored provider's issuer-origin-validated JWKS URI
+(redirects never followed, bounded timeouts and response size, no credentials sent, no response
+body echoed). The JWKS cache refreshes automatically every five minutes and once immediately when
+a token carries a newly rotated signing key; the last good key set keeps serving if a refresh
+fails.
 
 ## SCIM 2.0 provisioning (`/services/scim/v2/*`)
 

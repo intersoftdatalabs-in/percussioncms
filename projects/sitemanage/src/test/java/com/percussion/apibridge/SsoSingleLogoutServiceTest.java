@@ -18,16 +18,28 @@ package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.services.auth.sso.PSSsoBackChannelLogoutUnavailableException;
+import com.percussion.services.auth.sso.PSSsoOidcLogoutToken;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import com.percussion.services.auth.sso.SsoSamlTestSupport;
 import com.percussion.services.auth.sso.SsoSamlTestSupport.KeyMaterial;
 import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLDecoder;
@@ -35,9 +47,17 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.Signature;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.Base64;
+import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.Inflater;
 import javax.xml.crypto.dsig.CanonicalizationMethod;
@@ -87,6 +107,10 @@ class SsoSingleLogoutServiceTest {
   private SsoIdpConfigAdaptor adaptor;
   private SsoSingleLogoutService service;
   private HttpServer discoveryServer;
+  private HttpServer jwksServer;
+  private final AtomicReference<RSAKey> publishedKey = new AtomicReference<>();
+  private final AtomicInteger jwksHits = new AtomicInteger();
+  private String mockIssuer;
 
   @BeforeEach
   void setUp() {
@@ -99,6 +123,9 @@ class SsoSingleLogoutServiceTest {
   void tearDown() {
     if (discoveryServer != null) {
       discoveryServer.stop(0);
+    }
+    if (jwksServer != null) {
+      jwksServer.stop(0);
     }
   }
 
@@ -594,5 +621,509 @@ class SsoSingleLogoutServiceTest {
             "_id1", "2026-12-24T15:00:00Z", "https://idp.example.com/slo", "sp-entity",
             "a<b>&\"'", null);
     assertTrue(xml.contains("a&lt;b&gt;&amp;&quot;&apos;"), xml);
+  }
+
+  // ------------------------------------------- OIDC back-channel logout (#9192)
+
+  private static final String BACKCHANNEL_EVENT =
+      "http://schemas.openid.net/event/backchannel-logout";
+
+  private String startMockOidcIdp(RSAKey published) throws Exception {
+    publishedKey.set(published);
+    jwksServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    mockIssuer = "http://127.0.0.1:" + jwksServer.getAddress().getPort();
+    jwksServer.createContext(
+        "/jwks",
+        exchange -> {
+          jwksHits.incrementAndGet();
+          byte[] body =
+              new JWKSet(publishedKey.get().toPublicJWK())
+                  .toString()
+                  .getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().set("Content-Type", "application/json");
+          exchange.sendResponseHeaders(200, body.length);
+          try (OutputStream out = exchange.getResponseBody()) {
+            out.write(body);
+          }
+        });
+    jwksServer.createContext(
+        "/.well-known/openid-configuration",
+        exchange -> {
+          String json =
+              "{\"issuer\":\""
+                  + mockIssuer
+                  + "\",\"jwks_uri\":\""
+                  + mockIssuer
+                  + "/jwks\"}";
+          byte[] body = json.getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().set("Content-Type", "application/json");
+          exchange.sendResponseHeaders(200, body.length);
+          try (OutputStream out = exchange.getResponseBody()) {
+            out.write(body);
+          }
+        });
+    jwksServer.start();
+    return mockIssuer;
+  }
+
+  private void saveBackChannelOidc(String id, boolean explicitJwksUri) {
+    SsoIdpConfig body = new SsoIdpConfig();
+    body.setType(SsoProviderType.OIDC);
+    body.setDisplayName(id);
+    body.setEnabled(true);
+    body.setIssuer(mockIssuer);
+    body.setClientId("cms");
+    body.setClientSecret("secret");
+    if (explicitJwksUri) {
+      body.setJwksUri(mockIssuer + "/jwks");
+    }
+    adaptor.saveConfig(id, body);
+  }
+
+  private static String signLogoutToken(RSAKey key, JWTClaimsSet.Builder claims) throws Exception {
+    SignedJWT jwt =
+        new SignedJWT(
+            new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(),
+            claims.build());
+    jwt.sign(new RSASSASigner(key));
+    return jwt.serialize();
+  }
+
+  private JWTClaimsSet.Builder validLogoutClaims(String jti) {
+    return new JWTClaimsSet.Builder()
+        .issuer(mockIssuer)
+        .audience("cms")
+        .issueTime(new Date())
+        .jwtID(jti)
+        .claim("events", Map.of(BACKCHANNEL_EVENT, Map.of()))
+        .claim("sub", "sub-1");
+  }
+
+  @Test
+  void backChannelLogoutAcceptsValidSignedTokenWithSub() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key);
+    saveBackChannelOidc("corp", true);
+    String token = signLogoutToken(key, validLogoutClaims("jti-1"));
+
+    Optional<PSSsoOidcLogoutToken> verified =
+        service.verifyOidcBackChannelLogout("corp", token);
+
+    assertTrue(verified.isPresent());
+    assertEquals("corp", verified.get().providerId());
+    assertEquals("sub-1", verified.get().subject());
+    assertNull(verified.get().sessionId());
+  }
+
+  @Test
+  void backChannelLogoutAcceptsValidTokenWithSidOnly() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key);
+    saveBackChannelOidc("corp", true);
+    JWTClaimsSet.Builder claims =
+        validLogoutClaims("jti-sid")
+            .claim("sub", null)
+            .claim("sid", "idp-session-1");
+    String token = signLogoutToken(key, claims);
+
+    Optional<PSSsoOidcLogoutToken> verified =
+        service.verifyOidcBackChannelLogout("corp", token);
+
+    assertTrue(verified.isPresent());
+    assertEquals("idp-session-1", verified.get().sessionId());
+    assertNull(verified.get().subject());
+  }
+
+  @Test
+  void backChannelLogoutUsesDiscoveryJwksUriWhenNoOverrideConfigured() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key);
+    saveBackChannelOidc("corp", false);
+    String token = signLogoutToken(key, validLogoutClaims("jti-discovery"));
+
+    assertTrue(service.verifyOidcBackChannelLogout("corp", token).isPresent());
+    assertEquals(1, jwksHits.get());
+  }
+
+  @Test
+  void backChannelLogoutRejectsInvalidSignatureAndRecordsDiagnostic() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key);
+    saveBackChannelOidc("corp", true);
+    SsoOidcJwksCache cache = new SsoOidcJwksCache(SsoOidcJwksCache.defaultFetcher());
+    service.setJwksCache(cache);
+    RSAKey rogue = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    String token = signLogoutToken(rogue, validLogoutClaims("jti-badsig"));
+
+    assertTrue(service.verifyOidcBackChannelLogout("corp", token).isEmpty());
+    assertTrue(
+        cache.diagnostics(mockIssuer + "/jwks").lastSignatureError() != null,
+        "signature failure must be recorded in JWKS diagnostics");
+  }
+
+  @Test
+  void backChannelLogoutRejectsWrongIssuerAudienceAndMissingEvents() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key);
+    saveBackChannelOidc("corp", true);
+
+    String wrongIssuer =
+        signLogoutToken(
+            key, validLogoutClaims("jti-iss").issuer("https://other-idp.example.com"));
+    String wrongAudience =
+        signLogoutToken(key, validLogoutClaims("jti-aud").audience("different-client"));
+    String missingEvents =
+        signLogoutToken(
+            key,
+            new JWTClaimsSet.Builder()
+                .issuer(mockIssuer)
+                .audience("cms")
+                .issueTime(new Date())
+                .jwtID("jti-noevents")
+                .claim("sub", "sub-1"));
+    String wrongEventMember =
+        signLogoutToken(
+            key,
+            validLogoutClaims("jti-otherevent").claim("events", Map.of("urn:other:event", Map.of())));
+    String nonObjectEvents =
+        signLogoutToken(key, validLogoutClaims("jti-strevents").claim("events", "not-an-object"));
+
+    assertTrue(service.verifyOidcBackChannelLogout("corp", wrongIssuer).isEmpty());
+    assertTrue(service.verifyOidcBackChannelLogout("corp", wrongAudience).isEmpty());
+    assertTrue(service.verifyOidcBackChannelLogout("corp", missingEvents).isEmpty());
+    assertTrue(service.verifyOidcBackChannelLogout("corp", wrongEventMember).isEmpty());
+    assertTrue(service.verifyOidcBackChannelLogout("corp", nonObjectEvents).isEmpty());
+  }
+
+  @Test
+  void backChannelLogoutRejectsReplayedJti() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key);
+    saveBackChannelOidc("corp", true);
+    String token = signLogoutToken(key, validLogoutClaims("jti-replay"));
+
+    assertTrue(service.verifyOidcBackChannelLogout("corp", token).isPresent());
+    assertTrue(
+        service.verifyOidcBackChannelLogout("corp", token).isEmpty(),
+        "a replayed jti must be rejected");
+  }
+
+  @Test
+  void backChannelLogoutRejectsNonceMissingIdentityMissingJtiAndStaleIat() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key);
+    saveBackChannelOidc("corp", true);
+
+    String withNonce =
+        signLogoutToken(key, validLogoutClaims("jti-nonce").claim("nonce", "n-1"));
+    String noIdentity =
+        signLogoutToken(
+            key,
+            new JWTClaimsSet.Builder()
+                .issuer(mockIssuer)
+                .audience("cms")
+                .issueTime(new Date())
+                .jwtID("jti-noid")
+                .claim("events", Map.of(BACKCHANNEL_EVENT, Map.of())));
+    String noJti =
+        signLogoutToken(
+            key,
+            new JWTClaimsSet.Builder()
+                .issuer(mockIssuer)
+                .audience("cms")
+                .issueTime(new Date())
+                .claim("events", Map.of(BACKCHANNEL_EVENT, Map.of()))
+                .claim("sub", "sub-1"));
+    String staleIat =
+        signLogoutToken(
+            key,
+            validLogoutClaims("jti-stale")
+                .issueTime(new Date(System.currentTimeMillis() - 16L * 60L * 1000L)));
+    String futureIat =
+        signLogoutToken(
+            key,
+            validLogoutClaims("jti-future")
+                .issueTime(new Date(System.currentTimeMillis() + 5L * 60L * 1000L)));
+    String missingIat =
+        signLogoutToken(
+            key,
+            new JWTClaimsSet.Builder()
+                .issuer(mockIssuer)
+                .audience("cms")
+                .jwtID("jti-noiat")
+                .claim("events", Map.of(BACKCHANNEL_EVENT, Map.of()))
+                .claim("sub", "sub-1"));
+
+    assertTrue(service.verifyOidcBackChannelLogout("corp", withNonce).isEmpty());
+    assertTrue(service.verifyOidcBackChannelLogout("corp", noIdentity).isEmpty());
+    assertTrue(service.verifyOidcBackChannelLogout("corp", noJti).isEmpty());
+    assertTrue(service.verifyOidcBackChannelLogout("corp", staleIat).isEmpty());
+    assertTrue(service.verifyOidcBackChannelLogout("corp", futureIat).isEmpty());
+    assertTrue(service.verifyOidcBackChannelLogout("corp", missingIat).isEmpty());
+  }
+
+  @Test
+  void backChannelLogoutRefreshesJwksOnSigningKeyRotation() throws Exception {
+    RSAKey key1 = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key1);
+    saveBackChannelOidc("corp", true);
+    service.setJwksCache(new SsoOidcJwksCache(SsoOidcJwksCache.defaultFetcher()));
+    assertTrue(
+        service
+            .verifyOidcBackChannelLogout("corp", signLogoutToken(key1, validLogoutClaims("jti-1")))
+            .isPresent());
+    assertEquals(1, jwksHits.get());
+
+    // IdP rotates its signing key to a new kid; the cached kid-1 set no longer verifies.
+    RSAKey key2 = new RSAKeyGenerator(2048).keyID("kid-2").generate();
+    publishedKey.set(key2);
+    assertTrue(
+        service
+            .verifyOidcBackChannelLogout("corp", signLogoutToken(key2, validLogoutClaims("jti-2")))
+            .isPresent(),
+        "token signed with the rotated key must verify after one forced JWKS refresh");
+    assertEquals(2, jwksHits.get());
+  }
+
+  @Test
+  void backChannelLogoutRejectsUnknownDisabledAndNonOidcProps() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key);
+    saveBackChannelOidc("corp", true);
+    // Disabled OIDC provider: config saved but not enabled.
+    SsoIdpConfig disabled = new SsoIdpConfig();
+    disabled.setType(SsoProviderType.OIDC);
+    disabled.setEnabled(false);
+    disabled.setIssuer(mockIssuer);
+    disabled.setClientId("cms");
+    disabled.setClientSecret("secret");
+    disabled.setJwksUri(mockIssuer + "/jwks");
+    adaptor.saveConfig("disabled", disabled);
+    saveSaml("corp-saml", "https://idp.example.com/saml/slo");
+    String token = signLogoutToken(key, validLogoutClaims("jti-provider"));
+
+    assertTrue(service.verifyOidcBackChannelLogout("missing", token).isEmpty());
+    assertTrue(service.verifyOidcBackChannelLogout("disabled", token).isEmpty());
+    assertTrue(service.verifyOidcBackChannelLogout("corp-saml", token).isEmpty());
+    assertTrue(service.verifyOidcBackChannelLogout("corp", "not-a-jwt").isEmpty());
+    assertTrue(service.verifyOidcBackChannelLogout("corp", "  ").isEmpty());
+  }
+
+  /** Mutable UTC clock for deterministic back-channel replay/issue-time checks. */
+  private static final class MutableClock extends Clock {
+    private Instant now;
+
+    MutableClock(Instant start) {
+      this.now = start;
+    }
+
+    void advance(Duration duration) {
+      now = now.plus(duration);
+    }
+
+    @Override
+    public ZoneId getZone() {
+      return ZoneOffset.UTC;
+    }
+
+    @Override
+    public Clock withZone(ZoneId zone) {
+      return this;
+    }
+
+    @Override
+    public Instant instant() {
+      return now;
+    }
+  }
+
+  @Test
+  void backChannelLogoutReplayGuardCoversFutureSkewedTokenAcceptanceWindow() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key);
+    saveBackChannelOidc("corp", true);
+    Instant base = Instant.parse("2026-12-26T12:00:00Z");
+    MutableClock clock = new MutableClock(base);
+    SsoSingleLogoutService clocked =
+        new SsoSingleLogoutService(adaptor, SsoSingleLogoutService.defaultHttpClient(), clock);
+    clocked.setJwksCache(new SsoOidcJwksCache(SsoOidcJwksCache.defaultFetcher()));
+    // iat is 2 minutes in the future (allowed clock skew): accepted now, and still fresh until
+    // base + 17 minutes (iat + 15 minutes max token age).
+    String token =
+        signLogoutToken(
+            key,
+            validLogoutClaims("jti-skew")
+                .issueTime(new Date(base.toEpochMilli() + 2L * 60L * 1000L)));
+
+    assertTrue(clocked.verifyOidcBackChannelLogout("corp", token).isPresent());
+    clock.advance(Duration.ofSeconds(16L * 60L + 30L));
+    assertTrue(
+        clocked.verifyOidcBackChannelLogout("corp", token).isEmpty(),
+        "replay guard must retain the jti for the full acceptance window including clock skew");
+  }
+
+  @Test
+  void releaseReplayAllowsRetryOfSameValidTokenAfterFailedInvalidation() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key);
+    saveBackChannelOidc("corp", true);
+    String token = signLogoutToken(key, validLogoutClaims("jti-retry"));
+
+    assertTrue(service.verifyOidcBackChannelLogout("corp", token).isPresent());
+    assertTrue(service.verifyOidcBackChannelLogout("corp", token).isEmpty(), "replay rejected");
+    service.releaseOidcBackChannelLogoutReplay("corp", token);
+    assertTrue(
+        service.verifyOidcBackChannelLogout("corp", token).isPresent(),
+        "released jti must allow the IdP retry of the same valid token");
+  }
+
+  @Test
+  void backChannelLogoutRejectsExpiredExpWhenPresent() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key);
+    saveBackChannelOidc("corp", true);
+    String expired =
+        signLogoutToken(
+            key,
+            validLogoutClaims("jti-expired")
+                .expirationTime(new Date(System.currentTimeMillis() - 5L * 60_000L)));
+    String stillValid =
+        signLogoutToken(
+            key,
+            validLogoutClaims("jti-exp-ok")
+                .expirationTime(new Date(System.currentTimeMillis() + 60_000L)));
+
+    assertTrue(
+        service.verifyOidcBackChannelLogout("corp", expired).isEmpty(),
+        "an expired optional exp claim must reject the logout token");
+    assertTrue(
+        service.verifyOidcBackChannelLogout("corp", stillValid).isPresent(),
+        "an unexpired exp claim is accepted");
+  }
+
+  @Test
+  void backChannelLogoutReportsJwksAndDiscoveryUnavailableRetryably() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    SsoIdpConfig explicit = new SsoIdpConfig();
+    explicit.setType(SsoProviderType.OIDC);
+    explicit.setEnabled(true);
+    explicit.setIssuer("http://127.0.0.1:1");
+    explicit.setClientId("cms");
+    explicit.setClientSecret("secret");
+    explicit.setJwksUri("http://127.0.0.1:1/jwks");
+    adaptor.saveConfig("down-jwks", explicit);
+    SsoIdpConfig discovery = new SsoIdpConfig();
+    discovery.setType(SsoProviderType.OIDC);
+    discovery.setEnabled(true);
+    discovery.setIssuer("http://127.0.0.1:1");
+    discovery.setClientId("cms");
+    discovery.setClientSecret("secret");
+    adaptor.saveConfig("down-discovery", discovery);
+    JWTClaimsSet.Builder claims =
+        new JWTClaimsSet.Builder()
+            .issuer("http://127.0.0.1:1")
+            .audience("cms")
+            .issueTime(new Date())
+            .jwtID("jti-down")
+            .claim("events", Map.of(BACKCHANNEL_EVENT, Map.of()))
+            .claim("sub", "sub-1");
+    String token = signLogoutToken(key, claims);
+
+    assertThrows(
+        PSSsoBackChannelLogoutUnavailableException.class,
+        () -> service.verifyOidcBackChannelLogout("down-jwks", token));
+    assertThrows(
+        PSSsoBackChannelLogoutUnavailableException.class,
+        () -> service.verifyOidcBackChannelLogout("down-discovery", token));
+  }
+
+  @Test
+  void backChannelLogoutReportsRotationRefreshUnavailableRetryably() throws Exception {
+    RSAKey key1 = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key1);
+    saveBackChannelOidc("corp", true);
+    AtomicInteger fetches = new AtomicInteger();
+    SsoOidcJwksCache cache =
+        new SsoOidcJwksCache(
+            url -> {
+              if (fetches.incrementAndGet() == 1) {
+                return new JWKSet(key1.toPublicJWK()).toString();
+              }
+              throw new java.io.IOException("HTTP 503");
+            },
+            Duration.ofMinutes(5),
+            Duration.ZERO,
+            Clock.systemUTC());
+    service.setJwksCache(cache);
+    assertTrue(
+        service
+            .verifyOidcBackChannelLogout(
+                "corp", signLogoutToken(key1, validLogoutClaims("jti-rot1")))
+            .isPresent());
+
+    RSAKey key2 = new RSAKeyGenerator(2048).keyID("kid-2").generate();
+    assertThrows(
+        PSSsoBackChannelLogoutUnavailableException.class,
+        () ->
+            service.verifyOidcBackChannelLogout(
+                "corp", signLogoutToken(key2, validLogoutClaims("jti-rot2"))));
+  }
+
+  @Test
+  void backChannelLogoutReplayCacheAtCapacityRejectsRetryablyWithoutEvicting() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key);
+    saveBackChannelOidc("corp", true);
+    Instant base = Instant.parse("2026-12-26T12:00:00Z");
+    MutableClock clock = new MutableClock(base);
+    SsoSingleLogoutService capped =
+        new SsoSingleLogoutService(
+            adaptor, SsoSingleLogoutService.defaultHttpClient(), clock, 2);
+    capped.setJwksCache(new SsoOidcJwksCache(SsoOidcJwksCache.defaultFetcher()));
+    String token1 =
+        signLogoutToken(
+            key, validLogoutClaims("jti-1").issueTime(new Date(base.toEpochMilli())));
+    String token2 =
+        signLogoutToken(
+            key, validLogoutClaims("jti-2").issueTime(new Date(base.toEpochMilli())));
+    String token3 =
+        signLogoutToken(
+            key, validLogoutClaims("jti-3").issueTime(new Date(base.toEpochMilli())));
+
+    assertTrue(capped.verifyOidcBackChannelLogout("corp", token1).isPresent());
+    assertTrue(capped.verifyOidcBackChannelLogout("corp", token2).isPresent());
+    assertThrows(
+        PSSsoBackChannelLogoutUnavailableException.class,
+        () -> capped.verifyOidcBackChannelLogout("corp", token3));
+    assertTrue(
+        capped.verifyOidcBackChannelLogout("corp", token1).isEmpty(),
+        "existing unexpired replay records must be retained at capacity");
+  }
+
+  @Test
+  void backChannelLogoutRejectsCrossOriginJwksUriWithoutFetching() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-9").generate();
+    // Provider stored with an https issuer but a JWKS URI on a different origin.
+    SsoIdpConfig body = new SsoIdpConfig();
+    body.setType(SsoProviderType.OIDC);
+    body.setEnabled(true);
+    body.setIssuer("https://idp.example.com");
+    body.setClientId("cms");
+    body.setClientSecret("secret");
+    body.setJwksUri("https://evil.example.com/jwks");
+    adaptor.saveConfig("corp", body);
+    String token =
+        signLogoutToken(
+            key,
+            new JWTClaimsSet.Builder()
+                .issuer("https://idp.example.com")
+                .audience("cms")
+                .issueTime(new Date())
+                .jwtID("jti-cross-origin")
+                .claim("events", Map.of(BACKCHANNEL_EVENT, Map.of()))
+                .claim("sub", "sub-1"));
+
+    assertTrue(service.verifyOidcBackChannelLogout("corp", token).isEmpty());
+    assertEquals(0, jwksHits.get());
   }
 }
