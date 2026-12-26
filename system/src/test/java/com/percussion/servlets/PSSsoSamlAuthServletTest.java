@@ -41,6 +41,7 @@ import com.percussion.services.auth.sso.PSSsoSamlLoginResult;
 import com.percussion.services.auth.sso.PSSsoSamlLoginStart;
 import com.percussion.services.auth.sso.PSSsoSamlLoginState;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
+import com.percussion.services.auth.sso.PSSsoSamlLogoutResponse;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
@@ -410,6 +411,35 @@ class PSSsoSamlAuthServletTest {
     assertEquals(PSSsoSamlAuthServlet.messageFor(ErrorCode.INVALID_SIGNATURE), decoded);
     assertFalse(decoded.contains("secret-assertion-id"));
     assertNull(finalizedSubject.get());
+  }
+
+  @Test
+  void sloLogoutResponseVerifiesAndStillClearsSessionCleanly() throws Exception {
+    // #9193: a verified IdP LogoutResponse corroborates SP-initiated logout; the servlet
+    // consults the SLO service and still terminates the local session with a clean redirect.
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    when(slo.verifySamlLogoutResponse(eq("corp"), any(), any(), any()))
+        .thenReturn(
+            Optional.of(
+                new PSSsoSamlLogoutResponse(
+                    "corp",
+                    "_pendingLogoutRequest1",
+                    true,
+                    "urn:oasis:names:tc:SAML:2.0:status:Success",
+                    true)));
+    servlet.setSingleLogoutService(slo);
+    MockHttpServletRequest req = request("GET", "/saml/corp/slo");
+    req.setParameter("SAMLResponse", "dGVzdA==");
+    MockHttpSession session = new MockHttpSession();
+    req.setSession(session);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    verify(slo).verifySamlLogoutResponse(eq("corp"), any(), any(), any());
+    assertEquals(302, res.getStatus());
+    assertEquals("/login", res.getRedirectedUrl());
+    assertTrue(session.isInvalid());
   }
 
   @Test

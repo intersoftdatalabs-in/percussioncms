@@ -43,9 +43,29 @@ public interface IPSSsoSingleLogoutService {
    *
    * @param identity session identity stamped at SSO sign-in (never {@code null})
    * @param postLogoutRedirectUri absolute CMS URL the IdP should return the browser to
-   * @return redirect URL, or empty when the provider offers no usable SLO endpoint
+   * @return redirect URL, or empty when the provider offers no usable SLO endpoint. SAML
+   *     providers whose stored SingleLogoutService endpoint uses the HTTP-POST binding yield
+   *     empty here (a redirect would send the request with the wrong binding); use {@link
+   *     #buildLogoutStart} for those.
    */
   Optional<String> buildLogoutRedirect(PSSsoSessionIdentity identity, String postLogoutRedirectUri);
+
+  /**
+   * Build the IdP logout start for one SSO-authenticated session, honoring the binding of the
+   * stored SAML SingleLogoutService endpoint (#9219 follow-up): Redirect yields a redirect URL,
+   * POST yields an auto-submitting form. Defaults to {@link #buildLogoutRedirect} for
+   * back-compat with implementations that only build redirects.
+   *
+   * @param identity session identity stamped at SSO sign-in (never {@code null})
+   * @param postLogoutRedirectUri absolute CMS URL the IdP should return the browser to
+   * @return logout start (redirect URL or POST form), or empty when the provider offers no
+   *     usable SLO endpoint
+   */
+  default Optional<PSSsoLogoutStart> buildLogoutStart(
+      PSSsoSessionIdentity identity, String postLogoutRedirectUri) {
+    return buildLogoutRedirect(identity, postLogoutRedirectUri)
+        .map(url -> new PSSsoLogoutStart(url, null));
+  }
 
   /**
    * Verify an IdP-initiated SAML {@code LogoutRequest} before cross-session Single Logout
@@ -99,4 +119,26 @@ public interface IPSSsoSingleLogoutService {
    * @param logoutToken the previously verified {@code logout_token} JWT
    */
   default void releaseOidcBackChannelLogoutReplay(String providerId, String logoutToken) {}
+
+  /**
+   * Verify an IdP {@code LogoutResponse} returned to this SP's SLO endpoint after SP-initiated
+   * logout (#9193). POST-binding responses must carry a valid XML signature against a trusted IdP
+   * certificate (any effective rollover certificate); redirect-binding responses must carry a
+   * valid {@code SigAlg}/{@code Signature} over the raw query string. The Issuer must match the
+   * configured IdP entityID, Destination (when present) must match this SP's SLO URL, and
+   * {@code InResponseTo} (when present) must correlate with a pending SP-initiated logout request
+   * recorded by {@link #buildLogoutRedirect} for the same provider (single-use consumption).
+   *
+   * @param providerId provider id from the SLO endpoint path
+   * @param samlResponse {@code SAMLResponse} parameter value (POST binding), may be {@code null}
+   *     for redirect binding when the value is read from the raw query string
+   * @param rawQueryString raw request query string (redirect binding), may be {@code null}
+   * @param baseUrl external base URL of this CMS installation, may be {@code null}
+   * @return verified logout response (including a verified non-Success status), or empty when the
+   *     response is unsigned, invalid, uncorrelated, or the provider is unknown/disabled
+   */
+  default Optional<PSSsoSamlLogoutResponse> verifySamlLogoutResponse(
+      String providerId, String samlResponse, String rawQueryString, String baseUrl) {
+    return Optional.empty();
+  }
 }

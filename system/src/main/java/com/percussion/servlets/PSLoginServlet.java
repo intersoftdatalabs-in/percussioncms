@@ -28,6 +28,7 @@ import com.percussion.services.auth.PSAuthServiceLocator;
 import com.percussion.services.auth.policy.PSLoginPolicyDecision;
 import com.percussion.services.auth.sso.IPSSsoLoginPolicyService;
 import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
+import com.percussion.services.auth.sso.PSSsoLogoutStart;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import com.percussion.services.security.PSServletRequestWrapper;
 import com.percussion.i18n.PSI18nUtils;
@@ -184,10 +185,17 @@ public class PSLoginServlet extends HttpServlet {
           request, (String) session.getAttribute(IPSHtmlParameters.SYS_SESSIONID));
     }
 
-    Optional<String> sloRedirect =
-        resolveSloRedirect(resolveSingleLogoutService(), ssoIdentity, postLogoutUri);
-    if (sloRedirect.isPresent()) {
-      response.sendRedirect(sloRedirect.get());
+    // Binding-aware SLO start (#9219 follow-up): a POST-binding SAML SLO endpoint renders its
+    // auto-submitting form; Redirect (and OIDC) send the redirect URL as before.
+    Optional<PSSsoLogoutStart> sloStart =
+        resolveSloStart(resolveSingleLogoutService(), ssoIdentity, postLogoutUri);
+    if (sloStart.isPresent() && sloStart.get().isPostBinding()) {
+      response.setContentType(CONTENT_TYPE_HEADER_VAL);
+      response.getWriter().write(sloStart.get().postHtml());
+      return;
+    }
+    if (sloStart.isPresent() && StringUtils.isNotBlank(sloStart.get().redirectUrl())) {
+      response.sendRedirect(sloStart.get().redirectUrl());
       return;
     }
 
@@ -270,6 +278,26 @@ public class PSLoginServlet extends HttpServlet {
     sb.append(StringUtils.defaultString(request.getContextPath()));
     sb.append("/logout");
     return sb.toString();
+  }
+
+  /** Binding-aware SLO start for one stamped SSO identity; empty (plain local logout) on failure. */
+  static Optional<PSSsoLogoutStart> resolveSloStart(
+      IPSSsoSingleLogoutService service,
+      Optional<PSSsoSessionIdentity> identity,
+      String postLogoutUri) {
+    if (service == null
+        || identity == null
+        || identity.isEmpty()
+        || StringUtils.isBlank(postLogoutUri)) {
+      return Optional.empty();
+    }
+    try {
+      Optional<PSSsoLogoutStart> start = service.buildLogoutStart(identity.get(), postLogoutUri);
+      return start == null ? Optional.empty() : start;
+    } catch (RuntimeException e) {
+      log.debug("SSO SLO start unavailable: {}", e.getMessage());
+      return Optional.empty();
+    }
   }
 
   /** SLO redirect for one stamped SSO identity; empty (plain local logout) on any failure. */

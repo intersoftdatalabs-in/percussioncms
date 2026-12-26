@@ -29,11 +29,15 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import com.percussion.rest.sso.SsoIdpCertificate;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.auth.sso.PSSsoBackChannelLogoutUnavailableException;
 import com.percussion.services.auth.sso.PSSsoOidcLogoutToken;
+import com.percussion.services.auth.sso.PSSsoLogoutStart;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
+import com.percussion.services.auth.sso.PSSsoSamlLogoutResponse;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import com.percussion.services.auth.sso.SsoSamlTestSupport;
 import com.percussion.services.auth.sso.SsoSamlTestSupport.KeyMaterial;
@@ -387,6 +391,41 @@ class SsoSingleLogoutServiceTest {
     assertTrue(xml.contains("<saml:Issuer>https://cms.example.com/Rhythmyx/auth/saml/corp</saml:Issuer>"), xml);
     assertTrue(xml.contains(">alice@idp</saml:NameID>"), xml);
     assertTrue(xml.contains("<samlp:SessionIndex>sess-9</samlp:SessionIndex>"), xml);
+  }
+
+  @Test
+  void samlPostBindingSloYieldsPostFormStartAndNoRedirect() throws Exception {
+    // #9219 follow-up: the stored SLO Location belongs to the POST binding (POST/Redirect
+    // Locations differ), so buildLogoutStart honors it with a POST form and the redirect-only
+    // contract yields empty instead of a wrong-binding redirect.
+    SsoIdpConfig body = samlBody("https://idp.example.com/saml/slo-post");
+    body.setSloServiceBinding("post");
+    adaptor.saveConfig("corp-postslo", body);
+    PSSsoSessionIdentity identity =
+        new PSSsoSessionIdentity("corp-postslo", "SAML", "alice@idp", "sess-9", null);
+
+    Optional<PSSsoLogoutStart> start = service.buildLogoutStart(identity, POST_LOGOUT);
+
+    assertTrue(start.isPresent());
+    assertTrue(start.get().isPostBinding());
+    assertNull(start.get().redirectUrl());
+    String html = start.get().postHtml();
+    assertTrue(html.contains("<form method=\"post\""), html);
+    assertTrue(html.contains("action=\"https://idp.example.com/saml/slo-post\""), html);
+    assertTrue(html.contains("name=\"RelayState\" value=\"" + POST_LOGOUT + "\""), html);
+    var requestMatcher =
+        java.util.regex.Pattern.compile("name=\"SAMLRequest\" value=\"([^\"]+)\"")
+            .matcher(html);
+    assertTrue(requestMatcher.find(), html);
+    String xml =
+        new String(
+            Base64.getDecoder().decode(requestMatcher.group(1)), StandardCharsets.UTF_8);
+    assertTrue(xml.startsWith("<?xml"), xml);
+    assertTrue(xml.contains("<samlp:LogoutRequest"), xml);
+    assertTrue(xml.contains("Destination=\"https://idp.example.com/saml/slo-post\""), xml);
+    assertTrue(xml.contains(">alice@idp</saml:NameID>"), xml);
+
+    assertTrue(service.buildLogoutRedirect(identity, POST_LOGOUT).isEmpty());
   }
 
   @Test
@@ -1125,5 +1164,173 @@ class SsoSingleLogoutServiceTest {
 
     assertTrue(service.verifyOidcBackChannelLogout("corp", token).isEmpty());
     assertEquals(0, jwksHits.get());
+  }
+
+  private static String buildLogoutResponseXml(
+      String responseId, String inResponseTo, String statusValue) {
+    StringBuilder sb = new StringBuilder();
+    sb.append("<samlp:LogoutResponse xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\"");
+    sb.append(" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\"");
+    sb.append(" ID=\"").append(responseId).append("\" Version=\"2.0\"");
+    sb.append(" IssueInstant=\"2026-12-25T00:00:00Z\"");
+    sb.append(" Destination=\"https://cms.example.com/Rhythmyx/auth/saml/corp/slo\"");
+    if (inResponseTo != null) {
+      sb.append(" InResponseTo=\"").append(inResponseTo).append("\"");
+    }
+    sb.append("><saml:Issuer>https://idp.example.com/saml</saml:Issuer>");
+    sb.append("<samlp:Status><samlp:StatusCode Value=\"").append(statusValue).append("\"/>");
+    sb.append("</samlp:Status></samlp:LogoutResponse>");
+    return sb.toString();
+  }
+
+  private String pendingRequestIdFromRedirect(String redirect) throws Exception {
+    String xml = inflateBase64(queryParam(redirect, "SAMLRequest"));
+    java.util.regex.Matcher matcher =
+        java.util.regex.Pattern.compile("ID=\"([^\"]+)\"").matcher(xml);
+    assertTrue(matcher.find(), "LogoutRequest ID not found in: " + xml);
+    return matcher.group(1);
+  }
+
+  private String startSpLogout(KeyMaterial idpKey) throws Exception {
+    Optional<String> redirect =
+        service.buildLogoutRedirect(
+            new PSSsoSessionIdentity("corp", "SAML", "alice@idp", "sess-9", null), POST_LOGOUT);
+    assertTrue(redirect.isPresent());
+    return pendingRequestIdFromRedirect(redirect.get());
+  }
+
+  @Test
+  void verifySamlLogoutResponseAcceptsSignedPostResponseCorrelatedToPendingRequest() throws Exception {
+    KeyMaterial idpKey = SsoSamlTestSupport.newKeyMaterial();
+    saveSamlWithIdpCertificate("corp", "https://idp.example.com/saml/slo", idpKey.certificatePem());
+    String requestId = startSpLogout(idpKey);
+
+    String xml =
+        buildLogoutResponseXml("_logoutResp1", requestId, "urn:oasis:names:tc:SAML:2.0:status:Success");
+    String signed = signLogoutRequestXml(xml, "_logoutResp1", idpKey);
+    String base64 = Base64.getEncoder().encodeToString(signed.getBytes(StandardCharsets.UTF_8));
+
+    Optional<PSSsoSamlLogoutResponse> verified =
+        service.verifySamlLogoutResponse(
+            "corp", base64, null, "https://cms.example.com/Rhythmyx");
+    assertTrue(verified.isPresent());
+    assertTrue(verified.get().success());
+    assertTrue(verified.get().correlated());
+    assertEquals(requestId, verified.get().inResponseTo());
+
+    // Single-use correlation: replaying the same response must not verify again.
+    assertTrue(
+        service
+            .verifySamlLogoutResponse("corp", base64, null, "https://cms.example.com/Rhythmyx")
+            .isEmpty());
+  }
+
+  @Test
+  void verifySamlLogoutResponseRejectsUnknownCorrelationUnsignedAndWrongKey() throws Exception {
+    KeyMaterial idpKey = SsoSamlTestSupport.newKeyMaterial();
+    KeyMaterial otherKey = SsoSamlTestSupport.newKeyMaterial();
+    saveSamlWithIdpCertificate("corp", "https://idp.example.com/saml/slo", idpKey.certificatePem());
+    String requestId = startSpLogout(idpKey);
+    String base = "https://cms.example.com/Rhythmyx";
+
+    // Unknown InResponseTo (never issued by this SP) is rejected even with a valid signature.
+    String unknownXml =
+        buildLogoutResponseXml(
+            "_logoutResp2", "_neverIssuedRequest12345", "urn:oasis:names:tc:SAML:2.0:status:Success");
+    String unknownSigned = signLogoutRequestXml(unknownXml, "_logoutResp2", idpKey);
+    assertTrue(
+        service
+            .verifySamlLogoutResponse(
+                "corp",
+                Base64.getEncoder().encodeToString(unknownSigned.getBytes(StandardCharsets.UTF_8)),
+                null,
+                base)
+            .isEmpty());
+
+    // Unsigned POST response is never trusted.
+    String unsignedXml =
+        buildLogoutResponseXml(
+            "_logoutResp3", requestId, "urn:oasis:names:tc:SAML:2.0:status:Success");
+    assertTrue(
+        service
+            .verifySamlLogoutResponse(
+                "corp",
+                Base64.getEncoder()
+                    .encodeToString(unsignedXml.getBytes(StandardCharsets.UTF_8)),
+                null,
+                base)
+            .isEmpty());
+
+    // Signed by an unknown key is rejected.
+    String wrongXml =
+        buildLogoutResponseXml(
+            "_logoutResp4", requestId, "urn:oasis:names:tc:SAML:2.0:status:Success");
+    String wrongSigned = signLogoutRequestXml(wrongXml, "_logoutResp4", otherKey);
+    assertTrue(
+        service
+            .verifySamlLogoutResponse(
+                "corp",
+                Base64.getEncoder().encodeToString(wrongSigned.getBytes(StandardCharsets.UTF_8)),
+                null,
+                base)
+            .isEmpty());
+  }
+
+  @Test
+  void verifySamlLogoutResponseAcceptsStagedCertificateAndReportsNonSuccess() throws Exception {
+    KeyMaterial primary = SsoSamlTestSupport.newKeyMaterial();
+    KeyMaterial staged = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body = samlBody("https://idp.example.com/saml/slo");
+    body.setDisplayName("corp");
+    body.setIdpCertificate(primary.certificatePem());
+    body.setIdpCertificates(List.of(new SsoIdpCertificate(staged.certificatePem(), null)));
+    adaptor.saveConfig("corp", body);
+    String requestId = startSpLogout(staged);
+    String base = "https://cms.example.com/Rhythmyx";
+
+    // Verified non-Success status is reported cleanly (present, success=false).
+    String failureXml =
+        buildLogoutResponseXml(
+            "_logoutResp5", requestId, "urn:oasis:names:tc:SAML:2.0:status:Responder");
+    String failureSigned = signLogoutRequestXml(failureXml, "_logoutResp5", staged);
+    Optional<PSSsoSamlLogoutResponse> verified =
+        service.verifySamlLogoutResponse(
+            "corp",
+            Base64.getEncoder().encodeToString(failureSigned.getBytes(StandardCharsets.UTF_8)),
+            null,
+            base);
+    assertTrue(verified.isPresent(), "staged-certificate signature must verify during rollover");
+    assertFalse(verified.get().success());
+    assertEquals(
+        "urn:oasis:names:tc:SAML:2.0:status:Responder", verified.get().statusCode());
+  }
+
+  @Test
+  void verifySamlLogoutResponseAcceptsSignedRedirectBinding() throws Exception {
+    KeyMaterial idpKey = SsoSamlTestSupport.newKeyMaterial();
+    saveSamlWithIdpCertificate("corp", "https://idp.example.com/saml/slo", idpKey.certificatePem());
+    String requestId = startSpLogout(idpKey);
+
+    String xml =
+        buildLogoutResponseXml("_logoutResp6", requestId, "urn:oasis:names:tc:SAML:2.0:status:Success");
+    String baseQuery =
+        "SAMLResponse="
+            + urlEncode(SsoSingleLogoutService.deflateAndBase64(xml))
+            + "&RelayState=relay-state";
+    String signedQuery = signIdpRedirectQuery(idpKey, baseQuery);
+
+    Optional<PSSsoSamlLogoutResponse> verified =
+        service.verifySamlLogoutResponse(
+            "corp", null, signedQuery, "https://cms.example.com/Rhythmyx");
+    assertTrue(verified.isPresent());
+    assertTrue(verified.get().success());
+    assertTrue(verified.get().correlated());
+
+    // The same redirect query without its signature is never trusted.
+    assertTrue(
+        service
+            .verifySamlLogoutResponse(
+                "corp", null, baseQuery, "https://cms.example.com/Rhythmyx")
+            .isEmpty());
   }
 }

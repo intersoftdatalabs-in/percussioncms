@@ -33,6 +33,7 @@ import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
 import com.percussion.services.auth.sso.PSSsoSamlException;
 import com.percussion.services.auth.sso.PSSsoSamlLoginResult;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
+import com.percussion.services.auth.sso.PSSsoSamlLogoutResponse;
 import com.percussion.services.auth.sso.PSSsoSamlLoginStart;
 import com.percussion.services.auth.sso.PSSsoSamlLoginState;
 import com.percussion.services.auth.sso.PSSsoSamlSpEndpoints;
@@ -488,6 +489,22 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
   private void handleSlo(
       HttpServletRequest request, HttpServletResponse response, String providerId)
       throws IOException {
+    // SP-initiated SLO return (#9193): an IdP LogoutResponse corroborates (or contradicts) the
+    // pending logout via signature, Issuer, and single-use InResponseTo correlation. The local
+    // session is terminated below regardless — the IdP outcome only decides what is logged, never
+    // whether this browser stays signed in.
+    if (StringUtils.isNotBlank(request.getParameter("SAMLResponse"))) {
+      PSSsoSamlLogoutResponse verifiedResponse = verifyIdpLogoutResponse(providerId, request);
+      if (verifiedResponse != null) {
+        log.debug(
+            "SAML SLO LogoutResponse verified for provider {} success={} correlated={}",
+            providerId,
+            verifiedResponse.success(),
+            verifiedResponse.correlated());
+      } else {
+        log.debug("SAML SLO LogoutResponse could not be verified for provider {}", providerId);
+      }
+    }
     String[] logoutRequest = parseSamlLogoutRequest(request.getParameter("SAMLRequest"));
     HttpSession session = request.getSession(false);
     PSSsoSamlLogoutIdentity verified = verifyIdpLogoutRequest(providerId, request);
@@ -547,6 +564,28 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
           .orElse(null);
     } catch (RuntimeException e) {
       log.debug("SAML IdP-initiated LogoutRequest verification unavailable: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  /** Verify an IdP LogoutResponse; {@code null} when unsigned/unverifiable/uncorrelated. */
+  private PSSsoSamlLogoutResponse verifyIdpLogoutResponse(
+      String providerId, HttpServletRequest request) {
+    String samlResponse = request.getParameter("SAMLResponse");
+    String rawQuery = request.getQueryString();
+    if (StringUtils.isBlank(samlResponse) && StringUtils.isBlank(rawQuery)) {
+      return null;
+    }
+    IPSSsoSingleLogoutService svc = resolveSingleLogoutService();
+    if (svc == null) {
+      return null;
+    }
+    try {
+      return svc.verifySamlLogoutResponse(
+              providerId, samlResponse, rawQuery, resolveBaseUrl(request))
+          .orElse(null);
+    } catch (RuntimeException e) {
+      log.debug("SAML LogoutResponse verification unavailable: {}", e.getMessage());
       return null;
     }
   }

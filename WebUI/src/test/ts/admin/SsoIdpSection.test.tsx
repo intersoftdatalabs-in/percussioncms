@@ -15,7 +15,7 @@
  */
 
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SsoIdpSection } from "../../../main/ts/admin/sso/SsoIdpSection";
 import * as api from "../../../main/ts/api/sso/ssoIdpApi";
@@ -35,6 +35,8 @@ vi.mock("../../../main/ts/api/sso/ssoIdpApi", async () => {
     deleteSsoIdpConfig: vi.fn(),
     testSsoIdpConfig: vi.fn(),
     testSsoIdpConfigLive: vi.fn(),
+    importSamlMetadata: vi.fn(),
+    refreshSamlMetadata: vi.fn(),
   };
 });
 
@@ -71,6 +73,14 @@ describe("SsoIdpSection", () => {
       type: "OIDC",
       valid: true,
       messages: ["Configuration is complete."],
+    });
+    vi.mocked(api.importSamlMetadata).mockResolvedValue({
+      ...sampleConfig(),
+      type: "SAML",
+    });
+    vi.mocked(api.refreshSamlMetadata).mockResolvedValue({
+      ...sampleConfig(),
+      type: "SAML",
     });
     vi.mocked(api.testSsoIdpConfigLive).mockResolvedValue({
       id: "okta",
@@ -678,5 +688,229 @@ describe("SsoIdpSection", () => {
 
     expect(screen.getByTestId("sso-idp-backchannel-copy").textContent).toContain("Copy");
     expect(screen.getByTestId("sso-idp-backchannel-copy").textContent).not.toContain("Copied");
+  });
+  function sampleSamlConfig(): SsoIdpConfig {
+    return {
+      ...sampleConfig(),
+      id: "adfs",
+      type: "SAML",
+      issuer: undefined,
+      clientId: undefined,
+      clientSecretConfigured: undefined,
+      entityId: "https://idp.example.com/saml",
+      ssoServiceUrl: "https://idp.example.com/saml/sso",
+      sloServiceUrl: "https://idp.example.com/saml/slo",
+      idpCertificate: "MIICertPrimary",
+      idpCertificates: [
+        { certificate: "MIICertStaged", notAfter: "2030-01-01T00:00:00Z" },
+      ],
+    };
+  }
+
+  it("shows additional certificates with expiry and submits them on save (#9193)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    const staged = screen.getByTestId("sso-idp-cert-text-0") as HTMLTextAreaElement;
+    expect(staged.value).toBe("MIICertStaged");
+    expect(screen.getByTestId("sso-idp-cert-expiry-0").textContent).toContain(
+      "2030-01-01T00:00:00Z",
+    );
+
+    fireEvent.click(screen.getByTestId("sso-idp-cert-add"));
+    fireEvent.change(screen.getByTestId("sso-idp-cert-text-1"), {
+      target: { value: "MIICertThird" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.idpCertificate).toBe("MIICertPrimary");
+    expect(payload.idpCertificates).toEqual([
+      { certificate: "MIICertStaged" },
+      { certificate: "MIICertThird" },
+    ]);
+  });
+
+  it("omits the SLO binding when the optional SLO URL is cleared (#9219 round 3)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleSamlConfig(),
+        ssoServiceBinding: "post",
+        sloServiceBinding: "post",
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    // Clear the optional SLO endpoint: its stale imported binding must not be submitted.
+    fireEvent.change(screen.getByTestId("sso-idp-slo-url"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.sloServiceUrl).toBeUndefined();
+    expect(payload.sloServiceBinding).toBeUndefined();
+    // The SSO binding is still honoured while its (required) URL remains.
+    expect(payload.ssoServiceUrl).toBe("https://idp.example.com/saml/sso");
+    expect(payload.ssoServiceBinding).toBe("post");
+  });
+
+  it("imports IdP metadata XML and repopulates the edited form (#9193)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
+    const imported: SsoIdpConfig = {
+      ...sampleSamlConfig(),
+      entityId: "https://idp2.example.com/saml",
+      ssoServiceUrl: "https://idp2.example.com/saml/sso",
+      sloServiceUrl: "https://idp2.example.com/saml/slo",
+      idpCertificate: "MIICertImported",
+      idpCertificates: [],
+    };
+    vi.mocked(api.importSamlMetadata).mockResolvedValue(imported);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-metadata-xml"), {
+      target: { value: "<md:EntityDescriptor/>" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-metadata-import-btn"));
+
+    await waitFor(() =>
+      expect(api.importSamlMetadata).toHaveBeenCalledWith(
+        "adfs",
+        "<md:EntityDescriptor/>",
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("sso-idp-entity-id") as HTMLInputElement).value,
+      ).toBe("https://idp2.example.com/saml"),
+    );
+    expect(screen.getByTestId("sso-idp-notice").textContent).toMatch(/imported/i);
+  });
+
+  it("refreshes metadata from the entered URL for the edited provider (#9193)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-metadata-url"), {
+      target: { value: "https://idp.example.com/metadata.xml" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-metadata-refresh-btn"));
+
+    await waitFor(() =>
+      expect(api.refreshSamlMetadata).toHaveBeenCalledWith(
+        "adfs",
+        "https://idp.example.com/metadata.xml",
+      ),
+    );
+  });
+
+  it("does not reopen a cancelled editor when a deferred metadata import resolves late (#9219)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
+    let resolveImport!: (value: SsoIdpConfig) => void;
+    const pendingImport = new Promise<SsoIdpConfig>((resolve) => {
+      resolveImport = resolve;
+    });
+    vi.mocked(api.importSamlMetadata).mockImplementation(() => pendingImport);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-metadata-xml"), {
+      target: { value: "<md:EntityDescriptor/>" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-metadata-import-btn"));
+    await waitFor(() =>
+      expect(api.importSamlMetadata).toHaveBeenCalledWith(
+        "adfs",
+        "<md:EntityDescriptor/>",
+      ),
+    );
+
+    // Cancel mid-flight: the late completion must not resurrect this editor.
+    fireEvent.click(screen.getByTestId("sso-idp-cancel"));
+    expect(screen.queryByTestId("sso-idp-form")).toBeNull();
+
+    resolveImport({
+      ...sampleSamlConfig(),
+      entityId: "https://idp2.example.com/saml",
+      ssoServiceUrl: "https://idp2.example.com/saml/sso",
+      idpCertificate: "MIICertImported",
+    });
+    // applyMetadataOutcome reloads the list (2nd fetch) before its guarded openEdit.
+    await waitFor(() =>
+      expect(api.fetchSsoIdpConfigs).toHaveBeenCalledTimes(2),
+    );
+    await act(async () => {
+      /* flush the guarded completion */
+    });
+
+    expect(screen.queryByTestId("sso-idp-form")).toBeNull();
+  });
+
+  it("does not overwrite a newer editor session when a deferred metadata refresh resolves late (#9219)", async () => {
+    const azureSaml: SsoIdpConfig = {
+      ...sampleSamlConfig(),
+      id: "azure-saml",
+      displayName: "Azure SAML",
+      entityId: "https://azure.example.com/saml",
+    };
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      sampleSamlConfig(),
+      azureSaml,
+    ]);
+    let resolveRefresh!: (value: SsoIdpConfig) => void;
+    const pendingRefresh = new Promise<SsoIdpConfig>((resolve) => {
+      resolveRefresh = resolve;
+    });
+    vi.mocked(api.refreshSamlMetadata).mockImplementation(() => pendingRefresh);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-metadata-url"), {
+      target: { value: "https://idp.example.com/metadata.xml" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-metadata-refresh-btn"));
+    await waitFor(() =>
+      expect(api.refreshSamlMetadata).toHaveBeenCalledWith(
+        "adfs",
+        "https://idp.example.com/metadata.xml",
+      ),
+    );
+
+    // Switch to another provider and make an unsaved edit mid-flight.
+    fireEvent.click(screen.getByTestId("sso-idp-edit-azure-saml"));
+    fireEvent.change(screen.getByTestId("sso-idp-display-name"), {
+      target: { value: "Azure Edited" },
+    });
+
+    resolveRefresh({
+      ...sampleSamlConfig(),
+      entityId: "https://idp2.example.com/saml",
+      ssoServiceUrl: "https://idp2.example.com/saml/sso",
+      idpCertificate: "MIICertImported",
+    });
+    await waitFor(() =>
+      expect(api.fetchSsoIdpConfigs).toHaveBeenCalledTimes(2),
+    );
+    await act(async () => {
+      /* flush the guarded completion */
+    });
+
+    // The newer session is untouched: still Azure SAML, unsaved edit intact,
+    // and the late adfs refresh did not repopulate the form from its result.
+    expect(
+      (screen.getByTestId("sso-idp-id") as HTMLInputElement).value,
+    ).toBe("azure-saml");
+    expect(
+      (screen.getByTestId("sso-idp-display-name") as HTMLInputElement).value,
+    ).toBe("Azure Edited");
+    expect(
+      (screen.getByTestId("sso-idp-entity-id") as HTMLInputElement).value,
+    ).toBe("https://azure.example.com/saml");
   });
 });

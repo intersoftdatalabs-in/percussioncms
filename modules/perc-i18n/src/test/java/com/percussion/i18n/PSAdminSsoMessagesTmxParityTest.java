@@ -50,8 +50,9 @@ import org.xml.sax.InputSource;
  *
  * <p>The 62 SSO Admin TUs merged by #8996 shipped {@code en-us} + {@code lou} only; the other 20
  * ship-matrix locales were absent. This test pins the #9013 backfill (plus the 7 {@code en-us} +
- * {@code lou} keys externalized after #9013 and backfilled under #9191, taking the pin from 74 to
- * 81 TUs): every TU in scope must ship
+ * {@code lou} keys externalized after #9013 and backfilled under #9191, and the SAML metadata keys
+ * backfilled under #9193 — 7 overlap #9191, net +9 — taking the pin from 74 to 90 TUs): every TU
+ * in scope must ship
  * a non-blank segment for {@code en-us} and for each of the 21 ship-matrix non-en locales (same
  * {@code REQUIRED_NON_EN_LOCALES} contract as the sibling admin/assembly parity guards), with
  * message placeholders ({@code {0}}) preserved exactly, with embedded executable/identity
@@ -77,8 +78,11 @@ public class PSAdminSsoMessagesTmxParityTest {
           "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
           "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
 
-  /** Total {@code perc.ui.admin.sso@*} translation units in {@code CmsUi.tmx} (74 at #9013, +7 at #9191). */
-  private static final int EXPECTED_TOTAL_COUNT = 81;
+  /**
+   * Total {@code perc.ui.admin.sso@*} translation units in {@code CmsUi.tmx} (74 at #9013, +7 at
+   * #9191, +9 net-new at #9193; 90 total).
+   */
+  private static final int EXPECTED_TOTAL_COUNT = 90;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");

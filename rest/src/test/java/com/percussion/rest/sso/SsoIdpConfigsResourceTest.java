@@ -198,6 +198,35 @@ public class SsoIdpConfigsResourceTest {
   }
 
   @Test
+  public void metadataImportDelegatesAndNullBodyIs400() {
+    SsoSamlMetadataImportRequest body = new SsoSamlMetadataImportRequest();
+    body.setMetadataXml("<md:EntityDescriptor/>");
+    SsoIdpConfig updated = config("adfs");
+    updated.setType(SsoProviderType.SAML);
+    when(adaptor.importSamlMetadata(eq("adfs"), eq("<md:EntityDescriptor/>")))
+        .thenReturn(updated);
+
+    assertEquals("adfs", resource.importSamlMetadata("adfs", body).getId());
+    verify(adaptor).importSamlMetadata(eq("adfs"), eq("<md:EntityDescriptor/>"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.importSamlMetadata("adfs", null));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void metadataRefreshDelegatesAndMissingIs404() {
+    SsoSamlMetadataRefreshRequest body = new SsoSamlMetadataRefreshRequest();
+    body.setMetadataUrl("https://idp.example.com/metadata.xml");
+    when(adaptor.refreshSamlMetadata(eq("adfs"), eq("https://idp.example.com/metadata.xml")))
+        .thenReturn(null);
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.refreshSamlMetadata("adfs", body));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void testConfigLiveDelegatesLiveFlag() {
     SsoIdpConfigTestResult expected = new SsoIdpConfigTestResult();
     expected.setId("adfs");

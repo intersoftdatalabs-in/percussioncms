@@ -22,6 +22,8 @@ import {
   fetchSsoJwksDiagnostics,
   isSsoIdpForbiddenError,
   refreshSsoJwks,
+  importSamlMetadata,
+  refreshSamlMetadata,
   saveSsoIdpConfig,
   testSsoIdpConfig,
   testSsoIdpConfigLive,
@@ -106,6 +108,14 @@ export const SsoIdpSection: React.FC = () => {
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState<boolean>(false);
 
+  const [metadataXmlText, setMetadataXmlText] = useState<string>("");
+  const [metadataUrlText, setMetadataUrlText] = useState<string>("");
+  const [metadataBusy, setMetadataBusy] = useState<boolean>(false);
+  // Monotonic editor-session sequence (cf. jwksRequestSeq below): bumping it on every
+  // openCreate/openEdit/Cancel/save-close invalidates a metadata import/refresh that is
+  // still in flight, so its late completion cannot reopen a cancelled editor or
+  // overwrite a newer editor session's unsaved edits (#9219 Erlang BLOCK).
+  const editorSeq = useRef<number>(0);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<SsoIdpConfigTestResult | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -147,15 +157,19 @@ export const SsoIdpSection: React.FC = () => {
   }, [load]);
 
   const openCreate = (): void => {
+    editorSeq.current += 1;
     setEditingId(null);
     setForm(blankForm());
     setScopesText("");
+    setMetadataXmlText("");
+    setMetadataUrlText("");
     setFormErrors([]);
     setTestResult(null);
     setFormOpen(true);
   };
 
   const openEdit = (config: SsoIdpConfig): void => {
+    editorSeq.current += 1;
     setEditingId(config.id);
     setForm({
       ...config,
@@ -168,6 +182,8 @@ export const SsoIdpSection: React.FC = () => {
           : [{ sourceClaim: "", externalValue: "", roleName: "" }],
     });
     setScopesText((config.scopes ?? []).join(" "));
+    setMetadataXmlText("");
+    setMetadataUrlText("");
     setFormErrors([]);
     setFormOpen(true);
   };
@@ -199,7 +215,10 @@ export const SsoIdpSection: React.FC = () => {
       } else if (!isSafeServiceUrl(form.ssoServiceUrl ?? "")) {
         errors.push(message(ADMIN_MSG.SSO_ERR_URL_HTTPS));
       }
-      if (!cleanOptional(form.idpCertificate)) {
+      const hasAdditionalCert = (form.idpCertificates ?? []).some((entry) =>
+        cleanOptional(entry.certificate),
+      );
+      if (!cleanOptional(form.idpCertificate) && !hasAdditionalCert) {
         errors.push(message(ADMIN_MSG.SSO_ERR_IDP_CERT_REQUIRED));
       }
       const certPresent = Boolean(cleanOptional(form.signingCertificate));
@@ -277,8 +296,21 @@ export const SsoIdpSection: React.FC = () => {
         isOidc && scopesText.trim() ? scopesText.trim().split(/\s+/) : [],
       entityId: isOidc ? undefined : cleanOptional(form.entityId),
       ssoServiceUrl: isOidc ? undefined : cleanOptional(form.ssoServiceUrl),
+      // Metadata-derived bindings (#9219 follow-up): preserved through edits so a later save
+      // does not drop the binding recorded for the stored endpoint Locations — but only while
+      // the endpoint URL remains. Clearing the optional SLO URL must omit its stale binding,
+      // otherwise the server rejects binding-without-URL and the endpoint cannot be removed.
+      ssoServiceBinding:
+        isOidc || !cleanOptional(form.ssoServiceUrl) ? undefined : form.ssoServiceBinding,
       sloServiceUrl: isOidc ? undefined : cleanOptional(form.sloServiceUrl),
+      sloServiceBinding:
+        isOidc || !cleanOptional(form.sloServiceUrl) ? undefined : form.sloServiceBinding,
       idpCertificate: isOidc ? undefined : cleanOptional(form.idpCertificate),
+      idpCertificates: isOidc
+        ? undefined
+        : (form.idpCertificates ?? [])
+            .map((entry) => ({ certificate: cleanOptional(entry.certificate) ?? "" }))
+            .filter((entry) => entry.certificate),
       signingCertificate: isOidc ? undefined : cleanOptional(form.signingCertificate),
       signingPrivateKeyConfigured: isOidc
         ? undefined
@@ -294,6 +326,8 @@ export const SsoIdpSection: React.FC = () => {
     setError(null);
     try {
       await saveSsoIdpConfig(payload);
+      // Closing this editor session invalidates any in-flight metadata completion.
+      editorSeq.current += 1;
       setFormOpen(false);
       setNotice(message(ADMIN_MSG.SSO_SAVED));
       await load();
@@ -450,6 +484,71 @@ export const SsoIdpSection: React.FC = () => {
     }
   };
 
+  const applyMetadataOutcome = async (
+    updated: SsoIdpConfig,
+    noticeKey: string,
+    editorSeqAtStart: number,
+  ): Promise<void> => {
+    setNotice(message(noticeKey));
+    await load();
+    // Only repopulate the editor when it is still the session the import/refresh was
+    // started from. A switch/cancel/create/save-close during the await (including
+    // during load()) bumped editorSeq; reopening here would discard that newer
+    // session's unsaved edits — or resurrect a cancelled editor (#9219 Erlang BLOCK).
+    if (editorSeq.current === editorSeqAtStart) {
+      openEdit(updated);
+    }
+  };
+
+  const handleApiError = (err: unknown): void => {
+    if (isSessionRedirectError(err)) {
+      return;
+    }
+    if (isSsoIdpForbiddenError(err)) {
+      setForbidden(true);
+    } else {
+      setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+    }
+  };
+
+  /** Import pasted IdP metadata XML into the edited provider (#9193). */
+  const onImportMetadata = async (): Promise<void> => {
+    const targetId = editingId;
+    if (!targetId || !metadataXmlText.trim()) {
+      return;
+    }
+    const seq = editorSeq.current;
+    setMetadataBusy(true);
+    setError(null);
+    try {
+      const updated = await importSamlMetadata(targetId, metadataXmlText);
+      await applyMetadataOutcome(updated, ADMIN_MSG.SSO_METADATA_IMPORTED, seq);
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setMetadataBusy(false);
+    }
+  };
+
+  /** SSRF-safe refresh of the edited provider from an https metadata URL (#9193). */
+  const onRefreshMetadata = async (): Promise<void> => {
+    const targetId = editingId;
+    if (!targetId || !metadataUrlText.trim()) {
+      return;
+    }
+    const seq = editorSeq.current;
+    setMetadataBusy(true);
+    setError(null);
+    try {
+      const updated = await refreshSamlMetadata(targetId, metadataUrlText.trim());
+      await applyMetadataOutcome(updated, ADMIN_MSG.SSO_METADATA_REFRESHED, seq);
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setMetadataBusy(false);
+    }
+  };
+
   const updateMapping = (index: number, patch: Partial<ClaimRoleMapping>): void => {
     setForm((prev) => ({
       ...prev,
@@ -472,6 +571,7 @@ export const SsoIdpSection: React.FC = () => {
             ssoServiceUrl: undefined,
             sloServiceUrl: undefined,
             idpCertificate: undefined,
+            idpCertificates: undefined,
             signingCertificate: undefined,
             signingPrivateKey: undefined,
             signingPrivateKeyConfigured: undefined,
@@ -965,6 +1065,105 @@ export const SsoIdpSection: React.FC = () => {
                   {message(ADMIN_MSG.SSO_FORM_SIGNING_KEY_KEEP)}
                 </p>
               )}
+              <span>{message(ADMIN_MSG.SSO_FORM_IDP_CERTS_ADD)}</span>
+              {(form.idpCertificates ?? []).map((entry, index) => (
+                <div key={index} data-testid={`sso-idp-cert-${index}`}>
+                  <label htmlFor={`sso-idp-cert-text-${index}`}>
+                    {message(ADMIN_MSG.SSO_FORM_IDP_CERTS_ADD)}
+                  </label>
+                  <textarea
+                    id={`sso-idp-cert-text-${index}`}
+                    data-testid={`sso-idp-cert-text-${index}`}
+                    value={entry.certificate ?? ""}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        idpCertificates: (prev.idpCertificates ?? []).map(
+                          (item, i) =>
+                            i === index
+                              ? { ...item, certificate: e.target.value }
+                              : item,
+                        ),
+                      }))
+                    }
+                  />
+                  {entry.notAfter && (
+                    <p data-testid={`sso-idp-cert-expiry-${index}`}>
+                      {message(ADMIN_MSG.SSO_FORM_IDP_CERT_EXPIRY).replace(
+                        "{0}",
+                        entry.notAfter,
+                      )}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    data-testid={`sso-idp-cert-remove-${index}`}
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        idpCertificates: (prev.idpCertificates ?? []).filter(
+                          (_, i) => i !== index,
+                        ),
+                      }))
+                    }
+                  >
+                    {message(ADMIN_MSG.SSO_MAPPING_REMOVE)}
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                data-testid="sso-idp-cert-add"
+                onClick={() =>
+                  setForm((prev) => ({
+                    ...prev,
+                    idpCertificates: [
+                      ...(prev.idpCertificates ?? []),
+                      { certificate: "" },
+                    ],
+                  }))
+                }
+              >
+                {message(ADMIN_MSG.SSO_FORM_IDP_CERT_ADD)}
+              </button>
+              {editingId != null && (
+                <>
+                  <label htmlFor="sso-idp-metadata-xml">
+                    {message(ADMIN_MSG.SSO_METADATA_IMPORT_LABEL)}
+                  </label>
+                  <textarea
+                    id="sso-idp-metadata-xml"
+                    data-testid="sso-idp-metadata-xml"
+                    value={metadataXmlText}
+                    onChange={(e) => setMetadataXmlText(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    data-testid="sso-idp-metadata-import-btn"
+                    disabled={metadataBusy || !metadataXmlText.trim()}
+                    onClick={() => void onImportMetadata()}
+                  >
+                    {message(ADMIN_MSG.SSO_METADATA_IMPORT_BUTTON)}
+                  </button>{" "}
+                  <label htmlFor="sso-idp-metadata-url">
+                    {message(ADMIN_MSG.SSO_METADATA_REFRESH_LABEL)}
+                  </label>
+                  <input
+                    id="sso-idp-metadata-url"
+                    data-testid="sso-idp-metadata-url"
+                    value={metadataUrlText}
+                    onChange={(e) => setMetadataUrlText(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    data-testid="sso-idp-metadata-refresh-btn"
+                    disabled={metadataBusy || !metadataUrlText.trim()}
+                    onClick={() => void onRefreshMetadata()}
+                  >
+                    {message(ADMIN_MSG.SSO_METADATA_REFRESH_BUTTON)}
+                  </button>
+                </>
+              )}
             </>
           )}
 
@@ -1039,6 +1238,9 @@ export const SsoIdpSection: React.FC = () => {
             type="button"
             data-testid="sso-idp-cancel"
             onClick={() => {
+              // Cancelling invalidates any in-flight metadata completion so it
+              // cannot reopen this editor when it resolves (#9219 Erlang BLOCK).
+              editorSeq.current += 1;
               setFormOpen(false);
               setFormErrors([]);
             }}

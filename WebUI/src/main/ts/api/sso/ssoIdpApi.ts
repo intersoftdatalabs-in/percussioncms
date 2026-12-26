@@ -17,9 +17,11 @@
 import { del, get, isApiError, post, put } from "../client";
 import { PATHS } from "../paths";
 import type {
+  SsoIdpCertificate,
   SsoIdpConfig,
   SsoIdpConfigTestResult,
   SsoJwksDiagnostics,
+  SsoSamlBinding,
 } from "./types";
 
 export class SsoIdpForbiddenError extends Error {
@@ -97,6 +99,10 @@ function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined;
 }
 
+function asSamlBinding(value: unknown): SsoSamlBinding | undefined {
+  return value === "post" || value === "redirect" ? value : undefined;
+}
+
 function asBoolean(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
@@ -127,6 +133,24 @@ function mapMapping(value: unknown): SsoIdpConfig["claimRoleMappings"] {
       externalValue: asString(rec.externalValue),
       roleName,
     });
+  }
+  return out;
+}
+
+function mapCertificates(value: unknown): SsoIdpCertificate[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const out: SsoIdpCertificate[] = [];
+  for (const item of value) {
+    const rec = asRecord(item) ?? asRecord(asRecord(item)?.SsoIdpCertificate);
+    if (!rec) {
+      continue;
+    }
+    const certificate = asString(rec.certificate);
+    if (certificate) {
+      out.push({ certificate, notAfter: asString(rec.notAfter) });
+    }
   }
   return out;
 }
@@ -163,8 +187,11 @@ function mapConfig(raw: unknown): SsoIdpConfig | null {
     scopes: asStringArray(rec.scopes),
     entityId: asString(rec.entityId),
     ssoServiceUrl: asString(rec.ssoServiceUrl),
+    ssoServiceBinding: asSamlBinding(rec.ssoServiceBinding),
     sloServiceUrl: asString(rec.sloServiceUrl),
+    sloServiceBinding: asSamlBinding(rec.sloServiceBinding),
     idpCertificate: asString(rec.idpCertificate),
+    idpCertificates: mapCertificates(rec.idpCertificates),
     signingCertificate: asString(rec.signingCertificate),
     signingPrivateKeyConfigured: asBoolean(rec.signingPrivateKeyConfigured),
     claimRoleMappings: mapMapping(rec.claimRoleMappings),
@@ -301,6 +328,32 @@ export async function fetchSsoJwksDiagnostics(
   }
 }
 
+/** Jackson/JAXB root for the metadata import request (#9193). */
+export const SSO_SAML_METADATA_IMPORT_ROOT = "SsoSamlMetadataImportRequest";
+
+/** Jackson/JAXB root for the metadata refresh request (#9193). */
+export const SSO_SAML_METADATA_REFRESH_ROOT = "SsoSamlMetadataRefreshRequest";
+
+/** POST /sso/idp-configs/{id}/metadata/import — XXE-hardened IdP metadata XML import (#9193). */
+export async function importSamlMetadata(
+  id: string,
+  metadataXml: string,
+): Promise<SsoIdpConfig> {
+  try {
+    const raw = await post<unknown>(
+      `${PATHS.ssoIdpConfig(id)}/metadata/import`,
+      { [SSO_SAML_METADATA_IMPORT_ROOT]: { metadataXml } },
+    );
+    const mapped = mapConfig(raw);
+    if (!mapped) {
+      throw new Error("SAML metadata import returned no configuration");
+    }
+    return mapped;
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
 /**
  * POST /sso/idp-configs/{id}/jwks/refresh — SSRF-safe manual JWKS refresh (#9192). The server
  * re-fetches only the stored provider's validated JWKS URI; no URL is ever sent by the browser.
@@ -309,6 +362,26 @@ export async function refreshSsoJwks(id: string): Promise<SsoJwksDiagnostics> {
   try {
     const raw = await post<unknown>(PATHS.ssoIdpJwksRefresh(id), {});
     return mapJwksDiagnostics(raw);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/** POST /sso/idp-configs/{id}/metadata/refresh — SSRF-safe metadata URL refresh (#9193). */
+export async function refreshSamlMetadata(
+  id: string,
+  metadataUrl: string,
+): Promise<SsoIdpConfig> {
+  try {
+    const raw = await post<unknown>(
+      `${PATHS.ssoIdpConfig(id)}/metadata/refresh`,
+      { [SSO_SAML_METADATA_REFRESH_ROOT]: { metadataUrl } },
+    );
+    const mapped = mapConfig(raw);
+    if (!mapped) {
+      throw new Error("SAML metadata refresh returned no configuration");
+    }
+    return mapped;
   } catch (err) {
     rethrowIfForbidden(err);
   }

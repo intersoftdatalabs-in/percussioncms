@@ -28,11 +28,13 @@ import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.percussion.rest.sso.ClaimRoleMapping;
+import com.percussion.rest.sso.SsoIdpCertificate;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoIdpConfigTestResult;
 import com.percussion.rest.sso.SsoJwksDiagnostics;
 import com.percussion.rest.sso.SsoLoginPolicy;
 import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.services.auth.sso.SsoSamlTestSupport;
 import jakarta.ws.rs.WebApplicationException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -979,5 +981,339 @@ class SsoIdpConfigAdaptorTest {
     assertEquals(1, discoveryCalls.get(), "diagnostics must reuse the remembered JWKS URI");
     assertEquals(List.of("kid-1"), after.getKeyIds());
     assertEquals(Boolean.TRUE, after.getCached());
+  }
+
+  private static String metadataXml(String... certBase64) {
+    StringBuilder keys = new StringBuilder();
+    for (String cert : certBase64) {
+      keys.append("<md:KeyDescriptor use=\"signing\"><ds:KeyInfo")
+          .append(" xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:X509Data>")
+          .append("<ds:X509Certificate>").append(cert).append("</ds:X509Certificate>")
+          .append("</ds:X509Data></ds:KeyInfo></md:KeyDescriptor>");
+    }
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        + "<md:EntityDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\""
+        + " entityID=\"https://idp.example.com/saml2\">"
+        + "<md:IdPSSODescriptor protocolSupportEnumeration=\"urn:oasis:names:tc:SAML:2.0:protocol\">"
+        + keys
+        + "<md:SingleLogoutService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\""
+        + " Location=\"https://idp.example.com/saml2/slo\"/>"
+        + "<md:SingleSignOnService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\""
+        + " Location=\"https://idp.example.com/saml2/sso\"/>"
+        + "</md:IdPSSODescriptor></md:EntityDescriptor>";
+  }
+
+  @Test
+  void additionalCertificatesRoundTripAndLegacyRegistryStillParses() throws Exception {
+    SsoIdpConfig body = samlBody();
+    body.setIdpCertificates(
+        List.of(new SsoIdpCertificate("MIICertStaged", null), new SsoIdpCertificate("MIICertStaged", null)));
+    SsoIdpConfig stored = adaptor.saveConfig("adfs", body);
+
+    assertEquals(1, stored.getIdpCertificates().size(), "duplicates must be deduplicated");
+    assertEquals("MIICertStaged", stored.getIdpCertificates().get(0).getCertificate());
+    assertEquals(List.of("MIICertIdp", "MIICertStaged"), stored.effectiveIdpCertificates());
+    String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertTrue(fileText.contains("\"idpCertificates\""), fileText);
+
+    // Legacy registry entries written before #9193 carry no idpCertificates array.
+    String legacy =
+        "{\"providers\":{\"adfs\":{\"displayName\":\"adfs\",\"type\":\"SAML\","
+            + "\"enabled\":true,\"policy\":\"HYBRID\",\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\",\"idpCertificate\":\"MIICertIdp\"}}}";
+    var parsed = SsoIdpConfigAdaptor.parseRegistryText(legacy);
+    assertEquals(List.of("MIICertIdp"), parsed.get("adfs").effectiveIdpCertificates());
+  }
+
+  @Test
+  void metadataImportPopulatesEntityUrlsAndCertificates() throws Exception {
+    adaptor.saveConfig("adfs", samlBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    var staged = SsoSamlTestSupport.newKeyMaterial();
+
+    SsoIdpConfig updated =
+        adaptor.importSamlMetadata(
+            "adfs", metadataXml(key.certificateBase64(), staged.certificateBase64()));
+
+    assertEquals("https://idp.example.com/saml2", updated.getEntityId());
+    assertEquals("https://idp.example.com/saml2/sso", updated.getSsoServiceUrl());
+    assertEquals("post", updated.getSsoServiceBinding());
+    assertEquals("https://idp.example.com/saml2/slo", updated.getSloServiceUrl());
+    assertEquals("post", updated.getSloServiceBinding());
+    assertEquals(key.certificateBase64(), updated.getIdpCertificate());
+    assertEquals(1, updated.getIdpCertificates().size());
+    assertEquals(staged.certificateBase64(), updated.getIdpCertificates().get(0).getCertificate());
+    assertTrue(updated.getIdpCertificates().get(0).getNotAfter() != null);
+    assertEquals(updated.getEntityId(), adaptor.getConfig("adfs").getEntityId());
+  }
+
+  @Test
+  void metadataImportRecordsBindingOfSelectedEndpointWhenLocationsDiffer() throws Exception {
+    // #9219 follow-up: POST and Redirect Locations differ per service. SSO selection prefers
+    // POST, SLO selection prefers Redirect, and the binding of the stored Location is recorded
+    // so sign-in/out uses that endpoint with its own binding instead of discarding it.
+    adaptor.saveConfig("adfs", samlBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    String xml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            + "<md:EntityDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\""
+            + " entityID=\"https://idp.example.com/saml2\">"
+            + "<md:IdPSSODescriptor protocolSupportEnumeration=\"urn:oasis:names:tc:SAML:2.0:protocol\">"
+            + "<md:KeyDescriptor use=\"signing\"><ds:KeyInfo"
+            + " xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:X509Data>"
+            + "<ds:X509Certificate>" + key.certificateBase64() + "</ds:X509Certificate>"
+            + "</ds:X509Data></ds:KeyInfo></md:KeyDescriptor>"
+            + "<md:SingleLogoutService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\""
+            + " Location=\"https://idp.example.com/saml2/slo-post\"/>"
+            + "<md:SingleLogoutService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect\""
+            + " Location=\"https://idp.example.com/saml2/slo-redirect\"/>"
+            + "<md:SingleSignOnService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect\""
+            + " Location=\"https://idp.example.com/saml2/sso-redirect\"/>"
+            + "<md:SingleSignOnService Binding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\""
+            + " Location=\"https://idp.example.com/saml2/sso-post\"/>"
+            + "</md:IdPSSODescriptor></md:EntityDescriptor>";
+
+    SsoIdpConfig updated = adaptor.importSamlMetadata("adfs", xml);
+
+    assertEquals("https://idp.example.com/saml2/sso-post", updated.getSsoServiceUrl());
+    assertEquals("post", updated.getSsoServiceBinding());
+    assertEquals("https://idp.example.com/saml2/slo-redirect", updated.getSloServiceUrl());
+    assertEquals("redirect", updated.getSloServiceBinding());
+    // Bindings survive the registry round-trip (written JSON, read back).
+    SsoIdpConfig stored = adaptor.getConfig("adfs");
+    assertEquals("post", stored.getSsoServiceBinding());
+    assertEquals("redirect", stored.getSloServiceBinding());
+  }
+
+  private static String metadataXmlWithServices(
+      String certBase64, String sloElements, String ssoElements) {
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        + "<md:EntityDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\""
+        + " entityID=\"https://idp.example.com/saml2\">"
+        + "<md:IdPSSODescriptor protocolSupportEnumeration=\"urn:oasis:names:tc:SAML:2.0:protocol\">"
+        + "<md:KeyDescriptor use=\"signing\"><ds:KeyInfo"
+        + " xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:X509Data>"
+        + "<ds:X509Certificate>" + certBase64 + "</ds:X509Certificate>"
+        + "</ds:X509Data></ds:KeyInfo></md:KeyDescriptor>"
+        + sloElements
+        + ssoElements
+        + "</md:IdPSSODescriptor></md:EntityDescriptor>";
+  }
+
+  private static String serviceElement(String localName, String binding, String location) {
+    return "<md:" + localName + " Binding=\"" + binding + "\" Location=\"" + location + "\"/>";
+  }
+
+  @Test
+  void metadataImportRejectsSoapOnlySsoEndpoint() throws Exception {
+    // #9219 round 2: the SP can only send HTTP-POST/HTTP-Redirect. A SOAP-only SSO endpoint
+    // must be rejected at import instead of stored with a null binding and then used as
+    // HTTP-Redirect; the previously stored provider stays untouched.
+    adaptor.saveConfig("adfs", samlBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    String soapSso =
+        serviceElement(
+            "SingleSignOnService",
+            "urn:oasis:names:tc:SAML:2.0:bindings:SOAP",
+            "https://idp.example.com/saml2/sso-soap");
+
+    IllegalArgumentException rejected =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                adaptor.importSamlMetadata(
+                    "adfs", metadataXmlWithServices(key.certificateBase64(), "", soapSso)));
+    assertTrue(rejected.getMessage().contains("SingleSignOnService"), rejected.getMessage());
+    assertTrue(rejected.getMessage().contains("HTTP-POST"), rejected.getMessage());
+
+    SsoIdpConfig stored = adaptor.getConfig("adfs");
+    assertEquals("https://idp.example.com/saml", stored.getEntityId());
+    assertEquals("https://idp.example.com/saml/sso", stored.getSsoServiceUrl());
+    assertNull(stored.getSsoServiceBinding());
+  }
+
+  @Test
+  void metadataImportOmitsSoapOnlySloEndpoint() throws Exception {
+    // #9219 round 2: SLO is optional. A SOAP-only SLO endpoint is omitted (local-only logout)
+    // rather than stored with a null binding that login/logout would treat as HTTP-Redirect.
+    adaptor.saveConfig("adfs", samlBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    String soapSlo =
+        serviceElement(
+            "SingleLogoutService",
+            "urn:oasis:names:tc:SAML:2.0:bindings:SOAP",
+            "https://idp.example.com/saml2/slo-soap");
+    String postSso =
+        serviceElement(
+            "SingleSignOnService",
+            "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST",
+            "https://idp.example.com/saml2/sso-post");
+
+    SsoIdpConfig updated =
+        adaptor.importSamlMetadata(
+            "adfs", metadataXmlWithServices(key.certificateBase64(), soapSlo, postSso));
+
+    assertEquals("https://idp.example.com/saml2/sso-post", updated.getSsoServiceUrl());
+    assertEquals("post", updated.getSsoServiceBinding());
+    assertNull(updated.getSloServiceUrl());
+    assertNull(updated.getSloServiceBinding());
+    SsoIdpConfig stored = adaptor.getConfig("adfs");
+    assertNull(stored.getSloServiceUrl());
+    assertNull(stored.getSloServiceBinding());
+  }
+
+  @Test
+  void metadataImportSkipsUnsupportedBindingsAndKeepsSupportedPreference() throws Exception {
+    // #9219 round 2: unsupported bindings listed first are skipped; POST/Redirect preference
+    // for the supported endpoints is unchanged (SSO POST, SLO Redirect).
+    adaptor.saveConfig("adfs", samlBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    String sloElements =
+        serviceElement(
+            "SingleLogoutService",
+            "urn:oasis:names:tc:SAML:2.0:bindings:SOAP",
+            "https://idp.example.com/saml2/slo-soap")
+            + serviceElement(
+                "SingleLogoutService",
+                "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST",
+                "https://idp.example.com/saml2/slo-post")
+            + serviceElement(
+                "SingleLogoutService",
+                "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect",
+                "https://idp.example.com/saml2/slo-redirect");
+    String ssoElements =
+        serviceElement(
+            "SingleSignOnService",
+            "urn:oasis:names:tc:SAML:2.0:bindings:SOAP",
+            "https://idp.example.com/saml2/sso-soap")
+            + serviceElement(
+                "SingleSignOnService",
+                "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect",
+                "https://idp.example.com/saml2/sso-redirect")
+            + serviceElement(
+                "SingleSignOnService",
+                "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST",
+                "https://idp.example.com/saml2/sso-post");
+
+    SsoIdpConfig updated =
+        adaptor.importSamlMetadata(
+            "adfs", metadataXmlWithServices(key.certificateBase64(), sloElements, ssoElements));
+
+    assertEquals("https://idp.example.com/saml2/sso-post", updated.getSsoServiceUrl());
+    assertEquals("post", updated.getSsoServiceBinding());
+    assertEquals("https://idp.example.com/saml2/slo-redirect", updated.getSloServiceUrl());
+    assertEquals("redirect", updated.getSloServiceBinding());
+  }
+
+  @Test
+  void samlBindingFieldsNormalizeOnSaveAndRejectUnknownBindings() {
+    SsoIdpConfig body = samlBody();
+    body.setSloServiceUrl("https://idp.example.com/saml/slo");
+    body.setSsoServiceBinding("urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST");
+    body.setSloServiceBinding("REDIRECT");
+    SsoIdpConfig stored = adaptor.saveConfig("adfs", body);
+    assertEquals("post", stored.getSsoServiceBinding());
+    assertEquals("redirect", stored.getSloServiceBinding());
+
+    SsoIdpConfig invalid = samlBody();
+    invalid.setSsoServiceBinding("soap");
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", invalid));
+  }
+
+  @Test
+  void samlBindingWithoutUrlIsTreatedAsAbsentOnSave() {
+    // #9219 round 3: clearing the optional SLO URL (stale binding still supplied) must be
+    // accepted and drop the binding, so the endpoint can be removed through the UI/API.
+    SsoIdpConfig body = samlBody();
+    body.setSsoServiceBinding("post");
+    body.setSloServiceBinding("post");
+    SsoIdpConfig stored = adaptor.saveConfig("adfs", body);
+    assertEquals("post", stored.getSsoServiceBinding());
+    assertNull(stored.getSloServiceUrl());
+    assertNull(stored.getSloServiceBinding());
+    assertEquals(Boolean.TRUE, adaptor.testConfig("adfs").getValid());
+
+    // An unsupported binding value is still rejected, with or without its URL.
+    SsoIdpConfig invalidWithoutUrl = samlBody();
+    invalidWithoutUrl.setSloServiceBinding("soap");
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", invalidWithoutUrl));
+    SsoIdpConfig invalidWithUrl = samlBody();
+    invalidWithUrl.setSloServiceUrl("https://idp.example.com/saml/slo");
+    invalidWithUrl.setSloServiceBinding("soap");
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", invalidWithUrl));
+
+    // A blank (required) SSO URL is still rejected for the missing URL itself.
+    SsoIdpConfig noSsoUrl = samlBody();
+    noSsoUrl.setSsoServiceUrl(null);
+    noSsoUrl.setSsoServiceBinding("post");
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", noSsoUrl));
+    assertTrue(ex.getMessage().contains("ssoServiceUrl"), ex.getMessage());
+  }
+
+  @Test
+  void metadataImportRejectsXxeInvalidDocumentsAndWrongProviderType() throws Exception {
+    adaptor.saveConfig("adfs", samlBody());
+    adaptor.saveConfig("okta", oidcBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+
+    String xxe =
+        "<?xml version=\"1.0\"?><!DOCTYPE md:EntityDescriptor [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>"
+            + metadataXml(key.certificateBase64());
+    IllegalArgumentException xxeEx =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.importSamlMetadata("adfs", xxe));
+    assertTrue(xxeEx.getMessage().contains("XXE"), xxeEx.getMessage());
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.importSamlMetadata("adfs", metadataXml("not-a-certificate")));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.importSamlMetadata("okta", metadataXml(key.certificateBase64())));
+    WebApplicationException missing =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.importSamlMetadata("missing", metadataXml(key.certificateBase64())));
+    assertEquals(404, missing.getResponse().getStatus());
+  }
+
+  @Test
+  void metadataRefreshFetchesAppliesAndRejectsUnsafeTargets() throws Exception {
+    adaptor.saveConfig("adfs", samlBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    String xml = metadataXml(key.certificateBase64());
+    SsoIdpConfigAdaptor fetching =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            (url, accept) ->
+                new SsoLiveIdpProbe.FetchOutcome(
+                    200, xml.getBytes(StandardCharsets.UTF_8)));
+
+    SsoIdpConfig updated = fetching.refreshSamlMetadata("adfs", "https://idp.example.com/metadata.xml");
+    assertEquals("https://idp.example.com/saml2", updated.getEntityId());
+    assertEquals(key.certificateBase64(), updated.getIdpCertificate());
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> fetching.refreshSamlMetadata("adfs", "http://idp.example.com/metadata.xml"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> fetching.refreshSamlMetadata("adfs", "https://user:pw@idp.example.com/metadata.xml"));
+
+    SsoIdpConfigAdaptor redirecting =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            (url, accept) -> new SsoLiveIdpProbe.FetchOutcome(302, new byte[0]));
+    WebApplicationException redirect =
+        assertThrows(
+            WebApplicationException.class,
+            () -> redirecting.refreshSamlMetadata("adfs", "https://idp.example.com/metadata.xml"));
+    assertEquals(502, redirect.getResponse().getStatus());
   }
 }
