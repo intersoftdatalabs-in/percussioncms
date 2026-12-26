@@ -1667,6 +1667,13 @@ export function EditorHost({
    * item change in the load effect below.
    */
   const pageTemplatePreserveRef = useRef(false);
+  /**
+   * Item the author's latest template selection was made for (#9212 Codex
+   * P2 round 6): the template effect also preserves a selection that only
+   * became dirty while its async fallback lookup was pending, but never
+   * across an item switch (the ref still names the previous item then).
+   */
+  const pageTemplateChoiceItemRef = useRef<string | null>(null);
   const loadTemplatesRef = useRef(loadTemplates);
   loadTemplatesRef.current = loadTemplates;
   const loadItemLocationRef = useRef(loadItemLocation);
@@ -2630,6 +2637,19 @@ export function EditorHost({
     if (loadedAllowedTemplates == null) {
       return;
     }
+    // Preserve an unsaved selection made before the payload swap (flag) or
+    // while this effect's async lookup was pending (settle-time dirty check
+    // scoped to this item via the choice ref, #9212 Codex P2 round 6).
+    const preserveTemplateSelection = (): boolean => {
+      const snap = guardStateRef.current;
+      const dirtyNow = snap.pageTemplateId !== snap.pageTemplateBaseline;
+      const chosenForThisItem =
+        pageTemplateChoiceItemRef.current ===
+        (contentId != null ? String(contentId) : null);
+      return (
+        pageTemplatePreserveRef.current || (dirtyNow && chosenForThisItem)
+      );
+    };
     const fromType = templatesFromContentType(loadedAllowedTemplates);
     if (fromType.length > 0) {
       const selected = resolvePageTemplateSelection(
@@ -2637,7 +2657,7 @@ export function EditorHost({
         fromType,
       );
       setPageTemplateChoices(fromType);
-      if (pageTemplatePreserveRef.current) {
+      if (preserveTemplateSelection()) {
         // Post-schedule refresh (#9212): keep the author's unsaved template
         // choice, rebase only the baseline onto the server selection.
         pageTemplatePreserveRef.current = false;
@@ -2658,7 +2678,7 @@ export function EditorHost({
         folder = "";
       }
       if (!folder.trim()) {
-        if (!cancelled && pageTemplatePreserveRef.current) {
+        if (!cancelled && preserveTemplateSelection()) {
           // Post-schedule refresh (#9212 Codex P2 round 4): a failed/empty
           // fallback lookup after the payload swap must not discard the
           // preserved unsaved choice, its choices, or its baseline.
@@ -2680,7 +2700,7 @@ export function EditorHost({
           choices,
         );
         setPageTemplateChoices(choices);
-        if (pageTemplatePreserveRef.current) {
+        if (preserveTemplateSelection()) {
           pageTemplatePreserveRef.current = false;
           setPageTemplateBaseline(selected);
         } else {
@@ -2688,7 +2708,7 @@ export function EditorHost({
           setPageTemplateBaseline(selected);
         }
       } catch {
-        if (!cancelled && pageTemplatePreserveRef.current) {
+        if (!cancelled && preserveTemplateSelection()) {
           // Same preserve rule as the empty-folder branch above (#9212
           // Codex P2 round 4): keep choices/selection/baseline untouched.
           pageTemplatePreserveRef.current = false;
@@ -7395,7 +7415,15 @@ export function EditorHost({
   }
 
   async function handleCheckout(): Promise<void> {
-    if (contentId == null || !canUseEditorCheckoutActions(mode)) {
+    // Lock actions serialize with the post-schedule refresh (#9212 Codex
+    // P2 round 6): a check-out/check-in landing mid-refresh would be
+    // overwritten (or undo the author's lock action) when the refresh's
+    // re-check-out continuation applies its older lock information.
+    if (
+      contentId == null ||
+      !canUseEditorCheckoutActions(mode) ||
+      postScheduleRefreshBusy
+    ) {
       return;
     }
     setLockBusy(true);
@@ -7436,7 +7464,7 @@ export function EditorHost({
   }
 
   async function handleCheckin(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || postScheduleRefreshBusy) {
       return;
     }
     const missing = requiredErrorsForDraft();
@@ -7458,7 +7486,7 @@ export function EditorHost({
   }
 
   async function confirmCheckin(): Promise<void> {
-    if (contentId == null) {
+    if (contentId == null || postScheduleRefreshBusy) {
       return;
     }
     const comment = checkinComment.trim();
@@ -7513,6 +7541,7 @@ export function EditorHost({
     const owner = (restLockUser || lockUser || payload?.checkoutUser || "").trim();
     if (
       contentId == null ||
+      postScheduleRefreshBusy ||
       !canForceCheckInFromEditor(mode, owner, sessionUser)
     ) {
       return;
@@ -8060,7 +8089,11 @@ export function EditorHost({
               disabled={
                 !canEdit || saving || loading || pageTemplateChoices.length < 2
               }
-              onChange={(e) => setPageTemplateId(e.target.value)}
+              onChange={(e) => {
+                pageTemplateChoiceItemRef.current =
+                  contentId != null ? String(contentId) : null;
+                setPageTemplateId(e.target.value);
+              }}
             >
               {pageTemplateChoices.map((choice) => (
                 <option key={choice.id} value={choice.id}>
@@ -8617,7 +8650,9 @@ export function EditorHost({
               type="button"
               className={styles.button}
               data-testid="editor-checkout"
-              disabled={lockBusy || loading || payload == null}
+              disabled={
+                lockBusy || loading || payload == null || postScheduleRefreshBusy
+              }
               onClick={() => void handleCheckout()}
             >
               {message(EDITOR_MSG.CHECKOUT_ACTION)}
@@ -8628,7 +8663,9 @@ export function EditorHost({
               type="button"
               className={styles.button}
               data-testid="editor-force-checkin"
-              disabled={lockBusy || loading || payload == null}
+              disabled={
+                lockBusy || loading || payload == null || postScheduleRefreshBusy
+              }
               onClick={() => void handleForceCheckin()}
             >
               {message(EDITOR_MSG.FORCE_CHECKIN)}
@@ -8639,7 +8676,9 @@ export function EditorHost({
               type="button"
               className={styles.button}
               data-testid="editor-checkin"
-              disabled={lockBusy || loading || payload == null}
+              disabled={
+                lockBusy || loading || payload == null || postScheduleRefreshBusy
+              }
               onClick={() => void handleCheckin()}
             >
               {message(EDITOR_MSG.CHECKIN)}

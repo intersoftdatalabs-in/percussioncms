@@ -851,6 +851,11 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
       (screen.getByTestId("editor-workflow-trigger-Approve") as HTMLButtonElement)
         .disabled,
     ).toBe(true);
+    // Lock actions serialize with the refresh too: a check-in landing now
+    // would be undone by the refresh's re-check-out continuation.
+    expect(
+      (screen.getByTestId("editor-checkin") as HTMLButtonElement).disabled,
+    ).toBe(true);
 
     await act(async () => {
       pendingStates[0]?.({ stateName: "Live", transitionTriggers: ["Approve"] });
@@ -872,5 +877,77 @@ describe("EditorHost post-schedule refresh (#9212)", () => {
           .disabled,
       ).toBe(false);
     });
+    expect(
+      (screen.getByTestId("editor-checkin") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("preserves a template choice made while the fallback lookup is pending", async () => {
+    const { loadScheduleDates, saveScheduleDates } = statefulSchedule();
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(loadedFields)
+      .mockResolvedValue(refreshedFields);
+    let resolveLookup: ((value: { id: string; name: string }[]) => void) | null =
+      null;
+    let templatesCalls = 0;
+    const loadTemplates = vi.fn(() => {
+      templatesCalls += 1;
+      if (templatesCalls === 1) {
+        return Promise.resolve([
+          { id: "t1", name: "t1" },
+          { id: "t2", name: "t2" },
+        ]);
+      }
+      return new Promise<{ id: string; name: string }[]>((resolve) => {
+        resolveLookup = resolve;
+      });
+    });
+    renderHost({
+      loadScheduleDates,
+      saveScheduleDates,
+      loadFields,
+      loadTransitions: vi
+        .fn()
+        .mockResolvedValue({ stateName: "Draft", transitionTriggers: [] }),
+      loadType: vi.fn().mockResolvedValue({
+        fields: [
+          { name: "sys_title", label: "Title", readOnly: false },
+          { name: "displaytitle", label: "Display title", readOnly: false },
+        ],
+      }),
+      loadItemLocation: vi.fn().mockResolvedValue({ path: "//Folders/Lab/Home" }),
+      loadTemplates,
+    });
+    await openForm();
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-page-template") as HTMLSelectElement).value,
+      ).toBe("t1");
+    });
+
+    // Scheduling swaps the payload, retriggering the fallback lookup; the
+    // selection is still clean at that snapshot.
+    await setScheduleViaDialog();
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-schedule-done")).toBeTruthy();
+      expect(loadTemplates).toHaveBeenCalledTimes(2);
+    });
+
+    // Edit during the pending lookup, then let it settle: settle-time
+    // dirty state (scoped to this item) must win over the server value.
+    fireEvent.change(screen.getByTestId("editor-page-template"), {
+      target: { value: "t2" },
+    });
+    await act(async () => {
+      resolveLookup?.([
+        { id: "t1", name: "t1" },
+        { id: "t2", name: "t2" },
+      ]);
+      await Promise.resolve();
+    });
+    expect(
+      (screen.getByTestId("editor-page-template") as HTMLSelectElement).value,
+    ).toBe("t2");
   });
 });
