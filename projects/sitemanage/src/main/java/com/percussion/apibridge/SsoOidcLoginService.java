@@ -150,6 +150,7 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
   private final transient SsoIdpConfigAdaptor configAdaptor;
   private final transient SsoRoleDirectory directory;
   private transient IPSSsoAccountLinkService accountLinkService;
+  private transient SsoOidcJwksCache jwksCache;
   private final transient HttpClient httpClient;
   private final transient Duration responseReadTimeout;
 
@@ -182,12 +183,22 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     this.configAdaptor = configAdaptor;
     this.directory = directory;
     this.httpClient = httpClient != null ? httpClient : defaultHttpClient();
+    this.jwksCache = new SsoOidcJwksCache();
     this.responseReadTimeout =
         (responseReadTimeout == null
                 || responseReadTimeout.isZero()
                 || responseReadTimeout.isNegative())
             ? REQUEST_TIMEOUT
             : responseReadTimeout;
+  }
+
+  /**
+   * Shared JWKS cache (#9192), injected by Spring so login validation, back-channel logout, and
+   * the Admin JWKS diagnostics share one cache; {@code null} keeps an isolated instance.
+   */
+  @Autowired(required = false)
+  public void setJwksCache(SsoOidcJwksCache jwksCache) {
+    this.jwksCache = jwksCache != null ? jwksCache : new SsoOidcJwksCache();
   }
 
   static HttpClient defaultHttpClient() {
@@ -694,21 +705,6 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     }
   }
 
-  private JWKSet fetchJwks(String jwksUri) throws PSSsoLoginException {
-    try {
-      JsonNode doc = fetchJson(jwksUri, ErrorCode.JWKS_FAILED);
-      return JWKSet.parse(doc.toString());
-    } catch (ParseException e) {
-      throw new PSSsoLoginException(
-          ErrorCode.JWKS_FAILED, "Identity provider JWKS could not be parsed", e);
-    } catch (PSSsoLoginException e) {
-      throw e;
-    } catch (RuntimeException e) {
-      throw new PSSsoLoginException(
-          ErrorCode.JWKS_FAILED, "Identity provider JWKS could not be parsed", e);
-    }
-  }
-
   private JsonNode fetchJson(String url, ErrorCode failureCode) throws PSSsoLoginException {
     HttpRequest request =
         HttpRequest.newBuilder(URI.create(url))
@@ -854,11 +850,8 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       throw new PSSsoLoginException(
           ErrorCode.INVALID_SIGNATURE, "ID token signing algorithm is not allowed");
     }
-    JWKSet jwks = fetchJwks(meta.jwksUri());
-    if (!verifySignature(jwt, algorithm, jwks, header.getKeyID())) {
-      throw new PSSsoLoginException(
-          ErrorCode.INVALID_SIGNATURE, "ID token signature could not be verified");
-    }
+    rememberProviderJwksUri(cfg, meta);
+    verifyIdTokenSignature(jwt, algorithm, header, meta.jwksUri());
 
     JWTClaimsSet claims;
     try {
@@ -901,6 +894,39 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
           ErrorCode.INVALID_NONCE, "ID token nonce does not match the pending login");
     }
     return claims;
+  }
+
+  /** Remember the resolved JWKS URI for this provider so Admin diagnostics stay cache-only. */
+  private void rememberProviderJwksUri(SsoIdpConfig cfg, OidcMetadata meta) {
+    String providerKey = StringUtils.trimToNull(cfg.getId());
+    if (providerKey != null) {
+      jwksCache.rememberProviderJwksUri(providerKey, meta.jwksUri());
+    }
+  }
+
+  /**
+   * Verify the ID token signature against the cached JWKS, retrying once after a throttled forced
+   * refresh when the cached keys cannot verify it (signing-key rotation, #9192). Records the
+   * outcome in the JWKS diagnostics and fails closed with {@link ErrorCode#INVALID_SIGNATURE}.
+   */
+  private void verifyIdTokenSignature(
+      SignedJWT jwt, JWSAlgorithm algorithm, JWSHeader header, String jwksUri)
+      throws PSSsoLoginException {
+    JWKSet jwks = jwksCache.getJwks(jwksUri);
+    String keyId = header.getKeyID();
+    boolean verified = verifySignature(jwt, algorithm, jwks, keyId);
+    if (!verified) {
+      JWKSet refreshed = jwksCache.refreshForRotation(jwksUri);
+      if (refreshed != null && refreshed != jwks) {
+        verified = verifySignature(jwt, algorithm, refreshed, keyId);
+      }
+    }
+    if (!verified) {
+      jwksCache.recordSignatureFailure(jwksUri, "ID token signature could not be verified");
+      throw new PSSsoLoginException(
+          ErrorCode.INVALID_SIGNATURE, "ID token signature could not be verified");
+    }
+    jwksCache.recordSignatureSuccess(jwksUri);
   }
 
   private static boolean verifySignature(
@@ -1040,7 +1066,9 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     if (linkedUserName == null && emailVerified) {
       maybeAutoLink(cfg, subject, userName);
     }
-    return new PSSsoLoginResult(userName, finalRoles, subject, idToken);
+    // OIDC sid (#9192): identifies the IdP session for back-channel logout matching; optional.
+    String sessionId = StringUtils.trimToNull(claimAsString(claims, "sid"));
+    return new PSSsoLoginResult(userName, finalRoles, subject, idToken, sessionId);
   }
 
   private static String usableSubject(JWTClaimsSet claims) {

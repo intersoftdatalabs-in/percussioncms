@@ -91,4 +91,39 @@ public interface ISsoIdpConfigAdaptor {
     }
     return result;
   }
+
+  /**
+   * Cached OIDC JWKS diagnostics for one stored provider (#9192, parent #8977). Admin-only. The
+   * outcome reflects the in-memory JWKS cache only — no IdP network call is made — so it reports
+   * the cached {@code kid}s, last fetch time, next refresh time, and any last fetch or
+   * signature-verification error.
+   *
+   * <p>The default implementation returns {@code null} so existing test stubs keep compiling; the
+   * sitemanage production adaptor overrides this method.
+   *
+   * @param id provider id
+   * @return diagnostics, or {@code null} when no provider with that id is stored
+   * @throws IllegalArgumentException non-OIDC provider or invalid id (HTTP 400)
+   */
+  default SsoJwksDiagnostics getJwksDiagnostics(String id) {
+    return null;
+  }
+
+  /**
+   * Manual SSRF-safe refresh of the OIDC JWKS cache for one stored provider (#9192). The server
+   * re-fetches only the stored provider's validated JWKS URI (https, or loopback http for mock
+   * IdPs; redirects never followed; bounded timeouts and response size; no credentials sent; no
+   * response body or secret echoed) and returns the refreshed diagnostics. Admin-only.
+   *
+   * <p>The default implementation returns {@code null} so existing test stubs keep compiling; the
+   * sitemanage production adaptor overrides this method.
+   *
+   * @param id provider id
+   * @return refreshed diagnostics (with {@code lastError} set when the refresh failed), or {@code
+   *     null} when no provider with that id is stored
+   * @throws IllegalArgumentException non-OIDC provider or invalid id (HTTP 400)
+   */
+  default SsoJwksDiagnostics refreshJwks(String id) {
+    return null;
+  }
 }

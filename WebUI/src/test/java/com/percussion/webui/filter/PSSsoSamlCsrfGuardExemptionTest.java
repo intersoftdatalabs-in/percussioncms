@@ -105,6 +105,33 @@ public class PSSsoSamlCsrfGuardExemptionTest {
   }
 
   @Test
+  public void shippedRulesExemptOidcBackChannelLogoutButProtectOrdinaryAuthPosts() {
+    CsrfValidator validator = new CsrfValidator();
+
+    assertFalse(
+        "OIDC back-channel logout POST must be exempt from CSRFGuard (#9192)",
+        validator
+            .isProtectedPage("/Rhythmyx/auth/sso/corp/backchannel-logout")
+            .isProtected());
+    assertTrue(
+        "other OIDC auth POST routes must remain protected",
+        validator.isProtectedPage("/Rhythmyx/auth/sso/corp/login").isProtected());
+  }
+
+  @Test
+  public void filterChainAllowsTokenlessOidcBackChannelLogoutPost() throws Exception {
+    CsrfGuardFilter filter = new CsrfGuardFilter();
+    filter.init(new MockFilterConfig());
+
+    AtomicBoolean passed = new AtomicBoolean(false);
+    filter.doFilter(
+        postRequest("/Rhythmyx/auth/sso/corp/backchannel-logout"),
+        new MockHttpServletResponse(),
+        (req, res) -> passed.set(true));
+    assertTrue("tokenless OIDC back-channel logout POST must reach the servlet", passed.get());
+  }
+
+  @Test
   public void filterChainAllowsTokenlessSamlAcsPostButBlocksOrdinaryPost() throws Exception {
     CsrfGuardFilter filter = new CsrfGuardFilter();
     filter.init(new MockFilterConfig());

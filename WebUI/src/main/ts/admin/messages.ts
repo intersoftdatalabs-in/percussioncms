@@ -554,6 +554,19 @@ export const ADMIN_MSG = {
   SSO_TEST_LIVE: "perc.ui.admin.sso@Test Live",
   SSO_TEST_LIVE_TITLE: "perc.ui.admin.sso@Live Connectivity Test",
   SSO_METADATA_DOWNLOAD: "perc.ui.admin.sso@Download SP Metadata",
+  /** OIDC back-channel logout endpoint and JWKS rotation diagnostics (#9192). */
+  SSO_JWKS_ACTION: "perc.ui.admin.sso@JWKS Diagnostics",
+  SSO_JWKS_BACKCHANNEL_LABEL: "perc.ui.admin.sso@Back-channel logout endpoint",
+  SSO_JWKS_COPY: "perc.ui.admin.sso@Copy",
+  SSO_JWKS_COPIED: "perc.ui.admin.sso@Copied",
+  SSO_JWKS_KIDS_LABEL: "perc.ui.admin.sso@Cached signing keys (kid)",
+  SSO_JWKS_NO_KIDS: "perc.ui.admin.sso@No signing keys are cached yet.",
+  SSO_JWKS_LAST_FETCH: "perc.ui.admin.sso@Last fetched",
+  SSO_JWKS_NEXT_REFRESH: "perc.ui.admin.sso@Next refresh",
+  SSO_JWKS_LAST_ERROR: "perc.ui.admin.sso@Last JWKS error",
+  SSO_JWKS_LAST_SIGNATURE_ERROR: "perc.ui.admin.sso@Last signature error",
+  SSO_JWKS_REFRESH: "perc.ui.admin.sso@Refresh JWKS",
+  SSO_JWKS_NOT_FETCHED: "perc.ui.admin.sso@JWKS has not been fetched yet.",
 
   /** SCIM 2.0 provisioning panel (#9124, parent #8977) */
   SCIM_TITLE: "perc.ui.admin.scim@SCIM Provisioning",

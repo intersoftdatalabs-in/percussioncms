@@ -29,6 +29,8 @@ vi.mock("../../../main/ts/api/sso/ssoIdpApi", async () => {
   return {
     ...actual,
     fetchSsoIdpConfigs: vi.fn(),
+    fetchSsoJwksDiagnostics: vi.fn(),
+    refreshSsoJwks: vi.fn(),
     saveSsoIdpConfig: vi.fn(),
     deleteSsoIdpConfig: vi.fn(),
     testSsoIdpConfig: vi.fn(),
@@ -79,6 +81,31 @@ describe("SsoIdpSection", () => {
         "Configuration is complete. Live sign-in handshake is not attempted here.",
         "Live check: OIDC discovery document reachable at https://idp.example.com; issuer matches the configuration.",
       ],
+    });
+    vi.mocked(api.fetchSsoJwksDiagnostics).mockResolvedValue({
+      id: "okta",
+      type: "OIDC",
+      jwksUri: "https://idp.example.com/jwks",
+      cached: true,
+      keyIds: ["kid-1", "kid-2"],
+      keyCount: 2,
+      lastFetchAt: "2026-12-26T12:00:00Z",
+      nextRefreshAt: "2026-12-26T12:05:00Z",
+      valid: true,
+      messages: ["JWKS cache is healthy."],
+    });
+    vi.mocked(api.refreshSsoJwks).mockResolvedValue({
+      id: "okta",
+      type: "OIDC",
+      jwksUri: "https://idp.example.com/jwks",
+      cached: true,
+      keyIds: ["kid-2"],
+      keyCount: 1,
+      lastFetchAt: "2026-12-26T12:06:00Z",
+      nextRefreshAt: "2026-12-26T12:11:00Z",
+      lastRotationAt: "2026-12-26T12:06:00Z",
+      valid: true,
+      messages: ["JWKS refreshed from the stored provider endpoint."],
     });
   });
 
@@ -429,5 +456,227 @@ describe("SsoIdpSection", () => {
 
     expect(await screen.findByTestId("sso-idp-empty")).toBeDefined();
     expect(screen.queryByTestId("sso-idp-list")).toBeNull();
+  });
+
+  it("opens JWKS diagnostics with the back-channel logout endpoint and cached kids (#9192)", async () => {
+    render(<SsoIdpSection />);
+
+    fireEvent.click(await screen.findByTestId("sso-idp-jwks-okta"));
+
+    const panel = await screen.findByTestId("sso-idp-jwks-panel");
+    expect(panel.textContent).toContain("JWKS Diagnostics");
+    const backChannel = screen.getByTestId("sso-idp-backchannel-url") as HTMLInputElement;
+    expect(backChannel.value).toContain("/auth/sso/okta/backchannel-logout");
+    const details = await screen.findByTestId("sso-idp-jwks-details");
+    expect(details.textContent).toContain("Cached signing keys (kid)");
+    expect(screen.getByTestId("sso-idp-jwks-kids").textContent).toContain("kid-1");
+    expect(screen.getByTestId("sso-idp-jwks-kids").textContent).toContain("kid-2");
+    expect(screen.getByTestId("sso-idp-jwks-last-fetch").textContent).toContain(
+      "2026-12-26T12:00:00Z",
+    );
+    expect(screen.getByTestId("sso-idp-jwks-next-refresh").textContent).toContain(
+      "2026-12-26T12:05:00Z",
+    );
+    expect(details.textContent).toContain("JWKS cache is healthy.");
+    expect(api.fetchSsoJwksDiagnostics).toHaveBeenCalledWith("okta");
+    expect(api.refreshSsoJwks).not.toHaveBeenCalled();
+  });
+
+  it("copies the back-channel logout endpoint URL to the clipboard (#9192)", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-jwks-okta"));
+    await screen.findByTestId("sso-idp-jwks-details");
+
+    fireEvent.click(screen.getByTestId("sso-idp-backchannel-copy"));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(String(writeText.mock.calls[0][0])).toContain(
+      "/auth/sso/okta/backchannel-logout",
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-backchannel-copy").textContent).toContain(
+        "Copied",
+      ),
+    );
+  });
+
+  it("refreshes JWKS diagnostics and renders signature-rotation errors (#9192)", async () => {
+    vi.mocked(api.fetchSsoJwksDiagnostics).mockResolvedValue({
+      id: "okta",
+      type: "OIDC",
+      cached: true,
+      keyIds: ["kid-1"],
+      keyCount: 1,
+      valid: false,
+      lastSignatureError: "Logout token signature could not be verified",
+      messages: ["JWKS cache has recorded errors."],
+    });
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-jwks-okta"));
+
+    expect(
+      (await screen.findByTestId("sso-idp-jwks-last-signature-error")).textContent,
+    ).toContain("Logout token signature could not be verified");
+
+    fireEvent.click(screen.getByTestId("sso-idp-jwks-refresh"));
+
+    await waitFor(() => expect(api.refreshSsoJwks).toHaveBeenCalledWith("okta"));
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-jwks-kids").textContent).toContain("kid-2"),
+    );
+  });
+
+  it("shows the not-fetched state and surfaces diagnostics errors (#9192)", async () => {
+    vi.mocked(api.fetchSsoJwksDiagnostics).mockResolvedValue({
+      id: "okta",
+      type: "OIDC",
+      cached: false,
+      keyIds: [],
+      valid: false,
+      messages: ["JWKS has not been fetched yet."],
+    });
+    vi.mocked(api.refreshSsoJwks).mockRejectedValue(new Error("refresh failed"));
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-jwks-okta"));
+
+    expect(await screen.findByTestId("sso-idp-jwks-no-kids")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-jwks-not-fetched").textContent).toContain(
+      "JWKS has not been fetched yet.",
+    );
+    fireEvent.click(screen.getByTestId("sso-idp-jwks-refresh"));
+    expect(await screen.findByTestId("sso-idp-jwks-error")).toBeDefined();
+  });
+
+  it("offers JWKS diagnostics only on OIDC rows (#9192)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      { ...sampleConfig(), id: "adfs", type: "SAML" as const },
+    ]);
+    render(<SsoIdpSection />);
+
+    expect(await screen.findByTestId("sso-idp-row-adfs")).toBeDefined();
+    expect(screen.queryByTestId("sso-idp-jwks-adfs")).toBeNull();
+  });
+
+  it("ignores a superseded provider's late diagnostics response (#9192)", async () => {
+    type Diag = Awaited<ReturnType<typeof api.fetchSsoJwksDiagnostics>>;
+    let resolveOkta!: (value: Diag) => void;
+    const pendingOkta = new Promise<Diag>((resolve) => {
+      resolveOkta = resolve;
+    });
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      sampleConfig(),
+      { ...sampleConfig(), id: "azure", displayName: "Azure" },
+    ]);
+    vi.mocked(api.fetchSsoJwksDiagnostics).mockImplementation(async (id) => {
+      if (id === "okta") {
+        return pendingOkta;
+      }
+      return {
+        id: "azure",
+        type: "OIDC",
+        cached: true,
+        keyIds: ["kid-azure"],
+        keyCount: 1,
+        valid: true,
+        messages: ["JWKS cache is healthy."],
+      };
+    });
+
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-jwks-okta"));
+    fireEvent.click(await screen.findByTestId("sso-idp-jwks-azure"));
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-jwks-kids").textContent).toContain("kid-azure"),
+    );
+
+    resolveOkta({
+      id: "okta",
+      type: "OIDC",
+      cached: true,
+      keyIds: ["kid-okta"],
+      keyCount: 1,
+      valid: true,
+      messages: ["JWKS cache is healthy."],
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-jwks-kids").textContent).toContain("kid-azure"),
+    );
+    expect(screen.getByTestId("sso-idp-jwks-kids").textContent).not.toContain("kid-okta");
+    expect(
+      (screen.getByTestId("sso-idp-backchannel-url") as HTMLInputElement).value,
+    ).toContain("/auth/sso/azure/backchannel-logout");
+  });
+
+  it("clears a superseded refresh pending state when another provider opens (#9192)", async () => {
+    type Diag = Awaited<ReturnType<typeof api.refreshSsoJwks>>;
+    let resolveRefresh!: (value: Diag) => void;
+    const pendingRefresh = new Promise<Diag>((resolve) => {
+      resolveRefresh = resolve;
+    });
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      sampleConfig(),
+      { ...sampleConfig(), id: "azure", displayName: "Azure" },
+    ]);
+    vi.mocked(api.fetchSsoJwksDiagnostics).mockImplementation(async (id) => ({
+      id,
+      type: "OIDC" as const,
+      cached: true,
+      keyIds: [`kid-${id}`],
+      keyCount: 1,
+      valid: true,
+      messages: ["JWKS cache is healthy."],
+    }));
+    vi.mocked(api.refreshSsoJwks).mockImplementation(() => pendingRefresh);
+
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-jwks-okta"));
+    await screen.findByTestId("sso-idp-jwks-details");
+    fireEvent.click(screen.getByTestId("sso-idp-jwks-refresh"));
+    expect(
+      (screen.getByTestId("sso-idp-jwks-refresh") as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    fireEvent.click(await screen.findByTestId("sso-idp-jwks-azure"));
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-jwks-kids").textContent).toContain("kid-azure"),
+    );
+    resolveRefresh({
+      id: "okta",
+      type: "OIDC",
+      cached: true,
+      keyIds: ["kid-okta-refreshed"],
+      keyCount: 1,
+      valid: true,
+      messages: ["JWKS refreshed from the stored provider endpoint."],
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-jwks-kids").textContent).toContain("kid-azure"),
+    );
+    expect(
+      (screen.getByTestId("sso-idp-jwks-refresh") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(screen.getByTestId("sso-idp-jwks-kids").textContent).not.toContain(
+      "kid-okta",
+    );
+  });
+
+  it("does not report copied when the Clipboard API is unavailable (#9192)", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: undefined,
+      configurable: true,
+    });
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-jwks-okta"));
+    await screen.findByTestId("sso-idp-jwks-details");
+
+    fireEvent.click(screen.getByTestId("sso-idp-backchannel-copy"));
+
+    expect(screen.getByTestId("sso-idp-backchannel-copy").textContent).toContain("Copy");
+    expect(screen.getByTestId("sso-idp-backchannel-copy").textContent).not.toContain("Copied");
   });
 });

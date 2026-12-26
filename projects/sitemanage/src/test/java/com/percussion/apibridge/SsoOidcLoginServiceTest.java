@@ -66,6 +66,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -890,6 +891,84 @@ class SsoOidcLoginServiceTest {
     assertEquals(List.of(new PSSsoProviderSummary("corp", "Corp OIDC")), providers);
   }
 
+  // ------------------------------------------------- JWKS cache / rotation (#9192)
+
+  @Test
+  void idTokenSidClaimIsExposedOnLoginResult() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    idp.extraClaims.put("sid", "idp-session-1");
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("idp-session-1", result.sessionId());
+    assertEquals("sub-123", result.subject());
+  }
+
+  @Test
+  void loginResultSessionIdIsNullWhenIdpOmitsSid() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertNull(result.sessionId());
+  }
+
+  @Test
+  void signingKeyRotationForcesOneJwksRefreshAndSucceeds() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart firstStart = startWithMatchingNonce();
+    PSSsoLoginResult first = service.completeLogin("corp", "good-code-1", firstStart.state());
+    assertEquals("oidc-editor", first.userName());
+    assertEquals(1, idp.jwksFetches.get());
+
+    // IdP rotates its signing key to a new kid; the cached kid-1 set is still fresh.
+    RSAKey rotated = new RSAKeyGenerator(2048).keyID("kid-2").generate();
+    idp.publishedKey = rotated;
+    idp.signWith = rotated;
+    PSSsoLoginStart secondStart = startWithMatchingNonce();
+
+    PSSsoLoginResult second = service.completeLogin("corp", "good-code-1", secondStart.state());
+
+    assertEquals("oidc-editor", second.userName());
+    assertEquals(
+        2,
+        idp.jwksFetches.get(),
+        "rotated kid must trigger exactly one forced JWKS refresh");
+  }
+
+  @Test
+  void jwksIsCachedAcrossLoginsWithinRefreshInterval() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart firstStart = startWithMatchingNonce();
+    service.completeLogin("corp", "good-code-1", firstStart.state());
+    PSSsoLoginStart secondStart = startWithMatchingNonce();
+
+    service.completeLogin("corp", "good-code-1", secondStart.state());
+
+    assertEquals(1, idp.jwksFetches.get(), "second login must reuse the cached JWKS");
+  }
+
+  @Test
+  void signatureFailureIsRecordedInJwksDiagnostics() throws Exception {
+    SsoOidcJwksCache cache = new SsoOidcJwksCache(SsoOidcJwksCache.defaultFetcher());
+    service.setJwksCache(cache);
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = startWithMatchingNonce();
+    idp.signWith = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+
+    assertEquals(ErrorCode.INVALID_SIGNATURE, ex.getErrorCode());
+    SsoOidcJwksCache.Diagnostics diag = cache.diagnostics(idp.issuer + "/jwks");
+    assertNotNull(diag.lastSignatureError());
+    assertEquals("ID token signature could not be verified", diag.lastSignatureError());
+  }
+
   // ------------------------------------------------------------------ fakes
 
   private static final class FakeRoleDirectory implements SsoRoleDirectory {
@@ -933,7 +1012,9 @@ class SsoOidcLoginServiceTest {
     private final HttpServer server;
     final RSAKey signingKey;
     final String issuer;
+    final AtomicInteger jwksFetches = new AtomicInteger();
 
+    volatile RSAKey publishedKey;
     volatile String expectedNonce = "";
     volatile RSAKey signWith;
     volatile String issuerClaimOverride;
@@ -961,18 +1042,25 @@ class SsoOidcLoginServiceTest {
 
     MockIdp() throws Exception {
       signingKey = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+      publishedKey = signingKey;
       signWith = signingKey;
       server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
       issuer = "http://127.0.0.1:" + server.getAddress().getPort();
       server.createContext("/.well-known/openid-configuration", this::handleDiscovery);
-      server.createContext("/jwks", exchange -> respond(exchange, 200, jwksJson()));
+      server.createContext(
+          "/jwks",
+          exchange -> {
+            jwksFetches.incrementAndGet();
+            respond(exchange, 200, jwksJson());
+          });
       server.createContext("/token", this::handleToken);
       server.createContext("/authorize", exchange -> respond(exchange, 200, "{}"));
       server.start();
     }
 
     private String jwksJson() {
-      return new JWKSet(signingKey.toPublicJWK()).toString();
+      RSAKey key = publishedKey != null ? publishedKey : signingKey;
+      return new JWKSet(key.toPublicJWK()).toString();
     }
 
     private void handleDiscovery(HttpExchange exchange) throws IOException {

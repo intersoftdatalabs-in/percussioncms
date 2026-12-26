@@ -1214,6 +1214,17 @@ export const PATHS = {
     return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}`;
   },
   /**
+   * Cached OIDC JWKS diagnostics for one provider (#9192, parent #8977 Track A).
+   * {@code GET} reads the in-memory cache only; {@code .../jwks/refresh} ({@code POST}) performs
+   * the SSRF-safe manual refresh against the stored provider endpoint.
+   */
+  ssoIdpJwksDiagnostics(id: string) {
+    return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/jwks`;
+  },
+  ssoIdpJwksRefresh(id: string) {
+    return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/jwks/refresh`;
+  },
+  /**
    * Signed-in user's own SSO account links (#8981, parent #8977 Track A).
    * {@code /services/sso/account-links} — self-service list/unlink only.
    */

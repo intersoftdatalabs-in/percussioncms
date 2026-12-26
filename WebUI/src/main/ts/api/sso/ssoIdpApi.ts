@@ -16,7 +16,11 @@
 
 import { del, get, isApiError, post, put } from "../client";
 import { PATHS } from "../paths";
-import type { SsoIdpConfig, SsoIdpConfigTestResult } from "./types";
+import type {
+  SsoIdpConfig,
+  SsoIdpConfigTestResult,
+  SsoJwksDiagnostics,
+} from "./types";
 
 export class SsoIdpForbiddenError extends Error {
   readonly status = 403;
@@ -75,7 +79,12 @@ function unwrapOne(raw: unknown): Record<string, unknown> | null {
   if (!rec) {
     return null;
   }
-  for (const key of ["SsoIdpConfig", "ssoIdpConfig", "SsoIdpConfigTestResult"]) {
+  for (const key of [
+    "SsoIdpConfig",
+    "ssoIdpConfig",
+    "SsoIdpConfigTestResult",
+    "SsoJwksDiagnostics",
+  ]) {
     const inner = asRecord(rec[key]);
     if (inner) {
       return inner;
@@ -173,6 +182,29 @@ function mapTestResult(raw: unknown): SsoIdpConfigTestResult {
   };
 }
 
+function asNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function mapJwksDiagnostics(raw: unknown): SsoJwksDiagnostics {
+  const rec = unwrapOne(raw) ?? {};
+  return {
+    id: typeof rec.id === "string" ? rec.id : "",
+    type: rec.type === "SAML" ? "SAML" : rec.type === "OIDC" ? "OIDC" : undefined,
+    jwksUri: asString(rec.jwksUri),
+    cached: asBoolean(rec.cached),
+    keyIds: asStringArray(rec.keyIds),
+    keyCount: asNumber(rec.keyCount),
+    lastFetchAt: asString(rec.lastFetchAt),
+    nextRefreshAt: asString(rec.nextRefreshAt),
+    lastError: asString(rec.lastError),
+    lastSignatureError: asString(rec.lastSignatureError),
+    lastRotationAt: asString(rec.lastRotationAt),
+    valid: asBoolean(rec.valid),
+    messages: asStringArray(rec.messages),
+  };
+}
+
 /** GET /sso/idp-configs — Admin only; secrets redacted. */
 export async function fetchSsoIdpConfigs(): Promise<SsoIdpConfig[]> {
   try {
@@ -249,6 +281,34 @@ export async function testSsoIdpConfigLive(
       {},
     );
     return mapTestResult(raw);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/**
+ * GET /sso/idp-configs/{id}/jwks — cached OIDC JWKS diagnostics (#9192). Reads the server's
+ * in-memory cache only; never contacts the IdP.
+ */
+export async function fetchSsoJwksDiagnostics(
+  id: string,
+): Promise<SsoJwksDiagnostics> {
+  try {
+    const raw = await get<unknown>(PATHS.ssoIdpJwksDiagnostics(id));
+    return mapJwksDiagnostics(raw);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/**
+ * POST /sso/idp-configs/{id}/jwks/refresh — SSRF-safe manual JWKS refresh (#9192). The server
+ * re-fetches only the stored provider's validated JWKS URI; no URL is ever sent by the browser.
+ */
+export async function refreshSsoJwks(id: string): Promise<SsoJwksDiagnostics> {
+  try {
+    const raw = await post<unknown>(PATHS.ssoIdpJwksRefresh(id), {});
+    return mapJwksDiagnostics(raw);
   } catch (err) {
     rethrowIfForbidden(err);
   }

@@ -20,8 +20,10 @@ import com.percussion.rest.sso.ClaimRoleMapping;
 import com.percussion.rest.sso.ISsoIdpConfigAdaptor;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoIdpConfigTestResult;
+import com.percussion.rest.sso.SsoJwksDiagnostics;
 import com.percussion.rest.sso.SsoLoginPolicy;
 import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.security.PSEncryptor;
 import com.percussion.security.PSEncryptionException;
 import com.percussion.server.PSServer;
@@ -42,6 +44,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -89,6 +92,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   static final String ADMIN_REQUIRED_WRITE = "Admin role required to update SSO identity providers";
   static final String ADMIN_REQUIRED_DELETE = "Admin role required to delete SSO identity providers";
   static final String ADMIN_REQUIRED_TEST = "Admin role required to test SSO identity providers";
+  static final String ADMIN_REQUIRED_JWKS =
+      "Admin role required to inspect SSO JWKS diagnostics";
   static final String INVALID_ID = "Invalid identity provider id";
   static final String ID_MISMATCH = "Body id must match the path identity provider id";
   static final String PROVIDER_NOT_FOUND = "Identity provider not found";
@@ -120,6 +125,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   private final BooleanSupplier adminChecker;
   private final SecretCipher cipher;
   private final SsoLiveIdpProbe.Fetcher liveFetcher;
+  private transient SsoOidcJwksCache jwksCache;
 
   /**
    * Serializes registry read-modify-write transactions (save/delete). Atomic file replacement
@@ -266,6 +272,16 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     this.adminChecker = adminChecker != null ? adminChecker : this::isCurrentUserAdmin;
     this.cipher = cipher != null ? cipher : new PsEncryptorCipher();
     this.liveFetcher = liveFetcher != null ? liveFetcher : SsoLiveIdpProbe.defaultFetcher();
+    this.jwksCache = new SsoOidcJwksCache();
+  }
+
+  /**
+   * Shared JWKS cache (#9192), injected by Spring so Admin diagnostics reflect the key sets
+   * cached by OIDC login and back-channel logout validation.
+   */
+  @Autowired(required = false)
+  public void setJwksCache(SsoOidcJwksCache jwksCache) {
+    this.jwksCache = jwksCache != null ? jwksCache : new SsoOidcJwksCache();
   }
 
   @Override
@@ -571,6 +587,234 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
     result.setMessages(messages);
     return result;
+  }
+
+  // ------------------------------------------------------ OIDC JWKS diagnostics (#9192)
+
+  /**
+   * Cached JWKS diagnostics for one stored OIDC provider. Reads the in-memory cache only — never
+   * contacts the IdP. The JWKS URI is resolved from the stored provider (configured override or
+   * issuer discovery, issuer-origin validated); resolution failures are reported in the result
+   * messages instead of throwing. SAML providers are rejected with HTTP 400.
+   */
+  @Override
+  public SsoJwksDiagnostics getJwksDiagnostics(String id) {
+    requireAdmin(ADMIN_REQUIRED_JWKS);
+    String key = normalizeId(id);
+    StoredIdp stored = readRegistry().get(key);
+    if (stored == null) {
+      return null;
+    }
+    requireOidcProvider(stored);
+    List<String> messages = new ArrayList<>();
+    String jwksUri = resolveCachedJwksUriForProvider(key, stored, messages);
+    return buildJwksDiagnostics(key, stored, jwksUri, messages);
+  }
+
+  /**
+   * Manual, SSRF-safe refresh of one stored OIDC provider's JWKS cache. Only the stored
+   * provider's issuer-origin-validated JWKS URI is fetched (redirects never followed, bounded
+   * timeouts/size, no credentials, no body echo — see {@link SsoOidcJwksCache}); refresh failures
+   * are recorded in {@code lastError} and returned in the diagnostics.
+   */
+  @Override
+  public SsoJwksDiagnostics refreshJwks(String id) {
+    requireAdmin(ADMIN_REQUIRED_JWKS);
+    String key = normalizeId(id);
+    StoredIdp stored = readRegistry().get(key);
+    if (stored == null) {
+      return null;
+    }
+    requireOidcProvider(stored);
+    List<String> messages = new ArrayList<>();
+    String jwksUri = resolveJwksUriForProvider(stored, messages);
+    if (jwksUri != null) {
+      jwksCache.rememberProviderJwksUri(key, jwksUri);
+      try {
+        jwksCache.refreshJwks(jwksUri, "manual");
+        messages.add("JWKS refreshed from the stored provider endpoint.");
+      } catch (PSSsoLoginException e) {
+        messages.add("JWKS refresh failed: " + e.getMessage());
+      }
+    }
+    return buildJwksDiagnostics(key, stored, jwksUri, messages);
+  }
+
+  private static void requireOidcProvider(StoredIdp stored) {
+    if (stored.type() != SsoProviderType.OIDC) {
+      throw new IllegalArgumentException(
+          "JWKS diagnostics are only available for OIDC providers");
+    }
+  }
+
+  private SsoJwksDiagnostics buildJwksDiagnostics(
+      String key, StoredIdp stored, String jwksUri, List<String> messages) {
+    SsoOidcJwksCache.Diagnostics snap =
+        jwksUri == null ? SsoOidcJwksCache.Diagnostics.empty() : jwksCache.diagnostics(jwksUri);
+    SsoJwksDiagnostics out = new SsoJwksDiagnostics();
+    out.setId(key);
+    out.setType(stored.type());
+    out.setJwksUri(jwksUri);
+    out.setCached(snap.cached());
+    out.setKeyIds(snap.keyIds());
+    out.setKeyCount(snap.keyCount());
+    out.setLastFetchAt(formatInstant(snap.lastFetchAt()));
+    out.setNextRefreshAt(formatInstant(snap.nextRefreshAt()));
+    out.setLastError(snap.lastError());
+    out.setLastSignatureError(snap.lastSignatureError());
+    out.setLastRotationAt(formatInstant(snap.lastRotationAt()));
+    boolean healthy =
+        snap.cached() && snap.lastError() == null && snap.lastSignatureError() == null;
+    out.setValid(healthy);
+    List<String> all = new ArrayList<>(messages);
+    if (!snap.cached()) {
+      all.add("JWKS has not been fetched yet.");
+    } else if (healthy) {
+      all.add("JWKS cache is healthy.");
+    } else {
+      all.add("JWKS cache has recorded errors.");
+    }
+    out.setMessages(all);
+    return out;
+  }
+
+  /**
+   * Cache-only JWKS URI resolution for diagnostics reads (#9192): uses the stored explicit JWKS
+   * URI (issuer-origin validated) or the URI last resolved for this provider during login,
+   * back-channel logout, or refresh. Never contacts the IdP / discovery, so the diagnostics
+   * endpoint stays a pure cache read even during an IdP outage.
+   */
+  private String resolveCachedJwksUriForProvider(
+      String key, StoredIdp stored, List<String> messages) {
+    String issuer = StringUtils.trimToNull(stored.issuer());
+    String normalizedIssuer = issuer == null ? null : stripTrailingSlash(issuer);
+    String explicit = StringUtils.trimToNull(stored.jwksUri());
+    if (explicit != null) {
+      if (normalizedIssuer == null
+          || !isSafeServiceUrl(issuer)
+          || !isSafeServiceUrl(explicit)
+          || !isSameOriginUrl(explicit, normalizedIssuer)) {
+        messages.add(
+            "JWKS URI could not be resolved: the JWKS endpoint is missing or not on the issuer"
+                + " origin.");
+        return null;
+      }
+      return explicit;
+    }
+    String remembered = jwksCache.rememberedProviderJwksUri(key);
+    if (remembered != null
+        && isSafeServiceUrl(remembered)
+        && normalizedIssuer != null
+        && isSameOriginUrl(remembered, normalizedIssuer)) {
+      return remembered;
+    }
+    return null;
+  }
+
+  /**
+   * Resolve the stored provider's JWKS URI (configured override or issuer discovery {@code
+   * jwks_uri}) with the same issuer-origin allowlist as the login flows. Adds an explanatory
+   * message and returns {@code null} when the URI cannot be resolved safely.
+   */
+  private String resolveJwksUriForProvider(StoredIdp stored, List<String> messages) {
+    String issuer = StringUtils.trimToNull(stored.issuer());
+    if (issuer == null || !isSafeServiceUrl(issuer)) {
+      messages.add("JWKS URI could not be resolved: the stored issuer is missing or not allowed.");
+      return null;
+    }
+    String normalizedIssuer = stripTrailingSlash(issuer);
+    String jwksUri = StringUtils.trimToNull(stored.jwksUri());
+    if (jwksUri == null) {
+      jwksUri = discoverJwksUri(normalizedIssuer);
+    }
+    if (jwksUri == null || !isSafeServiceUrl(jwksUri) || !isSameOriginUrl(jwksUri, normalizedIssuer)) {
+      messages.add(
+          "JWKS URI could not be resolved: the JWKS endpoint is missing or not on the issuer"
+              + " origin.");
+      return null;
+    }
+    return jwksUri;
+  }
+
+  /** Fetches the issuer discovery document (SSRF-safe stored target) and returns its jwks_uri. */
+  private String discoverJwksUri(String normalizedIssuer) {
+    String discoveryUrl = normalizedIssuer + "/.well-known/openid-configuration";
+    if (!isSafeServiceUrl(discoveryUrl)) {
+      return null;
+    }
+    SsoLiveIdpProbe.FetchOutcome fetched;
+    try {
+      fetched = liveFetcher.fetch(discoveryUrl, "application/json");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return null;
+    } catch (IOException | RuntimeException e) {
+      return null;
+    }
+    if (fetched == null
+        || fetched.statusCode() / 100 != 2
+        || fetched.body() == null
+        || fetched.body().length > SsoLiveIdpProbe.MAX_RESPONSE_BYTES) {
+      return null;
+    }
+    JsonNode discovery;
+    try {
+      discovery = MAPPER.readTree(new String(fetched.body(), StandardCharsets.UTF_8));
+    } catch (RuntimeException e) {
+      return null;
+    }
+    if (discovery == null || !discovery.isObject()) {
+      return null;
+    }
+    JsonNode discoveredIssuer = discovery.get("issuer");
+    if (discoveredIssuer == null
+        || !discoveredIssuer.isString()
+        || !stripTrailingSlash(StringUtils.trimToEmpty(discoveredIssuer.stringValue()))
+            .equalsIgnoreCase(normalizedIssuer)) {
+      return null;
+    }
+    JsonNode node = discovery.get("jwks_uri");
+    if (node == null || !node.isString()) {
+      return null;
+    }
+    return StringUtils.trimToNull(node.stringValue());
+  }
+
+  private static String stripTrailingSlash(String value) {
+    String out = value == null ? "" : value.trim();
+    while (out.endsWith("/")) {
+      out = out.substring(0, out.length() - 1);
+    }
+    return out;
+  }
+
+  private static boolean isSameOriginUrl(String candidate, String issuer) {
+    try {
+      URI a = new URI(candidate.trim());
+      URI b = new URI(stripTrailingSlash(issuer));
+      if (a.getScheme() == null
+          || b.getScheme() == null
+          || a.getHost() == null
+          || b.getHost() == null) {
+        return false;
+      }
+      return a.getScheme().equalsIgnoreCase(b.getScheme())
+          && a.getHost().equalsIgnoreCase(b.getHost())
+          && effectivePort(a) == effectivePort(b);
+    } catch (URISyntaxException e) {
+      return false;
+    }
+  }
+
+  private static int effectivePort(URI uri) {
+    if (uri.getPort() != -1) {
+      return uri.getPort();
+    }
+    return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+  }
+
+  private static String formatInstant(Instant instant) {
+    return instant == null ? null : instant.toString();
   }
 
   /**

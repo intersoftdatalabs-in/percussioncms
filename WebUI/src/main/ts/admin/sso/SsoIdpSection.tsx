@@ -14,21 +14,27 @@
  * limitations under the License.
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import {
   deleteSsoIdpConfig,
   fetchSsoIdpConfigs,
+  fetchSsoJwksDiagnostics,
   isSsoIdpForbiddenError,
+  refreshSsoJwks,
   saveSsoIdpConfig,
   testSsoIdpConfig,
   testSsoIdpConfigLive,
 } from "../../api/sso/ssoIdpApi";
-import { ssoSamlSpMetadataPath } from "../../api/sso/ssoProviders";
+import {
+  ssoOidcBackChannelLogoutUrl,
+  ssoSamlSpMetadataPath,
+} from "../../api/sso/ssoProviders";
 import type {
   ClaimRoleMapping,
   SsoIdpConfig,
   SsoIdpConfigTestResult,
+  SsoJwksDiagnostics,
   SsoProviderType,
   SsoTokenEndpointAuthMethod,
 } from "../../api/sso/types";
@@ -104,6 +110,17 @@ export const SsoIdpSection: React.FC = () => {
   const [testResult, setTestResult] = useState<SsoIdpConfigTestResult | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [liveTestingId, setLiveTestingId] = useState<string | null>(null);
+
+  // OIDC JWKS rotation diagnostics and back-channel logout endpoint (#9192).
+  const [jwksProviderId, setJwksProviderId] = useState<string | null>(null);
+  // Monotonic sequence: a superseded provider/refresh response must never overwrite the
+  // currently displayed provider's diagnostics (Codex P2, #9192).
+  const jwksRequestSeq = useRef<number>(0);
+  const [jwks, setJwks] = useState<SsoJwksDiagnostics | null>(null);
+  const [jwksLoading, setJwksLoading] = useState<boolean>(false);
+  const [jwksRefreshing, setJwksRefreshing] = useState<boolean>(false);
+  const [jwksError, setJwksError] = useState<string | null>(null);
+  const [backChannelCopied, setBackChannelCopied] = useState<boolean>(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -354,6 +371,85 @@ export const SsoIdpSection: React.FC = () => {
     }
   };
 
+  /** Load cached JWKS diagnostics (in-memory cache only; never contacts the IdP). */
+  const openJwks = async (id: string): Promise<void> => {
+    const seq = ++jwksRequestSeq.current;
+    setJwksProviderId(id);
+    setJwks(null);
+    setJwksError(null);
+    setBackChannelCopied(false);
+    // A superseded refresh can no longer clear its own flag; reset both pending flags here.
+    setJwksRefreshing(false);
+    setJwksLoading(true);
+    try {
+      const result = await fetchSsoJwksDiagnostics(id);
+      if (jwksRequestSeq.current === seq) {
+        setJwks(result);
+      }
+    } catch (err) {
+      if (jwksRequestSeq.current !== seq) {
+        return;
+      }
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setJwksError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      if (jwksRequestSeq.current === seq) {
+        setJwksLoading(false);
+      }
+    }
+  };
+
+  /** SSRF-safe manual JWKS refresh (#9192): the server fetches only the stored JWKS URI. */
+  const onRefreshJwks = async (id: string): Promise<void> => {
+    const seq = ++jwksRequestSeq.current;
+    // Superseding a pending open/refresh resets the other flag so neither stays stuck.
+    setJwksLoading(false);
+    setJwksRefreshing(true);
+    setJwksError(null);
+    try {
+      const result = await refreshSsoJwks(id);
+      if (jwksRequestSeq.current === seq) {
+        setJwks(result);
+      }
+    } catch (err) {
+      if (jwksRequestSeq.current !== seq) {
+        return;
+      }
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setJwksError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      if (jwksRequestSeq.current === seq) {
+        setJwksRefreshing(false);
+      }
+    }
+  };
+
+  const onCopyBackChannel = async (url: string): Promise<void> => {
+    try {
+      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+        // No Clipboard API (e.g. non-localhost HTTP): do not claim the copy succeeded.
+        setBackChannelCopied(false);
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setBackChannelCopied(true);
+    } catch {
+      setBackChannelCopied(false);
+    }
+  };
+
   const updateMapping = (index: number, patch: Partial<ClaimRoleMapping>): void => {
     setForm((prev) => ({
       ...prev,
@@ -491,6 +587,17 @@ export const SsoIdpSection: React.FC = () => {
                   >
                     {message(ADMIN_MSG.SSO_TEST_LIVE)}
                   </button>{" "}
+                  {config.type === "OIDC" && (
+                    <>
+                      <button
+                        type="button"
+                        data-testid={`sso-idp-jwks-${config.id}`}
+                        onClick={() => void openJwks(config.id)}
+                      >
+                        {message(ADMIN_MSG.SSO_JWKS_ACTION)}
+                      </button>{" "}
+                    </>
+                  )}
                   {config.type === "SAML" && (
                     <>
                       <a
@@ -556,6 +663,101 @@ export const SsoIdpSection: React.FC = () => {
               <li key={i}>{msg}</li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {jwksProviderId && (
+        <div role="status" data-testid="sso-idp-jwks-panel">
+          <h3>
+            {message(ADMIN_MSG.SSO_JWKS_ACTION)}: {jwksProviderId}
+          </h3>
+          <label htmlFor="sso-idp-backchannel-url">
+            {message(ADMIN_MSG.SSO_JWKS_BACKCHANNEL_LABEL)}
+          </label>
+          <input
+            id="sso-idp-backchannel-url"
+            data-testid="sso-idp-backchannel-url"
+            readOnly
+            value={ssoOidcBackChannelLogoutUrl(jwksProviderId)}
+          />
+          <button
+            type="button"
+            data-testid="sso-idp-backchannel-copy"
+            onClick={() =>
+              void onCopyBackChannel(ssoOidcBackChannelLogoutUrl(jwksProviderId))
+            }
+          >
+            {backChannelCopied
+              ? message(ADMIN_MSG.SSO_JWKS_COPIED)
+              : message(ADMIN_MSG.SSO_JWKS_COPY)}
+          </button>
+
+          {jwksError && (
+            <p role="alert" data-testid="sso-idp-jwks-error">
+              {jwksError}
+            </p>
+          )}
+          {jwksLoading ? (
+            <p data-testid="sso-idp-jwks-loading">{message(ADMIN_MSG.LOADING)}</p>
+          ) : (
+            jwks && (
+              <div data-testid="sso-idp-jwks-details">
+                <p data-testid="sso-idp-jwks-kids-label">
+                  {message(ADMIN_MSG.SSO_JWKS_KIDS_LABEL)}
+                </p>
+                {jwks.keyIds && jwks.keyIds.length > 0 ? (
+                  <ul data-testid="sso-idp-jwks-kids">
+                    {jwks.keyIds.map((kid) => (
+                      <li key={kid}>{kid}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p data-testid="sso-idp-jwks-no-kids">
+                    {message(ADMIN_MSG.SSO_JWKS_NO_KIDS)}
+                  </p>
+                )}
+                {!jwks.cached && (
+                  <p data-testid="sso-idp-jwks-not-fetched">
+                    {message(ADMIN_MSG.SSO_JWKS_NOT_FETCHED)}
+                  </p>
+                )}
+                <p data-testid="sso-idp-jwks-last-fetch">
+                  {message(ADMIN_MSG.SSO_JWKS_LAST_FETCH)}:{" "}
+                  {jwks.lastFetchAt ?? "\u2014"}
+                </p>
+                <p data-testid="sso-idp-jwks-next-refresh">
+                  {message(ADMIN_MSG.SSO_JWKS_NEXT_REFRESH)}:{" "}
+                  {jwks.nextRefreshAt ?? "\u2014"}
+                </p>
+                {jwks.lastError && (
+                  <p data-testid="sso-idp-jwks-last-error">
+                    {message(ADMIN_MSG.SSO_JWKS_LAST_ERROR)}: {jwks.lastError}
+                  </p>
+                )}
+                {jwks.lastSignatureError && (
+                  <p data-testid="sso-idp-jwks-last-signature-error">
+                    {message(ADMIN_MSG.SSO_JWKS_LAST_SIGNATURE_ERROR)}:{" "}
+                    {jwks.lastSignatureError}
+                  </p>
+                )}
+                {(jwks.messages ?? []).length > 0 && (
+                  <ul data-testid="sso-idp-jwks-messages">
+                    {(jwks.messages ?? []).map((msg, i) => (
+                      <li key={i}>{msg}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )
+          )}
+          <button
+            type="button"
+            data-testid="sso-idp-jwks-refresh"
+            disabled={jwksRefreshing}
+            onClick={() => void onRefreshJwks(jwksProviderId)}
+          >
+            {message(ADMIN_MSG.SSO_JWKS_REFRESH)}
+          </button>
         </div>
       )}
 

@@ -224,6 +224,73 @@ public class SsoIdpConfigsResource {
     }
   }
 
+  @GET
+  @Path("/{id}/jwks")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Get cached OIDC JWKS diagnostics for one SSO identity provider",
+      description =
+          "Admin. Reports the cached JWKS key ids (kid), last fetch time, next refresh time, and"
+              + " the last fetch or signature-verification error (OIDC providers only). Reads the"
+              + " in-memory cache only and never contacts the IdP.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Diagnostics",
+            content =
+                @Content(schema = @Schema(implementation = SsoJwksDiagnostics.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid id or non-OIDC provider"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SsoJwksDiagnostics getJwksDiagnostics(@PathParam("id") String id) {
+    try {
+      SsoJwksDiagnostics diagnostics = requireAdaptor().getJwksDiagnostics(id);
+      if (diagnostics == null) {
+        throw new WebApplicationException("Identity provider not found", 404);
+      }
+      return diagnostics;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
+  @POST
+  @Path("/{id}/jwks/refresh")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Refresh the OIDC JWKS cache for one SSO identity provider",
+      description =
+          "Admin. SSRF-safe manual JWKS refresh: the server re-fetches only the stored provider's"
+              + " validated JWKS URI (https, or loopback http for local mock IdPs; redirects never"
+              + " followed; bounded timeouts and response size; no credentials sent and no response"
+              + " body echoed). Returns the refreshed diagnostics.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Refreshed diagnostics",
+            content =
+                @Content(schema = @Schema(implementation = SsoJwksDiagnostics.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid id or non-OIDC provider"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SsoJwksDiagnostics refreshJwks(@PathParam("id") String id) {
+    try {
+      SsoJwksDiagnostics diagnostics = requireAdaptor().refreshJwks(id);
+      if (diagnostics == null) {
+        throw new WebApplicationException("Identity provider not found", 404);
+      }
+      return diagnostics;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
   /**
    * Map adaptor write failures to HTTP status. Admin 403 and not-found 404 are already {@link
    * WebApplicationException}s from the adaptor when applicable.

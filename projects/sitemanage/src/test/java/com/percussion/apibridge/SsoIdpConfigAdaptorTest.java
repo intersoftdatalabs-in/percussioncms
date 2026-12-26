@@ -18,21 +18,29 @@ package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.nimbusds.jose.jwk.JWK;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.percussion.rest.sso.ClaimRoleMapping;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoIdpConfigTestResult;
+import com.percussion.rest.sso.SsoJwksDiagnostics;
 import com.percussion.rest.sso.SsoLoginPolicy;
 import com.percussion.rest.sso.SsoProviderType;
 import jakarta.ws.rs.WebApplicationException;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -813,5 +821,163 @@ class SsoIdpConfigAdaptorTest {
     WebApplicationException forbidden =
         assertThrows(WebApplicationException.class, nonAdmin::listConfigs);
     assertEquals(403, forbidden.getResponse().getStatus());
+  }
+
+  // ------------------------------------------------- OIDC JWKS diagnostics (#9192)
+
+  private static String jwksJson(RSAKey... keys) {
+    JWKSet set =
+        new JWKSet(
+            java.util.Arrays.stream(keys).map(k -> (JWK) k.toPublicJWK()).toList());
+    return set.toString();
+  }
+
+  @Test
+  void jwksDiagnosticsRequiresAdminRejectsSamlAndUnknown() {
+    SsoIdpConfig enabled = oidcBody();
+    enabled.setEnabled(true);
+    adaptor.saveConfig("okta", enabled);
+    adaptor.saveConfig("adfs", samlBody());
+    SsoIdpConfigAdaptor nonAdmin =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> false, FAKE_CIPHER);
+
+    WebApplicationException readForbidden =
+        assertThrows(
+            WebApplicationException.class, () -> nonAdmin.getJwksDiagnostics("okta"));
+    assertEquals(403, readForbidden.getResponse().getStatus());
+    WebApplicationException refreshForbidden =
+        assertThrows(WebApplicationException.class, () -> nonAdmin.refreshJwks("okta"));
+    assertEquals(403, refreshForbidden.getResponse().getStatus());
+
+    assertNull(adaptor.getJwksDiagnostics("missing"));
+    assertNull(adaptor.refreshJwks("missing"));
+    assertThrows(IllegalArgumentException.class, () -> adaptor.getJwksDiagnostics("adfs"));
+    assertThrows(IllegalArgumentException.class, () -> adaptor.refreshJwks("adfs"));
+  }
+
+  @Test
+  void jwksDiagnosticsReadsCacheAndRefreshCachesRotatedKey() throws Exception {
+    RSAKey key1 = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    AtomicReference<RSAKey> published = new AtomicReference<>(key1);
+    AtomicReference<String> requestedUrl = new AtomicReference<>();
+    SsoIdpConfigAdaptor jwksAdaptor =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER);
+    jwksAdaptor.setJwksCache(
+        new SsoOidcJwksCache(
+            url -> {
+              requestedUrl.set(url);
+              return jwksJson(published.get());
+            }));
+    SsoIdpConfig body = oidcBody();
+    body.setEnabled(true);
+    body.setJwksUri("https://idp.example.com/jwks");
+    jwksAdaptor.saveConfig("okta", body);
+
+    SsoJwksDiagnostics before = jwksAdaptor.getJwksDiagnostics("okta");
+    assertEquals(Boolean.FALSE, before.getCached());
+    assertTrue(before.getKeyIds().isEmpty());
+    assertNull(requestedUrl.get(), "diagnostics read must not contact the IdP");
+
+    SsoJwksDiagnostics refreshed = jwksAdaptor.refreshJwks("okta");
+    assertEquals(Boolean.TRUE, refreshed.getCached());
+    assertEquals(List.of("kid-1"), refreshed.getKeyIds());
+    assertEquals(1, refreshed.getKeyCount());
+    assertNotNull(refreshed.getLastFetchAt());
+    assertNotNull(refreshed.getNextRefreshAt());
+    assertEquals(Boolean.TRUE, refreshed.getValid());
+    assertEquals("https://idp.example.com/jwks", requestedUrl.get());
+    assertFalse(
+        refreshed.getMessages().stream().anyMatch(m -> m.contains("plain-secret-value")),
+        "diagnostics must never include secret material");
+
+    RSAKey key2 = new RSAKeyGenerator(2048).keyID("kid-2").generate();
+    published.set(key2);
+    SsoJwksDiagnostics rotated = jwksAdaptor.refreshJwks("okta");
+    assertEquals(List.of("kid-2"), rotated.getKeyIds());
+    assertNotNull(rotated.getLastRotationAt());
+  }
+
+  @Test
+  void jwksRefreshFailureReportsSafeErrorAndUnsafeUriIsNotFetched() throws Exception {
+    AtomicInteger fetches = new AtomicInteger();
+    SsoIdpConfigAdaptor failing =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER);
+    failing.setJwksCache(
+        new SsoOidcJwksCache(
+            url -> {
+              fetches.incrementAndGet();
+              throw new IOException("HTTP 500");
+            }));
+    SsoIdpConfig body = oidcBody();
+    body.setEnabled(true);
+    body.setJwksUri("https://idp.example.com/jwks");
+    failing.saveConfig("okta", body);
+
+    SsoJwksDiagnostics failed = failing.refreshJwks("okta");
+    assertEquals(Boolean.FALSE, failed.getValid());
+    assertEquals("JWKS endpoint returned HTTP 500", failed.getLastError());
+    assertTrue(failed.getMessages().stream().anyMatch(m -> m.contains("JWKS refresh failed")));
+    assertTrue(
+        failed.getMessages().stream().noneMatch(m -> m.contains("plain-secret-value")),
+        "failure messages must never echo secrets");
+    assertEquals(1, fetches.get());
+
+    // Cross-origin JWKS URI: resolution rejects it and the fetcher is never called.
+    SsoIdpConfig cross = oidcBody();
+    cross.setEnabled(true);
+    cross.setJwksUri("https://evil.example.com/jwks");
+    failing.saveConfig("cross", cross);
+    SsoJwksDiagnostics crossDiag = failing.refreshJwks("cross");
+    assertEquals(Boolean.FALSE, crossDiag.getCached());
+    assertNull(crossDiag.getJwksUri());
+    assertEquals(1, fetches.get(), "unsafe JWKS URI must not be fetched");
+  }
+
+  @Test
+  void jwksRefreshUsesDiscoveryJwksUriWhenNoOverrideConfigured() throws Exception {
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    AtomicReference<String> discoveryUrl = new AtomicReference<>();
+    AtomicInteger discoveryCalls = new AtomicInteger();
+    AtomicReference<String> jwksUrl = new AtomicReference<>();
+    SsoIdpConfigAdaptor discoveryAdaptor =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            (url, accept) -> {
+              discoveryUrl.set(url);
+              discoveryCalls.incrementAndGet();
+              return new SsoLiveIdpProbe.FetchOutcome(
+                  200,
+                  "{\"issuer\":\"https://idp.example.com\",\"jwks_uri\":\"https://idp.example.com/keys\"}"
+                      .getBytes(StandardCharsets.UTF_8));
+            });
+    discoveryAdaptor.setJwksCache(
+        new SsoOidcJwksCache(
+            url -> {
+              jwksUrl.set(url);
+              return jwksJson(key);
+            }));
+    SsoIdpConfig body = oidcBody();
+    body.setEnabled(true);
+    discoveryAdaptor.saveConfig("okta", body);
+
+    // Diagnostics read is cache-only: never runs discovery over the network (#9192 Codex P2).
+    SsoJwksDiagnostics before = discoveryAdaptor.getJwksDiagnostics("okta");
+    assertEquals(Boolean.FALSE, before.getCached());
+    assertEquals(0, discoveryCalls.get(), "diagnostics read must not perform discovery");
+
+    SsoJwksDiagnostics diagnostics = discoveryAdaptor.refreshJwks("okta");
+    assertEquals("https://idp.example.com/.well-known/openid-configuration", discoveryUrl.get());
+    assertEquals("https://idp.example.com/keys", jwksUrl.get());
+    assertEquals(List.of("kid-1"), diagnostics.getKeyIds());
+    assertEquals(Boolean.TRUE, diagnostics.getValid());
+    assertEquals(1, discoveryCalls.get());
+
+    // After resolution, diagnostics reuses the remembered URI without rediscovering.
+    SsoJwksDiagnostics after = discoveryAdaptor.getJwksDiagnostics("okta");
+    assertEquals(1, discoveryCalls.get(), "diagnostics must reuse the remembered JWKS URI");
+    assertEquals(List.of("kid-1"), after.getKeyIds());
+    assertEquals(Boolean.TRUE, after.getCached());
   }
 }

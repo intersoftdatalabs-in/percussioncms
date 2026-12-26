@@ -66,4 +66,37 @@ public interface IPSSsoSingleLogoutService {
       String providerId, String samlRequest, String rawQueryString, String baseUrl) {
     return Optional.empty();
   }
+
+  /**
+   * Verify an OpenID Connect Back-Channel Logout 1.0 {@code logout_token} JWT (#9192, parent
+   * #8977 Track A) before terminating matching CMS sessions. The token must be a signed JWT
+   * verified against the provider's JWKS, its {@code iss} must match the configured issuer and
+   * its {@code aud} must contain the configured client id, it must carry {@code iat}, a
+   * single-use {@code jti}, the {@code http://schemas.openid.net/event/backchannel-logout}
+   * event in {@code events}, no {@code nonce}, and at least one of {@code sid}/{@code sub}.
+   *
+   * <p>The implementation lives in {@code projects/sitemanage} (bean {@code
+   * sys_ssoSingleLogoutService}). Every rejection — unknown/disabled/non-OIDC provider, invalid
+   * signature, wrong issuer/audience, missing {@code events}, replayed {@code jti}, malformed
+   * token — yields {@link Optional#empty()} and must have no session side effects.
+   *
+   * @param providerId provider id from the back-channel logout endpoint path
+   * @param logoutToken {@code logout_token} JWT supplied by the IdP
+   * @return verified logout identity (subject and/or session id), or empty when invalid
+   */
+  default Optional<PSSsoOidcLogoutToken> verifyOidcBackChannelLogout(
+      String providerId, String logoutToken) {
+    return Optional.empty();
+  }
+
+  /**
+   * Release the single-use replay record for a valid {@code logout_token} after downstream
+   * session invalidation failed, so a retried delivery of the same token is accepted again
+   * instead of being rejected as a replay. Only called for tokens that already passed {@link
+   * #verifyOidcBackChannelLogout}; a no-op for implementations without a replay guard.
+   *
+   * @param providerId provider id from the back-channel logout endpoint path
+   * @param logoutToken the previously verified {@code logout_token} JWT
+   */
+  default void releaseOidcBackChannelLogoutReplay(String providerId, String logoutToken) {}
 }

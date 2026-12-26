@@ -437,6 +437,9 @@ public class PSAuthServlet extends HttpServlet {
           "Sign-in verification session has expired. Please sign in again.");
       return;
     }
+    // Capture the MFA browser session before verification so a concurrent OIDC back-channel
+    // logout that revokes it cannot be undone by finalizing a replacement session (#9192 P1).
+    HttpSession mfaSession = request.getSession(false);
     try {
       String clientIp = resolveClientIp(request);
       PSMfaChallengeOutcome outcome =
@@ -456,6 +459,7 @@ public class PSAuthServlet extends HttpServlet {
           completeMfaSession(
               request,
               response,
+              mfaSession,
               txId,
               outcome.userName(),
               outcome.roles(),
@@ -519,6 +523,7 @@ public class PSAuthServlet extends HttpServlet {
           "Sign-in verification session has expired. Please sign in again.");
       return;
     }
+    HttpSession mfaSession = request.getSession(false);
     try {
       PSMfaChallengeOutcome outcome =
           resolveMfaService()
@@ -540,6 +545,7 @@ public class PSAuthServlet extends HttpServlet {
           completeMfaSession(
               request,
               response,
+              mfaSession,
               txId,
               outcome.userName(),
               outcome.roles(),
@@ -783,6 +789,7 @@ public class PSAuthServlet extends HttpServlet {
           "MFA setup session has expired. Sign in again to continue.");
       return;
     }
+    HttpSession mfaSession = request.getSession(false);
     try {
       PSTotpConfirmOutcome outcome =
           resolveMfaService()
@@ -802,6 +809,7 @@ public class PSAuthServlet extends HttpServlet {
           completeMfaSession(
               request,
               response,
+              mfaSession,
               txId,
               outcome.userName(),
               outcome.roles(),
@@ -867,6 +875,7 @@ public class PSAuthServlet extends HttpServlet {
           "MFA setup session has expired. Sign in again to continue.");
       return;
     }
+    HttpSession mfaSession = request.getSession(false);
     try {
       PSTotpConfirmOutcome outcome =
           resolveMfaService()
@@ -881,6 +890,7 @@ public class PSAuthServlet extends HttpServlet {
           completeMfaSession(
               request,
               response,
+              mfaSession,
               txId,
               outcome.userName(),
               outcome.roles(),
@@ -925,7 +935,35 @@ public class PSAuthServlet extends HttpServlet {
     writeJson(response, HttpServletResponse.SC_OK, Map.of("cancelled", true, "loginUrl", loginUrl));
   }
 
+  /**
+   * Finalize an MFA login only if the browser session that started the challenge is still active
+   * and was not revoked by a concurrent OIDC back-channel logout (#9192 Codex P1). Serializes
+   * with back-channel session termination on the same session monitor so a logout either aborts
+   * MFA completion or waits and terminates the finalized session.
+   */
   private String completeMfaSession(
+      HttpServletRequest request,
+      HttpServletResponse response,
+      HttpSession mfaSession,
+      String txId,
+      String userName,
+      List<String> roles,
+      String rawRedirect,
+      String locale)
+      throws LoginException {
+    if (mfaSession == null) {
+      return finalizeMfaSession(request, response, txId, userName, roles, rawRedirect, locale);
+    }
+    synchronized (mfaSession) {
+      if (PSSsoOidcSessionRegistry.wasLoggedOut(mfaSession)
+          || request.getSession(false) != mfaSession) {
+        throw new LoginException("MFA sign-in session was revoked by back-channel logout");
+      }
+      return finalizeMfaSession(request, response, txId, userName, roles, rawRedirect, locale);
+    }
+  }
+
+  private String finalizeMfaSession(
       HttpServletRequest request,
       HttpServletResponse response,
       String txId,
