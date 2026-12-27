@@ -48,6 +48,12 @@ for those kinds) and opens the React Content Editor
 use **Open** on the wizard to open the new asset. Home Create does **not**
 open leftover `editAsset.jsp` or `?view=editor`.
 
+**Create blog post:** the wizard lists the blogs configured on your sites.
+If no blog is configured, it says so. If loading the blog list fails, the
+wizard shows that error with a **Retry** action instead of the
+no-blogs message, so a server or network failure is not mistaken for an
+empty blog configuration.
+
 **Create page:** choose a **Site**, then a **Template**. The Template list
 loads that site's page templates. If the site catalog is empty, the wizard
 falls back to templates allowed for the page content type. You cannot create

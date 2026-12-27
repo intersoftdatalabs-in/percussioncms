@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { isSessionRedirectError } from "../../api/client";
 import {
   createPageAndItem,
@@ -54,22 +54,28 @@ export function BlogWizard({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    fetchAllBlogs()
-      .then((all) => {
-        setBlogs(all);
-        if (all.length === 1) {
-          setBlogKey(blogOptionKey(all[0], 0));
-        }
-      })
-      .catch((err: unknown) => {
-        if (isSessionRedirectError(err)) {
-          return;
-        }
-        setError(formatApiError(err, message(MSG.ERROR_GENERIC)));
-      })
-      .finally(() => setLoading(false));
+  const loadBlogs = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const all = await fetchAllBlogs();
+      setBlogs(all);
+      if (all.length === 1) {
+        setBlogKey(blogOptionKey(all[0], 0));
+      }
+    } catch (err: unknown) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      setError(formatApiError(err, message(MSG.ERROR_GENERIC)));
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadBlogs();
+  }, [loadBlogs]);
 
   const selected = blogs.find(
     (b, i) => blogOptionKey(b, i) === blogKey,
@@ -136,7 +142,23 @@ export function BlogWizard({
         <button type="button" style={actionButtonStyle("ghost")} onClick={onBack}>
           {message(MSG.CREATE_BACK)}
         </button>
-        <p>{message(MSG.CREATE_NO_BLOGS)}</p>
+        {error ? (
+          <>
+            <p role="alert" style={errorStyle} data-testid="blog-wizard-error">
+              {error}
+            </p>
+            <button
+              type="button"
+              style={actionButtonStyle("secondary")}
+              data-testid="blog-wizard-retry"
+              onClick={() => void loadBlogs()}
+            >
+              {message(MSG.RETRY)}
+            </button>
+          </>
+        ) : (
+          <p>{message(MSG.CREATE_NO_BLOGS)}</p>
+        )}
       </div>
     );
   }
