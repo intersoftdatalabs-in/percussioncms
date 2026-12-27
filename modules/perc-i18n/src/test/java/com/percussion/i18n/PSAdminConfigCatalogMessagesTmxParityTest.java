@@ -50,7 +50,10 @@ import org.xml.sax.InputSource;
  *
  * <p>All 76 {@code perc.ui.admin.configcatalog@*} TUs (the distinct {@code messages.ts} values for
  * the Admin Configuration Catalog screen) shipped absent from {@code CmsUi.tmx} at the #9119
- * baseline. This test pins the #9119 backfill: every TU in scope must ship a non-blank segment
+ * baseline. Issue #9234 backfilled the remaining 31 distinct keys added by #9189 (pending-restart
+ * detail), #9121 (backup history), and #9190 (audit history), bringing the namespace to 107 TUs
+ * (123 {@code CONFIG_*} constants). This test pins the #9119/#9234 backfill: every TU in scope
+ * must ship a non-blank segment
  * for {@code en-us} and for each of the 21 ship-matrix non-en locales (same {@code
  * REQUIRED_NON_EN_LOCALES} contract as the sibling admin parity guards), with message
  * placeholders ({@code {0}}) preserved exactly, with embedded technical literals ({@code JSON},
@@ -64,7 +67,8 @@ import org.xml.sax.InputSource;
  * {@code i18n_translate_direct.py --tuid-prefix perc.ui.admin.configcatalog@ --batch-size 25},
  * and {@code zh-tw} derived from {@code zh-cn} via OpenCC {@code s2tw} (generic strings reuse
  * their existing accepted zh-tw cache entries). {@code lou} is the pre-existing mirror pattern
- * (identical to {@code en-us}) and is not required to carry a cache entry.
+ * (identical to {@code en-us}) and is not required to carry a cache entry. Issue #9234 added the
+ * 31 missing keys (76 -&gt; 107) with the same pipeline and cache-in-lockstep contract.
  */
 public class PSAdminConfigCatalogMessagesTmxParityTest {
 
@@ -77,8 +81,11 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
           "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
           "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
 
-  /** Total {@code perc.ui.admin.configcatalog@*} translation units in {@code CmsUi.tmx}. */
-  private static final int EXPECTED_TOTAL_COUNT = 76;
+  /**
+   * Total {@code perc.ui.admin.configcatalog@*} translation units in {@code CmsUi.tmx}: 76 from
+   * #9119 plus 31 backfilled by #9234.
+   */
+  private static final int EXPECTED_TOTAL_COUNT = 107;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");
@@ -104,7 +111,8 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
     assertEquals(
         EXPECTED_TOTAL_COUNT,
         segsByTuid.size(),
-        "perc.ui.admin.configcatalog@* TU count changed: update the #9119 parity pin deliberately");
+        "perc.ui.admin.configcatalog@* TU count changed: update the #9119/#9234 parity pin"
+            + " deliberately");
   }
 
   @Test
