@@ -904,6 +904,14 @@ describe("configcatalog api", () => {
     ).toBe("x-audit.csv");
     expect(countConfigurationCatalogAuditExportEntries("not json", "json")).toBe(0);
     expect(countConfigurationCatalogAuditExportEntries("h1,h2\r\n", "csv")).toBe(0);
+    // Quote-aware counting (#9269 review): a quoted multiline field is ONE record even though
+    // it spans physical lines, and doubled quotes inside it must not end the quoted field.
+    const multilineCsv =
+      'timestamp,key,oldValueMasked\r\n"2026-01-01T00:00:00Z","bindPort","line1\nline2 ""q"""\r\n2026-01-02T00:00:00Z,requireHTTPS,true\r\n';
+    expect(countConfigurationCatalogAuditExportEntries(multilineCsv, "csv")).toBe(2);
+    expect(
+      countConfigurationCatalogAuditExportEntries('h1,h2\r\n"a\nb",x', "csv"),
+    ).toBe(1);
   });
 
   it("audit export maps 403 to forbidden and 400 invalid action/format bounds to validation (#9269)", async () => {

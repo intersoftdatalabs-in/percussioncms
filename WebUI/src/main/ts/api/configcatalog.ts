@@ -835,14 +835,45 @@ export function countConfigurationCatalogAuditExportEntries(
       return 0;
     }
   }
-  const lines = text
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .split("\n")
-    .filter((line) => line.length > 0);
-  // First line is the header row; the remainder are records (quoted embedded newlines are
-  // not produced for current audit fields, matching the server's per-record rows).
-  return Math.max(0, lines.length - 1);
+  // Quote-aware record counting (#9269 review): an audited value can legitimately contain a
+  // newline (e.g. a multiline config.xml value restored by rollback), which the server emits
+  // as a quoted multiline CSV field — physical lines would overcount records. Walk the text
+  // tracking RFC 4180 quoting ("" is an escaped quote inside a quoted field) and count record
+  // separators outside quotes; the first record is the header row.
+  let records = 0;
+  let hasPartialRecord = false;
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charAt(i);
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text.charAt(i + 1) === '"') {
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+      hasPartialRecord = true;
+    } else if (ch === "\n") {
+      records += 1;
+      hasPartialRecord = false;
+    } else if (ch === "\r") {
+      if (text.charAt(i + 1) !== "\n") {
+        records += 1;
+        hasPartialRecord = false;
+      }
+    } else {
+      hasPartialRecord = true;
+    }
+  }
+  if (hasPartialRecord) {
+    records += 1;
+  }
+  return Math.max(0, records - 1);
 }
 
 /** Filename from a {@code Content-Disposition} header, falling back to the format default. */
