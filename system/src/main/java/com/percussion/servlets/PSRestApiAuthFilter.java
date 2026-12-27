@@ -67,10 +67,11 @@ public class PSRestApiAuthFilter implements ContainerRequestFilter {
     }
 
     String fullrolestr = PSRoleUtilities.getUserRoles();
-    boolean auth = false;
-    if (fullrolestr != null) {
-      auth = fullrolestr.contains("Admin");
-    }
+    boolean auth =
+        isAuthorized(
+            fullrolestr,
+            requestContext.getUriInfo().getPath(true),
+            requestContext.getMethod());
 
     boolean allowedURLParam = false;
     allowedURLParam = isPathAllowed(requestContext);
@@ -112,6 +113,62 @@ public class PSRestApiAuthFilter implements ContainerRequestFilter {
     }
     String normalized = path.startsWith("/") ? path.substring(1) : path;
     return normalized.equals("scim/v2") || normalized.startsWith("scim/v2/");
+  }
+
+  /**
+   * Session authorization decision for non-SCIM REST paths. Package-visible for unit testing.
+   *
+   * <p>Admin sessions are admitted to every path (the pre-existing gate). Configuration catalog
+   * reads ({@code #9067} contract, {@code #9214}): the catalog resource is Admin-or-Designer for
+   * reads with Designer-only visibility filtering enforced in the sitemanage adaptor, but this
+   * filter aborted every non-Admin caller with the HTML 404 page before the resource could run.
+   * So a Designer session is additionally admitted to {@link #isConfigCatalogReadRequest read
+   * (GET/HEAD)} catalog requests, letting the adaptor's fail-closed RBAC govern: list/export/
+   * single-key reads return DEVELOPER entries only (ADMIN keys 404), and the Admin-only
+   * audit/history reads still answer 403 for Designers. Writes (PUT/POST import/rollback) and
+   * every other REST path stay Admin-only here, exactly as before. A {@code null} role string
+   * is never admitted.
+   *
+   * @param fullRoleString comma-joined session roles ({@link PSRoleUtilities#getUserRoles()}),
+   *     may be {@code null}
+   * @param path JAX-RS path relative to the server address, may be {@code null}
+   * @param method HTTP method, may be {@code null}
+   * @return {@code true} when the session may proceed to the resource
+   */
+  static boolean isAuthorized(String fullRoleString, String path, String method) {
+    if (fullRoleString == null) {
+      return false;
+    }
+    if (fullRoleString.contains("Admin")) {
+      return true;
+    }
+    return fullRoleString.contains("Designer") && isConfigCatalogReadRequest(path, method);
+  }
+
+  /**
+   * Whether the request is a read (GET/HEAD) against the configuration catalog endpoints
+   * ({@code configcatalog}, {@code #9029}). Package-visible for unit testing.
+   *
+   * <p>Path matching is case-sensitive, mirroring {@link #isScimProvisioningPath(String)} and
+   * the case-sensitive JAX-RS resource path ({@code @Path("/configcatalog")}); a differently
+   * cased path cannot dispatch to the resource, so it must not be admitted here either. Only
+   * GET/HEAD qualify — PUT/POST writes stay behind the Admin gate in {@link #filter} (and the
+   * adaptor's own Admin check). A {@code null} path or method never qualifies (fail-closed).
+   *
+   * @param path JAX-RS path relative to the server address, may be {@code null}
+   * @param method HTTP method, may be {@code null}
+   * @return {@code true} only for GET/HEAD requests under the lowercase {@code configcatalog}
+   *     subtree
+   */
+  static boolean isConfigCatalogReadRequest(String path, String method) {
+    if (path == null || method == null) {
+      return false;
+    }
+    if (!"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)) {
+      return false;
+    }
+    String normalized = path.startsWith("/") ? path.substring(1) : path;
+    return normalized.equals("configcatalog") || normalized.startsWith("configcatalog/");
   }
 
   private boolean isPathAllowed(ContainerRequestContext requestContext) {

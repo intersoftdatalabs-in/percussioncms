@@ -1085,12 +1085,18 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       ).toBeTruthy();
 
       // Session auth as the Designer user: basic auth is not honored for non-Admin
-      // users by the REST auth filter (verified live: HTML 404), so log in via the
-      // UI helper and reuse the session cookies through page.request.
+      // users by the REST auth filter, so log in via the UI helper and reuse the
+      // session cookies through page.request. Designer *session* catalog reads are
+      // admitted by PSRestApiAuthFilter (#9214) and RBAC/visibility-filtered by the
+      // adaptor; before that exemption this GET returned the HTML 404 error page.
       await login(page, designerName, designerPassword);
       const list = await page.request.get(catalogUrl);
-      expect(list.ok()).toBeTruthy();
-      const body = await list.json();
+      const listText = await list.text();
+      expect(
+        list.ok(),
+        `designer catalog list failed: ${list.status()} ${listText.slice(0, 200)}`,
+      ).toBeTruthy();
+      const body = JSON.parse(listText);
       const entries = Array.isArray(body)
         ? body
         : (Object.values(body).find((v) => Array.isArray(v)) ?? []);
@@ -1112,6 +1118,13 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
         expect(probe.status(), `probe ${adminKey}`).toBe(404);
       }
     } finally {
+      // End the Designer session before deleting its user: deleting a user whose
+      // session is still live makes follow-up session lookups log
+      // "ERROR [Security] User not found" in server.log, which qa-health rejects.
+      await page
+        .goto(`${BASE_URL}/logout`, { timeout: 10_000 })
+        .catch(() => undefined);
+      await page.context().clearCookies();
       await request.delete(deleteUrl, { headers: adminBasicAuthHeaders() });
     }
   });
