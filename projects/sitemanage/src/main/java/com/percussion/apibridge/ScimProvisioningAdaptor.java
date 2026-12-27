@@ -356,19 +356,59 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       String newPassword = null;
       for (ScimPatchOp op : ops) {
         PatchOperation patch = validatedPatchOperation(op);
-        switch (patch.path()) {
-          case "active" -> working.setActive(activeValue(op));
-          case "displayName" -> working.setDisplayName(stringValue(op.getValue()));
-          case "externalId" ->
-              working.setExternalId(patch.kind().equals("remove") ? null : stringValue(op.getValue()));
-          case "emails" ->
-              working.setEmails(parseEmails(op.getValue(), patch.kind().equals("remove")));
-          case "groups" -> applyUserGroupsPatch(working, patch.kind(), refValues(op.getValue()));
+        if (patch.path().isEmpty()) {
+          // Pathless add/replace (RFC 7644 section 3.5.2, #9315): Entra/Okta send these for
+          // deprovisioning (`{"op":"replace","value":{"active":false}}`) and membership adds.
+          String pathlessPassword =
+              applyPathlessUserPatch(working, patch.kind(), op, existing.getName());
+          if (pathlessPassword != null) {
+            newPassword = pathlessPassword;
+          }
+          continue;
+        }
+        PatchTarget target = parsePatchTarget(patch.path());
+        switch (target.base()) {
+          case "active" -> {
+            requirePlainTarget(target);
+            if (patch.kind().equals("remove")) {
+              throw ScimException.invalidValue("active cannot be removed via PATCH");
+            }
+            working.setActive(activePatchValue(op.getValue()));
+          }
+          case "displayname" -> {
+            requirePlainTarget(target);
+            working.setDisplayName(displayNamePatchValue(patch.kind(), op.getValue()));
+          }
+          case "name" -> {
+            // `name.formatted` is the dotted spelling Entra/Okta use for the display name.
+            if (target.hasFilter() || !"formatted".equals(target.subAttribute())) {
+              throw ScimException.invalidPath("Unsupported user PATCH path: " + patch.path());
+            }
+            working.setDisplayName(displayNamePatchValue(patch.kind(), op.getValue()));
+          }
+          case "externalid" -> {
+            requirePlainTarget(target);
+            working.setExternalId(
+                patch.kind().equals("remove") ? null : requireScalarString(op.getValue(), "externalId"));
+          }
+          case "username" -> {
+            requirePlainTarget(target);
+            if (patch.kind().equals("remove")) {
+              throw ScimException.invalidValue("userName cannot be removed via PATCH");
+            }
+            String value = requireScalarString(op.getValue(), "userName");
+            if (value != null && !existing.getName().equalsIgnoreCase(value.trim())) {
+              throw ScimException.invalidValue("userName in body must match the path id");
+            }
+          }
+          case "emails" -> applyEmailsPatch(working, patch.kind(), target, op.getValue());
+          case "groups" -> applyUserGroupsPatch(working, patch.kind(), target, op.getValue());
           case "password" -> {
+            requirePlainTarget(target);
             if (patch.kind().equals("remove")) {
               throw ScimException.invalidValue("password cannot be removed via PATCH");
             }
-            newPassword = stringValue(op.getValue());
+            newPassword = requirePasswordValue(op.getValue());
           }
           default -> throw ScimException.invalidPath("Unsupported user PATCH path: " + patch.path());
         }
@@ -491,34 +531,41 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       if (ops == null || ops.isEmpty()) {
         throw ScimException.invalidValue("At least one PATCH operation is required");
       }
-      Set<String> members = new LinkedHashSet<>(memberValues(current.getMembers()));
-      String externalId = current.getExternalId();
+      GroupPatchState state =
+          new GroupPatchState(
+              new LinkedHashSet<>(memberValues(current.getMembers())), current.getExternalId());
       for (ScimPatchOp op : ops) {
         PatchOperation patch = validatedPatchOperation(op);
-        switch (patch.path()) {
-          case "members" -> {
-            List<String> values = refValues(op.getValue());
-            if (patch.kind().equals("replace")) {
-              members = new LinkedHashSet<>(values);
-            } else if (patch.kind().equals("add")) {
-              members.addAll(values);
-            } else {
-              members.removeIf(m -> containsIgnoreCase(values, m));
+        if (patch.path().isEmpty()) {
+          applyPathlessGroupPatch(state, patch.kind(), op, role);
+          continue;
+        }
+        PatchTarget target = parsePatchTarget(patch.path());
+        switch (target.base()) {
+          case "members" ->
+              state.members =
+                  applyGroupMembersPatch(state.members, patch.kind(), target, op.getValue());
+          case "displayname" -> {
+            requirePlainTarget(target);
+            if (patch.kind().equals("remove")) {
+              throw ScimException.invalidValue("displayName cannot be removed via PATCH");
             }
-          }
-          case "displayName" -> {
-            String value = stringValue(op.getValue());
+            String value = requireScalarString(op.getValue(), "displayName");
             if (value != null && !role.equalsIgnoreCase(value.trim())) {
               throw ScimException.invalidValue("displayName cannot be changed (roles cannot be renamed)");
             }
           }
-          case "externalId" ->
-              externalId = patch.kind().equals("remove") ? null : stringValue(op.getValue());
+          case "externalid" -> {
+            requirePlainTarget(target);
+            state.externalId =
+                patch.kind().equals("remove") ? null : requireScalarString(op.getValue(), "externalId");
+          }
           default -> throw ScimException.invalidPath("Unsupported group PATCH path: " + patch.path());
         }
       }
+      Set<String> members = state.members;
       syncMembers(role, new ArrayList<>(members));
-      recordGroupMetadataQuietly(role, externalId);
+      recordGroupMetadataQuietly(role, state.externalId);
       auditScim(
           ScimAuditErrorCodes.GROUP_UPDATED, role, "members=" + members.size());
       return toScimGroup(role);
@@ -572,6 +619,35 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   /** Validated (kind, path) pair for one PATCH operation. */
   private record PatchOperation(String kind, String path) {}
 
+  /**
+   * Parsed PATCH target path (#9315): a base attribute plus an optional value filter ({@code
+   * members[value eq "alice"]}) and/or a dotted sub-attribute ({@code emails[type eq
+   * "work"].value}, {@code name.formatted}). Attribute names are lower-cased; the raw path is
+   * kept for error messages.
+   */
+  private record PatchTarget(
+      String base, String subAttribute, ScimFilter valueFilter, String valueFilterText, String raw) {
+    boolean hasFilter() {
+      return valueFilter != null;
+    }
+  }
+
+  /** Mutable group PATCH state folded across operations (and pathless attribute maps). */
+  private static final class GroupPatchState {
+    private Set<String> members;
+    private String externalId;
+
+    private GroupPatchState(Set<String> members, String externalId) {
+      this.members = members;
+      this.externalId = externalId;
+    }
+  }
+
+  private static final int MAX_PATCH_PATH_LENGTH = 512;
+  private static final Pattern SIMPLE_ATTRIBUTE = Pattern.compile("[A-Za-z][A-Za-z0-9_-]*");
+  private static final Pattern PATCH_TYPE_EQ =
+      Pattern.compile("(?i)\\btype\\s+eq\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+
   private static PatchOperation validatedPatchOperation(ScimPatchOp op) {
     String kind =
         op == null || op.getOp() == null ? "" : op.getOp().trim().toLowerCase(Locale.ROOT);
@@ -583,35 +659,655 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     return new PatchOperation(kind, path);
   }
 
-  private static Boolean activeValue(ScimPatchOp op) {
-    if (!(op.getValue() instanceof Boolean active)) {
-      throw ScimException.invalidValue("active value must be a boolean");
+  /**
+   * Parse a PATCH {@code path} into base/sub-attribute plus optional value filter. Schema-URN
+   * prefixes ({@code urn:ietf:params:scim:schemas:core:2.0:User:active}) are stripped. Malformed
+   * paths and malformed value filters fail with {@code 400 invalidPath} (RFC 7644 section
+   * 3.5.2), never silently.
+   */
+  private static PatchTarget parsePatchTarget(String rawPath) {
+    String path = rawPath == null ? "" : rawPath.trim();
+    if (path.isEmpty() || path.length() > MAX_PATCH_PATH_LENGTH) {
+      throw ScimException.invalidPath("Invalid PATCH path: " + rawPath);
     }
-    return active;
+    int bracket = path.indexOf('[');
+    String head = bracket < 0 ? path : path.substring(0, bracket);
+    int colon = head.lastIndexOf(':');
+    String attributePart = colon >= 0 ? head.substring(colon + 1) : head;
+    if (bracket < 0) {
+      int dot = attributePart.indexOf('.');
+      String base = dot < 0 ? attributePart : attributePart.substring(0, dot);
+      String sub = dot < 0 ? null : attributePart.substring(dot + 1);
+      if (!SIMPLE_ATTRIBUTE.matcher(base).matches()
+          || (sub != null && !SIMPLE_ATTRIBUTE.matcher(sub).matches())) {
+        throw ScimException.invalidPath("Invalid PATCH path: " + rawPath);
+      }
+      return new PatchTarget(
+          base.toLowerCase(Locale.ROOT),
+          sub == null ? null : sub.toLowerCase(Locale.ROOT),
+          null,
+          null,
+          path);
+    }
+    String base = attributePart.trim();
+    if (!SIMPLE_ATTRIBUTE.matcher(base).matches()) {
+      throw ScimException.invalidPath("Invalid PATCH path: " + rawPath);
+    }
+    int close = findClosingBracket(path, bracket);
+    if (close < 0) {
+      throw ScimException.invalidPath("Unterminated value filter in PATCH path: " + rawPath);
+    }
+    String filterText = path.substring(bracket + 1, close).trim();
+    if (filterText.isEmpty()) {
+      throw ScimException.invalidPath("Empty value filter in PATCH path: " + rawPath);
+    }
+    String normalizedBase = base.toLowerCase(Locale.ROOT);
+    ScimFilter filter;
+    try {
+      filter = ScimFilter.parse(filterText, attr -> patchFilterKind(normalizedBase, attr));
+    } catch (ScimException e) {
+      throw ScimException.invalidPath(
+          "Invalid value filter in PATCH path '" + rawPath + "': " + e.getMessage());
+    }
+    String tail = path.substring(close + 1).trim();
+    String sub = null;
+    if (!tail.isEmpty()) {
+      if (!tail.startsWith(".") || !SIMPLE_ATTRIBUTE.matcher(tail.substring(1)).matches()) {
+        throw ScimException.invalidPath("Invalid PATCH path: " + rawPath);
+      }
+      sub = tail.substring(1).toLowerCase(Locale.ROOT);
+    }
+    return new PatchTarget(normalizedBase, sub, filter, filterText, path);
   }
 
-  private static void applyUserGroupsPatch(ScimUser working, String kind, List<String> values) {
-    if (kind.equals("remove")) {
-      List<ScimGroupRef> kept = new ArrayList<>();
-      for (ScimGroupRef ref : working.getGroups()) {
-        if (!containsIgnoreCase(values, ref.getValue())) {
-          kept.add(ref);
+  /** Kind of a value-filter sub-attribute for one PATCH base attribute, or {@code null}. */
+  private static ScimFilter.Kind patchFilterKind(String base, String attribute) {
+    return switch (base) {
+      case "emails" ->
+          switch (attribute) {
+            case "type", "value" -> ScimFilter.Kind.STRING;
+            case "primary" -> ScimFilter.Kind.BOOLEAN;
+            default -> null;
+          };
+      case "groups", "members" ->
+          switch (attribute) {
+            case "value", "display" -> ScimFilter.Kind.STRING;
+            default -> null;
+          };
+      default -> null;
+    };
+  }
+
+  /** Index of the {@code ]} closing a value filter, respecting quoted strings and escapes. */
+  private static int findClosingBracket(String path, int open) {
+    boolean inQuote = false;
+    boolean escaped = false;
+    for (int i = open + 1; i < path.length(); i++) {
+      char c = path.charAt(i);
+      if (inQuote) {
+        if (escaped) {
+          escaped = false;
+        } else if (c == '\\') {
+          escaped = true;
+        } else if (c == '"') {
+          inQuote = false;
         }
+      } else if (c == '"') {
+        inQuote = true;
+      } else if (c == ']') {
+        return i;
       }
-      working.setGroups(kept);
-    } else if (kind.equals("add")) {
-      // SCIM add merges into the existing memberships (RFC 7644 section 3.5.2);
-      // replacing here would silently drop roles the IdP did not mention.
-      List<ScimGroupRef> merged = new ArrayList<>(working.getGroups());
-      for (String value : values) {
-        if (merged.stream().noneMatch(r -> r.getValue().equalsIgnoreCase(value))) {
-          merged.add(new ScimGroupRef(value));
-        }
-      }
-      working.setGroups(merged);
-    } else {
-      working.setGroups(values.stream().map(ScimGroupRef::new).toList());
     }
+    return -1;
+  }
+
+  private static void requirePlainTarget(PatchTarget target) {
+    if (target.hasFilter() || target.subAttribute() != null) {
+      throw ScimException.invalidPath("Unsupported PATCH path: " + target.raw());
+    }
+  }
+
+  private static PatchTarget plainTarget(String base) {
+    return new PatchTarget(base, null, null, null, base);
+  }
+
+  /** Attribute name from a pathless PATCH value map: schema prefix stripped, lower-cased. */
+  private static String normalizedPatchAttribute(String rawAttribute) {
+    String attribute = rawAttribute == null ? "" : rawAttribute.trim();
+    int colon = attribute.lastIndexOf(':');
+    if (colon >= 0) {
+      attribute = attribute.substring(colon + 1);
+    }
+    return attribute.toLowerCase(Locale.ROOT);
+  }
+
+  private static Boolean activePatchValue(Object value) {
+    if (value instanceof Boolean active) {
+      return active;
+    }
+    if (value instanceof String text && text.trim().equalsIgnoreCase("true")) {
+      return Boolean.TRUE;
+    }
+    if (value instanceof String text && text.trim().equalsIgnoreCase("false")) {
+      return Boolean.FALSE;
+    }
+    throw ScimException.invalidValue("active value must be a boolean");
+  }
+
+  private static String displayNamePatchValue(String kind, Object value) {
+    if (kind.equals("remove")) {
+      throw ScimException.invalidValue("displayName cannot be removed via PATCH");
+    }
+    return requireScalarString(value, "displayName");
+  }
+
+  private static String requirePasswordValue(Object value) {
+    String password = requireScalarString(value, "password");
+    if (StringUtils.isBlank(password)) {
+      throw ScimException.invalidValue("password value is required");
+    }
+    return password;
+  }
+
+  /**
+   * Require a scalar (non-object, non-array) string value for a single-valued attribute.
+   * Pathless and direct PATCH values arrive as Jackson-decoded scalars; a map/list here is an
+   * IdP shape error, not a value to {@code toString()}.
+   */
+  private static String requireScalarString(Object value, String attribute) {
+    if (value == null) {
+      return null;
+    }
+    if (value instanceof Map<?, ?> || value instanceof java.util.Collection<?>) {
+      throw ScimException.invalidValue(attribute + " value must be a string");
+    }
+    return String.valueOf(value);
+  }
+
+  private static Object mapValueIgnoreCase(Map<?, ?> map, String key) {
+    for (Map.Entry<?, ?> entry : map.entrySet()) {
+      if (key.equalsIgnoreCase(String.valueOf(entry.getKey()))) {
+        return entry.getValue();
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Apply a pathless user PATCH operation: the op value is an attribute map ({@code
+   * {"active":false}}, {@code {"members":[...]}} on groups). Returns the password to apply after
+   * the replace fold, or {@code null}. {@code remove} without a path is {@code invalidPath} per
+   * RFC 7644 section 3.5.2.3 (remove requires a target path).
+   */
+  private String applyPathlessUserPatch(
+      ScimUser working, String kind, ScimPatchOp op, String existingUserName) {
+    if (kind.equals("remove")) {
+      throw ScimException.invalidPath("PATCH remove requires a path");
+    }
+    if (!(op.getValue() instanceof Map<?, ?> attributes)) {
+      throw ScimException.invalidValue(
+          "Pathless PATCH value must be an object of attributes");
+    }
+    String newPassword = null;
+    for (Map.Entry<?, ?> entry : attributes.entrySet()) {
+      String rawAttribute = String.valueOf(entry.getKey());
+      String attribute = normalizedPatchAttribute(rawAttribute);
+      Object value = entry.getValue();
+      switch (attribute) {
+        case "active" -> working.setActive(activePatchValue(value));
+        case "displayname" -> working.setDisplayName(requireScalarString(value, "displayName"));
+        case "name" -> {
+          if (!(value instanceof Map<?, ?> nameMap)) {
+            throw ScimException.invalidValue("name value must be an object with a formatted attribute");
+          }
+          working.setDisplayName(
+              requireScalarString(mapValueIgnoreCase(nameMap, "formatted"), "name.formatted"));
+        }
+        case "externalid" -> working.setExternalId(requireScalarString(value, "externalId"));
+        case "username" -> {
+          String userName = requireScalarString(value, "userName");
+          if (userName != null && !existingUserName.equalsIgnoreCase(userName.trim())) {
+            throw ScimException.invalidValue("userName in body must match the path id");
+          }
+        }
+        case "id", "schemas" -> {
+          // Resource metadata echoed by IdPs in pathless bodies; the path id is authoritative.
+        }
+        case "emails" -> applyEmailsPatch(working, kind, plainTarget("emails"), value);
+        case "groups" -> applyUserGroupsPatch(working, kind, plainTarget("groups"), value);
+        case "password" -> newPassword = requirePasswordValue(value);
+        default ->
+            throw ScimException.invalidPath("Unsupported user PATCH attribute: " + rawAttribute);
+      }
+    }
+    return newPassword;
+  }
+
+  /** Group counterpart of {@link #applyPathlessUserPatch}. */
+  private void applyPathlessGroupPatch(
+      GroupPatchState state, String kind, ScimPatchOp op, String role) {
+    if (kind.equals("remove")) {
+      throw ScimException.invalidPath("PATCH remove requires a path");
+    }
+    if (!(op.getValue() instanceof Map<?, ?> attributes)) {
+      throw ScimException.invalidValue(
+          "Pathless PATCH value must be an object of attributes");
+    }
+    for (Map.Entry<?, ?> entry : attributes.entrySet()) {
+      String rawAttribute = String.valueOf(entry.getKey());
+      String attribute = normalizedPatchAttribute(rawAttribute);
+      Object value = entry.getValue();
+      switch (attribute) {
+        case "members" ->
+            state.members =
+                applyGroupMembersPatch(state.members, kind, plainTarget("members"), value);
+        case "displayname" -> {
+          String displayName = requireScalarString(value, "displayName");
+          if (displayName != null && !role.equalsIgnoreCase(displayName.trim())) {
+            throw ScimException.invalidValue(
+                "displayName cannot be changed (roles cannot be renamed)");
+          }
+        }
+        case "externalid" -> state.externalId = requireScalarString(value, "externalId");
+        case "id", "schemas" -> {
+          // Resource metadata echoed by IdPs in pathless bodies; the path id is authoritative.
+        }
+        default ->
+            throw ScimException.invalidPath("Unsupported group PATCH attribute: " + rawAttribute);
+      }
+    }
+  }
+
+  private static Map<String, Object> emailEntryMap(ScimEmail email) {
+    Map<String, Object> entry = new HashMap<>();
+    entry.put("type", email.getType());
+    entry.put("value", email.getValue());
+    entry.put("primary", email.getPrimary());
+    return entry;
+  }
+
+  private static Map<String, Object> refEntryMap(ScimGroupRef ref) {
+    Map<String, Object> entry = new HashMap<>();
+    entry.put("value", ref.getValue());
+    entry.put("display", ref.getDisplay() != null ? ref.getDisplay() : ref.getValue());
+    return entry;
+  }
+
+  /**
+   * Apply an {@code emails} PATCH to the working user (#9315). Unfiltered {@code add} merges by
+   * address (RFC 7644 section 3.5.2.1) instead of overwriting; unfiltered {@code remove} with
+   * values removes only those addresses and without a value clears all emails. Filtered paths
+   * ({@code emails[type eq "work"]}, {@code emails[type eq "work"].value}) target matching
+   * entries deterministically: {@code replace}/{@code add} update the first match (collapsing
+   * later matches) or append a new entry when nothing matches, {@code remove} deletes matches.
+   * The CMS stores a single primary address, so the fold still resolves through {@code
+   * primaryEmail} on replace.
+   */
+  private void applyEmailsPatch(ScimUser working, String kind, PatchTarget target, Object value) {
+    List<ScimEmail> current = working.getEmails() == null ? List.of() : working.getEmails();
+    if (!target.hasFilter()) {
+      if (target.subAttribute() == null) {
+        switch (kind) {
+          case "replace" -> working.setEmails(parseEmails(value, false));
+          case "add" -> working.setEmails(mergeEmails(current, parseEmails(value, false)));
+          case "remove" -> {
+            if (value == null) {
+              working.setEmails(List.of());
+            } else {
+              List<ScimEmail> removed = parseEmails(value, false);
+              working.setEmails(
+                  current.stream().filter(e -> !emailMatchesAny(e, removed)).toList());
+            }
+          }
+          default -> throw ScimException.invalidValue("Unsupported PATCH op: " + kind);
+        }
+        return;
+      }
+      if (!"value".equals(target.subAttribute())) {
+        throw ScimException.invalidPath("Unsupported user PATCH path: " + target.raw());
+      }
+      // Dotted `emails.value`: update the primary (or first) address.
+      if (kind.equals("remove")) {
+        working.setEmails(List.of());
+        return;
+      }
+      String newValue = requireScalarString(value, "emails.value");
+      if (StringUtils.isBlank(newValue)) {
+        throw ScimException.invalidValue("emails.value value is required");
+      }
+      List<ScimEmail> updated = new ArrayList<>(current);
+      int index = primaryEmailIndex(updated);
+      if (index < 0) {
+        updated.add(new ScimEmail(newValue, "work", Boolean.TRUE));
+      } else {
+        updated.get(index).setValue(newValue);
+      }
+      working.setEmails(updated);
+      return;
+    }
+    if (target.subAttribute() != null && !"value".equals(target.subAttribute())) {
+      throw ScimException.invalidPath("Unsupported user PATCH path: " + target.raw());
+    }
+    if (kind.equals("remove")) {
+      working.setEmails(
+          current.stream()
+              .filter(e -> !target.valueFilter().matches(emailEntryMap(e)))
+              .toList());
+      return;
+    }
+    boolean valueTarget = target.subAttribute() != null;
+    String newValue = null;
+    ScimEmail newEmail = null;
+    if (valueTarget) {
+      newValue = requireScalarString(value, "emails.value");
+      if (StringUtils.isBlank(newValue)) {
+        throw ScimException.invalidValue("emails.value value is required");
+      }
+    } else {
+      List<ScimEmail> parsed = parseEmails(value, false);
+      if (parsed.isEmpty()) {
+        throw ScimException.invalidValue("emails value is required for filtered PATCH path");
+      }
+      newEmail = parsed.get(0);
+    }
+    List<ScimEmail> updated = new ArrayList<>();
+    boolean applied = false;
+    for (ScimEmail email : current) {
+      if (!target.valueFilter().matches(emailEntryMap(email))) {
+        updated.add(email);
+        continue;
+      }
+      if (!applied) {
+        applied = true;
+        if (valueTarget) {
+          ScimEmail copy = new ScimEmail(newValue, email.getType(), email.getPrimary());
+          updated.add(copy);
+        } else {
+          updated.add(
+              new ScimEmail(
+                  newEmail.getValue(),
+                  StringUtils.isNotBlank(newEmail.getType()) ? newEmail.getType() : email.getType(),
+                  newEmail.getPrimary() != null ? newEmail.getPrimary() : email.getPrimary()));
+        }
+      }
+      // Later matches collapse into the first updated entry (deterministic).
+    }
+    if (!applied) {
+      updated.add(
+          valueTarget
+              ? new ScimEmail(newValue, derivedEmailType(target.valueFilterText()), Boolean.FALSE)
+              : newEmail);
+    }
+    working.setEmails(updated);
+  }
+
+  private static int primaryEmailIndex(List<ScimEmail> emails) {
+    int first = -1;
+    for (int i = 0; i < emails.size(); i++) {
+      ScimEmail email = emails.get(i);
+      if (email == null || StringUtils.isBlank(email.getValue())) {
+        continue;
+      }
+      if (first < 0) {
+        first = i;
+      }
+      if (Boolean.TRUE.equals(email.getPrimary())) {
+        return i;
+      }
+    }
+    return first;
+  }
+
+  /** Merge incoming emails into existing ones by address, per RFC 7644 add semantics. */
+  private static List<ScimEmail> mergeEmails(List<ScimEmail> existing, List<ScimEmail> incoming) {
+    List<ScimEmail> merged = new ArrayList<>();
+    for (ScimEmail email : existing) {
+      if (email != null && StringUtils.isNotBlank(email.getValue())) {
+        merged.add(email);
+      }
+    }
+    for (ScimEmail candidate : incoming) {
+      ScimEmail match = null;
+      for (ScimEmail kept : merged) {
+        if (kept.getValue().equalsIgnoreCase(candidate.getValue())) {
+          match = kept;
+          break;
+        }
+      }
+      if (match == null) {
+        merged.add(candidate);
+      } else {
+        if (StringUtils.isNotBlank(candidate.getType())) {
+          match.setType(candidate.getType());
+        }
+        if (Boolean.TRUE.equals(candidate.getPrimary())) {
+          match.setPrimary(Boolean.TRUE);
+        }
+      }
+    }
+    return merged;
+  }
+
+  private static boolean emailMatchesAny(ScimEmail email, List<ScimEmail> candidates) {
+    for (ScimEmail candidate : candidates) {
+      if (candidate.getValue() != null
+          && email.getValue() != null
+          && email.getValue().equalsIgnoreCase(candidate.getValue())
+          && (StringUtils.isBlank(candidate.getType())
+              || (email.getType() != null
+                  && email.getType().equalsIgnoreCase(candidate.getType())))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Type literal from an {@code emails[type eq "..."]} filter, for entries created by PATCH. */
+  private static String derivedEmailType(String filterText) {
+    if (filterText != null) {
+      Matcher matcher = PATCH_TYPE_EQ.matcher(filterText);
+      if (matcher.find()) {
+        return unescapeQuoted(matcher.group(1));
+      }
+    }
+    return "work";
+  }
+
+  /** String literal from an {@code attr eq "..."} clause of a PATCH value filter, or null. */
+  private static String extractedEqValue(String filterText, String attribute) {
+    if (filterText == null) {
+      return null;
+    }
+    Pattern pattern =
+        Pattern.compile(
+            "(?i)\\b" + Pattern.quote(attribute) + "\\s+eq\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+    Matcher matcher = pattern.matcher(filterText);
+    return matcher.find() ? unescapeQuoted(matcher.group(1)) : null;
+  }
+
+  private static String unescapeQuoted(String literal) {
+    StringBuilder out = new StringBuilder();
+    for (int i = 0; i < literal.length(); i++) {
+      char c = literal.charAt(i);
+      if (c == '\\' && i + 1 < literal.length()) {
+        out.append(literal.charAt(++i));
+      } else {
+        out.append(c);
+      }
+    }
+    return out.toString();
+  }
+
+  /** Single reference value from a PATCH op value (scalar, {@code {value}} map, or list head). */
+  private static String refSingleValue(Object value) {
+    if (value == null) {
+      return null;
+    }
+    if (value instanceof Map<?, ?> map) {
+      Object ref = mapValueIgnoreCase(map, "value");
+      return ref == null || StringUtils.isBlank(String.valueOf(ref))
+          ? null
+          : String.valueOf(ref).trim();
+    }
+    if (value instanceof java.util.Collection<?>) {
+      List<String> values = refValues(value);
+      return values.isEmpty() ? null : values.get(0);
+    }
+    String scalar = String.valueOf(value).trim();
+    return scalar.isEmpty() ? null : scalar;
+  }
+
+  /**
+   * Apply a {@code groups} PATCH on a user (#9315). Unfiltered {@code add} merges; unfiltered
+   * {@code remove} without a value clears all groups (RFC 7644 section 3.5.2.3) instead of the
+   * previous silent no-op. Filtered paths ({@code groups[value eq "Editors"]},
+   * {@code groups[value eq "Editors"].value}) target matching refs deterministically.
+   */
+  private static void applyUserGroupsPatch(
+      ScimUser working, String kind, PatchTarget target, Object value) {
+    List<ScimGroupRef> current = working.getGroups() == null ? List.of() : working.getGroups();
+    if (!target.hasFilter()) {
+      if (target.subAttribute() != null) {
+        throw ScimException.invalidPath("Unsupported user PATCH path: " + target.raw());
+      }
+      List<String> values = refValues(value);
+      switch (kind) {
+        case "replace" -> working.setGroups(values.stream().map(ScimGroupRef::new).toList());
+        case "add" -> {
+          // SCIM add merges into the existing memberships (RFC 7644 section 3.5.2);
+          // replacing here would silently drop roles the IdP did not mention.
+          List<ScimGroupRef> merged = new ArrayList<>(current);
+          for (String groupValue : values) {
+            if (merged.stream().noneMatch(r -> r.getValue().equalsIgnoreCase(groupValue))) {
+              merged.add(new ScimGroupRef(groupValue));
+            }
+          }
+          working.setGroups(merged);
+        }
+        case "remove" -> {
+          if (value == null) {
+            working.setGroups(List.of());
+          } else {
+            List<ScimGroupRef> kept = new ArrayList<>();
+            for (ScimGroupRef ref : current) {
+              if (!containsIgnoreCase(values, ref.getValue())) {
+                kept.add(ref);
+              }
+            }
+            working.setGroups(kept);
+          }
+        }
+        default -> throw ScimException.invalidValue("Unsupported PATCH op: " + kind);
+      }
+      return;
+    }
+    if (target.subAttribute() != null && !"value".equals(target.subAttribute())) {
+      throw ScimException.invalidPath("Unsupported user PATCH path: " + target.raw());
+    }
+    if (kind.equals("remove")) {
+      working.setGroups(
+          current.stream().filter(r -> !target.valueFilter().matches(refEntryMap(r))).toList());
+      return;
+    }
+    String newValue = refSingleValue(value);
+    if (newValue == null && kind.equals("add")) {
+      newValue = extractedEqValue(target.valueFilterText(), "value");
+    }
+    if (newValue == null) {
+      throw ScimException.invalidValue("groups value is required for filtered PATCH path");
+    }
+    List<ScimGroupRef> updated = new ArrayList<>();
+    boolean applied = false;
+    for (ScimGroupRef ref : current) {
+      if (!target.valueFilter().matches(refEntryMap(ref))) {
+        updated.add(ref);
+      } else if (!applied) {
+        applied = true;
+        updated.add(new ScimGroupRef(newValue));
+      }
+      // Later matches collapse into the first updated entry (deterministic).
+    }
+    if (!applied) {
+      updated.add(new ScimGroupRef(newValue));
+    }
+    working.setGroups(updated);
+  }
+
+  /**
+   * Apply a {@code members} PATCH on a group (#9315), returning the new member set. Unfiltered
+   * {@code remove} without a value clears all members (RFC 7644 section 3.5.2.3) instead of the
+   * previous silent no-op; filtered paths ({@code members[value eq "alice"]},
+   * {@code members[value eq "alice"].value}) target matching members deterministically.
+   */
+  private static Set<String> applyGroupMembersPatch(
+      Set<String> current, String kind, PatchTarget target, Object value) {
+    if (!target.hasFilter()) {
+      if (target.subAttribute() != null) {
+        throw ScimException.invalidPath("Unsupported group PATCH path: " + target.raw());
+      }
+      List<String> values = refValues(value);
+      return switch (kind) {
+        case "replace" -> new LinkedHashSet<>(values);
+        case "add" -> {
+          Set<String> merged = new LinkedHashSet<>(current);
+          merged.addAll(values);
+          yield merged;
+        }
+        case "remove" -> {
+          if (value == null) {
+            yield new LinkedHashSet<>();
+          }
+          Set<String> kept = new LinkedHashSet<>();
+          for (String member : current) {
+            if (!containsIgnoreCase(values, member)) {
+              kept.add(member);
+            }
+          }
+          yield kept;
+        }
+        default -> throw ScimException.invalidValue("Unsupported PATCH op: " + kind);
+      };
+    }
+    if (target.subAttribute() != null && !"value".equals(target.subAttribute())) {
+      throw ScimException.invalidPath("Unsupported group PATCH path: " + target.raw());
+    }
+    if (kind.equals("remove")) {
+      Set<String> kept = new LinkedHashSet<>();
+      for (String member : current) {
+        Map<String, Object> entry = new HashMap<>();
+        entry.put("value", member);
+        entry.put("display", member);
+        if (!target.valueFilter().matches(entry)) {
+          kept.add(member);
+        }
+      }
+      return kept;
+    }
+    String newValue = refSingleValue(value);
+    if (newValue == null && kind.equals("add")) {
+      newValue = extractedEqValue(target.valueFilterText(), "value");
+    }
+    if (newValue == null) {
+      throw ScimException.invalidValue("members value is required for filtered PATCH path");
+    }
+    Set<String> updated = new LinkedHashSet<>();
+    boolean applied = false;
+    for (String member : current) {
+      Map<String, Object> entry = new HashMap<>();
+      entry.put("value", member);
+      entry.put("display", member);
+      if (!target.valueFilter().matches(entry)) {
+        updated.add(member);
+      } else if (!applied) {
+        applied = true;
+        updated.add(newValue);
+      }
+      // Later matches collapse into the first updated entry (deterministic).
+    }
+    if (!applied) {
+      updated.add(newValue);
+    }
+    return updated;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -928,8 +1624,12 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
 
   private static ScimFilter.Kind userFilterKind(String attribute) {
     return switch (attribute) {
-      case "username", "id", "displayname", "externalid", "emails.value" ->
-          ScimFilter.Kind.STRING;
+      // `emails.type`/`groups.value` are the qualified sub-attributes value-path filters resolve
+      // (for example the `type` inside `emails[type eq "work"].value`); the multi-valued bases
+      // themselves are MULTI so only value-path/pr forms parse against them (#9315).
+      case "username", "id", "displayname", "externalid", "emails.value", "emails.type",
+          "groups.value" -> ScimFilter.Kind.STRING;
+      case "emails", "groups" -> ScimFilter.Kind.MULTI;
       case "active" -> ScimFilter.Kind.BOOLEAN;
       case "meta.lastmodified" -> ScimFilter.Kind.TIMESTAMP;
       default -> null;
@@ -938,7 +1638,8 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
 
   private static ScimFilter.Kind groupFilterKind(String attribute) {
     return switch (attribute) {
-      case "id", "displayname", "externalid" -> ScimFilter.Kind.STRING;
+      case "id", "displayname", "externalid", "members.value" -> ScimFilter.Kind.STRING;
+      case "members" -> ScimFilter.Kind.MULTI;
       case "meta.lastmodified" -> ScimFilter.Kind.TIMESTAMP;
       default -> null;
     };
@@ -951,6 +1652,8 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     values.put("displayname", user.getDisplayName());
     values.put("externalid", user.getExternalId());
     values.put("emails.value", primaryEmail(user));
+    values.put("emails", emailEntries(user.getEmails()));
+    values.put("groups", refEntries(user.getGroups()));
     values.put("active", Boolean.valueOf(Boolean.TRUE.equals(user.getActive())));
     values.put(
         "meta.lastmodified", user.getMeta() == null ? null : user.getMeta().getLastModified());
@@ -962,9 +1665,36 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     values.put("id", group.getId());
     values.put("displayname", group.getDisplayName());
     values.put("externalid", group.getExternalId());
+    values.put("members", refEntries(group.getMembers()));
     values.put(
         "meta.lastmodified", group.getMeta() == null ? null : group.getMeta().getLastModified());
     return values;
+  }
+
+  /** Value-path entry maps for a user's emails (keys: type/value/primary). */
+  private static List<Map<String, Object>> emailEntries(List<ScimEmail> emails) {
+    List<Map<String, Object>> out = new ArrayList<>();
+    if (emails != null) {
+      for (ScimEmail email : emails) {
+        if (email != null) {
+          out.add(emailEntryMap(email));
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Value-path entry maps for group/member references (keys: value/display). */
+  private static List<Map<String, Object>> refEntries(List<ScimGroupRef> refs) {
+    List<Map<String, Object>> out = new ArrayList<>();
+    if (refs != null) {
+      for (ScimGroupRef ref : refs) {
+        if (ref != null) {
+          out.add(refEntryMap(ref));
+        }
+      }
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1138,9 +1868,16 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     List<ScimEmail> out = new ArrayList<>();
     for (Object item : asList(value)) {
       if (item instanceof Map<?, ?> map) {
-        Object v = map.get("value");
+        Object v = mapValueIgnoreCase(map, "value");
         if (v != null) {
-          out.add(new ScimEmail(String.valueOf(v), stringValue(map.get("type")), Boolean.TRUE.equals(map.get("primary"))));
+          Object type = mapValueIgnoreCase(map, "type");
+          Object primary = mapValueIgnoreCase(map, "primary");
+          boolean isPrimary =
+              Boolean.TRUE.equals(primary)
+                  || (primary instanceof String text && text.equalsIgnoreCase("true"));
+          out.add(
+              new ScimEmail(
+                  String.valueOf(v), type == null ? null : String.valueOf(type), isPrimary));
         }
       } else if (item != null) {
         out.add(new ScimEmail(String.valueOf(item), "work", Boolean.TRUE));
@@ -1149,11 +1886,11 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     return out;
   }
 
-  private List<String> refValues(Object value) {
+  private static List<String> refValues(Object value) {
     List<String> out = new ArrayList<>();
     for (Object item : asList(value)) {
       if (item instanceof Map<?, ?> map) {
-        Object v = map.get("value");
+        Object v = mapValueIgnoreCase(map, "value");
         if (v != null && StringUtils.isNotBlank(String.valueOf(v))) {
           out.add(String.valueOf(v).trim());
         }
@@ -1172,10 +1909,6 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       return List.of();
     }
     return List.of(value);
-  }
-
-  private static String stringValue(Object value) {
-    return value == null ? null : String.valueOf(value);
   }
 
   private static String primaryEmail(ScimUser user) {

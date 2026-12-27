@@ -722,14 +722,32 @@ attribute is present and non-empty; a comparison against an absent attribute eva
 | Resource | Filterable attributes | Type and allowed operators |
 |---|---|---|
 | Users | `userName`, `id`, `displayName`, `emails.value`, `externalId` | string — `eq`, `ne`, `co`, `sw`, `ew`, `pr`, `gt`, `ge`, `lt`, `le` |
-| Users | `active` | boolean — `eq`, `ne`, `pr` (`active eq "false"` prefers the inactive user) |
+| Users | `active` | boolean — `eq`, `ne`, `pr` (`active eq "false"` matches the inactive user) |
 | Users and Groups | `meta.lastModified` | ISO-8601 date-time — `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `pr` |
 | Groups | `id`, `displayName`, `externalId` | string — `eq`, `ne`, `co`, `sw`, `ew`, `pr`, `gt`, `ge`, `lt`, `le` |
+| Users | `emails[type eq "work"].value`, `groups[value eq "Editors"]` | value-path — matches when any entry satisfies the bracketed filter (bare form and `pr` test presence) |
+| Groups | `members[value eq "alice"]` | value-path — matches when any member satisfies the bracketed filter |
 
 An `externalId` sent on `POST`, `PUT`, or `PATCH` is returned on the resource and stored beside
 the SCIM configuration in `rxconfig/Scim/scim-resource-metadata.json`; `meta.lastModified` records
 the last SCIM write, so both are filterable (for example `externalId eq "00u1abc"` or
 `displayName sw "Eng" and active eq true`).
+
+**PATCH operations.** `PATCH` follows RFC 7644 §3.5.2, including the shapes Microsoft Entra ID
+and Okta send: pathless `add`/`replace` operations whose `value` is an attribute object (for
+example `{"op": "replace", "value": {"active": false}}` to deactivate, or `{"op": "add",
+"value": {"members": [...]}}` on a group) apply each named attribute; `remove` must carry a
+`path`. Supported target paths include the plain attributes (`active`, `displayName`,
+`externalId`, `emails`, `groups`, `password` on users; `members`, `displayName`, `externalId` on
+groups), the dotted `name.formatted` and `emails.value` forms, and value-filter paths such as
+`emails[type eq "work"].value`, `groups[value eq "Editors"]`, and `members[value eq "alice"]`
+(optionally with a trailing `.value`). Semantics are deterministic: `add` on `emails`, `groups`,
+and `members` merges with existing values instead of replacing them; a filtered `replace`/`add`
+updates the first matching entry (collapsing later matches) or appends when nothing matches;
+`remove` with a path but no `value` clears every value at that path, while `remove` with values
+deletes only those values. A malformed PATCH path or value filter returns `400` with
+`scimType: "invalidPath"`. Because the CMS stores one primary email address per user, email
+operations resolve through the primary (`type=work`) entry.
 
 **Sorting.** List requests on `/Users` and `/Groups` accept `sortBy` with `sortOrder=ascending`
 (the default) or `sortOrder=descending`. Sorting is deterministic (ties break by `id`) and is

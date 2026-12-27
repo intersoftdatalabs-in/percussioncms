@@ -39,6 +39,14 @@ import java.util.function.Function;
  * comparison (including {@code ne}) or {@code pr}; wrap a comparison in {@code not (...)} to match
  * missing values explicitly.
  *
+ * <p>Value-path filters (RFC 7644 section 3.4.2.2, #9315) are supported for multi-valued
+ * attributes such as {@code emails}, {@code groups}, and {@code members}: {@code
+ * emails[type eq "work"].value eq "alice@example.com"} matches when any entry satisfying the
+ * bracketed value filter has a {@code value} satisfying the comparison, and a bare {@code
+ * groups[value eq "Editors"]} (or the {@code pr} operator) matches when any entry satisfies the
+ * bracketed filter. Nested value-paths inside a value filter are rejected as {@code
+ * invalidFilter} so the bracket depth stays bounded.
+ *
  * <p>The parser is deliberately bounded so a hostile IdP cannot burn CPU or stack on a crafted
  * {@code filter} query parameter: input length, parenthesis nesting depth, and clause count are
  * capped and every violation returns a SCIM {@code 400} {@code invalidFilter} error.
@@ -58,7 +66,9 @@ final class ScimFilter {
   enum Kind {
     STRING,
     BOOLEAN,
-    TIMESTAMP
+    TIMESTAMP,
+    /** Multi-valued (complex) attribute addressable only via a value-path filter or {@code pr}. */
+    MULTI
   }
 
   private final Node root;
@@ -123,15 +133,104 @@ final class ScimFilter {
   private record PresentNode(String attribute) implements Node {
     @Override
     public boolean eval(Map<String, Object> values) {
-      Object raw = values.get(attribute);
-      if (raw == null) {
-        return false;
-      }
-      if (raw instanceof String text) {
-        return !text.isBlank();
-      }
-      return true;
+      return isPresentValue(values.get(attribute));
     }
+  }
+
+  /** {@code attrPath[valFilter]} / {@code attrPath[valFilter].subAttr pr}: any matching entry. */
+  private record ValuePathPresentNode(String attribute, Node valueFilter, String subAttribute)
+      implements Node {
+    @Override
+    public boolean eval(Map<String, Object> values) {
+      for (Map<String, Object> entry : entriesOf(values.get(attribute))) {
+        if (valueFilter.eval(qualifiedEntry(attribute, entry))
+            && (subAttribute == null || isPresentValue(entry.get(subAttribute)))) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
+
+  /**
+   * {@code attrPath[valFilter].subAttr <op> value}: true when any entry satisfying the value
+   * filter has a sub-attribute satisfying the comparison (comparison operators use any-match
+   * semantics, so {@code ne} is satisfied by a matching entry whose value differs).
+   */
+  private record ValuePathCompareNode(
+      String attribute, Node valueFilter, String subAttribute, Operator operator, Kind kind,
+      Object expected)
+      implements Node {
+    @Override
+    public boolean eval(Map<String, Object> values) {
+      for (Map<String, Object> entry : entriesOf(values.get(attribute))) {
+        if (!valueFilter.eval(qualifiedEntry(attribute, entry))) {
+          continue;
+        }
+        Object candidate = normalize(entry.get(subAttribute), kind);
+        if (candidate != null && compareValue(candidate, operator, kind, expected)) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
+
+  private static boolean isPresentValue(Object raw) {
+    if (raw == null) {
+      return false;
+    }
+    if (raw instanceof String text) {
+      return !text.isBlank();
+    }
+    if (raw instanceof java.util.Collection<?> collection) {
+      return !collection.isEmpty();
+    }
+    if (raw instanceof Map<?, ?> map) {
+      return !map.isEmpty();
+    }
+    return true;
+  }
+
+  /**
+   * Normalize a multi-valued attribute value to entry maps with lower-cased keys. Scalar list
+   * items (group/member ids supplied as plain strings) become {@code {"value": item}} entries.
+   */
+  private static java.util.List<Map<String, Object>> entriesOf(Object raw) {
+    if (raw == null) {
+      return java.util.List.of();
+    }
+    java.util.List<?> items;
+    if (raw instanceof java.util.List<?> list) {
+      items = list;
+    } else if (raw instanceof java.util.Collection<?> collection) {
+      items = new java.util.ArrayList<>(collection);
+    } else {
+      items = java.util.List.of(raw);
+    }
+    java.util.List<Map<String, Object>> out = new java.util.ArrayList<>();
+    for (Object item : items) {
+      if (item instanceof Map<?, ?> map) {
+        Map<String, Object> entry = new java.util.HashMap<>();
+        for (Map.Entry<?, ?> e : map.entrySet()) {
+          entry.put(lower(String.valueOf(e.getKey())), e.getValue());
+        }
+        out.add(entry);
+      } else if (item != null) {
+        out.add(Map.of("value", item));
+      }
+    }
+    return out;
+  }
+
+  /** Entry map keyed by both the bare sub-attribute and the qualified {@code base.sub} name. */
+  private static Map<String, Object> qualifiedEntry(
+      String base, Map<String, Object> entry) {
+    Map<String, Object> qualified = new java.util.HashMap<>(entry);
+    for (Map.Entry<String, Object> e : entry.entrySet()) {
+      qualified.put(base + "." + e.getKey(), e.getValue());
+    }
+    return qualified;
   }
 
   private enum Operator {
@@ -151,43 +250,46 @@ final class ScimFilter {
     @Override
     public boolean eval(Map<String, Object> values) {
       Object candidate = normalize(values.get(attribute), kind);
-      if (candidate == null) {
-        return false;
-      }
-      return switch (kind) {
-        case BOOLEAN -> {
-          boolean same = expected.equals(candidate);
-          yield operator == Operator.EQ ? same : !same;
-        }
-        case TIMESTAMP -> {
-          int cmp = ((Instant) candidate).compareTo((Instant) expected);
-          yield switch (operator) {
-            case EQ -> cmp == 0;
-            case NE -> cmp != 0;
-            case GT -> cmp > 0;
-            case GE -> cmp >= 0;
-            case LT -> cmp < 0;
-            case LE -> cmp <= 0;
-            default -> false;
-          };
-        }
-        case STRING -> {
-          String actual = (String) candidate;
-          String wanted = (String) expected;
-          yield switch (operator) {
-            case EQ -> actual.equalsIgnoreCase(wanted);
-            case NE -> !actual.equalsIgnoreCase(wanted);
-            case CO -> lower(actual).contains(lower(wanted));
-            case SW -> lower(actual).startsWith(lower(wanted));
-            case EW -> lower(actual).endsWith(lower(wanted));
-            case GT -> actual.compareToIgnoreCase(wanted) > 0;
-            case GE -> actual.compareToIgnoreCase(wanted) >= 0;
-            case LT -> actual.compareToIgnoreCase(wanted) < 0;
-            case LE -> actual.compareToIgnoreCase(wanted) <= 0;
-          };
-        }
-      };
+      return candidate != null && compareValue(candidate, operator, kind, expected);
     }
+  }
+
+  /** Compare an already-normalized candidate against the expected value. */
+  private static boolean compareValue(Object candidate, Operator operator, Kind kind, Object expected) {
+    return switch (kind) {
+      case BOOLEAN -> {
+        boolean same = expected.equals(candidate);
+        yield operator == Operator.EQ ? same : !same;
+      }
+      case TIMESTAMP -> {
+        int cmp = ((Instant) candidate).compareTo((Instant) expected);
+        yield switch (operator) {
+          case EQ -> cmp == 0;
+          case NE -> cmp != 0;
+          case GT -> cmp > 0;
+          case GE -> cmp >= 0;
+          case LT -> cmp < 0;
+          case LE -> cmp <= 0;
+          default -> false;
+        };
+      }
+      case STRING -> {
+        String actual = (String) candidate;
+        String wanted = (String) expected;
+        yield switch (operator) {
+          case EQ -> actual.equalsIgnoreCase(wanted);
+          case NE -> !actual.equalsIgnoreCase(wanted);
+          case CO -> lower(actual).contains(lower(wanted));
+          case SW -> lower(actual).startsWith(lower(wanted));
+          case EW -> lower(actual).endsWith(lower(wanted));
+          case GT -> actual.compareToIgnoreCase(wanted) > 0;
+          case GE -> actual.compareToIgnoreCase(wanted) >= 0;
+          case LT -> actual.compareToIgnoreCase(wanted) < 0;
+          case LE -> actual.compareToIgnoreCase(wanted) <= 0;
+        };
+      }
+      case MULTI -> false;
+    };
   }
 
   private static String lower(String value) {
@@ -211,6 +313,9 @@ final class ScimFilter {
       if (raw instanceof String text) {
         return parseBooleanOrNull(text);
       }
+      return null;
+    }
+    if (kind == Kind.MULTI) {
       return null;
     }
     return raw instanceof String ? raw : null;
@@ -270,6 +375,8 @@ final class ScimFilter {
     private int position;
     private int depth;
     private int clauses;
+    /** Base attribute of the value-path currently being parsed, or {@code null} outside brackets. */
+    private String valuePathBase;
 
     private Parser(String source, Function<String, Kind> attributeKinds) {
       this.source = source;
@@ -373,7 +480,15 @@ final class ScimFilter {
         throw invalid("expected attribute name at position " + position);
       }
       String normalizedAttribute = lower(attribute);
-      Kind kind = attributeKinds.apply(normalizedAttribute);
+      skipWhitespace();
+      if (position < length && source.charAt(position) == '[') {
+        return parseValuePathExpression(attribute, normalizedAttribute);
+      }
+      // Inside a value filter, bare sub-attributes resolve against the qualified schema name
+      // (for example `type` inside `emails[...]` looks up `emails.type`).
+      String lookupAttribute =
+          valuePathBase == null ? normalizedAttribute : valuePathBase + "." + normalizedAttribute;
+      Kind kind = attributeKinds.apply(lookupAttribute);
       if (kind == null) {
         throw invalid("Unsupported filter attribute: " + attribute);
       }
@@ -385,7 +500,13 @@ final class ScimFilter {
       String normalizedOperator = lower(operatorWord);
       if (normalizedOperator.equals("pr")) {
         countClause();
-        return new PresentNode(normalizedAttribute);
+        return new PresentNode(lookupAttribute);
+      }
+      if (kind == Kind.MULTI) {
+        throw invalid(
+            "multi-valued attribute "
+                + attribute
+                + " requires a value-path filter or the pr operator");
       }
       Operator operator = toOperator(normalizedOperator);
       if (operator == null) {
@@ -395,7 +516,99 @@ final class ScimFilter {
       skipWhitespace();
       Object expected = parseValue(kind);
       countClause();
-      return new CompareNode(normalizedAttribute, operator, kind, expected);
+      return new CompareNode(lookupAttribute, operator, kind, expected);
+    }
+
+    /**
+     * Parse {@code base[valFilter]} optionally followed by {@code .subAttr} and a comparison. A
+     * bare value-path (followed by end of input, {@code and}/{@code or}, or a closing paren) is a
+     * presence test for an entry satisfying the value filter; the lookahead word is pushed back so
+     * boolean parsing still sees it.
+     */
+    private Node parseValuePathExpression(String attribute, String normalizedAttribute) {
+      if (valuePathBase != null) {
+        throw invalid("nested value-path filters are not supported");
+      }
+      Kind baseKind = attributeKinds.apply(normalizedAttribute);
+      if (baseKind == null) {
+        throw invalid("Unsupported filter attribute: " + attribute);
+      }
+      if (baseKind != Kind.MULTI) {
+        throw invalid("value-path filter is not supported for attribute: " + attribute);
+      }
+      position++; // '['
+      depth++;
+      if (depth > MAX_NESTING_DEPTH) {
+        throw invalid("nesting depth exceeds " + MAX_NESTING_DEPTH);
+      }
+      Node valueFilter;
+      valuePathBase = normalizedAttribute;
+      try {
+        valueFilter = parseOr();
+      } finally {
+        valuePathBase = null;
+        depth--;
+      }
+      skipWhitespace();
+      expect(']');
+      String subAttribute = null;
+      int beforeDot = position;
+      skipWhitespace();
+      if (position < length && source.charAt(position) == '.') {
+        position++;
+        String sub = readWord();
+        if (sub == null) {
+          throw invalid("expected sub-attribute after '.' in value-path filter");
+        }
+        subAttribute = lower(sub);
+      } else {
+        position = beforeDot;
+      }
+      Kind subKind = null;
+      if (subAttribute != null) {
+        subKind = attributeKinds.apply(normalizedAttribute + "." + subAttribute);
+        if (subKind == null) {
+          throw invalid(
+              "Unsupported filter attribute: " + attribute + "." + subAttribute);
+        }
+        if (subKind == Kind.MULTI) {
+          throw invalid(
+              "value-path sub-attribute " + attribute + "." + subAttribute + " is multi-valued");
+        }
+      }
+      int beforeOperator = position;
+      skipWhitespace();
+      String operatorWord = readWord();
+      if (operatorWord == null
+          || lower(operatorWord).equals("and")
+          || lower(operatorWord).equals("or")) {
+        position = beforeOperator;
+        countClause();
+        return new ValuePathPresentNode(normalizedAttribute, valueFilter, subAttribute);
+      }
+      String normalizedOperator = lower(operatorWord);
+      if (normalizedOperator.equals("pr")) {
+        countClause();
+        return new ValuePathPresentNode(normalizedAttribute, valueFilter, subAttribute);
+      }
+      Operator operator = toOperator(normalizedOperator);
+      if (operator == null) {
+        throw invalid("Unsupported filter operator: " + operatorWord);
+      }
+      if (subAttribute == null) {
+        throw invalid(
+            "value-path comparison on "
+                + attribute
+                + " requires a sub-attribute (for example "
+                + attribute
+                + "[...].value)");
+      }
+      validateOperator(subKind, operator, operatorWord);
+      skipWhitespace();
+      Object expected = parseValue(subKind);
+      countClause();
+      return new ValuePathCompareNode(
+          normalizedAttribute, valueFilter, subAttribute, operator, subKind, expected);
     }
 
     private void countClause() {
@@ -453,6 +666,7 @@ final class ScimFilter {
           yield parsed;
         }
         case STRING -> text;
+        case MULTI -> throw invalid("multi-valued attributes do not take comparison values");
       };
     }
 
@@ -475,6 +689,8 @@ final class ScimFilter {
         case STRING -> {
           // all comparison operators are meaningful for strings
         }
+        case MULTI -> throw invalid(
+            "operator " + rawOperator + " is not supported for multi-valued attributes");
       }
     }
 

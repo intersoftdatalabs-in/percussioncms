@@ -33,13 +33,27 @@ import org.junit.jupiter.api.Test;
 @Tag("UnitTest")
 class ScimFilterTest {
 
-  private static final Map<String, ScimFilter.Kind> SCHEMA =
-      Map.of(
-          "username", ScimFilter.Kind.STRING,
-          "displayname", ScimFilter.Kind.STRING,
-          "externalid", ScimFilter.Kind.STRING,
-          "active", ScimFilter.Kind.BOOLEAN,
-          "meta.lastmodified", ScimFilter.Kind.TIMESTAMP);
+  private static final Map<String, ScimFilter.Kind> SCHEMA = schema();
+
+  private static Map<String, ScimFilter.Kind> schema() {
+    Map<String, ScimFilter.Kind> schema = new HashMap<>();
+    schema.put("username", ScimFilter.Kind.STRING);
+    schema.put("displayname", ScimFilter.Kind.STRING);
+    schema.put("externalid", ScimFilter.Kind.STRING);
+    schema.put("active", ScimFilter.Kind.BOOLEAN);
+    schema.put("meta.lastmodified", ScimFilter.Kind.TIMESTAMP);
+    schema.put("emails", ScimFilter.Kind.MULTI);
+    schema.put("emails.type", ScimFilter.Kind.STRING);
+    schema.put("emails.value", ScimFilter.Kind.STRING);
+    schema.put("emails.primary", ScimFilter.Kind.BOOLEAN);
+    schema.put("groups", ScimFilter.Kind.MULTI);
+    schema.put("groups.value", ScimFilter.Kind.STRING);
+    schema.put("groups.display", ScimFilter.Kind.STRING);
+    schema.put("members", ScimFilter.Kind.MULTI);
+    schema.put("members.value", ScimFilter.Kind.STRING);
+    schema.put("members.display", ScimFilter.Kind.STRING);
+    return Map.copyOf(schema);
+  }
 
   private static ScimFilter parse(String filter) {
     return ScimFilter.parse(filter, SCHEMA::get);
@@ -52,6 +66,14 @@ class ScimFilterTest {
     values.put("externalid", "ext-1");
     values.put("active", Boolean.TRUE);
     values.put("meta.lastmodified", Instant.parse("2026-06-01T12:00:00Z"));
+    values.put(
+        "emails",
+        java.util.List.of(
+            Map.of("type", "work", "value", "alice@example.com", "primary", Boolean.TRUE),
+            Map.of("type", "home", "value", "alice@home.example", "primary", Boolean.FALSE)));
+    values.put("groups", java.util.List.of(Map.of("value", "Editors"), Map.of("value", "Authors")));
+    // Scalar member entries (plain ids) exercise the {"value": item} wrapping of entriesOf.
+    values.put("members", java.util.List.of("alice", "bob"));
     return values;
   }
 
@@ -293,5 +315,64 @@ class ScimFilterTest {
     String padded =
         "userName eq \"" + "a".repeat(ScimFilter.MAX_FILTER_LENGTH) + "\"";
     assertInvalid(padded);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Value-path filters (#9315: Entra/Okta `emails[type eq "work"].value`, `groups[value eq ...]`)
+  // -------------------------------------------------------------------------------------------
+
+  @Test
+  void valuePathComparisonMatchesAnyQualifyingEntry() {
+    Map<String, Object> values = alice();
+
+    assertTrue(parse("emails[type eq \"work\"].value eq \"alice@example.com\"").matches(values));
+    assertTrue(parse("emails[type eq \"WORK\"].value eq \"ALICE@EXAMPLE.COM\"").matches(values));
+    assertFalse(parse("emails[type eq \"work\"].value eq \"alice@home.example\"").matches(values));
+    assertTrue(parse("emails[type eq \"home\"].value eq \"alice@home.example\"").matches(values));
+    assertTrue(
+        parse("emails[type eq \"work\" and primary eq true].value sw \"alice@\"").matches(values));
+    assertFalse(
+        parse("emails[type eq \"home\" and primary eq true].value pr").matches(values));
+  }
+
+  @Test
+  void bareValuePathIsPresenceOfMatchingEntry() {
+    Map<String, Object> values = alice();
+
+    assertTrue(parse("groups[value eq \"Editors\"]").matches(values));
+    assertTrue(parse("groups[value eq \"editors\"]").matches(values));
+    assertFalse(parse("groups[value eq \"Admins\"]").matches(values));
+    assertTrue(parse("members[value eq \"bob\"]").matches(values));
+    assertTrue(parse("groups[value eq \"Editors\"] pr").matches(values));
+    assertTrue(parse("emails[type eq \"work\"] pr").matches(values));
+    assertTrue(parse("emails[type eq \"work\"].value pr").matches(values));
+    assertFalse(parse("emails[type eq \"pager\"].value pr").matches(values));
+    assertTrue(parse("emails pr").matches(values));
+    assertTrue(parse("not (groups[value eq \"Admins\"]) and userName eq \"alice\"").matches(values));
+    assertTrue(parse("userName eq \"bob\" or groups[value eq \"Authors\"]").matches(values));
+    assertTrue(parse("userName eq \"alice\" and members[value eq \"alice\"]").matches(values));
+
+    values.put("emails", java.util.List.of());
+    values.put("groups", java.util.List.of());
+    assertFalse(parse("emails pr").matches(values));
+    assertFalse(parse("groups[value eq \"Editors\"]").matches(values));
+    assertFalse(parse("emails[type eq \"work\"].value eq \"alice@example.com\"").matches(values));
+  }
+
+  @Test
+  void malformedValuePathFiltersReturnInvalidFilter() {
+    assertInvalid("emails[type eq \"work\"");
+    assertInvalid("emails[]");
+    assertInvalid("emails[type eq \"work\"] eq \"alice@example.com\"");
+    assertInvalid("emails[bogus eq \"work\"].value eq \"x\"");
+    assertInvalid("emails[type eq \"work\"].bogus eq \"x\"");
+    assertInvalid("emails[type eq \"work\"]. eq \"x\"");
+    assertInvalid("userName[value eq \"alice\"]");
+    assertInvalid("bogus[value eq \"x\"]");
+    assertInvalid("groups[value xx \"Editors\"]");
+    assertInvalid("emails eq \"alice@example.com\"");
+    assertInvalid("emails[type eq \"work\"].value eq \"alice@example.com\" extra");
+    // Nested value-paths inside a value filter are rejected (bounded bracket depth).
+    assertInvalid("emails[groups[value eq \"Editors\"]]");
   }
 }
