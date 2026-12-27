@@ -29,6 +29,7 @@ describe("placeholder literal hygiene (#9203)", () => {
   const placeholderComponents = [
     "admin/tools/AuthReadinessPanel.tsx",
     "architecture/ExternalLinkDialog.tsx",
+    "auth/MfaChallengePage.tsx",
     "auth/MfaSetupPage.tsx",
     "dashboard/IframeWidget.tsx",
     "profile/MfaSecurityPanel.tsx",

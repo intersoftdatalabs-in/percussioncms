@@ -263,7 +263,11 @@ export function MfaChallengePage({
             name="code"
             inputMode={useRecovery ? "text" : "numeric"}
             autoComplete={useRecovery ? "off" : "one-time-code"}
-            placeholder={useRecovery ? "XXXXX-XXXXX" : "000000"}
+            placeholder={message(
+              useRecovery
+                ? AUTH_MSG.MFA_CHALLENGE_RECOVERY_PLACEHOLDER
+                : AUTH_MSG.MFA_CHALLENGE_CODE_PLACEHOLDER,
+            )}
             className={styles.input}
             value={code}
             onChange={(e) => {
