@@ -255,13 +255,61 @@ function firstDivTag(
   return { start, end, tag: startTag.slice(start, end + 1) };
 }
 
-/** The {@code class} attribute match (either quote style) within one tag. */
+/**
+ * The {@code class} attribute value span within one tag, found by scanning
+ * complete attribute names outside quoted values — so a {@code data-class}
+ * attribute, or a {@code class=}-looking string inside another attribute's
+ * quoted value, never matches. {@code valueStart}/{@code valueEnd} delimit
+ * the raw value inside its quotes, letting callers rewrite just the value
+ * while preserving the tag's other attributes byte-for-byte.
+ */
 function classAttribute(
   tag: string,
-): { readonly match: RegExpExecArray; readonly value: string } | null {
-  const match = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(tag);
-  if (!match) return null;
-  return { match, value: match[1] ?? match[2] ?? "" };
+): {
+  readonly value: string;
+  readonly valueStart: number;
+  readonly valueEnd: number;
+} | null {
+  let i = tag.search(/\s/);
+  if (i < 0) return null;
+  while (i < tag.length) {
+    while (i < tag.length && /\s/.test(tag[i])) i += 1;
+    if (i >= tag.length || tag[i] === ">") return null;
+    if (tag[i] === "/") {
+      i += 1;
+      continue;
+    }
+    const nameStart = i;
+    while (i < tag.length && !/[\s=/>]/.test(tag[i])) i += 1;
+    const name = tag.slice(nameStart, i).toLowerCase();
+    while (i < tag.length && /\s/.test(tag[i])) i += 1;
+    let valueStart = -1;
+    let valueEnd = -1;
+    if (tag[i] === "=") {
+      i += 1;
+      while (i < tag.length && /\s/.test(tag[i])) i += 1;
+      const quote = tag[i];
+      if (quote === '"' || quote === "'") {
+        i += 1;
+        valueStart = i;
+        while (i < tag.length && tag[i] !== quote) i += 1;
+        valueEnd = i;
+        i += 1;
+      } else {
+        valueStart = i;
+        while (i < tag.length && !/[\s>]/.test(tag[i])) i += 1;
+        valueEnd = i;
+      }
+    }
+    if (name === "class" && valueStart >= 0) {
+      return {
+        value: tag.slice(valueStart, valueEnd),
+        valueStart,
+        valueEnd,
+      };
+    }
+  }
+  return null;
 }
 
 /**
@@ -330,9 +378,9 @@ export function withRegionColumnSpan(
       ? `${cls.value.trimEnd()} ${token}`
       : token;
   const orientedTag =
-    div.tag.slice(0, cls.match.index) +
-    `class="${nextValue}"` +
-    div.tag.slice(cls.match.index + cls.match[0].length);
+    div.tag.slice(0, cls.valueStart) +
+    nextValue +
+    div.tag.slice(cls.valueEnd);
   return {
     ...region,
     startTag:
@@ -358,9 +406,9 @@ export function withoutRegionColumnSpan(region: LayoutRegion): LayoutRegion {
   );
   if (kept.length === tokens.length) return region;
   const orientedTag =
-    div.tag.slice(0, cls.match.index) +
-    `class="${kept.join(" ")}"` +
-    div.tag.slice(cls.match.index + cls.match[0].length);
+    div.tag.slice(0, cls.valueStart) +
+    kept.join(" ") +
+    div.tag.slice(cls.valueEnd);
   return {
     ...region,
     startTag:

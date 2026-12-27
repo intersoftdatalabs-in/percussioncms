@@ -1060,6 +1060,32 @@ describe("pageTemplateLayoutModel region column-span resize (#9245)", () => {
     expect(
       trickyChild?.kind === "region" ? trickyChild.region.startTag : "",
     ).toBe('<div id="hspan_8" class="perc-region hspan_2">');
+    // A data-class attribute before the real class is never matched, and
+    // resizing leaves it byte-for-byte intact.
+    const dataClassed = {
+      ...base,
+      startTag: '<div data-class="custom" class="perc-region hspan_8">',
+    };
+    expect(regionColumnSpan(dataClassed)).toBe(8);
+    const dataClassLayout = {
+      ...layout,
+      rootRegion: {
+        ...layout.rootRegion,
+        children: [{ kind: "region" as const, region: dataClassed }],
+      },
+    };
+    const dataClassResized = resizeRegion(dataClassLayout, [0], 3);
+    const dataClassChild = dataClassResized.rootRegion.children[0];
+    expect(
+      dataClassChild?.kind === "region" ? dataClassChild.region.startTag : "",
+    ).toBe('<div data-class="custom" class="perc-region hspan_3">');
+    // class=-looking text inside a quoted attribute value is not a match.
+    expect(
+      regionColumnSpan({
+        ...base,
+        startTag: '<div title=" class=hspan_9 " class="perc-region hspan_5">',
+      }),
+    ).toBe(5);
     // Hyphenated custom classes containing hspan_N are not span tokens.
     expect(
       regionColumnSpan({

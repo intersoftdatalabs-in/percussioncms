@@ -104,6 +104,41 @@ class VspanFooterAlignmentCssTest {
     }
   }
 
+  /**
+   * #9245: the layout editor can set every {@code hspan_1}..{@code hspan_12}
+   * span, so the published default theme must define a width for each one
+   * (80px per column on the 960px grid) in every responsive block — spans
+   * without a rule fall back to auto width and the resize visually no-ops.
+   */
+  @Test
+  void themeCssDefinesWidthsForEveryHspanSpan() throws Exception {
+    Path theme =
+        resolveRepoRoot()
+            .resolve(
+                "system/cms/content/applications/rx_resources/ApplicationFiles/default_theme/theme.css");
+    if (!Files.isRegularFile(theme)) {
+      fail("expected default theme at " + theme.toAbsolutePath());
+    }
+    String css = Files.readString(theme, StandardCharsets.UTF_8);
+    for (int span = 1; span <= 12; span++) {
+      Matcher m =
+          Pattern.compile("\\.hspan_" + span + "\\s*\\{[^}]*width\\s*:\\s*" + (80 * span) + "px")
+              .matcher(css);
+      int blocks = 0;
+      while (m.find()) {
+        blocks++;
+      }
+      assertTrue(
+          blocks >= 4,
+          "theme .hspan_"
+              + span
+              + " must define width: "
+              + (80 * span)
+              + "px in every responsive block, found "
+              + blocks);
+    }
+  }
+
   @Test
   void decorationCssDoesNotForceFixedPixelGridWithImportant() throws Exception {
     Path root = resolveRepoRoot();
