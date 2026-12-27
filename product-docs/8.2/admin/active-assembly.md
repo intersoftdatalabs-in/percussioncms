@@ -102,12 +102,18 @@ switching tabs never loses an unsaved edit):
   slot items (see [Slots](#slots-select-add-arrange) above). Below the
   slot bar, **Page regions** lists the page's regions from its Page
   Template: **unlocked** regions (page-owned, or template regions with no
-  template widgets) let you add a widget from the catalog, move widgets
-  up/down, and remove widgets; **Save layout overrides** persists those
-  page-level changes on the page itself. **Locked** regions — template
-  regions with content — show a **Locked** badge and the read-only hint,
-  list their widgets without edit controls, and are never changed by a
-  page save: page overrides never mutate the parent Page Template. The
+  template widgets) let you add a widget from the catalog, drag a widget
+  row onto another widget to reorder it (a visible drop indicator outlines
+  the target row), move widgets up/down with the keyboard-accessible
+  **Move up** / **Move down** buttons (the keyboard equivalent of the
+  drag), and remove widgets; **Save layout overrides** persists those
+  page-level changes on the page itself. Dragging a widget row and using
+  **Move up** / **Move down** both record the same layout undo step, and
+  widget reorder drags never conflict with shared-asset drops. **Locked**
+  regions — template regions with content — show a **Locked** badge and the
+  read-only hint, list their widgets without edit controls, reject drag
+  reorder and shared-asset drops, and are never changed by a page save:
+  page overrides never mutate the parent Page Template. The
   Layout and Style panels load and save through the author-authorized
   scoped `GET`/`PUT /rest/pages/{id}/layout-style-overrides` contract, so
   any user with page edit permission (assignee or administrator workflow
@@ -229,7 +235,7 @@ switcher for the theme/CSS sketch.
 
 ### Undo and redo for Layout/Style overrides
 
-Layout region edits (add, move, remove, or drop a widget) and Style CSS
+Layout region edits (add, drag/move, remove, or drop a widget) and Style CSS
 edits are recorded on bounded undo histories (up to 100 steps each;
 Layout and Style histories are separate, so undoing in one mode never
 rewrites the other mode's work):

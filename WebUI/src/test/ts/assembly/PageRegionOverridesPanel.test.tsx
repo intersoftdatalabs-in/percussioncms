@@ -28,6 +28,10 @@ import {
   SHARED_ASSET_DRAG_MIME,
   serializeSharedAssetDrag,
 } from "../../../main/ts/contentBrowser/sharedAssetDrag";
+import {
+  PAGE_REGION_WIDGET_DRAG_MIME,
+  serializePageRegionWidgetDrag,
+} from "../../../main/ts/assembly/pageLayoutOverrides";
 
 const WIDGET_OPTIONS: LayoutWidgetOption[] = [
   { id: "quote-def", name: "Quote" },
@@ -79,6 +83,27 @@ function renderPanel(
 
 function button(testId: string): HTMLButtonElement {
   return screen.getByTestId(testId) as HTMLButtonElement;
+}
+
+function dragDataTransfer(): {
+  readonly types: string[];
+  effectAllowed: string;
+  dropEffect: string;
+  setData: (type: string, value: string) => void;
+  getData: (type: string) => string;
+} {
+  const store = new Map<string, string>();
+  return {
+    get types() {
+      return Array.from(store.keys());
+    },
+    effectAllowed: "",
+    dropEffect: "",
+    setData: (type: string, value: string) => {
+      store.set(type, value);
+    },
+    getData: (type: string) => store.get(type) ?? "",
+  };
 }
 
 describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
@@ -151,6 +176,156 @@ describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
     expect(screen.getByTestId("assembly-region-widget-Main-2").textContent).toContain(
       "LockedPromo",
     );
+  });
+
+  it("renders no drag affordance until the host wires onReorder (#9323)", () => {
+    renderPanel();
+
+    const row = screen.getByTestId("assembly-region-widget-Main-0");
+    expect(row.getAttribute("data-draggable")).toBeNull();
+    expect(row.getAttribute("draggable")).not.toBe("true");
+    expect(screen.queryByTestId("assembly-region-drag-hint-Main")).toBeNull();
+    expect(
+      screen.queryByTestId("assembly-region-widget-drag-handle-Main-0"),
+    ).toBeNull();
+  });
+
+  it("exposes draggable rows and drop targets only for editable widgets when onReorder is wired (#9323)", () => {
+    renderPanel({ onReorder: vi.fn() });
+
+    const hero = screen.getByTestId("assembly-region-widget-Main-0");
+    expect(hero.getAttribute("data-draggable")).toBe("true");
+    expect(hero.getAttribute("draggable")).toBe("true");
+    expect(hero.getAttribute("title")).toBe("Drag to reorder");
+    expect(hero.getAttribute("aria-describedby")).toBe(
+      "assembly-region-drag-hint-Main",
+    );
+    expect(screen.getByTestId("assembly-region-drag-hint-Main").textContent).toBe(
+      "Drag to reorder",
+    );
+    expect(
+      screen.getByTestId("assembly-region-widget-drag-handle-Main-0"),
+    ).toBeTruthy();
+
+    // Locked widget inside the unlocked region and locked region rows stay inert.
+    const lockedWidget = screen.getByTestId("assembly-region-widget-Main-2");
+    expect(lockedWidget.getAttribute("data-draggable")).toBeNull();
+    expect(lockedWidget.getAttribute("draggable")).not.toBe("true");
+    const headerRow = screen.getByTestId("assembly-region-widget-Header-0");
+    expect(headerRow.getAttribute("data-draggable")).toBeNull();
+    expect(screen.queryByTestId("assembly-region-drag-hint-Header")).toBeNull();
+    expect(
+      screen.queryByTestId("assembly-region-widget-drag-handle-Header-0"),
+    ).toBeNull();
+
+    // Keyboard move buttons remain intact with accessible names (WCAG 2.5.3).
+    expect(screen.getByRole("button", { name: "Move up Text" })).toBe(
+      button("assembly-region-widget-move-up-Main-1"),
+    );
+    expect(screen.getByRole("button", { name: "Move down Hero" })).toBe(
+      button("assembly-region-widget-move-down-Main-0"),
+    );
+  });
+
+  it("drag reorder shows a visible drop indicator, calls onReorder, and ignores locked/foreign drops (#9323)", () => {
+    const onReorder = vi.fn();
+    const onDropSharedAsset = vi.fn();
+    renderPanel({ onReorder, onDropSharedAsset });
+
+    const dt = dragDataTransfer();
+    const source = screen.getByTestId("assembly-region-widget-Main-0");
+    const target = screen.getByTestId("assembly-region-widget-Main-1");
+    const lockedTarget = screen.getByTestId("assembly-region-widget-Main-2");
+    const lockedHeader = screen.getByTestId("assembly-region-widget-Header-0");
+
+    fireEvent.dragStart(source, { dataTransfer: dt });
+    expect(source.getAttribute("data-dragging")).toBe("true");
+    expect(dt.getData(PAGE_REGION_WIDGET_DRAG_MIME)).toContain(
+      '"regionName":"Main"',
+    );
+
+    fireEvent.dragOver(target, { dataTransfer: dt });
+    expect(target.getAttribute("data-drop-target")).toBe("true");
+    fireEvent.dragLeave(target, { dataTransfer: dt });
+    expect(target.getAttribute("data-drop-target")).toBeNull();
+
+    fireEvent.dragOver(target, { dataTransfer: dt });
+    expect(target.getAttribute("data-drop-target")).toBe("true");
+    fireEvent.drop(target, { dataTransfer: dt });
+    expect(onReorder).toHaveBeenCalledTimes(1);
+    expect(onReorder).toHaveBeenCalledWith("Main", 0, 1);
+    expect(onDropSharedAsset).not.toHaveBeenCalled();
+    expect(target.getAttribute("data-drop-target")).toBeNull();
+    expect(source.getAttribute("data-dragging")).toBeNull();
+
+    // Drops on locked rows/regions never reorder.
+    onReorder.mockClear();
+    fireEvent.dragStart(source, { dataTransfer: dt });
+    fireEvent.dragOver(lockedTarget, { dataTransfer: dt });
+    expect(lockedTarget.getAttribute("data-drop-target")).toBeNull();
+    fireEvent.drop(lockedTarget, { dataTransfer: dt });
+    fireEvent.dragOver(lockedHeader, { dataTransfer: dt });
+    fireEvent.drop(lockedHeader, { dataTransfer: dt });
+    fireEvent.dragEnd(source, { dataTransfer: dt });
+    expect(onReorder).not.toHaveBeenCalled();
+
+    // Same-index drop clears drag state without a reorder entry.
+    fireEvent.dragStart(source, { dataTransfer: dt });
+    fireEvent.dragOver(source, { dataTransfer: dt });
+    expect(source.getAttribute("data-drop-target")).toBeNull();
+    fireEvent.drop(source, { dataTransfer: dt });
+    expect(onReorder).not.toHaveBeenCalled();
+
+    // Cross-region and malformed payloads are refused fail-closed.
+    const crossDt = dragDataTransfer();
+    crossDt.setData(
+      PAGE_REGION_WIDGET_DRAG_MIME,
+      serializePageRegionWidgetDrag({ regionName: "Other", widgetIndex: 0 }),
+    );
+    fireEvent.dragOver(target, { dataTransfer: crossDt });
+    expect(target.getAttribute("data-drop-target")).toBeNull();
+    fireEvent.drop(target, { dataTransfer: crossDt });
+    const badDt = dragDataTransfer();
+    badDt.setData(PAGE_REGION_WIDGET_DRAG_MIME, "not-json{");
+    fireEvent.drop(target, { dataTransfer: badDt });
+    expect(onReorder).not.toHaveBeenCalled();
+  });
+
+  it("disables drag reordering while saving (#9323)", () => {
+    const onReorder = vi.fn();
+    renderPanel({ onReorder, saving: true });
+
+    const row = screen.getByTestId("assembly-region-widget-Main-0");
+    expect(row.getAttribute("data-draggable")).toBeNull();
+    const dt = dragDataTransfer();
+    const target = screen.getByTestId("assembly-region-widget-Main-1");
+    fireEvent.dragStart(row, { dataTransfer: dt });
+    fireEvent.dragOver(target, { dataTransfer: dt });
+    expect(target.getAttribute("data-drop-target")).toBeNull();
+    fireEvent.drop(target, { dataTransfer: dt });
+    expect(onReorder).not.toHaveBeenCalled();
+  });
+
+  it("keeps shared-asset drops working on region and widget rows alongside drag reorder (#9323)", () => {
+    const onDropSharedAsset = vi.fn();
+    const onReorder = vi.fn();
+    renderPanel({ onReorder, onDropSharedAsset });
+
+    const payload = {
+      assetPath: "Assets/SiteA/hero.jpg",
+      name: "hero.jpg",
+      type: "percImageAsset",
+    };
+    const sharedDt = {
+      types: [SHARED_ASSET_DRAG_MIME],
+      getData: () => serializeSharedAssetDrag(payload),
+    };
+    const row = screen.getByTestId("assembly-region-widget-Main-0");
+    fireEvent.dragOver(row, { dataTransfer: sharedDt });
+    expect(row.getAttribute("data-drop-target")).toBeNull();
+    fireEvent.drop(row, { dataTransfer: sharedDt });
+    expect(onDropSharedAsset).toHaveBeenCalledWith("Main", payload);
+    expect(onReorder).not.toHaveBeenCalled();
   });
 
   it("move buttons keep the visible Move up/Move down text in their accessible name (#9218)", () => {

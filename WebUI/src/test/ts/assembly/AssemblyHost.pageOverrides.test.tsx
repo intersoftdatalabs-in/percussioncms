@@ -24,6 +24,7 @@ import type {
   PageLayoutStyleOverridesWire,
 } from "../../../main/ts/api/pages/pagesApi";
 import { SHARED_ASSET_DRAG_MIME } from "../../../main/ts/contentBrowser/sharedAssetDrag";
+import { PAGE_REGION_WIDGET_DRAG_MIME } from "../../../main/ts/assembly/pageLayoutOverrides";
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
 import type { ContentTypeFieldSummary } from "../../../main/ts/api/developer/types";
 
@@ -148,6 +149,27 @@ async function openLayoutTab(): Promise<void> {
   });
 }
 
+function widgetDragDataTransfer(): {
+  readonly types: string[];
+  effectAllowed: string;
+  dropEffect: string;
+  setData: (type: string, value: string) => void;
+  getData: (type: string) => string;
+} {
+  const store = new Map<string, string>();
+  return {
+    get types() {
+      return Array.from(store.keys());
+    },
+    effectAllowed: "",
+    dropEffect: "",
+    setData: (type: string, value: string) => {
+      store.set(type, value);
+    },
+    getData: (type: string) => store.get(type) ?? "",
+  };
+}
+
 describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
   afterEach(() => {
     cleanup();
@@ -223,6 +245,77 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
       (screen.getByTestId("assembly-layout-override-save") as HTMLButtonElement)
         .disabled,
     ).toBe(true);
+  });
+
+  it("drag-reorders widgets in unlocked regions into layout history; undo/redo restores order (#9323)", async () => {
+    const savePageOverrides = saveEcho();
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    const source = screen.getByTestId("assembly-region-widget-Main-0");
+    const target = screen.getByTestId("assembly-region-widget-Main-1");
+    const locked = screen.getByTestId("assembly-region-widget-Header-0");
+    expect(source.getAttribute("draggable")).toBe("true");
+    expect(locked.getAttribute("draggable")).not.toBe("true");
+
+    const dt = widgetDragDataTransfer();
+    fireEvent.dragStart(source, { dataTransfer: dt });
+    expect(dt.getData(PAGE_REGION_WIDGET_DRAG_MIME)).toContain('"Main"');
+    fireEvent.dragOver(target, { dataTransfer: dt });
+    expect(target.getAttribute("data-drop-target")).toBe("true");
+    fireEvent.drop(target, { dataTransfer: dt });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Main-0").textContent,
+      ).toContain("Text");
+    });
+    expect(
+      screen.getByTestId("assembly-region-widget-Main-1").textContent,
+    ).toContain("Hero");
+
+    const undo = screen.getByTestId(
+      "assembly-layout-override-undo",
+    ) as HTMLButtonElement;
+    const redo = screen.getByTestId(
+      "assembly-layout-override-redo",
+    ) as HTMLButtonElement;
+    expect(undo.disabled).toBe(false);
+    expect(redo.disabled).toBe(true);
+    fireEvent.click(undo);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Main-0").textContent,
+      ).toContain("Hero");
+    });
+    expect(
+      screen.getByTestId("assembly-region-widget-Main-1").textContent,
+    ).toContain("Text");
+    expect(redo.disabled).toBe(false);
+    fireEvent.click(redo);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Main-0").textContent,
+      ).toContain("Text");
+    });
+    expect(savePageOverrides).not.toHaveBeenCalled();
+    expect(
+      (screen.getByTestId("assembly-layout-override-save") as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+
+    // Locked widget rows reject drag reorder and stay untouched.
+    const lockedDt = widgetDragDataTransfer();
+    fireEvent.dragStart(locked, { dataTransfer: lockedDt });
+    fireEvent.dragOver(locked, { dataTransfer: lockedDt });
+    fireEvent.drop(locked, { dataTransfer: lockedDt });
+    expect(
+      screen.getByTestId("assembly-region-widget-Header-0").textContent,
+    ).toContain("Nav");
+    expect(lockedDt.getData(PAGE_REGION_WIDGET_DRAG_MIME)).toBe("");
   });
 
   it("adds and removes widgets in unlocked regions; discard restores baseline", async () => {

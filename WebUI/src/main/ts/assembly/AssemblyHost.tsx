@@ -298,6 +298,7 @@ import {
   pageRegionsForStylePreview,
   pageStyleDirty,
   removePageRegionWidget,
+  reorderPageRegionWidget,
 } from "./pageLayoutOverrides";
 import { PageRegionOverridesPanel } from "./PageRegionOverridesPanel";
 import { PageStyleOverridesPanel } from "./PageStyleOverridesPanel";
@@ -6361,6 +6362,11 @@ export function AssemblyHost({
         onMove={(regionName, widgetIndex, direction) =>
           applyLayoutOverrideRegions(
             movePageRegionWidget(pageRegions, regionName, widgetIndex, direction),
+          )
+        }
+        onReorder={(regionName, fromIndex, toIndex) =>
+          applyLayoutOverrideRegions(
+            reorderPageRegionWidget(pageRegions, regionName, fromIndex, toIndex),
           )
         }
         onRemove={(regionName, widgetIndex) =>
