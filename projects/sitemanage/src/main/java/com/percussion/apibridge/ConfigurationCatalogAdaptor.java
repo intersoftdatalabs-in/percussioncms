@@ -52,6 +52,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -1023,6 +1024,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       String key,
       String actor,
       String sourceFile,
+      String action,
       String since,
       String until,
       int offset,
@@ -1031,25 +1033,10 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     // carry past (masked) values. Fail-closed before any date parsing or history read, so a
     // non-Admin caller never learns whether the audit store exists.
     requireWriteAccess();
-    Instant sinceInstant = parseAuditInstant(since, "since");
-    Instant untilInstant = parseAuditInstant(until, "until");
-    String keyFilter = StringUtils.trimToNull(key);
-    String actorFilter = StringUtils.trimToNull(actor);
-    String sourceFilter = StringUtils.trimToNull(sourceFile);
+    List<ConfigurationCatalogAuditEntry> matched =
+        filteredAuditEntries(key, actor, sourceFile, action, since, until);
     int safeOffset = Math.max(0, offset);
     int safeLimit = clampAuditLimit(limit);
-    List<ConfigurationCatalogAuditEntry> stored = auditStore.readAll();
-    List<ConfigurationCatalogAuditEntry> matched = new ArrayList<>();
-    // Stored oldest-first (append order); walk backwards so the newest change is listed first.
-    for (int i = stored.size() - 1; i >= 0; i--) {
-      ConfigurationCatalogAuditEntry entry = stored.get(i);
-      if (entry == null
-          || !matchesAuditFilters(
-              entry, keyFilter, actorFilter, sourceFilter, sinceInstant, untilInstant)) {
-        continue;
-      }
-      matched.add(entry);
-    }
     int total = matched.size();
     if (safeOffset >= total) {
       return new ConfigurationCatalogAuditPage(List.of(), total, safeOffset, safeLimit);
@@ -1057,6 +1044,111 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     int end = (int) Math.min((long) total, (long) safeOffset + safeLimit);
     return new ConfigurationCatalogAuditPage(
         new ArrayList<>(matched.subList(safeOffset, end)), total, safeOffset, safeLimit);
+  }
+
+  @Override
+  public List<ConfigurationCatalogAuditEntry> exportAuditEntries(
+      String key, String actor, String sourceFile, String action, String since, String until) {
+    // Admin-only (#9269), fail-closed exactly like the audit list: RBAC runs before action/date
+    // validation or any store read, so a non-Admin caller always receives 403 and no export.
+    requireWriteAccess();
+    return filteredAuditEntries(key, actor, sourceFile, action, since, until);
+  }
+
+  /**
+   * Shared filtered audit query for the list and export paths (#9269): validates the optional
+   * action, parses the instants, walks the store newest-first, and returns re-masked copies so
+   * the list and the export can never diverge on redaction. Callers must run the Admin check
+   * first.
+   */
+  private List<ConfigurationCatalogAuditEntry> filteredAuditEntries(
+      String key, String actor, String sourceFile, String action, String since, String until) {
+    String actionFilter = normalizeAuditAction(action);
+    Instant sinceInstant = parseAuditInstant(since, "since");
+    Instant untilInstant = parseAuditInstant(until, "until");
+    String keyFilter = StringUtils.trimToNull(key);
+    String actorFilter = StringUtils.trimToNull(actor);
+    String sourceFilter = StringUtils.trimToNull(sourceFile);
+    List<ConfigurationCatalogAuditEntry> stored = auditStore.readAll();
+    List<ConfigurationCatalogAuditEntry> matched = new ArrayList<>();
+    // Stored oldest-first (append order); walk backwards so the newest change is listed first.
+    for (int i = stored.size() - 1; i >= 0; i--) {
+      ConfigurationCatalogAuditEntry entry = stored.get(i);
+      if (entry == null
+          || !matchesAuditFilters(
+              entry,
+              keyFilter,
+              actorFilter,
+              sourceFilter,
+              actionFilter,
+              sinceInstant,
+              untilInstant)) {
+        continue;
+      }
+      matched.add(remaskAuditEntryForExport(entry));
+    }
+    return matched;
+  }
+
+  /**
+   * Normalize the optional action filter (#9269): blank is unbounded ({@code null}); a value is
+   * accepted case-insensitively only when it is {@code UPDATE}, {@code IMPORT}, or {@code
+   * ROLLBACK}; anything else is a 400. Runs after the Admin check at every call site.
+   */
+  private static String normalizeAuditAction(String action) {
+    String trimmed = StringUtils.trimToNull(action);
+    if (trimmed == null) {
+      return null;
+    }
+    String normalized = trimmed.toUpperCase(Locale.ROOT);
+    if (ACTION_UPDATE.equals(normalized)
+        || ACTION_IMPORT.equals(normalized)
+        || ACTION_ROLLBACK.equals(normalized)) {
+      return normalized;
+    }
+    throw new IllegalArgumentException(
+        "Invalid action '" + trimmed + "': expected UPDATE, IMPORT, or ROLLBACK");
+  }
+
+  /**
+   * Defense-in-depth copy of a stored audit entry with secret values re-masked (#9269). Records
+   * are written already masked via {@link #maskedForAudit}, but the export must never emit a raw
+   * credential even if a store line was written by a buggy or older build or tampered with: for
+   * a secret catalog key (definition flag or credential-looking key name) any present old/new
+   * value that is not already {@code ********} or {@code <unset>} is replaced with {@code
+   * ********}. Non-secret values pass through byte-identical.
+   */
+  private static ConfigurationCatalogAuditEntry remaskAuditEntryForExport(
+      ConfigurationCatalogAuditEntry entry) {
+    ConfigurationCatalogAuditEntry copy = new ConfigurationCatalogAuditEntry();
+    copy.setKey(entry.getKey());
+    copy.setAction(entry.getAction());
+    copy.setActor(entry.getActor());
+    copy.setTimestamp(entry.getTimestamp());
+    copy.setSourceFile(entry.getSourceFile());
+    boolean secret = isSecretAuditKey(entry.getKey());
+    copy.setOldValueMasked(remaskAuditValue(entry.getOldValueMasked(), secret));
+    copy.setNewValueMasked(remaskAuditValue(entry.getNewValueMasked(), secret));
+    copy.setRestartRequired(entry.getRestartRequired());
+    copy.setBackupFileName(entry.getBackupFileName());
+    return copy;
+  }
+
+  private static boolean isSecretAuditKey(String key) {
+    ConfigurationCatalog.Definition definition = ConfigurationCatalog.findByKey(key);
+    return definition != null
+        ? ConfigurationCatalog.isSecret(definition)
+        : ConfigurationCatalog.isSecretKey(key);
+  }
+
+  private static String remaskAuditValue(String value, boolean secret) {
+    if (!secret || value == null || value.isBlank()) {
+      return value;
+    }
+    if (ConfigurationCatalogEntry.MASKED_VALUE.equals(value) || "<unset>".equals(value)) {
+      return value;
+    }
+    return ConfigurationCatalogEntry.MASKED_VALUE;
   }
 
   /** Parse an optional ISO-8601 instant bound; blank is unbounded, malformed is 400. */
@@ -1086,6 +1178,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       String keyFilter,
       String actorFilter,
       String sourceFilter,
+      String actionFilter,
       Instant since,
       Instant until) {
     if (keyFilter != null && !keyFilter.equals(entry.getKey())) {
@@ -1098,6 +1191,11 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     if (sourceFilter != null
         && (entry.getSourceFile() == null
             || !sourceFilter.equalsIgnoreCase(entry.getSourceFile().trim()))) {
+      return false;
+    }
+    if (actionFilter != null
+        && (entry.getAction() == null
+            || !actionFilter.equalsIgnoreCase(entry.getAction().trim()))) {
       return false;
     }
     if (since != null || until != null) {

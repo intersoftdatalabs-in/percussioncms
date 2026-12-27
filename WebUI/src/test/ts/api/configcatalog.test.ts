@@ -37,12 +37,15 @@ import {
   ConfigurationCatalogForbiddenError,
   ConfigurationCatalogNotFoundError,
   ConfigurationCatalogValidationError,
+  countConfigurationCatalogAuditExportEntries,
+  exportConfigurationCatalogAudit,
   exportRedactedConfigurationCatalog,
   getConfigurationCatalogEntry,
   importConfigurationCatalog,
   listConfigurationCatalog,
   listConfigurationCatalogAudit,
   listConfigurationCatalogHistory,
+  parseConfigurationCatalogAuditExportFilename,
   parseConfigurationCatalogImportJson,
   rollbackConfigurationCatalogEntry,
   updateConfigurationCatalogEntry,
@@ -715,6 +718,7 @@ describe("configcatalog api", () => {
       key: " bindPort ",
       actor: "adminUser",
       sourceFile: "server.properties",
+      action: " UPDATE ",
       since: "2026-02-01T00:00:00Z",
       until: "2026-02-02T00:00:00Z",
       offset: 25,
@@ -726,6 +730,7 @@ describe("configcatalog api", () => {
     expect(url).toContain("key=bindPort");
     expect(url).toContain("actor=adminUser");
     expect(url).toContain("sourceFile=server.properties");
+    expect(url).toContain("action=UPDATE");
     expect(url).toContain("since=2026-02-01T00%3A00%3A00Z");
     expect(url).toContain("until=2026-02-02T00%3A00%3A00Z");
     expect(url).toContain("offset=25");
@@ -802,5 +807,119 @@ describe("configcatalog api", () => {
     await expect(listConfigurationCatalogAudit({ since: "nope" })).rejects.toBeInstanceOf(
       ConfigurationCatalogValidationError,
     );
+    await expect(
+      listConfigurationCatalogAudit({ action: "DELETE" }),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
+  });
+
+  it("audit export CSV sends active filters (no paging), downloads, and counts rows (#9269)", async () => {
+    const csvBody =
+      "timestamp,key,action,actor,sourceFile,oldValueMasked,newValueMasked,restartRequired,backupFileName\r\n" +
+      "2026-02-01T00:00:00Z,bindPort,UPDATE,adminUser,server.properties,9992,8080,true,server.properties.bak.1\r\n" +
+      "2026-02-01T00:00:05Z,auth.mail.password,UPDATE,adminUser,server.properties,********,********,true,server.properties.bak.2\r\n";
+    const fetchMock = vi.fn(async () =>
+      new Response(csvBody, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/csv",
+          "Content-Disposition":
+            'attachment; filename="configuration-catalog-audit-export.csv"',
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const createObjectURL = vi.fn(() => "blob:audit-export");
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL: vi.fn() });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    try {
+      const downloaded = await exportConfigurationCatalogAudit(
+        {
+          key: " bindPort ",
+          actor: "adminUser",
+          sourceFile: "server.properties",
+          action: "UPDATE",
+          since: "",
+          offset: 25,
+          limit: 25,
+        },
+        "csv",
+      );
+      const url = String(fetchMock.mock.calls[0][0]);
+      expect(url).toContain("/configcatalog/audit/export?");
+      expect(url).toContain("key=bindPort");
+      expect(url).toContain("action=UPDATE");
+      expect(url).toContain("format=csv");
+      expect(url).not.toContain("offset=");
+      expect(url).not.toContain("limit=");
+      expect(downloaded.filename).toBe("configuration-catalog-audit-export.csv");
+      expect(downloaded.format).toBe("csv");
+      expect(downloaded.entryCount).toBe(2);
+      expect(downloaded.text).toBe(csvBody);
+      expect(downloaded.text).toContain("********");
+      const blobArg = createObjectURL.mock.calls[0]?.[0] as unknown as Blob;
+      expect(blobArg.type).toContain("text/csv");
+      expect(await blobArg.text()).toBe(csvBody);
+    } finally {
+      clickSpy.mockRestore();
+    }
+  });
+
+  it("audit export JSON parses the array body and falls back to the default filename (#9269)", async () => {
+    const rows = [
+      { key: "bindPort", action: "ROLLBACK", actor: "adminUser" },
+      { key: "auth.mail.password", action: "UPDATE", oldValueMasked: "********" },
+    ];
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify(rows), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("URL", {
+      createObjectURL: vi.fn(() => "blob:audit-export"),
+      revokeObjectURL: vi.fn(),
+    });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    try {
+      const downloaded = await exportConfigurationCatalogAudit({}, "json");
+      const url = String(fetchMock.mock.calls[0][0]);
+      expect(url).toContain("/configcatalog/audit/export?");
+      expect(url).toContain("format=json");
+      expect(downloaded.filename).toBe("configuration-catalog-audit-export.json");
+      expect(downloaded.entryCount).toBe(2);
+      expect(JSON.parse(downloaded.text)).toEqual(rows);
+    } finally {
+      clickSpy.mockRestore();
+    }
+    expect(parseConfigurationCatalogAuditExportFilename(null, "csv")).toBe(
+      "configuration-catalog-audit-export.csv",
+    );
+    expect(
+      parseConfigurationCatalogAuditExportFilename('attachment; filename="x-audit.csv"', "csv"),
+    ).toBe("x-audit.csv");
+    expect(countConfigurationCatalogAuditExportEntries("not json", "json")).toBe(0);
+    expect(countConfigurationCatalogAuditExportEntries("h1,h2\r\n", "csv")).toBe(0);
+  });
+
+  it("audit export maps 403 to forbidden and 400 invalid action/format bounds to validation (#9269)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin role required" }, 403)),
+    );
+    await expect(exportConfigurationCatalogAudit({}, "csv")).rejects.toBeInstanceOf(
+      ConfigurationCatalogForbiddenError,
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Invalid action 'DELETE'" }, 400)),
+    );
+    await expect(
+      exportConfigurationCatalogAudit({ action: "DELETE" }, "json"),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
   });
 });

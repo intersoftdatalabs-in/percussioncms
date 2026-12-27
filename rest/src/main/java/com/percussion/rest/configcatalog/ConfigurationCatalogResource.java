@@ -246,8 +246,9 @@ public class ConfigurationCatalogResource {
    * over the {@code {key}} template (JAX-RS literal-over-template precedence; no catalog key is
    * named {@code audit}). Admin only: the adaptor runs the fail-closed Admin check before any
    * read or date parsing, so non-Admin callers always receive 403. Filters are optional: exact
-   * {@code key}, case-insensitive {@code actor}, case-insensitive {@code sourceFile}, and
-   * inclusive ISO-8601 instant bounds {@code since}/{@code until} (invalid instants are 400).
+   * {@code key}, case-insensitive {@code actor}, case-insensitive {@code sourceFile}, optional
+   * {@code action} ({@code UPDATE}/{@code IMPORT}/{@code ROLLBACK}; unknown values are 400, #9269),
+   * and inclusive ISO-8601 instant bounds {@code since}/{@code until} (invalid instants are 400).
    * Results are newest first; {@code offset}/{@code limit} paginate the filtered set with the
    * server-clamped limit reported back in the page. Old/new values are always secret-masked.
    */
@@ -261,7 +262,8 @@ public class ConfigurationCatalogResource {
               + " action UPDATE/IMPORT/ROLLBACK, actor, timestamp, sourceFile, masked old/new"
               + " values, restartRequired, backupFileName), newest first. Supports optional"
               + " filters: key (exact), actor (case-insensitive), sourceFile (case-insensitive),"
-              + " since and until (inclusive ISO-8601 instants; invalid bounds are 400), and"
+              + " action (UPDATE, IMPORT, or ROLLBACK, case-insensitive; unknown values are"
+              + " 400), since and until (inclusive ISO-8601 instants; invalid bounds are 400), and"
               + " offset/limit pagination (non-negative offset; limit defaults to 50 and is"
               + " clamped to 200). Secret values are always masked (******** or <unset>), never"
               + " raw. Non-Admin callers receive 403 before any read; unknown keys simply match"
@@ -273,7 +275,9 @@ public class ConfigurationCatalogResource {
             content =
                 @Content(
                     schema = @Schema(implementation = ConfigurationCatalogAuditPage.class))),
-        @ApiResponse(responseCode = "400", description = "Invalid since/until ISO-8601 instant"),
+        @ApiResponse(
+            responseCode = "400",
+            description = "Invalid action, or invalid since/until ISO-8601 instant"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
@@ -286,6 +290,11 @@ public class ConfigurationCatalogResource {
       @Parameter(description = "Source file filter, case-insensitive")
           @QueryParam("sourceFile")
           String sourceFile,
+      @Parameter(
+              description =
+                  "Action filter: UPDATE, IMPORT, or ROLLBACK (case-insensitive; unknown values are 400)")
+          @QueryParam("action")
+          String action,
       @Parameter(description = "Inclusive lower bound (ISO-8601 instant)") @QueryParam("since")
           String since,
       @Parameter(description = "Inclusive upper bound (ISO-8601 instant)") @QueryParam("until")
@@ -300,7 +309,8 @@ public class ConfigurationCatalogResource {
       int safeOffset = Math.max(0, offset);
       int safeLimit = limit <= 0 ? AUDIT_DEFAULT_LIMIT : Math.min(limit, AUDIT_MAX_LIMIT);
       ConfigurationCatalogAuditPage page =
-          requireAdaptor().auditEntries(key, actor, sourceFile, since, until, offset, limit);
+          requireAdaptor()
+              .auditEntries(key, actor, sourceFile, action, since, until, safeOffset, safeLimit);
       if (page == null) {
         return new ConfigurationCatalogAuditPage(List.of(), 0, safeOffset, safeLimit);
       }
@@ -316,6 +326,96 @@ public class ConfigurationCatalogResource {
         page.setLimit(AUDIT_MAX_LIMIT);
       }
       return page;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Redacted audit-history export (#9269). The literal {@code audit/export} segments win over the
+   * {@code {key}} template (JAX-RS literal-over-template precedence). Admin only: the adaptor runs
+   * the fail-closed Admin check (and action/date validation) before this handler formats anything,
+   * so non-Admin callers always receive 403 and no export body. Exports every record matching the
+   * same filters as {@link #getAudit} (no pagination), secret-masked, as a CSV download
+   * ({@code format=csv}, RFC 4180 with spreadsheet-formula neutralization) or a JSON array ({@code
+   * format=json}, the default). Sets {@code Content-Disposition: attachment} and {@code
+   * Cache-Control: no-store}.
+   */
+  @GET
+  @Path("/audit/export")
+  @Operation(
+      summary = "Export the redacted configuration change audit history (CSV or JSON)",
+      description =
+          "Admin only. Downloads every durable audit record matching the active filters (key,"
+              + " actor, sourceFile, action UPDATE/IMPORT/ROLLBACK, since, until), newest first,"
+              + " with secret-masked old/new values only. format=csv (RFC 4180, formula-injection"
+              + " safe) or format=json (default; unknown formats are 400). Unknown actions and"
+              + " invalid since/until instants are 400. Sets Content-Disposition: attachment and"
+              + " Cache-Control: no-store.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK (CSV or JSON download)",
+            content = {
+              @Content(mediaType = MediaType.APPLICATION_JSON),
+              @Content(mediaType = "text/csv")
+            }),
+        @ApiResponse(
+            responseCode = "400",
+            description = "Invalid format, action, or since/until ISO-8601 instant"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public Response exportAudit(
+      @Parameter(description = "Exact catalog key filter") @QueryParam("key") String key,
+      @Parameter(description = "Actor (user name) filter, case-insensitive")
+          @QueryParam("actor")
+          String actor,
+      @Parameter(description = "Source file filter, case-insensitive")
+          @QueryParam("sourceFile")
+          String sourceFile,
+      @Parameter(
+              description =
+                  "Action filter: UPDATE, IMPORT, or ROLLBACK (case-insensitive; unknown values are 400)")
+          @QueryParam("action")
+          String action,
+      @Parameter(description = "Inclusive lower bound (ISO-8601 instant)") @QueryParam("since")
+          String since,
+      @Parameter(description = "Inclusive upper bound (ISO-8601 instant)") @QueryParam("until")
+          String until,
+      @Parameter(description = "Export format: csv or json (default json)")
+          @QueryParam("format")
+          String format) {
+    try {
+      // RBAC and filter validation run in the adaptor before the format is normalized, so a
+      // non-Admin caller always receives 403 (fail-closed) rather than a 400 validation oracle.
+      List<ConfigurationCatalogAuditEntry> entries =
+          requireAdaptor().exportAuditEntries(key, actor, sourceFile, action, since, until);
+      if (entries == null) {
+        entries = List.of();
+      }
+      String normalizedFormat = ConfigurationCatalogAuditExport.normalizeFormat(format);
+      if ("csv".equals(normalizedFormat)) {
+        return Response.ok(
+                ConfigurationCatalogAuditExport.toCsv(entries), "text/csv")
+            .header(
+                "Content-Disposition",
+                "attachment; filename=\"configuration-catalog-audit-export.csv\"")
+            .header("Cache-Control", "no-store")
+            .build();
+      }
+      return Response.ok(
+              ConfigurationCatalogAuditExport.toJson(entries), MediaType.APPLICATION_JSON)
+          .header(
+              "Content-Disposition",
+              "attachment; filename=\"configuration-catalog-audit-export.json\"")
+          .header("Cache-Control", "no-store")
+          .build();
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {

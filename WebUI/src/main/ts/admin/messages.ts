@@ -767,4 +767,9 @@ export const ADMIN_MSG = {
   CONFIG_AUDIT_COL_BEFORE: "perc.ui.admin.configcatalog@Before (masked)",
   CONFIG_AUDIT_COL_AFTER: "perc.ui.admin.configcatalog@After (masked)",
   CONFIG_AUDIT_COL_BACKUP: "perc.ui.admin.configcatalog@Backup",
+  CONFIG_AUDIT_ACTION_ALL: "perc.ui.admin.configcatalog@All actions",
+  CONFIG_AUDIT_EXPORT_CSV: "perc.ui.admin.configcatalog@Export CSV",
+  CONFIG_AUDIT_EXPORT_JSON: "perc.ui.admin.configcatalog@Export JSON",
+  CONFIG_AUDIT_EXPORT_OK: "perc.ui.admin.configcatalog@Audit history exported ({0} entries).",
+  CONFIG_AUDIT_EXPORT_ERROR: "perc.ui.admin.configcatalog@Audit history export failed.",
 } as const;

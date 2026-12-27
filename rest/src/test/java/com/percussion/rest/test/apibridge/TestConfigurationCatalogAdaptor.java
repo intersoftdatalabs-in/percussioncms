@@ -262,28 +262,42 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
       String key,
       String actor,
       String sourceFile,
+      String action,
       String since,
       String until,
       int offset,
       int limit) {
-    // Test stub (#9190): deterministic masked audit history, newest first, with the same
+    // Test stub (#9190/#9269): deterministic masked audit history, newest first, with the same
     // filter/pagination semantics as the production adaptor (secrets only ever show ********).
-    Instant sinceInstant = parseStubInstant(since, "since");
-    Instant untilInstant = parseStubInstant(until, "until");
-    String keyFilter = key == null ? null : key.trim();
-    String actorFilter = actor == null ? null : actor.trim();
-    String sourceFilter = sourceFile == null ? null : sourceFile.trim();
-    if (keyFilter != null && keyFilter.isEmpty()) {
-      keyFilter = null;
-    }
-    if (actorFilter != null && actorFilter.isEmpty()) {
-      actorFilter = null;
-    }
-    if (sourceFilter != null && sourceFilter.isEmpty()) {
-      sourceFilter = null;
-    }
+    List<ConfigurationCatalogAuditEntry> matching =
+        filteredStubEntries(key, actor, sourceFile, action, since, until);
     int safeOffset = Math.max(0, offset);
     int safeLimit = limit <= 0 ? 50 : Math.min(limit, 200);
+    int total = matching.size();
+    if (safeOffset >= total) {
+      return new ConfigurationCatalogAuditPage(List.of(), total, safeOffset, safeLimit);
+    }
+    int end = Math.min(total, safeOffset + safeLimit);
+    return new ConfigurationCatalogAuditPage(
+        new ArrayList<>(matching.subList(safeOffset, end)), total, safeOffset, safeLimit);
+  }
+
+  @Override
+  public List<ConfigurationCatalogAuditEntry> exportAuditEntries(
+      String key, String actor, String sourceFile, String action, String since, String until) {
+    // Test stub (#9269): the full filtered set via the same path as the stub audit list;
+    // entries are already secret-masked, so the export can never carry a raw secret.
+    return filteredStubEntries(key, actor, sourceFile, action, since, until);
+  }
+
+  private static List<ConfigurationCatalogAuditEntry> filteredStubEntries(
+      String key, String actor, String sourceFile, String action, String since, String until) {
+    String actionFilter = normalizeStubAction(action);
+    Instant sinceInstant = parseStubInstant(since, "since");
+    Instant untilInstant = parseStubInstant(until, "until");
+    String keyFilter = trimToNull(key);
+    String actorFilter = trimToNull(actor);
+    String sourceFilter = trimToNull(sourceFile);
     List<ConfigurationCatalogAuditEntry> matching = new ArrayList<>();
     for (ConfigurationCatalogAuditEntry entry : stubAuditEntries()) {
       if (keyFilter != null && !keyFilter.equals(entry.getKey())) {
@@ -298,6 +312,10 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
               || !sourceFilter.equalsIgnoreCase(entry.getSourceFile()))) {
         continue;
       }
+      if (actionFilter != null
+          && (entry.getAction() == null || !actionFilter.equalsIgnoreCase(entry.getAction()))) {
+        continue;
+      }
       if (sinceInstant != null || untilInstant != null) {
         Instant ts = entry.getTimestamp() == null ? null : Instant.parse(entry.getTimestamp());
         if (ts == null
@@ -308,13 +326,31 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
       }
       matching.add(entry);
     }
-    int total = matching.size();
-    if (safeOffset >= total) {
-      return new ConfigurationCatalogAuditPage(List.of(), total, safeOffset, safeLimit);
+    return matching;
+  }
+
+  private static String trimToNull(String value) {
+    if (value == null) {
+      return null;
     }
-    int end = Math.min(total, safeOffset + safeLimit);
-    return new ConfigurationCatalogAuditPage(
-        new ArrayList<>(matching.subList(safeOffset, end)), total, safeOffset, safeLimit);
+    String trimmed = value.trim();
+    return trimmed.isEmpty() ? null : trimmed;
+  }
+
+  /** Mirror the production adaptor (#9269): only UPDATE/IMPORT/ROLLBACK (any case) are accepted. */
+  private static String normalizeStubAction(String action) {
+    String trimmed = trimToNull(action);
+    if (trimmed == null) {
+      return null;
+    }
+    String normalized = trimmed.toUpperCase(java.util.Locale.ROOT);
+    if (ConfigurationCatalogAuditEntry.ACTION_UPDATE.equals(normalized)
+        || ConfigurationCatalogAuditEntry.ACTION_IMPORT.equals(normalized)
+        || ConfigurationCatalogAuditEntry.ACTION_ROLLBACK.equals(normalized)) {
+      return normalized;
+    }
+    throw new IllegalArgumentException(
+        "Invalid action '" + trimmed + "': expected UPDATE, IMPORT, or ROLLBACK");
   }
 
   private static Instant parseStubInstant(String raw, String name) {

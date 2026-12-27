@@ -97,9 +97,11 @@ public class PSAdminMessagesTmxParityTest {
    * ({@code perc.ui.admin.scim@*} token expiry / overlap-rotation panel strings, full 21-locale
    * parity shipped in the same PR), plus 3 added by #9238
    * ({@code perc.ui.admin.auditlog@Quick filters}, {@code @SSO events}, and {@code @SCIM events}
-   * audit-log viewer presets, full 21-locale parity).
+   * audit-log viewer presets, full 21-locale parity), plus 5 added by #9269
+   * ({@code perc.ui.admin.configcatalog@*} audit action/export keys, full 21-locale parity pinned
+   * by PSAdminConfigCatalogMessagesTmxParityTest).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 467;
+  private static final int EXPECTED_TOTAL_COUNT = 472;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";

@@ -41,6 +41,15 @@ import jakarta.xml.bind.annotation.XmlRootElement;
 @Schema(description = "One durable configuration change audit record with masked old/new values")
 public class ConfigurationCatalogAuditEntry {
 
+  /** Action recorded when a value is changed through the typed write endpoint. */
+  public static final String ACTION_UPDATE = "UPDATE";
+
+  /** Action recorded for each applied (non-dry-run) import row. */
+  public static final String ACTION_IMPORT = "IMPORT";
+
+  /** Action recorded when a key is rolled back to a backup snapshot. */
+  public static final String ACTION_ROLLBACK = "ROLLBACK";
+
   private String key;
   private String action;
   private String actor;

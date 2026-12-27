@@ -17,9 +17,13 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  CONFIG_CATALOG_AUDIT_ACTION_IMPORT,
+  CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK,
+  CONFIG_CATALOG_AUDIT_ACTION_UPDATE,
   CONFIG_CATALOG_MASKED_VALUE,
   ConfigurationCatalogForbiddenError,
   ConfigurationCatalogValidationError,
+  exportConfigurationCatalogAudit,
   exportRedactedConfigurationCatalog,
   getConfigurationCatalogEntry,
   importConfigurationCatalog,
@@ -30,6 +34,7 @@ import {
   rollbackConfigurationCatalogEntry,
   updateConfigurationCatalogEntry,
   type ConfigurationCatalogAuditEntry,
+  type ConfigurationCatalogAuditExportFormat,
   type ConfigurationCatalogAuditPage,
   type ConfigurationCatalogEntry,
   type ConfigurationCatalogHistoryEntry,
@@ -81,6 +86,7 @@ interface AuditFilterSnapshot {
   key: string;
   actor: string;
   sourceFile: string;
+  action: string;
   since: string;
   until: string;
 }
@@ -89,9 +95,17 @@ const EMPTY_AUDIT_FILTERS: AuditFilterSnapshot = {
   key: "",
   actor: "",
   sourceFile: "",
+  action: "",
   since: "",
   until: "",
 };
+
+/** Audit action filter values (#9269): empty matches every action; tokens are server enums. */
+const AUDIT_ACTION_OPTIONS = [
+  CONFIG_CATALOG_AUDIT_ACTION_UPDATE,
+  CONFIG_CATALOG_AUDIT_ACTION_IMPORT,
+  CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK,
+] as const;
 
 /** Human label for a visibility value; unknown/absent values render as-is (or "Not set"). */
 function visibilityLabel(visibility: string | undefined): string {
@@ -279,8 +293,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [auditKeyFilter, setAuditKeyFilter] = useState("");
   const [auditActorFilter, setAuditActorFilter] = useState("");
   const [auditSourceFilter, setAuditSourceFilter] = useState("");
+  const [auditActionFilter, setAuditActionFilter] = useState("");
   const [auditSinceFilter, setAuditSinceFilter] = useState("");
   const [auditUntilFilter, setAuditUntilFilter] = useState("");
+  // Redacted audit-history export (#9269): format currently downloading, plus inline outcome.
+  const [auditExportingFormat, setAuditExportingFormat] =
+    useState<ConfigurationCatalogAuditExportFormat | null>(null);
+  const [auditExportError, setAuditExportError] = useState<string | null>(null);
+  const [auditExportSuccess, setAuditExportSuccess] = useState<string | null>(null);
   // Applied audit filters (#9215): the snapshot behind the displayed page.
   // Draft edits above do not touch this until the audit form is submitted.
   const [appliedAuditFilters, setAppliedAuditFilters] =
@@ -496,6 +516,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
           key: filters.key,
           actor: filters.actor,
           sourceFile: filters.sourceFile,
+          action: filters.action,
           since: filters.since,
           until: filters.until,
           offset,
@@ -530,12 +551,45 @@ export const ConfigurationCatalogSection: React.FC = () => {
     [],
   );
 
+  // Redacted audit-history export (#9269): exports the APPLIED filter snapshot (the same set
+  // behind the displayed page), never unapplied draft edits — matching pagination semantics
+  // (#9215). Errors surface inline in the audit panel and never trigger a download.
+  const handleAuditExport = useCallback(
+    async (format: ConfigurationCatalogAuditExportFormat) => {
+      setAuditExportingFormat(format);
+      setAuditExportError(null);
+      setAuditExportSuccess(null);
+      try {
+        const downloaded = await exportConfigurationCatalogAudit(appliedAuditFilters, format);
+        setAuditExportSuccess(
+          message(ADMIN_MSG.CONFIG_AUDIT_EXPORT_OK, [downloaded.entryCount]),
+        );
+      } catch (err) {
+        if (isSessionRedirectError(err)) {
+          return;
+        }
+        if (err instanceof ConfigurationCatalogForbiddenError) {
+          setAuditExportError(message(ADMIN_MSG.CONFIG_AUDIT_FORBIDDEN));
+        } else {
+          setAuditExportError(
+            formatApiError(err, message(ADMIN_MSG.CONFIG_AUDIT_EXPORT_ERROR)),
+          );
+        }
+      } finally {
+        setAuditExportingFormat(null);
+      }
+    },
+    [appliedAuditFilters],
+  );
+
   const toggleAudit = useCallback(() => {
     if (auditOpen) {
       auditLoadGen.current += 1;
       setAuditOpen(false);
       setAuditLoading(false);
       setAuditError(null);
+      setAuditExportError(null);
+      setAuditExportSuccess(null);
       return;
     }
     setAuditOpen(true);
@@ -1270,6 +1324,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
                 key: auditKeyFilter,
                 actor: auditActorFilter,
                 sourceFile: auditSourceFilter,
+                action: auditActionFilter,
                 since: auditSinceFilter,
                 until: auditUntilFilter,
               };
@@ -1304,6 +1359,26 @@ export const ConfigurationCatalogSection: React.FC = () => {
                 autoComplete="off"
                 disabled={auditLoading}
               />
+            </div>
+            <div>
+              <label htmlFor="perc-config-audit-action" style={{ display: "block", fontSize: 12 }}>
+                {message(ADMIN_MSG.CONFIG_AUDIT_COL_ACTION)}
+              </label>
+              <select
+                id="perc-config-audit-action"
+                data-testid="config-audit-filter-action"
+                style={inputStyle}
+                value={auditActionFilter}
+                onChange={(e) => setAuditActionFilter(e.target.value)}
+                disabled={auditLoading}
+              >
+                <option value="">{message(ADMIN_MSG.CONFIG_AUDIT_ACTION_ALL)}</option>
+                {AUDIT_ACTION_OPTIONS.map((action) => (
+                  <option key={action} value={action}>
+                    {action}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label htmlFor="perc-config-audit-source" style={{ display: "block", fontSize: 12 }}>
@@ -1364,6 +1439,40 @@ export const ConfigurationCatalogSection: React.FC = () => {
               {message(ADMIN_MSG.CONFIG_AUDIT_APPLY)}
             </button>
           </form>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+            <button
+              type="button"
+              data-testid="config-audit-export-csv"
+              style={buttonStyle}
+              disabled={auditLoading || auditExportingFormat !== null}
+              onClick={() => void handleAuditExport("csv")}
+            >
+              {auditExportingFormat === "csv"
+                ? message(ADMIN_MSG.CONFIG_EXPORTING)
+                : message(ADMIN_MSG.CONFIG_AUDIT_EXPORT_CSV)}
+            </button>
+            <button
+              type="button"
+              data-testid="config-audit-export-json"
+              style={buttonStyle}
+              disabled={auditLoading || auditExportingFormat !== null}
+              onClick={() => void handleAuditExport("json")}
+            >
+              {auditExportingFormat === "json"
+                ? message(ADMIN_MSG.CONFIG_EXPORTING)
+                : message(ADMIN_MSG.CONFIG_AUDIT_EXPORT_JSON)}
+            </button>
+          </div>
+          {auditExportError && (
+            <p role="alert" data-testid="config-audit-export-error" style={{ color: "#b91c1c" }}>
+              {auditExportError}
+            </p>
+          )}
+          {auditExportSuccess && (
+            <p role="status" data-testid="config-audit-export-success" style={{ color: "#15803d" }}>
+              {auditExportSuccess}
+            </p>
+          )}
           {auditLoading && (
             <p data-testid="config-audit-loading" style={{ color: "#475569" }}>
               {message(ADMIN_MSG.CONFIG_AUDIT_LOADING)}

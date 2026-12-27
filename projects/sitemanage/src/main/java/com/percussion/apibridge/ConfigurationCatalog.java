@@ -598,11 +598,23 @@ final class ConfigurationCatalog {
     if (definition.secret()) {
       return true;
     }
-    // Policy/lifetime knobs mention "password" without being credentials.
-    if (NON_SECRET_KEY_MARKER.matcher(definition.key()).find()) {
+    return isSecretKey(definition.key());
+  }
+
+  /**
+   * Credential-bearing key-name heuristic ({@code password}/{@code secret}/{@code api-key}/…),
+   * excluding policy/lifetime knobs that merely mention passwords. Used for audit values whose
+   * catalog definition is not at hand (export re-masking, #9269) so a credential-looking key is
+   * masked even without a definition row.
+   */
+  static boolean isSecretKey(String key) {
+    if (key == null) {
       return false;
     }
-    return SECRET_KEY_MARKER.matcher(definition.key()).find();
+    if (NON_SECRET_KEY_MARKER.matcher(key).find()) {
+      return false;
+    }
+    return SECRET_KEY_MARKER.matcher(key).find();
   }
 
   /** Mask a value for transport: secrets become {@code ********} when present, else null. */

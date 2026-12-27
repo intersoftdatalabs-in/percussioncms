@@ -118,16 +118,21 @@ public interface IConfigurationCatalogAdaptor {
    * Durable configuration change audit history (#9190). Admin role required (fail-closed before
    * any read or date parsing — non-Admin callers always receive 403, so no audit metadata leaks).
    * Returns a page of persisted audit entries newest first, filtered by optional exact key,
-   * case-insensitive actor, case-insensitive source file, and inclusive ISO-8601 {@code since} /
-   * {@code until} instants. Invalid instants raise {@link IllegalArgumentException} (400 at the
-   * resource). {@code offset} is clamped to {@code >= 0}; a non-positive {@code limit} defaults to
-   * 50 and values above 200 are clamped to 200. Old/new values are always secret-masked; an
-   * unknown key simply matches no rows (empty page, never 404). Empty audit history returns an
-   * empty page with {@code total=0}. Never {@code null}.
+   * case-insensitive actor, case-insensitive source file, optional action, and inclusive
+   * ISO-8601 {@code since} / {@code until} instants. The optional {@code action} filter (#9269)
+   * accepts {@code UPDATE}, {@code IMPORT}, or {@code ROLLBACK} (case-insensitive); any other
+   * non-blank value raises {@link IllegalArgumentException} (400 at the resource) after the RBAC
+   * check. Invalid instants likewise raise {@link IllegalArgumentException} (400). {@code offset}
+   * is clamped to {@code >= 0}; a non-positive {@code limit} defaults to 50 and values above 200
+   * are clamped to 200. Old/new values are always secret-masked; an unknown key simply matches no
+   * rows (empty page, never 404). Empty audit history returns an empty page with {@code total=0}.
+   * Never {@code null}.
    *
    * @param key optional exact catalog key filter
    * @param actor optional case-insensitive actor (user name) filter
    * @param sourceFile optional case-insensitive source-file filter
+   * @param action optional action filter: {@code UPDATE}, {@code IMPORT}, or {@code ROLLBACK}
+   *     (case-insensitive); blank/null matches all actions
    * @param since optional inclusive lower bound as an ISO-8601 instant
    * @param until optional inclusive upper bound as an ISO-8601 instant
    * @param offset zero-based offset into the filtered, newest-first entries
@@ -138,10 +143,34 @@ public interface IConfigurationCatalogAdaptor {
       String key,
       String actor,
       String sourceFile,
+      String action,
       String since,
       String until,
       int offset,
       int limit);
+
+  /**
+   * Redacted audit-history export (#9269). Admin role required (fail-closed before any read,
+   * action validation, or date parsing — non-Admin callers always receive 403). Returns every
+   * persisted entry matching the same optional filters as {@link #auditEntries(String, String,
+   * String, String, String, String, int, int)} (exact key, case-insensitive actor/source file,
+   * optional action, inclusive since/until instants), newest first, with no pagination: the
+   * durable store is retention-bounded, so the full filtered set is the export set. Unknown
+   * actions and invalid instants raise {@link IllegalArgumentException} (400 at the resource).
+   * Old/new values are secret-masked at write time and re-masked here for secret catalog keys
+   * (defense in depth), so a raw credential can never be exported even from a tampered store
+   * line. Never {@code null}.
+   *
+   * @param key optional exact catalog key filter
+   * @param actor optional case-insensitive actor (user name) filter
+   * @param sourceFile optional case-insensitive source-file filter
+   * @param action optional action filter: {@code UPDATE}, {@code IMPORT}, or {@code ROLLBACK}
+   * @param since optional inclusive lower bound as an ISO-8601 instant
+   * @param until optional inclusive upper bound as an ISO-8601 instant
+   * @return all matching masked audit entries, newest first, never {@code null}
+   */
+  List<ConfigurationCatalogAuditEntry> exportAuditEntries(
+      String key, String actor, String sourceFile, String action, String since, String until);
 
   /**
    * Restore a specific backup of the source file backing {@code key} (#9121). A {@code null} or
