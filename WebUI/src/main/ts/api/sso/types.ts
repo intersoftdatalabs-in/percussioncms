@@ -63,6 +63,12 @@ export interface SsoIdpConfig {
   endSessionEndpoint?: string;
   redirectUri?: string;
   scopes?: string[];
+  /** OIDC claim tried first for the CMS user name; blank/absent keeps the default chain (#9241). */
+  usernameClaim?: string;
+  /** OIDC claim read for the email address; blank/absent uses the `email` claim (#9241). */
+  emailClaim?: string;
+  /** OIDC claim carrying group memberships, shown in dry-run previews; blank uses `groups` (#9241). */
+  groupsClaim?: string;
   // SAML
   entityId?: string;
   ssoServiceUrl?: string;
@@ -94,6 +100,51 @@ export interface SsoIdpConfigTestResult {
   valid?: boolean;
   /** True when a live IdP reachability probe (`?live=true`, #9123) was attempted. */
   live?: boolean;
+  messages?: string[];
+}
+
+/** Sample-claims input for the OIDC claim-mapping dry-run preview (#9241). */
+export interface SsoClaimMappingPreviewRequest {
+  /** Sample IdP claims as a JSON object; values keep their JSON types. */
+  claims: Record<string, unknown>;
+  /**
+   * Per-preview claim-name overrides. Absent (`undefined`) uses the stored provider value;
+   * an explicitly supplied value — including `""`, which restores the default — is used for
+   * this preview only.
+   */
+  usernameClaim?: string;
+  emailClaim?: string;
+  groupsClaim?: string;
+  /** Per-preview mappings; absent uses the stored mappings, a supplied list replaces them. */
+  claimRoleMappings?: ClaimRoleMapping[];
+}
+
+/** Per-mapping outcome of a claim-mapping dry-run preview (#9241). */
+export interface SsoClaimMappingOutcome {
+  sourceClaim?: string;
+  externalValue?: string;
+  roleName?: string;
+  matched?: boolean;
+  claimValues?: string[];
+  reason?: string;
+}
+
+/** Dry-run outcome for sample OIDC claims against one stored provider (#9241). */
+export interface SsoClaimMappingPreviewResult {
+  id: string;
+  type?: SsoProviderType;
+  resolvedUserName?: string;
+  /** usernameClaim | preferred_username | verifiedEmail | sub */
+  userNameSource?: string;
+  resolvedEmail?: string;
+  emailVerified?: boolean;
+  effectiveUsernameClaim?: string;
+  effectiveEmailClaim?: string;
+  effectiveGroupsClaim?: string;
+  groupValues?: string[];
+  matchedRoles?: string[];
+  unmatchedRoles?: string[];
+  mappings?: SsoClaimMappingOutcome[];
   messages?: string[];
 }
 

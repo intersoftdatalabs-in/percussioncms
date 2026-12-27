@@ -53,6 +53,15 @@ public class SsoIdpConfig {
   /** SAML HTTP-POST binding ({@code urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST}). */
   public static final String SAML_BINDING_POST = "post";
 
+  /** Default username claim when {@code usernameClaim} is blank (#9241). */
+  public static final String DEFAULT_USERNAME_CLAIM = "preferred_username";
+
+  /** Default email claim when {@code emailClaim} is blank (#9241). */
+  public static final String DEFAULT_EMAIL_CLAIM = "email";
+
+  /** Default groups claim when {@code groupsClaim} is blank (#9241). */
+  public static final String DEFAULT_GROUPS_CLAIM = "groups";
+
   private String id;
   private String displayName;
   private SsoProviderType type;
@@ -77,6 +86,12 @@ public class SsoIdpConfig {
   private String endSessionEndpoint;
   private String redirectUri;
   private List<String> scopes = new ArrayList<>();
+
+  // OIDC claim-name overrides (#9241). Blank/absent preserves the exact historical
+  // resolution: username from preferred_username, then a verified email claim, then sub.
+  private String usernameClaim;
+  private String emailClaim;
+  private String groupsClaim;
 
   // SAML 2.0 fields
   private String entityId;
@@ -294,6 +309,70 @@ public class SsoIdpConfig {
 
   public void setScopes(List<String> scopes) {
     this.scopes = scopes != null ? new ArrayList<>(scopes) : new ArrayList<>();
+  }
+
+  /**
+   * Effective username claim (#9241): the configured override when non-blank, otherwise {@code
+   * preferred_username}. Not a bean getter — never serialized as its own wire field.
+   */
+  public String effectiveUsernameClaim() {
+    return usernameClaim != null && !usernameClaim.isBlank()
+        ? usernameClaim.trim()
+        : DEFAULT_USERNAME_CLAIM;
+  }
+
+  /**
+   * Effective email claim (#9241): the configured override when non-blank, otherwise {@code
+   * email}. Not a bean getter — never serialized as its own wire field.
+   */
+  public String effectiveEmailClaim() {
+    return emailClaim != null && !emailClaim.isBlank() ? emailClaim.trim() : DEFAULT_EMAIL_CLAIM;
+  }
+
+  /**
+   * Effective groups claim (#9241): the configured override when non-blank, otherwise {@code
+   * groups}. Not a bean getter — never serialized as its own wire field.
+   */
+  public String effectiveGroupsClaim() {
+    return groupsClaim != null && !groupsClaim.isBlank() ? groupsClaim.trim() : DEFAULT_GROUPS_CLAIM;
+  }
+
+  @Schema(
+      description =
+          "Optional OIDC claim tried first for the CMS user name (e.g. upn). Blank preserves"
+              + " the default resolution: preferred_username, then a verified email claim, then"
+              + " sub (#9241).")
+  public String getUsernameClaim() {
+    return usernameClaim;
+  }
+
+  public void setUsernameClaim(String usernameClaim) {
+    this.usernameClaim = usernameClaim;
+  }
+
+  @Schema(
+      description =
+          "Optional OIDC claim read for the email address (e.g. mail). Blank uses the email"
+              + " claim. The address is used only when email_verified is boolean true (#9241).")
+  public String getEmailClaim() {
+    return emailClaim;
+  }
+
+  public void setEmailClaim(String emailClaim) {
+    this.emailClaim = emailClaim;
+  }
+
+  @Schema(
+      description =
+          "Optional OIDC claim carrying group memberships, shown in claim-mapping dry-run"
+              + " previews. Blank uses the groups claim. Role granting remains"
+              + " claim-role-mapping driven (#9241).")
+  public String getGroupsClaim() {
+    return groupsClaim;
+  }
+
+  public void setGroupsClaim(String groupsClaim) {
+    this.groupsClaim = groupsClaim;
   }
 
   @Schema(description = "SAML IdP entityID")

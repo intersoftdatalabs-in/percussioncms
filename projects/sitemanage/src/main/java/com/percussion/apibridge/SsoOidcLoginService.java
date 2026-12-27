@@ -108,9 +108,13 @@ import tools.jackson.databind.json.JsonMapper;
  *       exp}, {@code nbf}, and {@code nonce}, then maps claims to a CMS user and roles.
  * </ol>
  *
- * <p>Claim mapping: CMS user name comes from the first usable claim in {@code preferred_username},
- * {@code email} (only when {@code email_verified} is boolean {@code true}; fail-closed otherwise,
- * falling through to {@code sub}), {@code sub}. Roles come from the provider's configured
+ * <p>Claim mapping: CMS user name comes from the first usable claim in the configured {@code
+ * usernameClaim} override when set (#9241), then {@code preferred_username}, then the {@code
+ * emailClaim} override (or {@code email}; only when {@code email_verified} is boolean {@code
+ * true}; fail-closed otherwise, falling through to {@code sub}), then {@code sub}. Blank
+ * overrides preserve that historical default chain exactly. Resolution is shared with the Admin
+ * claim-mapping dry-run preview via {@link SsoOidcClaimResolution}. Roles come from the
+ * provider's configured
  * {@link ClaimRoleMapping}
  * rules, canonicalized against defined CMS roles. Existing CMS users keep their roles and gain
  * mapped roles; unknown users are provisioned only when JIT provisioning is enabled and at least
@@ -146,8 +150,6 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
 
   private static final Pattern USER_NAME_PATTERN =
       Pattern.compile("[A-Za-z0-9._@+|~-]{1,128}");
-  private static final Pattern EMAIL_PATTERN =
-      Pattern.compile("[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}");
 
   private final transient SsoIdpConfigAdaptor configAdaptor;
   private final transient SsoRoleDirectory directory;
@@ -1004,7 +1006,7 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     // Explicit account link wins (#8981): a previously linked (provider, sub) identity
     // resolves to its CMS user even when today's claims carry a different preferred name.
     String linkedUserName = resolveLinkedUserName(cfg, subject);
-    String userName = linkedUserName != null ? linkedUserName : resolveUserName(claims);
+    String userName = linkedUserName != null ? linkedUserName : resolveUserName(cfg, claims);
     if (userName == null) {
       throw new PSSsoLoginException(
           ErrorCode.PROVISIONING_DENIED,
@@ -1045,12 +1047,14 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       }
       try {
         directory.setUserRoles(userName, mappedRoles);
-        String email = claimAsString(claims, "email");
-        if (email != null
-            && isEmailVerified(claims)
-            && EMAIL_PATTERN.matcher(email.trim()).matches()) {
+        // JIT email (#9241): the effective email claim (override or email), stored only when
+        // email_verified is boolean true and the address is well-formed — same fail-closed rule
+        // as the verified-email user-name fallback, shared with the dry-run preview.
+        String email =
+            SsoOidcClaimResolution.resolveEmail(claims.getClaims(), cfg.getEmailClaim());
+        if (email != null) {
           try {
-            directory.setUserEmail(userName, email.trim());
+            directory.setUserEmail(userName, email);
           } catch (RuntimeException e) {
             log.debug("SSO JIT email store skipped for {}: {}", userName, e.getMessage());
           }
@@ -1167,25 +1171,18 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     }
   }
 
-  private static String resolveUserName(JWTClaimsSet claims) {
-    String preferred = claimAsString(claims, "preferred_username");
-    if (isUsableUserName(preferred)) {
-      return preferred.trim();
-    }
-    String email = claimAsString(claims, "email");
-    // Fail-closed: an unverified (or absent) email_verified claim must never select an existing
-    // CMS account — a signed claim proves the IdP asserted the address, not mailbox ownership.
-    // Fall through to sub instead.
-    if (email != null
-        && isEmailVerified(claims)
-        && EMAIL_PATTERN.matcher(email.trim()).matches()) {
-      return email.trim();
-    }
-    String sub = claimAsString(claims, "sub");
-    if (isUsableUserName(sub)) {
-      return sub.trim();
-    }
-    return null;
+  /**
+   * Resolve the CMS user name with the provider's claim overrides (#9241). Delegates to {@link
+   * SsoOidcClaimResolution} — the same code the dry-run preview uses — so blank overrides keep
+   * the exact historical chain ({@code preferred_username}, then a verified {@code email},
+   * failing closed to {@code sub} when {@code email_verified} is not boolean {@code true}).
+   */
+  private static String resolveUserName(SsoIdpConfig cfg, JWTClaimsSet claims) {
+    return SsoOidcClaimResolution.resolveUserName(
+            claims.getClaims(),
+            cfg == null ? null : cfg.getUsernameClaim(),
+            cfg == null ? null : cfg.getEmailClaim())
+        .userName();
   }
 
   private static boolean isUsableUserName(String value) {
@@ -1209,64 +1206,15 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     return raw instanceof String value ? value : null;
   }
 
+  /**
+   * Canonical CMS roles for the mappings that match these claims. Delegates to {@link
+   * SsoOidcClaimResolution} (#9241) so sign-in and the dry-run preview evaluate mappings
+   * identically (unknown role names are dropped, as before).
+   */
   private static List<String> canonicalRoles(
       List<ClaimRoleMapping> mappings, JWTClaimsSet claims, List<String> allRoles) {
-    if (mappings == null || mappings.isEmpty()) {
-      return new ArrayList<>();
-    }
-    Set<String> roles = new LinkedHashSet<>();
-    for (ClaimRoleMapping mapping : mappings) {
-      if (mapping == null) {
-        continue;
-      }
-      String claimName = StringUtils.trimToNull(mapping.getSourceClaim());
-      String roleName = StringUtils.trimToNull(mapping.getRoleName());
-      if (claimName == null || roleName == null) {
-        continue;
-      }
-      List<String> values = claimValues(claims, claimName);
-      if (values.isEmpty()) {
-        continue;
-      }
-      String expected = StringUtils.trimToNull(mapping.getExternalValue());
-      boolean matched =
-          expected == null
-              || values.stream().anyMatch(value -> value.trim().equals(expected));
-      if (!matched) {
-        continue;
-      }
-      String canonical = canonicalRoleName(allRoles, roleName);
-      if (canonical != null) {
-        roles.add(canonical);
-      }
-    }
-    return new ArrayList<>(roles);
-  }
-
-  private static List<String> claimValues(JWTClaimsSet claims, String claimName) {
-    Object raw = claims.getClaim(claimName);
-    List<String> values = new ArrayList<>();
-    if (raw instanceof String s) {
-      if (StringUtils.isNotBlank(s)) {
-        values.add(s.trim());
-      }
-    } else if (raw instanceof Collection<?> collection) {
-      for (Object item : collection) {
-        if (item instanceof String s && StringUtils.isNotBlank(s)) {
-          values.add(s.trim());
-        }
-      }
-    }
-    return values;
-  }
-
-  private static String canonicalRoleName(List<String> allRoles, String candidate) {
-    for (String role : allRoles) {
-      if (role != null && role.trim().equalsIgnoreCase(candidate)) {
-        return role.trim();
-      }
-    }
-    return null;
+    return SsoOidcClaimResolution.matchedRoles(
+        SsoOidcClaimResolution.evaluateMappings(mappings, claims.getClaims(), allRoles));
   }
 
   private static List<String> unionRoles(List<String> existing, List<String> mapped) {

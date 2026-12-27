@@ -1225,6 +1225,13 @@ export const PATHS = {
     return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/jwks/refresh`;
   },
   /**
+   * OIDC claim-mapping dry-run preview for one provider (#9241): `POST` with sample claims;
+   * strictly read-only (no user/role/configuration mutation).
+   */
+  ssoIdpClaimMappingPreview(id: string) {
+    return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/claim-mapping/preview`;
+  },
+  /**
    * Signed-in user's own SSO account links (#8981, parent #8977 Track A).
    * {@code /services/sso/account-links} — self-service list/unlink only.
    */

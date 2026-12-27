@@ -28,6 +28,8 @@ import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.percussion.rest.sso.ClaimRoleMapping;
+import com.percussion.rest.sso.SsoClaimMappingPreviewRequest;
+import com.percussion.rest.sso.SsoClaimMappingPreviewResult;
 import com.percussion.rest.sso.SsoIdpCertificate;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoIdpConfigTestResult;
@@ -1420,5 +1422,210 @@ class SsoIdpConfigAdaptorTest {
             WebApplicationException.class,
             () -> redirecting.refreshSamlMetadata("adfs", "https://idp.example.com/metadata.xml"));
     assertEquals(502, redirect.getResponse().getStatus());
+  }
+
+  // ------------------------------------------------- claim overrides + dry-run preview (#9241)
+
+  /** Adaptor whose preview canonicalizes roles against a fixed defined-role set. */
+  private SsoIdpConfigAdaptor previewAdaptor() {
+    return new SsoIdpConfigAdaptor(
+        registryFile::get,
+        () -> true,
+        FAKE_CIPHER,
+        SsoLiveIdpProbe.defaultFetcher(),
+        () -> List.of("Admin", "Editor", "Contributor"));
+  }
+
+  private static SsoClaimMappingPreviewRequest previewRequest(java.util.Map<String, Object> claims) {
+    SsoClaimMappingPreviewRequest request = new SsoClaimMappingPreviewRequest();
+    request.setClaims(claims);
+    return request;
+  }
+
+  @Test
+  void claimOverridesPersistForOidcAndAreDroppedForSaml() throws Exception {
+    SsoIdpConfig body = oidcBody();
+    body.setUsernameClaim(" upn ");
+    body.setEmailClaim("mail");
+    body.setGroupsClaim("memberOf");
+    SsoIdpConfig stored = adaptor.saveConfig("okta", body);
+
+    assertEquals("upn", stored.getUsernameClaim());
+    assertEquals("mail", stored.getEmailClaim());
+    assertEquals("memberOf", stored.getGroupsClaim());
+    String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertTrue(fileText.contains("\"usernameClaim\":\"upn\""), fileText);
+
+    SsoIdpConfigAdaptor reloaded =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER);
+    assertEquals("upn", reloaded.getConfig("okta").getUsernameClaim());
+    assertEquals("mail", reloaded.getConfig("okta").getEmailClaim());
+    assertEquals("memberOf", reloaded.getConfig("okta").getGroupsClaim());
+
+    // SAML is not an OIDC-claims protocol: overrides typed for it are dropped on save.
+    SsoIdpConfig saml = samlBody();
+    saml.setUsernameClaim("upn");
+    assertNull(adaptor.saveConfig("adfs", saml).getUsernameClaim());
+
+    // Claim names are single tokens.
+    SsoIdpConfig bad = oidcBody();
+    bad.setUsernameClaim("has space");
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("bad", bad));
+  }
+
+  @Test
+  void previewWithBlankOverridesPreservesDefaultResolution() throws Exception {
+    adaptor.saveConfig("okta", oidcBody());
+    SsoClaimMappingPreviewResult result =
+        previewAdaptor()
+            .previewClaimMapping(
+                "okta",
+                previewRequest(
+                    java.util.Map.of(
+                        "preferred_username", "preview.user",
+                        "email", "preview.user@example.com",
+                        "email_verified", Boolean.TRUE,
+                        "groups", List.of("cms-editors"))));
+
+    assertEquals("okta", result.getId());
+    assertEquals("preview.user", result.getResolvedUserName());
+    assertEquals("preferred_username", result.getUserNameSource());
+    assertEquals("preview.user@example.com", result.getResolvedEmail());
+    assertEquals(Boolean.TRUE, result.getEmailVerified());
+    assertEquals("preferred_username", result.getEffectiveUsernameClaim());
+    assertEquals("email", result.getEffectiveEmailClaim());
+    assertEquals("groups", result.getEffectiveGroupsClaim());
+    assertEquals(List.of("cms-editors"), result.getGroupValues());
+    assertEquals(List.of("Editor"), result.getMatchedRoles());
+    assertTrue(result.getUnmatchedRoles().isEmpty(), result.getUnmatchedRoles().toString());
+    assertTrue(result.getMappings().get(0).getMatched());
+    assertTrue(
+        result.getMessages().stream().anyMatch(m -> m.contains("Dry-run preview only")),
+        result.getMessages().toString());
+  }
+
+  @Test
+  void previewUsesStoredClaimOverrides() {
+    SsoIdpConfig body = oidcBody();
+    body.setClaimRoleMappings(List.of(new ClaimRoleMapping("memberOf", "cms-editors", "Editor")));
+    body.setUsernameClaim("upn");
+    body.setEmailClaim("mail");
+    body.setGroupsClaim("memberOf");
+    adaptor.saveConfig("okta", body);
+
+    SsoClaimMappingPreviewResult result =
+        previewAdaptor()
+            .previewClaimMapping(
+                "okta",
+                previewRequest(
+                    java.util.Map.of(
+                        "upn", "custom.user",
+                        "preferred_username", "fallback.user",
+                        "mail", "custom.user@example.com",
+                        "email", "fallback.user@example.com",
+                        "email_verified", Boolean.TRUE,
+                        "memberOf", List.of("cms-editors"))));
+
+    assertEquals("custom.user", result.getResolvedUserName());
+    assertEquals("usernameClaim", result.getUserNameSource());
+    assertEquals("custom.user@example.com", result.getResolvedEmail());
+    assertEquals("upn", result.getEffectiveUsernameClaim());
+    assertEquals("mail", result.getEffectiveEmailClaim());
+    assertEquals("memberOf", result.getEffectiveGroupsClaim());
+    assertEquals(List.of("cms-editors"), result.getGroupValues());
+    assertEquals(List.of("Editor"), result.getMatchedRoles());
+  }
+
+  @Test
+  void previewUnverifiedEmailFailsClosedToSub() {
+    adaptor.saveConfig("okta", oidcBody());
+
+    SsoClaimMappingPreviewResult result =
+        previewAdaptor()
+            .previewClaimMapping(
+                "okta",
+                previewRequest(
+                    java.util.Map.of(
+                        "email", "preview.user@example.com",
+                        "email_verified", Boolean.FALSE,
+                        "sub", "subject-123",
+                        "groups", List.of("other-group"))));
+
+    assertEquals("subject-123", result.getResolvedUserName());
+    assertEquals("sub", result.getUserNameSource());
+    assertNull(result.getResolvedEmail());
+    assertEquals(Boolean.FALSE, result.getEmailVerified());
+    assertTrue(result.getMatchedRoles().isEmpty(), result.getMatchedRoles().toString());
+    assertEquals(List.of("Editor"), result.getUnmatchedRoles());
+    assertTrue(
+        result.getMappings().get(0).getReason().contains("cms-editors"),
+        result.getMappings().get(0).getReason());
+  }
+
+  @Test
+  void previewBlankRequestOverrideRestoresDefaultsAndRequestMappingsReplaceStored() {
+    SsoIdpConfig body = oidcBody();
+    body.setUsernameClaim("upn");
+    adaptor.saveConfig("okta", body);
+
+    SsoClaimMappingPreviewRequest request =
+        previewRequest(
+            java.util.Map.of(
+                "upn", "custom.user",
+                "preferred_username", "default.user",
+                "groups", List.of("cms-editors"),
+                "roles", List.of("cms-editors")));
+    // Explicit blank: defaults for this preview, ignoring the stored upn override.
+    request.setUsernameClaim("");
+    request.setClaimRoleMappings(
+        List.of(
+            new ClaimRoleMapping("groups", "cms-editors", "GhostRole"),
+            new ClaimRoleMapping("roles", "cms-editors", "editor")));
+
+    SsoClaimMappingPreviewResult result = previewAdaptor().previewClaimMapping("okta", request);
+
+    assertEquals("default.user", result.getResolvedUserName());
+    assertEquals("preferred_username", result.getUserNameSource());
+    // Canonicalization: GhostRole is not a defined role; editor canonicalizes to Editor.
+    assertEquals(List.of("Editor"), result.getMatchedRoles());
+    assertEquals(List.of("GhostRole"), result.getUnmatchedRoles());
+    assertTrue(
+        result.getMappings().get(0).getReason().contains("not a defined role"),
+        result.getMappings().get(0).getReason());
+  }
+
+  @Test
+  void previewMutatesNothingAndValidatesInputs() throws Exception {
+    adaptor.saveConfig("okta", oidcBody());
+    adaptor.saveConfig("adfs", samlBody());
+    String registryBefore = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+
+    SsoIdpConfigAdaptor previewing = previewAdaptor();
+    previewing.previewClaimMapping(
+        "okta", previewRequest(java.util.Map.of("preferred_username", "preview.user")));
+
+    assertEquals(registryBefore, Files.readString(registryFile.get(), StandardCharsets.UTF_8));
+    assertNull(previewing.previewClaimMapping("missing", previewRequest(java.util.Map.of())));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> previewing.previewClaimMapping("adfs", previewRequest(java.util.Map.of())));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> previewing.previewClaimMapping("okta", previewRequest(null)));
+    assertThrows(
+        IllegalArgumentException.class, () -> previewing.previewClaimMapping("okta", null));
+
+    SsoIdpConfigAdaptor denied =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> false,
+            FAKE_CIPHER,
+            SsoLiveIdpProbe.defaultFetcher(),
+            () -> List.of("Editor"));
+    WebApplicationException forbidden =
+        assertThrows(
+            WebApplicationException.class,
+            () -> denied.previewClaimMapping("okta", previewRequest(java.util.Map.of())));
+    assertEquals(403, forbidden.getResponse().getStatus());
   }
 }

@@ -34,6 +34,7 @@ const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const PROVIDER_ID = `qa-sso-${Date.now()}`;
 const SAML_PROVIDER_ID = `qa-sso-saml-${Date.now() + 1}`;
 const ENC_PROVIDER_ID = `qa-sso-enc-${Date.now() + 2}`;
+const PREVIEW_PROVIDER_ID = `qa-sso-preview-${Date.now() + 3}`;
 const CLIENT_SECRET = "qa-sso-secret-must-not-render";
 
 function ssoTabUrl() {
@@ -65,7 +66,12 @@ test.describe("Admin SSO Providers (#8978)", () => {
       .catch((err) => {
         console.warn(`sso-idp cleanup navigation failed: ${err.message}`);
       });
-    for (const providerId of [PROVIDER_ID, SAML_PROVIDER_ID, ENC_PROVIDER_ID]) {
+    for (const providerId of [
+      PROVIDER_ID,
+      SAML_PROVIDER_ID,
+      ENC_PROVIDER_ID,
+      PREVIEW_PROVIDER_ID,
+    ]) {
       const row = page.getByTestId(`sso-idp-row-${providerId}`);
       const visible = await row.isVisible().catch((err) => {
         console.warn(`sso-idp cleanup visibility check failed: ${err.message}`);
@@ -272,6 +278,81 @@ test.describe("Admin SSO Providers (#8978)", () => {
       page.getByTestId("sso-idp-encryption-key-keep"),
     ).toHaveCount(0);
     await expect(page.getByTestId("sso-idp-encryption-clear")).toHaveCount(0);
+    await page.getByTestId("sso-idp-cancel").click();
+  });
+
+  test("previews claim mapping dry-run with configured claim overrides (#9241)", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-id").fill(PREVIEW_PROVIDER_ID);
+    await page.getByTestId("sso-idp-display-name").fill("QA SSO Preview");
+    await page.getByTestId("sso-idp-issuer").fill("https://idp.example.com");
+    await page.getByTestId("sso-idp-client-id").fill("percussion-qa");
+    await page.getByTestId("sso-idp-client-secret").fill(CLIENT_SECRET);
+    // Claim-name overrides round-trip through save/edit (#9241).
+    await page.getByTestId("sso-idp-username-claim").fill("upn");
+    await page.getByTestId("sso-idp-email-claim").fill("mail");
+    await page.getByTestId("sso-idp-groups-claim").fill("memberOf");
+    await page.getByTestId("sso-idp-mapping-claim-0").fill("memberOf");
+    await page.getByTestId("sso-idp-mapping-value-0").fill("qa-editors");
+    await page.getByTestId("sso-idp-mapping-role-0").fill("Editor");
+    await page.getByTestId("sso-idp-save").click();
+
+    const row = page.getByTestId(`sso-idp-row-${PREVIEW_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    // Edit: overrides prefilled; the dry-run panel appears only for saved OIDC providers.
+    await page.getByTestId(`sso-idp-edit-${PREVIEW_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-username-claim")).toHaveValue("upn");
+    await expect(page.getByTestId("sso-idp-email-claim")).toHaveValue("mail");
+    await expect(page.getByTestId("sso-idp-groups-claim")).toHaveValue("memberOf");
+    await expect(page.getByTestId("sso-idp-claim-preview-panel")).toBeVisible();
+
+    // Invalid sample JSON is rejected locally without a save.
+    await page.getByTestId("sso-idp-claim-preview-claims").fill("{not json");
+    await page.getByTestId("sso-idp-claim-preview-run").click();
+    await expect(page.getByTestId("sso-idp-claim-preview-error")).toBeVisible();
+
+    // Sample claims resolve through the configured overrides; Editor matches, none unmatched.
+    await page
+      .getByTestId("sso-idp-claim-preview-claims")
+      .fill(
+        JSON.stringify({
+          upn: "qa.preview",
+          mail: "qa.preview@example.com",
+          email_verified: true,
+          memberOf: ["qa-editors"],
+        }),
+      );
+    await page.getByTestId("sso-idp-claim-preview-run").click();
+    const preview = page.getByTestId("sso-idp-claim-preview-result");
+    await expect(preview).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("sso-idp-claim-preview-username")).toContainText(
+      "qa.preview",
+    );
+    await expect(page.getByTestId("sso-idp-claim-preview-email")).toContainText(
+      "qa.preview@example.com",
+    );
+    await expect(page.getByTestId("sso-idp-claim-preview-matched")).toContainText("Editor");
+    await expect(page.getByTestId("sso-idp-claim-preview-unmatched")).toContainText("None");
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9241-sso-claim-preview.png",
+      ),
+    });
+
+    // The preview mutated nothing: cancelling the editor leaves the stored provider untouched
+    // (fields still carry the saved overrides, and no save happened during the preview).
+    await page.getByTestId("sso-idp-cancel").click();
+    await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
+    await page.getByTestId(`sso-idp-edit-${PREVIEW_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-username-claim")).toHaveValue("upn");
     await page.getByTestId("sso-idp-cancel").click();
   });
 

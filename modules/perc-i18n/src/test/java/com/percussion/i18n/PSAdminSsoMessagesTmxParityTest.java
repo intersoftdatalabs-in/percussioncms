@@ -52,7 +52,8 @@ import org.xml.sax.InputSource;
  * ship-matrix locales were absent. This test pins the #9013 backfill (plus the 7 {@code en-us} +
  * {@code lou} keys externalized after #9013 and backfilled under #9191, and the SAML metadata keys
  * backfilled under #9193 — 7 overlap #9191, net +9 — taking the pin from 74 to 90 TUs — plus the
- * 5 SP encryption keypair keys backfilled under #9272, taking the pin to 95 TUs): every TU
+ * 5 SP encryption keypair keys backfilled under #9272, taking the pin to 95 TUs, plus the 14
+ * claim-override/dry-run-preview keys under #9241, taking the pin to 109 TUs): every TU
  * in scope must ship
  * a non-blank segment for {@code en-us} and for each of the 21 ship-matrix non-en locales (same
  * {@code REQUIRED_NON_EN_LOCALES} contract as the sibling admin/assembly parity guards), with
@@ -81,9 +82,10 @@ public class PSAdminSsoMessagesTmxParityTest {
 
   /**
    * Total {@code perc.ui.admin.sso@*} translation units in {@code CmsUi.tmx} (74 at #9013, +7 at
-   * #9191, +9 net-new at #9193, +5 SP encryption keypair keys at #9272; 95 total).
+   * #9191, +9 net-new at #9193, +5 SP encryption keypair keys at #9272, +14 claim-override and
+   * dry-run-preview keys at #9241; 109 total).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 95;
+  private static final int EXPECTED_TOTAL_COUNT = 109;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");
