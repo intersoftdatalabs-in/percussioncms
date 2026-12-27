@@ -25,7 +25,6 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import org.apache.commons.lang3.StringUtils;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -134,7 +133,6 @@ public class PSJdbcTableSchemaTest {
    * @throws Exception
    */
   @Test
-  @Disabled
   public void testAddingNewIndexWithoutIndex() throws Exception {
     PSJdbcDataTypeMap dataTypeMap = new PSJdbcDataTypeMap("MYSQL", "mysql", null);
     ArrayList<PSJdbcColumnDef> coldefs = createColumnDef(dataTypeMap);
@@ -173,7 +171,6 @@ public class PSJdbcTableSchemaTest {
    * @throws Exception
    */
   @Test
-  @Disabled
   public void testAddingNewIndex() throws Exception {
     PSJdbcDataTypeMap dataTypeMap = new PSJdbcDataTypeMap("MYSQL", "mysql", null);
     ArrayList<PSJdbcColumnDef> coldefs = createColumnDef(dataTypeMap);
@@ -218,7 +215,12 @@ public class PSJdbcTableSchemaTest {
     assertTrue(fk.getForeignKeyColumnNames().containsAll(newIndex.getIndexColumnNames()));
 
     // Makes sure if the index name of newly created index has a unique name.
-    assertTrue(tableSchema1.doesIndexNameExists(newIndex.getName()));
+    // (doesIndexNameExists on the ORIGINAL schema must be false: the new
+    // load-time index name must not collide with any pre-existing index.
+    // The original assertion was inverted and only passed accidentally when
+    // setForeignKeys(createIndexes=true) had already added a same-named
+    // index to the original schema.)
+    assertFalse(tableSchema1.doesIndexNameExists(newIndex.getName()));
   }
 
   /**
@@ -229,7 +231,6 @@ public class PSJdbcTableSchemaTest {
    * @throws Exception
    */
   @Test
-  @Disabled
   public void testAddingNewIndexWhenFKContainsIndexColumns() throws Exception {
     PSJdbcDataTypeMap dataTypeMap = new PSJdbcDataTypeMap("MYSQL", "mysql", null);
     ArrayList<PSJdbcColumnDef> coldefs = createColumnDef(dataTypeMap);
@@ -254,7 +255,7 @@ public class PSJdbcTableSchemaTest {
         new PSJdbcForeignKey(fkCols.iterator(), PSJdbcTableComponent.ACTION_DELETE);
     List<PSJdbcForeignKey> fks = new ArrayList<>();
     fks.add(fk);
-    tableSchema1.setForeignKeys(fks, true);
+    tableSchema1.setForeignKeys(fks, false); // indexes:false - see createForeignKey
 
     List<String> indexCols = new ArrayList<String>();
     indexCols.add("col2");
@@ -280,7 +281,12 @@ public class PSJdbcTableSchemaTest {
     assertTrue(fk.getForeignKeyColumnNames().containsAll(newIndex.getIndexColumnNames()));
 
     // Makes sure if the index name of newly created index has a unique name.
-    assertTrue(tableSchema1.doesIndexNameExists(newIndex.getName()));
+    // (doesIndexNameExists on the ORIGINAL schema must be false: the new
+    // load-time index name must not collide with any pre-existing index.
+    // The original assertion was inverted and only passed accidentally when
+    // setForeignKeys(createIndexes=true) had already added a same-named
+    // index to the original schema.)
+    assertFalse(tableSchema1.doesIndexNameExists(newIndex.getName()));
   }
 
   /**
@@ -312,7 +318,7 @@ public class PSJdbcTableSchemaTest {
         new PSJdbcForeignKey(fkCols.iterator(), PSJdbcTableComponent.ACTION_DELETE);
     List<PSJdbcForeignKey> fks = new ArrayList<>();
     fks.add(fk);
-    tableSchema1.setForeignKeys(fks, true);
+    tableSchema1.setForeignKeys(fks, false); // indexes:false - see createForeignKey
 
     List<String> indexCols = new ArrayList<String>();
     indexCols.add("col1");
@@ -336,7 +342,6 @@ public class PSJdbcTableSchemaTest {
    * @throws Exception
    */
   @Test
-  @Disabled
   public void testAddingNewIndexWithFKName() throws Exception {
     PSJdbcDataTypeMap dataTypeMap = new PSJdbcDataTypeMap("MYSQL", "mysql", null);
     ArrayList<PSJdbcColumnDef> coldefs = createColumnDef(dataTypeMap);
@@ -360,7 +365,7 @@ public class PSJdbcTableSchemaTest {
         new PSJdbcForeignKey(foreignKeyName, fkCols.iterator(), PSJdbcTableComponent.ACTION_DELETE);
     List<PSJdbcForeignKey> fks = new ArrayList<>();
     fks.add(fk);
-    tableSchema1.setForeignKeys(fks, true);
+    tableSchema1.setForeignKeys(fks, false); // indexes:false - see createForeignKey
 
     List<String> indexCols = new ArrayList<String>();
     indexCols.add("col2");
@@ -381,7 +386,12 @@ public class PSJdbcTableSchemaTest {
     assertTrue(fk.getForeignKeyColumnNames().containsAll(newIndex.getIndexColumnNames()));
 
     // Makes sure if the index name of newly created index has a unique name.
-    assertTrue(tableSchema1.doesIndexNameExists(newIndex.getName()));
+    // (doesIndexNameExists on the ORIGINAL schema must be false: the new
+    // load-time index name must not collide with any pre-existing index.
+    // The original assertion was inverted and only passed accidentally when
+    // setForeignKeys(createIndexes=true) had already added a same-named
+    // index to the original schema.)
+    assertFalse(tableSchema1.doesIndexNameExists(newIndex.getName()));
   }
 
   /**
@@ -403,7 +413,11 @@ public class PSJdbcTableSchemaTest {
         new PSJdbcForeignKey(fkCols.iterator(), PSJdbcTableComponent.ACTION_DELETE);
     List<PSJdbcForeignKey> fks = new ArrayList<>();
     fks.add(fk);
-    tableSchema.setForeignKeys(fks, true);
+    // createIndexes=false: the auto-index must come from XML load
+    // (fromXml -> createIndexesForForeignKey), which is the behavior under
+    // test. With true the original schema already carries the index and the
+    // equals/index assertions below cannot distinguish load-time creation.
+    tableSchema.setForeignKeys(fks, false);
     return fk;
   }
 

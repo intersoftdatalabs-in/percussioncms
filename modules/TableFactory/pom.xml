@@ -56,6 +56,15 @@
             <artifactId>derbynet</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- Client driver for PSTablefactoryLoadTest's jdbc:derby:// URLs;
+             derbynet does not bring it transitively. Without it the load
+             tests connected to nothing yet passed (main logs connection
+             failures instead of throwing) - see #9249. -->
+        <dependency>
+            <groupId>org.apache.derby</groupId>
+            <artifactId>derbyclient</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- #6914: H2-backed upgrade-backfill regression test (product embedded backend). -->
         <dependency>
             <groupId>com.h2database</groupId>

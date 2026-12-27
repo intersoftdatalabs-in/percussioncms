@@ -1,17 +1,16 @@
 /*
  * Copyright (c) 2025 Intersoft Data Labs, Inc.
  *
- * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
- * in compliance with the License. You may obtain a copy of the License at
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License. You may obtain a copy of the License at
  *
  * http://www.apache.org/licenses/LICENSE-2.0
  *
- * Unless required by applicable law or agreed to in writing, software distributed under the License
- * is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
- * or implied.
- *
- * See the License for the specific language governing permissions and limitations under the
- * License.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 package com.percussion.servlet_utils.servlet;
 
@@ -21,10 +20,17 @@ import static com.percussion.servlet_utils.servlet.PSInputValidatorFilter.VALIDA
 import static com.percussion.util.PSResourceUtils.getResourcePath;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.doNothing;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.servlet.FilterChain;
@@ -34,17 +40,13 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.File;
-import java.io.PrintWriter;
-import java.io.StringWriter;
+import java.io.IOException;
 import java.net.URL;
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Vector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -65,9 +67,7 @@ public class PSInputValidatorFilterTest {
 
   @Mock private FilterConfig filterConfig;
 
-  private StringWriter responseWriter;
   private int responseStatus;
-  private List<String> responseHeaders;
 
   /*
    * (non-Javadoc)
@@ -85,25 +85,22 @@ public class PSInputValidatorFilterTest {
     setupFilter("true", url.toExternalForm());
   }
 
-  private void setupFilter(String enable, String customConfigPath) throws ServletException {
+  private void setupFilter(String enable, String customConfigPath)
+      throws ServletException, IOException {
     filter = new PSInputValidatorFilter();
 
-    // Setup mock response
-    responseWriter = new StringWriter();
-    PrintWriter printWriter = new PrintWriter(responseWriter);
+    // The filter reports rejection via sendError(422, ...) (it no longer
+    // writes a body through getWriter()/setStatus()); capture that status.
     responseStatus = 200;
-    responseHeaders = new ArrayList<>();
-
-    try {
-      when(response.getWriter()).thenReturn(printWriter);
-    } catch (java.io.IOException e) {
-      // This shouldn't happen during mock setup
-      throw new RuntimeException(e);
-    }
-    when(response.getStatus()).thenAnswer(invocation -> responseStatus);
-
-    // Capture setStatus calls
-    doNothing().when(response).setStatus(anyInt());
+    // lenient: pass-through cases (e.g. testNoRestrict) never send the error.
+    lenient()
+        .doAnswer(
+            invocation -> {
+              responseStatus = invocation.getArgument(0);
+              return null;
+            })
+        .when(response)
+        .sendError(anyInt(), anyString());
 
     // Setup mock FilterConfig with ServletContext
     ServletContext mockServletContext = mock(ServletContext.class);
@@ -141,79 +138,103 @@ public class PSInputValidatorFilterTest {
   @AfterEach
   protected void tearDown() throws Exception {}
 
-  private void assertErrorMessage(String badParam, String goodParam) {
-    String actualBody = responseWriter.toString();
-    assertTrue(actualBody.contains(badParam), "Response should contain: " + badParam);
-    if (goodParam != null)
-      assertFalse(actualBody.contains(goodParam), "Response should not contain: " + goodParam);
-  }
-
   private void assertErrorStatus() {
-    int actualStatus = responseStatus;
-    assertEquals(RESPONSE_ERROR_STATUS, actualStatus, "status should be 422");
+    assertEquals(RESPONSE_ERROR_STATUS, responseStatus, "status should be 422");
   }
 
   private void assertOkStatus() {
-    int actualStatus = responseStatus;
-    assertEquals(200, actualStatus, "status should be 200");
+    assertEquals(200, responseStatus, "status should be 200");
   }
 
   @Test
-  @Disabled
   public void testRestrictToGuid() throws Exception {
+    // sys_contentid is mapped to GUID in the shipped filter properties;
+    // sys_folderid=334 is a bare numeric GUID and must not be flagged.
     HttpServletRequest req =
         createMockRequest("sys_contentid", "NonGuidValue", "sys_folderid", "334");
 
+    PSInputValidatorFilter.ParamError error = filter.validateRequest(req);
+    assertNotNull(error, "Non-GUID sys_contentid value should be rejected");
+    assertEquals("sys_contentid", error.getParameterName());
+    assertFalse(error.isIllegalParameterName());
+
     filter.doFilter(req, response, filterChain);
-    assertErrorMessage("sys_contentid", "sys_folderid");
     assertErrorStatus();
+    verify(filterChain, never()).doFilter(any(), any());
   }
 
   @Test
-  @Disabled
-  public void testNoRestrict() throws Exception {
-    HttpServletRequest req = createMockRequest(PARAM_TEST_NORESTRICT, "NonGuidValue <");
+  public void testEmptyGuidParamAllowed() throws Exception {
+    // Legacy flows submit optional ID params empty (sys_folderid=, sys_siteid=);
+    // empty means absent and must not be rejected, while a non-empty malformed
+    // GUID in the same request is still flagged.
+    HttpServletRequest req = createMockRequest("sys_folderid", "", "sys_siteid", "");
+    assertNull(filter.validateRequest(req), "Empty GUID parameters should pass validation");
     filter.doFilter(req, response, filterChain);
     assertOkStatus();
+    verify(filterChain).doFilter(any(), any());
+
+    HttpServletRequest badReq = createMockRequest("sys_folderid", "", "sys_contentid", "bad-id!");
+    PSInputValidatorFilter.ParamError error = filter.validateRequest(badReq);
+    assertNotNull(error, "Malformed non-empty GUID should still be rejected");
+    assertEquals("sys_contentid", error.getParameterName());
   }
 
   @Test
-  @Disabled
+  public void testNoRestrict() throws Exception {
+    HttpServletRequest req = createMockRequest(PARAM_TEST_NORESTRICT, "NonGuidValue <");
+
+    assertNull(
+        filter.validateRequest(req),
+        "Parameter with no restriction should pass even with otherwise-illegal value");
+    filter.doFilter(req, response, filterChain);
+    assertOkStatus();
+    verify(filterChain).doFilter(any(), any());
+  }
+
+  @Test
   public void testInvalidParamNameRemoval() throws Exception {
     HttpServletRequest req =
         createMockRequest("<script>alert('')</script>", "NonGuidValue", "sys_folderid", "334");
+
+    PSInputValidatorFilter.ParamError error = filter.validateRequest(req);
+    assertNotNull(error, "Parameter with illegal name should be rejected");
+    assertEquals("<script>alert('')</script>", error.getParameterName());
+    assertTrue(error.isIllegalParameterName());
+
     filter.doFilter(req, response, filterChain);
     assertErrorStatus();
+    verify(filterChain, never()).doFilter(any(), any());
   }
 
   //
   @Test
-  @Disabled
   public void testNoControlChars() throws Exception {
     // If this test fails then the custom property files
     // is probably not loading.
 
     HttpServletRequest req = createMockRequest(PARAM_TEST_NOCC, "\u0000NonGuidValue");
+
+    PSInputValidatorFilter.ParamError error = filter.validateRequest(req);
+    assertNotNull(error, "Control character in restricted parameter should be rejected");
+    assertEquals(PARAM_TEST_NOCC, error.getParameterName());
+
     filter.doFilter(req, response, filterChain);
     assertErrorStatus();
-    assertErrorMessage(PARAM_TEST_NOCC, null);
+    verify(filterChain, never()).doFilter(any(), any());
   }
 
   private HttpServletRequest createMockRequest(String... params) {
-    Map<String, String> paramMap = new HashMap<String, String>();
+    // Production validation reads getParameterMap() only; stubbing
+    // getParameterNames()/getParameter() (as the old @Disabled harness did)
+    // left the map null and NPE'd inside validateRequest.
+    Map<String, String[]> paramMap = new LinkedHashMap<>();
     for (int i = 0; i < (params.length - 1); i += 2) {
-      paramMap.put(params[i], params[i + 1]);
+      paramMap.put(params[i], new String[] {params[i + 1]});
     }
 
     HttpServletRequest request = mock(HttpServletRequest.class);
-    when(request.getParameterNames()).thenReturn(new Vector<>(paramMap.keySet()).elements());
-
-    // For each parameter, setup the mock to return its value
-    for (Map.Entry<String, String> entry : paramMap.entrySet()) {
-      when(request.getParameter(entry.getKey())).thenReturn(entry.getValue());
-      when(request.getParameterValues(entry.getKey())).thenReturn(new String[] {entry.getValue()});
-    }
-
+    when(request.getParameterMap()).thenReturn(paramMap);
     return request;
   }
 }

@@ -25,10 +25,7 @@ import com.percussion.utils.container.PSAbstractConnector;
 import com.percussion.utils.tomcat.PSTomcatConnector;
 import com.percussion.utils.tools.PSBaseXmlConfigTest;
 import java.io.File;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /** Test case for the {@link PSTomcatUtils} class. */
@@ -59,8 +56,31 @@ public class PSTomcatUtilsTest extends PSBaseXmlConfigTest {
     assertEquals(1, connectors.size());
   }
 
+  // PSAbstractConnector/PSTomcatConnector do not override equals(), so
+  // list equality is identity and can never hold across a save/load
+  // round-trip (one reason this test was @Disabled). The round-trip
+  // contract is field preservation, asserted here field by field.
+  private void assertConnectorFieldsEqual(IPSConnector expected, IPSConnector actual) {
+    assertEquals(expected.getPort(), actual.getPort(), "port");
+    assertEquals(expected.getScheme(), actual.getScheme(), "scheme");
+    assertEquals(expected.getHostAddress(), actual.getHostAddress(), "hostAddress");
+    assertEquals(expected.getProtocol(), actual.getProtocol(), "protocol");
+    assertEquals(expected.getKeystoreFile(), actual.getKeystoreFile(), "keystoreFile");
+    assertEquals(expected.getKeystorePass(), actual.getKeystorePass(), "keystorePass");
+    assertEquals(expected.getTruststoreFile(), actual.getTruststoreFile(), "truststoreFile");
+    assertEquals(expected.getTruststorePass(), actual.getTruststorePass(), "truststorePass");
+    assertEquals(expected.getCiphers(), actual.getCiphers(), "ciphers");
+    assertEquals(expected.getSslProtocols(), actual.getSslProtocols(), "sslProtocols");
+  }
+
+  private void assertConnectorsEqual(List<IPSConnector> expected, List<IPSConnector> actual) {
+    assertEquals(expected.size(), actual.size(), "connector count");
+    for (int i = 0; i < expected.size(); i++) {
+      assertConnectorFieldsEqual(expected.get(i), actual.get(i));
+    }
+  }
+
   @Test
-  @Disabled("SKIPPED: TODO: testSaveHttpConnectors - Fix Me. This test fails.")
   public void testSaveHttpConnectors() throws Exception {
     // make copy of the configs
     File srcServerDoc = getTempXmlFile();
@@ -74,25 +94,27 @@ public class PSTomcatUtilsTest extends PSBaseXmlConfigTest {
     List<IPSConnector> connectors = PSTomcatUtils.loadHttpConnectors(srcServerDoc);
     PSTomcatUtils.saveHttpConnectors(srcServerDoc, connectors);
     List<IPSConnector> connectors1 = PSTomcatUtils.loadHttpConnectors(srcServerDoc);
-    assertEquals(connectors, connectors1);
+    assertConnectorsEqual(connectors, connectors1);
     copyXmlFile(srcServerDoc, tgtServerDoc);
     PSTomcatUtils.saveHttpConnectors(tgtServerDoc, connectors1);
     compareXmlDocs(srcServerDoc, tgtServerDoc);
 
-    Path rootPath = Paths.get(".");
     // add a connector
     PSAbstractConnector conn = PSTomcatConnector.getBuilder().setPort(9992).build();
     connectors1.add(conn);
     PSTomcatUtils.saveHttpConnectors(tgtServerDoc, connectors1);
     List<IPSConnector> connectors2 = PSTomcatUtils.loadHttpConnectors(tgtServerDoc);
-    assertEquals(connectors1, connectors2);
-    assertTrue(connectors2.contains(conn));
+    assertConnectorsEqual(connectors1, connectors2);
+    assertTrue(
+        connectors2.stream().anyMatch(c -> c.getPort() == 9992),
+        "Reloaded connectors should contain the added port-9992 connector");
 
-    // remove a connector
-    connectors2.remove(conn);
+    // remove a connector (the reloaded port-9992 instance; remove(Object)
+    // relies on equals() which connectors do not override)
+    connectors2.removeIf(c -> c.getPort() == 9992);
     PSTomcatUtils.saveHttpConnectors(tgtServerDoc, connectors2);
     connectors2 = PSTomcatUtils.loadHttpConnectors(tgtServerDoc);
-    assertEquals(connectors, connectors2);
+    assertConnectorsEqual(connectors, connectors2);
     assertTrue(connectors1.size() - 1 == connectors2.size());
 
     // check against original doc

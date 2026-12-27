@@ -10,139 +10,195 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
 
 package com.percussion.servlet_utils.container.jboss;
 
-import com.percussion.utils.container.jboss.PSJBossJndiDatasource;
-import org.junit.jupiter.api.Disabled;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/** Test case for the {@link PSJBossJndiDatasource} class. */
-@Disabled
+import com.percussion.utils.container.jboss.PSJBossJndiDatasource;
+import com.percussion.xml.PSXmlDocumentBuilder;
+import org.junit.jupiter.api.Test;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+
+/**
+ * Test case for the {@link PSJBossJndiDatasource} class.
+ *
+ * <p>Restored from the legacy class-level {@code @Disabled} shell whose body was entirely
+ * commented out (JUnit 3 / {@code PSTestUtils} / {@code PSServer.getContainerUtils()} era, with a
+ * 7-arg constructor that no longer exists). The current contract exercised here: the 6-arg
+ * constructor rejects null/blank name, driverName, driverClassName and server but allows
+ * null/empty credentials; accessors are plain assignments; {@code toXml} round-trips through the
+ * {@code Element} constructor; and a security domain suppresses credential serialization.
+ */
 public class PSJBossJndiDatasourceTest {
-  /***
-   *
-   * Tests the constructor that takes the datasource props.
-   *
-   * @throws Exception if the test fails
-   * -/
-   * public void testCtor() throws Exception
-   * {
-   * Class[] params = new Class[7];
-   * for (int i = 0; i < params.length; i++)
-   * {
-   * params[i] = String.class;
-   * }
-   *
-   * PSTestUtils.testCtor(PSJBossJndiDatasource.class, params, new Object[]
-   * {"name", "driverName", "classname", "mapping", "server", "uid", "pwd"},
-   * false);
-   * PSTestUtils.testCtor(PSJBossJndiDatasource.class, params, new Object[]
-   * {"", "driverName", "classname", "mapping", "server", "uid", "pwd"}, true);
-   * PSTestUtils.testCtor(PSJBossJndiDatasource.class, params, new Object[]
-   * {null, "driverName", "classname", "mapping", "server", "uid", "pwd"},
-   * true);
-   * PSTestUtils.testCtor(PSJBossJndiDatasource.class, params, new Object[]
-   * {"name", "", "classname", "mapping", "server", "uid", "pwd"}, true);
-   * PSTestUtils.testCtor(PSJBossJndiDatasource.class, params, new Object[]
-   * {"name", null, "classname", "mapping", "server", "uid", "pwd"}, true);
-   * PSTestUtils.testCtor(PSJBossJndiDatasource.class, params, new Object[]
-   * {"name", "driverName", "", "mapping", "server", "uid", "pwd"}, true);
-   * PSTestUtils.testCtor(PSJBossJndiDatasource.class, params, new Object[]
-   * {"name", "driverName", null, "mapping", "server", "uid", "pwd"}, true);
-   * PSTestUtils.testCtor(PSJBossJndiDatasource.class, params, new Object[]
-   * {"name", "driverName", "classname", "", "server", "uid", "pwd"}, true);
-   * PSTestUtils.testCtor(PSJBossJndiDatasource.class, params, new Object[]
-   * {"name", "driverName", "classname", null, "server", "uid", "pwd"}, true);
-   * PSTestUtils.testCtor(PSJBossJndiDatasource.class, params, new Object[]
-   * {"name", "driverName", "classname", "mapping", "", "uid", "pwd"}, true);
-   * PSTestUtils.testCtor(PSJBossJndiDatasource.class, params, new Object[]
-   * {"name", "driverName", "classname", "mapping", null, "uid", "pwd"}, true);
-   * PSTestUtils.testCtor(PSJBossJndiDatasource.class, params, new Object[]
-   * {"name", "driverName", "classname", "mapping", "server", "", ""}, false);
-   * PSTestUtils.testCtor(PSJBossJndiDatasource.class, params, new Object[]
-   * {"name", "driverName", "classname", "mapping", "server", null, null},
-   * false);
-   * }
-   *
-   * /**
-   * Tests the ctor that takes an element, and the toXml() method.
-   *
-   * @throws Exception if the test fails
-   * -/
-   * public void testXml() throws Exception
-   * {
-   * PSJBossJndiDatasource ds = PSServer.getContainerUtils().getNewJndiDatasource("name", "jtds:sqlserver",
-   * "classname", "mapping", "server", "uid", "pwd");
-   *
-   * Document doc = PSXmlDocumentBuilder.createXmlDocument();
-   * assertTrue(ds.equals(PSServer.getContainerUtils().getNewJndiDatasource(ds.toXml(doc))));
-   * PSJBossJndiDatasource ds2 = PSServer.getContainerUtils().getNewJndiDatasource("name", "jtds:sqlserver",
-   * "classname", "mapping", "server", null, null);
-   * assertTrue(ds2.equals(PSServer.getContainerUtils().getNewJndiDatasource(ds2.toXml(doc))));
-   *
-   * // test security domain setting
-   * ds.setSecurityDomain("myDomain");
-   * ds2 = PSServer.getContainerUtils().getNewJndiDatasource(ds.toXml(doc));
-   * assertTrue(!ds.equals(ds2));
-   * assertNull(ds2.getUserId());
-   * assertNull(ds2.getPassword());
-   * assertTrue(ds2.equals(PSServer.getContainerUtils().getNewJndiDatasource(ds2.toXml(doc))));
-   *
-   * // test conn checker/exception sorter
-   * ds = PSServer.getContainerUtils().getNewJndiDatasource("name", "oracle:thin", "classname", "mapping",
-   * "server", "uid", "pwd");
-   * assertTrue(ds.equals(PSServer.getContainerUtils().getNewJndiDatasource(ds.toXml(doc))));
-   * }
-   *
-   * /**
-   * Tests all set and get methdos
-   *
-   * @throws Exception if the test fails
-   * -/
-   * public void testAccessors() throws Exception
-   * {
-   * PSJBossJndiDatasource ds = PSServer.getContainerUtils().getNewJndiDatasource("name", "jtds:sqlserver",
-   * "classname", "mapping", "server", "uid", "pwd");
-   * assertEquals("name", ds.getName());
-   * assertEquals("jtds:sqlserver", ds.getDriverName());
-   * assertEquals("classname", ds.getDriverClassName());
-   * assertEquals("mapping", ds.getContainerTypeMapping());
-   * assertEquals("server", ds.getServer());
-   * assertEquals("uid", ds.getUserId());
-   * assertEquals("pwd", ds.getPassword());
-   *
-   * PSTestUtils.testSetter(ds, "Name", "name2", false);
-   * PSTestUtils.testSetter(ds, "DriverName", "oracle:thin", false);
-   * PSTestUtils.testSetter(ds, "DriverClassName", "classname2", false);
-   * PSTestUtils.testSetter(ds, "ContainerTypeMapping", "mapping2", false);
-   * PSTestUtils.testSetter(ds, "Server", "server2", false);
-   * PSTestUtils.testSetter(ds, "UserId", "uid2", false);
-   * PSTestUtils.testSetter(ds, "Password", "pwd2", false);
-   *
-   * PSTestUtils.testSetter(ds, "Name", "", true);
-   * PSTestUtils.testSetter(ds, "DriverName", "", true);
-   * PSTestUtils.testSetter(ds, "DriverClassName", "", true);
-   * PSTestUtils.testSetter(ds, "ContainerTypeMapping", "", true);
-   * PSTestUtils.testSetter(ds, "Server", "", true);
-   * PSTestUtils.testSetter(ds, "UserId", "", false);
-   * PSTestUtils.testSetter(ds, "Password", "", false);
-   *
-   * PSTestUtils.testSetter(ds, "Name", null, true);
-   * PSTestUtils.testSetter(ds, "DriverName", null, true);
-   * PSTestUtils.testSetter(ds, "DriverClassName", null, true);
-   * PSTestUtils.testSetter(ds, "ContainerTypeMapping", null, true);
-   * PSTestUtils.testSetter(ds, "Server", null, true);
-   * PSTestUtils.testSetter(ds, "UserId", null, false);
-   * PSTestUtils.testSetter(ds, "Password", null, false);
-   *
-   * PSTestUtils.testSetter(ds, "SecurityDomain", null, false);
-   * PSTestUtils.testSetter(ds, "SecurityDomain", "test", false);
-   * PSTestUtils.testSetter(ds, "SecurityDomain", "", true);
-   *
-   * }
-   **/
+
+  private static PSJBossJndiDatasource createDatasource() {
+    return new PSJBossJndiDatasource(
+        "name", "jtds:sqlserver", "net.sourceforge.jtds.jdbc.Driver", "host:1433", "uid", "pwd");
+  }
+
+  private static void assertDatasourceFieldsEqual(PSJBossJndiDatasource expected, PSJBossJndiDatasource actual) {
+    assertEquals(expected.getName(), actual.getName());
+    assertEquals(expected.getDriverName(), actual.getDriverName());
+    assertEquals(expected.getDriverClassName(), actual.getDriverClassName());
+    assertEquals(expected.getServer(), actual.getServer());
+    assertEquals(expected.getUserId(), actual.getUserId());
+    assertEquals(expected.getPassword(), actual.getPassword());
+    assertEquals(expected.getSecurityDomain(), actual.getSecurityDomain());
+    assertEquals(expected.getMinConnections(), actual.getMinConnections());
+    assertEquals(expected.getMaxConnections(), actual.getMaxConnections());
+    assertEquals(expected.getIdleTimeout(), actual.getIdleTimeout());
+  }
+
+  @Test
+  public void testCtor_StoresProperties() {
+    PSJBossJndiDatasource ds = createDatasource();
+
+    assertEquals("name", ds.getName());
+    assertEquals("jtds:sqlserver", ds.getDriverName());
+    assertEquals("net.sourceforge.jtds.jdbc.Driver", ds.getDriverClassName());
+    assertEquals("host:1433", ds.getServer());
+    assertEquals("uid", ds.getUserId());
+    assertEquals("pwd", ds.getPassword());
+  }
+
+  @Test
+  public void testCtor_RejectsNullOrBlankRequiredProperties() {
+    // name
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new PSJBossJndiDatasource(null, "jtds:sqlserver", "classname", "server", "uid", "pwd"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new PSJBossJndiDatasource("", "jtds:sqlserver", "classname", "server", "uid", "pwd"));
+    // driverName
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new PSJBossJndiDatasource("name", null, "classname", "server", "uid", "pwd"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new PSJBossJndiDatasource("name", "", "classname", "server", "uid", "pwd"));
+    // driverClassName
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new PSJBossJndiDatasource("name", "jtds:sqlserver", null, "server", "uid", "pwd"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new PSJBossJndiDatasource("name", "jtds:sqlserver", "", "server", "uid", "pwd"));
+    // server
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new PSJBossJndiDatasource("name", "jtds:sqlserver", "classname", null, "uid", "pwd"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new PSJBossJndiDatasource("name", "jtds:sqlserver", "classname", "", "uid", "pwd"));
+  }
+
+  @Test
+  public void testCtor_AllowsNullOrEmptyCredentials() {
+    PSJBossJndiDatasource emptyCreds =
+        new PSJBossJndiDatasource("name", "jtds:sqlserver", "classname", "server", "", "");
+    assertEquals("", emptyCreds.getUserId());
+    assertEquals("", emptyCreds.getPassword());
+
+    PSJBossJndiDatasource nullCreds =
+        new PSJBossJndiDatasource("name", "jtds:sqlserver", "classname", "server", null, null);
+    assertNull(nullCreds.getUserId());
+    assertNull(nullCreds.getPassword());
+  }
+
+  @Test
+  public void testAccessors() {
+    PSJBossJndiDatasource ds = createDatasource();
+
+    ds.setName("name2");
+    assertEquals("name2", ds.getName());
+    ds.setDriverName("oracle:thin");
+    assertEquals("oracle:thin", ds.getDriverName());
+    ds.setDriverClassName("classname2");
+    assertEquals("classname2", ds.getDriverClassName());
+    ds.setServer("server2");
+    assertEquals("server2", ds.getServer());
+    ds.setUserId("uid2");
+    assertEquals("uid2", ds.getUserId());
+    ds.setPassword("pwd2");
+    assertEquals("pwd2", ds.getPassword());
+
+    ds.setSecurityDomain("test");
+    assertEquals("test", ds.getSecurityDomain());
+    ds.setSecurityDomain(null);
+    assertNull(ds.getSecurityDomain());
+
+    ds.setMinConnections(5);
+    assertEquals(5, ds.getMinConnections());
+    ds.setMaxConnections(50);
+    assertEquals(50, ds.getMaxConnections());
+    ds.setIdleTimeout(1000);
+    assertEquals(1000, ds.getIdleTimeout());
+    ds.setConnectionTestQuery("select 1");
+    assertEquals("select 1", ds.getConnectionTestQuery());
+  }
+
+  @Test
+  public void testXmlRoundTrip() throws Exception {
+    PSJBossJndiDatasource ds = createDatasource();
+
+    Document doc = PSXmlDocumentBuilder.createXmlDocument();
+    PSJBossJndiDatasource roundTripped = new PSJBossJndiDatasource(ds.toXml(doc));
+
+    assertDatasourceFieldsEqual(ds, roundTripped);
+    assertEquals(ds, roundTripped);
+    assertEquals(ds.hashCode(), roundTripped.hashCode());
+  }
+
+  @Test
+  public void testXmlRoundTrip_NullCredentials() throws Exception {
+    PSJBossJndiDatasource ds =
+        new PSJBossJndiDatasource(
+            "name", "jtds:sqlserver", "net.sourceforge.jtds.jdbc.Driver", "host:1433", null, null);
+
+    Document doc = PSXmlDocumentBuilder.createXmlDocument();
+    Element el = ds.toXml(doc);
+    PSJBossJndiDatasource roundTripped = new PSJBossJndiDatasource(el);
+
+    assertDatasourceFieldsEqual(ds, roundTripped);
+    assertEquals(ds, roundTripped);
+  }
+
+  @Test
+  public void testXmlRoundTrip_SecurityDomainOmitsCredentials() throws Exception {
+    PSJBossJndiDatasource ds = createDatasource();
+    ds.setSecurityDomain("myDomain");
+
+    Document doc = PSXmlDocumentBuilder.createXmlDocument();
+    PSJBossJndiDatasource roundTripped = new PSJBossJndiDatasource(ds.toXml(doc));
+
+    // With a security domain the container supplies credentials, so
+    // toXml must not serialize userId/password; the loaded datasource
+    // keeps the domain and has no credentials.
+    assertEquals("myDomain", roundTripped.getSecurityDomain());
+    assertNull(roundTripped.getUserId());
+    assertNull(roundTripped.getPassword());
+    assertNotEquals(ds.getUserId(), roundTripped.getUserId());
+  }
+
+  @Test
+  public void testXmlRoundTrip_OracleDriverSpecificData() throws Exception {
+    PSJBossJndiDatasource ds =
+        new PSJBossJndiDatasource(
+            "name", "oracle:thin", "oracle.jdbc.OracleDriver", "host:1521:orcl", "scott", "tiger");
+
+    Document doc = PSXmlDocumentBuilder.createXmlDocument();
+    PSJBossJndiDatasource roundTripped = new PSJBossJndiDatasource(ds.toXml(doc));
+
+    assertDatasourceFieldsEqual(ds, roundTripped);
+    assertEquals(ds, roundTripped);
+  }
 }
