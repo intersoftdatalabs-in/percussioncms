@@ -93,7 +93,7 @@ Also merged since `6ce03e7144`: `#9253` (`0be0b34721`, Designer session reads to
 
 ## 4. Verified Active `@Disabled` / `@Ignore` Debt (`origin/main` @ `2fcb886e8e`)
 
-Total: **215** active `@Disabled` (**0** `@Ignore`) across **166 files** (6 commented/javadoc/string-literal hits excluded). Both `modules/utils` and `modules/perc-toolkit` are now **0**.
+Total: **215** active `@Disabled` (**0** `@Ignore`) across **165 files** (6 commented/javadoc/string-literal hits excluded). Both `modules/utils` and `modules/perc-toolkit` are now **0**.
 
 | Module / Directory | Active `@Disabled` | Files | Status |
 |---|---:|---:|---|

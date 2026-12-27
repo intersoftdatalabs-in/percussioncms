@@ -1,7 +1,7 @@
 # Proposal — `refill-20261227-config-auth-visual-debt`
 
 ## Context
-At audit time (2026-12-27, baseline `origin/main` @ `2fcb886e8e852a044a2f6a9a73ee3e86d19a461f`), the actionable product backlog on `intersoftdatalabs-in/percussioncms` had drained to **8** issues while 10 of the 16 slices from `refill-20261226-config-auth-visual-hygiene` (`#9234`–`#9249`) had already merged or entered active PRs/branches.
+At audit time (2026-12-27, baseline `origin/main` @ `2fcb886e8e852a044a2f6a9a73ee3e86d19a461f`), the actionable product backlog on `intersoftdatalabs-in/percussioncms` had drained to **8** issues while 11 of the 16 slices from `refill-20261226-config-auth-visual-hygiene` (`#9234`–`#9249`) had already merged or entered active PRs/branches.
 
 A parallel read-only audit of all 5 open non-blocked epics (`#9029`, `#8977`, `#8960`, `#4530`, `#1690`), all 24 `specs/*/tasks.md`, `docs/ai-generated/tasks/#000-unified-ui-plan/`, TMX ship-matrix parity, WebUI unit test coverage, and repo-wide `@Disabled`/`@Ignore` debt identified **16 genuine, non-duplicate FAT vertical slices** suitable for immediate autonomous execution.
 
