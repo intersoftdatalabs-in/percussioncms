@@ -661,6 +661,10 @@ export const ADMIN_MSG = {
   SSO_DISCOVERY_UPDATED: "perc.ui.admin.sso@Discovery updated {0} field(s).",
   SSO_DISCOVERY_NO_CHANGES: "perc.ui.admin.sso@Discovery returned no changes.",
   SSO_DISCOVERY_CHANGE_LINE: "perc.ui.admin.sso@{0}: {1} -> {2}",
+  SSO_DISCOVERY_ISSUER_UNSAVED:
+    "perc.ui.admin.sso@Save issuer changes before fetching discovery.",
+  SSO_DISCOVERY_ISSUER_CHANGED:
+    "perc.ui.admin.sso@The issuer changed during the discovery refresh. Save it and refresh discovery again.",
 
   /** SCIM 2.0 provisioning panel (#9124, parent #8977) */
   SCIM_TITLE: "perc.ui.admin.scim@SCIM Provisioning",

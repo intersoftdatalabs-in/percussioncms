@@ -1242,6 +1242,16 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         throw new IllegalArgumentException(
             "OIDC discovery refresh is only available for OIDC providers");
       }
+      // The endpoints were validated against the issuer fetched above; if another save changed
+      // the stored issuer while the fetch was in flight, applying them would leave a provider
+      // whose endpoints are outside the current issuer origin (rejected by login). Fail closed.
+      String latestIssuer = StringUtils.trimToNull(latest.issuer());
+      if (latestIssuer == null
+          || !stripTrailingSlash(latestIssuer).equalsIgnoreCase(normalizedIssuer)) {
+        throw new WebApplicationException(
+            "Identity provider issuer changed during the discovery refresh; refresh again",
+            Response.Status.CONFLICT);
+      }
       String newAuthorization =
           discovered.authorizationEndpoint() != null
               ? discovered.authorizationEndpoint()

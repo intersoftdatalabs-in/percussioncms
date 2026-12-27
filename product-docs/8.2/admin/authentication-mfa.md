@@ -494,7 +494,9 @@ to a supported method advertised by `token_endpoint_auth_methods_supported` when
 on **Automatic**; an explicit **Client secret (HTTP Basic header)** or **Client secret (form
 body)** choice is preserved. The response carries a field-level change summary (previous and new
 values) and the updated configuration (secrets redacted), which the editor shows as an inline
-diff next to the refreshed fields.
+diff next to the refreshed fields. Save issuer changes before refreshing discovery; if the
+stored issuer changes while a refresh is in flight, the refresh is rejected (HTTP `409`) rather
+than mixing endpoints from two issuers.
 
 ### OIDC sign-in (live handshake)
 

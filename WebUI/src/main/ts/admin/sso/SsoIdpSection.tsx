@@ -72,6 +72,15 @@ function isSafeServiceUrl(value: string): boolean {
   }
 }
 
+/** Compare issuer URLs ignoring trailing slashes and case (mirrors the server comparison). */
+function normalizeIssuer(value: string | undefined): string {
+  let out = (value ?? "").trim();
+  while (out.endsWith("/")) {
+    out = out.slice(0, -1);
+  }
+  return out.toLowerCase();
+}
+
 function blankForm(type: SsoProviderType = "OIDC"): SsoIdpConfig {
   return {
     id: "",
@@ -140,6 +149,8 @@ export const SsoIdpSection: React.FC = () => {
   const [discoveryResult, setDiscoveryResult] =
     useState<SsoOidcDiscoveryRefreshResult | null>(null);
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  // Latest issuer input value for async discovery completion guards (#9273 Codex P2).
+  const issuerValueRef = useRef<string>("");
   // Monotonic editor-session sequence (cf. jwksRequestSeq below): bumping it on every
   // openCreate/openEdit/Cancel/save-close invalidates a metadata import/refresh that is
   // still in flight, so its late completion cannot reopen a cancelled editor or
@@ -191,6 +202,9 @@ export const SsoIdpSection: React.FC = () => {
     setPreviewError(null);
     setPreviewBusy(false);
   };
+  useEffect(() => {
+    issuerValueRef.current = form.issuer ?? "";
+  }, [form.issuer]);
 
   const openCreate = (): void => {
     editorSeq.current += 1;
@@ -745,6 +759,15 @@ export const SsoIdpSection: React.FC = () => {
     if (!targetId) {
       return;
     }
+    // Discovery targets the SAVED issuer: unsaved issuer changes must be saved first so the
+    // refreshed endpoints cannot be mixed with a different issuer (#9273 Codex P2).
+    const stored = configs.find((c) => c.id === targetId);
+    const storedIssuer = normalizeIssuer(stored?.issuer);
+    if (!storedIssuer || normalizeIssuer(form.issuer) !== storedIssuer) {
+      setDiscoveryError(message(ADMIN_MSG.SSO_DISCOVERY_ISSUER_UNSAVED));
+      setDiscoveryResult(null);
+      return;
+    }
     const seq = editorSeq.current;
     setDiscoveryBusy(true);
     setDiscoveryError(null);
@@ -754,6 +777,13 @@ export const SsoIdpSection: React.FC = () => {
       const result = await refreshSsoOidcDiscovery(targetId);
       await load();
       if (editorSeq.current !== seq) {
+        return;
+      }
+      // If the issuer was edited (or another save changed it) while the fetch was in flight,
+      // do not merge endpoints validated against a different issuer (#9273 Codex P2).
+      const resultIssuer = normalizeIssuer(result.issuer);
+      if (!resultIssuer || normalizeIssuer(issuerValueRef.current) !== resultIssuer) {
+        setDiscoveryError(message(ADMIN_MSG.SSO_DISCOVERY_ISSUER_CHANGED));
         return;
       }
       const updated = result.config;

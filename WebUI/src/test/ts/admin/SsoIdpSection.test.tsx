@@ -1433,4 +1433,84 @@ describe("SsoIdpSection", () => {
     ).toBe("Azure Edited");
     expect(screen.queryByTestId("sso-idp-discovery-result")).toBeNull();
   });
+
+  it("requires unsaved issuer edits to be saved before discovery refresh (#9273 Codex P2)", async () => {
+    vi.mocked(api.refreshSsoOidcDiscovery).mockClear();
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://other.example.com" },
+    });
+
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+
+    const error = await screen.findByTestId("sso-idp-discovery-error");
+    expect(error.textContent).toContain(
+      "Save issuer changes before fetching discovery.",
+    );
+    expect(api.refreshSsoOidcDiscovery).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("sso-idp-discovery-result")).toBeNull();
+  });
+
+  it("does not merge discovery endpoints when the issuer changes mid-request (#9273 Codex P2)", async () => {
+    let resolveDiscovery!: (
+      value: Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>,
+    ) => void;
+    const pending = new Promise<
+      Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>
+    >((resolve) => {
+      resolveDiscovery = resolve;
+    });
+    vi.mocked(api.refreshSsoOidcDiscovery).mockImplementation(() => pending);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+    await waitFor(() =>
+      expect(api.refreshSsoOidcDiscovery).toHaveBeenCalledWith("okta"),
+    );
+
+    // The admin edits the issuer while discovery for the saved issuer is in flight.
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://other.example.com" },
+    });
+
+    resolveDiscovery({
+      id: "okta",
+      type: "OIDC",
+      issuer: "https://idp.example.com",
+      changed: true,
+      changes: [
+        {
+          field: "tokenEndpointAuthMethod",
+          previousValue: "auto",
+          newValue: "client_secret_post",
+        },
+      ],
+      config: {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "client_secret_post",
+        authorizationEndpoint: "https://idp.example.com/oauth2/authorize",
+      },
+      messages: [],
+    });
+    await waitFor(() =>
+      expect(api.fetchSsoIdpConfigs).toHaveBeenCalledTimes(2),
+    );
+    await act(async () => {
+      /* flush the guarded completion */
+    });
+
+    const error = await screen.findByTestId("sso-idp-discovery-error");
+    expect(error.textContent).toContain(
+      "The issuer changed during the discovery refresh.",
+    );
+    expect(screen.queryByTestId("sso-idp-discovery-result")).toBeNull();
+    // The stale discovery result was not merged into the edited form.
+    expect(
+      (screen.getByTestId("sso-idp-issuer") as HTMLInputElement).value,
+    ).toBe("https://other.example.com");
+    expect(
+      (screen.getByTestId("sso-idp-token-auth-method") as HTMLSelectElement).value,
+    ).toBe("auto");
+  });
 });

@@ -1927,6 +1927,44 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void oidcDiscoveryRefreshRejectsStoredIssuerChangedDuringFetch() throws Exception {
+    adaptor.saveConfig("okta", oidcBody());
+    // Simulate a concurrent save changing the stored issuer while discovery is in flight:
+    // the fetcher rewrites the registry (with a still-valid issuer) before returning the
+    // discovery document resolved for the old issuer.
+    AtomicInteger fetches = new AtomicInteger();
+    SsoIdpConfigAdaptor racing =
+        adaptorWithFetcher(
+            (url, accept) -> {
+              fetches.incrementAndGet();
+              try {
+                Path file = registryFile.get();
+                String current = Files.readString(file, StandardCharsets.UTF_8);
+                Files.writeString(
+                    file,
+                    current.replace(
+                        "\"issuer\":\"https://idp.example.com\"",
+                        "\"issuer\":\"https://idp2.example.com\""),
+                    StandardCharsets.UTF_8);
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+              return new SsoLiveIdpProbe.FetchOutcome(
+                  200, DISCOVERY_JSON.getBytes(StandardCharsets.UTF_8));
+            });
+
+    WebApplicationException conflict =
+        assertThrows(WebApplicationException.class, () -> racing.refreshOidcDiscovery("okta"));
+    assertEquals(409, conflict.getResponse().getStatus());
+    assertEquals(1, fetches.get(), "discovery fetch should have run");
+    SsoIdpConfig stored = adaptor.getConfig("okta");
+    assertEquals("https://idp2.example.com", stored.getIssuer());
+    assertNull(stored.getAuthorizationEndpoint());
+    assertNull(stored.getTokenEndpoint());
+    assertNull(stored.getJwksUri());
+  }
+
+  @Test
   void oidcDiscoveryRefreshRejectsSamlAndMissingProviders() {
     adaptor.saveConfig("adfs", samlBody());
     IllegalArgumentException ex =
