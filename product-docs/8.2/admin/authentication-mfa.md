@@ -412,6 +412,8 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 | UserInfo Endpoint | OIDC | Optional override for the OpenID Connect **UserInfo** endpoint. When blank, the `userinfo_endpoint` from provider discovery is used. At sign-in the endpoint is called only when the verified ID token lacks a claim sign-in needs (see [UserInfo fallback](#userinfo-fallback-for-missing-id-token-claims)); it must share the issuer's origin (`https`, or loopback `http` for mock IdPs) or the fallback is skipped. |
 | IdP Entity ID, IdP SSO URL, IdP SLO URL, IdP Signing Certificate, Additional IdP Signing Certificates | SAML | Entity ID and SSO URL are required, as is at least one trusted IdP signing certificate: the primary certificate, or an entry under **Additional IdP Signing Certificates** for rollover. The SP signing certificate and private key must be supplied together; the private key is likewise write-only and encrypted at rest. |
 | SP Encryption Certificate, SP Encryption Private Key | SAML | Optional pair, supplied together (an RSA key pair whose private key matches the certificate). The certificate is published in the SP metadata as an `encryption` KeyDescriptor so the IdP can encrypt assertions to it; the private key is write-only, encrypted at rest, never returned, and blank-on-edit keeps the stored key. To remove the pair, tick **Clear the SP encryption keypair on save** — clearing the fields alone is rejected as a half-pair rather than silently dropping the stored key. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
+| NameID Format, Force authentication (ForceAuthn), Required AuthnContext ClassRef | SAML | Optional SAML 2.0 protocol choices, all blank/off by default so existing providers keep their current behavior. **NameID Format** chooses the standard nameid-format URN requested in the AuthnRequest and advertised in the SP metadata (blank = `unspecified`). **Force authentication** adds `ForceAuthn="true"` to the AuthnRequest so the IdP re-authenticates the user even with an existing IdP session. **Required AuthnContext ClassRef** sends a `RequestedAuthnContext` (exact match) and rejects assertions whose authentication context does not match it. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
+| Secondary SP Signing Certificate / Private Key, Secondary SP Encryption Certificate / Private Key | SAML | Optional staged keypairs for SP key rollover, each supplied together like its primary counterpart. The secondary **certificates** are public and are published in the SP metadata as additional signing/encryption `KeyDescriptor` entries (in addition to the primary certificates), so the IdP can trust — and, for encryption, encrypt to — the new keys before rollover. The secondary **private keys** are write-only, encrypted at rest, never returned, and blank-on-edit keeps the stored key; tick **Clear the secondary SP signing/encryption keypair on save** to remove a staged pair deliberately. During rollover the IdP may encrypt assertions to either published encryption certificate and the server decrypts with either private key. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
 | Claim Role Mappings | both | External claim/attribute → CMS role rules (for example IdP `groups` value `cms-editors` → CMS role `Editor`). An empty external value matches any value for that claim. |
 | Username Claim, Email Claim, Groups Claim | OIDC | Optional claim-name overrides for IdPs that do not assert the standard claim names (for example `upn`, `mail`, or `memberOf`). All three are optional: leaving a field blank keeps the historical defaults — user name from `preferred_username`, email from `email`, groups from `groups`. A configured username claim is tried first and sign-in then falls through to the default chain; the email claim is used only when `email_verified` is boolean `true`, exactly as with the default `email` claim. The groups claim names the claim whose values the dry-run preview reports; role granting always stays claim-role-mapping driven. |
 | OIDC Prompt | OIDC | Optional `prompt` parameter sent on the authorization request: a space-separated combination of `none`, `login`, `consent`, and `select_account` (`none` cannot be combined with other values). Use `login` to force a fresh IdP sign-in (step-up), `consent` to re-prompt for consent, or `select_account` to let the user pick an account. Blank sends no `prompt` parameter. |
@@ -682,7 +684,37 @@ when it carries explicit SHA-256-or-stronger `DigestMethod`/MGF parameters; omit
 SHA-1 digests, and external cipher references are rejected. Receiving an encrypted assertion
 without a configured encryption pair, decrypting with the wrong key, or using a non-allowlisted
 algorithm fails sign-in with no CMS session issued. The encryption pair is independent of the
-signing pair: either, both, or neither may be configured. The
+signing pair: either, both, or neither may be configured.
+
+**Protocol options and SP key rollover.** Three optional SAML protocol settings shape each
+sign-in request and its verification. **NameID Format** emits the chosen standard
+nameid-format URN as the `NameIDPolicy` `Format` in the AuthnRequest and as the SP metadata
+`NameIDFormat` (blank keeps the historical `unspecified` format). **Force authentication**
+emits `ForceAuthn="true"` on the AuthnRequest, requiring the IdP to re-authenticate the user
+even when an IdP session exists (blank/off emits nothing). **Required AuthnContext ClassRef**
+emits a `RequestedAuthnContext` with `Comparison="exact"` naming the required
+authentication-context class (a URI, for example
+`urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport`); when set, sign-in
+succeeds only if the assertion's `AuthnStatement` carries that exact `AuthnContextClassRef` —
+a mismatching or missing context fails sign-in with no session issued, and the check runs
+before the assertion ID is recorded for replay protection.
+
+For **SP key rollover**, configure a secondary (staged) signing and/or encryption keypair
+next to the primary pair. Each secondary certificate is published in the SP metadata as an
+additional `KeyDescriptor` (primary first, secondary second; identical certificates are
+deduplicated), so the IdP trusts the staged signing key and may encrypt assertions to the
+staged encryption certificate while the primary keys remain active. Encrypted assertions are
+decrypted with whichever configured private key (primary or secondary) unwraps them, so
+rollover needs no sign-in gap. The staged private keys are write-only, encrypted at rest
+(like every SSO secret, including under secure-key rotation), and never appear in API reads
+or the SP metadata. To promote a staged pair once the IdP trusts it: copy the staged
+certificate and private key into the **primary** SP signing/encryption fields, then tick the
+corresponding **Clear the secondary … keypair on save** box in the same save (or a later one)
+to retire the staged copy. A staged pair is all-or-nothing like a primary pair: a certificate
+without its private key (or vice versa) is rejected, and clearing the fields alone is a
+half-pair error rather than a silent removal — use the explicit clear checkbox. The
+primary signing key remains the key that signs AuthnRequests until promotion, so an IdP that
+has not yet imported the updated metadata keeps verifying requests exactly as before. The
 `/auth/saml/{providerId}/acs` and `/slo` routes are exempted from the OWASP CSRFGuard token filter
 because IdP POSTs cannot carry a CMS CSRF token; they remain bound to the initiating browser by
 the single-use pending state and `SameSite=None` correlation cookie, plus signed-assertion and
@@ -706,6 +738,8 @@ fixed error message and **no** CMS session is issued:
   `AudienceRestriction` contains this SP's entityID.
 - Bearer `SubjectConfirmationData` has `Recipient` equal to the ACS URL, `InResponseTo` equal to
   the pending AuthnRequest ID, and an unexpired `NotOnOrAfter`.
+- When a **Required AuthnContext ClassRef** is configured, the assertion's `AuthnStatement`
+  carries that exact `AuthnContextClassRef` (see above).
 - The RelayState/AuthnRequest is single-use and the Assertion ID has not been replayed.
 
 Identity mapping uses the SAML `NameID` as the CMS user name. Attributes named `email`/`mail` and

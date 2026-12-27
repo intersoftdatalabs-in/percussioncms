@@ -232,6 +232,17 @@ function mapConfig(raw: unknown): SsoIdpConfig | null {
     encryptionCertificate: asString(rec.encryptionCertificate),
     encryptionPrivateKeyConfigured: asBoolean(rec.encryptionPrivateKeyConfigured),
     claimRoleMappings: mapMapping(rec.claimRoleMappings),
+    // SAML protocol options and staged SP pairs (#9317): certificates/options are public;
+    // staged private keys stay write-only and are never mapped from a read.
+    nameIdFormat: asString(rec.nameIdFormat),
+    forceAuthn: asBoolean(rec.forceAuthn),
+    authnContextClassRef: asString(rec.authnContextClassRef),
+    secondarySigningCertificate: asString(rec.secondarySigningCertificate),
+    secondarySigningPrivateKeyConfigured: asBoolean(rec.secondarySigningPrivateKeyConfigured),
+    secondaryEncryptionCertificate: asString(rec.secondaryEncryptionCertificate),
+    secondaryEncryptionPrivateKeyConfigured: asBoolean(
+      rec.secondaryEncryptionPrivateKeyConfigured,
+    ),
   };
 }
 

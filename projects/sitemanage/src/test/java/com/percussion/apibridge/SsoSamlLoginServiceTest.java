@@ -548,6 +548,212 @@ class SsoSamlLoginServiceTest {
     assertFalse(xml.contains("use=\"signing\""), "no signing pair configured on this provider");
   }
 
+  // ------------------------------------------------ SAML protocol options & SP rollover (#9317)
+
+  private static final String REQUIRED_CONTEXT =
+      "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport";
+
+  private static java.util.List<Element> keyDescriptors(Document doc) {
+    java.util.List<Element> out = new ArrayList<>();
+    var nodes =
+        doc.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:metadata", "KeyDescriptor");
+    for (int i = 0; i < nodes.getLength(); i++) {
+      out.add((Element) nodes.item(i));
+    }
+    return out;
+  }
+
+  private static String descriptorCertificate(Element descriptor) {
+    return descriptor
+        .getElementsByTagNameNS("http://www.w3.org/2000/09/xmldsig#", "X509Certificate")
+        .item(0)
+        .getTextContent()
+        .trim();
+  }
+
+  @Test
+  void metadataPublishesStagedSecondaryKeyDescriptors() throws Exception {
+    KeyMaterial stagedSigning = SsoSamlTestSupport.newKeyMaterial();
+    KeyMaterial stagedEncryption = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body = samlBody(false, List.of());
+    body.setSigningCertificate(key.certificatePem());
+    body.setSigningPrivateKey(key.privateKeyPkcs8Pem());
+    body.setSecondarySigningCertificate(stagedSigning.certificatePem());
+    body.setSecondarySigningPrivateKey(stagedSigning.privateKeyPkcs8Pem());
+    body.setEncryptionCertificate(key.certificatePem());
+    body.setEncryptionPrivateKey(key.privateKeyPkcs8Pem());
+    body.setSecondaryEncryptionCertificate(stagedEncryption.certificatePem());
+    body.setSecondaryEncryptionPrivateKey(stagedEncryption.privateKeyPkcs8Pem());
+    adaptor.saveConfig("corp-rollover", body);
+
+    String xml = service.buildSpMetadata("corp-rollover", BASE_URL);
+    Document doc = SsoSamlTestSupport.parseXml(xml);
+    java.util.List<Element> descriptors = keyDescriptors(doc);
+    assertEquals(4, descriptors.size(), xml);
+    assertEquals("signing", descriptors.get(0).getAttribute("use"));
+    assertEquals(key.certificateBase64(), descriptorCertificate(descriptors.get(0)));
+    assertEquals("signing", descriptors.get(1).getAttribute("use"));
+    assertEquals(stagedSigning.certificateBase64(), descriptorCertificate(descriptors.get(1)));
+    assertEquals("encryption", descriptors.get(2).getAttribute("use"));
+    assertEquals(key.certificateBase64(), descriptorCertificate(descriptors.get(2)));
+    assertEquals("encryption", descriptors.get(3).getAttribute("use"));
+    assertEquals(stagedEncryption.certificateBase64(), descriptorCertificate(descriptors.get(3)));
+    // Private key material is never published, and the login seam never returns it.
+    assertFalse(xml.contains("PRIVATE KEY"), xml);
+    SsoIdpConfig seam = adaptor.findSamlConfigForLogin("corp-rollover").orElseThrow();
+    assertNull(seam.getSecondarySigningPrivateKey());
+    assertNull(seam.getSecondaryEncryptionPrivateKey());
+    assertEquals(Boolean.TRUE, seam.getSecondarySigningPrivateKeyConfigured());
+    assertEquals(Boolean.TRUE, seam.getSecondaryEncryptionPrivateKeyConfigured());
+    assertEquals(2, seam.effectiveSigningCertificates().size());
+    assertEquals(2, seam.effectiveEncryptionCertificates().size());
+  }
+
+  @Test
+  void metadataRejectsInvalidStagedSpCertificate() throws Exception {
+    SsoIdpConfig body = samlBody(false, List.of());
+    body.setSigningCertificate(key.certificatePem());
+    body.setSigningPrivateKey(key.privateKeyPkcs8Pem());
+    body.setSecondarySigningCertificate("not-a-certificate");
+    body.setSecondarySigningPrivateKey("staged-signing-key");
+    adaptor.saveConfig("corp-bad-staged", body);
+
+    PSSsoSamlException ex =
+        assertThrows(
+            PSSsoSamlException.class, () -> service.buildSpMetadata("corp-bad-staged", BASE_URL));
+    assertEquals(ErrorCode.CONFIG_ERROR, ex.getErrorCode());
+    assertTrue(ex.getMessage().contains("staged SP signing certificate"), ex.getMessage());
+  }
+
+  @Test
+  void metadataAndAuthnRequestUseConfiguredNameIdFormat() throws Exception {
+    SsoIdpConfig body = samlBody(false, List.of());
+    body.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT);
+    adaptor.saveConfig("corp-nameid", body);
+
+    String metadata = service.buildSpMetadata("corp-nameid", BASE_URL);
+    assertTrue(
+        metadata.contains(
+            "<md:NameIDFormat>" + SsoIdpConfig.NAMEID_FORMAT_PERSISTENT + "</md:NameIDFormat>"),
+        metadata);
+
+    PSSsoSamlLoginStart start =
+        service.startLogin("corp-nameid", BASE_URL, null, null, null);
+    String requestXml = inflateRedirectRequest(start.redirectUrl());
+    Document doc = SsoSamlTestSupport.parseXml(requestXml);
+    Element policy =
+        (Element)
+            doc.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:protocol", "NameIDPolicy")
+                .item(0);
+    assertEquals(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT, policy.getAttribute("Format"));
+    assertEquals("true", policy.getAttribute("AllowCreate"));
+  }
+
+  @Test
+  void authnRequestCarriesForceAuthnAndRequestedAuthnContextOnlyWhenConfigured() throws Exception {
+    // Historical defaults: no ForceAuthn attribute, no RequestedAuthnContext element.
+    PSSsoSamlLoginStart defaults = service.startLogin(PROVIDER, BASE_URL, null, null, null);
+    String defaultXml = inflateRedirectRequest(defaults.redirectUrl());
+    Document defaultDoc = SsoSamlTestSupport.parseXml(defaultXml);
+    assertEquals("", defaultDoc.getDocumentElement().getAttribute("ForceAuthn"));
+    assertEquals(
+        0,
+        defaultDoc
+            .getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:protocol", "RequestedAuthnContext")
+            .getLength());
+
+    SsoIdpConfig body = samlBody(false, List.of());
+    body.setForceAuthn(true);
+    body.setAuthnContextClassRef(REQUIRED_CONTEXT);
+    adaptor.saveConfig("corp-force", body);
+    PSSsoSamlLoginStart start = service.startLogin("corp-force", BASE_URL, null, null, null);
+    String requestXml = inflateRedirectRequest(start.redirectUrl());
+    Document doc = SsoSamlTestSupport.parseXml(requestXml);
+    assertEquals("true", doc.getDocumentElement().getAttribute("ForceAuthn"));
+    Element requested =
+        (Element)
+            doc.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:protocol", "RequestedAuthnContext")
+                .item(0);
+    assertEquals("exact", requested.getAttribute("Comparison"));
+    assertEquals(REQUIRED_CONTEXT, requested.getTextContent().trim());
+  }
+
+  @Test
+  void assertionAuthnContextMustMatchWhenRequired() throws Exception {
+    SsoIdpConfig body =
+        samlBody(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    body.setAuthnContextClassRef(REQUIRED_CONTEXT);
+    adaptor.saveConfig("corp-context", body);
+
+    // Mismatching context is rejected.
+    ResponseSpec mismatch = validSpecFor("corp-context");
+    mismatch.authnContextClassRefs = new ArrayList<>(List.of("urn:example:other-context"));
+    SignedResponse mismatchSigned = sign(mismatch);
+    PSSsoSamlException mismatchEx =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    "corp-context", mismatchSigned.base64, pendingFor("corp-context"), BASE_URL));
+    assertEquals(ErrorCode.INVALID_RESPONSE, mismatchEx.getErrorCode());
+
+    // Missing AuthnStatement never satisfies a requirement.
+    ResponseSpec missing = validSpecFor("corp-context");
+    SignedResponse missingSigned = sign(missing);
+    PSSsoSamlException missingEx =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    "corp-context", missingSigned.base64, pendingFor("corp-context"), BASE_URL));
+    assertEquals(ErrorCode.INVALID_RESPONSE, missingEx.getErrorCode());
+
+    // The exact required context (even alongside an additional class ref) completes sign-in.
+    ResponseSpec matching = validSpecFor("corp-context");
+    matching.authnContextClassRefs =
+        new ArrayList<>(List.of("urn:example:other-context", REQUIRED_CONTEXT));
+    PSSsoSamlLoginResult result =
+        service.completeLogin(
+            "corp-context", sign(matching).base64, pendingFor("corp-context"), BASE_URL);
+    assertEquals("alice", result.userName());
+  }
+
+  @Test
+  void encryptedAssertionToStagedSecondaryKeyDecryptsDuringRollover() throws Exception {
+    KeyMaterial primaryEncryption = SsoSamlTestSupport.newKeyMaterial();
+    KeyMaterial stagedEncryption = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body =
+        samlBody(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    body.setEncryptionCertificate(primaryEncryption.certificatePem());
+    body.setEncryptionPrivateKey(primaryEncryption.privateKeyPkcs8Pem());
+    body.setSecondaryEncryptionCertificate(stagedEncryption.certificatePem());
+    body.setSecondaryEncryptionPrivateKey(stagedEncryption.privateKeyPkcs8Pem());
+    adaptor.saveConfig("corp-enc-rollover", body);
+
+    // The IdP encrypted to the staged certificate published during rollover.
+    SignedResponse signed = sign(validSpecFor("corp-enc-rollover"));
+    SignedResponse encrypted = SsoSamlTestSupport.encryptAssertion(signed, stagedEncryption);
+    PSSsoSamlLoginResult result =
+        service.completeLogin(
+            "corp-enc-rollover", encrypted.base64, pendingFor("corp-enc-rollover"), BASE_URL);
+    assertEquals("alice", result.userName());
+
+    // A key that is neither primary nor staged still cannot decrypt.
+    KeyMaterial unrelated = SsoSamlTestSupport.newKeyMaterial();
+    SignedResponse wrongKeyEncrypted =
+        SsoSamlTestSupport.encryptAssertion(sign(validSpecFor("corp-enc-rollover")), unrelated);
+    PSSsoSamlException ex =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    "corp-enc-rollover",
+                    wrongKeyEncrypted.base64,
+                    pendingFor("corp-enc-rollover"),
+                    BASE_URL));
+    assertEquals(ErrorCode.INVALID_RESPONSE, ex.getErrorCode());
+  }
+
   @Test
   void metadataRejectsUnknownOrNonSamlProviders() {
     assertThrows(

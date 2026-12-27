@@ -107,7 +107,6 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   private static final String NS_XMLDSIG = "http://www.w3.org/2000/09/xmldsig#";
   private static final String BINDING_POST = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST";
   private static final String BINDING_REDIRECT = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect";
-  private static final String NAMEID_UNSPECIFIED = "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified";
   private static final String STATUS_SUCCESS = "urn:oasis:names:tc:SAML:2.0:status:Success";
   private static final String CONFIRMATION_BEARER = "urn:oasis:names:tc:SAML:2.0:cm:bearer";
 
@@ -202,28 +201,19 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     } catch (IllegalArgumentException e) {
       throw new PSSsoSamlException(ErrorCode.CONFIG_ERROR, e.getMessage(), e);
     }
-    String signingCertBase64 = null;
-    if (StringUtils.isNotBlank(cfg.getSigningCertificate())) {
-      try {
-        signingCertBase64 = normalizeCertificateBase64(cfg.getSigningCertificate());
-        parseCertificate(cfg.getSigningCertificate());
-      } catch (CertificateException | IllegalArgumentException e) {
-        throw new PSSsoSamlException(
-            ErrorCode.CONFIG_ERROR, "SP signing certificate is not a valid X.509 certificate", e);
-      }
-    }
-    String encryptionCertBase64 = null;
-    if (StringUtils.isNotBlank(cfg.getEncryptionCertificate())) {
-      try {
-        encryptionCertBase64 = normalizeCertificateBase64(cfg.getEncryptionCertificate());
-        parseCertificate(cfg.getEncryptionCertificate());
-      } catch (CertificateException | IllegalArgumentException e) {
-        throw new PSSsoSamlException(
-            ErrorCode.CONFIG_ERROR,
+    // Primary plus staged secondary certificates (#9317): every configured SP certificate is
+    // published as its own KeyDescriptor so the IdP can trust the staged key during rollover
+    // before it becomes the active primary.
+    List<String> signingCertBase64s =
+        normalizeSpCertificates(
+            cfg.effectiveSigningCertificates(),
+            "SP signing certificate is not a valid X.509 certificate",
+            "staged SP signing certificate is not a valid X.509 certificate");
+    List<String> encryptionCertBase64s =
+        normalizeSpCertificates(
+            cfg.effectiveEncryptionCertificates(),
             "SP encryption certificate is not a valid X.509 certificate",
-            e);
-      }
-    }
+            "staged SP encryption certificate is not a valid X.509 certificate");
     StringBuilder sb = new StringBuilder(1024);
     sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     sb.append("<md:EntityDescriptor xmlns:md=\"")
@@ -238,11 +228,13 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         .append(" protocolSupportEnumeration=\"")
         .append(NS_SAML_PROTOCOL)
         .append("\">\n");
-    if (signingCertBase64 != null) {
+    for (String signingCertBase64 : signingCertBase64s) {
       appendKeyDescriptor(sb, "signing", signingCertBase64);
     }
     // #9272: advertise the SP encryption certificate so the IdP can encrypt assertions to it.
-    if (encryptionCertBase64 != null) {
+    // #9317: a staged secondary encryption certificate is published the same way, so the IdP
+    // may encrypt to either key while rollover is in flight.
+    for (String encryptionCertBase64 : encryptionCertBase64s) {
       appendKeyDescriptor(sb, "encryption", encryptionCertBase64);
     }
     sb.append("    <md:SingleLogoutService Binding=\"")
@@ -256,7 +248,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         .append(escapeXml(endpoints.sloUrl()))
         .append("\"/>\n");
     sb.append("    <md:NameIDFormat>")
-        .append(NAMEID_UNSPECIFIED)
+        .append(escapeXml(cfg.effectiveNameIdFormat()))
         .append("</md:NameIDFormat>\n");
     sb.append("    <md:AssertionConsumerService Binding=\"")
         .append(BINDING_POST)
@@ -266,6 +258,28 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     sb.append("  </md:SPSSODescriptor>\n");
     sb.append("</md:EntityDescriptor>\n");
     return sb.toString();
+  }
+
+  /**
+   * Validates and base64-normalizes configured SP certificates (#9317) for SP metadata. The
+   * first entry is the primary certificate; later entries are staged secondaries, each with
+   * its own config-error message so an operator can tell which pair to fix.
+   */
+  private static List<String> normalizeSpCertificates(
+      List<String> certificates, String primaryError, String secondaryError)
+      throws PSSsoSamlException {
+    List<String> out = new ArrayList<>();
+    for (int i = 0; i < certificates.size(); i++) {
+      String certificate = certificates.get(i);
+      try {
+        out.add(normalizeCertificateBase64(certificate));
+        parseCertificate(certificate);
+      } catch (CertificateException | IllegalArgumentException e) {
+        throw new PSSsoSamlException(
+            ErrorCode.CONFIG_ERROR, i == 0 ? primaryError : secondaryError, e);
+      }
+    }
+    return out;
   }
 
   private static void appendKeyDescriptor(StringBuilder sb, String use, String certBase64) {
@@ -329,7 +343,14 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     String relayState = randomToken(32);
     String issueInstant = clock.instant().toString();
     String authnRequest =
-        buildAuthnRequestXml(requestId, issueInstant, ssoUrl, endpoints);
+        buildAuthnRequestXml(
+            requestId,
+            issueInstant,
+            ssoUrl,
+            endpoints,
+            cfg.effectiveNameIdFormat(),
+            cfg.effectiveForceAuthn(),
+            cfg.effectiveAuthnContextClassRef());
 
     String redirect = null;
     String html = null;
@@ -391,6 +412,9 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     long assertionExpiryMs =
         validateSubjectConfirmations(assertion, endpoints, pendingState, now);
     long conditionsExpiryMs = validateConditions(assertion, endpoints, now);
+    // #9317: a configured required AuthnContext must match the assertion before the replay
+    // cache records the assertion id, so a mismatched assertion never burns its id.
+    requireRequiredAuthnContext(cfg, assertion);
     long expiryMs = Math.max(assertionExpiryMs, conditionsExpiryMs);
     long cappedExpiry = Math.min(expiryMs, nowMs + 24L * 60L * 60L * 1000L);
     String assertionId = requireAssertionId(assertion);
@@ -623,6 +647,41 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     return assertionId;
   }
 
+  /**
+   * Enforces the configured required authentication context (#9317): when {@code
+   * authnContextClassRef} is set, at least one {@code AuthnContextClassRef} value in the
+   * assertion's {@code AuthnStatement} must equal it exactly. Assertions without an
+   * {@code AuthnStatement} (or without a class reference) never satisfy a requirement.
+   */
+  private static void requireRequiredAuthnContext(SsoIdpConfig cfg, Element assertion)
+      throws PSSsoSamlException {
+    String required = cfg.effectiveAuthnContextClassRef();
+    if (required == null) {
+      return;
+    }
+    if (!extractAuthnContextClassRefs(assertion).contains(required)) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_RESPONSE,
+          "SAML assertion AuthnContext does not match the required authentication context");
+    }
+  }
+
+  private static List<String> extractAuthnContextClassRefs(Element assertion) {
+    List<String> out = new ArrayList<>();
+    for (Element statement : childElements(assertion, NS_SAML_ASSERTION, "AuthnStatement")) {
+      for (Element context : childElements(statement, NS_SAML_ASSERTION, "AuthnContext")) {
+        for (Element classRef :
+            childElements(context, NS_SAML_ASSERTION, "AuthnContextClassRef")) {
+          String value = StringUtils.trimToNull(classRef.getTextContent());
+          if (value != null) {
+            out.add(value);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
   private static String extractSessionIndex(Element assertion) {
     List<Element> statements = childElements(assertion, NS_SAML_ASSERTION, "AuthnStatement");
     if (statements.isEmpty()) {
@@ -686,27 +745,46 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       String requestId,
       String issueInstant,
       String ssoUrl,
-      PSSsoSamlSpEndpoints endpoints) {
-    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
-        + "<samlp:AuthnRequest xmlns:samlp=\""
-        + NS_SAML_PROTOCOL
-        + "\" xmlns:saml=\""
-        + NS_SAML_ASSERTION
-        + "\" ID=\""
-        + escapeXml(requestId)
-        + "\" Version=\"2.0\" IssueInstant=\""
-        + escapeXml(issueInstant)
-        + "\" Destination=\""
-        + escapeXml(ssoUrl)
-        + "\" ProtocolBinding=\""
-        + BINDING_POST
-        + "\" AssertionConsumerServiceURL=\""
-        + escapeXml(endpoints.acsUrl())
-        + "\"><saml:Issuer>"
-        + escapeXml(endpoints.entityId())
-        + "</saml:Issuer><samlp:NameIDPolicy Format=\""
-        + NAMEID_UNSPECIFIED
-        + "\" AllowCreate=\"true\"/></samlp:AuthnRequest>";
+      PSSsoSamlSpEndpoints endpoints,
+      String nameIdFormat,
+      boolean forceAuthn,
+      String authnContextClassRef) {
+    // #9317: with the historical defaults (unspecified format, no ForceAuthn, no required
+    // context) the emitted shape is unchanged; configured values only add the ForceAuthn
+    // attribute and the RequestedAuthnContext element.
+    StringBuilder sb = new StringBuilder(512);
+    sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
+    sb.append("<samlp:AuthnRequest xmlns:samlp=\"")
+        .append(NS_SAML_PROTOCOL)
+        .append("\" xmlns:saml=\"")
+        .append(NS_SAML_ASSERTION)
+        .append("\" ID=\"")
+        .append(escapeXml(requestId))
+        .append("\" Version=\"2.0\" IssueInstant=\"")
+        .append(escapeXml(issueInstant))
+        .append("\" Destination=\"")
+        .append(escapeXml(ssoUrl))
+        .append("\" ProtocolBinding=\"")
+        .append(BINDING_POST)
+        .append("\" AssertionConsumerServiceURL=\"")
+        .append(escapeXml(endpoints.acsUrl()))
+        .append("\"");
+    if (forceAuthn) {
+      sb.append(" ForceAuthn=\"true\"");
+    }
+    sb.append("><saml:Issuer>")
+        .append(escapeXml(endpoints.entityId()))
+        .append("</saml:Issuer><samlp:NameIDPolicy Format=\"")
+        .append(escapeXml(nameIdFormat))
+        .append("\" AllowCreate=\"true\"/>");
+    if (authnContextClassRef != null) {
+      sb.append("<samlp:RequestedAuthnContext Comparison=\"exact\">")
+          .append("<saml:AuthnContextClassRef>")
+          .append(escapeXml(authnContextClassRef))
+          .append("</saml:AuthnContextClassRef></samlp:RequestedAuthnContext>");
+    }
+    sb.append("</samlp:AuthnRequest>");
+    return sb.toString();
   }
 
   private static String buildRedirectUrl(

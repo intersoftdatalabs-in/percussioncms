@@ -677,6 +677,31 @@ export const ADMIN_MSG = {
   SSO_DISCOVERY_ISSUER_CHANGED:
     "perc.ui.admin.sso@The issuer changed during the discovery refresh. Save it and refresh discovery again.",
 
+  /** SAML 2.0 protocol options and secondary SP key rollover (#9317). */
+  SSO_FORM_NAMEID_FORMAT: "perc.ui.admin.sso@NameID Format (optional)",
+  SSO_FORM_FORCE_AUTHN: "perc.ui.admin.sso@Force authentication at the IdP (ForceAuthn)",
+  SSO_FORM_AUTHN_CONTEXT: "perc.ui.admin.sso@Required AuthnContext ClassRef (optional)",
+  SSO_FORM_SECONDARY_SIGNING_CERT:
+    "perc.ui.admin.sso@Secondary SP Signing Certificate (rollover)",
+  SSO_FORM_SECONDARY_SIGNING_KEY: "perc.ui.admin.sso@Secondary SP Signing Private Key",
+  SSO_FORM_SECONDARY_SIGNING_KEY_KEEP:
+    "perc.ui.admin.sso@Leave blank to keep the stored secondary signing private key.",
+  SSO_FORM_SECONDARY_SIGNING_CLEAR:
+    "perc.ui.admin.sso@Clear the secondary SP signing keypair on save",
+  SSO_FORM_SECONDARY_ENCRYPTION_CERT:
+    "perc.ui.admin.sso@Secondary SP Encryption Certificate (rollover)",
+  SSO_FORM_SECONDARY_ENCRYPTION_KEY: "perc.ui.admin.sso@Secondary SP Encryption Private Key",
+  SSO_FORM_SECONDARY_ENCRYPTION_KEY_KEEP:
+    "perc.ui.admin.sso@Leave blank to keep the stored secondary encryption private key.",
+  SSO_FORM_SECONDARY_ENCRYPTION_CLEAR:
+    "perc.ui.admin.sso@Clear the secondary SP encryption keypair on save",
+  SSO_ERR_SECONDARY_SIGNING_PAIR:
+    "perc.ui.admin.sso@Secondary SP signing certificate and private key must be supplied together, or clear the secondary signing keypair.",
+  SSO_ERR_SECONDARY_ENCRYPTION_PAIR:
+    "perc.ui.admin.sso@Secondary SP encryption certificate and private key must be supplied together, or clear the secondary encryption keypair.",
+  SSO_FORM_SAML_ROLLOVER_HELP:
+    "perc.ui.admin.sso@Secondary SP certificates are published in SP metadata as additional KeyDescriptors so the IdP can trust the new keys before rollover.",
+
   /** SCIM 2.0 provisioning panel (#9124, parent #8977) */
   SCIM_TITLE: "perc.ui.admin.scim@SCIM Provisioning",
   SCIM_DESCRIPTION:

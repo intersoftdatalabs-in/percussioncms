@@ -36,6 +36,7 @@ const SAML_PROVIDER_ID = `qa-sso-saml-${Date.now() + 1}`;
 const ENC_PROVIDER_ID = `qa-sso-enc-${Date.now() + 2}`;
 const PREVIEW_PROVIDER_ID = `qa-sso-preview-${Date.now() + 3}`;
 const POLICY_PROVIDER_ID = `qa-sso-policy-${Date.now() + 4}`;
+const PROTO_PROVIDER_ID = `qa-sso-proto-${Date.now() + 5}`;
 const CLIENT_SECRET = "qa-sso-secret-must-not-render";
 
 function ssoTabUrl() {
@@ -111,6 +112,7 @@ test.describe("Admin SSO Providers (#8978)", () => {
       ENC_PROVIDER_ID,
       PREVIEW_PROVIDER_ID,
       POLICY_PROVIDER_ID,
+      PROTO_PROVIDER_ID,
     ]) {
       await deleteProviderIfPresent(page, providerId);
     }
@@ -458,7 +460,124 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await expect(page.getByTestId("sso-idp-acr-values")).toHaveCount(0);
     await expect(page.getByTestId("sso-idp-required-acr")).toHaveCount(0);
     await expect(page.getByTestId("sso-idp-max-age")).toHaveCount(0);
+    // SAML protocol options and staged rollover fields (#9317) render with SAML.
+    await expect(page.getByTestId("sso-idp-nameid-format")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-force-authn")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-authn-context")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-secondary-signing-cert")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-secondary-encryption-cert")).toBeVisible();
     await page.getByTestId("sso-idp-cancel").click();
     await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
+  });
+
+  test("configures SAML protocol options and secondary SP keypairs without leaking staged keys (#9317)", async ({
+    page,
+  }) => {
+    const secondarySigningKey = "qa-sso-secondary-signing-key-must-not-render";
+    const secondaryEncryptionKey = "qa-sso-secondary-encryption-key-must-not-render";
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-type").selectOption("SAML");
+    await page.getByTestId("sso-idp-id").fill(PROTO_PROVIDER_ID);
+    await page.getByTestId("sso-idp-entity-id").fill("https://idp.example.com/saml");
+    await page
+      .getByTestId("sso-idp-sso-url")
+      .fill("https://idp.example.com/saml/sso");
+    await page.getByTestId("sso-idp-idp-cert").fill("MIICertIdp");
+    await page
+      .getByTestId("sso-idp-nameid-format")
+      .selectOption(
+        "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+      );
+    await page.getByTestId("sso-idp-force-authn").check();
+    await page
+      .getByTestId("sso-idp-authn-context")
+      .fill(
+        "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
+      );
+    await page
+      .getByTestId("sso-idp-secondary-signing-cert")
+      .fill("MIICertSp2");
+    await page
+      .getByTestId("sso-idp-secondary-signing-key")
+      .fill(secondarySigningKey);
+    await page
+      .getByTestId("sso-idp-secondary-encryption-cert")
+      .fill("MIICertEnc2");
+    await page
+      .getByTestId("sso-idp-secondary-encryption-key")
+      .fill(secondaryEncryptionKey);
+    await page.getByTestId("sso-idp-save").click();
+
+    const row = page.getByTestId(`sso-idp-row-${PROTO_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await expect(row).toContainText("SAML");
+    // Staged private keys are write-only and must never come back to the browser.
+    await expect(page.getByTestId("perc-sso-idp-section")).not.toContainText(
+      secondarySigningKey,
+    );
+    await expect(page.getByTestId("perc-sso-idp-section")).not.toContainText(
+      secondaryEncryptionKey,
+    );
+
+    // Local configuration test reports the stored provider (with staged pairs) as valid.
+    await page.getByTestId(`sso-idp-test-${PROTO_PROVIDER_ID}`).click();
+    const result = page.getByTestId("sso-idp-test-result");
+    await expect(result).toBeVisible({ timeout: 20_000 });
+    await expect(result).toContainText(/valid|complete/i);
+
+    // Edit: options and staged certificates prefilled; staged keys blank with keep hints.
+    await page.getByTestId(`sso-idp-edit-${PROTO_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-nameid-format")).toHaveValue(
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+    );
+    await expect(page.getByTestId("sso-idp-force-authn")).toBeChecked();
+    await expect(page.getByTestId("sso-idp-authn-context")).toHaveValue(
+      "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
+    );
+    await expect(
+      page.getByTestId("sso-idp-secondary-signing-cert"),
+    ).toHaveValue("MIICertSp2");
+    await expect(page.getByTestId("sso-idp-secondary-signing-key")).toHaveValue(
+      "",
+    );
+    await expect(
+      page.getByTestId("sso-idp-secondary-signing-key-keep"),
+    ).toBeVisible();
+    await expect(
+      page.getByTestId("sso-idp-secondary-encryption-cert"),
+    ).toHaveValue("MIICertEnc2");
+    await expect(
+      page.getByTestId("sso-idp-secondary-encryption-key"),
+    ).toHaveValue("");
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9317-saml-protocol-options.png",
+      ),
+    });
+
+    // Explicit clear of the staged signing pair only; the staged encryption pair stays.
+    await page.getByTestId("sso-idp-secondary-signing-clear").check();
+    await expect(
+      page.getByTestId("sso-idp-secondary-signing-cert"),
+    ).toBeDisabled();
+    await page.getByTestId("sso-idp-save").click();
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    await page.getByTestId(`sso-idp-edit-${PROTO_PROVIDER_ID}`).click();
+    await expect(
+      page.getByTestId("sso-idp-secondary-signing-cert"),
+    ).toHaveValue("");
+    await expect(
+      page.getByTestId("sso-idp-secondary-signing-key-keep"),
+    ).toHaveCount(0);
+    await expect(
+      page.getByTestId("sso-idp-secondary-encryption-cert"),
+    ).toHaveValue("MIICertEnc2");
+    await page.getByTestId("sso-idp-cancel").click();
   });
 });

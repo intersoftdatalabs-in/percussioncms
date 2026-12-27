@@ -125,10 +125,15 @@ final class SamlAssertionDecryptor {
 
   private static final int GCM_TAG_BITS = 128;
 
-  private final RSAPrivateKey privateKey;
+  /** Candidate RSA private keys (#9317): the primary key first, then any staged secondary. */
+  private final List<RSAPrivateKey> privateKeys;
+
+  private SamlAssertionDecryptor(List<RSAPrivateKey> privateKeys) {
+    this.privateKeys = List.copyOf(privateKeys);
+  }
 
   private SamlAssertionDecryptor(RSAPrivateKey privateKey) {
-    this.privateKey = privateKey;
+    this(List.of(privateKey));
   }
 
   /**
@@ -136,20 +141,44 @@ final class SamlAssertionDecryptor {
    * encryption keypair is configured. Throws {@link IllegalArgumentException} when a pair is
    * configured but unusable (partial, non-RSA, or mismatched) — fail closed, mirroring {@link
    * SamlSpSigner#resolveForProvider}.
+   *
+   * <p>Staged rollover (#9317): when a secondary encryption pair is configured alongside (or
+   * instead of) the primary, both private keys are candidates — the IdP may encrypt to either
+   * published certificate while rollover is in flight, and a half-configured secondary pair is
+   * a config error just like a half-configured primary.
    */
   static SamlAssertionDecryptor resolveForProvider(
       SsoIdpConfig cfg, SsoIdpConfigAdaptor configAdaptor) {
     if (cfg == null) {
       return null;
     }
-    boolean hasCert = StringUtils.isNotBlank(cfg.getEncryptionCertificate());
-    boolean hasKey = Boolean.TRUE.equals(cfg.getEncryptionPrivateKeyConfigured());
-    if (!hasCert && !hasKey) {
-      return null;
+    record Pair(String certificate, boolean keyConfigured, String label, boolean secondary) {}
+    List<Pair> pairs =
+        List.of(
+            new Pair(
+                cfg.getEncryptionCertificate(),
+                Boolean.TRUE.equals(cfg.getEncryptionPrivateKeyConfigured()),
+                "SP encryption",
+                false),
+            new Pair(
+                cfg.getSecondaryEncryptionCertificate(),
+                Boolean.TRUE.equals(cfg.getSecondaryEncryptionPrivateKeyConfigured()),
+                "staged SP encryption",
+                true));
+    List<Pair> configured = new ArrayList<>();
+    for (Pair pair : pairs) {
+      boolean hasCert = StringUtils.isNotBlank(pair.certificate());
+      if (!hasCert && !pair.keyConfigured()) {
+        continue;
+      }
+      if (!hasCert || !pair.keyConfigured()) {
+        throw new IllegalArgumentException(
+            pair.label() + " certificate and private key must both be configured");
+      }
+      configured.add(pair);
     }
-    if (!hasCert || !hasKey) {
-      throw new IllegalArgumentException(
-          "SP encryption certificate and private key must both be configured");
+    if (configured.isEmpty()) {
+      return null;
     }
     if (configAdaptor == null) {
       throw new IllegalArgumentException("SP encryption key store is unavailable");
@@ -160,10 +189,21 @@ final class SamlAssertionDecryptor {
     } catch (RuntimeException e) {
       throw new IllegalArgumentException("SP encryption private key is unavailable", e);
     }
-    if (secrets == null || StringUtils.isBlank(secrets.encryptionPrivateKey())) {
+    if (secrets == null) {
       throw new IllegalArgumentException("SP encryption private key is unavailable");
     }
-    return create(cfg.getEncryptionCertificate(), secrets.encryptionPrivateKey());
+    List<RSAPrivateKey> keys = new ArrayList<>();
+    for (Pair pair : configured) {
+      String privateKey =
+          pair.secondary()
+              ? secrets.secondaryEncryptionPrivateKey()
+              : secrets.encryptionPrivateKey();
+      if (StringUtils.isBlank(privateKey)) {
+        throw new IllegalArgumentException("SP encryption private key is unavailable");
+      }
+      keys.add(createKey(pair.certificate(), privateKey));
+    }
+    return new SamlAssertionDecryptor(keys);
   }
 
   /**
@@ -172,6 +212,11 @@ final class SamlAssertionDecryptor {
    * cannot perform RSA-OAEP key transport and are rejected.
    */
   static SamlAssertionDecryptor create(String certificateRaw, String privateKeyRaw) {
+    return new SamlAssertionDecryptor(createKey(certificateRaw, privateKeyRaw));
+  }
+
+  /** Validates one SP encryption cert/key pair and returns its RSA private key. */
+  private static RSAPrivateKey createKey(String certificateRaw, String privateKeyRaw) {
     if (StringUtils.isBlank(certificateRaw) || StringUtils.isBlank(privateKeyRaw)) {
       throw new IllegalArgumentException(
           "SP encryption certificate and private key are both required");
@@ -188,7 +233,7 @@ final class SamlAssertionDecryptor {
       throw new IllegalArgumentException(
           "SP encryption private key does not match SP encryption certificate");
     }
-    return new SamlAssertionDecryptor(rsaPrivate);
+    return rsaPrivate;
   }
 
   /**
@@ -398,18 +443,22 @@ final class SamlAssertionDecryptor {
       throws PSSsoSamlException {
     PSSsoSamlException lastFailure = null;
     for (EncryptedKeyCandidate candidate : keys) {
-      try {
-        String transformation = oaepTransformation(candidate.oaepSpec().getDigestAlgorithm());
-        Cipher cipher = Cipher.getInstance(transformation);
-        cipher.init(Cipher.UNWRAP_MODE, privateKey, candidate.oaepSpec());
-        byte[] sessionKey =
-            cipher.unwrap(candidate.wrappedKey(), "AES", Cipher.SECRET_KEY).getEncoded();
-        if (sessionKey != null && sessionKey.length == dataAlgorithm.keyBytes()) {
-          return sessionKey;
+      // #9317 rollover: an EncryptedKey wrapped to the staged secondary key unwraps only under
+      // that private key, so every candidate key is tried against every wrapped key.
+      for (RSAPrivateKey candidateKey : privateKeys) {
+        try {
+          String transformation = oaepTransformation(candidate.oaepSpec().getDigestAlgorithm());
+          Cipher cipher = Cipher.getInstance(transformation);
+          cipher.init(Cipher.UNWRAP_MODE, candidateKey, candidate.oaepSpec());
+          byte[] sessionKey =
+              cipher.unwrap(candidate.wrappedKey(), "AES", Cipher.SECRET_KEY).getEncoded();
+          if (sessionKey != null && sessionKey.length == dataAlgorithm.keyBytes()) {
+            return sessionKey;
+          }
+          lastFailure = invalid("SAML encrypted assertion session key length does not match");
+        } catch (GeneralSecurityException e) {
+          lastFailure = invalid("SAML encrypted assertion could not be decrypted", e);
         }
-        lastFailure = invalid("SAML encrypted assertion session key length does not match");
-      } catch (GeneralSecurityException e) {
-        lastFailure = invalid("SAML encrypted assertion could not be decrypted", e);
       }
     }
     throw lastFailure != null

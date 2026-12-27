@@ -178,6 +178,42 @@ describe("fetchSsoIdpConfigs", () => {
     ]);
   });
 
+  it("maps SAML protocol options and staged pairs, never surfacing staged keys (#9317)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      SsoIdpConfig: [
+        {
+          ...SAMPLE,
+          type: "SAML",
+          nameIdFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+          forceAuthn: true,
+          authnContextClassRef:
+            "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
+          secondarySigningCertificate: "MIICertSp2",
+          secondarySigningPrivateKeyConfigured: true,
+          secondaryEncryptionCertificate: "MIICertEnc2",
+          secondaryEncryptionPrivateKeyConfigured: true,
+          // Even a misbehaving server echo must not surface the write-only keys.
+          secondarySigningPrivateKey: "must-not-surface",
+          secondaryEncryptionPrivateKey: "must-not-surface",
+        },
+      ],
+    });
+    const out = await fetchSsoIdpConfigs();
+    expect(out[0]?.nameIdFormat).toBe(
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+    );
+    expect(out[0]?.forceAuthn).toBe(true);
+    expect(out[0]?.authnContextClassRef).toBe(
+      "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
+    );
+    expect(out[0]?.secondarySigningCertificate).toBe("MIICertSp2");
+    expect(out[0]?.secondarySigningPrivateKeyConfigured).toBe(true);
+    expect(out[0]?.secondarySigningPrivateKey).toBeUndefined();
+    expect(out[0]?.secondaryEncryptionCertificate).toBe("MIICertEnc2");
+    expect(out[0]?.secondaryEncryptionPrivateKeyConfigured).toBe(true);
+    expect(out[0]?.secondaryEncryptionPrivateKey).toBeUndefined();
+  });
+
   it("maps tokenEndpointAuthMethod and defaults unknown/absent values to auto (#9056)", async () => {
     const raw: unknown[] = [
       { ...SAMPLE, tokenEndpointAuthMethod: "client_secret_basic" },

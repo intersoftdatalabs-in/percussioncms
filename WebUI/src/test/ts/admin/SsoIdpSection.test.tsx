@@ -1152,6 +1152,146 @@ describe("SsoIdpSection", () => {
     expect(payload.encryptionPrivateKey).toBeUndefined();
   });
 
+  it("submits SAML protocol options and staged pairs on create, blocking a staged half-pair (#9317)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+    fireEvent.change(screen.getByTestId("sso-idp-type"), {
+      target: { value: "SAML" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "adfs-proto" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-entity-id"), {
+      target: { value: "https://idp.example.com/saml" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-sso-url"), {
+      target: { value: "https://idp.example.com/saml/sso" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-idp-cert"), {
+      target: { value: "MIICertIdp" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-nameid-format"), {
+      target: { value: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-force-authn"));
+    fireEvent.change(screen.getByTestId("sso-idp-authn-context"), {
+      target: {
+        value: "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
+      },
+    });
+    // Staged certificate without its private key is a half-pair: blocked client-side.
+    fireEvent.change(screen.getByTestId("sso-idp-secondary-signing-cert"), {
+      target: { value: "MIICertSp2" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    expect(await screen.findByTestId("sso-idp-form-errors")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-form-errors").textContent).toMatch(
+      /Secondary SP signing certificate and private key must be supplied together/,
+    );
+    expect(api.saveSsoIdpConfig).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("sso-idp-secondary-signing-key"), {
+      target: { value: "staged-signing-key-value" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-secondary-encryption-cert"), {
+      target: { value: "MIICertEnc2" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-secondary-encryption-key"), {
+      target: { value: "staged-encryption-key-value" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.nameIdFormat).toBe(
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+    );
+    expect(payload.forceAuthn).toBe(true);
+    expect(payload.authnContextClassRef).toBe(
+      "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
+    );
+    expect(payload.secondarySigningCertificate).toBe("MIICertSp2");
+    expect(payload.secondarySigningPrivateKey).toBe("staged-signing-key-value");
+    expect(payload.secondaryEncryptionCertificate).toBe("MIICertEnc2");
+    expect(payload.secondaryEncryptionPrivateKey).toBe(
+      "staged-encryption-key-value",
+    );
+    expect(payload.clearSecondarySigningKeypair).toBeUndefined();
+    expect(payload.clearSecondaryEncryptionKeypair).toBeUndefined();
+  });
+
+  it("prefills SAML protocol options and staged certs on edit without staged keys, and clears only on explicit clear (#9317)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleSamlConfig(),
+        nameIdFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
+        forceAuthn: true,
+        authnContextClassRef:
+          "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
+        secondarySigningCertificate: "MIICertSp2",
+        secondarySigningPrivateKeyConfigured: true,
+        secondaryEncryptionCertificate: "MIICertEnc2",
+        secondaryEncryptionPrivateKeyConfigured: true,
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    expect(
+      (screen.getByTestId("sso-idp-nameid-format") as HTMLSelectElement).value,
+    ).toBe("urn:oasis:names:tc:SAML:2.0:nameid-format:transient");
+    expect(
+      (screen.getByTestId("sso-idp-force-authn") as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("sso-idp-authn-context") as HTMLInputElement).value,
+    ).toBe("urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport");
+    // Staged certificates are public and prefilled; staged private keys never render back.
+    expect(
+      (screen.getByTestId(
+        "sso-idp-secondary-signing-cert",
+      ) as HTMLTextAreaElement).value,
+    ).toBe("MIICertSp2");
+    expect(
+      (screen.getByTestId(
+        "sso-idp-secondary-signing-key",
+      ) as HTMLTextAreaElement).value,
+    ).toBe("");
+    expect(
+      screen.getByTestId("sso-idp-secondary-signing-key-keep"),
+    ).toBeDefined();
+    expect(screen.getByTestId("sso-idp-secondary-signing-clear")).toBeDefined();
+    expect(
+      screen.getByTestId("sso-idp-secondary-encryption-clear"),
+    ).toBeDefined();
+
+    // Blank staged keys keep the stored material; options round-trip as configured.
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    let payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.nameIdFormat).toBe(
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
+    );
+    expect(payload.forceAuthn).toBe(true);
+    expect(payload.secondarySigningCertificate).toBe("MIICertSp2");
+    expect(payload.secondarySigningPrivateKey).toBeUndefined();
+    expect(payload.clearSecondarySigningKeypair).toBeUndefined();
+
+    // Explicit staged clears send only the instructions.
+    vi.mocked(api.saveSsoIdpConfig).mockClear();
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+    fireEvent.click(screen.getByTestId("sso-idp-secondary-signing-clear"));
+    fireEvent.click(screen.getByTestId("sso-idp-secondary-encryption-clear"));
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.clearSecondarySigningKeypair).toBe(true);
+    expect(payload.secondarySigningCertificate).toBeUndefined();
+    expect(payload.secondarySigningPrivateKey).toBeUndefined();
+    expect(payload.clearSecondaryEncryptionKeypair).toBe(true);
+    expect(payload.secondaryEncryptionCertificate).toBeUndefined();
+    expect(payload.secondaryEncryptionPrivateKey).toBeUndefined();
+  });
+
   // ------------------------------------------------- claim overrides + dry-run preview (#9241)
 
   it("prefills claim override fields on OIDC edit and submits them trimmed (#9241)", async () => {
