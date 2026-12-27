@@ -1206,7 +1206,26 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     List<String> mappedRoles = canonicalRoles(cfg.getClaimRoleMappings(), attributes, allRoles);
     List<String> finalRoles;
     if (!existingRoles.isEmpty()) {
-      finalRoles = unionRoles(existingRoles, mappedRoles);
+      // #9316: ADDITIVE (default) only adds mapped roles; AUTHORITATIVE also revokes roles
+      // this provider maps that the IdP no longer asserts, preserving local Admin and
+      // non-mapped local roles (see SsoRoleSync).
+      finalRoles =
+          SsoRoleSync.syncRoles(
+              SsoRoleSync.effectiveMode(cfg),
+              existingRoles,
+              mappedRoles,
+              SsoRoleSync.mappableRoleKeys(cfg.getClaimRoleMappings(), allRoles));
+      if (SsoRoleSync.isAuthoritative(cfg) && finalRoles.isEmpty()) {
+        // Guardrail: never persist an empty role set or strip the account roleless on an
+        // IdP-side removal of every mapped group; deny sign-in instead (existing roles in
+        // the CMS directory are left untouched).
+        log.warn(
+            "SAML authoritative role sync for {} would leave the account roleless; denying sign-in",
+            userName);
+        throw new PSSsoSamlException(
+            ErrorCode.NO_ROLES,
+            "Authoritative SSO role sync would leave this account without any CMS role");
+      }
       if (!sameRoleSet(existingRoles, finalRoles)) {
         try {
           directory.setUserRoles(userName, finalRoles);
@@ -1422,28 +1441,6 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       }
     }
     return null;
-  }
-
-  private static List<String> unionRoles(List<String> existing, List<String> mapped) {
-    Set<String> out = new LinkedHashSet<>();
-    Set<String> seenLower = new LinkedHashSet<>();
-    for (String role : existing) {
-      addRole(out, seenLower, role);
-    }
-    for (String role : mapped) {
-      addRole(out, seenLower, role);
-    }
-    return new ArrayList<>(out);
-  }
-
-  private static void addRole(Set<String> out, Set<String> seenLower, String role) {
-    if (StringUtils.isBlank(role)) {
-      return;
-    }
-    String trimmed = role.trim();
-    if (seenLower.add(trimmed.toLowerCase(Locale.ROOT))) {
-      out.add(trimmed);
-    }
   }
 
   private static boolean sameRoleSet(List<String> left, List<String> right) {

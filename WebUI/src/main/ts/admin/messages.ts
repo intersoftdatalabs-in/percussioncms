@@ -542,6 +542,12 @@ export const ADMIN_MSG = {
   SSO_POLICY_SSO_ONLY: "perc.ui.admin.sso@SSO only",
   SSO_FORM_BREAK_GLASS: "perc.ui.admin.sso@Allow break-glass local admin sign-in",
   SSO_FORM_JIT: "perc.ui.admin.sso@Provision new users on first SSO sign-in (JIT)",
+  SSO_FORM_ROLE_SYNC_MODE: "perc.ui.admin.sso@SSO Role Sync Mode",
+  SSO_ROLE_SYNC_ADDITIVE: "perc.ui.admin.sso@Additive (roles are only added)",
+  SSO_ROLE_SYNC_AUTHORITATIVE:
+    "perc.ui.admin.sso@Authoritative (mapped roles are revoked when removed at the IdP)",
+  SSO_ROLE_SYNC_HELP:
+    "perc.ui.admin.sso@In authoritative mode, a mapped CMS role is removed on next sign-in when the user is no longer in the IdP group. The local Admin role and roles that are not mapped by this provider are never removed.",
   SSO_FORM_ISSUER: "perc.ui.admin.sso@Issuer URL",
   SSO_FORM_CLIENT_ID: "perc.ui.admin.sso@Client ID",
   SSO_FORM_CLIENT_SECRET: "perc.ui.admin.sso@Client Secret",

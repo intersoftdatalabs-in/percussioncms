@@ -53,7 +53,8 @@ import org.xml.sax.InputSource;
  * {@code lou} keys externalized after #9013 and backfilled under #9191, and the SAML metadata keys
  * backfilled under #9193 — 7 overlap #9191, net +9 — taking the pin from 74 to 90 TUs — plus the
  * 5 SP encryption keypair keys backfilled under #9272, taking the pin to 95 TUs, plus the 20
- * claim-override/dry-run-preview keys under #9241, taking the pin to 115 TUs): every TU
+ * claim-override/dry-run-preview keys under #9241, taking the pin to 115 TUs, plus the 4 role-sync-mode
+ * keys under #9316, taking the pin to 119 TUs): every TU
  * in scope must ship
  * a non-blank segment for {@code en-us} and for each of the 21 ship-matrix non-en locales (same
  * {@code REQUIRED_NON_EN_LOCALES} contract as the sibling admin/assembly parity guards), with
@@ -83,9 +84,9 @@ public class PSAdminSsoMessagesTmxParityTest {
   /**
    * Total {@code perc.ui.admin.sso@*} translation units in {@code CmsUi.tmx} (74 at #9013, +7 at
    * #9191, +9 net-new at #9193, +5 SP encryption keypair keys at #9272, +20 claim-override and
-   * dry-run-preview keys at #9241; 115 total).
+   * dry-run-preview keys at #9241, +4 role-sync-mode keys at #9316; 119 total).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 115;
+  private static final int EXPECTED_TOTAL_COUNT = 119;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");
@@ -196,7 +197,20 @@ public class PSAdminSsoMessagesTmxParityTest {
           Map.entry(
               "Clear the SP encryption keypair on save",
               Map.ofEntries(
-                  Map.entry("hi", "सेव करने पर SP एन्क्रिप्शन कीपेयर साफ़ करें"))));
+                  Map.entry("hi", "सेव करने पर SP एन्क्रिप्शन कीपेयर साफ़ करें"))),
+          // #9316: machine drafts dropped/transliterated the embedded SSO/IdP literals and
+          // rendered "authoritative" as authoritarian in Spanish; pins lock the repairs.
+          Map.entry(
+              "SSO Role Sync Mode",
+              Map.ofEntries(
+                  Map.entry("hi", "SSO रोल सिंक मोड"),
+                  Map.entry("ru", "Режим синхронизации ролей SSO"))),
+          Map.entry(
+              "Authoritative (mapped roles are revoked when removed at the IdP)",
+              Map.ofEntries(
+                  Map.entry(
+                      "es",
+                      "Autoritativo (las funciones asignadas se revocan cuando se eliminan en el IdP)"))));
 
   @Test
   public void adminSsoKeys_haveExpectedCount() throws Exception {

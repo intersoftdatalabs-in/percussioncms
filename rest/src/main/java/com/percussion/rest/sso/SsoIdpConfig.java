@@ -69,6 +69,7 @@ public class SsoIdpConfig {
   private SsoLoginPolicy policy;
   private Boolean breakGlassLocalAdminEnabled;
   private Boolean jitProvisioningEnabled;
+  private SsoRoleSyncMode roleSyncMode;
 
   // OIDC fields
   private String issuer;
@@ -194,6 +195,20 @@ public class SsoIdpConfig {
 
   public void setJitProvisioningEnabled(Boolean jitProvisioningEnabled) {
     this.jitProvisioningEnabled = jitProvisioningEnabled;
+  }
+
+  @Schema(
+      description =
+          "How sign-in reconciles existing CMS roles with claim-mapped roles: ADDITIVE"
+              + " (default) only adds mapped roles; AUTHORITATIVE also revokes mapped roles"
+              + " the IdP no longer asserts, preserving the local Admin role and non-mapped"
+              + " local roles (#9316). Null on legacy stored configs means ADDITIVE.")
+  public SsoRoleSyncMode getRoleSyncMode() {
+    return roleSyncMode;
+  }
+
+  public void setRoleSyncMode(SsoRoleSyncMode roleSyncMode) {
+    this.roleSyncMode = roleSyncMode;
   }
 
   @Schema(description = "OIDC issuer URL, or SAML IdP entityId mirror when type=SAML")

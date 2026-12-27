@@ -40,6 +40,7 @@ import type {
   SsoIdpConfigTestResult,
   SsoJwksDiagnostics,
   SsoProviderType,
+  SsoRoleSyncMode,
   SsoTokenEndpointAuthMethod,
 } from "../../api/sso/types";
 import { message } from "../../i18n/message";
@@ -78,6 +79,7 @@ function blankForm(type: SsoProviderType = "OIDC"): SsoIdpConfig {
     policy: "HYBRID",
     breakGlassLocalAdminEnabled: true,
     jitProvisioningEnabled: false,
+    roleSyncMode: "ADDITIVE",
     tokenEndpointAuthMethod: "auto",
     scopes: [],
     claimRoleMappings: [{ sourceClaim: "", externalValue: "", roleName: "" }],
@@ -312,6 +314,8 @@ export const SsoIdpSection: React.FC = () => {
       ...form,
       id: (editingId ?? form.id).trim(),
       displayName: cleanOptional(form.displayName),
+      // Role sync mode (#9316): both protocols; legacy configs without the field save ADDITIVE.
+      roleSyncMode: form.roleSyncMode ?? "ADDITIVE",
       // Only fields for the selected protocol are submitted. Hidden fields for the
       // other protocol can hold stale values (e.g. an issuer typed before switching
       // OIDC -> SAML on create); submitting them made the server reject an
@@ -1092,6 +1096,30 @@ export const SsoIdpSection: React.FC = () => {
             <option value="HYBRID">{message(ADMIN_MSG.SSO_POLICY_HYBRID)}</option>
             <option value="SSO_ONLY">{message(ADMIN_MSG.SSO_POLICY_SSO_ONLY)}</option>
           </select>
+
+          <label htmlFor="sso-idp-role-sync-mode">
+            {message(ADMIN_MSG.SSO_FORM_ROLE_SYNC_MODE)}
+          </label>
+          <select
+            id="sso-idp-role-sync-mode"
+            data-testid="sso-idp-role-sync-mode"
+            value={form.roleSyncMode ?? "ADDITIVE"}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                roleSyncMode:
+                  e.target.value === "AUTHORITATIVE"
+                    ? ("AUTHORITATIVE" satisfies SsoRoleSyncMode)
+                    : ("ADDITIVE" satisfies SsoRoleSyncMode),
+              })
+            }
+          >
+            <option value="ADDITIVE">{message(ADMIN_MSG.SSO_ROLE_SYNC_ADDITIVE)}</option>
+            <option value="AUTHORITATIVE">
+              {message(ADMIN_MSG.SSO_ROLE_SYNC_AUTHORITATIVE)}
+            </option>
+          </select>
+          <p data-testid="sso-idp-role-sync-help">{message(ADMIN_MSG.SSO_ROLE_SYNC_HELP)}</p>
 
           <label>
             <input

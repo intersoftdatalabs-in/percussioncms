@@ -139,6 +139,23 @@ describe("fetchSsoIdpConfigs", () => {
     expect(out[0]?.encryptionPrivateKey).toBeUndefined();
   });
 
+  it("maps roleSyncMode and defaults unknown/absent values to ADDITIVE (#9316)", async () => {
+    const raw: unknown[] = [
+      { ...SAMPLE, roleSyncMode: "AUTHORITATIVE" },
+      { ...SAMPLE, id: "additive-idp", roleSyncMode: "ADDITIVE" },
+      { ...SAMPLE, id: "unknown", roleSyncMode: "SOMETHING_ELSE" },
+      { ...SAMPLE, id: "absent" },
+    ];
+    vi.mocked(client.get).mockResolvedValue({ SsoIdpConfig: raw });
+    const out = await fetchSsoIdpConfigs();
+    expect(out.map((c) => c.roleSyncMode)).toEqual([
+      "AUTHORITATIVE",
+      "ADDITIVE",
+      "ADDITIVE",
+      "ADDITIVE",
+    ]);
+  });
+
   it("maps tokenEndpointAuthMethod and defaults unknown/absent values to auto (#9056)", async () => {
     const raw: unknown[] = [
       { ...SAMPLE, tokenEndpointAuthMethod: "client_secret_basic" },

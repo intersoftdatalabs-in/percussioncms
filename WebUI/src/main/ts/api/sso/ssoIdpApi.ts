@@ -24,6 +24,7 @@ import type {
   SsoIdpConfig,
   SsoIdpConfigTestResult,
   SsoJwksDiagnostics,
+  SsoRoleSyncMode,
   SsoSamlBinding,
 } from "./types";
 
@@ -183,6 +184,11 @@ function mapConfig(raw: unknown): SsoIdpConfig | null {
     policy: rec.policy === "SSO_ONLY" ? "SSO_ONLY" : "HYBRID",
     breakGlassLocalAdminEnabled: asBoolean(rec.breakGlassLocalAdminEnabled),
     jitProvisioningEnabled: asBoolean(rec.jitProvisioningEnabled),
+    // Role sync mode (#9316): AUTHORITATIVE only when the server says so; absent = ADDITIVE.
+    roleSyncMode:
+      rec.roleSyncMode === "AUTHORITATIVE"
+        ? ("AUTHORITATIVE" satisfies SsoRoleSyncMode)
+        : ("ADDITIVE" satisfies SsoRoleSyncMode),
     issuer: asString(rec.issuer),
     clientId: asString(rec.clientId),
     // Secrets are write-only on the wire; never trust/map a returned secret value.
