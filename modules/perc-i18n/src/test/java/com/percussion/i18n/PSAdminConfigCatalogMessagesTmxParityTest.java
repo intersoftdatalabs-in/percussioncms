@@ -59,7 +59,9 @@ import org.xml.sax.InputSource;
  * placeholders ({@code {0}}) preserved exactly, with embedded technical literals ({@code JSON},
  * {@code server.properties}, {@code config.xml}, {@code ********}) kept byte-identical in every
  * locale, with the reviewed Arabic sense pins holding (the machine pass transliterated {@code
- * JSON} as جسون in two short cells; repaired to keep the literal), and with the shipped segments
+ * JSON} as جسون in two short cells; repaired to keep the literal; the #9234 machine pass also
+ * rendered the actor {@code {1}} in "Pending restart since {0} by {1}" as a deadline in nine
+ * locales; pinned to the actor sense), and with the shipped segments
  * agreeing with the checked-in {@code scripts/cache/i18n_translate.json} entry (cache key {@code
  * sha256(target + "\0" + source)}, same as {@code i18n_translate.cache_key}).
  *
@@ -103,7 +105,23 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
   private static final Map<String, Map<String, String>> SENSE_PINS =
       Map.ofEntries(
           Map.entry("Import JSON", Map.ofEntries(Map.entry("ar", "استيراد JSON"))),
-          Map.entry("Paste JSON", Map.ofEntries(Map.entry("ar", "لصق JSON"))));
+          Map.entry("Paste JSON", Map.ofEntries(Map.entry("ar", "لصق JSON"))),
+          // #9234 review repair: {1} is the actor (changedBy), not a deadline; the machine pass
+          // rendered "by" as "until/by-deadline" in these locales.
+          Map.entry(
+              "Pending restart since {0} by {1}",
+              Map.ofEntries(
+                  Map.entry("fr", "Redémarrage en attente depuis {0} par {1}"),
+                  Map.entry("hi", "{0} से {1} द्वारा पुनरारंभ लंबित है"),
+                  Map.entry("ja-jp", "{0} 以降、{1} による再起動が保留されています"),
+                  Map.entry("pl", "Oczekuje na ponowne uruchomienie od {0} przez {1}"),
+                  Map.entry("pt", "Reinicialização pendente desde {0} por {1}"),
+                  Map.entry(
+                      "tr",
+                      "{0} tarihinden itibaren {1} tarafından yeniden başlatma bekleniyor"),
+                  Map.entry("uk", "Очікує перезавантаження з {0} від {1}"),
+                  Map.entry("zh-cn", "自 {0} 起由 {1} 等待重新启动"),
+                  Map.entry("zh-tw", "自 {0} 起由 {1} 等待重新啟動"))));
 
   @Test
   public void adminConfigCatalogKeys_haveExpectedCount() throws Exception {
