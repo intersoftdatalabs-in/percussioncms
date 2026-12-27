@@ -40,10 +40,10 @@ public class PSTrafficDataHandler extends PSXmlDataHandler implements IPSTraffic
     var trafficResponse = new PSContentTraffic();
     var props = new HashMap<String, Object>();
     props.put("path", request.getPath());
-    props.put("granularity", request.getGranularity());
+    props.put("granularity", request.getGranularity().orElse(null));
     props.put("startDate", request.getStartDate());
     props.put("endDate", request.getEndDate());
-    props.put("trafficRequested", String.valueOf(request.getTrafficRequested()));
+    props.put("trafficRequested", request.getTrafficRequested().map(String::valueOf).orElse(null));
     props.put("usage", request.getUsage());
 
     var response = getData(props);

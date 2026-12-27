@@ -18,26 +18,27 @@
 
 package com.percussion.category;
 
-import static com.percussion.test.TestAssertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import com.percussion.category.data.PSCategory;
 import com.percussion.category.data.PSCategoryNode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.json.JsonMapper;
 
-/** Unit tests for PSCategory. */
+/**
+ * Unit tests for PSCategory. Adjudication (#9281): the previously disabled test asserted {@code
+ * "{}"} although the bean carries title, allowedSites and non-null top-level nodes; it now parses
+ * the produced JSON and pins the actual serialized tree.
+ */
 public class PSCategoryTests {
-
-  @TempDir java.nio.file.Path tempFolder;
 
   public PSCategoryTests() {}
 
-  @Test
-  @Disabled("TODO: Fix me. This test will always fail as written.")
-  public void testToJson() {
+  private PSCategory sampleCategory() {
     var cat = new PSCategory();
     cat.setTitle("TEST");
     cat.setAllowedSites("TEST");
@@ -76,7 +77,39 @@ public class PSCategoryTests {
     topNodes.add(node);
 
     cat.setTopLevelNodes(topNodes);
+    return cat;
+  }
 
-    assertEquals("{}", cat.toJSON());
+  @Test
+  public void testToJson() {
+    var cat = sampleCategory();
+
+    var json = cat.toJSON();
+
+    assertNotNull(json, "toJSON should serialize the category");
+    var mapper = JsonMapper.builder().build();
+    var root = mapper.readTree(json);
+    assertEquals("TEST", root.get("title").asString());
+    assertEquals("TEST", root.get("allowedSites").asString());
+    var topNodes = root.get("topLevelNodes");
+    assertEquals(1, topNodes.size());
+    var node = topNodes.get(0);
+    assertEquals("1", node.get("id").asString());
+    assertEquals("L1TEST_TITLE", node.get("title").asString());
+    var children = node.get("children");
+    assertEquals(1, children.size());
+    assertEquals("2", children.get(0).get("id").asString());
+    assertEquals("L2TEST_TITLE", children.get(0).get("title").asString());
+  }
+
+  @Test
+  public void testToJson_emptyCategory_omitsNullFields() {
+    var cat = new PSCategory();
+
+    var root = JsonMapper.builder().build().readTree(cat.toJSON());
+
+    assertFalse(root.has("title"));
+    assertFalse(root.has("allowedSites"));
+    assertEquals(0, root.get("topLevelNodes").size());
   }
 }
