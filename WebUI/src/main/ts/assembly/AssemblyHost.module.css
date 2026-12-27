@@ -472,6 +472,9 @@
   border: 1px dashed #64748b;
   border-radius: 3px;
   outline: none;
+  /* Select/textarea otherwise paint the browser's light default fill
+     behind the light #f8fafc label (#9218 full-root axe scan). */
+  background: #0f172a;
   color: #f8fafc;
 }
 
