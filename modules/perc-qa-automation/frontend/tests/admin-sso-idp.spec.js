@@ -52,40 +52,65 @@ async function openSsoTab(page) {
   });
 }
 
+async function deleteProviderIfPresent(page, providerId) {
+  // Reuse openSsoTab's auto-waiting assertions (SPA app, admin shell, SSO section)
+  // instead of goto + immediate isVisible(): isVisible() does not wait for the async
+  // SPA/provider-list load, so the old cleanup could silently skip deleting the
+  // enabled QA provider and leave it in persistent CMS config under a green test (#9331).
+  await openSsoTab(page);
+  // The section renders while the provider list is still loading
+  // (sso-idp-loading -> sso-idp-empty/sso-idp-list); wait for that fetch to settle
+  // before deciding whether the row exists. An error/forbidden state renders
+  // neither list nor empty state and must fail cleanup loudly, not pass as
+  // "provider absent".
+  await expect(page.getByTestId("sso-idp-loading")).toHaveCount(0, {
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId("sso-idp-error")).toHaveCount(0, {
+    timeout: 5_000,
+  });
+  await expect(page.getByTestId("sso-idp-forbidden")).toHaveCount(0, {
+    timeout: 5_000,
+  });
+  await expect(
+    page.locator('[data-testid="sso-idp-list"], [data-testid="sso-idp-empty"]'),
+  ).toBeVisible({ timeout: 30_000 });
+
+  const row = page.getByTestId(`sso-idp-row-${providerId}`);
+  // Presence is now stable (list fetch settled above), so an immediate count is
+  // sound here — unlike the previous pre-load isVisible() check.
+  if ((await row.count()) === 0) {
+    return;
+  }
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId(`sso-idp-delete-${providerId}`).click();
+  await expect(
+    page.getByTestId(`sso-idp-delete-prompt-${providerId}`),
+  ).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId(`sso-idp-delete-confirm-${providerId}`).click();
+  // Assert convergence without swallowing failures: a provider that survives
+  // cleanup must fail the test, not leave stray enabled config behind silently.
+  await expect(row).toHaveCount(0, { timeout: 15_000 });
+}
+
 test.describe("Admin SSO Providers (#8978)", () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
   });
 
   test.afterEach(async ({ page }) => {
-    // Self-clean if a failed assertion left the QA provider behind. Cleanup is
-    // best-effort (the test result already carries the real failure), but log
-    // cleanup problems instead of swallowing them silently.
-    await page
-      .goto(ssoTabUrl(), { waitUntil: "domcontentloaded" })
-      .catch((err) => {
-        console.warn(`sso-idp cleanup navigation failed: ${err.message}`);
-      });
+    // Self-clean if a failed assertion left a QA provider behind. Each delete
+    // waits for the provider list to settle and asserts row-count convergence,
+    // so a cleanup failure fails the test instead of silently leaving stray
+    // enabled config behind (#9331). PREVIEW_PROVIDER_ID (#9241) included so the
+    // claim-preview provider is cleaned up too.
     for (const providerId of [
       PROVIDER_ID,
       SAML_PROVIDER_ID,
       ENC_PROVIDER_ID,
       PREVIEW_PROVIDER_ID,
     ]) {
-      const row = page.getByTestId(`sso-idp-row-${providerId}`);
-      const visible = await row.isVisible().catch((err) => {
-        console.warn(`sso-idp cleanup visibility check failed: ${err.message}`);
-        return false;
-      });
-      if (visible) {
-        await page.getByTestId(`sso-idp-delete-${providerId}`).click();
-        await page.getByTestId(`sso-idp-delete-confirm-${providerId}`).click();
-        await expect(row)
-          .toHaveCount(0, { timeout: 15_000 })
-          .catch((err) => {
-            console.warn(`sso-idp cleanup delete did not converge: ${err.message}`);
-          });
-      }
+      await deleteProviderIfPresent(page, providerId);
     }
   });
 
