@@ -20,6 +20,8 @@ package com.percussion.apibridge;
 import com.percussion.rest.sso.ClaimRoleMapping;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
+import com.intsof.percussioncms.auditlog.codes.SsoAuditErrorCodes;
+import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoSamlLoginService;
 import com.percussion.services.auth.sso.PSSsoSamlException;
@@ -1095,6 +1097,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
           throw new PSSsoSamlException(
               ErrorCode.CONFIG_ERROR, "Failed to update CMS roles for SAML user", e);
         }
+        auditRoleSync(cfg, userName, existingRoles, finalRoles, "saml");
       }
     } else {
       if (!Boolean.TRUE.equals(cfg.getJitProvisioningEnabled())) {
@@ -1129,6 +1132,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
             ErrorCode.CONFIG_ERROR, "Failed to provision CMS roles for SAML user", e);
       }
       finalRoles = mappedRoles;
+      auditJitProvisioned(cfg, userName, mappedRoles, "saml");
     }
     if (finalRoles.isEmpty()) {
       throw new PSSsoSamlException(ErrorCode.NO_ROLES, "No CMS role is assigned for this user");
@@ -1138,6 +1142,61 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     // for a subject-proven sign-in, not an email-collision link.
     maybeAutoLink(cfg, subject, userName);
     return new PSSsoSamlLoginResult(userName, finalRoles, subject, sessionIndex);
+  }
+
+  /**
+   * Structured audit for claim-driven role sync (#9238): role names only, never assertion
+   * attributes or tokens. Failures are swallowed so audit problems never fail a sign-in.
+   */
+  private static void auditRoleSync(
+      SsoIdpConfig cfg, String userName, List<String> before, List<String> after, String source) {
+    try {
+      PSSystemAuditLogger.ssoEvent(
+          SsoAuditErrorCodes.ROLE_SYNCED,
+          userName,
+          userName,
+          "provider="
+              + StringUtils.defaultString(cfg == null ? null : cfg.getId()).trim()
+              + " source="
+              + source
+              + " added="
+              + minus(after, before)
+              + " removed="
+              + minus(before, after));
+    } catch (RuntimeException e) {
+      log.debug("SAML role-sync audit emission skipped for {}: {}", userName, e.getMessage());
+    }
+  }
+
+  /** Structured audit for SAML JIT provisioning (#9238); never fails the sign-in. */
+  private static void auditJitProvisioned(
+      SsoIdpConfig cfg, String userName, List<String> roles, String source) {
+    try {
+      PSSystemAuditLogger.ssoEvent(
+          SsoAuditErrorCodes.JIT_PROVISIONED,
+          userName,
+          userName,
+          "provider="
+              + StringUtils.defaultString(cfg == null ? null : cfg.getId()).trim()
+              + " source="
+              + source
+              + " roles="
+              + roles);
+    } catch (RuntimeException e) {
+      log.debug("SAML JIT audit emission skipped for {}: {}", userName, e.getMessage());
+    }
+  }
+
+  private static List<String> minus(List<String> left, List<String> right) {
+    List<String> out = new ArrayList<>();
+    if (left != null) {
+      for (String value : left) {
+        if (right == null || !right.contains(value)) {
+          out.add(value);
+        }
+      }
+    }
+    return out;
   }
 
   private void maybeAutoLink(SsoIdpConfig cfg, String subject, String userName)

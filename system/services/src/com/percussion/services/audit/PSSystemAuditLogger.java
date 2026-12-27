@@ -27,6 +27,8 @@ import com.intsof.percussioncms.auditlog.codes.AuditSubsystemErrorCodes;
 import com.intsof.percussioncms.auditlog.codes.AuthenticationErrorCodes;
 import com.intsof.percussioncms.auditlog.codes.ContentErrorCodes;
 import com.intsof.percussioncms.auditlog.codes.DesignErrorCodes;
+import com.intsof.percussioncms.auditlog.codes.ScimAuditErrorCodes;
+import com.intsof.percussioncms.auditlog.codes.SsoAuditErrorCodes;
 import com.intsof.percussioncms.auditlog.codes.UserManagementErrorCodes;
 import com.intsof.percussioncms.auditlog.codes.WorkflowErrorCodes;
 import jakarta.servlet.http.HttpServletRequest;
@@ -610,6 +612,61 @@ public final class PSSystemAuditLogger {
     AuditContext ctx =
         AuditContext.builder().actor(a).attribute("reason", r).build();
     log(AuditSubsystemErrorCodes.EXPORT_ACCESS_DENIED, ctx, AuditOutcome.FAILURE, a, r);
+  }
+
+  /**
+   * SSO administration / provisioning event (#9238): IdP config lifecycle, secret rotation,
+   * account linking, JIT provisioning, and claim-driven role sync.
+   *
+   * <p>{@code actor} is the Admin who changed configuration, or the CMS user account for
+   * link/JIT/role-sync events (blank → {@code "unknown"}). {@code target} is the provider id or
+   * CMS user name. {@code detail} must be a redacted summary only — never a client secret,
+   * signing private key, certificate, token, or SAML assertion.
+   *
+   * @param code one of {@link SsoAuditErrorCodes}
+   * @param actor authenticated operator or affected account; blank becomes {@code "unknown"}
+   * @param target provider id or CMS user name; may be blank
+   * @param detail redacted summary (flags/role names only); may be blank
+   */
+  public static void ssoEvent(SsoAuditErrorCodes code, String actor, String target, String detail) {
+    if (code == null) {
+      return;
+    }
+    String a = blankToUnknown(actor);
+    String t = nullToEmpty(target);
+    String d = nullToEmpty(detail);
+    AuditOutcome o = code.defaultOutcome() != null ? code.defaultOutcome() : AuditOutcome.SUCCESS;
+    AuditContext ctx =
+        AuditContext.builder().actor(a).target(t).attribute("detail", d).build();
+    log(code, ctx, o, a, t, d);
+  }
+
+  /**
+   * SCIM administration / provisioning event (#9238): enable/disable, bearer-token lifecycle,
+   * and IdP-driven user/group mutations.
+   *
+   * <p>{@code actor} is the Admin for configuration/token events, or {@code "scim"} for
+   * bearer-authenticated provisioning mutations (blank → {@code "unknown"}). {@code target} is
+   * the CMS user name, role (group) name, or {@code "scim"} for service-level events. {@code
+   * detail} must be a redacted summary only — never a bearer token, token hash, or password.
+   *
+   * @param code one of {@link ScimAuditErrorCodes}
+   * @param actor authenticated operator or integration identity; blank becomes {@code "unknown"}
+   * @param target user/group name or service label; may be blank
+   * @param detail redacted summary (flags/role names/counts only); may be blank
+   */
+  public static void scimEvent(
+      ScimAuditErrorCodes code, String actor, String target, String detail) {
+    if (code == null) {
+      return;
+    }
+    String a = blankToUnknown(actor);
+    String t = nullToEmpty(target);
+    String d = nullToEmpty(detail);
+    AuditOutcome o = code.defaultOutcome() != null ? code.defaultOutcome() : AuditOutcome.SUCCESS;
+    AuditContext ctx =
+        AuditContext.builder().actor(a).target(t).attribute("detail", d).build();
+    log(code, ctx, o, a, t, d);
   }
 
   private static String blankToUnknown(String actor) {

@@ -54,6 +54,30 @@ const EMPTY_FILTERS: AuditLogFilterDraft = {
 };
 
 /**
+ * Quick filter presets (#9238): SSO and SCIM administration/provisioning events live under
+ * dedicated {@code SSO}/{@code SCIM} audit modules, so a preset is a module filter that also
+ * clears any event-type text left over from a previous module.
+ */
+export const AUDIT_LOG_PRESETS = [
+  { id: "sso", module: "SSO" },
+  { id: "scim", module: "SCIM" },
+] as const;
+
+export type AuditLogPresetId = (typeof AUDIT_LOG_PRESETS)[number]["id"];
+
+/** Draft produced by a preset click: preset module, event type cleared, other fields kept. */
+export function applyAuditLogPreset(
+  draft: AuditLogFilterDraft,
+  presetId: AuditLogPresetId,
+): AuditLogFilterDraft {
+  const preset = AUDIT_LOG_PRESETS.find((p) => p.id === presetId);
+  if (!preset) {
+    return { ...draft };
+  }
+  return { ...draft, module: preset.module, eventType: "" };
+}
+
+/**
  * Format an audit eventTime for the table. Always returns a string so Jackson
  * Instant objects cannot become a React child (RouteErrorBoundary).
  */
@@ -314,6 +338,16 @@ export const SecurityAuditLogViewer: React.FC = () => {
     setExportError(null);
   };
 
+  /** One-click SSO/SCIM preset (#9238): updates the draft inputs and applies immediately. */
+  const onApplyPreset = (presetId: AuditLogPresetId): void => {
+    const next = applyAuditLogPreset(draft, presetId);
+    setDraft(next);
+    setApplied(next);
+    setOffset(0);
+    setSelectedId(null);
+    setExportError(null);
+  };
+
   /**
    * Download the current filtered result set as CSV or JSON (#8208).
    * Preserves the applied (not draft) filters; the list endpoint's paging
@@ -376,6 +410,51 @@ export const SecurityAuditLogViewer: React.FC = () => {
           {message(ADMIN_MSG.AUDIT_DESCRIPTION)}
         </p>
       </header>
+
+      <div
+        role="group"
+        aria-label={message(ADMIN_MSG.AUDIT_PRESETS_LABEL)}
+        data-testid="audit-log-presets"
+        style={{
+          display: "flex",
+          gap: 8,
+          alignItems: "center",
+          flexWrap: "wrap",
+          marginBottom: 12,
+        }}
+      >
+        <span style={labelStyle}>{message(ADMIN_MSG.AUDIT_PRESETS_LABEL)}</span>
+        <button
+          type="button"
+          onClick={() => onApplyPreset("sso")}
+          data-testid="audit-preset-sso"
+          style={{
+            padding: "6px 12px",
+            background: "#fff",
+            color: "#334155",
+            border: "1px solid #cbd5e1",
+            borderRadius: 4,
+            cursor: "pointer",
+          }}
+        >
+          {message(ADMIN_MSG.AUDIT_PRESET_SSO)}
+        </button>
+        <button
+          type="button"
+          onClick={() => onApplyPreset("scim")}
+          data-testid="audit-preset-scim"
+          style={{
+            padding: "6px 12px",
+            background: "#fff",
+            color: "#334155",
+            border: "1px solid #cbd5e1",
+            borderRadius: 4,
+            cursor: "pointer",
+          }}
+        >
+          {message(ADMIN_MSG.AUDIT_PRESET_SCIM)}
+        </button>
+      </div>
 
       <form
         data-testid="audit-log-filters"

@@ -34,7 +34,9 @@ public enum AuditModule {
   DESN("DESN", "Design objects"),
   SEC("SEC", "Security"),
   CFG("CFG", "Configuration"),
-  AUDIT("AUDIT", "Audit subsystem");
+  AUDIT("AUDIT", "Audit subsystem"),
+  SSO("SSO", "Single sign-on"),
+  SCIM("SCIM", "SCIM provisioning");
 
   private final String code;
   private final String displayName;

@@ -168,6 +168,16 @@ Authenticated users query and manage TOTP, passkeys, and recovery codes through:
 
 Authentication and MFA security events record structured entries under `AuthenticationErrorCodes` (`1005`–`1016`, including MFA challenge success/failure, lockouts, factor enrollment/removal, recovery code consumption/regeneration, policy blocks, password resets, admin break-glass recoveries, and session version invalidations). `AuditRedactor` automatically scrubs `otpauth://` URIs, Base32 shared secrets, recovery codes, and verification query parameters before writing audit logs.
 
+### SSO and SCIM audit events
+
+SSO configuration, account linking, just-in-time provisioning, and SCIM provisioning mutations also write structured audit entries, under the dedicated **`SSO`** and **`SCIM`** audit modules. Review them in **Admin → System Tools → Security Audit Log** using the **SSO events** and **SCIM events** quick-filter presets, or by filtering on the module code directly.
+
+- **SSO (`SSO-2001`–`SSO-2008`):** identity provider **created / updated / deleted** (including SAML metadata import/refresh), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded), **JIT provisioned** (a new CMS account created at first sign-in), and **role sync** (claim-driven role changes for an existing account, with added/removed role names). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, and JIT flag in the redacted detail.
+- **SCIM admin (`SCIM-3001`–`SCIM-3004`):** provisioning **enabled / disabled** and bearer token **generated / revoked**. Token events record only the issuance timestamp or whether a token was present — never the token or its stored hash.
+- **SCIM provisioning (`SCIM-3101`–`SCIM-3203`):** user **created / updated (including deactivation) / deleted** and group **created / membership-synchronized / deleted**, attributed to the `scim` integration identity. Details carry active flags, role names, member counts, and whether an external ID was present — never passwords, bearer tokens, or external ID values.
+
+Raw secrets, bearer tokens, token hashes, private keys, certificates, SAML assertions, ID tokens, claim values, and user passwords never appear in audit records. The audit redactor additionally scrubs credential-like patterns from every field before an entry is written to `server.log` or the durable audit store.
+
 ## Password policy and constant-time verification
 
 Percussion CMS enforces a shared password policy across internal user creation, admin password updates, self-service password changes (**My profile → Security**), and password reset (`/auth/reset-password`):

@@ -16,6 +16,7 @@
 
 package com.percussion.apibridge;
 
+import com.intsof.percussioncms.auditlog.codes.ScimAuditErrorCodes;
 import com.percussion.role.data.PSRole;
 import com.percussion.rest.scim.IScimProvisioningAdaptor;
 import com.percussion.rest.scim.ScimDiscovery;
@@ -33,6 +34,7 @@ import com.percussion.rest.scim.ScimUserListResponse;
 import com.percussion.role.service.impl.PSRoleService;
 import com.percussion.security.PSThreadRequestUtils;
 import com.percussion.server.PSServer;
+import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.IPSAuthSecurityDao;
 import com.percussion.services.auth.PSAuthServiceLocator;
 import com.percussion.utils.request.PSRequestInfo;
@@ -277,6 +279,15 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     }
     recordUserMetadataQuietly(created.getName(), body.getExternalId());
     touchGroupMetadataQuietly(roles);
+    auditScim(
+        ScimAuditErrorCodes.USER_CREATED,
+        created.getName(),
+        "active="
+            + !Boolean.FALSE.equals(body.getActive())
+            + " roles="
+            + roles
+            + " externalIdPresent="
+            + StringUtils.isNotBlank(body.getExternalId()));
     return toScimUser(created);
   }
 
@@ -311,6 +322,15 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       }
       recordUserMetadataQuietly(existing.getName(), safeBody.getExternalId());
       touchGroupMetadataQuietly(changedRoleNames(previousRoles, roles));
+      auditScim(
+          ScimAuditErrorCodes.USER_UPDATED,
+          existing.getName(),
+          "active="
+              + !Boolean.FALSE.equals(safeBody.getActive())
+              + " roles="
+              + roles
+              + " externalIdPresent="
+              + StringUtils.isNotBlank(safeBody.getExternalId()));
       return toScimUser(loadUser(existing.getName()));
     }
   }
@@ -375,6 +395,10 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       clearDeactivationQuietly(existing.getName());
       removeUserMetadataQuietly(existing.getName());
       touchGroupMetadataQuietly(previousRoles);
+      auditScim(
+          ScimAuditErrorCodes.USER_DELETED,
+          existing.getName(),
+          "previousRoles=" + previousRoles);
     }
   }
 
@@ -415,8 +439,11 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     } catch (PSDataServiceException e) {
       throw ScimException.invalidValue("Unable to create group: " + rootMessage(e));
     }
-    syncMembers(name, memberValues(body.getMembers()));
+    List<String> members = memberValues(body.getMembers());
+    syncMembers(name, members);
     recordGroupMetadataQuietly(name, body.getExternalId());
+    auditScim(
+        ScimAuditErrorCodes.GROUP_CREATED, name, "members=" + members.size());
     return toScimGroup(name);
   }
 
@@ -430,8 +457,11 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
           && !role.equalsIgnoreCase(body.getDisplayName().trim())) {
         throw ScimException.invalidValue("displayName in body must match the path id (roles cannot be renamed)");
       }
-      syncMembers(role, body == null ? List.of() : memberValues(body.getMembers()));
+      List<String> members = body == null ? List.of() : memberValues(body.getMembers());
+      syncMembers(role, members);
       recordGroupMetadataQuietly(role, body == null ? null : body.getExternalId());
+      auditScim(
+          ScimAuditErrorCodes.GROUP_UPDATED, role, "members=" + members.size());
       return toScimGroup(role);
     }
   }
@@ -473,6 +503,8 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       }
       syncMembers(role, new ArrayList<>(members));
       recordGroupMetadataQuietly(role, externalId);
+      auditScim(
+          ScimAuditErrorCodes.GROUP_UPDATED, role, "members=" + members.size());
       return toScimGroup(role);
     }
   }
@@ -494,6 +526,26 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       }
       touchUserMetadataQuietly(memberValues(current.getMembers()));
       removeGroupMetadataQuietly(role);
+      auditScim(
+          ScimAuditErrorCodes.GROUP_DELETED,
+          role,
+          "members=" + memberValues(current.getMembers()).size());
+    }
+  }
+
+  /** Integration actor recorded for bearer-authenticated SCIM provisioning mutations (#9238). */
+  private static final String SCIM_ACTOR = "scim";
+
+  /**
+   * Emits a structured SCIM provisioning audit event (#9238) attributed to the {@code scim}
+   * integration identity; {@code detail} must stay redacted (no tokens/passwords). Failures are
+   * swallowed (debug-logged) so audit problems never fail the provisioning mutation.
+   */
+  private static void auditScim(ScimAuditErrorCodes code, String target, String detail) {
+    try {
+      PSSystemAuditLogger.scimEvent(code, SCIM_ACTOR, target, detail);
+    } catch (RuntimeException e) {
+      log.debug("SCIM audit emission skipped for {}: {}", code, e.getMessage());
     }
   }
 

@@ -28,6 +28,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.intsof.percussioncms.auditlog.AuditRecord;
+import com.intsof.percussioncms.auditlog.DefaultAuditLogService;
+import com.intsof.percussioncms.auditlog.spi.ConcurrentMemoryAuditLogRepository;
 import com.percussion.rest.scim.ScimEmail;
 import com.percussion.rest.scim.ScimEtag;
 import com.percussion.rest.scim.ScimException;
@@ -59,6 +62,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -81,6 +85,24 @@ class ScimProvisioningAdaptorTest {
 
   private ScimConfigStore store;
   private ScimProvisioningAdaptor adaptor;
+  private ConcurrentMemoryAuditLogRepository auditRepo;
+
+  @BeforeEach
+  void setUpAuditCapture() {
+    auditRepo = new ConcurrentMemoryAuditLogRepository();
+    DefaultAuditLogService.Holder.set(DefaultAuditLogService.create(auditRepo));
+  }
+
+  @AfterEach
+  void resetAuditHolder() {
+    DefaultAuditLogService.Holder.resetToDefault();
+  }
+
+  private List<AuditRecord> recordsWithCode(String qualifiedCode) {
+    return auditRepo.findAll().stream()
+        .filter(r -> qualifiedCode.equals(r.code().qualifiedCode()))
+        .toList();
+  }
 
   @BeforeEach
   void setUp() throws Exception {
@@ -1116,6 +1138,66 @@ class ScimProvisioningAdaptorTest {
       releaseFirstUpdate.countDown();
       pool.shutdownNow();
     }
+  }
+
+  @Test
+  void userLifecycleMutationsEmitScimAuditEventsWithoutPassword() {
+    ScimUser body = userBody("carol", "carol@example.com");
+    body.setPassword("scim-password-9238-secret");
+    adaptor.createUser(body);
+
+    List<AuditRecord> created = recordsWithCode("SCIM-3101");
+    assertEquals(1, created.size());
+    assertEquals("scim", created.get(0).actor().orElseThrow());
+    assertEquals("carol", created.get(0).target().orElseThrow());
+    assertTrue(created.get(0).attributes().get("detail").contains("active=true"));
+    assertTrue(created.get(0).attributes().get("detail").contains("Editors"));
+
+    ScimUser replacement = userBody("carol", "carol2@example.com");
+    replacement.setActive(Boolean.FALSE);
+    adaptor.replaceUser("carol", replacement);
+
+    List<AuditRecord> updated = recordsWithCode("SCIM-3102");
+    assertEquals(1, updated.size());
+    assertEquals("carol", updated.get(0).target().orElseThrow());
+    assertTrue(updated.get(0).attributes().get("detail").contains("active=false"));
+
+    adaptor.deleteUser("carol", null);
+    assertEquals(1, recordsWithCode("SCIM-3103").size());
+    assertEquals("carol", recordsWithCode("SCIM-3103").get(0).target().orElseThrow());
+
+    for (AuditRecord record : auditRepo.findAll()) {
+      String text = record.formattedLine() + record.logMessage() + record.attributes();
+      assertFalse(text.contains("scim-password-9238-secret"), "password must never be audited");
+      assertFalse(text.contains("good-token"), "bearer token must never be audited");
+    }
+  }
+
+  @Test
+  void groupLifecycleMutationsEmitScimAuditEvents() {
+    ScimGroup alpha = new ScimGroup();
+    alpha.setDisplayName("AuditTeam");
+    alpha.setMembers(List.of(new ScimGroupRef("alice")));
+    adaptor.createGroup(alpha);
+
+    List<AuditRecord> created = recordsWithCode("SCIM-3201");
+    assertEquals(1, created.size());
+    assertEquals("scim", created.get(0).actor().orElseThrow());
+    assertEquals("AuditTeam", created.get(0).target().orElseThrow());
+    assertTrue(created.get(0).attributes().get("detail").contains("members=1"));
+
+    ScimGroup replacement = new ScimGroup();
+    replacement.setDisplayName("AuditTeam");
+    replacement.setMembers(List.of(new ScimGroupRef("alice"), new ScimGroupRef("bob")));
+    adaptor.replaceGroup("AuditTeam", replacement, null);
+
+    List<AuditRecord> updated = recordsWithCode("SCIM-3202");
+    assertEquals(1, updated.size());
+    assertTrue(updated.get(0).attributes().get("detail").contains("members=2"));
+
+    adaptor.deleteGroup("AuditTeam", null);
+    assertEquals(1, recordsWithCode("SCIM-3203").size());
+    assertEquals("AuditTeam", recordsWithCode("SCIM-3203").get(0).target().orElseThrow());
   }
 
   private static ScimUser userBody(String name, String email) {

@@ -13,9 +13,11 @@
 
 package com.percussion.apibridge;
 
+import com.intsof.percussioncms.auditlog.codes.ScimAuditErrorCodes;
 import com.percussion.rest.scim.IScimAdminAdaptor;
 import com.percussion.rest.scim.ScimAdminConfig;
 import com.percussion.rest.scim.ScimTokenResult;
+import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.system.utils.PSSiteManageBean;
 import com.percussion.user.data.PSCurrentUser;
@@ -111,6 +113,10 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
             current.previousTokenExpiresAt());
     store.save(next);
     log.info("SCIM provisioning {} by Admin", enabled ? "enabled" : "disabled");
+    auditScim(
+        enabled ? ScimAuditErrorCodes.ENABLED : ScimAuditErrorCodes.DISABLED,
+        "scim",
+        "enabled=" + enabled);
     return toWire(next);
   }
 
@@ -157,6 +163,8 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
         "SCIM bearer token generated/rotated by Admin (expiry={}, overlapUntil={})",
         expiresAt,
         previousExpiresAt);
+    // Structured audit (#9238): never the token or its hash — only the issuance timestamp.
+    auditScim(ScimAuditErrorCodes.TOKEN_GENERATED, "scim", "tokenCreatedAt=" + createdAt);
     return new ScimTokenResult(token, createdAt, expiresAt, previousExpiresAt);
   }
 
@@ -180,6 +188,10 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
     ScimConfigStore.Config current = store.load();
     store.save(new ScimConfigStore.Config(current.enabled(), null, null, null, null, null));
     log.info("SCIM bearer token revoked by Admin");
+    auditScim(
+        ScimAuditErrorCodes.TOKEN_REVOKED,
+        "scim",
+        "tokenPresent=" + (current.tokenHashHex() != null && !current.tokenHashHex().isBlank()));
   }
 
   @Override
@@ -221,6 +233,34 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   private void requireAdmin() {
     if (!adminChecker.getAsBoolean()) {
       throw new WebApplicationException(ADMIN_REQUIRED, 403);
+    }
+  }
+
+  /** Current CMS user name for audit attribution; {@code "unknown"} when unavailable (#9238). */
+  private String resolveActor() {
+    if (userService == null) {
+      return "unknown";
+    }
+    try {
+      PSCurrentUser current = userService.getCurrentUser();
+      if (current != null && StringUtils.isNotBlank(current.getName())) {
+        return current.getName().trim();
+      }
+    } catch (Exception e) {
+      log.debug("Unable to resolve current user for SCIM audit: {}", e.getMessage());
+    }
+    return "unknown";
+  }
+
+  /**
+   * Emits a structured SCIM audit event (#9238). Failures are swallowed (debug-logged) so an
+   * audit sink problem never fails the configuration mutation itself.
+   */
+  private void auditScim(ScimAuditErrorCodes code, String target, String detail) {
+    try {
+      PSSystemAuditLogger.scimEvent(code, resolveActor(), target, detail);
+    } catch (RuntimeException e) {
+      log.debug("SCIM audit emission skipped for {}: {}", code, e.getMessage());
     }
   }
 

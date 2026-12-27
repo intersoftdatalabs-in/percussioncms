@@ -60,6 +60,10 @@ import javax.xml.crypto.dsig.dom.DOMValidateContext;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
+import com.intsof.percussioncms.auditlog.AuditRecord;
+import com.intsof.percussioncms.auditlog.DefaultAuditLogService;
+import com.intsof.percussioncms.auditlog.spi.ConcurrentMemoryAuditLogRepository;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -538,6 +542,25 @@ class SsoSamlLoginServiceTest {
     assertEquals("New User", directory.displayNames.get("newuser"));
   }
 
+  private ConcurrentMemoryAuditLogRepository auditRepo;
+
+  @BeforeEach
+  void setUpAuditCapture() {
+    auditRepo = new ConcurrentMemoryAuditLogRepository();
+    DefaultAuditLogService.Holder.set(DefaultAuditLogService.create(auditRepo));
+  }
+
+  @AfterEach
+  void resetAuditHolder() {
+    DefaultAuditLogService.Holder.resetToDefault();
+  }
+
+  private List<AuditRecord> recordsWithCode(String qualifiedCode) {
+    return auditRepo.findAll().stream()
+        .filter(r -> qualifiedCode.equals(r.code().qualifiedCode()))
+        .toList();
+  }
+
   @Test
   void preProvisionedUserKeepsExistingRolesAndGainsMappedRoles() throws Exception {
     configure(false, List.of(new ClaimRoleMapping("groups", null, "Editor")));
@@ -551,6 +574,49 @@ class SsoSamlLoginServiceTest {
     assertEquals(List.of("Viewer", "Editor"), result.roles());
     assertEquals(List.of("Viewer", "Editor"), directory.rolesForUser("alice"));
     assertNull(directory.emails.get("alice"), "existing accounts keep their stored profile");
+  }
+
+  @Test
+  void jitProvisioningEmitsSsoAuditEventWithoutAssertionData() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "editor")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "newuser";
+    spec.attributes.put("email", List.of("newuser@example.com"));
+    spec.attributes.put("groups", List.of("other", "cms-editors"));
+
+    complete(sign(spec));
+
+    List<AuditRecord> jit = recordsWithCode("SSO-2007");
+    assertEquals(1, jit.size());
+    assertEquals("newuser", jit.get(0).target().orElseThrow());
+    String detail = jit.get(0).attributes().get("detail");
+    assertTrue(detail.contains("provider=corp"));
+    assertTrue(detail.contains("source=saml"));
+    assertTrue(detail.contains("Editor"));
+    for (AuditRecord record : auditRepo.findAll()) {
+      String text = record.formattedLine() + record.logMessage() + record.attributes();
+      assertFalse(text.contains("newuser@example.com"), "claim values must never be audited");
+      assertFalse(text.contains("MIICert"), "certificate material must never be audited");
+    }
+  }
+
+  @Test
+  void claimDrivenRoleSyncEmitsSsoAuditEvent() throws Exception {
+    configure(false, List.of(new ClaimRoleMapping("groups", null, "Editor")));
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Viewer")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.attributes.put("groups", List.of("any-team"));
+
+    complete(sign(spec));
+
+    List<AuditRecord> synced = recordsWithCode("SSO-2008");
+    assertEquals(1, synced.size());
+    assertEquals("alice", synced.get(0).target().orElseThrow());
+    String detail = synced.get(0).attributes().get("detail");
+    assertTrue(detail.contains("source=saml"));
+    assertTrue(detail.contains("added=[Editor]"), detail);
+    assertTrue(detail.contains("removed=[]"), detail);
+    assertTrue(recordsWithCode("SSO-2007").isEmpty(), "pre-provisioned user is not JIT");
   }
 
   @Test

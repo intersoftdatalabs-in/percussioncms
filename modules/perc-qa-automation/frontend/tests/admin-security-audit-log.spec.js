@@ -103,6 +103,45 @@ test.describe("Admin Security Audit Log @security-audit-log @admin", () => {
     });
   });
 
+  test("SSO and SCIM quick-filter presets set the module filter (#9238)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => {
+      consoleErrors.push(String(err));
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    await loginAsAdmin(page);
+    await openSecurityAuditLog(page);
+
+    await expect(page.getByTestId("audit-log-presets")).toBeVisible();
+    await expect(page.getByTestId("audit-preset-sso")).toBeVisible();
+    await expect(page.getByTestId("audit-preset-scim")).toBeVisible();
+
+    // Stale event-type text from manual filtering must not survive a preset click.
+    await page.getByTestId("audit-filter-event-type").fill("CONFIG_CHANGE");
+
+    await page.getByTestId("audit-preset-sso").click();
+    await expect(page.getByTestId("audit-filter-module")).toHaveValue("SSO");
+    await expect(page.getByTestId("audit-filter-event-type")).toHaveValue("");
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId("audit-log-error")).toHaveCount(0);
+    await expect(page.getByTestId("audit-log-table")).toBeVisible();
+
+    await page.getByTestId("audit-preset-scim").click();
+    await expect(page.getByTestId("audit-filter-module")).toHaveValue("SCIM");
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId("audit-log-error")).toHaveCount(0);
+    await expect(page.getByTestId("audit-log-table")).toBeVisible();
+
+    expect(consoleErrors).toEqual([]);
+  });
+
   test("non-Admin is denied Admin tools (redirect away from shell)", async ({
     page,
   }) => {
