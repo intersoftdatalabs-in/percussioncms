@@ -1223,6 +1223,27 @@ describe("pageTemplateLayoutModel region column-span resize (#9245)", () => {
     expect(regionColumnSpan(content!)).toBeNull();
     expect(content?.startTag).toBe('<div class="" id="content">');
     expect(content?.cssClass).toBe("content-class");
+    // Clearing also drops a legacy inline width, so "full width" is not
+    // reported while the saved page stays pinned at the inline width.
+    const legacy = {
+      ...createDefaultRegion("probe"),
+      startTag:
+        '<div style="height:240px;width:640px;" class="perc-region hspan_8" id="x">',
+    };
+    const legacyCleared = removeRegionColumnSpan(
+      {
+        ...layout,
+        rootRegion: {
+          ...layout.rootRegion,
+          children: [{ kind: "region" as const, region: legacy }],
+        },
+      },
+      [0],
+    );
+    const legacyChild = legacyCleared.rootRegion.children[0];
+    expect(legacyChild?.kind === "region" ? legacyChild.region.startTag : "").toBe(
+      '<div style="height:240px;" class="perc-region" id="x">',
+    );
     // Already token-less and root are same-reference no-ops.
     expect(removeRegionColumnSpan(cleared, [1, 0])).toBe(cleared);
     expect(removeRegionColumnSpan(spanned, [])).toBe(spanned);

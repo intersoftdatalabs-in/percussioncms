@@ -300,6 +300,11 @@ describe("LayoutCanvas region resize (#9245)", () => {
     expect(
       screen.getByTestId("design-layout-canvas-resize-value-0").textContent,
     ).toBe("9/12");
+    // Preview tracks the pointer in pixels from the captured starting
+    // size (0px in jsdom + 24px delta), with no rescale jump at drag start.
+    expect(
+      screen.getByTestId("design-layout-canvas-region-0").style.width,
+    ).toBe("24px");
     expect(onResizeRegion).not.toHaveBeenCalled();
     fireEvent.pointerUp(slider, { clientX: 124, pointerId: 1 });
     expect(onResizeRegion).toHaveBeenCalledTimes(1);

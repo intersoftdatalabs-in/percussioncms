@@ -462,23 +462,30 @@ export function withRegionColumnSpan(
 }
 
 /**
- * Return {@code region} with its column-span class token removed (the
- * token-less full-width state), preserving every other class token and
- * attribute. Regions with no span token — or no div/class at all — are
- * returned unchanged (same reference).
+ * Return {@code region} in the token-less full-width state: the span class
+ * token is removed (every other class token preserved) AND any inline
+ * {@code width:} declaration is dropped — the same cleanup numeric resizes
+ * apply — so "full width" never reports 12 columns while a legacy inline
+ * width still pins the rendered page. Regions with neither a span token
+ * nor an inline width are returned unchanged (same reference).
  */
 export function withoutRegionColumnSpan(region: LayoutRegion): LayoutRegion {
   const startTag = region.startTag ?? "";
   const div = firstDivTag(startTag);
   if (!div) return region;
   const cls = classAttribute(div.tag);
-  if (!cls) return region;
-  const tokens = cls.value.split(/\s+/).filter((token) => token !== "");
-  const kept = tokens.filter(
-    (token) => !REGION_COLUMN_SPAN_TOKEN_RE.test(token),
-  );
-  if (kept.length === tokens.length) return region;
-  const orientedTag = withAttributeValue(div.tag, cls, kept.join(" "));
+  let orientedTag = div.tag;
+  if (cls) {
+    const tokens = cls.value.split(/\s+/).filter((token) => token !== "");
+    const kept = tokens.filter(
+      (token) => !REGION_COLUMN_SPAN_TOKEN_RE.test(token),
+    );
+    if (kept.length !== tokens.length) {
+      orientedTag = withAttributeValue(div.tag, cls, kept.join(" "));
+    }
+  }
+  orientedTag = withoutInlineWidth(orientedTag);
+  if (orientedTag === div.tag) return region;
   return {
     ...region,
     startTag:

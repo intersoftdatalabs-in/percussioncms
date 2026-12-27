@@ -120,7 +120,11 @@ interface ResizeDragState {
   readonly path: readonly number[];
   readonly startX: number;
   readonly startSpan: number;
+  /** Rendered box width (px) captured at drag start, before any preview. */
   readonly boxWidth: number;
+  /** Containing-block width (px) captured at drag start (preview clamp). */
+  readonly parentWidth: number;
+  deltaPx: number;
   span: number;
 }
 
@@ -258,6 +262,21 @@ export function LayoutCanvas({
     const displaySpan = inResizeDrag
       ? resizeDrag.span
       : (savedSpan ?? MAX_REGION_COLUMN_SPAN);
+    // Drag preview geometry (#9245): the box tracks the pointer in pixels
+    // from its captured starting size, so starting a drag never rescales
+    // the box (nested boxes rest at automatic width) and the grip moves
+    // at exactly the pointer's rate.
+    const dragPreviewWidthPx = inResizeDrag
+      ? Math.max(
+          0,
+          Math.min(
+            resizeDrag.parentWidth > 0
+              ? resizeDrag.parentWidth
+              : Number.POSITIVE_INFINITY,
+            resizeDrag.boxWidth + resizeDrag.deltaPx,
+          ),
+        )
+      : null;
 
     return (
       <div key={key} style={{ marginBottom: 8 }}>
@@ -300,16 +319,18 @@ export function LayoutCanvas({
             position: "relative",
             boxSizing: "border-box",
             // Visual column indicator: the TOP-LEVEL box occupies
-            // displaySpan/12 of the canvas, and any box shows that fraction
-            // of its parent while its own drag is in flight. Nested boxes
-            // keep block width at rest — theme hspan widths are absolute
-            // (80px/column), so compounding percentages down the tree would
-            // misrepresent both settled and published nested widths; the
-            // span chip carries the nested value instead.
+            // displaySpan/12 of the canvas at rest. Nested boxes keep block
+            // width at rest — theme hspan widths are absolute (80px/column),
+            // so compounding percentages down the tree would misrepresent
+            // both settled and published nested widths; the span chip
+            // carries the nested value instead. During a drag the preview
+            // tracks the pointer in pixels (see dragPreviewWidthPx).
             width:
-              inResizeDrag || (path.length === 1 && savedSpan !== null)
-                ? `${(displaySpan / MAX_REGION_COLUMN_SPAN) * 100}%`
-                : undefined,
+              dragPreviewWidthPx !== null
+                ? `${dragPreviewWidthPx}px`
+                : path.length === 1 && savedSpan !== null
+                  ? `${(displaySpan / MAX_REGION_COLUMN_SPAN) * 100}%`
+                  : undefined,
             border: `1px solid ${
               selected ? catalogColors.accent : catalogColors.softBorder
             }`,
@@ -584,9 +605,11 @@ export function LayoutCanvas({
               event.preventDefault();
               event.stopPropagation();
               onSelectRegion(region.regionId);
-              const boxWidth =
-                event.currentTarget.parentElement?.getBoundingClientRect()
-                  .width ?? 0;
+              const box =
+                event.currentTarget.parentElement ?? event.currentTarget;
+              const boxWidth = box.getBoundingClientRect().width;
+              const parentWidth =
+                box.parentElement?.getBoundingClientRect().width ?? 0;
               try {
                 event.currentTarget.setPointerCapture?.(event.pointerId);
               } catch {
@@ -599,6 +622,8 @@ export function LayoutCanvas({
                 startX: event.clientX,
                 startSpan: displaySpan,
                 boxWidth,
+                parentWidth,
+                deltaPx: 0,
                 span: displaySpan,
               });
             }}
@@ -610,6 +635,7 @@ export function LayoutCanvas({
                 prev && prev.pathKey === key
                   ? {
                       ...prev,
+                      deltaPx: event.clientX - prev.startX,
                       span: columnSpanForResizeDrag(
                         prev.startSpan,
                         event.clientX - prev.startX,
