@@ -68,6 +68,7 @@ import {
   redoLayoutHistory,
   regionCanvasSelection,
   regionColumnSpan,
+  removeRegionColumnSpan,
   resizeRegion,
   removeRegion,
   removeWidget,
@@ -1369,7 +1370,15 @@ export function PageTemplateLayoutEditor({
                       value={regionColumnSpan(region) ?? ""}
                       disabled={disabled}
                       onChange={(e) => {
-                        if (!e.target.value) return;
+                        // Empty value = Full width (no span): remove the
+                        // token through the same undoable patch path, so
+                        // users can always return to the token-less state.
+                        if (!e.target.value) {
+                          patchLayout((current) =>
+                            removeRegionColumnSpan(current, row.path),
+                          );
+                          return;
+                        }
                         const nextSpan = Number(e.target.value);
                         patchLayout((current) =>
                           resizeRegion(current, row.path, nextSpan),

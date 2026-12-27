@@ -1141,6 +1141,17 @@ describe("PageTemplateLayoutEditor drag-and-drop, palette & drawer (#8964)", () 
       expect(spanSelect.value).toBe("4");
     });
 
+    // Full width (no span) removes the token again (undoable reset);
+    // re-choosing 4 restores it for the save assertion below.
+    fireEvent.change(spanSelect, { target: { value: "" } });
+    await waitFor(() => {
+      expect(spanSelect.value).toBe("");
+    });
+    fireEvent.change(spanSelect, { target: { value: "4" } });
+    await waitFor(() => {
+      expect(spanSelect.value).toBe("4");
+    });
+
     fireEvent.click(screen.getByTestId("design-layout-save"));
     await waitFor(() => {
       expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);

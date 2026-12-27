@@ -232,8 +232,8 @@ export function nextRegionId(root: LayoutRegion): string {
 export const MIN_REGION_COLUMN_SPAN = 1;
 export const MAX_REGION_COLUMN_SPAN = 12;
 
-const REGION_COLUMN_SPAN_RE = /\bhspan_(\d+)\b/;
-const REGION_COLUMN_SPAN_TOKEN_RE = /\bhspan_\d+\b/;
+const REGION_COLUMN_SPAN_TOKEN_RE = /^hspan_(\d+)$/;
+const REGION_COLUMN_SPAN_TOKEN_IN_VALUE_RE = /(^|\s)hspan_\d+(?=\s|$)/;
 
 /** Clamp {@code span} to a whole column count in {@code [1, 12]}. */
 export function clampRegionColumnSpan(span: number): number {
@@ -244,32 +244,64 @@ export function clampRegionColumnSpan(span: number): number {
   );
 }
 
+/** The first {@code <div ...>} tag slice of a startTag, or {@code null}. */
+function firstDivTag(
+  startTag: string,
+): { readonly start: number; readonly end: number; readonly tag: string } | null {
+  const start = startTag.search(/<div\b/i);
+  if (start < 0) return null;
+  const end = startTag.indexOf(">", start);
+  if (end < 0) return null;
+  return { start, end, tag: startTag.slice(start, end + 1) };
+}
+
+/** The {@code class} attribute match (either quote style) within one tag. */
+function classAttribute(
+  tag: string,
+): { readonly match: RegExpExecArray; readonly value: string } | null {
+  const match = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(tag);
+  if (!match) return null;
+  return { match, value: match[1] ?? match[2] ?? "" };
+}
+
 /**
  * The region's current valid {@code hspan_N} column span, or {@code null}
  * when its startTag carries no valid token (absent, or out of range such as
  * {@code hspan_0}/{@code hspan_16} in legacy markup) — both render full
- * width until a resize writes a token.
+ * width until a resize writes a token. Only whitespace-delimited tokens of
+ * the FIRST div's {@code class} attribute count as span tokens: an
+ * {@code hspan_N}-looking string in another attribute (e.g. an id) or as
+ * part of a hyphenated custom class is not a span.
  */
 export function regionColumnSpan(region: LayoutRegion): number | null {
-  const match = REGION_COLUMN_SPAN_RE.exec(region.startTag ?? "");
-  if (!match) return null;
-  const value = Number.parseInt(match[1] ?? "", 10);
-  if (
-    !Number.isInteger(value) ||
-    value < MIN_REGION_COLUMN_SPAN ||
-    value > MAX_REGION_COLUMN_SPAN
-  ) {
-    return null;
+  const div = firstDivTag(region.startTag ?? "");
+  if (!div) return null;
+  const cls = classAttribute(div.tag);
+  if (!cls) return null;
+  for (const token of cls.value.split(/\s+/)) {
+    const match = REGION_COLUMN_SPAN_TOKEN_RE.exec(token);
+    if (!match) continue;
+    const value = Number.parseInt(match[1] ?? "", 10);
+    if (
+      !Number.isInteger(value) ||
+      value < MIN_REGION_COLUMN_SPAN ||
+      value > MAX_REGION_COLUMN_SPAN
+    ) {
+      return null;
+    }
+    return value;
   }
-  return value;
+  return null;
 }
 
 /**
  * Return {@code region} with its column-span token set to the clamped
- * {@code span}: the first existing {@code hspan_N} token in the startTag is
- * replaced in place; otherwise the token is injected into the FIRST div's
- * class attribute (the region's own tag — a created region's startTag also
- * carries its inner docker div, which must stay span-free). Regions whose
+ * {@code span}: the existing whitespace-delimited {@code hspan_N} token in
+ * the FIRST div's class attribute is replaced in place; otherwise the
+ * token is appended to that class attribute, or injected as a new
+ * {@code class} attribute when the tag has none (the region's own tag — a
+ * created region's startTag also carries its inner docker div, which must
+ * stay span-free). Other attributes are never rewritten. Regions whose
  * startTag contains no div are returned unchanged (same reference).
  */
 export function withRegionColumnSpan(
@@ -278,27 +310,61 @@ export function withRegionColumnSpan(
 ): LayoutRegion {
   const token = `hspan_${clampRegionColumnSpan(span)}`;
   const startTag = region.startTag ?? "";
-  if (REGION_COLUMN_SPAN_TOKEN_RE.test(startTag)) {
+  const div = firstDivTag(startTag);
+  if (!div) return region;
+  const cls = classAttribute(div.tag);
+  if (!cls) {
+    const orientedTag = div.tag.replace(/<div/i, `<div class="${token}"`);
     return {
       ...region,
-      startTag: startTag.replace(REGION_COLUMN_SPAN_TOKEN_RE, token),
+      startTag:
+        startTag.slice(0, div.start) + orientedTag + startTag.slice(div.end + 1),
     };
   }
-  const divStart = startTag.search(/<div\b/i);
-  if (divStart < 0) return region;
-  const tagEnd = startTag.indexOf(">", divStart);
-  if (tagEnd < 0) return region;
-  const tag = startTag.slice(divStart, tagEnd + 1);
-  const classMatch = /\bclass="([^"]*)"/.exec(tag);
-  const orientedTag = classMatch
-    ? tag.replace(classMatch[0], () => {
-        const existing = classMatch[1].trimEnd();
-        return `class="${existing ? `${existing} ` : ""}${token}"`;
-      })
-    : tag.replace(/<div/i, `<div class="${token}"`);
+  const nextValue = REGION_COLUMN_SPAN_TOKEN_IN_VALUE_RE.test(cls.value)
+    ? cls.value.replace(
+        REGION_COLUMN_SPAN_TOKEN_IN_VALUE_RE,
+        (_match, prefix: string) => `${prefix}${token}`,
+      )
+    : cls.value.trimEnd()
+      ? `${cls.value.trimEnd()} ${token}`
+      : token;
+  const orientedTag =
+    div.tag.slice(0, cls.match.index) +
+    `class="${nextValue}"` +
+    div.tag.slice(cls.match.index + cls.match[0].length);
   return {
     ...region,
-    startTag: startTag.slice(0, divStart) + orientedTag + startTag.slice(tagEnd + 1),
+    startTag:
+      startTag.slice(0, div.start) + orientedTag + startTag.slice(div.end + 1),
+  };
+}
+
+/**
+ * Return {@code region} with its column-span class token removed (the
+ * token-less full-width state), preserving every other class token and
+ * attribute. Regions with no span token — or no div/class at all — are
+ * returned unchanged (same reference).
+ */
+export function withoutRegionColumnSpan(region: LayoutRegion): LayoutRegion {
+  const startTag = region.startTag ?? "";
+  const div = firstDivTag(startTag);
+  if (!div) return region;
+  const cls = classAttribute(div.tag);
+  if (!cls) return region;
+  const tokens = cls.value.split(/\s+/).filter((token) => token !== "");
+  const kept = tokens.filter(
+    (token) => !REGION_COLUMN_SPAN_TOKEN_RE.test(token),
+  );
+  if (kept.length === tokens.length) return region;
+  const orientedTag =
+    div.tag.slice(0, cls.match.index) +
+    `class="${kept.join(" ")}"` +
+    div.tag.slice(cls.match.index + cls.match[0].length);
+  return {
+    ...region,
+    startTag:
+      startTag.slice(0, div.start) + orientedTag + startTag.slice(div.end + 1),
   };
 }
 
@@ -325,9 +391,30 @@ export function resizeRegion(
 }
 
 /**
- * Column span for a resize-handle drag: {@code deltaPx} moved from a box
- * {@code boxWidthPx} wide that started at {@code startSpan} columns. When
- * no layout width is measurable (e.g. jsdom), fall back to one column per
+ * Remove the region at {@code path}'s column-span token, returning it to
+ * the token-less full-width state. The root region and already token-less
+ * regions are no-ops returning the same layout reference.
+ */
+export function removeRegionColumnSpan(
+  layout: PageTemplateLayout,
+  path: readonly number[],
+): PageTemplateLayout {
+  if (path.length === 0) return layout;
+  const rootRegion = replaceRegionAtPath(layout.rootRegion, path, (region) =>
+    withoutRegionColumnSpan(region),
+  );
+  if (rootRegion === layout.rootRegion) return layout;
+  return { ...layout, rootRegion };
+}
+
+/**
+ * Column span for a resize-handle drag: {@code deltaPx} moved from a region
+ * box whose rendered width at drag start was {@code boxWidthPx} at
+ * {@code startSpan} columns. The box already occupies only its span's
+ * fraction of the parent, so one column measures
+ * {@code boxWidthPx / startSpan} pixels — deriving the increment from the
+ * full parent width instead would over-fast-track narrow regions. When no
+ * layout width is measurable (e.g. jsdom), fall back to one column per
  * 24px so drags stay deterministic without a layout engine. Always clamped.
  */
 export function columnSpanForResizeDrag(
@@ -340,10 +427,8 @@ export function columnSpanForResizeDrag(
   if (!Number.isFinite(boxWidthPx) || boxWidthPx <= 0) {
     return clampRegionColumnSpan(base + Math.round(delta / 24));
   }
-  const startWidth = (base / MAX_REGION_COLUMN_SPAN) * boxWidthPx;
-  return clampRegionColumnSpan(
-    ((startWidth + delta) / boxWidthPx) * MAX_REGION_COLUMN_SPAN,
-  );
+  const columnPx = boxWidthPx / base;
+  return clampRegionColumnSpan(base + Math.round(delta / columnPx));
 }
 
 export function createDefaultRegion(regionId: string): LayoutRegion {

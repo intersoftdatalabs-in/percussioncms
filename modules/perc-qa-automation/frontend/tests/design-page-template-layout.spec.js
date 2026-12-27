@@ -1176,6 +1176,13 @@ test.describe("Design page template layout editor (#8395)", () => {
       await page.locator('[data-testid="design-layout-redo"]').click();
       await expect(spanSelect).toHaveValue("1");
 
+      // Full width (no span) removes the token; the slider reports 12.
+      await spanSelect.selectOption("");
+      await expect(spanSelect).toHaveValue("");
+      await expect(slider).toHaveAttribute("aria-valuenow", "12");
+      await spanSelect.selectOption("1");
+      await expect(spanSelect).toHaveValue("1");
+
       // Live Proof (#9245): capture the canvas at the clamped 1/12 span.
       await page
         .locator('[data-testid="design-layout-canvas"]')
