@@ -18,6 +18,7 @@ package com.percussion.tablefactory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -311,5 +312,187 @@ public class PSJdbcStatementFactoryStatementTest {
     PSJdbcPreparedSqlStatement noRefStmt =
         PSJdbcStatementFactory.getInsertStatement(dbmsDef, childSchema, childRowNoRef);
     assertTrue(noRefStmt.m_statement.endsWith("(CHILD_ID"));
+  }
+
+  @Test
+  void getForeignKeyConstraintReturnsNullWithoutNonNullForeignKeys() throws Exception {
+    PSJdbcDbmsDef dbmsDef = createDbmsDef(PSJdbcUtils.H2_DRIVER, PSJdbcUtils.H2);
+    PSJdbcDataTypeMap map = new PSJdbcDataTypeMap(PSJdbcUtils.H2, PSJdbcUtils.H2_DRIVER, null);
+    PSJdbcTableSchema schema =
+        createTableSchema(
+            "CHILD_TBL",
+            List.of(colDef(map, "CHILD_ID", Types.INTEGER, null, false)),
+            null,
+            null);
+
+    assertNull(PSJdbcStatementFactory.getForeignKeyConstraint(dbmsDef, schema));
+
+    schema.getForeignKeys().add(null);
+    assertNull(PSJdbcStatementFactory.getForeignKeyConstraint(dbmsDef, schema));
+  }
+
+  @Test
+  void getForeignKeyConstraintBuildsNamedDefaultAndCompositeConstraintSql() throws Exception {
+    PSJdbcDbmsDef dbmsDef = createDbmsDef(PSJdbcUtils.H2_DRIVER, PSJdbcUtils.H2);
+    PSJdbcDataTypeMap map = new PSJdbcDataTypeMap(PSJdbcUtils.H2, PSJdbcUtils.H2_DRIVER, null);
+
+    PSJdbcTableSchema unnamedSchema =
+        createTableSchema(
+            "ITEM",
+            List.of(
+                colDef(map, "SKU", Types.VARCHAR, "20", false),
+                colDef(map, "PARENT_ID", Types.INTEGER, null, false)),
+            null,
+            null);
+    unnamedSchema.setForeignKeys(
+        List.of(
+            new PSJdbcForeignKey(
+                "SKU", "PARENT", "PARENT_ID", PSJdbcTableComponent.ACTION_CREATE)),
+        false);
+
+    // Default name fk_ITEM_PARENT_1 fits H2's 18-char constraint name limit.
+    assertEquals(
+        "CONSTRAINT fk_ITEM_PARENT_1 FOREIGN KEY (SKU) REFERENCES PARENT (PARENT_ID)",
+        PSJdbcStatementFactory.getForeignKeyConstraint(dbmsDef, unnamedSchema));
+
+    PSJdbcTableSchema namedSchema =
+        createTableSchema(
+            "ITEM",
+            List.of(colDef(map, "SKU", Types.VARCHAR, "20", false)),
+            null,
+            null);
+    List<String[]> namedCols = new ArrayList<>();
+    namedCols.add(new String[] {"SKU", "PARENT", "PARENT_ID"});
+    namedSchema.setForeignKeys(
+        List.of(
+            new PSJdbcForeignKey(
+                "FK_ITEM_PARENT", namedCols.iterator(), PSJdbcTableComponent.ACTION_CREATE)),
+        false);
+
+    assertEquals(
+        "CONSTRAINT FK_ITEM_PARENT FOREIGN KEY (SKU) REFERENCES PARENT (PARENT_ID)",
+        PSJdbcStatementFactory.getForeignKeyConstraint(dbmsDef, namedSchema));
+
+    PSJdbcTableSchema compositeSchema =
+        createTableSchema(
+            "ITEM",
+            List.of(
+                colDef(map, "SKU_A", Types.VARCHAR, "20", false),
+                colDef(map, "SKU_B", Types.VARCHAR, "20", false)),
+            null,
+            null);
+    List<String[]> compositeCols = new ArrayList<>();
+    compositeCols.add(new String[] {"SKU_A", "PARENT", "PARENT_A"});
+    compositeCols.add(new String[] {"SKU_B", "PARENT", "PARENT_B"});
+    compositeSchema.setForeignKeys(
+        List.of(
+            new PSJdbcForeignKey(
+                "FK_ITEM_COMPOSITE",
+                compositeCols.iterator(),
+                PSJdbcTableComponent.ACTION_CREATE)),
+        false);
+
+    assertEquals(
+        "CONSTRAINT FK_ITEM_COMPOSITE FOREIGN KEY (SKU_A, SKU_B) REFERENCES PARENT (PARENT_A, PARENT_B)",
+        PSJdbcStatementFactory.getForeignKeyConstraint(dbmsDef, compositeSchema));
+  }
+
+  @Test
+  void getForeignKeyConstraintSeparatesMultipleReferencedTablesWithComma() throws Exception {
+    PSJdbcDbmsDef dbmsDef = createDbmsDef(PSJdbcUtils.H2_DRIVER, PSJdbcUtils.H2);
+    PSJdbcDataTypeMap map = new PSJdbcDataTypeMap(PSJdbcUtils.H2, PSJdbcUtils.H2_DRIVER, null);
+    PSJdbcTableSchema schema =
+        createTableSchema(
+            "ITEM",
+            List.of(
+                colDef(map, "REF_A", Types.INTEGER, null, false),
+                colDef(map, "REF_B", Types.INTEGER, null, false)),
+            null,
+            null);
+    List<String[]> fkCols = new ArrayList<>();
+    fkCols.add(new String[] {"REF_A", "PARENT_A", "ID_A"});
+    fkCols.add(new String[] {"REF_B", "PARENT_B", "ID_B"});
+    schema.setForeignKeys(
+        List.of(
+            new PSJdbcForeignKey(
+                "FK_MULTI", fkCols.iterator(), PSJdbcTableComponent.ACTION_CREATE)),
+        false);
+
+    String sql = PSJdbcStatementFactory.getForeignKeyConstraint(dbmsDef, schema);
+    String defA = "CONSTRAINT FK_MULTI FOREIGN KEY (REF_A) REFERENCES PARENT_A (ID_A)";
+    String defB = "CONSTRAINT FK_MULTI FOREIGN KEY (REF_B) REFERENCES PARENT_B (ID_B)";
+    assertTrue(
+        sql.equals(defA + ", " + defB) || sql.equals(defB + ", " + defA),
+        "unexpected foreign key sql: " + sql);
+  }
+
+  @Test
+  void getForeignKeyConstraintOmitsConstraintNameLongerThanBackendLimit() throws Exception {
+    PSJdbcDbmsDef dbmsDef = createDbmsDef(PSJdbcUtils.H2_DRIVER, PSJdbcUtils.H2);
+    PSJdbcDataTypeMap map = new PSJdbcDataTypeMap(PSJdbcUtils.H2, PSJdbcUtils.H2_DRIVER, null);
+    PSJdbcTableSchema schema =
+        createTableSchema(
+            "CHILD_TABLE",
+            List.of(colDef(map, "PARENT_REF", Types.INTEGER, null, false)),
+            null,
+            null);
+    schema.setForeignKeys(
+        List.of(
+            new PSJdbcForeignKey(
+                "PARENT_REF", "PARENT_TABLE", "PARENT_ID", PSJdbcTableComponent.ACTION_CREATE)),
+        false);
+
+    // Default name fk_CHILD_TABLE_PARENT_TABLE_1 exceeds H2's 18-char limit.
+    assertEquals(
+        "FOREIGN KEY (PARENT_REF) REFERENCES PARENT_TABLE (PARENT_ID)",
+        PSJdbcStatementFactory.getForeignKeyConstraint(dbmsDef, schema));
+  }
+
+  @Test
+  void getForeignKeyConstraintFiltersByNewSchemaTableAndPrimaryKey() throws Exception {
+    PSJdbcDbmsDef dbmsDef = createDbmsDef(PSJdbcUtils.DERBY_DRIVER, PSJdbcUtils.DERBY);
+    PSJdbcDataTypeMap map = new PSJdbcDataTypeMap(PSJdbcUtils.H2, PSJdbcUtils.H2_DRIVER, null);
+    PSJdbcTableSchema oldSchema =
+        createTableSchema(
+            "CHILD_TBL",
+            List.of(
+                colDef(map, "CHILD_ID", Types.INTEGER, null, false),
+                colDef(map, "PARENT_REF", Types.INTEGER, null, false)),
+            null,
+            null);
+    oldSchema.setForeignKeys(
+        List.of(
+            new PSJdbcForeignKey(
+                "PARENT_REF", "PARENT_TBL", "PARENT_ID", PSJdbcTableComponent.ACTION_CREATE)),
+        false);
+
+    PSJdbcTableSchema matchingNewSchema =
+        createTableSchema(
+            "PARENT_TBL",
+            List.of(colDef(map, "PARENT_ID", Types.INTEGER, null, false)),
+            List.of("PARENT_ID"),
+            null);
+    assertEquals(
+        "CONSTRAINT fk_CHILD_TBL_PARENT_TBL_1 FOREIGN KEY (PARENT_REF) REFERENCES PARENT_TBL (PARENT_ID)",
+        PSJdbcStatementFactory.getForeignKeyConstraint(dbmsDef, oldSchema, matchingNewSchema));
+
+    PSJdbcTableSchema renamedNewSchema =
+        createTableSchema(
+            "OTHER_TBL",
+            List.of(colDef(map, "PARENT_ID", Types.INTEGER, null, false)),
+            List.of("PARENT_ID"),
+            null);
+    assertNull(
+        PSJdbcStatementFactory.getForeignKeyConstraint(dbmsDef, oldSchema, renamedNewSchema));
+
+    PSJdbcTableSchema mismatchedKeyNewSchema =
+        createTableSchema(
+            "PARENT_TBL",
+            List.of(colDef(map, "OTHER_ID", Types.INTEGER, null, false)),
+            List.of("OTHER_ID"),
+            null);
+    assertNull(
+        PSJdbcStatementFactory.getForeignKeyConstraint(
+            dbmsDef, oldSchema, mismatchedKeyNewSchema));
   }
 }

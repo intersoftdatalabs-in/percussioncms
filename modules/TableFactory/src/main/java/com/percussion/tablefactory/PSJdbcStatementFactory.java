@@ -1230,50 +1230,99 @@ public class PSJdbcStatementFactory {
     for (PSJdbcForeignKey fKey : fKeys) {
       if (fKey != null) {
         buf = new StringBuilder();
-
-        Iterator<String> tables = fKey.getTables();
-        int i = 1;
-
-        while (tables.hasNext()) {
-          String tableName = tables.next();
-          if (newTable != null && !tableName.equals(newTable)) continue;
-          // Default name must qualify with the OWNING table, not only the
-          // referenced one: two child tables referencing the same parent
-          // otherwise generate the identical constraint name
-          // (fk_<parent>_1), which collides schema-wide (e.g. Derby
-          // X0Y32) when the second child is processed. Mirrors the
-          // owning-table qualification used by the create-table path
-          // (getQualifiedFkName).
-          String fkName =
-              StringUtils.isBlank(fKey.getName())
-                  ? "fk_" + schema.getName() + "_" + tableName + "_" + i
-                  : fKey.getName();
-
-          Iterator<String[]> cols = fKey.getColumns(tableName);
-          HashSet<String> fkCols = new HashSet<>();
-          while (cols.hasNext()) fkCols.add(cols.next()[2]);
-
-          if (newTable != null) {
-            HashSet<String> pkCols = new HashSet<>();
-            PSJdbcPrimaryKey pk = newSchema.getPrimaryKey();
-            Iterator<String> pkIt = pk.getColumnNames();
-            while (pkIt.hasNext()) pkCols.add(pkIt.next());
-
-            if (!pkCols.equals(fkCols)) {
-              // removing invalid fk no longer matches table,  must be reset in
-              // dependent table definition update
-              break;
-            }
-          }
-          if (i++ > 1) buf.append(", ");
-          cols = fKey.getColumns(tableName);
-          while (cols.hasNext()) {
-            buf.append(getForeignKeyConstraintInt(dbmsDef, fkName, cols));
-          }
-        }
+        appendForeignKeyConstraints(buf, dbmsDef, schema.getName(), newTable, newSchema, fKey);
       }
     }
     return buf == null || buf.length() == 0 ? null : buf.toString();
+  }
+
+  /**
+   * Appends the foreign key constraint sql definitions for one foreign key object, optionally
+   * limited to the table named by the new schema. See {@link #getForeignKeyConstraint(PSJdbcDbmsDef,
+   * PSJdbcTableSchema, PSJdbcTableSchema)}.
+   */
+  private static void appendForeignKeyConstraints(
+      StringBuilder buf,
+      PSJdbcDbmsDef dbmsDef,
+      String schemaName,
+      String newTable,
+      PSJdbcTableSchema newSchema,
+      PSJdbcForeignKey fKey) {
+    Iterator<String> tables = fKey.getTables();
+    int i = 1;
+    while (tables.hasNext()) {
+      String tableName = tables.next();
+      if (newTable != null && !tableName.equals(newTable)) {
+        continue;
+      }
+      // Default name must qualify with the OWNING table, not only the
+      // referenced one: two child tables referencing the same parent
+      // otherwise generate the identical constraint name
+      // (fk_<parent>_1), which collides schema-wide (e.g. Derby
+      // X0Y32) when the second child is processed. Mirrors the
+      // owning-table qualification used by the create-table path
+      // (getQualifiedFkName).
+      String fkName = resolveForeignKeyName(fKey, schemaName, tableName, i);
+      if (!matchesNewSchemaPrimaryKey(fKey, tableName, newTable, newSchema)) {
+        // removing invalid fk no longer matches table,  must be reset in
+        // dependent table definition update
+        break;
+      }
+      if (i++ > 1) {
+        buf.append(", ");
+      }
+      appendForeignKeyConstraintSql(buf, dbmsDef, fkName, fKey.getColumns(tableName));
+    }
+  }
+
+  /**
+   * Returns the foreign key constraint name: the explicit name when set, otherwise a default name
+   * qualified with both the owning and referenced table names.
+   */
+  private static String resolveForeignKeyName(
+      PSJdbcForeignKey fKey, String schemaName, String tableName, int tableIndex) {
+    if (StringUtils.isBlank(fKey.getName())) {
+      return "fk_" + schemaName + "_" + tableName + "_" + tableIndex;
+    }
+    return fKey.getName();
+  }
+
+  /**
+   * Returns {@code true} unless a new schema table name is supplied and the foreign key columns no
+   * longer match the new schema's primary key columns.
+   */
+  private static boolean matchesNewSchemaPrimaryKey(
+      PSJdbcForeignKey fKey, String tableName, String newTable, PSJdbcTableSchema newSchema) {
+    if (newTable == null) {
+      return true;
+    }
+    HashSet<String> fkCols = collectForeignKeyColumns(fKey.getColumns(tableName));
+    HashSet<String> pkCols = collectPrimaryKeyColumns(newSchema.getPrimaryKey());
+    return pkCols.equals(fkCols);
+  }
+
+  private static HashSet<String> collectForeignKeyColumns(Iterator<String[]> cols) {
+    HashSet<String> fkCols = new HashSet<>();
+    while (cols.hasNext()) {
+      fkCols.add(cols.next()[2]);
+    }
+    return fkCols;
+  }
+
+  private static HashSet<String> collectPrimaryKeyColumns(PSJdbcPrimaryKey pk) {
+    HashSet<String> pkCols = new HashSet<>();
+    Iterator<String> pkIt = pk.getColumnNames();
+    while (pkIt.hasNext()) {
+      pkCols.add(pkIt.next());
+    }
+    return pkCols;
+  }
+
+  private static void appendForeignKeyConstraintSql(
+      StringBuilder buf, PSJdbcDbmsDef dbmsDef, String fkName, Iterator<String[]> cols) {
+    while (cols.hasNext()) {
+      buf.append(getForeignKeyConstraintInt(dbmsDef, fkName, cols));
+    }
   }
 
   /**
