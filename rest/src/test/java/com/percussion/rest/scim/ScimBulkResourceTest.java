@@ -417,6 +417,50 @@ public class ScimBulkResourceTest {
   }
 
   @Test
+  public void urlFormRefDecodesPercentEncodedBulkIds() {
+    Map<String, Object> userInSpacedGroup = userData("bob");
+    userInSpacedGroup.put("groups", List.of(Map.of("$ref", "/Groups/bulkId:g%201")));
+    Map<String, Object> groupWithSlashUser = groupData("Reviewers");
+    groupWithSlashUser.put("members", List.of(Map.of("$ref", "/Users/bulkId:u%2F1")));
+    Map<String, Object> groupWithMalformedRef = groupData("Broken");
+    groupWithMalformedRef.put("members", List.of(Map.of("$ref", "/Users/bulkId:u%ZZ1")));
+
+    ScimBulkResponse response =
+        body(
+            callBulk(
+                "Bearer tok",
+                request(
+                    0,
+                    List.of(
+                        op("POST", "g 1", "/Groups", groupData("Content Editors")),
+                        op("POST", "u/1", "/Users", userData("alice")),
+                        op("POST", null, "/Users", userInSpacedGroup),
+                        op("POST", null, "/Groups", groupWithSlashUser),
+                        op("POST", null, "/Groups", groupWithMalformedRef)))));
+
+    // Encoded tokens decode for lookup; the resolved URL re-encodes the created id.
+    ArgumentCaptor<ScimUser> userCaptor = ArgumentCaptor.forClass(ScimUser.class);
+    verify(adaptor, times(2)).createUser(userCaptor.capture());
+    ScimGroupRef spacedRef = userCaptor.getAllValues().get(1).getGroups().get(0);
+    assertEquals("Content Editors", spacedRef.getValue());
+    assertEquals("/Groups/Content%20Editors", spacedRef.getRef());
+
+    ArgumentCaptor<ScimGroup> groupCaptor = ArgumentCaptor.forClass(ScimGroup.class);
+    verify(adaptor, times(2)).createGroup(groupCaptor.capture());
+    ScimGroupRef slashRef = groupCaptor.getAllValues().get(1).getMembers().get(0);
+    assertEquals("alice", slashRef.getValue());
+    assertEquals("/Users/alice", slashRef.getRef());
+
+    // A malformed escape stays raw and fails that operation as unresolved.
+    assertEquals(
+        List.of("201", "201", "201", "201", "400"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+    assertEquals(
+        "invalidValue",
+        ((ScimError) response.getOperations().get(4).getResponse()).getScimType());
+  }
+
+  @Test
   public void failOnErrorsAbsentDefaultsToAbortOnFirstError() {
     doThrow(ScimException.uniqueness("User already exists: alice"))
         .when(adaptor)

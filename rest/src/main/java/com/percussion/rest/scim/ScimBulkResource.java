@@ -579,7 +579,10 @@ public class ScimBulkResource {
               + ", not a "
               + expectedType);
     }
-    String id = resolveBulkId(token.bulkId(), expectedType, createdByBulkId);
+    // URL-form tokens arrive percent-encoded (a bulkId containing '/' or ' ' is sent as %2F/%20);
+    // decode before the raw-keyed lookup. Bare tokens are JSON literals and stay as-is.
+    String bulkId = token.urlForm() ? percentDecodeLenient(token.bulkId()) : token.bulkId();
+    String id = resolveBulkId(bulkId, expectedType, createdByBulkId);
     String replacement = token.urlForm() ? encodePathSegment(id) : id;
     String resolved =
         trimmed.substring(0, token.start()) + replacement + trimmed.substring(token.end());
@@ -624,6 +627,21 @@ public class ScimBulkResource {
       return new BulkIdToken(tokenStart, tokenEnd, bulkId, collectionType, urlForm);
     }
     return null;
+  }
+
+  /**
+   * Percent-decodes a URL-form bulkId token; malformed escapes keep the raw token, which then
+   * fails the lookup as an unresolved reference ({@code 400 invalidValue}).
+   */
+  private static String percentDecodeLenient(String encoded) {
+    if (!encoded.contains("%")) {
+      return encoded;
+    }
+    try {
+      return percentDecode(encoded);
+    } catch (RuntimeException e) {
+      return encoded;
+    }
   }
 
   /** Length of the {@code bulkId:} / {@code bulkId%3A} prefix at {@code index}, else {@code 0}. */
