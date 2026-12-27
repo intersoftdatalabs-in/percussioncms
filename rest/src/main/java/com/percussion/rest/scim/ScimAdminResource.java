@@ -28,6 +28,7 @@ import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -110,16 +111,26 @@ public class ScimAdminResource {
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Generate or rotate the SCIM bearer token (plaintext returned once)",
+      description =
+          "Optional expiresInDays sets the new token expiry; optional overlapMinutes keeps the"
+              + " previous token valid alongside the new one for a bounded grace window"
+              + " (zero-downtime rotation, #9239). Omit both for the legacy behavior: no expiry,"
+              + " previous token invalidated immediately.",
       responses = {
         @ApiResponse(responseCode = "200", description = "New token (shown once)"),
+        @ApiResponse(responseCode = "400", description = "Invalid expiry/overlap parameters"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured")
       })
-  public ScimTokenResult generateToken() {
+  public ScimTokenResult generateToken(
+      @QueryParam("expiresInDays") Integer expiresInDays,
+      @QueryParam("overlapMinutes") Integer overlapMinutes) {
     try {
-      return requireAdaptor().generateToken();
+      return requireAdaptor().generateToken(expiresInDays, overlapMinutes);
     } catch (WebApplicationException e) {
       throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
     } catch (RuntimeException e) {
       throw new WebApplicationException(e, 500);
     }
@@ -137,6 +148,26 @@ public class ScimAdminResource {
   public Response revokeToken() {
     try {
       requireAdaptor().revokeToken();
+      return Response.noContent().build();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @DELETE
+  @Path("/token/previous")
+  @Operation(
+      summary = "Revoke only the previous (overlap) SCIM bearer token, keeping the current token",
+      responses = {
+        @ApiResponse(responseCode = "204", description = "Previous token revoked"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured")
+      })
+  public Response revokePreviousToken() {
+    try {
+      requireAdaptor().revokePreviousToken();
       return Response.noContent().build();
     } catch (WebApplicationException e) {
       throw e;

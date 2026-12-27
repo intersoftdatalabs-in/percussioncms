@@ -708,7 +708,20 @@ provisioning is disabled or no token is configured — return `401` in the SCIM 
 rotate the token in **Admin → SSO Providers → SCIM Provisioning** (the plaintext is shown
 exactly once; only its SHA-256 hash is stored in `rxconfig/Scim/scim-config.json`), copy the
 displayed SCIM base URL (`https://<cms-host>/Rhythmyx/services/scim/v2`) and discovery endpoint
-URLs into the IdP, and enable provisioning. Rotating or revoking a token takes effect immediately.
+URLs into the IdP, and enable provisioning. Rotating or revoking a token takes effect immediately,
+unless you use an overlap grace window (below).
+
+**Token expiry and zero-downtime rotation (#9239).** When generating or rotating the token you can
+optionally set an expiry (in days; blank = the token never expires) and an overlap grace window
+(in minutes; `0` = immediate). During the grace window **both** the new and the previous token
+authenticate, so the IdP can switch credentials with no downtime; when the window ends — or when
+you choose **Revoke previous token** in the panel — the previous token is rejected with `401`
+immediately. The overlap is bounded (maximum 7 days) and never extends a token past its own
+expiry: an expired token, primary or previous, always returns `401`. The panel shows the primary
+token's expiry timestamp, a warning when it expires within 7 days (or has already expired), and a
+countdown of the previous token's remaining overlap minutes. Existing configurations created
+before this feature have no expiry and behave exactly as before. Token comparisons are
+constant-time over the stored SHA-256 hashes, and plaintext tokens are never logged or stored.
 
 **Deprovisioning.** Setting `active=false` (PUT/PATCH) records the user as deactivated in
 `rxconfig/Scim/scim-deactivated-users.json` and revokes the user's active CMS sessions
@@ -720,9 +733,12 @@ error schema instead of a success response (`DELETE` leaves the user in place; a
 inactive create is rolled back, so a retried `POST` can complete it) — configure the
 IdP to retry deprovisioning requests that fail this way. System groups (`System`, `Default`)
 cannot be deleted via SCIM. Admin configuration REST:
-`GET`/`PUT /services/scim/admin/config` (enable/disable; Admin-only, session authenticated),
-`POST /services/scim/admin/token` (generate/rotate; plaintext returned once), and
-`DELETE /services/scim/admin/token` (revoke).
+`GET`/`PUT /services/scim/admin/config` (enable/disable; Admin-only, session authenticated;
+the response includes the token expiry and any previous-token overlap deadline),
+`POST /services/scim/admin/token` (generate/rotate; plaintext returned once; optional
+`expiresInDays` and `overlapMinutes` query parameters), `DELETE /services/scim/admin/token`
+(revoke all tokens), and `DELETE /services/scim/admin/token/previous` (revoke only the previous
+overlap token, keeping the current token valid).
 
 ## Related
 

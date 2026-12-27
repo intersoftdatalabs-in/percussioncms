@@ -202,7 +202,12 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     }
     Matcher matcher =
         authorizationHeader == null ? null : BEARER_RE.matcher(authorizationHeader.trim());
-    if (matcher == null || !matcher.matches() || !store.tokenMatches(matcher.group(1))) {
+    // Time-aware check (#9239): expired primary tokens and out-of-grace previous tokens fail
+    // here with the same peer-consistent 401 as any other invalid bearer token. Comparison is
+    // constant-time over SHA-256 hashes inside ScimConfigStore; the token is never logged.
+    if (matcher == null
+        || !matcher.matches()
+        || !store.tokenMatches(matcher.group(1), java.time.Instant.now())) {
       throw ScimException.unauthenticated();
     }
   }

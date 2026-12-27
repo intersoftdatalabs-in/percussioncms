@@ -93,22 +93,25 @@ public class PSAdminMessagesTmxParityTest {
    * ({@code perc.ui.admin.authreadiness@admin@example.com} mail-test placeholder token), plus 31
    * added by #9234 ({@code perc.ui.admin.configcatalog@*} pending-restart/backup-history/
    * audit-history keys, full 21-locale parity pinned by
-   * PSAdminConfigCatalogMessagesTmxParityTest).
+   * PSAdminConfigCatalogMessagesTmxParityTest), plus 9 added by #9239
+   * ({@code perc.ui.admin.scim@*} token expiry / overlap-rotation panel strings, full 21-locale
+   * parity shipped in the same PR).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 455;
+  private static final int EXPECTED_TOTAL_COUNT = 464;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
 
-  /** Total {@code perc.ui.admin.scim@*} translation units in {@code CmsUi.tmx} (#9142, #9194). */
-  private static final int EXPECTED_SCIM_COUNT = 18;
+  /** Total {@code perc.ui.admin.scim@*} translation units in {@code CmsUi.tmx} (#9142, #9194, #9239). */
+  private static final int EXPECTED_SCIM_COUNT = 27;
 
   /**
    * TUs backfilled by #8892 (incomplete on {@code main} at the slice start; 289), plus the 17
    * {@code perc.ui.admin.scim@*} TUs whose en-us fallbacks were backfilled by #9142, plus the
-   * #9194 {@code perc.ui.admin.scim@Discovery endpoints} TU (307).
+   * #9194 {@code perc.ui.admin.scim@Discovery endpoints} TU (307), plus the 9 #9239
+   * {@code perc.ui.admin.scim@*} expiry/overlap TUs (316).
    */
-  private static final int EXPECTED_BACKFILLED_COUNT = 307;
+  private static final int EXPECTED_BACKFILLED_COUNT = 316;
 
   /** Sources that must stay byte-identical to en-us for every locale. */
   private static final Set<String> IDENTITY_SOURCES = Set.of("AUTH", "1.0.0", "Doctor");
@@ -348,6 +351,15 @@ public class PSAdminMessagesTmxParityTest {
           "perc.ui.admin.scim@SCIM base URL",
           "perc.ui.admin.scim@SCIM provisioning saved.",
           "perc.ui.admin.scim@You do not have permission to manage SCIM provisioning.",
+          "perc.ui.admin.scim@Token expiry (days, blank = never)",
+          "perc.ui.admin.scim@Overlap grace (minutes, 0 = immediate)",
+          "perc.ui.admin.scim@Expires {0}",
+          "perc.ui.admin.scim@Token expires soon",
+          "perc.ui.admin.scim@Token expired",
+          "perc.ui.admin.scim@Previous token valid until {0} ({1} minutes remaining)",
+          "perc.ui.admin.scim@Revoke previous token",
+          "perc.ui.admin.scim@Revoke the previous token now? Identity providers still using it will fail with 401.",
+          "perc.ui.admin.scim@Previous token revoked.",
           "perc.ui.admin.serverconsole@Append command output",
           "perc.ui.admin.serverconsole@Clear",
           "perc.ui.admin.serverconsole@Command",

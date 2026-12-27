@@ -32,6 +32,7 @@ vi.mock("../../../main/ts/api/scim/scimApi", async () => {
     setScimEnabled: vi.fn(),
     generateScimToken: vi.fn(),
     revokeScimToken: vi.fn(),
+    revokePreviousScimToken: vi.fn(),
   };
 });
 
@@ -40,6 +41,7 @@ function sampleConfig(overrides: Partial<ScimAdminConfig> = {}): ScimAdminConfig
     enabled: false,
     tokenConfigured: true,
     tokenCreatedAt: "2026-01-01T00:00:00Z",
+    previousTokenConfigured: false,
     basePath: "/services/scim/v2",
     ...overrides,
   };
@@ -54,6 +56,7 @@ describe("ScimProvisioningSection", () => {
       createdAt: "2026-01-02T00:00:00Z",
     });
     vi.mocked(api.revokeScimToken).mockResolvedValue(undefined);
+    vi.mocked(api.revokePreviousScimToken).mockResolvedValue(undefined);
   });
 
   it("renders base URL and token status without any token value", async () => {
@@ -118,5 +121,151 @@ describe("ScimProvisioningSection", () => {
     fireEvent.click(screen.getByTestId("scim-revoke-confirm"));
 
     await waitFor(() => expect(api.revokeScimToken).toHaveBeenCalledTimes(1));
+  });
+
+  it("passes expiry and overlap drafts to generate (#9239)", async () => {
+    render(<ScimProvisioningSection />);
+    fireEvent.change(await screen.findByTestId("scim-expires-in-days"), {
+      target: { value: "30" },
+    });
+    fireEvent.change(screen.getByTestId("scim-overlap-minutes"), {
+      target: { value: "60" },
+    });
+    fireEvent.click(screen.getByTestId("scim-generate-token"));
+
+    await waitFor(() =>
+      expect(api.generateScimToken).toHaveBeenCalledWith({
+        expiresInDays: 30,
+        overlapMinutes: 60,
+      }),
+    );
+  });
+
+  it("parses scientific-notation drafts as whole numbers, not truncated ints (#9239)", async () => {
+    render(<ScimProvisioningSection />);
+    fireEvent.change(await screen.findByTestId("scim-expires-in-days"), {
+      target: { value: "1e2" },
+    });
+    fireEvent.change(screen.getByTestId("scim-overlap-minutes"), {
+      target: { value: "6e1" },
+    });
+    fireEvent.click(screen.getByTestId("scim-generate-token"));
+
+    await waitFor(() =>
+      expect(api.generateScimToken).toHaveBeenCalledWith({
+        expiresInDays: 100,
+        overlapMinutes: 60,
+      }),
+    );
+  });
+
+  it("rejects fractional expiry drafts instead of silently omitting them (#9239)", async () => {
+    render(<ScimProvisioningSection />);
+    fireEvent.change(await screen.findByTestId("scim-expires-in-days"), {
+      target: { value: "1.5" },
+    });
+    fireEvent.click(screen.getByTestId("scim-generate-token"));
+
+    expect(await screen.findByTestId("scim-error")).toBeDefined();
+    expect(api.generateScimToken).not.toHaveBeenCalled();
+  });
+
+  it("rejects out-of-range overlap drafts instead of silently omitting them (#9239)", async () => {
+    render(<ScimProvisioningSection />);
+    fireEvent.change(await screen.findByTestId("scim-overlap-minutes"), {
+      target: { value: "-5" },
+    });
+    fireEvent.click(screen.getByTestId("scim-generate-token"));
+
+    expect(await screen.findByTestId("scim-error")).toBeDefined();
+    expect(api.generateScimToken).not.toHaveBeenCalled();
+  });
+
+  it("rejects incomplete native number entries flagged badInput (#9239)", async () => {
+    render(<ScimProvisioningSection />);
+    const expiry = await screen.findByTestId("scim-expires-in-days");
+    const overlap = screen.getByTestId("scim-overlap-minutes");
+    // A native number input reports value="" with validity.badInput for inputs like "1e" or "-".
+    Object.defineProperty(expiry, "validity", {
+      value: { badInput: true },
+      configurable: true,
+    });
+    fireEvent.click(screen.getByTestId("scim-generate-token"));
+
+    expect(await screen.findByTestId("scim-error")).toBeDefined();
+    expect(api.generateScimToken).not.toHaveBeenCalled();
+
+    // Correcting the expiry clears badInput; an incomplete overlap is still rejected.
+    Object.defineProperty(expiry, "validity", {
+      value: { badInput: false },
+      configurable: true,
+    });
+    fireEvent.change(expiry, { target: { value: "30" } });
+    Object.defineProperty(overlap, "validity", {
+      value: { badInput: true },
+      configurable: true,
+    });
+    fireEvent.click(screen.getByTestId("scim-generate-token"));
+
+    expect(api.generateScimToken).not.toHaveBeenCalled();
+  });
+
+  it("hides the previous-token block once its deadline has passed (#9239)", async () => {
+    const past = new Date(Date.now() - 60 * 1000).toISOString();
+    vi.mocked(api.fetchScimAdminConfig).mockResolvedValue(
+      sampleConfig({ previousTokenConfigured: true, previousTokenExpiresAt: past }),
+    );
+
+    render(<ScimProvisioningSection />);
+
+    expect(await screen.findByTestId("scim-token-status")).toBeDefined();
+    expect(screen.queryByTestId("scim-previous-token-valid-until")).toBeNull();
+    expect(screen.queryByTestId("scim-revoke-previous-token")).toBeNull();
+  });
+
+  it("shows expiry timestamp and near-expiry warning (#9239)", async () => {
+    const soon = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    vi.mocked(api.fetchScimAdminConfig).mockResolvedValue(
+      sampleConfig({ tokenExpiresAt: soon }),
+    );
+
+    render(<ScimProvisioningSection />);
+
+    expect(await screen.findByTestId("scim-token-expires")).toBeDefined();
+    expect(screen.getByTestId("scim-token-expires").textContent).toContain(soon);
+    expect(screen.getByTestId("scim-token-expiry-warning")).toBeDefined();
+    expect(screen.queryByTestId("scim-token-expired")).toBeNull();
+  });
+
+  it("shows the expired state for a past expiry (#9239)", async () => {
+    const past = new Date(Date.now() - 60 * 1000).toISOString();
+    vi.mocked(api.fetchScimAdminConfig).mockResolvedValue(
+      sampleConfig({ tokenExpiresAt: past }),
+    );
+
+    render(<ScimProvisioningSection />);
+
+    expect(await screen.findByTestId("scim-token-expired")).toBeDefined();
+    expect(screen.queryByTestId("scim-token-expiry-warning")).toBeNull();
+  });
+
+  it("shows overlap countdown and revokes previous only after confirmation (#9239)", async () => {
+    const until = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    vi.mocked(api.fetchScimAdminConfig).mockResolvedValue(
+      sampleConfig({ previousTokenConfigured: true, previousTokenExpiresAt: until }),
+    );
+
+    render(<ScimProvisioningSection />);
+
+    const countdown = await screen.findByTestId("scim-previous-token-valid-until");
+    expect(countdown.textContent).toContain(until);
+    expect(countdown.textContent).toMatch(/minutes remaining/);
+
+    fireEvent.click(screen.getByTestId("scim-revoke-previous-token"));
+    expect(api.revokePreviousScimToken).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("scim-revoke-previous-confirm"));
+
+    await waitFor(() => expect(api.revokePreviousScimToken).toHaveBeenCalledTimes(1));
+    expect(api.revokeScimToken).not.toHaveBeenCalled();
   });
 });

@@ -603,6 +603,17 @@ export const ADMIN_MSG = {
   SCIM_TOKEN_REVOKED: "perc.ui.admin.scim@Bearer token revoked.",
   SCIM_FORBIDDEN:
     "perc.ui.admin.scim@You do not have permission to manage SCIM provisioning.",
+  SCIM_EXPIRES_IN_DAYS: "perc.ui.admin.scim@Token expiry (days, blank = never)",
+  SCIM_OVERLAP_MINUTES: "perc.ui.admin.scim@Overlap grace (minutes, 0 = immediate)",
+  SCIM_TOKEN_EXPIRES_AT: "perc.ui.admin.scim@Expires {0}",
+  SCIM_TOKEN_EXPIRING_SOON: "perc.ui.admin.scim@Token expires soon",
+  SCIM_TOKEN_EXPIRED: "perc.ui.admin.scim@Token expired",
+  SCIM_PREVIOUS_TOKEN_VALID_UNTIL:
+    "perc.ui.admin.scim@Previous token valid until {0} ({1} minutes remaining)",
+  SCIM_REVOKE_PREVIOUS_TOKEN: "perc.ui.admin.scim@Revoke previous token",
+  SCIM_REVOKE_PREVIOUS_PROMPT:
+    "perc.ui.admin.scim@Revoke the previous token now? Identity providers still using it will fail with 401.",
+  SCIM_PREVIOUS_TOKEN_REVOKED: "perc.ui.admin.scim@Previous token revoked.",
 
   /** Configuration catalog tab & browser (#9029 Slice 1, read-only Server/JVM domain) */
   TAB_CONFIGURATION: "perc.ui.admin.configcatalog@Configuration",

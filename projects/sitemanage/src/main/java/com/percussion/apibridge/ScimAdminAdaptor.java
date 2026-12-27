@@ -23,6 +23,7 @@ import com.percussion.user.service.IPSUserService;
 import jakarta.ws.rs.WebApplicationException;
 import java.nio.file.Path;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.function.BooleanSupplier;
@@ -36,8 +37,14 @@ import org.springframework.context.annotation.Lazy;
 /**
  * Admin SCIM provisioning configuration (#9124, parent #8977). Every method requires the Admin
  * role. Bearer tokens are 32 random bytes (base64url); only their SHA-256 hash is persisted via
- * {@link ScimConfigStore}, and generate/rotate returns the plaintext exactly once. Rotation
- * replaces the stored hash atomically, so the previous token stops working immediately.
+ * {@link ScimConfigStore}, and generate/rotate returns the plaintext exactly once (token material
+ * is never logged).
+ *
+ * <p>Expiry and zero-downtime rotation (#9239): {@link #generateToken(Integer, Integer)} may set
+ * an expiry on the new token and keep the superseded token valid for a bounded overlap grace
+ * window, so an identity provider can switch credentials without downtime. The no-argument
+ * generate keeps the pre-#9239 semantics (no expiry, previous token invalidated immediately).
+ * {@link #revokePreviousToken()} ends the grace window early without touching the current token.
  */
 @PSSiteManageBean
 @Lazy
@@ -49,8 +56,15 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
 
   private static final int TOKEN_BYTES = 32;
 
+  /** Longest accepted token lifetime: ten years (generous, still bounded validation). */
+  static final int MAX_EXPIRES_IN_DAYS = 3650;
+
+  /** Longest accepted overlap grace window: seven days. */
+  static final int MAX_OVERLAP_MINUTES = 7 * 24 * 60;
+
   private final ScimConfigStore store;
   private final BooleanSupplier adminChecker;
+  private final Supplier<Instant> clock;
 
   @Autowired private IPSUserService userService;
 
@@ -59,12 +73,22 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   }
 
   ScimAdminAdaptor(ScimConfigStore store, BooleanSupplier adminChecker) {
+    this(store, adminChecker, Instant::now);
+  }
+
+  ScimAdminAdaptor(ScimConfigStore store, BooleanSupplier adminChecker, Supplier<Instant> clock) {
     this.store = store != null ? store : ScimConfigStore.production();
     this.adminChecker = adminChecker != null ? adminChecker : this::isCurrentUserAdmin;
+    this.clock = clock != null ? clock : Instant::now;
   }
 
   ScimAdminAdaptor(Supplier<Path> registryFile, BooleanSupplier adminChecker) {
     this(new ScimConfigStore(registryFile), adminChecker);
+  }
+
+  ScimAdminAdaptor(
+      Supplier<Path> registryFile, BooleanSupplier adminChecker, Supplier<Instant> clock) {
+    this(new ScimConfigStore(registryFile), adminChecker, clock);
   }
 
   @Override
@@ -74,11 +98,17 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   }
 
   @Override
-  public ScimAdminConfig setEnabled(boolean enabled) {
+  public synchronized ScimAdminConfig setEnabled(boolean enabled) {
     requireAdmin();
     ScimConfigStore.Config current = store.load();
     ScimConfigStore.Config next =
-        new ScimConfigStore.Config(enabled, current.tokenHashHex(), current.tokenCreatedAt());
+        new ScimConfigStore.Config(
+            enabled,
+            current.tokenHashHex(),
+            current.tokenCreatedAt(),
+            current.tokenExpiresAt(),
+            current.previousTokenHashHex(),
+            current.previousTokenExpiresAt());
     store.save(next);
     log.info("SCIM provisioning {} by Admin", enabled ? "enabled" : "disabled");
     return toWire(next);
@@ -86,25 +116,86 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
 
   @Override
   public ScimTokenResult generateToken() {
-    requireAdmin();
-    byte[] raw = new byte[TOKEN_BYTES];
-    new SecureRandom().nextBytes(raw);
-    String token = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
-    String createdAt = Instant.now().toString();
-    ScimConfigStore.Config current = store.load();
-    store.save(
-        new ScimConfigStore.Config(
-            current.enabled(), ScimConfigStore.sha256Hex(token), createdAt));
-    log.info("SCIM bearer token generated/rotated by Admin");
-    return new ScimTokenResult(token, createdAt);
+    return generateToken(null, null);
   }
 
   @Override
-  public void revokeToken() {
+  public synchronized ScimTokenResult generateToken(Integer expiresInDays, Integer overlapMinutes) {
+    requireAdmin();
+    int overlap = validateGenerationParams(expiresInDays, overlapMinutes);
+    byte[] raw = new byte[TOKEN_BYTES];
+    new SecureRandom().nextBytes(raw);
+    String token = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+    Instant now = clock.get();
+    String createdAt = now.toString();
+    String expiresAt =
+        expiresInDays == null ? null : now.plus(Duration.ofDays(expiresInDays)).toString();
+    ScimConfigStore.Config current = store.load();
+    String previousHash = null;
+    String previousExpiresAt = null;
+    if (overlap > 0
+        && current.tokenHashHex() != null
+        && !current.tokenHashHex().isBlank()
+        && !ScimConfigStore.isExpiredForRotation(current, now)) {
+      previousHash = current.tokenHashHex();
+      Instant graceEnd = now.plus(Duration.ofMinutes(overlap));
+      Instant previousOwnExpiry = ScimConfigStore.parseInstantOrNull(current.tokenExpiresAt());
+      if (previousOwnExpiry != null && previousOwnExpiry.isBefore(graceEnd)) {
+        graceEnd = previousOwnExpiry;
+      }
+      previousExpiresAt = graceEnd.toString();
+    }
+    store.save(
+        new ScimConfigStore.Config(
+            current.enabled(),
+            ScimConfigStore.sha256Hex(token),
+            createdAt,
+            expiresAt,
+            previousHash,
+            previousExpiresAt));
+    log.info(
+        "SCIM bearer token generated/rotated by Admin (expiry={}, overlapUntil={})",
+        expiresAt,
+        previousExpiresAt);
+    return new ScimTokenResult(token, createdAt, expiresAt, previousExpiresAt);
+  }
+
+  /** Returns the effective overlap minutes (0 when {@code null}); rejects out-of-range input. */
+  private static int validateGenerationParams(Integer expiresInDays, Integer overlapMinutes) {
+    if (expiresInDays != null && (expiresInDays < 1 || expiresInDays > MAX_EXPIRES_IN_DAYS)) {
+      throw new WebApplicationException(
+          "expiresInDays must be between 1 and " + MAX_EXPIRES_IN_DAYS, 400);
+    }
+    int overlap = overlapMinutes == null ? 0 : overlapMinutes;
+    if (overlap < 0 || overlap > MAX_OVERLAP_MINUTES) {
+      throw new WebApplicationException(
+          "overlapMinutes must be between 0 and " + MAX_OVERLAP_MINUTES, 400);
+    }
+    return overlap;
+  }
+
+  @Override
+  public synchronized void revokeToken() {
     requireAdmin();
     ScimConfigStore.Config current = store.load();
-    store.save(new ScimConfigStore.Config(current.enabled(), null, null));
+    store.save(new ScimConfigStore.Config(current.enabled(), null, null, null, null, null));
     log.info("SCIM bearer token revoked by Admin");
+  }
+
+  @Override
+  public synchronized void revokePreviousToken() {
+    requireAdmin();
+    ScimConfigStore.Config current = store.load();
+    store.save(
+        new ScimConfigStore.Config(
+            current.enabled(),
+            current.tokenHashHex(),
+            current.tokenCreatedAt(),
+            current.tokenExpiresAt(),
+            null,
+            null));
+    // Never log token material; the previous token simply stops authenticating from now on.
+    log.info("Previous SCIM bearer token revoked by Admin");
   }
 
   private ScimAdminConfig toWire(ScimConfigStore.Config config) {
@@ -112,6 +203,18 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
     wire.setEnabled(config.enabled());
     wire.setTokenConfigured(config.tokenHashHex() != null && !config.tokenHashHex().isBlank());
     wire.setTokenCreatedAt(config.tokenCreatedAt());
+    wire.setTokenExpiresAt(config.tokenExpiresAt());
+    // Only report the previous token as configured while its grace deadline is still in the
+    // future: after the deadline the persisted hash remains on disk but authentication already
+    // rejects it, so flagging it active would mislead the panel (Codex review, #9239).
+    Instant previousExpiry = ScimConfigStore.parseInstantOrNull(config.previousTokenExpiresAt());
+    boolean previousActive =
+        config.previousTokenHashHex() != null
+            && !config.previousTokenHashHex().isBlank()
+            && previousExpiry != null
+            && clock.get().isBefore(previousExpiry);
+    wire.setPreviousTokenConfigured(previousActive);
+    wire.setPreviousTokenExpiresAt(previousActive ? config.previousTokenExpiresAt() : null);
     return wire;
   }
 
