@@ -135,11 +135,15 @@ import {
 } from "../editor/itemFieldsApi";
 import { openEditorHost } from "../editor/openEditorHost";
 import {
+  canRunEditorTransition,
+  confirmEditorAssignees,
+  editorAssigneeStep,
+  editorTransitionHttpFailure,
   normalizeAdhocAssignees,
   resolveCommentRequiredTriggers,
+  triggerRequiresAssignees,
   triggerRequiresComment,
   uniqueTransitionTriggers,
-  workflowCommentContainsNul,
 } from "../editor/editorWorkflow";
 import {
   canSaveDelegation,
@@ -150,15 +154,35 @@ import {
   workflowHistoryEntries,
 } from "../editor/editorWorkflowHistory";
 import { classifyEditorControl, type EditorFieldRow } from "../editor/controlKinds";
+import { EditorApproveRejectDialog } from "../editor/EditorApproveRejectDialog";
+import type { EditorApproveRejectAction } from "../editor/EditorApproveRejectDialog";
 import { EditorClearScheduleDialog } from "../editor/EditorClearScheduleDialog";
 import { EditorDelegationPanel } from "../editor/EditorDelegationPanel";
+import { EditorIncrementalApproveDialog } from "../editor/EditorIncrementalApproveDialog";
+import { EditorIncrementalRemoveDialog } from "../editor/EditorIncrementalRemoveDialog";
+import { EditorIncrementalUnapproveDialog } from "../editor/EditorIncrementalUnapproveDialog";
 import { EditorPageMetadataPanel } from "../editor/EditorPageMetadataPanel";
 import { EditorRelatedContentPanel } from "../editor/EditorRelatedContentPanel";
 import { EditorSiteImpactPanel } from "../editor/EditorSiteImpactPanel";
+import { EditorWorkflowAssigneeDialog } from "../editor/EditorWorkflowAssigneeDialog";
 import { EditorWorkflowHistoryPanel } from "../editor/EditorWorkflowHistoryPanel";
 import { EditorPublishNowDialog } from "../editor/EditorPublishNowDialog";
 import { EditorScheduledTransitionsPanel } from "../editor/EditorScheduledTransitionsPanel";
 import { EditorWorkflowPanel } from "../editor/EditorWorkflowPanel";
+import { resolveApproveRejectTriggers } from "../editor/editorApproveReject";
+import {
+  approveEditorItemToIncrementalQueue,
+  editorIncrementalApproveFailureMessage,
+  editorItemCanJoinIncrementalQueue,
+} from "../editor/editorIncrementalApprove";
+import {
+  editorIncrementalRemoveFailureMessage,
+  removeEditorItemFromIncrementalQueue,
+} from "../editor/editorIncrementalRemove";
+import {
+  editorIncrementalUnapproveFailureMessage,
+  unapproveEditorItemOnIncrementalQueue,
+} from "../editor/editorIncrementalUnapprove";
 import {
   defaultPageMetadataOpenGroups,
   pageMetadataGroupsWithErrors,
@@ -237,6 +261,7 @@ import {
 } from "../contentBrowser/sharedAssetDrag";
 import { sanitizeCssOverrideForPreview } from "../design/pageTemplateStylePreview";
 import { DESIGN_MSG } from "../design/messages";
+import { captureDialogOpener } from "../architecture/useDialogEscape";
 import {
   captureFocusRestorer,
   createCanvasMessage,
@@ -512,6 +537,22 @@ export interface AssemblyHostProps {
    * page item. Undefined resolves {@code fetchPageSiteImpact} in the panel.
    */
   loadSiteImpact?: (itemId: string) => Promise<PageSiteImpact>;
+  /**
+   * Incremental-queue action seams (#9321, mirrors EditorHost #5124/#5161/
+   * #5162): approve, unapprove, or remove the open page/asset.
+   */
+  approveIncremental?: (
+    itemId: string,
+    kind: EditorPublishKind,
+  ) => Promise<boolean>;
+  unapproveIncremental?: (
+    itemId: string,
+    kind: EditorPublishKind,
+  ) => Promise<boolean>;
+  removeIncremental?: (
+    itemId: string,
+    kind: EditorPublishKind,
+  ) => Promise<boolean>;
 }
 
 /** Loaded override payload plus template theme context for Layout/Style modes. */
@@ -1015,6 +1056,9 @@ export function AssemblyHost({
   loadRelatedLocal,
   loadRelatedFolder,
   loadSiteImpact,
+  approveIncremental = approveEditorItemToIncrementalQueue,
+  unapproveIncremental = unapproveEditorItemOnIncrementalQueue,
+  removeIncremental = removeEditorItemFromIncrementalQueue,
 }: AssemblyHostProps = {}): React.ReactElement {
   const [params] = useSearchParams();
   const contentId = parsePositiveInt(params.get("contentId"));
@@ -1087,6 +1131,29 @@ export function AssemblyHost({
   const [workflowNoticeRole, setWorkflowNoticeRole] = useState<
     "status" | "alert"
   >("status");
+  /**
+   * Ad-hoc assignee staging + confirm dialog (#9321, mirrors EditorHost
+   * #5163): the workflow panel edits the list; assignee-required triggers
+   * open {@code EditorWorkflowAssigneeDialog} before running.
+   */
+  const [workflowAssignees, setWorkflowAssignees] = useState<string[]>([]);
+  const [workflowAssigneeDraft, setWorkflowAssigneeDraft] = useState("");
+  const [workflowAssigneeDialog, setWorkflowAssigneeDialog] = useState<
+    string | null
+  >(null);
+  const [workflowAssigneeError, setWorkflowAssigneeError] = useState<
+    string | null
+  >(null);
+  /**
+   * Request-epoch guards (#9321 Codex P2 round 2): a late completion from a
+   * previous item/request must never clear the busy flag or update the state
+   * of a newer write after navigation.
+   */
+  const workflowTransitionGenRef = useRef(0);
+  const approveRejectWriteGenRef = useRef(0);
+  const incrementalApproveGenRef = useRef(0);
+  const incrementalUnapproveGenRef = useRef(0);
+  const incrementalRemoveGenRef = useRef(0);
   const [dragRelId, setDragRelId] = useState<number | null>(null);
   const [dragOverRelId, setDragOverRelId] = useState<number | null>(null);
   const [dragOverSlotId, setDragOverSlotId] = useState<number | null>(null);
@@ -1294,6 +1361,43 @@ export function AssemblyHost({
     null,
   );
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
+  /**
+   * Quick Approve/Reject bar + incremental-queue dialogs (#9321, mirrors
+   * EditorHost #6483/#5124/#5161/#5162): the session strip carries the same
+   * one-click actions and confirms; writes reuse the existing incremental
+   * helpers and never touch unsaved Content/Layout/Style drafts.
+   */
+  const [incrementalApproveOpen, setIncrementalApproveOpen] = useState(false);
+  const [incrementalApproveBusy, setIncrementalApproveBusy] = useState(false);
+  const [incrementalApproved, setIncrementalApproved] = useState(false);
+  const [incrementalApproveError, setIncrementalApproveError] = useState<
+    string | null
+  >(null);
+  const [incrementalUnapproveOpen, setIncrementalUnapproveOpen] =
+    useState(false);
+  const [incrementalUnapproveBusy, setIncrementalUnapproveBusy] =
+    useState(false);
+  const [incrementalUnapproved, setIncrementalUnapproved] = useState(false);
+  const [incrementalUnapproveError, setIncrementalUnapproveError] = useState<
+    string | null
+  >(null);
+  const [incrementalRemoveOpen, setIncrementalRemoveOpen] = useState(false);
+  const [incrementalRemoveBusy, setIncrementalRemoveBusy] = useState(false);
+  const [incrementalRemoved, setIncrementalRemoved] = useState(false);
+  const [incrementalRemoveError, setIncrementalRemoveError] = useState<
+    string | null
+  >(null);
+  const [approveReject, setApproveReject] = useState<{
+    action: EditorApproveRejectAction;
+    trigger: string;
+  } | null>(null);
+  const [approveRejectComment, setApproveRejectComment] = useState("");
+  const [approveRejectBusy, setApproveRejectBusy] = useState(false);
+  const [approveRejectError, setApproveRejectError] = useState<string | null>(
+    null,
+  );
+  const [approveRejectDone, setApproveRejectDone] =
+    useState<EditorApproveRejectAction | null>(null);
   /**
    * Scheduled transitions (embargo/expiry) chrome (#9196, spec 998 FR-009):
    * mirrors the Content Editor host — the collapsed toggle loads item dates
@@ -1611,6 +1715,36 @@ export function AssemblyHost({
     setClearScheduleLoadError("");
     setPostScheduleRefreshBusy(false);
     setScheduleRefreshError(null);
+    // Workflow dialog state resets per item (#9321) so a staged assignee or
+    // open confirm can never carry over to the next item; bump every write
+    // epoch so late completions are dropped.
+    workflowTransitionGenRef.current += 1;
+    approveRejectWriteGenRef.current += 1;
+    incrementalApproveGenRef.current += 1;
+    incrementalUnapproveGenRef.current += 1;
+    incrementalRemoveGenRef.current += 1;
+    setWorkflowRunning(false);
+    setWorkflowAssignees([]);
+    setWorkflowAssigneeDraft("");
+    setWorkflowAssigneeDialog(null);
+    setWorkflowAssigneeError(null);
+    setIncrementalApproveOpen(false);
+    setIncrementalApproveBusy(false);
+    setIncrementalApproved(false);
+    setIncrementalApproveError(null);
+    setIncrementalUnapproveOpen(false);
+    setIncrementalUnapproveBusy(false);
+    setIncrementalUnapproved(false);
+    setIncrementalUnapproveError(null);
+    setIncrementalRemoveOpen(false);
+    setIncrementalRemoveBusy(false);
+    setIncrementalRemoved(false);
+    setIncrementalRemoveError(null);
+    setApproveReject(null);
+    setApproveRejectComment("");
+    setApproveRejectBusy(false);
+    setApproveRejectError(null);
+    setApproveRejectDone(null);
     if (contentId == null) {
       setFieldPayload(null);
       setSchemaFields([]);
@@ -2704,6 +2838,25 @@ export function AssemblyHost({
   const transitionTriggers = uniqueTransitionTriggers(
     workflowState?.transitionTriggers,
   );
+  const assigneeRequiredTriggers = uniqueTransitionTriggers(
+    workflowState?.assigneeRequiredTriggers,
+  );
+  /**
+   * Workflow dialog gates (#9321, mirrors EditorHost): quick Approve/Reject
+   * resolves from the loaded allowlist and hides when neither is allowed;
+   * incremental actions list in edit sessions only (Preview only maps to
+   * the host's read-only view mode). The server repeats every permission
+   * and eligibility check.
+   */
+  const approveRejectTriggers = resolveApproveRejectTriggers(transitionTriggers);
+  const showApproveRejectBar =
+    contentId != null &&
+    fieldPayload != null &&
+    !previewOnly &&
+    (approveRejectTriggers.approve != null ||
+      approveRejectTriggers.reject != null);
+  const showIncrementalApprove =
+    contentId != null && fieldPayload != null && !previewOnly;
 
   const selectedSlot = canvas?.slots.find((s) => s.slotId === selectedSlotId) ?? null;
   const selectedSlotItem =
@@ -3078,45 +3231,245 @@ export function AssemblyHost({
     }
   }
 
-  async function runWorkflowTransitionEditor(trigger: string): Promise<void> {
-    if (contentId == null || workflowRunning) {
-      return;
+  type WorkflowWriteOutcome =
+    | { status: "ok"; refreshed: boolean }
+    | { status: "error"; error: string }
+    | { status: "stale" };
+
+  function workflowGateErrorKey(reason: string): string {
+    if (reason === "unauthorized" || reason === "readonly") {
+      return EDITOR_MSG.WORKFLOW_UNAUTHORIZED;
     }
-    const comment = workflowComment;
-    if (workflowCommentContainsNul(comment)) {
-      setWorkflowNoticeRole("alert");
-      setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_COMMENT_NUL));
-      return;
+    if (reason === "comment") {
+      return ASSEMBLY_MSG.WORKFLOW_COMMENT_REQUIRED;
     }
-    if (
-      triggerRequiresComment(trigger, effectiveCommentRequiredTriggers) &&
-      !comment.trim()
-    ) {
-      setWorkflowNoticeRole("alert");
-      setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_COMMENT_REQUIRED));
-      return;
+    if (reason === "nul") {
+      return ASSEMBLY_MSG.WORKFLOW_COMMENT_NUL;
     }
+    if (reason === "assignees") {
+      return EDITOR_MSG.WORKFLOW_ASSIGNEES_REQUIRED;
+    }
+    return ASSEMBLY_MSG.WORKFLOW_FAILED;
+  }
+
+  function workflowHttpErrorKey(status: number | undefined): string {
+    const failure = editorTransitionHttpFailure(status);
+    if (failure === "badRequest") {
+      return EDITOR_MSG.WORKFLOW_BAD_REQUEST;
+    }
+    if (failure === "forbidden") {
+      return EDITOR_MSG.WORKFLOW_UNAUTHORIZED;
+    }
+    if (failure === "conflict") {
+      return EDITOR_MSG.WORKFLOW_CONFLICT;
+    }
+    return ASSEMBLY_MSG.WORKFLOW_FAILED;
+  }
+
+  /** User-visible workflow write failure (mirrors EditorHost error text, #9321). */
+  function workflowFailureText(err: unknown): string {
+    const status = isApiError(err) ? err.status : undefined;
+    return `${message(workflowHttpErrorKey(status))} ${formatApiError(
+      err,
+      message(ASSEMBLY_MSG.WORKFLOW_FAILED),
+    )}`.trim();
+  }
+
+  /**
+   * Shared workflow transition write (#9321): runs the allowlisted trigger
+   * with any ad-hoc assignees, then refreshes workflow state, checkout owner
+   * and tip revision while preserving unsaved draft edits
+   * ({@code refreshWorkflowAndCheckout}). Navigation during the write
+   * returns {@code stale} so a late response never touches the new item.
+   */
+  async function executeWorkflowTransition(
+    trigger: string,
+    commentArg: string | undefined,
+    assignees: readonly string[],
+  ): Promise<WorkflowWriteOutcome> {
+    if (contentId == null) {
+      return { status: "error", error: message(ASSEMBLY_MSG.WORKFLOW_FAILED) };
+    }
+    const itemId = String(contentId);
+    const gen = ++workflowTransitionGenRef.current;
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId &&
+      gen === workflowTransitionGenRef.current;
+    const names = normalizeAdhocAssignees(assignees);
     setWorkflowRunning(true);
     setWorkflowNotice(null);
     setWorkflowNoticeRole("status");
     try {
-      await runWorkflowTransition(String(contentId), trigger, comment);
+      if (names.length > 0) {
+        await runWorkflowTransition(itemId, trigger, commentArg, names);
+      } else {
+        await runWorkflowTransition(itemId, trigger, commentArg);
+      }
+      if (!isCurrentItem()) {
+        return { status: "stale" };
+      }
       setWorkflowComment("");
-      if (!(await refreshPageState())) {
-        return;
+      const refreshed = await refreshWorkflowAndCheckout(
+        itemId,
+        isCurrentItem,
+      );
+      if (!isCurrentItem()) {
+        return { status: "stale" };
+      }
+      if (!refreshed) {
+        // The workflow transition already committed; the refresh banner
+        // offers a read-only retry instead of leaving the confirm dialog
+        // open where a second click would repeat the mutation.
+        return { status: "ok", refreshed: false };
       }
       // A transition may itself change ad-hoc assignees, so an open
       // delegation section reloads best-effort (#9277 peer EditorHost);
       // a closed section stays unloaded until opened.
       if (delegationOpen) {
-        await loadDelegation(String(contentId), true);
+        await loadDelegation(itemId, true);
       }
-      setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_DONE));
-    } catch {
-      setWorkflowNoticeRole("alert");
-      setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_FAILED));
+      if (!isCurrentItem()) {
+        return { status: "stale" };
+      }
+      return { status: "ok", refreshed: true };
+    } catch (err) {
+      if (!isCurrentItem()) {
+        return { status: "stale" };
+      }
+      if (isSessionRedirectError(err)) {
+        return { status: "stale" };
+      }
+      return { status: "error", error: workflowFailureText(err) };
     } finally {
-      setWorkflowRunning(false);
+      if (isCurrentItem()) {
+        setWorkflowRunning(false);
+      }
+    }
+  }
+
+  function addWorkflowAssignee(): void {
+    setWorkflowAssignees((current) =>
+      normalizeAdhocAssignees([...current, workflowAssigneeDraft]),
+    );
+    setWorkflowAssigneeDraft("");
+  }
+
+  function removeWorkflowAssignee(name: string): void {
+    setWorkflowAssignees((current) =>
+      current.filter((entry) => entry !== name),
+    );
+  }
+
+  async function runWorkflowTransitionEditor(trigger: string): Promise<void> {
+    if (
+      contentId == null ||
+      workflowRunning ||
+      postScheduleRefreshBusy ||
+      workflowAssigneeDialog != null
+    ) {
+      return;
+    }
+    const gate = canRunEditorTransition({
+      mode: previewOnly ? "view" : "edit",
+      trigger,
+      allowed: transitionTriggers,
+      comment: workflowComment,
+      commentRequiredTriggers: effectiveCommentRequiredTriggers,
+    });
+    if (!gate.ok) {
+      setWorkflowNoticeRole("alert");
+      setWorkflowNotice(message(workflowGateErrorKey(gate.reason)));
+      return;
+    }
+    const step = editorAssigneeStep({
+      requiresAssignees: triggerRequiresAssignees(
+        trigger,
+        assigneeRequiredTriggers,
+      ),
+      assignees: workflowAssignees,
+    });
+    if (step.action === "confirm") {
+      setWorkflowAssigneeError(null);
+      setWorkflowNotice(null);
+      setWorkflowNoticeRole("status");
+      setWorkflowAssigneeDialog(trigger);
+      return;
+    }
+    const outcome = await executeWorkflowTransition(
+      trigger,
+      workflowComment,
+      step.assignees,
+    );
+    if (outcome.status === "error") {
+      setWorkflowNoticeRole("alert");
+      setWorkflowNotice(outcome.error);
+      return;
+    }
+    if (outcome.status === "ok") {
+      setWorkflowAssignees([]);
+      setWorkflowAssigneeDraft("");
+      if (outcome.refreshed) {
+        setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_DONE));
+      } else {
+        setWorkflowNoticeRole("alert");
+        setWorkflowNotice(message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED));
+      }
+    }
+  }
+
+  function handleAssigneeCancel(): void {
+    if (workflowRunning) {
+      return;
+    }
+    setWorkflowAssigneeDialog(null);
+    setWorkflowAssigneeError(null);
+  }
+
+  async function handleAssigneeConfirm(): Promise<void> {
+    const trigger = workflowAssigneeDialog;
+    if (!trigger || workflowRunning || postScheduleRefreshBusy) {
+      return;
+    }
+    const gate = canRunEditorTransition({
+      mode: previewOnly ? "view" : "edit",
+      trigger,
+      allowed: transitionTriggers,
+      comment: workflowComment,
+      commentRequiredTriggers: effectiveCommentRequiredTriggers,
+    });
+    if (!gate.ok) {
+      setWorkflowAssigneeError(message(workflowGateErrorKey(gate.reason)));
+      return;
+    }
+    const confirmed = confirmEditorAssignees(workflowAssignees);
+    if (!confirmed.ok) {
+      setWorkflowAssigneeError(
+        message(workflowGateErrorKey(confirmed.reason)),
+      );
+      return;
+    }
+    setWorkflowAssigneeError(null);
+    const comment = workflowComment.trim();
+    const outcome = await executeWorkflowTransition(
+      trigger,
+      comment.length > 0 ? comment : undefined,
+      confirmed.assignees,
+    );
+    if (outcome.status === "error") {
+      setWorkflowAssigneeError(outcome.error);
+      return;
+    }
+    if (outcome.status === "ok") {
+      setWorkflowAssigneeDialog(null);
+      setWorkflowAssigneeError(null);
+      setWorkflowAssignees([]);
+      setWorkflowAssigneeDraft("");
+      if (outcome.refreshed) {
+        setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_DONE));
+      } else {
+        setWorkflowNoticeRole("alert");
+        setWorkflowNotice(message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED));
+      }
     }
   }
 
@@ -3660,6 +4013,357 @@ export function AssemblyHost({
       );
     } finally {
       setPublishBusy(false);
+    }
+  }
+
+  /**
+   * Quick Approve/Reject bar (#9321, mirrors EditorHost #6483). Opens the
+   * comment confirm for the resolved allowlisted trigger; an assignee-gated
+   * trigger carries the typed comment into the panel-assignee dialog
+   * instead of running here.
+   */
+  function handleOpenApproveReject(
+    action: EditorApproveRejectAction,
+    trigger: string,
+  ): void {
+    if (
+      contentId == null ||
+      previewOnly ||
+      approveRejectBusy ||
+      workflowRunning ||
+      savingFields ||
+      workflowAssigneeDialog != null ||
+      publishOpen ||
+      incrementalApproveOpen ||
+      incrementalUnapproveOpen ||
+      incrementalRemoveOpen
+    ) {
+      return;
+    }
+    setApproveRejectDone(null);
+    setApproveRejectError(null);
+    setApproveRejectComment("");
+    setApproveReject({ action, trigger });
+  }
+
+  function handleCancelApproveReject(): void {
+    if (approveRejectBusy) {
+      return;
+    }
+    setApproveReject(null);
+    setApproveRejectComment("");
+    setApproveRejectError(null);
+  }
+
+  async function handleConfirmApproveReject(): Promise<void> {
+    const current = approveReject;
+    if (
+      contentId == null ||
+      current == null ||
+      approveRejectBusy ||
+      workflowRunning ||
+      postScheduleRefreshBusy ||
+      previewOnly
+    ) {
+      return;
+    }
+    const gate = canRunEditorTransition({
+      mode: "edit",
+      trigger: current.trigger,
+      allowed: transitionTriggers,
+      comment: approveRejectComment,
+      commentRequiredTriggers: effectiveCommentRequiredTriggers,
+    });
+    if (!gate.ok) {
+      setApproveRejectDone(null);
+      setApproveRejectError(message(workflowGateErrorKey(gate.reason)));
+      return;
+    }
+    if (
+      triggerRequiresAssignees(current.trigger, assigneeRequiredTriggers)
+    ) {
+      setWorkflowComment(approveRejectComment);
+      setApproveReject(null);
+      setApproveRejectComment("");
+      setApproveRejectError(null);
+      setWorkflowAssigneeError(null);
+      setWorkflowNotice(null);
+      setWorkflowNoticeRole("status");
+      setWorkflowAssigneeDialog(current.trigger);
+      return;
+    }
+    const itemId = String(contentId);
+    const gen = ++approveRejectWriteGenRef.current;
+    const isCurrentWrite = (): boolean =>
+      gen === approveRejectWriteGenRef.current &&
+      activeContentIdRef.current === itemId;
+    setApproveRejectBusy(true);
+    setApproveRejectDone(null);
+    setApproveRejectError(null);
+    const comment = approveRejectComment.trim();
+    try {
+      const outcome = await executeWorkflowTransition(
+        current.trigger,
+        comment.length > 0 ? comment : undefined,
+        [],
+      );
+      if (!isCurrentWrite()) {
+        return;
+      }
+      if (outcome.status === "error") {
+        setApproveRejectError(outcome.error);
+      } else if (outcome.status === "ok") {
+        // Committed: close the confirm (refresh failures surface through
+        // the schedule-refresh retry banner, never a duplicate write).
+        setApproveReject(null);
+        setApproveRejectComment("");
+        setApproveRejectDone(current.action);
+      }
+    } finally {
+      if (isCurrentWrite()) {
+        setApproveRejectBusy(false);
+      }
+    }
+  }
+
+  function handleOpenIncrementalApprove(): void {
+    if (
+      contentId == null ||
+      previewOnly ||
+      workflowRunning ||
+      postScheduleRefreshBusy ||
+      savingFields ||
+      workflowAssigneeDialog != null ||
+      approveReject != null ||
+      publishOpen ||
+      incrementalUnapproveOpen ||
+      incrementalRemoveOpen
+    ) {
+      return;
+    }
+    setIncrementalApproveError(null);
+    setIncrementalApproveOpen(true);
+  }
+
+  async function handleConfirmIncrementalApprove(): Promise<void> {
+    if (
+      contentId == null ||
+      incrementalApproveBusy ||
+      workflowRunning ||
+      postScheduleRefreshBusy ||
+      previewOnly
+    ) {
+      return;
+    }
+    const itemId = String(contentId);
+    const gen = ++incrementalApproveGenRef.current;
+    const isCurrentItem = (): boolean =>
+      gen === incrementalApproveGenRef.current &&
+      activeContentIdRef.current === itemId;
+    const kind = resolveEditorPublishKind(fieldPayload?.contentType, {
+      id: itemId,
+    });
+    setIncrementalApproveBusy(true);
+    setIncrementalApproveError(null);
+    try {
+      if (!editorItemCanJoinIncrementalQueue(itemId, kind)) {
+        setIncrementalApproveError(
+          message(EDITOR_MSG.APPROVE_INCREMENTAL_UNAVAILABLE),
+        );
+        return;
+      }
+      const accepted = await approveIncremental(itemId, kind);
+      if (!isCurrentItem()) {
+        return;
+      }
+      if (!accepted) {
+        setIncrementalApproveError(
+          message(EDITOR_MSG.APPROVE_INCREMENTAL_UNAVAILABLE),
+        );
+        return;
+      }
+      // Backend approve runs performApproveTransition, which can check in
+      // and advance the item (#9321 Codex P2): refresh workflow/checkout/
+      // revision and keep unsaved drafts. The write is already committed,
+      // so the confirm closes even if the refresh fails (the refresh
+      // banner offers a read-only retry; a retry here would re-approve).
+      await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+      if (!isCurrentItem()) {
+        return;
+      }
+      setIncrementalApproveOpen(false);
+      setIncrementalApproved(true);
+      setIncrementalUnapproved(false);
+      setIncrementalRemoved(false);
+    } catch (err) {
+      if (!isCurrentItem() || isSessionRedirectError(err)) {
+        return;
+      }
+      setIncrementalApproveError(
+        editorIncrementalApproveFailureMessage(err) ||
+          message(EDITOR_MSG.APPROVE_INCREMENTAL_FAILED),
+      );
+    } finally {
+      if (isCurrentItem()) {
+        setIncrementalApproveBusy(false);
+      }
+    }
+  }
+
+  function handleOpenIncrementalUnapprove(): void {
+    if (
+      contentId == null ||
+      previewOnly ||
+      workflowRunning ||
+      postScheduleRefreshBusy ||
+      savingFields ||
+      workflowAssigneeDialog != null ||
+      approveReject != null ||
+      publishOpen ||
+      incrementalApproveOpen ||
+      incrementalRemoveOpen
+    ) {
+      return;
+    }
+    setIncrementalUnapproveError(null);
+    setIncrementalUnapproveOpen(true);
+  }
+
+  async function handleConfirmIncrementalUnapprove(): Promise<void> {
+    if (
+      contentId == null ||
+      incrementalUnapproveBusy ||
+      workflowRunning ||
+      postScheduleRefreshBusy ||
+      previewOnly
+    ) {
+      return;
+    }
+    const itemId = String(contentId);
+    const gen = ++incrementalUnapproveGenRef.current;
+    const isCurrentItem = (): boolean =>
+      gen === incrementalUnapproveGenRef.current &&
+      activeContentIdRef.current === itemId;
+    const kind = resolveEditorPublishKind(fieldPayload?.contentType, {
+      id: itemId,
+    });
+    setIncrementalUnapproveBusy(true);
+    setIncrementalUnapproveError(null);
+    try {
+      if (!editorItemCanJoinIncrementalQueue(itemId, kind)) {
+        setIncrementalUnapproveError(
+          message(EDITOR_MSG.UNAPPROVE_INCREMENTAL_UNAVAILABLE),
+        );
+        return;
+      }
+      const accepted = await unapproveIncremental(itemId, kind);
+      if (!isCurrentItem()) {
+        return;
+      }
+      if (!accepted) {
+        setIncrementalUnapproveError(
+          message(EDITOR_MSG.UNAPPROVE_INCREMENTAL_UNAVAILABLE),
+        );
+        return;
+      }
+      // Backend unapprove runs a Reject transition (#9321 Codex P2):
+      // refresh workflow/checkout/revision and keep unsaved drafts. The
+      // write is committed, so close the confirm even if refresh fails.
+      await refreshWorkflowAndCheckout(itemId, isCurrentItem);
+      if (!isCurrentItem()) {
+        return;
+      }
+      setIncrementalUnapproveOpen(false);
+      setIncrementalApproved(false);
+      setIncrementalUnapproved(true);
+      setIncrementalRemoved(false);
+    } catch (err) {
+      if (!isCurrentItem() || isSessionRedirectError(err)) {
+        return;
+      }
+      setIncrementalUnapproveError(
+        editorIncrementalUnapproveFailureMessage(err) ||
+          message(EDITOR_MSG.UNAPPROVE_INCREMENTAL_FAILED),
+      );
+    } finally {
+      if (isCurrentItem()) {
+        setIncrementalUnapproveBusy(false);
+      }
+    }
+  }
+
+  function handleOpenIncrementalRemove(): void {
+    if (
+      contentId == null ||
+      previewOnly ||
+      workflowRunning ||
+      postScheduleRefreshBusy ||
+      savingFields ||
+      workflowAssigneeDialog != null ||
+      approveReject != null ||
+      publishOpen ||
+      incrementalApproveOpen ||
+      incrementalUnapproveOpen
+    ) {
+      return;
+    }
+    setIncrementalRemoveError(null);
+    setIncrementalRemoveOpen(true);
+  }
+
+  async function handleConfirmIncrementalRemove(): Promise<void> {
+    if (
+      contentId == null ||
+      incrementalRemoveBusy ||
+      workflowRunning ||
+      postScheduleRefreshBusy ||
+      previewOnly
+    ) {
+      return;
+    }
+    const itemId = String(contentId);
+    const gen = ++incrementalRemoveGenRef.current;
+    const isCurrentItem = (): boolean =>
+      gen === incrementalRemoveGenRef.current &&
+      activeContentIdRef.current === itemId;
+    const kind = resolveEditorPublishKind(fieldPayload?.contentType, {
+      id: itemId,
+    });
+    setIncrementalRemoveBusy(true);
+    setIncrementalRemoveError(null);
+    try {
+      if (!editorItemCanJoinIncrementalQueue(itemId, kind)) {
+        setIncrementalRemoveError(
+          message(EDITOR_MSG.REMOVE_INCREMENTAL_UNAVAILABLE),
+        );
+        return;
+      }
+      const accepted = await removeIncremental(itemId, kind);
+      if (!isCurrentItem()) {
+        return;
+      }
+      if (!accepted) {
+        setIncrementalRemoveError(
+          message(EDITOR_MSG.REMOVE_INCREMENTAL_UNAVAILABLE),
+        );
+        return;
+      }
+      setIncrementalRemoveOpen(false);
+      setIncrementalApproved(false);
+      setIncrementalUnapproved(false);
+      setIncrementalRemoved(true);
+    } catch (err) {
+      if (!isCurrentItem() || isSessionRedirectError(err)) {
+        return;
+      }
+      setIncrementalRemoveError(
+        editorIncrementalRemoveFailureMessage(err) ||
+          message(EDITOR_MSG.REMOVE_INCREMENTAL_FAILED),
+      );
+    } finally {
+      if (isCurrentItem()) {
+        setIncrementalRemoveBusy(false);
+      }
     }
   }
 
@@ -4840,10 +5544,21 @@ export function AssemblyHost({
             triggers={transitionTriggers}
             comment={workflowComment}
             onCommentChange={setWorkflowComment}
+            assignees={workflowAssignees}
+            assigneeDraft={workflowAssigneeDraft}
+            onAssigneeDraftChange={setWorkflowAssigneeDraft}
+            onAddAssignee={addWorkflowAssignee}
+            onRemoveAssignee={removeWorkflowAssignee}
+            assigneeRequiredTriggers={assigneeRequiredTriggers}
             onTransition={(trigger) => void runWorkflowTransitionEditor(trigger)}
-            busy={workflowRunning}
+            busy={
+              previewOnly ||
+              workflowRunning ||
+              postScheduleRefreshBusy ||
+              workflowAssigneeDialog != null
+            }
             transitionRunning={workflowRunning}
-            showAssignees={false}
+            showAssignees={!previewOnly}
             commentRequiredTriggers={effectiveCommentRequiredTriggers}
             loadErrorKey={
               contentId != null &&
@@ -5115,6 +5830,169 @@ export function AssemblyHost({
         {publishNotice ? (
           <span role="status" data-testid="assembly-publish-notice">
             {publishNotice}
+          </span>
+        ) : null}
+        {showIncrementalApprove ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="editor-incremental-approve"
+            disabled={
+              incrementalApproveBusy ||
+              workflowRunning ||
+              incrementalUnapproveBusy ||
+              incrementalUnapproveOpen ||
+              incrementalRemoveBusy ||
+              incrementalRemoveOpen ||
+              publishOpen ||
+              postScheduleRefreshBusy ||
+              loading ||
+              fieldPayload == null ||
+              savingFields
+            }
+            onClick={() => handleOpenIncrementalApprove()}
+          >
+            {message(EDITOR_MSG.APPROVE_INCREMENTAL)}
+          </button>
+        ) : null}
+        {showIncrementalApprove ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="editor-incremental-unapprove"
+            disabled={
+              incrementalUnapproveBusy ||
+              workflowRunning ||
+              incrementalApproveBusy ||
+              incrementalApproveOpen ||
+              publishOpen ||
+              postScheduleRefreshBusy ||
+              incrementalRemoveBusy ||
+              incrementalRemoveOpen ||
+              loading ||
+              fieldPayload == null ||
+              savingFields
+            }
+            onClick={() => handleOpenIncrementalUnapprove()}
+          >
+            {message(
+              incrementalUnapproveBusy
+                ? EDITOR_MSG.UNAPPROVE_INCREMENTAL_BUSY
+                : EDITOR_MSG.UNAPPROVE_INCREMENTAL,
+            )}
+          </button>
+        ) : null}
+        {showIncrementalApprove ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="editor-incremental-remove"
+            disabled={
+              incrementalRemoveBusy ||
+              workflowRunning ||
+              incrementalApproveBusy ||
+              incrementalApproveOpen ||
+              publishOpen ||
+              postScheduleRefreshBusy ||
+              incrementalUnapproveBusy ||
+              incrementalUnapproveOpen ||
+              loading ||
+              fieldPayload == null ||
+              savingFields
+            }
+            onClick={() => handleOpenIncrementalRemove()}
+          >
+            {message(
+              incrementalRemoveBusy
+                ? EDITOR_MSG.REMOVE_INCREMENTAL_BUSY
+                : EDITOR_MSG.REMOVE_INCREMENTAL,
+            )}
+          </button>
+        ) : null}
+        {showApproveRejectBar ? (
+          <span data-testid="editor-approve-reject-bar">
+            {approveRejectTriggers.approve != null ? (
+              <button
+                type="button"
+                className={styles.slotBtn}
+                data-testid="editor-approve-quick"
+                data-trigger={approveRejectTriggers.approve}
+                disabled={
+                  approveRejectBusy ||
+                  workflowRunning ||
+                  savingFields ||
+                  loading ||
+                  fieldPayload == null ||
+                  publishOpen ||
+                  incrementalApproveOpen ||
+                  incrementalUnapproveOpen ||
+                  incrementalRemoveOpen ||
+                  workflowAssigneeDialog != null
+                }
+                onClick={(e) => {
+                  captureDialogOpener(e.currentTarget);
+                  handleOpenApproveReject(
+                    "approve",
+                    approveRejectTriggers.approve as string,
+                  );
+                }}
+              >
+                {message(EDITOR_MSG.APPROVE_REJECT_APPROVE)}
+              </button>
+            ) : null}
+            {approveRejectTriggers.reject != null ? (
+              <button
+                type="button"
+                className={styles.slotBtn}
+                data-testid="editor-reject-quick"
+                data-trigger={approveRejectTriggers.reject}
+                disabled={
+                  approveRejectBusy ||
+                  workflowRunning ||
+                  savingFields ||
+                  loading ||
+                  fieldPayload == null ||
+                  publishOpen ||
+                  incrementalApproveOpen ||
+                  incrementalUnapproveOpen ||
+                  incrementalRemoveOpen ||
+                  workflowAssigneeDialog != null
+                }
+                onClick={(e) => {
+                  captureDialogOpener(e.currentTarget);
+                  handleOpenApproveReject(
+                    "reject",
+                    approveRejectTriggers.reject as string,
+                  );
+                }}
+              >
+                {message(EDITOR_MSG.APPROVE_REJECT_REJECT)}
+              </button>
+            ) : null}
+          </span>
+        ) : null}
+        {incrementalApproved ? (
+          <span role="status" data-testid="editor-incremental-approved">
+            {message(EDITOR_MSG.APPROVE_INCREMENTAL_DONE)}
+          </span>
+        ) : null}
+        {incrementalUnapproved ? (
+          <span role="status" data-testid="editor-incremental-unapproved">
+            {message(EDITOR_MSG.UNAPPROVE_INCREMENTAL_DONE)}
+          </span>
+        ) : null}
+        {incrementalRemoved ? (
+          <span role="status" data-testid="editor-incremental-removed">
+            {message(EDITOR_MSG.REMOVE_INCREMENTAL_DONE)}
+          </span>
+        ) : null}
+        {approveRejectDone != null ? (
+          <span role="status" data-testid="editor-approve-reject-done">
+            {message(
+              approveRejectDone === "approve"
+                ? EDITOR_MSG.APPROVE_REJECT_DONE_APPROVE
+                : EDITOR_MSG.APPROVE_REJECT_DONE_REJECT,
+            )}
           </span>
         ) : null}
         {autosaveNotice ? (
@@ -6013,6 +6891,74 @@ export function AssemblyHost({
             setPublishServerError(null);
           }}
           onConfirm={() => void handleConfirmPublishNow()}
+        />
+      ) : null}
+      {workflowAssigneeDialog ? (
+        <EditorWorkflowAssigneeDialog
+          trigger={workflowAssigneeDialog}
+          assignees={workflowAssignees}
+          busy={workflowRunning}
+          serverError={workflowAssigneeError}
+          onCancel={handleAssigneeCancel}
+          onConfirm={() => void handleAssigneeConfirm()}
+        />
+      ) : null}
+      {incrementalApproveOpen ? (
+        <EditorIncrementalApproveDialog
+          busy={incrementalApproveBusy}
+          serverError={incrementalApproveError}
+          onCancel={() => {
+            if (incrementalApproveBusy) {
+              return;
+            }
+            setIncrementalApproveOpen(false);
+            setIncrementalApproveError(null);
+          }}
+          onConfirm={() => void handleConfirmIncrementalApprove()}
+        />
+      ) : null}
+      {incrementalUnapproveOpen ? (
+        <EditorIncrementalUnapproveDialog
+          busy={incrementalUnapproveBusy}
+          serverError={incrementalUnapproveError}
+          onCancel={() => {
+            if (incrementalUnapproveBusy) {
+              return;
+            }
+            setIncrementalUnapproveOpen(false);
+            setIncrementalUnapproveError(null);
+          }}
+          onConfirm={() => void handleConfirmIncrementalUnapprove()}
+        />
+      ) : null}
+      {incrementalRemoveOpen ? (
+        <EditorIncrementalRemoveDialog
+          busy={incrementalRemoveBusy}
+          serverError={incrementalRemoveError}
+          onCancel={() => {
+            if (incrementalRemoveBusy) {
+              return;
+            }
+            setIncrementalRemoveOpen(false);
+            setIncrementalRemoveError(null);
+          }}
+          onConfirm={() => void handleConfirmIncrementalRemove()}
+        />
+      ) : null}
+      {approveReject ? (
+        <EditorApproveRejectDialog
+          action={approveReject.action}
+          trigger={approveReject.trigger}
+          comment={approveRejectComment}
+          onCommentChange={setApproveRejectComment}
+          commentRequired={triggerRequiresComment(
+            approveReject.trigger,
+            effectiveCommentRequiredTriggers,
+          )}
+          busy={approveRejectBusy}
+          serverError={approveRejectError}
+          onCancel={handleCancelApproveReject}
+          onConfirm={() => void handleConfirmApproveReject()}
         />
       ) : null}
       {scheduleOpen && scheduleCurrent ? (
