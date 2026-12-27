@@ -416,6 +416,64 @@ const DTS_ENTRIES = [
   DTS_SECURITY_ENTRY,
 ];
 
+// Read-only repository/startup/BrowserUISettings domain samples (#9314).
+const RXREPOSITORY_SECRET_ENTRY = {
+  key: "rxrepository.PWD",
+  displayName: "Repository password",
+  category: "Datasources",
+  sourceFile: "rxrepository.properties",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const RXREPOSITORY_SERVER_ENTRY = {
+  key: "rxrepository.DB_SERVER",
+  displayName: "Repository database server",
+  category: "Datasources",
+  sourceFile: "rxrepository.properties",
+  dataType: "string",
+  currentValue: "jdbc:mysql://dbhost.example:3306/CMDB",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const STARTUP_PROCESS_ENTRY = {
+  key: "startupProcessManager.PSTouchFiles",
+  displayName: "Startup process PSTouchFiles",
+  category: "Diagnostics",
+  sourceFile: "startupProcessManager.properties",
+  dataType: "boolean",
+  currentValue: "false",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const BROWSER_UI_ENTRY = {
+  key: "browserUiSettings.ContentActions.uiType",
+  displayName: "Browser UI setting ContentActions uiType",
+  category: "Server",
+  sourceFile: "config.xml",
+  dataType: "string",
+  currentValue: "actionMenu",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
 test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   test("Admin can search the live catalog and inspect the restart flag", async ({
     page,
@@ -1682,6 +1740,8 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       "rxlogger.properties",
       "objectstore.properties",
       "authtypes.properties",
+      "rxrepository.properties",
+      "startupProcessManager.properties",
     ]) {
       await expect(
         page.locator(`#perc-config-source option[value="${source}"]`),
@@ -2019,6 +2079,234 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
         expect(entry.visibility).toBe("ADMIN");
         expect(entry.sourceFile).toBe(outcome.sourceFile);
       }
+    }
+  });
+
+  test("repository, startup, and BrowserUISettings read-only domains render masked with filters (#9314)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: rxrepository (PWD masked, DB_SERVER credential-free summary
+    // visible), startupProcessManager, and config.xml BrowserUISettings entries must show the
+    // Read-only badge, and the filters must offer the new source files and categories.
+    const consoleErrors = watchConsole(page);
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const url = route.request().url();
+      const payload = url.includes("/configcatalog/rxrepository.PWD")
+        ? RXREPOSITORY_SECRET_ENTRY
+        : [
+            RXREPOSITORY_SECRET_ENTRY,
+            RXREPOSITORY_SERVER_ENTRY,
+            STARTUP_PROCESS_ENTRY,
+            BROWSER_UI_ENTRY,
+          ];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    for (const entry of [
+      RXREPOSITORY_SECRET_ENTRY,
+      RXREPOSITORY_SERVER_ENTRY,
+      STARTUP_PROCESS_ENTRY,
+      BROWSER_UI_ENTRY,
+    ]) {
+      await expect(page.getByTestId(`config-readonly-${entry.key}`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId(`config-visibility-${entry.key}`)).toContainText("Admin");
+    }
+    await expect(page.getByTestId("config-current-rxrepository.PWD")).toContainText("********");
+    await expect(page.getByTestId("config-current-rxrepository.DB_SERVER")).toContainText(
+      "jdbc:mysql://dbhost.example:3306/CMDB",
+    );
+    await expect(
+      page.getByTestId("config-current-startupProcessManager.PSTouchFiles"),
+    ).toContainText("false");
+    await expect(
+      page.getByTestId("config-current-browserUiSettings.ContentActions.uiType"),
+    ).toContainText("actionMenu");
+
+    for (const category of ["Datasources", "Diagnostics"]) {
+      await expect(
+        page.locator(`#perc-config-category option[value="${category}"]`),
+      ).toHaveCount(1);
+    }
+    for (const source of ["rxrepository.properties", "startupProcessManager.properties"]) {
+      await expect(page.locator(`#perc-config-source option[value="${source}"]`)).toHaveCount(1);
+    }
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9314-config-rxrepository-readonly.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live repository, startup, and BrowserUISettings domains are discovered masked and read-only (#9314)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+
+    const summary = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const fetchEntries = async (sourceFile) => {
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers },
+        );
+        const body = JSON.parse(await response.text());
+        return Array.isArray(body) ? body : body.ConfigurationCatalogEntry || body.entries || [];
+      };
+      const rxrepository = await fetchEntries("rxrepository.properties");
+      const startup = await fetchEntries("startupProcessManager.properties");
+      const configXml = await fetchEntries("config.xml");
+      return { rxrepository, startup, configXml };
+    }, BASE_URL);
+
+    // startupProcessManager.properties ships in the deployed rxconfig/Server layout;
+    // rxrepository.properties resolves from the Default layout or rxconfig/Installer and may be
+    // absent on this cell (unit tests cover it deterministically).
+    const browserUi = summary.configXml.filter((e) =>
+      String(e.key || "").startsWith("browserUiSettings."),
+    );
+    test.skip(
+      summary.rxrepository.length === 0 &&
+        summary.startup.length === 0 &&
+        browserUi.length === 0,
+      "no repository/startup/BrowserUISettings files discovered on this cell layout",
+    );
+    const repoPwd = summary.rxrepository.find((e) => e.key === "rxrepository.PWD");
+    if (repoPwd) {
+      expect(repoPwd.category).toBe("Datasources");
+      expect(repoPwd.readOnly).toBe(true);
+      expect(repoPwd.visibility).toBe("ADMIN");
+      expect(repoPwd.secret).toBe(true);
+      // Unset secrets omit currentValue (NON_NULL); a configured secret is always masked.
+      expect(repoPwd.currentValue == null || repoPwd.currentValue === "********").toBe(true);
+    }
+    const dbServer = summary.rxrepository.find((e) => e.key === "rxrepository.DB_SERVER");
+    if (dbServer) {
+      expect(dbServer.category).toBe("Datasources");
+      expect(dbServer.readOnly).toBe(true);
+      expect(dbServer.visibility).toBe("ADMIN");
+      // The stored value is the credential-free summary: no userinfo or credential parameters.
+      const value = String(dbServer.currentValue || "");
+      expect(value).not.toContain("@");
+      expect(value.toLowerCase()).not.toContain("password=");
+    }
+    const touchFiles = summary.startup.find(
+      (e) => e.key === "startupProcessManager.PSTouchFiles",
+    );
+    if (touchFiles) {
+      expect(touchFiles.category).toBe("Diagnostics");
+      expect(touchFiles.readOnly).toBe(true);
+      expect(touchFiles.visibility).toBe("ADMIN");
+      expect(["true", "false"]).toContain(String(touchFiles.currentValue));
+    }
+    for (const entry of browserUi) {
+      expect(entry.category).toBe("Server");
+      expect(entry.readOnly).toBe(true);
+      expect(entry.visibility).toBe("ADMIN");
+      expect(entry.sourceFile).toBe("config.xml");
+    }
+  });
+
+  test("live repository and startup read-only entries reject PUT and rollback with 405 (#9314)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+
+    const result = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const outcomes = [];
+      for (const sourceFile of ["rxrepository.properties", "startupProcessManager.properties"]) {
+        const listResponse = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers },
+        );
+        const listBody = JSON.parse(await listResponse.text());
+        const entries = Array.isArray(listBody)
+          ? listBody
+          : listBody.ConfigurationCatalogEntry || listBody.entries || [];
+        const first = entries[0];
+        if (!first?.key) {
+          outcomes.push({ sourceFile, entries: [] });
+          continue;
+        }
+        const encoded = encodeURIComponent(first.key);
+        const putResponse = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/${encoded}`,
+          {
+            method: "PUT",
+            headers,
+            body: JSON.stringify({
+              ConfigurationValueUpdate: { value: "tampered" },
+            }),
+          },
+        );
+        const rollbackResponse = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/${encoded}/rollback`,
+          { method: "POST", headers },
+        );
+        outcomes.push({
+          sourceFile,
+          entries,
+          putStatus: putResponse.status,
+          rollbackStatus: rollbackResponse.status,
+        });
+      }
+      return outcomes;
+    }, BASE_URL);
+
+    const discovered = result.filter((r) => r.entries.length > 0);
+    test.skip(
+      discovered.length === 0,
+      "no repository/startup files discovered on this cell layout",
+    );
+    for (const source of discovered) {
+      for (const entry of source.entries) {
+        expect(entry.readOnly).toBe(true);
+        expect(entry.visibility).toBe("ADMIN");
+        expect(entry.sourceFile).toBe(source.sourceFile);
+      }
+      expect(source.putStatus).toBe(405);
+      expect(source.rollbackStatus).toBe(405);
     }
   });
 

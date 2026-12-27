@@ -53,18 +53,33 @@ final class ConfigurationCatalog {
   static final String VISIBILITY_ADMIN = "ADMIN";
   static final String VISIBILITY_DEVELOPER = "DEVELOPER";
 
+  /**
+   * Credential-bearing key-name markers, aligned with {@code ReadOnlyConfigDomains.SECRET_KEY_NAME}
+   * (#9314 secret-heuristic parity): {@code pwd}/{@code credential}/{@code token}/{@code
+   * authorization}/{@code login[-_]?pw}/{@code signing[-_]?key} now classify here too, so a key
+   * masked in a read-only domain is also masked by the audit re-masking heuristic (and vice
+   * versa). Policy/lifetime/cache knobs that merely mention these words stay readable via {@link
+   * #NON_SECRET_KEY_MARKER}, which is checked first.
+   */
   private static final Pattern SECRET_KEY_MARKER =
       Pattern.compile(
-          "(?i)(password|passwd|secret|private[-_]?key|api[-_]?key|access[-_]?key|passphrase)");
+          "(?i)(password|passwd|pwd|secret|credential|token|passphrase|authorization"
+              + "|api[-_]?key|access[-_]?key|private[-_]?key|signing[-_]?key|login[-_]?pw)");
 
   /**
    * Non-credential keys that merely mention passwords (policy/lifetime knobs). Checked before
    * the secret marker so {@code auth.password.minLength=12} stays readable while {@code
-   * auth.mail.password} is masked via its explicit catalog flag.
+   * auth.mail.password} is masked via its explicit catalog flag. {@code allow[-_]?credentials?}
+   * exempts the CORS credentialed-requests toggle ({@code allowCredentials}), a boolean knob
+   * rather than a credential value, and the TTL/lifetime/rate-limit exemptions keep keys such
+   * as {@code auth.token.passwordResetTtlMinutes} readable despite the {@code token} marker
+   * (#9314). A trailing {@code .encrypted} flag segment ({@code perc.ds.<n>.pwd.encrypted}) is
+   * likewise a visibility flag, not a credential value, so it stays readable.
    */
   private static final Pattern NON_SECRET_KEY_MARKER =
       Pattern.compile(
-          "(?i)(minlength|maxlength|ttl|expire|expiry|policy|history|complexity|age|attempts|ratelimit)");
+          "(?i)(minlength|maxlength|ttl|expire|expiry|policy|history|complexity|age|attempts|ratelimit"
+              + "|allow[-_]?credentials?|[._-]?encrypted$)");
 
   /**
    * Catalog definition row. {@code defaultValue} is the shipped default (may be null).
@@ -604,8 +619,10 @@ final class ConfigurationCatalog {
   }
 
   /**
-   * Credential-bearing key-name heuristic ({@code password}/{@code secret}/{@code api-key}/…),
-   * excluding policy/lifetime knobs that merely mention passwords. Used for audit values whose
+   * Credential-bearing key-name heuristic ({@code password}/{@code pwd}/{@code secret}/{@code
+   * credential}/{@code token}/{@code authorization}/{@code api-key}/…, #9314 parity with {@code
+   * ReadOnlyConfigDomains}), excluding policy/lifetime knobs that merely mention passwords
+   * (including the {@code allowCredentials} toggle). Used for audit values whose
    * catalog definition is not at hand (export re-masking, #9269) so a credential-looking key is
    * masked even without a definition row.
    */

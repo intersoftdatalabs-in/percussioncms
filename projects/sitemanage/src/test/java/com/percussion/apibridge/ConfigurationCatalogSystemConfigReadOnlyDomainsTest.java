@@ -63,6 +63,10 @@ class ConfigurationCatalogSystemConfigReadOnlyDomainsTest {
   private static final String RAW_RX_URL_PWD = "rxlogger-url-secret-pwd";
   private static final String RAW_OS_UID = "objectstore-login-id-secret";
   private static final String RAW_OS_PWD = "objectstore-login-pw-secret";
+  private static final String RAW_REPO_UID = "repo-login-uid-secret";
+  private static final String RAW_REPO_PWD = "repo-login-pwd-secret";
+  private static final String RAW_REPO_URL_UID = "repoUrlUser";
+  private static final String RAW_REPO_URL_PWD = "repoUrlPassw0rd";
   private static final String RAW_XML_PWDCOL = "XML-PW-COLUMN-SECRET";
   private static final String RAW_XML_PWDFILTER = "Java/global/percussion/filter/sys_XMLSecretFilter";
 
@@ -189,6 +193,33 @@ class ConfigurationCatalogSystemConfigReadOnlyDomainsTest {
       authtype.101 = sys_casSupport/casSupport_101
       """;
 
+  private static final String RXREPOSITORY_PROPERTIES =
+      """
+      UID="""
+          + RAW_REPO_UID
+          + "\nPWD="
+          + RAW_REPO_PWD
+          + "\nDB_SERVER=jdbc:mysql://"
+          + RAW_REPO_URL_UID
+          + ":"
+          + RAW_REPO_URL_PWD
+          + "@dbhost.example:3306/CMDB?user="
+          + RAW_REPO_URL_UID
+          + "&password="
+          + RAW_REPO_URL_PWD
+          + "&useSSL=true\nDB_SCHEMA=PUBLIC\nDB_BACKEND=MYSQL\nDSCONFIG_NAME=PercussionData\n"
+          + "DB_DRIVER_NAME=mysql\nDB_DRIVER_CLASS_NAME=com.mysql.jdbc.Driver\nDB_NAME=CMDB\n";
+
+  private static final String STARTUP_PROCESS_MANAGER_PROPERTIES =
+      """
+      DISABLED=PSFixZerosInRelationshipProperties, PSFixOrphanedManagedLinks
+      RXFIX=PSFixBrokenRelationships,PSFixNextNumberTable
+      PSTouchFiles=false
+      PSRemovePostEditionTasks=true
+      PSImportCustCertificates=true
+      PSRotateSecureKey=true
+      """;
+
   private static final String CONFIG_XML =
       """
       <?xml version="1.0" encoding="UTF-8"?>
@@ -251,6 +282,10 @@ class ConfigurationCatalogSystemConfigReadOnlyDomainsTest {
             </RoleProvider>
           </PSXSecurityProviderInstance>
         </SecurityProviders>
+        <BrowserUISettings>
+          <ContentActions uiType="actionMenu" />
+          <SearchSettings useCurrentCommunity="yes" />
+        </BrowserUISettings>
         <PSXSearchConfig adminMaster="yes" maxSearchResult="-1"
           fullTextSearchEnabled="yes" traceEnabled="no">
           <ResultProcessingExits>
@@ -883,6 +918,188 @@ class ConfigurationCatalogSystemConfigReadOnlyDomainsTest {
     }
   }
 
+  /**
+   * #9314: {@code Default/rxrepository.properties} (category {@code Datasources}; {@code PWD}
+   * and {@code UID} masked, {@code DB_SERVER} visible only as its credential-free JDBC summary),
+   * {@code startupProcessManager.properties} (category {@code Diagnostics}) and the {@code
+   * config.xml} {@code <BrowserUISettings>} attributes surface read-only to Admin callers only;
+   * writes/rollbacks return 405 and no raw repository credential leaks into entries or exports.
+   */
+  @Test
+  void rxRepositoryStartupAndBrowserUiSettingsDiscoveredReadOnlyAdminAndMasked() throws Exception {
+    ReadOnlyConfigDomains.Discovery discovery =
+        ReadOnlyConfigDomains.discoverSystemConfig(
+            ReadOnlyConfigDomains.SystemConfigFiles.of(
+                null,
+                null,
+                null,
+                null,
+                null,
+                write(ConfigurationCatalog.SOURCE_CONFIG_XML, CONFIG_XML),
+                write(
+                    ReadOnlyConfigDomains.SOURCE_RXREPOSITORY_PROPERTIES,
+                    RXREPOSITORY_PROPERTIES),
+                write(
+                    ReadOnlyConfigDomains.SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES,
+                    STARTUP_PROCESS_MANAGER_PROPERTIES)));
+    ConfigurationCatalogAdaptor adaptor = adaptor(true, discovery, tempDir.resolve("audit.jsonl"));
+
+    // --- rxrepository.properties (category Datasources; PWD/UID masked, DB_SERVER sanitized) ---
+    for (String key : List.of("rxrepository.PWD", "rxrepository.UID")) {
+      ConfigurationCatalogEntry entry = adaptor.findEntryByKey(key);
+      assertNotNull(entry, key);
+      assertEquals("********", entry.getCurrentValue(), key);
+      assertTrue(entry.getSecret(), key);
+      assertTrue(entry.getSecretConfigured(), key);
+      assertEquals("Datasources", entry.getCategory(), key);
+      assertEquals("rxrepository.properties", entry.getSourceFile(), key);
+      assertTrue(entry.getReadOnly(), key);
+      assertEquals("ADMIN", entry.getVisibility(), key);
+    }
+    ConfigurationCatalogEntry dbServer = adaptor.findEntryByKey("rxrepository.DB_SERVER");
+    assertNotNull(dbServer);
+    assertEquals("jdbc:mysql://dbhost.example:3306/CMDB", dbServer.getCurrentValue());
+    assertFalse(dbServer.getSecret());
+    assertEquals("MYSQL", adaptor.findEntryByKey("rxrepository.DB_BACKEND").getCurrentValue());
+    assertEquals(
+        "com.mysql.jdbc.Driver",
+        adaptor.findEntryByKey("rxrepository.DB_DRIVER_CLASS_NAME").getCurrentValue());
+
+    // --- startupProcessManager.properties (category Diagnostics) ---
+    ConfigurationCatalogEntry touchFiles =
+        adaptor.findEntryByKey("startupProcessManager.PSTouchFiles");
+    assertNotNull(touchFiles);
+    assertEquals("false", touchFiles.getCurrentValue());
+    assertEquals("boolean", touchFiles.getDataType());
+    assertEquals("Diagnostics", touchFiles.getCategory());
+    assertEquals("startupProcessManager.properties", touchFiles.getSourceFile());
+    assertTrue(touchFiles.getReadOnly());
+    assertEquals("ADMIN", touchFiles.getVisibility());
+    assertFalse(touchFiles.getSecret());
+    assertTrue(
+        adaptor
+            .findEntryByKey("startupProcessManager.DISABLED")
+            .getCurrentValue()
+            .contains("PSFixZerosInRelationshipProperties"));
+
+    // --- config.xml <BrowserUISettings> (category Server) ---
+    ConfigurationCatalogEntry uiType =
+        adaptor.findEntryByKey("browserUiSettings.ContentActions.uiType");
+    assertNotNull(uiType);
+    assertEquals("actionMenu", uiType.getCurrentValue());
+    assertEquals("Server", uiType.getCategory());
+    assertEquals("config.xml", uiType.getSourceFile());
+    assertTrue(uiType.getReadOnly());
+    assertEquals("ADMIN", uiType.getVisibility());
+    assertEquals(
+        "yes",
+        adaptor
+            .findEntryByKey("browserUiSettings.SearchSettings.useCurrentCommunity")
+            .getCurrentValue());
+
+    // No raw repository credential (direct values or JDBC userinfo/parameters) leaks anywhere.
+    List<String> repoSecrets =
+        List.of(RAW_REPO_UID, RAW_REPO_PWD, RAW_REPO_URL_UID, RAW_REPO_URL_PWD);
+    for (ConfigurationCatalogEntry entry : adaptor.listEntries(null, null, null)) {
+      for (String secret : repoSecrets) {
+        assertNoFieldContains(entry, secret);
+      }
+    }
+    for (ConfigurationCatalogEntry entry : adaptor.exportEntries(null, null, null).getEntries()) {
+      for (String secret : repoSecrets) {
+        assertNoFieldContains(entry, secret);
+      }
+    }
+
+    // Filters reach the new categories and source files.
+    assertTrue(
+        adaptor.listEntries(null, "Datasources", "rxrepository.properties").stream()
+            .allMatch(e -> "rxrepository.properties".equals(e.getSourceFile())));
+    assertFalse(adaptor.listEntries(null, "Diagnostics", null).isEmpty());
+    assertTrue(
+        adaptor.listEntries(null, "Diagnostics", "startupProcessManager.properties").stream()
+            .allMatch(e -> "startupProcessManager.properties".equals(e.getSourceFile())));
+
+    // Non-Admin callers never see the new domains and cannot write them.
+    ConfigurationCatalogAdaptor designer =
+        adaptor(false, discovery, tempDir.resolve("audit.jsonl"));
+    for (String key :
+        List.of(
+            "rxrepository.PWD",
+            "rxrepository.DB_SERVER",
+            "startupProcessManager.PSTouchFiles",
+            "browserUiSettings.ContentActions.uiType")) {
+      assertNull(designer.findEntryByKey(key), key);
+    }
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class,
+                () -> designer.updateValue("startupProcessManager.PSTouchFiles", "true"))
+            .getResponse()
+            .getStatus());
+
+    // Writes and rollbacks against the new read-only keys return 405.
+    for (String key :
+        List.of(
+            "rxrepository.PWD",
+            "rxrepository.DB_BACKEND",
+            "startupProcessManager.PSTouchFiles",
+            "browserUiSettings.ContentActions.uiType")) {
+      assertEquals(
+          405,
+          assertThrows(
+                  WebApplicationException.class, () -> adaptor.updateValue(key, "tampered"), key)
+              .getResponse()
+              .getStatus(),
+          key);
+      assertEquals(
+          405,
+          assertThrows(WebApplicationException.class, () -> adaptor.rollback(key), key)
+              .getResponse()
+              .getStatus(),
+          key);
+    }
+  }
+
+  /**
+   * #9314 secret-heuristic parity: {@link ConfigurationCatalog#isSecretKey} shares the {@code
+   * ReadOnlyConfigDomains} credential markers ({@code pwd}, {@code credential}, {@code token},
+   * {@code authorization}, {@code login[-_]?pw}, {@code signing[-_]?key}) while the {@code
+   * NON_SECRET_KEY_MARKER} exemptions ({@code allowCredentials}, token TTLs, password policy and
+   * rate-limit knobs) remain readable.
+   */
+  @Test
+  void secretKeyHeuristicParityMasksCredentialsWhileExemptionsStayReadable() {
+    for (String key :
+        List.of(
+            "pwd",
+            "db.pwd",
+            "credential",
+            "db.credential",
+            "auth.token.signing",
+            "http.authorization",
+            "objectStore.loginPw",
+            "login-pw",
+            "signingKey",
+            "apiKey")) {
+      assertTrue(ConfigurationCatalog.isSecretKey(key), key);
+    }
+    for (String key :
+        List.of(
+            "allowCredentials",
+            "allow_credentials",
+            "auth.token.passwordResetTtlMinutes",
+            "auth.token.adminBreakGlassTtlMinutes",
+            "auth.password.minLength",
+            "auth.rateLimit.passwordResetPerIpPerHour",
+            "perc.ds.9.pwd.encrypted",
+            "auth.mail.host",
+            "allowedOrigins")) {
+      assertFalse(ConfigurationCatalog.isSecretKey(key), key);
+    }
+  }
+
   @Test
   void missingOptionalFilesDegradeGracefully() throws Exception {
     // Every file absent: empty discovery, and the static catalog still lists normally.
@@ -1166,6 +1383,12 @@ class ConfigurationCatalogSystemConfigReadOnlyDomainsTest {
     assertEquals(
         rxConfigDir.resolve("authtypes.properties"), files.authtypesProperties());
     assertEquals(rxConfigDir.resolve("config.xml"), files.configXml());
+    assertEquals(
+        rxConfigDir.resolve("Default").resolve("rxrepository.properties"),
+        files.rxrepositoryProperties());
+    assertEquals(
+        rxConfigDir.resolve("startupProcessManager.properties"),
+        files.startupProcessManagerProperties());
     for (Path path :
         List.of(
             files.auditLogProperties(),

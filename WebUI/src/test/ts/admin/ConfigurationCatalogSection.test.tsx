@@ -1775,6 +1775,64 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     readOnly: true,
   };
 
+  // Read-only repository/startup/BrowserUISettings domains (#9314).
+  const RXREPOSITORY_SECRET_ENTRY = {
+    key: "rxrepository.PWD",
+    displayName: "Repository password",
+    category: "Datasources",
+    sourceFile: "rxrepository.properties",
+    dataType: "string",
+    currentValue: "********",
+    secret: true,
+    secretConfigured: true,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const RXREPOSITORY_SERVER_ENTRY = {
+    key: "rxrepository.DB_SERVER",
+    displayName: "Repository database server",
+    category: "Datasources",
+    sourceFile: "rxrepository.properties",
+    dataType: "string",
+    currentValue: "jdbc:mysql://dbhost.example:3306/CMDB",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const STARTUP_PROCESS_ENTRY = {
+    key: "startupProcessManager.PSTouchFiles",
+    displayName: "Startup process PSTouchFiles",
+    category: "Diagnostics",
+    sourceFile: "startupProcessManager.properties",
+    dataType: "boolean",
+    currentValue: "false",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const BROWSER_UI_ENTRY = {
+    key: "browserUiSettings.ContentActions.uiType",
+    displayName: "Browser UI setting ContentActions uiType",
+    category: "Server",
+    sourceFile: "config.xml",
+    dataType: "string",
+    currentValue: "actionMenu",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
   const CONFIG_XML_JDBC_ENTRY = {
     key: "jdbcDrivers.h2.className",
     displayName: "JDBC driver h2 className",
@@ -1823,6 +1881,8 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(sourceOptions).toContain("rxlogger.properties");
     expect(sourceOptions).toContain("objectstore.properties");
     expect(sourceOptions).toContain("authtypes.properties");
+    expect(sourceOptions).toContain("rxrepository.properties");
+    expect(sourceOptions).toContain("startupProcessManager.properties");
 
     fireEvent.change(screen.getByTestId("config-category-filter"), {
       target: { value: "Outbound" },
@@ -2025,6 +2085,8 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(sourceOptions).toContain("rxlogger.properties");
     expect(sourceOptions).toContain("objectstore.properties");
     expect(sourceOptions).toContain("authtypes.properties");
+    expect(sourceOptions).toContain("rxrepository.properties");
+    expect(sourceOptions).toContain("startupProcessManager.properties");
     expect(sourceOptions).toContain("allowedUrls.properties");
     expect(sourceOptions).toContain("proxy-config.xml");
     expect(sourceOptions).toContain("delivery-servers.xml");
@@ -2041,6 +2103,66 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
         expect.objectContaining({
           category: "ObjectStore",
           sourceFile: "objectstore.properties",
+        }),
+      ),
+    );
+  });
+
+  it("renders repository, startup, and BrowserUISettings read-only rows masked with filters (#9314)", async () => {
+    mockedList.mockResolvedValue([
+      RXREPOSITORY_SECRET_ENTRY,
+      RXREPOSITORY_SERVER_ENTRY,
+      STARTUP_PROCESS_ENTRY,
+      BROWSER_UI_ENTRY,
+    ]);
+    render(<ConfigurationCatalogSection />);
+
+    for (const entry of [
+      RXREPOSITORY_SECRET_ENTRY,
+      RXREPOSITORY_SERVER_ENTRY,
+      STARTUP_PROCESS_ENTRY,
+      BROWSER_UI_ENTRY,
+    ]) {
+      expect(await screen.findByTestId(`config-readonly-${entry.key}`)).toBeDefined();
+      expect(screen.getByTestId(`config-visibility-${entry.key}`).textContent).toContain("Admin");
+    }
+    expect(screen.getByTestId("config-current-rxrepository.PWD").textContent?.trim()).toBe(
+      "********",
+    );
+    expect(
+      screen.getByTestId("config-current-rxrepository.DB_SERVER").textContent?.trim(),
+    ).toBe("jdbc:mysql://dbhost.example:3306/CMDB");
+    expect(
+      screen.getByTestId("config-current-startupProcessManager.PSTouchFiles").textContent?.trim(),
+    ).toBe("false");
+    expect(
+      screen.getByTestId("config-current-browserUiSettings.ContentActions.uiType").textContent?.trim(),
+    ).toBe("actionMenu");
+
+    const categoryOptions = Array.from(
+      (screen.getByTestId("config-category-filter") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(categoryOptions).toContain("Diagnostics");
+    expect(categoryOptions).toContain("Datasources");
+
+    const sourceOptions = Array.from(
+      (screen.getByTestId("config-source-filter") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(sourceOptions).toContain("rxrepository.properties");
+    expect(sourceOptions).toContain("startupProcessManager.properties");
+
+    fireEvent.change(screen.getByTestId("config-category-filter"), {
+      target: { value: "Diagnostics" },
+    });
+    fireEvent.change(screen.getByTestId("config-source-filter"), {
+      target: { value: "startupProcessManager.properties" },
+    });
+    fireEvent.click(screen.getByTestId("config-refresh"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenCalledWith(
+        expect.objectContaining({
+          category: "Diagnostics",
+          sourceFile: "startupProcessManager.properties",
         }),
       ),
     );
