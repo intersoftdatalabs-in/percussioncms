@@ -1025,7 +1025,26 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     List<String> mappedRoles = canonicalRoles(cfg.getClaimRoleMappings(), claims, allRoles);
     List<String> finalRoles;
     if (!existingRoles.isEmpty()) {
-      finalRoles = unionRoles(existingRoles, mappedRoles);
+      // #9316: ADDITIVE (default) only adds mapped roles; AUTHORITATIVE also revokes roles
+      // this provider maps that the IdP no longer asserts, preserving local Admin and
+      // non-mapped local roles (see SsoRoleSync).
+      finalRoles =
+          SsoRoleSync.syncRoles(
+              SsoRoleSync.effectiveMode(cfg),
+              existingRoles,
+              mappedRoles,
+              SsoRoleSync.mappableRoleKeys(cfg.getClaimRoleMappings(), allRoles));
+      if (SsoRoleSync.isAuthoritative(cfg) && finalRoles.isEmpty()) {
+        // Guardrail: never persist an empty role set or strip the account roleless on an
+        // IdP-side removal of every mapped group; deny sign-in instead (existing roles in
+        // the CMS directory are left untouched).
+        log.warn(
+            "OIDC authoritative role sync for {} would leave the account roleless; denying sign-in",
+            userName);
+        throw new PSSsoLoginException(
+            ErrorCode.NO_ROLES,
+            "Authoritative SSO role sync would leave this account without any CMS role");
+      }
       if (!sameRoleSet(existingRoles, finalRoles)) {
         try {
           directory.setUserRoles(userName, finalRoles);
@@ -1057,6 +1076,15 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
             directory.setUserEmail(userName, email);
           } catch (RuntimeException e) {
             log.debug("SSO JIT email store skipped for {}: {}", userName, e.getMessage());
+          }
+        }
+        // #9316 parity with SAML JIT: populate displayName from the OIDC `name` claim.
+        String displayName = usableDisplayName(claimAsString(claims, "name"));
+        if (displayName != null) {
+          try {
+            directory.setUserDisplayName(userName, displayName);
+          } catch (RuntimeException e) {
+            log.debug("SSO JIT display name store skipped for {}: {}", userName, e.getMessage());
           }
         }
       } catch (RuntimeException e) {
@@ -1207,6 +1235,16 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
   }
 
   /**
+   * Usable JIT display name from the OIDC {@code name} claim (#9316): trimmed, non-blank, and
+   * bounded like other profile fields. Anything else yields {@code null} (no display name
+   * stored), matching the SAML JIT best-effort posture.
+   */
+  private static String usableDisplayName(String raw) {
+    String trimmed = StringUtils.trimToNull(raw);
+    return trimmed == null || trimmed.length() > MAX_FIELD_LENGTH ? null : trimmed;
+  }
+
+  /**
    * Canonical CMS roles for the mappings that match these claims. Delegates to {@link
    * SsoOidcClaimResolution} (#9241) so sign-in and the dry-run preview evaluate mappings
    * identically (unknown role names are dropped, as before).
@@ -1215,29 +1253,6 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       List<ClaimRoleMapping> mappings, JWTClaimsSet claims, List<String> allRoles) {
     return SsoOidcClaimResolution.matchedRoles(
         SsoOidcClaimResolution.evaluateMappings(mappings, claims.getClaims(), allRoles));
-  }
-
-  private static List<String> unionRoles(List<String> existing, List<String> mapped) {
-    Set<String> out = new LinkedHashSet<>();
-    Set<String> seenLower = new LinkedHashSet<>();
-    for (String role : existing) {
-      addRole(out, seenLower, role);
-    }
-    for (String role : mapped) {
-      addRole(out, seenLower, role);
-    }
-    return new ArrayList<>(out);
-  }
-
-  private static void addRole(Set<String> out, Set<String> seenLower, String role) {
-    if (StringUtils.isBlank(role)) {
-      return;
-    }
-    String trimmed = role.trim();
-    String key = trimmed.toLowerCase(Locale.ROOT);
-    if (seenLower.add(key)) {
-      out.add(trimmed);
-    }
   }
 
   private static boolean sameRoleSet(List<String> left, List<String> right) {

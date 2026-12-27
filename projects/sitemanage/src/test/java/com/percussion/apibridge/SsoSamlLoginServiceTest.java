@@ -27,6 +27,7 @@ import com.percussion.rest.sso.ClaimRoleMapping;
 import com.percussion.rest.sso.SsoIdpCertificate;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.rest.sso.SsoRoleSyncMode;
 import com.percussion.services.auth.sso.PSSsoSamlException;
 import com.percussion.services.auth.sso.PSSsoSamlException.ErrorCode;
 import com.percussion.services.auth.sso.PSSsoSamlLoginResult;
@@ -145,6 +146,12 @@ class SsoSamlLoginServiceTest {
 
   private void configure(boolean jit, List<ClaimRoleMapping> mappings) {
     adaptor.saveConfig(PROVIDER, samlBody(jit, mappings));
+  }
+
+  private void configureAuthoritative(boolean jit, List<ClaimRoleMapping> mappings) {
+    SsoIdpConfig body = samlBody(jit, mappings);
+    body.setRoleSyncMode(SsoRoleSyncMode.AUTHORITATIVE);
+    adaptor.saveConfig(PROVIDER, body);
   }
 
   private static PSSsoSamlLoginState pending(long createdAt) {
@@ -869,6 +876,71 @@ class SsoSamlLoginServiceTest {
     assertTrue(detail.contains("added=[Editor]"), detail);
     assertTrue(detail.contains("removed=[]"), detail);
     assertTrue(recordsWithCode("SSO-2007").isEmpty(), "pre-provisioned user is not JIT");
+  }
+
+
+  @Test
+  void authoritativeSyncRevokesMappedRoleButKeepsLocalAndAdminRoles() throws Exception {
+    // #9316: Editor is SSO-managed and still asserted (kept); Viewer is SSO-managed and no
+    // longer asserted (revoked); Admin (protected) survives even though it is not asserted.
+    configureAuthoritative(
+        false,
+        List.of(
+            new ClaimRoleMapping("groups", "cms-editors", "Editor"),
+            new ClaimRoleMapping("groups", "cms-viewers", "Viewer")));
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Admin", "Editor", "Viewer")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.attributes.put("groups", List.of("cms-editors"));
+
+    PSSsoSamlLoginResult result = complete(sign(spec));
+
+    assertEquals(List.of("Admin", "Editor"), result.roles());
+    assertEquals(List.of("Admin", "Editor"), directory.rolesForUser("alice"));
+  }
+
+  @Test
+  void authoritativeSyncNeverRevokesProtectedAdminRole() throws Exception {
+    // #9316 guardrail: Admin preserved even when mapped and no longer asserted by the IdP.
+    configureAuthoritative(
+        false, List.of(new ClaimRoleMapping("groups", "cms-admins", "Admin")));
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Admin")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.attributes.put("groups", List.of("someone-else"));
+
+    PSSsoSamlLoginResult result = complete(sign(spec));
+
+    assertEquals(List.of("Admin"), result.roles());
+    assertEquals(0, directory.setRolesCalls);
+  }
+
+  @Test
+  void authoritativeSyncThatWouldLeaveAccountRolelessIsDeniedWithoutPersisting()
+      throws Exception {
+    // #9316 guardrail: removing every mapped group denies sign-in (NO_ROLES) and persists
+    // nothing — the stored roles are left untouched rather than emptied.
+    configureAuthoritative(
+        false, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Editor")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.attributes.put("groups", List.of("someone-else"));
+
+    assertEquals(ErrorCode.NO_ROLES, rejection(sign(spec)));
+    assertEquals(List.of("Editor"), directory.rolesForUser("alice"));
+    assertEquals(0, directory.setRolesCalls);
+  }
+
+  @Test
+  void additiveSyncKeepsMappedRolesWhenIdpGroupRemoved() throws Exception {
+    // #9316: ADDITIVE (default) is unchanged — a removed IdP group never revokes CMS roles.
+    configure(false, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Editor")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.attributes.put("groups", List.of("someone-else"));
+
+    PSSsoSamlLoginResult result = complete(sign(spec));
+
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(0, directory.setRolesCalls);
   }
 
   @Test

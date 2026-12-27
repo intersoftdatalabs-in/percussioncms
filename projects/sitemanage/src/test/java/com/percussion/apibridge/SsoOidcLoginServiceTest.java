@@ -39,6 +39,7 @@ import com.intsof.percussioncms.auditlog.spi.ConcurrentMemoryAuditLogRepository;
 import com.percussion.rest.sso.ClaimRoleMapping;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.rest.sso.SsoRoleSyncMode;
 import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.services.auth.sso.PSSsoLoginException.ErrorCode;
 import com.percussion.services.auth.sso.PSSsoLoginResult;
@@ -550,6 +551,119 @@ class SsoOidcLoginServiceTest {
     PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
 
     assertEquals(List.of("Admin"), result.roles());
+    assertEquals(0, directory.setRolesCalls);
+  }
+
+
+  @Test
+  void jitProvisioningStoresDisplayNameFromNameClaim() throws Exception {
+    // #9316 parity with SAML JIT: the OIDC `name` claim populates displayName on JIT creation.
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("name", "Alice Example");
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals("Alice Example", directory.displayNames.get("oidc-editor"));
+  }
+
+  @Test
+  void jitProvisioningSkipsBlankDisplayName() throws Exception {
+    // #9316: a blank `name` claim stores nothing (never an empty displayName attribute).
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("name", "   ");
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    service.completeLogin("corp", "good-code-1", start.state());
+
+    assertFalse(directory.displayNames.containsKey("oidc-editor"));
+  }
+
+  @Test
+  void authoritativeSyncRevokesMappedRoleButKeepsLocalAndAdminRoles() throws Exception {
+    // #9316: Editor is SSO-managed and still asserted (kept); Contributor is SSO-managed and
+    // no longer asserted (revoked); Admin (protected) and Default (not mapped here) survive.
+    directory.roles.put(
+        "oidc-editor", new LinkedHashSet<>(List.of("Admin", "Editor", "Contributor", "Default")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "oidc-editor");
+    SsoIdpConfig body =
+        oidcBody(
+            false,
+            new ClaimRoleMapping("groups", "qa-editors", "Editor"),
+            new ClaimRoleMapping("groups", "qa-contributors", "Contributor"));
+    body.setRoleSyncMode(SsoRoleSyncMode.AUTHORITATIVE);
+    saveProvider("corp", body);
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals(List.of("Admin", "Default", "Editor"), result.roles());
+    assertEquals(
+        Set.of("Admin", "Editor", "Default"), directory.roles.get("oidc-editor"));
+  }
+
+  @Test
+  void authoritativeSyncNeverRevokesProtectedAdminRole() throws Exception {
+    // #9316 guardrail: even when Admin itself is a mapped role and the IdP no longer asserts
+    // it, authoritative sync preserves the protected local Admin role.
+    directory.roles.put("oidc-editor", new LinkedHashSet<>(List.of("Admin")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "oidc-editor");
+    idp.extraClaims.put("groups", List.of("someone-else"));
+    SsoIdpConfig body =
+        oidcBody(false, new ClaimRoleMapping("groups", "qa-admins", "Admin"));
+    body.setRoleSyncMode(SsoRoleSyncMode.AUTHORITATIVE);
+    saveProvider("corp", body);
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals(List.of("Admin"), result.roles());
+    assertEquals(0, directory.setRolesCalls);
+  }
+
+  @Test
+  void authoritativeSyncThatWouldLeaveAccountRolelessIsDeniedWithoutPersisting() throws Exception {
+    // #9316 guardrail: removing the user from every mapped group must not persist an empty
+    // role set; sign-in is denied NO_ROLES and the stored roles are left untouched.
+    directory.roles.put("oidc-editor", new LinkedHashSet<>(List.of("Editor")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "oidc-editor");
+    idp.extraClaims.put("groups", List.of("someone-else"));
+    SsoIdpConfig body =
+        oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setRoleSyncMode(SsoRoleSyncMode.AUTHORITATIVE);
+    saveProvider("corp", body);
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+
+    assertEquals(ErrorCode.NO_ROLES, ex.getErrorCode());
+    assertEquals(Set.of("Editor"), directory.roles.get("oidc-editor"));
+    assertEquals(0, directory.setRolesCalls);
+  }
+
+  @Test
+  void additiveSyncKeepsMappedRolesWhenIdpGroupRemoved() throws Exception {
+    // #9316: ADDITIVE is the default and stays unchanged — a removed IdP group never revokes.
+    directory.roles.put("oidc-editor", new LinkedHashSet<>(List.of("Editor")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "oidc-editor");
+    idp.extraClaims.put("groups", List.of("someone-else"));
+    saveProvider(
+        "corp", oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals(List.of("Editor"), result.roles());
     assertEquals(0, directory.setRolesCalls);
   }
 
@@ -1097,6 +1211,7 @@ class SsoOidcLoginServiceTest {
     final List<String> allRoles = List.of("Admin", "Editor", "Contributor", "Default", "System");
     final Map<String, Set<String>> roles = new LinkedHashMap<>();
     final Map<String, String> emails = new LinkedHashMap<>();
+    final Map<String, String> displayNames = new LinkedHashMap<>();
     int setRolesCalls;
 
     @Override
@@ -1119,6 +1234,11 @@ class SsoOidcLoginServiceTest {
     @Override
     public void setUserEmail(String userName, String email) {
       emails.put(userName, email);
+    }
+
+    @Override
+    public void setUserDisplayName(String userName, String displayName) {
+      displayNames.put(userName, displayName);
     }
   }
 

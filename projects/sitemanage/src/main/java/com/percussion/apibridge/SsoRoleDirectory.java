@@ -41,4 +41,7 @@ interface SsoRoleDirectory {
 
   /** Store the user's CMS email attribute (best effort for JIT users). */
   void setUserEmail(String userName, String email);
+
+  /** Store the user's display name attribute (best effort for JIT users, #9316 parity). */
+  void setUserDisplayName(String userName, String displayName);
 }

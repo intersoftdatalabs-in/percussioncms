@@ -253,6 +253,89 @@ describe("SsoIdpSection", () => {
     expect(payload.tokenEndpointAuthMethod).toBe("client_secret_basic");
   });
 
+  it("defaults role sync mode to ADDITIVE on create (#9316)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+
+    const modeSelect = screen.getByTestId(
+      "sso-idp-role-sync-mode",
+    ) as HTMLSelectElement;
+    expect(modeSelect.value).toBe("ADDITIVE");
+    // Revocation semantics help text is shown with the selector.
+    expect(screen.getByTestId("sso-idp-role-sync-help").textContent).toMatch(
+      /removed on next sign-in/,
+    );
+
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "additive-idp" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://idp.example.com" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-id"), {
+      target: { value: "cms" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-secret"), {
+      target: { value: "dev-secret" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.roleSyncMode).toBe("ADDITIVE");
+  });
+
+  it("submits AUTHORITATIVE role sync mode when selected (#9316)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+
+    const modeSelect = screen.getByTestId(
+      "sso-idp-role-sync-mode",
+    ) as HTMLSelectElement;
+    fireEvent.change(modeSelect, { target: { value: "AUTHORITATIVE" } });
+    expect(modeSelect.value).toBe("AUTHORITATIVE");
+    expect(screen.getByTestId("sso-idp-role-sync-help").textContent).toMatch(
+      /Admin/,
+    );
+
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "auth-idp" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://idp.example.com" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-id"), {
+      target: { value: "cms" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-secret"), {
+      target: { value: "dev-secret" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.roleSyncMode).toBe("AUTHORITATIVE");
+  });
+
+  it("prefills AUTHORITATIVE role sync mode when editing (#9316)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      { ...sampleConfig(), roleSyncMode: "AUTHORITATIVE" as const },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    const modeSelect = screen.getByTestId(
+      "sso-idp-role-sync-mode",
+    ) as HTMLSelectElement;
+    expect(modeSelect.value).toBe("AUTHORITATIVE");
+
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.roleSyncMode).toBe("AUTHORITATIVE");
+  });
+
   it("accepts a bracketed IPv6 loopback issuer (Codex round-4 P2)", async () => {
     render(<SsoIdpSection />);
     fireEvent.click(await screen.findByTestId("sso-idp-add"));

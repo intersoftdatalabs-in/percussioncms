@@ -20,6 +20,9 @@ export type SsoProviderType = "OIDC" | "SAML";
 
 export type SsoLoginPolicy = "HYBRID" | "SSO_ONLY";
 
+/** Claim-driven role sync for existing users (#9316); absent means ADDITIVE. */
+export type SsoRoleSyncMode = "ADDITIVE" | "AUTHORITATIVE";
+
 /** SAML endpoint binding recorded by metadata import (#9219 follow-up); unset defaults to redirect. */
 export type SsoSamlBinding = "redirect" | "post";
 
@@ -49,6 +52,7 @@ export interface SsoIdpConfig {
   policy?: SsoLoginPolicy;
   breakGlassLocalAdminEnabled?: boolean;
   jitProvisioningEnabled?: boolean;
+  roleSyncMode?: SsoRoleSyncMode;
   // OIDC
   issuer?: string;
   clientId?: string;

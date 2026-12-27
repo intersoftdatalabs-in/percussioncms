@@ -36,6 +36,7 @@ import com.percussion.rest.sso.SsoIdpConfigTestResult;
 import com.percussion.rest.sso.SsoJwksDiagnostics;
 import com.percussion.rest.sso.SsoLoginPolicy;
 import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.rest.sso.SsoRoleSyncMode;
 import com.percussion.services.auth.sso.SsoSamlTestSupport;
 import jakarta.ws.rs.WebApplicationException;
 import java.io.IOException;
@@ -1666,4 +1667,67 @@ class SsoIdpConfigAdaptorTest {
             () -> denied.previewClaimMapping("okta", previewRequest(java.util.Map.of())));
     assertEquals(403, forbidden.getResponse().getStatus());
   }
+  @Test
+  void roleSyncModeAuthoritativeRoundTripsForBothProtocols() throws Exception {
+    // #9316: AUTHORITATIVE persists verbatim for OIDC and SAML and is written to the registry.
+    SsoIdpConfig oidc = oidcBody();
+    oidc.setRoleSyncMode(SsoRoleSyncMode.AUTHORITATIVE);
+    assertEquals(
+        SsoRoleSyncMode.AUTHORITATIVE, adaptor.saveConfig("okta", oidc).getRoleSyncMode());
+
+    SsoIdpConfig saml = samlBody();
+    saml.setRoleSyncMode(SsoRoleSyncMode.AUTHORITATIVE);
+    assertEquals(
+        SsoRoleSyncMode.AUTHORITATIVE, adaptor.saveConfig("adfs", saml).getRoleSyncMode());
+
+    String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertTrue(fileText.contains("\"roleSyncMode\":\"AUTHORITATIVE\""), fileText);
+
+    SsoIdpConfigAdaptor reloaded =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER);
+    assertEquals(SsoRoleSyncMode.AUTHORITATIVE, reloaded.getConfig("okta").getRoleSyncMode());
+    assertEquals(SsoRoleSyncMode.AUTHORITATIVE, reloaded.getConfig("adfs").getRoleSyncMode());
+  }
+
+  @Test
+  void roleSyncModeDefaultsToAdditiveWhenAbsentAndForLegacyRegistry() throws Exception {
+    // #9316: a save without the field means ADDITIVE (historical behavior), an unknown
+    // stored value falls back to ADDITIVE, and pre-#9316 registry entries parse as ADDITIVE.
+    assertEquals(SsoRoleSyncMode.ADDITIVE, adaptor.saveConfig("okta", oidcBody()).getRoleSyncMode());
+
+    String legacy =
+        "{\"providers\":{\"adfs\":{\"displayName\":\"adfs\",\"type\":\"SAML\","
+            + "\"enabled\":true,\"policy\":\"HYBRID\",\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\",\"idpCertificate\":\"MIICertIdp\"}}}";
+    assertEquals(
+        SsoRoleSyncMode.ADDITIVE,
+        SsoIdpConfigAdaptor.parseRegistryText(legacy).get("adfs").roleSyncMode());
+
+    String unknown =
+        "{\"providers\":{\"adfs\":{\"displayName\":\"adfs\",\"type\":\"SAML\","
+            + "\"enabled\":true,\"roleSyncMode\":\"SOMETHING_ELSE\","
+            + "\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\",\"idpCertificate\":\"MIICertIdp\"}}}";
+    assertEquals(
+        SsoRoleSyncMode.ADDITIVE,
+        SsoIdpConfigAdaptor.parseRegistryText(unknown).get("adfs").roleSyncMode());
+  }
+
+  @Test
+  void metadataImportPreservesRoleSyncMode() throws Exception {
+    // #9316: SAML metadata import/refresh rewrites metadata fields only; the stored role
+    // sync mode must survive the import untouched.
+    SsoIdpConfig saml = samlBody();
+    saml.setRoleSyncMode(SsoRoleSyncMode.AUTHORITATIVE);
+    adaptor.saveConfig("adfs", saml);
+    var key = SsoSamlTestSupport.newKeyMaterial();
+
+    SsoIdpConfig updated =
+        adaptor.importSamlMetadata(
+            "adfs", metadataXml(key.certificateBase64(), key.certificateBase64()));
+
+    assertEquals(SsoRoleSyncMode.AUTHORITATIVE, updated.getRoleSyncMode());
+    assertEquals(SsoRoleSyncMode.AUTHORITATIVE, adaptor.getConfig("adfs").getRoleSyncMode());
+  }
+
 }

@@ -41,6 +41,8 @@ import org.apache.commons.lang3.StringUtils;
  */
 final class PsSsoRoleDirectory implements SsoRoleDirectory {
 
+  static final String DISPLAY_NAME_ATTRIBUTE = "sys_displayName";
+
   @Override
   public List<String> allRoles() {
     IPSRoleMgr roleMgr = PSRoleMgrLocator.getRoleManager();
@@ -105,6 +107,14 @@ final class PsSsoRoleDirectory implements SsoRoleDirectory {
   public void setUserEmail(String userName, String email) {
     runPrivileged(
         () -> PSRoleMgrLocator.getBackEndRoleManager().setSubjectEmail(userName, email));
+  }
+
+  @Override
+  public void setUserDisplayName(String userName, String displayName) {
+    runPrivileged(
+        () ->
+            PSRoleMgrLocator.getBackEndRoleManager()
+                .setSubjectAttribute(userName, DISPLAY_NAME_ATTRIBUTE, displayName));
   }
 
   /**

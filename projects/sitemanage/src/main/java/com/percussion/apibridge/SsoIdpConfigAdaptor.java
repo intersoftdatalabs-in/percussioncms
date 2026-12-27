@@ -26,6 +26,7 @@ import com.percussion.rest.sso.SsoIdpCertificate;
 import com.percussion.rest.sso.SsoIdpConfigTestResult;
 import com.percussion.rest.sso.SsoJwksDiagnostics;
 import com.percussion.rest.sso.SsoLoginPolicy;
+import com.percussion.rest.sso.SsoRoleSyncMode;
 import com.percussion.rest.sso.SsoProviderType;
 import com.intsof.percussioncms.auditlog.codes.SsoAuditErrorCodes;
 import com.percussion.services.audit.PSSystemAuditLogger;
@@ -462,6 +463,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             + candidate.breakGlassLocalAdminEnabled()
             + " jit="
             + candidate.jitProvisioningEnabled()
+            + " roleSyncMode="
+            + candidate.roleSyncMode()
             + " secretChanged="
             + secretChanged;
     auditSso(
@@ -569,6 +572,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         policyOrDefault(body),
         breakGlassOrDefault(body),
         Boolean.TRUE.equals(body.getJitProvisioningEnabled()),
+        roleSyncModeOrDefault(body),
         cleanText(body.getIssuer(), "issuer", MAX_URL_LENGTH, null),
         cleanText(body.getClientId(), "clientId", MAX_TEXT_LENGTH, null),
         secrets.encryptedClientSecret(),
@@ -622,6 +626,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         policyOrDefault(body),
         breakGlassOrDefault(body),
         Boolean.TRUE.equals(body.getJitProvisioningEnabled()),
+        roleSyncModeOrDefault(body),
         null,
         null,
         null,
@@ -661,6 +666,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   private static boolean breakGlassOrDefault(SsoIdpConfig body) {
     return body.getBreakGlassLocalAdminEnabled() == null
         || body.getBreakGlassLocalAdminEnabled();
+  }
+
+  /** Role sync mode for a save (#9316): absent means ADDITIVE, the historical behavior. */
+  private static SsoRoleSyncMode roleSyncModeOrDefault(SsoIdpConfig body) {
+    return body.getRoleSyncMode() != null ? body.getRoleSyncMode() : SsoRoleSyncMode.ADDITIVE;
   }
 
   @Override
@@ -1257,6 +1267,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             existing.policy(),
             existing.breakGlassLocalAdminEnabled(),
             existing.jitProvisioningEnabled(),
+            existing.roleSyncMode(),
             existing.issuer(),
             existing.clientId(),
             existing.encryptedClientSecret(),
@@ -1740,6 +1751,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     out.setPolicy(stored.policy());
     out.setBreakGlassLocalAdminEnabled(stored.breakGlassLocalAdminEnabled());
     out.setJitProvisioningEnabled(stored.jitProvisioningEnabled());
+    out.setRoleSyncMode(stored.roleSyncMode());
     out.setIssuer(stored.issuer());
     out.setClientId(stored.clientId());
     out.setClientSecret(null);
@@ -1912,6 +1924,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         parseEnum(node, "policy", SsoLoginPolicy.class, SsoLoginPolicy.HYBRID),
         booleanOrTrue(node, "breakGlassLocalAdminEnabled"),
         booleanOrFalse(node, "jitProvisioningEnabled"),
+        parseEnum(node, "roleSyncMode", SsoRoleSyncMode.class, SsoRoleSyncMode.ADDITIVE),
         textOrNull(node, "issuer"),
         textOrNull(node, "clientId"),
         textOrNull(node, "encryptedClientSecret"),
@@ -2010,6 +2023,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         node.put("policy", s.policy().name());
         node.put("breakGlassLocalAdminEnabled", s.breakGlassLocalAdminEnabled());
         node.put("jitProvisioningEnabled", s.jitProvisioningEnabled());
+        node.put("roleSyncMode", s.roleSyncMode().name());
         putText(node, "issuer", s.issuer());
         putText(node, "clientId", s.clientId());
         putText(node, "encryptedClientSecret", s.encryptedClientSecret());
@@ -2161,6 +2175,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       SsoLoginPolicy policy,
       boolean breakGlassLocalAdminEnabled,
       boolean jitProvisioningEnabled,
+      SsoRoleSyncMode roleSyncMode,
       String issuer,
       String clientId,
       String encryptedClientSecret,
@@ -2188,7 +2203,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       String encryptedEncryptionPrivateKey,
       List<ClaimRoleMapping> claimRoleMappings) {
     StoredIdp(String displayName, SsoProviderType type, boolean enabled, SsoLoginPolicy policy,
-        boolean breakGlassLocalAdminEnabled, boolean jitProvisioningEnabled, String issuer, String clientId, String encryptedClientSecret,
+        boolean breakGlassLocalAdminEnabled, boolean jitProvisioningEnabled, SsoRoleSyncMode roleSyncMode, String issuer, String clientId, String encryptedClientSecret,
         String authorizationEndpoint, String tokenEndpoint, String tokenEndpointAuthMethod, String jwksUri, String userInfoEndpoint,
         String endSessionEndpoint, String redirectUri, List<String> scopes, String usernameClaim,
         String emailClaim, String groupsClaim, String entityId,
@@ -2202,6 +2217,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       this.policy = policy != null ? policy : SsoLoginPolicy.HYBRID;
       this.breakGlassLocalAdminEnabled = breakGlassLocalAdminEnabled;
       this.jitProvisioningEnabled = jitProvisioningEnabled;
+      this.roleSyncMode = roleSyncMode != null ? roleSyncMode : SsoRoleSyncMode.ADDITIVE;
       this.issuer = issuer;
       this.clientId = clientId;
       this.encryptedClientSecret = encryptedClientSecret;
@@ -2263,6 +2279,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           policy,
           breakGlassLocalAdminEnabled,
           jitProvisioningEnabled,
+          roleSyncMode,
           issuer,
           clientId,
           newEncryptedClientSecret,

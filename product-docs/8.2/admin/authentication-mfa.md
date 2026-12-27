@@ -172,7 +172,7 @@ Authentication and MFA security events record structured entries under `Authenti
 
 SSO configuration, account linking, just-in-time provisioning, and SCIM provisioning mutations also write structured audit entries, under the dedicated **`SSO`** and **`SCIM`** audit modules. Review them in **Admin → System Tools → Security Audit Log** using the **SSO events** and **SCIM events** quick-filter presets, or by filtering on the module code directly.
 
-- **SSO (`SSO-2001`–`SSO-2008`):** identity provider **created / updated / deleted** (including SAML metadata import/refresh), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded), **JIT provisioned** (a new CMS account created at first sign-in), and **role sync** (claim-driven role changes for an existing account, with added/removed role names). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, and JIT flag in the redacted detail.
+- **SSO (`SSO-2001`–`SSO-2008`):** identity provider **created / updated / deleted** (including SAML metadata import/refresh), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded), **JIT provisioned** (a new CMS account created at first sign-in), and **role sync** (claim-driven role changes for an existing account, with added/removed role names). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, and SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`) in the redacted detail.
 - **SCIM admin (`SCIM-3001`–`SCIM-3005`):** provisioning **enabled / disabled**, bearer token **generated / revoked**, and **previous (overlap) token revoked** (`SCIM-3005`, ending the grace window early while the current token stays valid). Token events record only the issuance timestamp or whether a token was present — never the token or its stored hash.
 - **SCIM provisioning (`SCIM-3101`–`SCIM-3203`):** user **created / updated (including deactivation) / deleted** and group **created / membership-synchronized / deleted**, attributed to the `scim` integration identity. Details carry active flags, role names, member counts, and whether an external ID was present — never passwords, bearer tokens, or external ID values.
 
@@ -392,6 +392,7 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 | Login Policy | both | `Hybrid` keeps local password sign-in; `SSO only` hides local passwords for the SSO population. |
 | Allow break-glass local admin sign-in | both | When on (default), local admin sign-in always remains available so an IdP outage or misconfiguration cannot lock administrators out. |
 | Provision new users on first SSO sign-in (JIT) | both | Create CMS accounts automatically on first successful SSO sign-in. |
+| SSO Role Sync Mode | both | How sign-in reconciles an existing user's CMS roles with the roles mapped from the current IdP claims. **Additive** (default) only adds mapped roles. **Authoritative** also revokes mapped roles the user no longer gets from the IdP — see [SSO role sync modes](#sso-role-sync-modes-additive-and-authoritative). |
 | Issuer URL, Client ID, Client Secret, Scopes | OIDC | Issuer and client ID are required; the client secret is required when creating a provider and is **write-only** — it is encrypted at rest with the cluster encryption key, never returned by the API or shown in the UI, and blank-on-edit keeps the stored secret. |
 | Token Endpoint Auth Method | OIDC | How client credentials are presented at the token endpoint: **Automatic (from discovery)** (default), **Client secret (HTTP Basic header)** (`client_secret_basic`), or **Client secret (form body)** (`client_secret_post`). An explicit basic/post choice always wins over discovery metadata — including when explicit endpoint overrides skip discovery. Set this explicitly for IdPs that require Basic authentication but whose discovery metadata is unavailable or omits `token_endpoint_auth_methods_supported`. |
 | IdP Entity ID, IdP SSO URL, IdP SLO URL, IdP Signing Certificate, Additional IdP Signing Certificates | SAML | Entity ID and SSO URL are required, as is at least one trusted IdP signing certificate: the primary certificate, or an entry under **Additional IdP Signing Certificates** for rollover. The SP signing certificate and private key must be supplied together; the private key is likewise write-only and encrypted at rest. |
@@ -427,6 +428,31 @@ users are created, no roles are assigned, and nothing is saved or audited, so it
 against production-shaped sample claims. Blank claim overrides in the preview restore the
 historical defaults (`preferred_username`, then a verified `email`, then `sub`); an unverified
 email is never used to resolve a user name, in the preview or at sign-in.
+
+**SSO role sync modes (additive and authoritative).** The **SSO Role Sync Mode** field decides
+how a successful sign-in reconciles a pre-provisioned user's existing CMS roles with the roles
+mapped from the current IdP claims:
+
+- **Additive (default)** — the historical behavior. Existing CMS roles are kept and any newly
+  mapped roles are added. Removing a user from an IdP group never revokes a CMS role. Providers
+  configured before this field existed, and saves that omit it, use Additive.
+- **Authoritative** — the IdP is the authority for the roles this provider maps. When a user is
+  removed from an IdP group, the corresponding mapped CMS role is revoked on their next sign-in
+  (the change is recorded in the SSO audit log as a role-sync event with the added and removed
+  roles). Two guardrails always apply, so an IdP misconfiguration cannot lock operators out: the
+  local **Admin** role is never revoked by SSO sync (even if a mapping targets Admin and the IdP
+  stops asserting it), and CMS roles that this provider does not map (local/manual assignments)
+  are preserved untouched. If authoritative sync would leave the account with no CMS role at
+  all, sign-in is denied and the stored roles are left unchanged instead of persisting an empty
+  role set — re-add the user to a mapped group (or grant a local role) to restore access. Choose
+  Authoritative only for providers whose group membership is the intended lifecycle source for
+  the mapped roles; Additive remains the safe choice for shared or break-glass populations.
+
+For both protocols, JIT-provisioned accounts also store the user's display name when the IdP
+asserts one: OIDC uses the `name` claim, and SAML uses the `displayName`/`name`/`cn` attributes
+listed under [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). Existing
+accounts keep their stored profile attributes; display-name population happens only at JIT
+creation.
 
 **SAML certificate rollover and IdP metadata import/refresh.** When an IdP rotates its signing
 certificate, add the new certificate under **Additional IdP Signing Certificates** before the IdP
@@ -493,10 +519,12 @@ Selecting one starts an OpenID Connect Authorization Code flow with PKCE (`S256`
    (sign-in falls through to `sub` instead) and is not stored on a JIT account. Claim-role mappings (for example
    `groups` containing `cms-editors` → CMS role `Editor`; an empty external value matches any
    value of that claim) are canonicalized against defined CMS roles. A pre-provisioned user
-   (one that already holds at least one CMS role) keeps those roles and gains any mapped roles.
+   (one that already holds at least one CMS role) keeps those roles and gains any mapped roles
+   under the default **Additive** sync mode; under **Authoritative**, mapped roles the claims no
+   longer assert are revoked instead (see [SSO role sync modes](#sso-role-sync-modes-additive-and-authoritative)).
    An unknown user is created only when **Provision new users on first SSO sign-in (JIT)** is
-   enabled **and** at least one CMS role maps; the verified `email` claim is stored on the JIT
-   account when present.
+   enabled **and** at least one CMS role maps; the verified `email` claim and the `name` claim
+   are stored on the JIT account when present.
 
 Successful SSO sign-in creates the normal CMS session (including the interactive MFA policy
 and audit logging) and honors the post-login redirect validated by the login flow. SAML 2.0
@@ -586,7 +614,9 @@ email and display-name attributes when a new account is provisioned. Role mappin
 provider's **Claim Role Mappings**: the attribute name in `sourceClaim` (for example `groups`,
 `roles`, or `memberOf`) with optional matching `externalValue` grants the canonical CMS role in
 `roleName` (case-insensitive match against defined roles; an empty external value matches any
-attribute value). Existing users keep their current roles and gain mapped roles; unknown users
+attribute value). Existing users keep their current roles and gain mapped roles under the
+default **Additive** sync mode (revoked when unmapped under **Authoritative** — see
+[SSO role sync modes](#sso-role-sync-modes-additive-and-authoritative)); unknown users
 are created only when **Provision new users on first SSO sign-in (JIT)** is enabled and at least
 one CMS role maps. Break-glass local administrator sign-in remains governed by the provider's
 policy toggle.

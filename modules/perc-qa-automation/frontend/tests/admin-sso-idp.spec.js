@@ -109,6 +109,22 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await page
       .getByTestId("sso-idp-token-auth-method")
       .selectOption("client_secret_basic");
+    // #9316: role sync mode defaults to ADDITIVE; AUTHORITATIVE shows the revocation help.
+    await expect(page.getByTestId("sso-idp-role-sync-mode")).toHaveValue("ADDITIVE");
+    await page
+      .getByTestId("sso-idp-role-sync-mode")
+      .selectOption("AUTHORITATIVE");
+    await expect(page.getByTestId("sso-idp-role-sync-help")).toContainText(
+      /removed on next sign-in/,
+    );
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9316-sso-role-sync.png",
+      ),
+    });
     await page.getByTestId("sso-idp-mapping-claim-0").fill("groups");
     await page.getByTestId("sso-idp-mapping-value-0").fill("qa-editors");
     await page.getByTestId("sso-idp-mapping-role-0").fill("Editor");
@@ -158,6 +174,10 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await page.getByTestId(`sso-idp-edit-${PROVIDER_ID}`).click();
     await expect(page.getByTestId("sso-idp-token-auth-method")).toHaveValue(
       "client_secret_basic",
+    );
+    // #9316: the saved AUTHORITATIVE role sync mode round-trips into the editor.
+    await expect(page.getByTestId("sso-idp-role-sync-mode")).toHaveValue(
+      "AUTHORITATIVE",
     );
     await expect(page.getByTestId("sso-idp-client-secret")).toHaveValue("");
     await expect(page.getByTestId("sso-idp-client-secret-keep")).toBeVisible();
