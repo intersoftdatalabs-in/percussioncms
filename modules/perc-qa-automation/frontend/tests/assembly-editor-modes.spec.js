@@ -1439,6 +1439,12 @@ test.describe("assembly host author layout/style overrides (non-admin)", () => {
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="assembly-host"]',
       });
+      // C5 Live Proof (#9218): committed copy under
+      // docs/ai-generated/proofs/issue-9218-widget-move-buttons.png
+      await page.screenshot({
+        path: "test-results/live-proof-9218-widget-move-buttons.png",
+        fullPage: true,
+      });
 
       // The unsaved Content edit survived every upload and error untouched.
       await page.locator('[data-testid="assembly-mode-tab-content"]').click();
