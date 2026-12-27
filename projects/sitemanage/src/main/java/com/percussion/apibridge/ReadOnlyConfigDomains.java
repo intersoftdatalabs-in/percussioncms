@@ -142,10 +142,14 @@ final class ReadOnlyConfigDomains {
    * Credential-bearing key names (case-insensitive) for generic Jetty/TLS/JVM/ini properties:
    * passwords/secrets/tokens, api/access/private/signing key spellings (including camelCase), or
    * a bare {@code .key} suffix (shutdown key). Paths such as {@code keyStorePath} are not masked.
+   * Short credential names that a substring match would over-apply ({@code pw}/{@code loginPw}/
+   * {@code loginId}/{@code userId}/{@code auth}) are deliberately NOT here — they are classified
+   * by exact leaf name in {@link #isExactCredentialTokenName(String)} so structural dotted
+   * segments ({@code psxAcl.user.…}, {@code auditLog.login}, {@code adduser}) stay visible.
    */
   private static final Pattern SECRET_KEY_NAME =
       Pattern.compile(
-          "(?i)(password|passwd|pwd|secret|credential|token|passphrase"
+          "(?i)(password|passwd|pwd|secret|credential|token|passphrase|authorization"
               + "|api[-_]?key|access[-_]?key|private[-_]?key|signing[-_]?key)");
 
   /**
@@ -196,20 +200,25 @@ final class ReadOnlyConfigDomains {
    */
   private static final Pattern CREDENTIAL_PARAM =
       Pattern.compile(
-          "(?i)(password|passwd|pwd|user|username|token|secret|access[-_]?key|api[-_]?key"
-              // Bare key/sig/signature names (Codex P2, #9267 round 2): the lookbehind requires a
-              // non-letter boundary so substrings inside longer names (monkey, keyboard, signal,
-              // design, keyStorePath) never match, while ?key=, &_sig=, ;X-Amz-Signature= do.
+          "(?i)(password|passwd|passphrase|pwd|login[-_]?pw|login[-_]?id|login[-_]?user|userid"
+              + "|user|username|token|secret|credential|authorization"
+              + "|access[-_]?key|api[-_]?key|private[-_]?key|signing[-_]?key"
+              // Bare key/sig/signature/pw/auth names (Codex P2, #9267 round 2): the lookbehind
+              // requires a non-letter boundary so substrings inside longer names (monkey,
+              // keyboard, signal, design, keyStorePath, authType) never match, while ?key=,
+              // &_sig=, ;X-Amz-Signature=, ?pw=, ?auth= do. userid/loginid/loginpw are listed
+              // before bare user/pw so userId=/loginPw= are consumed whole, not partially.
               + "|(?<![A-Za-z])x[-_]?amz[-_]?signature|(?<![A-Za-z])signature"
-              + "|(?<![A-Za-z])key|(?<![A-Za-z])sig)"
+              + "|(?<![A-Za-z])key|(?<![A-Za-z])sig|(?<![A-Za-z])pw|(?<![A-Za-z])auth)"
               + "\\s*[:=](?:\"[^\"]*\"|'[^']*'|\\{[^}]*\\}|[^&#\\s]*)");
 
   /** Secret parameter names only (used to disambiguate a parameter list from URL userinfo). */
   private static final Pattern SECRET_PARAM_NAME =
       Pattern.compile(
-          "(?i)(password|passwd|pwd|secret|token|access[-_]?key|api[-_]?key"
+          "(?i)(password|passwd|passphrase|pwd|login[-_]?pw|secret|credential|token|authorization"
+              + "|access[-_]?key|api[-_]?key|private[-_]?key|signing[-_]?key"
               + "|(?<![A-Za-z])x[-_]?amz[-_]?signature|(?<![A-Za-z])signature"
-              + "|(?<![A-Za-z])key|(?<![A-Za-z])sig)\\s*[:=]");
+              + "|(?<![A-Za-z])key|(?<![A-Za-z])sig|(?<![A-Za-z])pw)\\s*[:=]");
 
   /**
    * Authority userinfo ({@code scheme://user[:pass]@host}) — dropped from summaries/patterns.
@@ -570,7 +579,7 @@ final class ReadOnlyConfigDomains {
                 CATEGORY_LOGGING,
                 SOURCE_LOG4J2,
                 "string",
-                false,
+                valueLooksCredentialBearing(level),
                 true,
                 ConfigurationCatalog.VISIBILITY_DEVELOPER),
             level);
@@ -615,7 +624,7 @@ final class ReadOnlyConfigDomains {
             CATEGORY_LOGGING,
             SOURCE_LOG4J2,
             "string",
-            false,
+            valueLooksCredentialBearing(path),
             true,
             ConfigurationCatalog.VISIBILITY_DEVELOPER),
         path);
@@ -705,7 +714,7 @@ final class ReadOnlyConfigDomains {
               "JDBC driver class configured in " + sourceFile + " (read-only).",
               sourceFile,
               "string",
-              false),
+              valueLooksCredentialBearing(driver)),
           driver);
     }
     String jdbcUrl = firstNonBlank(values.get("jdbcUrl"), values.get("url"));
@@ -760,7 +769,7 @@ final class ReadOnlyConfigDomains {
               "Maximum connection pool size configured in " + sourceFile + " (read-only).",
               sourceFile,
               type,
-              false),
+              valueLooksCredentialBearing(poolSize)),
           poolSize);
     }
     String datasourceName = firstNonBlank(values.get("datasource"), values.get("jndiName"));
@@ -772,7 +781,7 @@ final class ReadOnlyConfigDomains {
               "Datasource bean (JNDI) name configured in " + sourceFile + " (read-only).",
               sourceFile,
               "string",
-              false),
+              valueLooksCredentialBearing(datasourceName)),
           datasourceName);
     }
   }
@@ -905,8 +914,12 @@ final class ReadOnlyConfigDomains {
       String index = matcher.group(1);
       String field = matcher.group(2);
       String rawValue = values.get(key);
-      boolean secret = isPercDsSecretField(field);
       String value = "server".equals(field) ? sanitizeConnectionValue(rawValue) : rawValue;
+      // The server value is stored only as its credential-free summary and stays visible in
+      // that form; every other field is stored raw, so a credential-bearing value masks it.
+      boolean secret =
+          isPercDsSecretField(field)
+              || (!"server".equals(field) && valueLooksCredentialBearing(value));
       acc.add(
           readOnlyDef(
               key,
@@ -977,7 +990,14 @@ final class ReadOnlyConfigDomains {
     };
   }
 
-  /** DB username/password (and any credential-bearing field) are secret; the encrypted flag is not. */
+  /**
+   * DB username/password (and any credential-bearing field) are secret; the encrypted flag is
+   * not. Beyond {@code uid}/{@code pwd} and the strong {@link #SECRET_KEY_NAME} words, the exact
+   * leaf classifier applies ({@code loginPw}/{@code loginId}/{@code pw}/{@code user}/
+   * {@code username}/{@code userId}/{@code auth}/{@code key}/{@code sig}/…), judged on the last
+   * dotted field segment and on the whole field (so {@code user.name} is a username) — never on
+   * a {@code .encrypted} suffix, which stays visible.
+   */
   private static boolean isPercDsSecretField(String field) {
     String normalized = field.toLowerCase(Locale.ROOT);
     if (normalized.equals("uid") || normalized.equals("pwd")) {
@@ -986,7 +1006,10 @@ final class ReadOnlyConfigDomains {
     if (normalized.equals("pwd.encrypted") || normalized.endsWith(".encrypted")) {
       return false;
     }
-    return SECRET_KEY_NAME.matcher(normalized).find();
+    String leaf = field.substring(field.lastIndexOf('.') + 1);
+    return SECRET_KEY_NAME.matcher(normalized).find()
+        || isExactCredentialTokenName(leaf)
+        || isExactCredentialTokenName(field);
   }
 
   /**
@@ -1185,7 +1208,7 @@ final class ReadOnlyConfigDomains {
             category,
             sourceFile,
             dataType,
-            secret || valueLooksCredentialBearing(rawValue),
+            secret || looksSecretKey(key) || valueLooksCredentialBearing(rawValue),
             true,
             ConfigurationCatalog.VISIBILITY_ADMIN),
         rawValue);
@@ -1214,15 +1237,19 @@ final class ReadOnlyConfigDomains {
 
   /**
    * Credential-bearing Jetty/JVM/ini key heuristic: password/passwd/pwd/secret/credential/token/
-   * passphrase anywhere in the name, or a bare {@code .key} suffix (shutdown key). Paths such as
-   * {@code keyStorePath} are not masked. The leaf (last dot-separated) segment is additionally
-   * classified with the exact-token half of the shared outbound credential-name
-   * classifier {@link #isExactCredentialTokenName(String)} (#9237/#9267), so exact-token {@code key}/{@code sig}/
-   * {@code signature}/{@code X-Amz-Signature} leaf names are masked in every read-only domain
-   * (including the #9270 system/config domains) while substring look-alikes ({@code monkey},
-   * {@code keyboard}, {@code signal}, {@code keyStorePath}) are not. Only the leaf segment is
-   * classified: earlier dotted segments are structural (for example {@code psxAcl.user.…}
-   * identity segments), not the credential field name itself.
+   * passphrase/authorization anywhere in the name, or a bare {@code .key} suffix (shutdown key).
+   * Paths such as {@code keyStorePath} are not masked. The leaf (last dot-separated) segment is
+   * additionally classified with the exact-token half of the shared outbound credential-name
+   * classifier {@link #isExactCredentialTokenName(String)} (#9237/#9267, extended for #9270
+   * r3), so exact-token {@code key}/{@code sig}/{@code signature}/{@code X-Amz-Signature} and
+   * exact/compound {@code pw}/{@code loginPw}/{@code loginId}/{@code user}/{@code username}/
+   * {@code userId}/{@code auth} leaf names are masked in every read-only domain (including the
+   * #9270 system/config domains and the {@code config.xml} security-provider subtree) while
+   * substring look-alikes ({@code monkey}, {@code keyboard}, {@code signal}, {@code keyStorePath},
+   * {@code authType}, {@code author}) are not. Only the leaf segment is classified for the
+   * exact-token half: earlier dotted segments are structural (for example {@code psxAcl.user.…}
+   * identity segments, {@code auditLog.login}, {@code authTypes.authtype.0}), not the credential
+   * field name itself.
    */
   private static boolean looksSecretKey(String key) {
     if (key == null) {
@@ -1459,7 +1486,7 @@ final class ReadOnlyConfigDomains {
             CATEGORY_JVM,
             SOURCE_JVM_INI,
             dataType,
-            secret,
+            secret || valueLooksCredentialBearing(value),
             true,
             ConfigurationCatalog.VISIBILITY_ADMIN));
     values.put(key, value);
@@ -1520,7 +1547,9 @@ final class ReadOnlyConfigDomains {
             CATEGORY_JVM,
             SOURCE_JVM_INI,
             "string",
-            SECRET_KEY_NAME.matcher(line).find() || valueLooksCredentialBearing(line),
+            SECRET_KEY_NAME.matcher(line).find()
+                || looksSecretKey(flagToken(line))
+                || valueLooksCredentialBearing(line),
             true,
             ConfigurationCatalog.VISIBILITY_ADMIN));
     values.put(key, line);
@@ -2301,7 +2330,8 @@ final class ReadOnlyConfigDomains {
    */
   private static final Pattern CREDENTIAL_PARAM_NAME =
       Pattern.compile(
-          "(?i)(password|passwd|pwd|user|username|token|secret|access[-_]?key|api[-_]?key|authorization)");
+          "(?i)(password|passwd|passphrase|pwd|user|username|token|secret|credential"
+              + "|access[-_]?key|api[-_]?key|private[-_]?key|signing[-_]?key|authorization)");
 
   /** Compact (alphanumeric-only, lowercased) exact credential names beyond the strong words. */
   private static final Set<String> EXACT_CREDENTIAL_COMPACT_NAMES =
@@ -2313,7 +2343,47 @@ final class ReadOnlyConfigDomains {
           "accesskey",
           "privatekey",
           "signingkey",
-          "xamzsignature");
+          "xamzsignature",
+          // Short login/user credential names (#9270 r3): exact/compound only, never substring,
+          // so loginPw/loginId/userId/userName mask while adduser/login/authType/author do not.
+          "pw",
+          "loginid",
+          "loginpw",
+          "loginuser",
+          "loginname",
+          "userid",
+          "username",
+          "user",
+          "auth",
+          "authorization");
+
+  /**
+   * Whole-token (non-alphanumeric-separated) credential tokens for {@link
+   * #isExactCredentialTokenName(String)}. {@code auth} is deliberately absent: a bare {@code auth}
+   * name masks via the exact-compact set, but an {@code auth} segment ({@code auth-type}) may
+   * name a visible type, whereas {@code user}/{@code pw} segments always name the credential
+   * holder/secret itself.
+   */
+  private static final Set<String> EXACT_CREDENTIAL_TOKENS =
+      Set.of(
+          "key",
+          "sig",
+          "signature",
+          "authorization",
+          "pw",
+          "loginid",
+          "loginpw",
+          "userid",
+          "username",
+          "user");
+
+  /**
+   * Compact long credential compounds: a name containing one of these embeds the credential
+   * field ({@code dbLoginPw}, {@code myUserIdValue}, {@code loginIdValue}). {@code adduser},
+   * {@code login}, {@code authType}, and {@code author} contain none of them.
+   */
+  private static final List<String> COMPACT_CREDENTIAL_SUBSTRINGS =
+      List.of("loginid", "loginpw", "loginuser", "loginname", "userid", "username");
 
   /**
    * Classify a percent-decoded parameter name as credential-bearing. Strong names match as
@@ -2334,12 +2404,17 @@ final class ReadOnlyConfigDomains {
 
   /**
    * Exact-token half of {@link #isCredentialParamName(String)}: {@code key}/{@code sig}/
-   * {@code signature} as a whole token, or a whole compact credential name ({@code apiKey},
-   * {@code XAmzSignature}, …). Shared with {@link #looksSecretKey(String)} for property-key
-   * leaf names in every read-only domain, where the strong-substring half is deliberately not
-   * applied: a property leaf such as {@code adduser} (a visible audit action name) merely
-   * contains {@code user}, and {@link #SECRET_KEY_NAME} already covers the strong
-   * password/token/secret words for key names.
+   * {@code signature} (and the #9270-r3 {@code pw}/{@code loginId}/{@code loginPw}/{@code user}/
+   * {@code userId}/{@code username}/{@code authorization} tokens) as a whole token, a whole
+   * compact credential name ({@code apiKey}, {@code XAmzSignature}, {@code loginPw}, {@code
+   * auth}, …), a compact name embedding a long login/user compound ({@code dbLoginPw}), or a
+   * compact name anchored by {@code pw} at either end ({@code pw}, {@code pwValue}, {@code
+   * userPw} — no ordinary visible name starts or ends with the letters {@code pw}). Shared with
+   * {@link #looksSecretKey(String)} for property-key leaf names in every read-only domain, where
+   * the strong-substring half is deliberately not applied: a property leaf such as {@code
+   * adduser} (a visible audit action name), {@code login} (a visible audit action segment), or
+   * {@code authType}/{@code author} merely resembles a credential name, and {@link
+   * #SECRET_KEY_NAME} already covers the strong password/token/secret words for key names.
    */
   private static boolean isExactCredentialTokenName(String decodedName) {
     String lower = decodedName.toLowerCase(Locale.ROOT);
@@ -2350,12 +2425,20 @@ final class ReadOnlyConfigDomains {
         compact.append(c);
       }
     }
-    if (EXACT_CREDENTIAL_COMPACT_NAMES.contains(stripLeadingDigits(compact.toString()))) {
+    String strippedCompact = stripLeadingDigits(compact.toString());
+    if (EXACT_CREDENTIAL_COMPACT_NAMES.contains(strippedCompact)) {
+      return true;
+    }
+    for (String credentialSubstring : COMPACT_CREDENTIAL_SUBSTRINGS) {
+      if (strippedCompact.contains(credentialSubstring)) {
+        return true;
+      }
+    }
+    if (strippedCompact.startsWith("pw") || strippedCompact.endsWith("pw")) {
       return true;
     }
     for (String token : lower.split("[^a-z0-9]+")) {
-      String stripped = stripLeadingDigits(token);
-      if (stripped.equals("key") || stripped.equals("sig") || stripped.equals("signature")) {
+      if (EXACT_CREDENTIAL_TOKENS.contains(stripLeadingDigits(token))) {
         return true;
       }
     }
@@ -2695,6 +2778,7 @@ final class ReadOnlyConfigDomains {
     if (trimmed == null) {
       return;
     }
+    String storedValue = sanitizeUrl ? sanitizeUrlPattern(trimmed) : trimmed;
     acc.add(
         readOnlyDef(
             key,
@@ -2703,10 +2787,12 @@ final class ReadOnlyConfigDomains {
             category,
             sourceFile,
             dataType,
-            secret,
+            // Sanitized URL fields stay visible in redacted form by design (the sanitizer is
+            // the masking layer); raw explicit fields gain the credential-bearing value check.
+            secret || (!sanitizeUrl && valueLooksCredentialBearing(storedValue)),
             true,
             ConfigurationCatalog.VISIBILITY_ADMIN),
-        sanitizeUrl ? sanitizeUrlPattern(trimmed) : trimmed);
+        storedValue);
   }
 
   /** Text of the first direct child element with the given tag, or {@code null} when absent. */

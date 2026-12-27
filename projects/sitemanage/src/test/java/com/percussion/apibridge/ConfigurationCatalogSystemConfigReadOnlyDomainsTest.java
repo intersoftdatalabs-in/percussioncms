@@ -726,6 +726,163 @@ class ConfigurationCatalogSystemConfigReadOnlyDomainsTest {
     }
   }
 
+  /**
+   * Erlang r3 (#9270): the config.xml security-provider subtree must mask the supported ODBC
+   * credential fields {@code loginId}/{@code loginPw} (PSOdbcProvider) in both element-text and
+   * attribute forms — including nested {@code DirectoryProvider}/{@code RoleProvider}/
+   * {@code PSXReference} structures — with the same always-secret treatment as the object store,
+   * and the swept short credential names ({@code pw}, {@code user}, {@code username}, {@code
+   * userId}, {@code auth}, {@code passphrase}, {@code authorization}, {@code credential},
+   * {@code privateKey}, {@code signingKey}) must mask in the JDBC-driver attributes and in every
+   * system properties file (not only objectstore.properties). Structural/look-alike names
+   * ({@code psxAcl.user.…}, {@code auditLog.login}, {@code adduser}, {@code authType},
+   * {@code monkey}, {@code keyStorePath}) stay visible.
+   */
+  @Test
+  void securityProviderAndSweptCredentialNamesMaskAcrossSystemConfigDomains() throws Exception {
+    String auditLog =
+        "login=authenticate/login\n"
+            + "adduser=create/create_user\n"
+            + "loginId=audit-loginid-secret\n"
+            + "loginPw=audit-loginpw-secret\n"
+            + "pw=audit-pw-secret\n"
+            + "username=audit-username-secret\n"
+            + "userId=audit-userid-secret\n"
+            + "auth=audit-auth-secret\n"
+            + "authType=visible-auth-type-name\n"
+            + "author=visible-author-name\n"
+            + "passphrase=audit-passphrase-secret\n"
+            + "authorization=audit-authorization-secret\n"
+            + "credential=audit-credential-secret\n"
+            + "privateKey=audit-privatekey-secret\n"
+            + "signingKey=audit-signingkey-secret\n"
+            + "endpoint=https://example.invalid/audit?loginPw=endpoint-loginpw-secret&x=1\n"
+            + "monkey=visible-audit-monkey\n"
+            + "keyStorePath=/visible/audit/keystore.jks\n";
+    String objectStore =
+        "driverType=XML\n"
+            + "LOGINPW=os-upper-loginpw-secret\n"
+            + "LoginID=os-mixed-loginid-secret\n";
+    String configXml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            + "<PSXServerConfiguration id=\"1\">"
+            + "<PSXAcl id=\"1\"><PSXAclEntry id=\"1\" type=\"user\"><name>Default</name>"
+            + "<securityProviderType>Any</securityProviderType>"
+            + "<serverAccessLevel dataAccess=\"yes\" />"
+            + "</PSXAclEntry></PSXAcl>"
+            + "<JdbcDriverConfigs>"
+            + "<PSXJdbcDriverConfig driverName=\"Oracle\" className=\"oracle.Driver\" "
+            + "loginPw=\"driver-loginpw-secret\" userId=\"driver-userid-secret\" "
+            + "password=\"driver-password-secret\" monkey=\"visible-driver-monkey\" />"
+            + "</JdbcDriverConfigs>"
+            + "<SecurityProviders>"
+            + "<PSXSecurityProviderInstance id=\"0\" type=\"BackEndTable\">"
+            + "<name>rxmaster</name><Properties>"
+            + "<tableName>USERLOGIN</tableName>"
+            + "<loginId>provider-loginid-secret</loginId>"
+            + "<loginPw>provider-loginpw-secret</loginPw>"
+            + "<pw>provider-pw-secret</pw>"
+            + "<userId>provider-userid-secret</userId>"
+            + "<username>provider-username-secret</username>"
+            + "<passphrase>provider-passphrase-secret</passphrase>"
+            + "<authorization>provider-authorization-secret</authorization>"
+            + "<auth>provider-auth-secret</auth>"
+            + "<credential>provider-credential-secret</credential>"
+            + "<privateKey>provider-privatekey-secret</privateKey>"
+            + "<signingKey>provider-signingkey-secret</signingKey>"
+            + "<monkey>visible-provider-monkey</monkey>"
+            + "<keyStorePath>/visible/provider/keystore.jks</keyStorePath>"
+            + "</Properties>"
+            + "<DirectoryProvider><PSXProvider>"
+            + "<PSXReference id=\"ref0\" loginPw=\"nested-loginpw-secret\" "
+            + "loginId=\"nested-loginid-secret\" pw=\"nested-pw-secret\" "
+            + "user=\"nested-user-secret\" providerClass=\"com.example.Provider\" />"
+            + "</PSXProvider></DirectoryProvider>"
+            + "<RoleProvider loginPw=\"role-loginpw-secret\" tableName=\"ROLELOGIN\" />"
+            + "</PSXSecurityProviderInstance></SecurityProviders>"
+            + "</PSXServerConfiguration>\n";
+    ReadOnlyConfigDomains.Discovery discovery =
+        ReadOnlyConfigDomains.discoverSystemConfig(
+            ReadOnlyConfigDomains.SystemConfigFiles.of(
+                write(ReadOnlyConfigDomains.SOURCE_AUDIT_LOG_PROPERTIES, auditLog),
+                null,
+                null,
+                write(ReadOnlyConfigDomains.SOURCE_OBJECTSTORE_PROPERTIES, objectStore),
+                null,
+                write(ConfigurationCatalog.SOURCE_CONFIG_XML, configXml)));
+    ConfigurationCatalogAdaptor adaptor = adaptor(true, discovery, tempDir.resolve("audit.jsonl"));
+
+    for (String key :
+        List.of(
+            "auditLog.loginId",
+            "auditLog.loginPw",
+            "auditLog.pw",
+            "auditLog.username",
+            "auditLog.userId",
+            "auditLog.auth",
+            "auditLog.passphrase",
+            "auditLog.authorization",
+            "auditLog.credential",
+            "auditLog.privateKey",
+            "auditLog.signingKey",
+            "auditLog.endpoint",
+            "objectStore.LOGINPW",
+            "objectStore.LoginID",
+            "jdbcDrivers.Oracle.loginPw",
+            "jdbcDrivers.Oracle.userId",
+            "jdbcDrivers.Oracle.password",
+            "securityProvider.0.loginId",
+            "securityProvider.0.loginPw",
+            "securityProvider.0.pw",
+            "securityProvider.0.userId",
+            "securityProvider.0.username",
+            "securityProvider.0.passphrase",
+            "securityProvider.0.authorization",
+            "securityProvider.0.auth",
+            "securityProvider.0.credential",
+            "securityProvider.0.privateKey",
+            "securityProvider.0.signingKey",
+            "securityProvider.0.DirectoryProvider.PSXProvider.PSXReference.loginPw",
+            "securityProvider.0.DirectoryProvider.PSXProvider.PSXReference.loginId",
+            "securityProvider.0.DirectoryProvider.PSXProvider.PSXReference.pw",
+            "securityProvider.0.DirectoryProvider.PSXProvider.PSXReference.user",
+            "securityProvider.0.RoleProvider.loginPw")) {
+      ConfigurationCatalogEntry entry = adaptor.findEntryByKey(key);
+      assertNotNull(entry, key);
+      assertTrue(entry.getSecret(), key);
+      assertEquals("********", entry.getCurrentValue(), key);
+      assertTrue(entry.getSecretConfigured(), key);
+    }
+    for (String[] visible :
+        new String[][] {
+          {"auditLog.login", "authenticate/login"},
+          {"auditLog.adduser", "create/create_user"},
+          {"auditLog.authType", "visible-auth-type-name"},
+          {"auditLog.author", "visible-author-name"},
+          {"auditLog.monkey", "visible-audit-monkey"},
+          {"auditLog.keyStorePath", "/visible/audit/keystore.jks"},
+          {"objectStore.driverType", "XML"},
+          {"jdbcDrivers.Oracle.className", "oracle.Driver"},
+          {"jdbcDrivers.Oracle.monkey", "visible-driver-monkey"},
+          {"securityProvider.0.type", "BackEndTable"},
+          {"securityProvider.0.tableName", "USERLOGIN"},
+          {"securityProvider.0.monkey", "visible-provider-monkey"},
+          {"securityProvider.0.keyStorePath", "/visible/provider/keystore.jks"},
+          {
+            "securityProvider.0.DirectoryProvider.PSXProvider.PSXReference.providerClass",
+            "com.example.Provider"
+          },
+          {"securityProvider.0.RoleProvider.tableName", "ROLELOGIN"},
+          {"psxAcl.user.Default.securityProviderType", "Any"},
+          {"psxAcl.user.Default.serverAccessLevel.dataAccess", "yes"},
+        }) {
+      ConfigurationCatalogEntry entry = adaptor.findEntryByKey(visible[0]);
+      assertNotNull(entry, visible[0]);
+      assertFalse(entry.getSecret(), visible[0]);
+      assertEquals(visible[1], entry.getCurrentValue(), visible[0]);
+    }
+  }
+
   @Test
   void missingOptionalFilesDegradeGracefully() throws Exception {
     // Every file absent: empty discovery, and the static catalog still lists normally.

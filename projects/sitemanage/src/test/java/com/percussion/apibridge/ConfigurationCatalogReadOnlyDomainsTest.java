@@ -320,6 +320,63 @@ class ConfigurationCatalogReadOnlyDomainsTest {
             "jdbc:sqlserver://mssql.internal.example:1433;key=alpha;bravo;databaseName=deliverydb;user=sa"));
   }
 
+  /**
+   * Erlang r3 (#9270) sweep for the JDBC sibling sanitizers: {@code loginPw}/{@code loginId}/
+   * {@code pw}/{@code userId} parameter names (and {@code passphrase}/{@code credential}/
+   * {@code authorization}/{@code privateKey}/{@code auth}) must redact in {@code
+   * sanitizeConnectionValue} like {@code password} — {@code userId=} previously escaped because
+   * the bare {@code user} alternative requires the separator immediately after {@code user} —
+   * and must never survive into a JDBC URL summary.
+   */
+  @Test
+  void jdbcSiblingSanitizersMaskLoginPwAndCompoundCredentialParams() {
+    assertEquals(
+        "loginPw=********",
+        ReadOnlyConfigDomains.sanitizeConnectionValue("loginPw=jdbc-loginpw-secret"));
+    assertEquals(
+        "loginId=********",
+        ReadOnlyConfigDomains.sanitizeConnectionValue("loginId=jdbc-loginid-secret"));
+    assertEquals(
+        "pw=********", ReadOnlyConfigDomains.sanitizeConnectionValue("pw=jdbc-pw-secret"));
+    assertEquals(
+        "userId=********",
+        ReadOnlyConfigDomains.sanitizeConnectionValue("userId=jdbc-userid-secret"));
+    assertEquals(
+        "passphrase=********",
+        ReadOnlyConfigDomains.sanitizeConnectionValue("passphrase=jdbc-passphrase-secret"));
+    assertEquals(
+        "credential=********",
+        ReadOnlyConfigDomains.sanitizeConnectionValue("credential=jdbc-credential-secret"));
+    assertEquals(
+        "authorization=********",
+        ReadOnlyConfigDomains.sanitizeConnectionValue(
+            "authorization=jdbc-authorization-secret"));
+    assertEquals(
+        "privateKey=********",
+        ReadOnlyConfigDomains.sanitizeConnectionValue("privateKey=jdbc-privatekey-secret"));
+    assertEquals(
+        "auth=********", ReadOnlyConfigDomains.sanitizeConnectionValue("auth=jdbc-auth-secret"));
+    assertEquals(
+        "loginPw=********",
+        ReadOnlyConfigDomains.sanitizeConnectionValue("loginPw=alpha;bravo"));
+    // Negatives: look-alike names pass through the sibling verbatim.
+    assertEquals(
+        "authType=keep-me", ReadOnlyConfigDomains.sanitizeConnectionValue("authType=keep-me"));
+    assertEquals(
+        "author=keep-me", ReadOnlyConfigDomains.sanitizeConnectionValue("author=keep-me"));
+    assertEquals(
+        "login=keep-me", ReadOnlyConfigDomains.sanitizeConnectionValue("login=keep-me"));
+    // Summaries stay credential-free with login-credential-first ordering.
+    assertEquals(
+        "jdbc:postgresql://pg.internal.example:5432/percpublish",
+        ReadOnlyConfigDomains.summarizeJdbcUrl(
+            "jdbc:postgresql://pg.internal.example:5432/percpublish?loginPw=alpha;bravo&userId=svc&ssl=true"));
+    assertEquals(
+        "jdbc:mysql://db.internal.example:3306/percmts",
+        ReadOnlyConfigDomains.summarizeJdbcUrl(
+            "jdbc:mysql://db.internal.example:3306/percmts?pw=alpha&loginId=svc&auth=bravo"));
+  }
+
   @Test
   void datasourcesXmlBeanValuesResolveAgainstProperties() throws Exception {
     // Shipped DTS shape: bean values are ${…} placeholders into perc-datasources.properties.
