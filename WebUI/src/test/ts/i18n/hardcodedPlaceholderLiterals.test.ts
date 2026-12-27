@@ -31,6 +31,7 @@ describe("placeholder literal hygiene (#9203)", () => {
     "architecture/ExternalLinkDialog.tsx",
     "auth/MfaSetupPage.tsx",
     "dashboard/IframeWidget.tsx",
+    "profile/InlineStepUpPrompt.tsx",
     "profile/MfaSecurityPanel.tsx",
   ];
 
