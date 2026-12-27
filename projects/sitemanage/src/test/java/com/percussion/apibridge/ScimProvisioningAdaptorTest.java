@@ -983,6 +983,348 @@ class ScimProvisioningAdaptorTest {
     assertEquals("bob", patched.getMembers().get(0).getValue());
   }
 
+  // -------------------------------------------------------------------------------------------
+  // Entra/Okta PATCH & value-path interop (#9315, RFC 7644 section 3.5.2)
+  // -------------------------------------------------------------------------------------------
+
+  private static ScimPatchOp patchOp(String op, String path, Object value) {
+    ScimPatchOp patch = new ScimPatchOp();
+    patch.setOp(op);
+    patch.setPath(path);
+    patch.setValue(value);
+    return patch;
+  }
+
+  @Test
+  void pathlessReplaceActiveFalseDeactivatesAndPathlessAddReactivates() {
+    // Entra deprovisioning shape: no `path`, attributes carried in the value object.
+    ScimPatchOp deactivate =
+        patchOp("replace", null, Map.of("active", false));
+    ScimUser patched = adaptor.patchUser("alice", List.of(deactivate));
+
+    assertEquals(Boolean.FALSE, patched.getActive());
+    assertEquals(Boolean.FALSE, adaptor.getUser("alice").getActive());
+    assertEquals(List.of("alice"), bumped);
+
+    ScimPatchOp reactivate = patchOp("add", null, Map.of("active", true));
+    patched = adaptor.patchUser("alice", List.of(reactivate));
+    assertEquals(Boolean.TRUE, patched.getActive());
+    assertEquals(Boolean.TRUE, adaptor.getUser("alice").getActive());
+  }
+
+  @Test
+  void pathlessGroupAddMembersMergesMembership() {
+    ScimPatchOp add =
+        patchOp("add", null, Map.of("members", List.of(Map.of("value", "bob"))));
+
+    ScimGroup patched = adaptor.patchGroup("Editors", List.of(add), null);
+
+    assertEquals(2, patched.getMembers().size());
+    assertTrue(patched.getMembers().stream().anyMatch(m -> m.getValue().equals("alice")));
+    assertTrue(patched.getMembers().stream().anyMatch(m -> m.getValue().equals("bob")));
+  }
+
+  @Test
+  void pathlessRemoveAndNonObjectPathlessValueAreRejected() {
+    ScimPatchOp remove = patchOp("remove", null, Map.of("active", false));
+    ScimException removeError =
+        assertThrows(ScimException.class, () -> adaptor.patchUser("alice", List.of(remove)));
+    assertEquals(400, removeError.getHttpStatus());
+    assertEquals("invalidPath", removeError.getScimType());
+
+    ScimPatchOp scalar = patchOp("replace", null, "active=false");
+    ScimException scalarError =
+        assertThrows(ScimException.class, () -> adaptor.patchUser("alice", List.of(scalar)));
+    assertEquals(400, scalarError.getHttpStatus());
+    assertEquals("invalidValue", scalarError.getScimType());
+
+    ScimPatchOp unknown = patchOp("replace", null, Map.of("bogusAttribute", "x"));
+    ScimException unknownError =
+        assertThrows(ScimException.class, () -> adaptor.patchUser("alice", List.of(unknown)));
+    assertEquals("invalidPath", unknownError.getScimType());
+  }
+
+  @Test
+  void emailsAddMergesInsteadOfOverwritingPrimaryAddress() {
+    // `emails` add must merge (RFC 7644): a secondary home address does not replace the
+    // existing primary work address the CMS stores.
+    ScimPatchOp add =
+        patchOp(
+            "add",
+            "emails",
+            List.of(Map.of("value", "alice@home.example", "type", "home")));
+    ScimUser patched = adaptor.patchUser("alice", List.of(add));
+
+    assertEquals("alice@example.com", patched.getEmails().get(0).getValue());
+    assertEquals("alice@example.com", adaptor.getUser("alice").getEmails().get(0).getValue());
+
+    // Re-adding the existing address (any case) is a merge no-op, not a duplicate/overwrite.
+    ScimPatchOp reAdd =
+        patchOp(
+            "add",
+            "emails",
+            List.of(
+                Map.of(
+                    "value", "ALICE@example.com", "type", "work", "primary", true)));
+    patched = adaptor.patchUser("alice", List.of(reAdd));
+    assertEquals("alice@example.com", patched.getEmails().get(0).getValue());
+
+    // An incoming primary address demotes the previous primary instead of being silently
+    // discarded behind it (the CMS persists the first primary address).
+    ScimPatchOp promotePrimary =
+        patchOp(
+            "add",
+            "emails",
+            List.of(
+                Map.of(
+                    "value", "alice.primary@example.com", "type", "work", "primary", true)));
+    patched = adaptor.patchUser("alice", List.of(promotePrimary));
+    assertEquals("alice.primary@example.com", patched.getEmails().get(0).getValue());
+    assertEquals(
+        "alice.primary@example.com", adaptor.getUser("alice").getEmails().get(0).getValue());
+  }
+
+  @Test
+  void emailsValuePathReplaceUpdatesMatchingEntryOnly() {
+    ScimPatchOp replaceWork =
+        patchOp("replace", "emails[type eq \"work\"].value", "alice.new@example.com");
+
+    ScimUser patched = adaptor.patchUser("alice", List.of(replaceWork));
+
+    assertEquals("alice.new@example.com", patched.getEmails().get(0).getValue());
+    assertEquals(
+        "alice.new@example.com", adaptor.getUser("alice").getEmails().get(0).getValue());
+
+    // No `home` entry exists: the filtered replace appends a non-primary home entry, which the
+    // single-primary-address CMS mapping does not surface over the work address.
+    ScimPatchOp replaceHome =
+        patchOp("replace", "emails[type eq \"home\"].value", "alice@home.example");
+    patched = adaptor.patchUser("alice", List.of(replaceHome));
+    assertEquals("alice.new@example.com", patched.getEmails().get(0).getValue());
+  }
+
+  @Test
+  void filteredEmailPromotionDemotesPreviousPrimary() {
+    // Add a secondary (non-primary) home address first; the work primary still wins.
+    adaptor.patchUser(
+        "alice",
+        List.of(
+            patchOp(
+                "add",
+                "emails",
+                List.of(
+                    Map.of(
+                        "value", "alice.secondary@example.com", "type", "home", "primary", false)))));
+    assertEquals("alice@example.com", adaptor.getUser("alice").getEmails().get(0).getValue());
+
+    // Promoting that filtered entry with primary:true must demote the old primary, or the
+    // CMS single-primary mapping silently keeps discarding the requested address.
+    ScimUser patched =
+        adaptor.patchUser(
+            "alice",
+            List.of(
+                patchOp(
+                    "replace",
+                    "emails[type eq \"home\"]",
+                    Map.of(
+                        "value", "alice.secondary@example.com", "type", "home", "primary", true))));
+
+    assertEquals("alice.secondary@example.com", patched.getEmails().get(0).getValue());
+    assertEquals(
+        "alice.secondary@example.com", adaptor.getUser("alice").getEmails().get(0).getValue());
+  }
+
+  @Test
+  void filteredWholeEntryReplacePreservesAllReferences() {
+    seedUser("charlie", "charlie@example.com", List.of());
+
+    // Codex round 3: a filtered whole-entry replace carrying several references must not
+    // silently truncate to the first one.
+    ScimGroup patchedGroup =
+        adaptor.patchGroup(
+            "Editors",
+            List.of(
+                patchOp(
+                    "replace",
+                    "members[value pr]",
+                    List.of(Map.of("value", "alice"), Map.of("value", "charlie")))),
+            null);
+    assertEquals(2, patchedGroup.getMembers().size());
+    assertTrue(patchedGroup.getMembers().stream().anyMatch(m -> m.getValue().equals("alice")));
+    assertTrue(patchedGroup.getMembers().stream().anyMatch(m -> m.getValue().equals("charlie")));
+
+    // A multi-reference payload for a scalar `.value` target is rejected, not truncated.
+    ScimException scalarError =
+        assertThrows(
+            ScimException.class,
+            () ->
+                adaptor.patchGroup(
+                    "Editors",
+                    List.of(
+                        patchOp(
+                            "replace",
+                            "members[value eq \"alice\"].value",
+                            List.of(Map.of("value", "bob"), Map.of("value", "charlie")))),
+                    null));
+    assertEquals("invalidValue", scalarError.getScimType());
+
+    roles.add("Reviewers");
+    ScimUser patchedUser =
+        adaptor.patchUser(
+            "alice",
+            List.of(
+                patchOp(
+                    "replace",
+                    "groups[value pr]",
+                    List.of(Map.of("value", "Editors"), Map.of("value", "Reviewers")))));
+    assertEquals(2, patchedUser.getGroups().size());
+    assertTrue(patchedUser.getGroups().stream().anyMatch(g -> g.getValue().equals("Editors")));
+    assertTrue(patchedUser.getGroups().stream().anyMatch(g -> g.getValue().equals("Reviewers")));
+
+    // The second payload email (promoted primary) must win, proving it was not truncated away.
+    ScimUser patchedEmail =
+        adaptor.patchUser(
+            "alice",
+            List.of(
+                patchOp(
+                    "replace",
+                    "emails[type eq \"work\"]",
+                    List.of(
+                        Map.of(
+                            "value",
+                            "alice.secondary@example.com",
+                            "type",
+                            "home",
+                            "primary",
+                            false),
+                        Map.of(
+                            "value",
+                            "alice.promoted@example.com",
+                            "type",
+                            "work",
+                            "primary",
+                            true)))));
+    assertEquals("alice.promoted@example.com", patchedEmail.getEmails().get(0).getValue());
+  }
+
+  @Test
+  void emailsFilteredRemoveDeletesMatchingEntry() {
+    ScimPatchOp removeOther =
+        patchOp(
+            "remove",
+            "emails",
+            List.of(Map.of("value", "nobody@example.com", "type", "work")));
+    adaptor.patchUser("alice", List.of(removeOther));
+    assertEquals("alice@example.com", adaptor.getUser("alice").getEmails().get(0).getValue());
+
+    ScimPatchOp removeWork = patchOp("remove", "emails[type eq \"work\"]", null);
+    ScimUser patched = adaptor.patchUser("alice", List.of(removeWork));
+
+    assertTrue(patched.getEmails() == null || patched.getEmails().isEmpty());
+    assertNull(users.get("alice").getEmail());
+  }
+
+  @Test
+  void nameFormattedAndGroupsValueFilterPatchOnUser() {
+    // Dotted `name.formatted` is accepted (displayName is derived from userName by the CMS
+    // mapping, so the observable contract is acceptance without disturbing other attributes).
+    ScimPatchOp formatted = patchOp("replace", "name.formatted", "Alice Smith");
+    ScimUser patched = adaptor.patchUser("alice", List.of(formatted));
+    assertEquals("alice", patched.getUserName());
+    assertEquals("alice@example.com", patched.getEmails().get(0).getValue());
+
+    // `groups[value eq "..."]` remove on the user's only role falls back to the default role
+    // (CMS users must keep at least one role), deterministically instead of a silent no-op.
+    ScimPatchOp removeGroup = patchOp("remove", "groups[value eq \"Editors\"]", null);
+    patched = adaptor.patchUser("alice", List.of(removeGroup));
+    assertEquals(1, patched.getGroups().size());
+    assertEquals("Default", patched.getGroups().get(0).getValue());
+  }
+
+  @Test
+  void groupMembersValueFilterRemoveAndRename() {
+    adaptor.patchGroup(
+        "Editors",
+        List.of(patchOp("add", "members", List.of(Map.of("value", "bob")))),
+        null);
+
+    ScimPatchOp removeAlice = patchOp("remove", "members[value eq \"ALICE\"]", null);
+    ScimGroup patched = adaptor.patchGroup("Editors", List.of(removeAlice), null);
+    assertEquals(1, patched.getMembers().size());
+    assertEquals("bob", patched.getMembers().get(0).getValue());
+
+    ScimPatchOp renameBob = patchOp("replace", "members[value eq \"bob\"].value", "alice");
+    patched = adaptor.patchGroup("Editors", List.of(renameBob), null);
+    assertEquals(1, patched.getMembers().size());
+    assertEquals("alice", patched.getMembers().get(0).getValue());
+  }
+
+  @Test
+  void removeMembersOrGroupsWithoutValueClearsExplicitly() {
+    adaptor.patchGroup(
+        "Editors",
+        List.of(patchOp("add", "members", List.of(Map.of("value", "bob")))),
+        null);
+
+    // RFC 7644 remove with a path but no value removes every value at the path; previously
+    // this was a silent no-op leaving membership unchanged.
+    ScimGroup patched =
+        adaptor.patchGroup("Editors", List.of(patchOp("remove", "members", null)), null);
+    assertEquals(0, patched.getMembers().size());
+
+    ScimUser patchedUser =
+        adaptor.patchUser("alice", List.of(patchOp("remove", "groups", null)));
+    assertEquals(1, patchedUser.getGroups().size());
+    assertEquals("Default", patchedUser.getGroups().get(0).getValue());
+  }
+
+  @Test
+  void malformedPatchValueFilterIsInvalidPath() {
+    ScimPatchOp unterminated = patchOp("remove", "members[value eq \"alice\"", null);
+    ScimException error =
+        assertThrows(
+            ScimException.class, () -> adaptor.patchGroup("Editors", List.of(unterminated), null));
+    assertEquals(400, error.getHttpStatus());
+    assertEquals("invalidPath", error.getScimType());
+
+    ScimPatchOp badOperator = patchOp("replace", "emails[type xx \"work\"].value", "x@example.com");
+    ScimException emailError =
+        assertThrows(ScimException.class, () -> adaptor.patchUser("alice", List.of(badOperator)));
+    assertEquals("invalidPath", emailError.getScimType());
+  }
+
+  @Test
+  void valuePathFiltersApplyToUserAndGroupLists() {
+    assertEquals(
+        1,
+        adaptor
+            .listUsers("emails[type eq \"work\"].value eq \"alice@example.com\"", 1, 100)
+            .getTotalResults());
+    assertEquals(
+        1, adaptor.listUsers("groups[value eq \"Editors\"]", 1, 100).getTotalResults());
+    assertEquals(
+        0, adaptor.listUsers("groups[value eq \"Admins\"]", 1, 100).getTotalResults());
+    assertEquals(
+        1, adaptor.listGroups("members[value eq \"alice\"]", 1, 100).getTotalResults());
+    assertEquals(
+        0, adaptor.listGroups("members[value eq \"bob\"]", 1, 100).getTotalResults());
+    // Plain dotted sub-attributes evaluate any-entry too (no silent empty results).
+    assertEquals(1, adaptor.listUsers("groups.value eq \"Editors\"", 1, 100).getTotalResults());
+    assertEquals(1, adaptor.listGroups("members.value eq \"alice\"", 1, 100).getTotalResults());
+    assertEquals(2, adaptor.listUsers("emails.type eq \"work\"", 1, 100).getTotalResults());
+
+    for (String invalid :
+        List.of(
+            "emails[type eq \"work\"].value eq",
+            "groups[value eq \"Editors\"",
+            "emails[type eq \"work\"].bogus eq \"x\"")) {
+      ScimException error =
+          assertThrows(ScimException.class, () -> adaptor.listUsers(invalid, 1, 100), invalid);
+      assertEquals(400, error.getHttpStatus(), invalid);
+      assertEquals("invalidFilter", error.getScimType(), invalid);
+    }
+  }
+
   @Test
   void replaceGroupRemovingLastRoleKeepsDefaultRole() {
     // alice has Editors as her only role; a group PUT that drops her from Editors
