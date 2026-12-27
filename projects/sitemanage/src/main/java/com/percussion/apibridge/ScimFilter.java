@@ -249,7 +249,19 @@ final class ScimFilter {
       implements Node {
     @Override
     public boolean eval(Map<String, Object> values) {
-      Object candidate = normalize(values.get(attribute), kind);
+      Object raw = values.get(attribute);
+      // Dotted sub-attributes of multi-valued attributes (`groups.value eq "Editors"`) supply
+      // every entry's sub-value as a collection; any matching entry satisfies the comparison.
+      if (raw instanceof java.util.Collection<?> collection) {
+        for (Object item : collection) {
+          Object candidate = normalize(item, kind);
+          if (candidate != null && compareValue(candidate, operator, kind, expected)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      Object candidate = normalize(raw, kind);
       return candidate != null && compareValue(candidate, operator, kind, expected);
     }
   }

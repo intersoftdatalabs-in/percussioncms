@@ -74,6 +74,11 @@ class ScimFilterTest {
     values.put("groups", java.util.List.of(Map.of("value", "Editors"), Map.of("value", "Authors")));
     // Scalar member entries (plain ids) exercise the {"value": item} wrapping of entriesOf.
     values.put("members", java.util.List.of("alice", "bob"));
+    // Literal dotted sub-attributes for plain (non-value-path) multi-valued filters.
+    values.put("emails.type", java.util.List.of("work", "home"));
+    values.put("emails.primary", java.util.List.of(Boolean.TRUE, Boolean.FALSE));
+    values.put("groups.value", java.util.List.of("Editors", "Authors"));
+    values.put("members.value", java.util.List.of("alice", "bob"));
     return values;
   }
 
@@ -333,6 +338,20 @@ class ScimFilterTest {
         parse("emails[type eq \"work\" and primary eq true].value sw \"alice@\"").matches(values));
     assertFalse(
         parse("emails[type eq \"home\" and primary eq true].value pr").matches(values));
+  }
+
+  @Test
+  void dottedMultiValuedSubAttributesMatchAnyEntry() {
+    Map<String, Object> values = alice();
+
+    assertTrue(parse("groups.value eq \"Authors\"").matches(values));
+    assertTrue(parse("members.value eq \"bob\"").matches(values));
+    assertTrue(parse("emails.type eq \"home\"").matches(values));
+    assertTrue(parse("emails.primary eq true").matches(values));
+    assertTrue(parse("groups.value pr").matches(values));
+    assertFalse(parse("groups.value eq \"Admins\"").matches(values));
+    assertFalse(parse("members.value eq \"carol\"").matches(values));
+    assertFalse(parse("emails.type eq \"pager\"").matches(values));
   }
 
   @Test

@@ -725,8 +725,8 @@ attribute is present and non-empty; a comparison against an absent attribute eva
 | Users | `active` | boolean — `eq`, `ne`, `pr` (`active eq "false"` matches the inactive user) |
 | Users and Groups | `meta.lastModified` | ISO-8601 date-time — `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `pr` |
 | Groups | `id`, `displayName`, `externalId` | string — `eq`, `ne`, `co`, `sw`, `ew`, `pr`, `gt`, `ge`, `lt`, `le` |
-| Users | `emails[type eq "work"].value`, `groups[value eq "Editors"]` | value-path — matches when any entry satisfies the bracketed filter (bare form and `pr` test presence) |
-| Groups | `members[value eq "alice"]` | value-path — matches when any member satisfies the bracketed filter |
+| Users | `emails[type eq "work"].value`, `groups[value eq "Editors"]` | value-path — matches when any entry satisfies the bracketed filter (bare form and `pr` test presence); plain dotted forms such as `groups.value eq "Editors"` also match any entry |
+| Groups | `members[value eq "alice"]` | value-path — matches when any member satisfies the bracketed filter; `members.value eq "alice"` likewise matches any member |
 
 An `externalId` sent on `POST`, `PUT`, or `PATCH` is returned on the resource and stored beside
 the SCIM configuration in `rxconfig/Scim/scim-resource-metadata.json`; `meta.lastModified` records

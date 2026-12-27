@@ -1113,17 +1113,34 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
         }
       }
       if (match == null) {
+        if (Boolean.TRUE.equals(candidate.getPrimary())) {
+          demoteOtherPrimaries(merged, null);
+        }
         merged.add(candidate);
       } else {
         if (StringUtils.isNotBlank(candidate.getType())) {
           match.setType(candidate.getType());
         }
         if (Boolean.TRUE.equals(candidate.getPrimary())) {
+          demoteOtherPrimaries(merged, match);
           match.setPrimary(Boolean.TRUE);
         }
       }
     }
     return merged;
+  }
+
+  /**
+   * Clear the primary flag on every kept email except {@code keep}: the CMS persists the first
+   * primary address, so an incoming {@code primary: true} add must demote the previous primary
+   * or the requested address would be silently discarded on replace.
+   */
+  private static void demoteOtherPrimaries(List<ScimEmail> emails, ScimEmail keep) {
+    for (ScimEmail email : emails) {
+      if (email != keep && Boolean.TRUE.equals(email.getPrimary())) {
+        email.setPrimary(Boolean.FALSE);
+      }
+    }
   }
 
   private static boolean emailMatchesAny(ScimEmail email, List<ScimEmail> candidates) {
@@ -1711,7 +1728,8 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       // (for example the `type` inside `emails[type eq "work"].value`); the multi-valued bases
       // themselves are MULTI so only value-path/pr forms parse against them (#9315).
       case "username", "id", "displayname", "externalid", "emails.value", "emails.type",
-          "groups.value" -> ScimFilter.Kind.STRING;
+          "groups.value", "groups.display" -> ScimFilter.Kind.STRING;
+      case "emails.primary" -> ScimFilter.Kind.BOOLEAN;
       case "emails", "groups" -> ScimFilter.Kind.MULTI;
       case "active" -> ScimFilter.Kind.BOOLEAN;
       case "meta.lastmodified" -> ScimFilter.Kind.TIMESTAMP;
@@ -1721,7 +1739,8 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
 
   private static ScimFilter.Kind groupFilterKind(String attribute) {
     return switch (attribute) {
-      case "id", "displayname", "externalid", "members.value" -> ScimFilter.Kind.STRING;
+      case "id", "displayname", "externalid", "members.value", "members.display" ->
+          ScimFilter.Kind.STRING;
       case "members" -> ScimFilter.Kind.MULTI;
       case "meta.lastmodified" -> ScimFilter.Kind.TIMESTAMP;
       default -> null;
@@ -1736,7 +1755,13 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     values.put("externalid", user.getExternalId());
     values.put("emails.value", primaryEmail(user));
     values.put("emails", emailEntries(user.getEmails()));
+    // Literal dotted sub-attributes for plain filters (`groups.value eq ...`, `emails.type eq
+    // ...`): every entry's sub-value, evaluated any-match by the filter (#9315 codex round 1).
+    values.put("emails.type", emailSubValues(user.getEmails(), "type"));
+    values.put("emails.primary", emailSubValues(user.getEmails(), "primary"));
     values.put("groups", refEntries(user.getGroups()));
+    values.put("groups.value", refSubValues(user.getGroups(), "value"));
+    values.put("groups.display", refSubValues(user.getGroups(), "display"));
     values.put("active", Boolean.valueOf(Boolean.TRUE.equals(user.getActive())));
     values.put(
         "meta.lastmodified", user.getMeta() == null ? null : user.getMeta().getLastModified());
@@ -1749,6 +1774,8 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     values.put("displayname", group.getDisplayName());
     values.put("externalid", group.getExternalId());
     values.put("members", refEntries(group.getMembers()));
+    values.put("members.value", refSubValues(group.getMembers(), "value"));
+    values.put("members.display", refSubValues(group.getMembers(), "display"));
     values.put(
         "meta.lastmodified", group.getMeta() == null ? null : group.getMeta().getLastModified());
     return values;
@@ -1761,6 +1788,35 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       for (ScimEmail email : emails) {
         if (email != null) {
           out.add(emailEntryMap(email));
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Every email's {@code type} (or {@code primary}) sub-value, for dotted plain filters. */
+  private static List<Object> emailSubValues(List<ScimEmail> emails, String subAttribute) {
+    List<Object> out = new ArrayList<>();
+    if (emails != null) {
+      for (ScimEmail email : emails) {
+        if (email != null) {
+          out.add("primary".equals(subAttribute) ? email.getPrimary() : email.getType());
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Every ref's {@code value} (or {@code display}) sub-value, for dotted plain filters. */
+  private static List<Object> refSubValues(List<ScimGroupRef> refs, String subAttribute) {
+    List<Object> out = new ArrayList<>();
+    if (refs != null) {
+      for (ScimGroupRef ref : refs) {
+        if (ref != null) {
+          out.add(
+              "display".equals(subAttribute)
+                  ? (ref.getDisplay() != null ? ref.getDisplay() : ref.getValue())
+                  : ref.getValue());
         }
       }
     }

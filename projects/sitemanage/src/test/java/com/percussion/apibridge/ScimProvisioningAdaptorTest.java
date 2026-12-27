@@ -1068,6 +1068,20 @@ class ScimProvisioningAdaptorTest {
                     "value", "ALICE@example.com", "type", "work", "primary", true)));
     patched = adaptor.patchUser("alice", List.of(reAdd));
     assertEquals("alice@example.com", patched.getEmails().get(0).getValue());
+
+    // An incoming primary address demotes the previous primary instead of being silently
+    // discarded behind it (the CMS persists the first primary address).
+    ScimPatchOp promotePrimary =
+        patchOp(
+            "add",
+            "emails",
+            List.of(
+                Map.of(
+                    "value", "alice.primary@example.com", "type", "work", "primary", true)));
+    patched = adaptor.patchUser("alice", List.of(promotePrimary));
+    assertEquals("alice.primary@example.com", patched.getEmails().get(0).getValue());
+    assertEquals(
+        "alice.primary@example.com", adaptor.getUser("alice").getEmails().get(0).getValue());
   }
 
   @Test
@@ -1190,6 +1204,10 @@ class ScimProvisioningAdaptorTest {
         1, adaptor.listGroups("members[value eq \"alice\"]", 1, 100).getTotalResults());
     assertEquals(
         0, adaptor.listGroups("members[value eq \"bob\"]", 1, 100).getTotalResults());
+    // Plain dotted sub-attributes evaluate any-entry too (no silent empty results).
+    assertEquals(1, adaptor.listUsers("groups.value eq \"Editors\"", 1, 100).getTotalResults());
+    assertEquals(1, adaptor.listGroups("members.value eq \"alice\"", 1, 100).getTotalResults());
+    assertEquals(2, adaptor.listUsers("emails.type eq \"work\"", 1, 100).getTotalResults());
 
     for (String invalid :
         List.of(
