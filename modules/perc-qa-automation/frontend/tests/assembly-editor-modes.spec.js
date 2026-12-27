@@ -56,6 +56,11 @@
  * page site impact toggles mount the same shared panels the Content
  * Editor shows, loading only when opened and preserving unsaved edits.</p>
  *
+ * <p>#9321 mounts the Content Editor workflow dialogs in the visual editor
+ * chrome: the ad-hoc assignee editor + confirm dialog, the quick
+ * Approve/Reject bar and comment confirm, and the incremental-queue
+ * approve/unapprove/remove dialogs, all preserving unsaved edits.</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -1142,6 +1147,237 @@ test.describe("assembly host editor modes and unified session", () => {
       // docs/ai-generated/proofs/issue-9196-assembly-scheduled-transitions.png
       await page.screenshot({
         path: "test-results/live-proof-9196-assembly-scheduled-transitions.png",
+        fullPage: true,
+      });
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "visual editor chrome mounts workflow assignee, approve/reject, and incremental dialogs (#9321)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      test.setTimeout(120_000);
+      const consoleErrors = watchConsole(page);
+      const { assigneePosts } = await installAssemblyRoutes(page);
+      const transitionCalls = [];
+      const incrementalCalls = [];
+      let transitionsState = "Draft";
+      await page.route(
+        "**/services/itemmanagement/workflow/getTransitions/**",
+        async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              ItemStateTransition: {
+                itemId: "42",
+                stateName: transitionsState,
+                transitionTriggers:
+                  transitionsState === "Draft"
+                    ? ["Submit", "Approve", "Reject"]
+                    : ["Approve", "Reject"],
+                commentRequiredTriggers: ["Reject"],
+                assigneeRequiredTriggers: ["Submit"],
+              },
+            }),
+          });
+        },
+      );
+      await page.route(
+        "**/itemmanagement/workflow/transitionWithComments/**",
+        async (route) => {
+          const url = route.request().url();
+          transitionCalls.push(url);
+          if (url.includes("/Submit")) {
+            transitionsState = "Review";
+          }
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: "{}",
+          });
+        },
+      );
+      await page.route(
+        "**/sitemanage/publish/incremental/explorer/**",
+        async (route) => {
+          incrementalCalls.push(route.request().url());
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: "{}",
+          });
+        },
+      );
+
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const title = page.locator(
+        '[data-testid="assembly-overlay-field-displaytitle"]',
+      );
+      await expect(title).toBeVisible({ timeout: 15_000 });
+
+      // Unsaved-edit hook: every workflow dialog below must preserve it.
+      await title.fill("Edited before workflow dialogs");
+      await expect(
+        page.locator('[data-testid="assembly-session-dirty"]'),
+      ).toBeVisible({ timeout: 10_000 });
+
+      // Panel assignee editor renders; Submit is assignee-required.
+      await expect(
+        page.locator('[data-testid="editor-workflow-assignees"]'),
+      ).toBeVisible();
+      await page
+        .locator('[data-testid="editor-workflow-assignee-input"]')
+        .fill("reviewer2");
+      await page.locator('[data-testid="editor-workflow-assignee-add"]').click();
+      await expect(
+        page.locator('[data-testid="editor-workflow-assignee-reviewer2"]'),
+      ).toBeVisible();
+
+      // Assignee-required Submit opens the confirm dialog; cancel sends nothing.
+      await page.locator('[data-testid="editor-workflow-trigger-Submit"]').click();
+      await expect(
+        page.locator('[data-testid="editor-workflow-assignee-dialog"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="editor-workflow-assignee-chosen"]'),
+      ).toContainText("reviewer2");
+      await page.locator('[data-testid="editor-workflow-assignee-cancel"]').click();
+      await expect(
+        page.locator('[data-testid="editor-workflow-assignee-dialog"]'),
+      ).toHaveCount(0);
+      expect(transitionCalls).toHaveLength(0);
+
+      // Confirm runs the transition with the staged assignee and refreshes
+      // workflow state + checkout/revision while keeping the dirty draft.
+      await page.locator('[data-testid="editor-workflow-trigger-Submit"]').click();
+      await page.locator('[data-testid="editor-workflow-assignee-confirm"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-workflow-notice"]'),
+      ).toContainText(/completed/i, { timeout: 10_000 });
+      expect(transitionCalls[0]).toContain("/Submit");
+      expect(decodeURIComponent(transitionCalls[0])).toContain("adhocAssignees=reviewer2");
+      expect(assigneePosts).toEqual([]);
+      await expect(
+        page.locator('[data-testid="assembly-workflow-state"]'),
+      ).toContainText("Review");
+      await expect(title).toHaveValue("Edited before workflow dialogs");
+
+      // Quick Reject: comment required, confirm disabled until filled.
+      await expect(
+        page.locator('[data-testid="editor-approve-reject-bar"]'),
+      ).toBeVisible();
+      await page.locator('[data-testid="editor-reject-quick"]').click();
+      await expect(
+        page.locator('[data-testid="editor-approve-reject-dialog"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="editor-approve-reject-required"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="editor-approve-reject-confirm"]'),
+      ).toBeDisabled();
+      await page
+        .locator('[data-testid="editor-approve-reject-comment"]')
+        .fill("Needs rework");
+      await page.locator('[data-testid="editor-approve-reject-confirm"]').click();
+      await expect(
+        page.locator('[data-testid="editor-approve-reject-done"]'),
+      ).toContainText(/rejected/i, { timeout: 10_000 });
+      expect(transitionCalls.some((url) => url.includes("/Reject"))).toBeTruthy();
+      expect(
+        decodeURIComponent(
+          transitionCalls.find((url) => url.includes("/Reject")) || "",
+        ),
+      ).toContain("comment=Needs rework");
+      await expect(title).toHaveValue("Edited before workflow dialogs");
+
+      // Quick Approve: blank comment allowed (server does not require one).
+      await page.locator('[data-testid="editor-approve-quick"]').click();
+      await expect(
+        page.locator('[data-testid="editor-approve-reject-dialog"]'),
+      ).toBeVisible();
+      await page.locator('[data-testid="editor-approve-reject-confirm"]').click();
+      await expect(
+        page.locator('[data-testid="editor-approve-reject-done"]'),
+      ).toContainText(/approved/i, { timeout: 10_000 });
+      expect(transitionCalls.some((url) => url.includes("/Approve"))).toBeTruthy();
+      await expect(title).toHaveValue("Edited before workflow dialogs");
+
+      // Incremental approve / unapprove / remove confirm dialogs.
+      await expect(
+        page.locator('[data-testid="editor-incremental-approve"]'),
+      ).toBeEnabled();
+      await page.locator('[data-testid="editor-incremental-approve"]').click();
+      await expect(
+        page.locator('[data-testid="editor-incremental-approve-dialog"]'),
+      ).toBeVisible();
+      await page
+        .locator('[data-testid="editor-incremental-approve-confirm"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="editor-incremental-approved"]'),
+      ).toContainText(/approved onto the incremental queue/i, {
+        timeout: 10_000,
+      });
+      expect(
+        incrementalCalls.some((url) => url.endsWith("/incremental/explorer/42/approve")),
+      ).toBeTruthy();
+
+      await page.locator('[data-testid="editor-incremental-unapprove"]').click();
+      await expect(
+        page.locator('[data-testid="editor-incremental-unapprove-dialog"]'),
+      ).toBeVisible();
+      await page
+        .locator('[data-testid="editor-incremental-unapprove-confirm"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="editor-incremental-unapproved"]'),
+      ).toContainText(/unapproved from the incremental queue/i, {
+        timeout: 10_000,
+      });
+      expect(
+        incrementalCalls.some((url) =>
+          url.endsWith("/incremental/explorer/42/unapprove"),
+        ),
+      ).toBeTruthy();
+      await expect(
+        page.locator('[data-testid="editor-incremental-approved"]'),
+      ).toHaveCount(0);
+
+      await page.locator('[data-testid="editor-incremental-remove"]').click();
+      await expect(
+        page.locator('[data-testid="editor-incremental-remove-dialog"]'),
+      ).toBeVisible();
+      await page
+        .locator('[data-testid="editor-incremental-remove-confirm"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="editor-incremental-removed"]'),
+      ).toContainText(/removed from the incremental queue/i, {
+        timeout: 10_000,
+      });
+      expect(
+        incrementalCalls.some((url) => url.endsWith("/incremental/explorer/42/remove")),
+      ).toBeTruthy();
+
+      // Unsaved edits survived every dialog/refresh round-trip.
+      await expect(
+        page.locator('[data-testid="assembly-session-dirty"]'),
+      ).toBeVisible();
+      await expect(title).toHaveValue("Edited before workflow dialogs");
+
+      // C5 Live Proof (#9321): committed copy under
+      // docs/ai-generated/proofs/issue-9321-assembly-workflow-dialogs.png
+      await page.screenshot({
+        path: "test-results/live-proof-9321-assembly-workflow-dialogs.png",
         fullPage: true,
       });
       await expectNoSeriousA11yViolations(page, {

@@ -344,6 +344,51 @@ save or discard unsaved field edits (see
 A completed transition shows **Workflow transition completed** and
 refreshes the state; failures stay in the bar and change nothing.
 
+### Ad-hoc assignees, quick Approve/Reject, and incremental queue
+
+The workflow panel also carries the same ad-hoc assignee editor and
+confirm dialogs as the [Content Editor](id:admin-content-editor):
+
+- **Ad-hoc assignees** — the workflow panel lists staged assignees under
+  **Ad-hoc assignees** with **Remove assignee**, and adds a typed name
+  with **Add assignee**. When the chosen transition requires assignees
+  (`assigneeRequiredTriggers` from the workflow transitions read), the
+  panel does not run it directly: a **Choose assignees** confirm dialog
+  opens showing the staged names. **Run transition** runs the transition
+  with those names; an empty list keeps the dialog open with an
+  explanation and sends nothing, **Cancel** (or Escape) closes it without
+  calling the server, and a server refusal stays on the dialog with the
+  reason. Once the transition completes, the staged assignee list clears
+  and a transition may change the delegation, so an open **Show
+  delegation** panel reloads the persisted names.
+- **Approve / Reject** — when the loaded allowlist names an Approve-style
+  or reject-style transition, the session strip carries a quick
+  **Approve** / **Reject** button. Each opens a comment confirm; a
+  reject-style transition (including an **Approve** the server marks
+  comment-required) keeps confirm disabled until a comment is entered,
+  and a comment containing a character that cannot be saved is refused
+  before the call. An assignee-required quick action hands off to the
+  assignee confirm with the typed comment. Success is announced (**Item
+  approved.** / **Item rejected.**); failures (HTTP 400, 403, 409, or an
+  application error) stay on the dialog and never claim the item moved.
+  A completed transition refreshes workflow state, checkout owner, and
+  tip revision while preserving unsaved Content, Layout, and Style edits.
+- **Incremental queue** — the session strip carries **Approve for
+  incremental**, **Unapprove from incremental**, and **Remove from
+  incremental**. Each opens its own confirm dialog and calls the existing
+  incremental-queue endpoint; **Cancel** sends nothing. Only pages and
+  assets can be queued — a template or other item keeps the dialog open
+  with the "only a page or asset" message, HTTP 400/403/409 stay on the
+  dialog, and the completion notices (**Approved onto the incremental
+  queue** / **Unapproved from the incremental queue** / **Removed from
+  the incremental queue**) appear only after the server accepts. These
+  actions never reload your field edits, so unsaved drafts survive.
+- All of these actions follow the same edit-session gates: **Preview
+  only** hides the quick Approve/Reject bar, the incremental buttons, and
+  the assignee editor; unsaved edits are preserved across workflow
+  writes; and **Check In** still asks you to save or discard unsaved
+  edits first.
+
 ## Scheduled transitions
 
 The workflow bar also carries the same **Show scheduled transitions**

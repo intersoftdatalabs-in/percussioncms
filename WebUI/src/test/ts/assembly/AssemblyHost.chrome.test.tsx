@@ -265,7 +265,7 @@ describe("AssemblyHost page editor chrome (spec 998 T016 / #8968)", () => {
     expect(saveFields).not.toHaveBeenCalled();
   });
 
-  it("wires EditorWorkflowPanel into the workflow bar without dead assignee controls", async () => {
+  it("wires EditorWorkflowPanel into the workflow bar with the ad-hoc assignee editor", async () => {
     const loadTransitions = vi
       .fn()
       .mockResolvedValueOnce({ stateName: "Draft", transitionTriggers: ["Approve"] })
@@ -280,7 +280,9 @@ describe("AssemblyHost page editor chrome (spec 998 T016 / #8968)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("editor-workflow-trigger-Approve")).toBeTruthy();
     });
-    expect(screen.queryByTestId("editor-workflow-assignees")).toBeNull();
+    // #9321 enables the shared assignee editor + confirm dialog in the visual editor.
+    expect(screen.getByTestId("editor-workflow-assignees")).toBeTruthy();
+    expect(screen.getByTestId("editor-workflow-assignee-input")).toBeTruthy();
     fireEvent.click(screen.getByTestId("editor-workflow-trigger-Approve"));
     await waitFor(() => {
       expect(runWorkflowTransition).toHaveBeenCalledWith("42", "Approve", "");
