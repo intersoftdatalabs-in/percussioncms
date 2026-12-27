@@ -24,6 +24,7 @@ package test.percussion.pso.preview;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.percussion.cms.objectstore.PSComponentSummary;
@@ -39,6 +40,7 @@ import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.sitemgr.IPSSite;
 import com.percussion.system.utils.IPSHtmlParameters;
 import com.percussion.utils.guid.IPSGuid;
+import com.percussion.xml.PSXmlDocumentBuilder;
 import com.percussion.webservices.security.IPSSecurityWs;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -47,11 +49,10 @@ import java.util.Locale;
 import java.util.Map;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -63,7 +64,9 @@ import org.springframework.web.servlet.ModelAndView;
 public class ActionPreviewControllerTest {
   private static final Logger log = LogManager.getLogger(ActionPreviewControllerTest.class);
 
-  @InjectMocks private ActionPreviewController cut = new ActionPreviewController();
+  // No @InjectMocks: it tries to inject a mock into ParameterizableViewController.view
+  // (Object) and fails with multiple matching mocks. setUp() wires fields explicitly.
+  private ActionPreviewController cut = new ActionPreviewController();
 
   @Mock private SiteFolderFinder finder;
   @Mock private PSOObjectFinder objectFinder;
@@ -80,10 +83,20 @@ public class ActionPreviewControllerTest {
     ActionPreviewController.setAsm(asm);
     ActionPreviewController.setSecws(secws);
     cut.setUrlBuilder(urlbuilder);
+    // The Spring bean definition (PSOSmartPreview-servlet.xml) always sets
+    // snippetTargetStyle; without it makeActionsFromTemplates calls
+    // Properties.setProperty("targetStyle", null), which throws NPE.
+    cut.setSnippetTargetStyle("width=780,height=400");
+  }
+
+  @AfterEach
+  public void tearDown() {
+    ActionPreviewController.setObjectFinder(null);
+    ActionPreviewController.setAsm(null);
+    ActionPreviewController.setSecws(null);
   }
 
   @Test
-  @Disabled("Test is failing") // TODO: Fix me
   public final void testHandleRequestInternalHttpServletRequestHttpServletResponse() {
     MockHttpServletRequest request = new MockHttpServletRequest();
     MockHttpServletResponse response = new MockHttpServletResponse();
@@ -100,7 +113,7 @@ public class ActionPreviewControllerTest {
       location1.setSite(site);
       locations.add(location1);
       request.setMethod("GET");
-      request.addPreferredLocale(new Locale("en", "us"));
+      request.addPreferredLocale(Locale.US);
       request.addParameter(IPSHtmlParameters.SYS_CONTENTID, "1");
       request.addParameter(IPSHtmlParameters.SYS_REVISION, "1");
       request.addParameter(IPSHtmlParameters.SYS_FOLDERID, "2");
@@ -126,6 +139,11 @@ public class ActionPreviewControllerTest {
       ModelAndView mav = cut.handleRequest(request, response);
       assertNotNull(mav);
       assertEquals("myView", mav.getViewName());
+      org.w3c.dom.Document result = (org.w3c.dom.Document) mav.getModel().get("result");
+      assertNotNull(result);
+      String resultXml = PSXmlDocumentBuilder.toString(result);
+      assertTrue(resultXml.contains("myTemplate"));
+      assertTrue(resultXml.contains("http://localhost/foo/bar/baz"));
 
       log.info("Mav is " + mav);
     } catch (Exception ex) {

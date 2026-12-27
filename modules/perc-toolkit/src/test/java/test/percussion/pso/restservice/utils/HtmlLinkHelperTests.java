@@ -26,9 +26,9 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.net.MalformedURLException;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.transform.TransformerException;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.xml.sax.SAXException;
 
@@ -107,7 +107,6 @@ public class HtmlLinkHelperTests {
   }
 
   @Test
-  @Disabled("Test is failing") // TODO: Fix me
   public void testFixLinksRandom()
       throws IOException,
           TransformerException,
@@ -115,20 +114,37 @@ public class HtmlLinkHelperTests {
           SAXException,
           URISyntaxException {
 
+    // The former assertion expected the document to be unchanged, but the fixture
+    // contains relative links (index.php, images/...) that convertLinksToAbsolute
+    // is defined to absolutize (a/img/script/link), and Jsoup re-serializes the
+    // document. The corrected expectation asserts that conversion actually happens.
     InputStream is = this.getClass().getResourceAsStream("randomcar.html");
+    assertNotNull(is, "randomcar.html test fixture must be on the test classpath");
 
-    Reader reader = new BufferedReader(new InputStreamReader(is));
-    StringBuilder builder = new StringBuilder();
-    char[] buffer = new char[8192];
-    int read;
-    while ((read = reader.read(buffer, 0, buffer.length)) > 0) {
-      builder.append(buffer, 0, read);
+    String original;
+    try (Reader reader =
+        new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+      StringBuilder builder = new StringBuilder();
+      char[] buffer = new char[8192];
+      int read;
+      while ((read = reader.read(buffer, 0, buffer.length)) > 0) {
+        builder.append(buffer, 0, read);
+      }
+      original = builder.toString();
     }
 
     String n =
         HtmlLinkHelper.convertLinksToAbsolute(
-            "https://www.percussion.com/randomcar.html", builder.toString());
+            "https://www.percussion.com/randomcar.html", original);
 
-    assertEquals(builder.toString(), n);
+    assertNotEquals(original, n);
+    // Relative hrefs/srcs are resolved against https://www.percussion.com/
+    assertTrue(n.contains("https://www.percussion.com/index.php"), n);
+    assertTrue(n.contains("https://www.percussion.com/images/top_left_corner.jpg"), n);
+    assertFalse(n.contains("href=\"index.php\""), n);
+    assertFalse(n.contains("src=\"images/top_left_corner.jpg\""), n);
+    // Already-absolute links are preserved.
+    assertTrue(
+        n.contains("http://ucn.dealernet.com.au/stocklist.php?clientno=6163"), n);
   }
 }
