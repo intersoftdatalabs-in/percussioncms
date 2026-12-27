@@ -49,6 +49,7 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -57,6 +58,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -220,6 +222,12 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
 
   @Override
   public ScimUserListResponse listUsers(String filter, int startIndex, int count) {
+    return listUsers(filter, startIndex, count, null, null);
+  }
+
+  @Override
+  public ScimUserListResponse listUsers(
+      String filter, int startIndex, int count, String sortBy, String sortOrder) {
     List<ScimUser> all = new ArrayList<>();
     Set<String> deactivated = deactivations.deactivatedUserNames();
     ScimResourceMetadataStore.Snapshot metadataSnapshot = metadata.snapshot();
@@ -227,7 +235,8 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       all.add(toScimUser(loadUser(name), deactivated, metadataSnapshot));
     }
     List<ScimUser> filtered = filterUsers(all, filter);
-    return page(filtered, startIndex, count, ScimUserListResponse::new, (r, items) -> r.setResources(items));
+    List<ScimUser> sorted = sortUsers(filtered, sortBy, sortOrder);
+    return page(sorted, startIndex, count, ScimUserListResponse::new, (r, items) -> r.setResources(items));
   }
 
   @Override
@@ -408,13 +417,20 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
 
   @Override
   public ScimGroupListResponse listGroups(String filter, int startIndex, int count) {
+    return listGroups(filter, startIndex, count, null, null);
+  }
+
+  @Override
+  public ScimGroupListResponse listGroups(
+      String filter, int startIndex, int count, String sortBy, String sortOrder) {
     List<ScimGroup> all = new ArrayList<>();
     ScimResourceMetadataStore.Snapshot metadataSnapshot = metadata.snapshot();
     for (String role : roleNames()) {
       all.add(toScimGroup(role, metadataSnapshot));
     }
     List<ScimGroup> filtered = filterGroups(all, filter);
-    return page(filtered, startIndex, count, ScimGroupListResponse::new, (r, items) -> r.setResources(items));
+    List<ScimGroup> sorted = sortGroups(filtered, sortBy, sortOrder);
+    return page(sorted, startIndex, count, ScimGroupListResponse::new, (r, items) -> r.setResources(items));
   }
 
   @Override
@@ -949,6 +965,145 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     values.put(
         "meta.lastmodified", group.getMeta() == null ? null : group.getMeta().getLastModified());
     return values;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Sorting (RFC 7644 section 3.4.2, #9242)
+  // ---------------------------------------------------------------------------------------------
+
+  private static final List<String> USER_SORT_ATTRIBUTES =
+      List.of("userName", "id", "displayName", "externalId", "emails.value", "active", "meta.lastModified");
+  private static final List<String> GROUP_SORT_ATTRIBUTES =
+      List.of("id", "displayName", "externalId", "meta.lastModified");
+
+  private List<ScimUser> sortUsers(List<ScimUser> users, String sortBy, String sortOrder) {
+    String attribute = normalizedSortAttribute(sortBy, USER_SORT_ATTRIBUTES, "User");
+    boolean descending = sortDescending(sortOrder);
+    if (attribute == null) {
+      return new ArrayList<>(users);
+    }
+    List<ScimUser> sorted = new ArrayList<>(users);
+    Comparator<ScimUser> comparator = userSortComparator(attribute);
+    sorted.sort(descending ? comparator.reversed() : comparator);
+    return sorted;
+  }
+
+  private List<ScimGroup> sortGroups(List<ScimGroup> groups, String sortBy, String sortOrder) {
+    String attribute = normalizedSortAttribute(sortBy, GROUP_SORT_ATTRIBUTES, "Group");
+    boolean descending = sortDescending(sortOrder);
+    if (attribute == null) {
+      return new ArrayList<>(groups);
+    }
+    List<ScimGroup> sorted = new ArrayList<>(groups);
+    Comparator<ScimGroup> comparator = groupSortComparator(attribute);
+    sorted.sort(descending ? comparator.reversed() : comparator);
+    return sorted;
+  }
+
+  /**
+   * Validates {@code sortBy} against the allowlist and returns its normalized (lowercase,
+   * schema-prefix-stripped) attribute name, or {@code null} when no sorting was requested.
+   * Attribute names compare case-insensitively, matching the filter grammar.
+   */
+  private static String normalizedSortAttribute(
+      String sortBy, List<String> allowedAttributes, String resourceLabel) {
+    if (StringUtils.isBlank(sortBy)) {
+      return null;
+    }
+    String normalized = sortBy.trim().toLowerCase(Locale.ROOT);
+    int separator = normalized.lastIndexOf(':');
+    if (separator >= 0 && separator + 1 < normalized.length()) {
+      normalized = normalized.substring(separator + 1);
+    }
+    for (String allowed : allowedAttributes) {
+      if (allowed.toLowerCase(Locale.ROOT).equals(normalized)) {
+        return normalized;
+      }
+    }
+    throw ScimException.invalidValue(
+        "Unsupported sortBy attribute for "
+            + resourceLabel
+            + ": "
+            + sortBy.trim()
+            + " (supported: "
+            + String.join(", ", allowedAttributes)
+            + ")");
+  }
+
+  /** Validates {@code sortOrder}: blank means ascending; anything but ascending/descending fails. */
+  private static boolean sortDescending(String sortOrder) {
+    if (StringUtils.isBlank(sortOrder)) {
+      return false;
+    }
+    String normalized = sortOrder.trim().toLowerCase(Locale.ROOT);
+    if (normalized.equals("ascending")) {
+      return false;
+    }
+    if (normalized.equals("descending")) {
+      return true;
+    }
+    throw ScimException.invalidValue(
+        "sortOrder must be ascending or descending: " + sortOrder.trim());
+  }
+
+  private static Comparator<ScimUser> userSortComparator(String attribute) {
+    Comparator<ScimUser> primary =
+        switch (attribute) {
+          case "username" -> comparingString(ScimUser::getUserName);
+          case "id" -> comparingString(ScimUser::getId);
+          case "displayname" -> comparingString(ScimUser::getDisplayName);
+          case "externalid" -> comparingString(ScimUser::getExternalId);
+          case "emails.value" -> comparingString(user -> primaryEmail(user));
+          case "active" ->
+              Comparator.comparing(
+                  ScimUser::getActive, Comparator.nullsLast(Comparator.naturalOrder()));
+          case "meta.lastmodified" ->
+              Comparator.comparing(
+                  user -> lastModifiedInstant(user.getMeta()),
+                  Comparator.nullsLast(Comparator.naturalOrder()));
+          default ->
+              throw ScimException.invalidValue("Unsupported sortBy attribute: " + attribute);
+        };
+    // Deterministic tie-breaking: id case-insensitively, then naturally (ascending order;
+    // descending reverses the whole comparator including tie-breaks).
+    return primary
+        .thenComparing(comparingString(ScimUser::getId))
+        .thenComparing(
+            Comparator.comparing(ScimUser::getId, Comparator.nullsLast(Comparator.naturalOrder())));
+  }
+
+  private static Comparator<ScimGroup> groupSortComparator(String attribute) {
+    Comparator<ScimGroup> primary =
+        switch (attribute) {
+          case "id" -> comparingString(ScimGroup::getId);
+          case "displayname" -> comparingString(ScimGroup::getDisplayName);
+          case "externalid" -> comparingString(ScimGroup::getExternalId);
+          case "meta.lastmodified" ->
+              Comparator.comparing(
+                  group -> lastModifiedInstant(group.getMeta()),
+                  Comparator.nullsLast(Comparator.naturalOrder()));
+          default ->
+              throw ScimException.invalidValue("Unsupported sortBy attribute: " + attribute);
+        };
+    return primary
+        .thenComparing(comparingString(ScimGroup::getId))
+        .thenComparing(
+            Comparator.comparing(ScimGroup::getId, Comparator.nullsLast(Comparator.naturalOrder())));
+  }
+
+  private static <T> Comparator<T> comparingString(Function<T, String> extractor) {
+    return Comparator.comparing(extractor, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
+  }
+
+  private static Instant lastModifiedInstant(ScimMeta meta) {
+    if (meta == null || StringUtils.isBlank(meta.getLastModified())) {
+      return null;
+    }
+    try {
+      return Instant.parse(meta.getLastModified().trim());
+    } catch (RuntimeException e) {
+      return null;
+    }
   }
 
   private <T, R extends com.percussion.rest.scim.ScimListResponse<T>> R page(

@@ -390,6 +390,86 @@ class ScimProvisioningAdaptorTest {
     assertEquals("invalidFilter", badFilter.getScimType());
   }
 
+  @Test
+  void listUsersSortsByAllowlistedAttributesBeforePagination() {
+    // Seeded users: alice (alice@example.com), bob (bob@example.com), both active, no externalId.
+    var byUserNameDesc = adaptor.listUsers(null, 1, 100, "userName", "descending");
+    assertEquals(
+        List.of("bob", "alice"),
+        byUserNameDesc.getResources().stream().map(ScimUser::getUserName).toList());
+
+    // Attribute names are case-insensitive and blank sortOrder means ascending.
+    var byEmailAsc = adaptor.listUsers(null, 1, 100, "EMAILS.VALUE", null);
+    assertEquals(
+        List.of("alice", "bob"),
+        byEmailAsc.getResources().stream().map(ScimUser::getUserName).toList());
+
+    // Sorting happens before pagination: the first descending page holds bob, not alice.
+    var firstPage = adaptor.listUsers(null, 1, 1, "userName", "descending");
+    assertEquals(2, firstPage.getTotalResults());
+    assertEquals("bob", firstPage.getResources().get(0).getUserName());
+
+    // Equal keys fall back to id order (ascending); descending reverses the whole order.
+    var byActiveAsc = adaptor.listUsers(null, 1, 100, "active", "ascending");
+    assertEquals(
+        List.of("alice", "bob"),
+        byActiveAsc.getResources().stream().map(ScimUser::getUserName).toList());
+    var byLastModifiedDesc = adaptor.listUsers(null, 1, 100, "meta.lastModified", "DESCENDING");
+    assertEquals(
+        List.of("bob", "alice"),
+        byLastModifiedDesc.getResources().stream().map(ScimUser::getUserName).toList());
+
+    // Missing externalIds sort last ascending, ahead of none of the present values.
+    createUserWithExternalId("charlie", "charlie@example.com", "ext-charlie");
+    var byExternalId = adaptor.listUsers(null, 1, 100, "externalId", "ascending");
+    assertEquals(
+        List.of("charlie", "alice", "bob"),
+        byExternalId.getResources().stream().map(ScimUser::getUserName).toList());
+
+    // Schema-qualified sortBy attributes resolve to the bare attribute name.
+    var qualified = adaptor.listUsers(null, 1, 100, ScimUser.SCHEMA + ":userName", "descending");
+    assertEquals("charlie", qualified.getResources().get(0).getUserName());
+  }
+
+  @Test
+  void listUsersAndGroupsRejectUnsupportedSortAttributesAndOrders() {
+    ScimException badUserAttr =
+        assertThrows(
+            ScimException.class, () -> adaptor.listUsers(null, 1, 100, "password", "ascending"));
+    assertEquals(400, badUserAttr.getHttpStatus());
+    assertEquals("invalidValue", badUserAttr.getScimType());
+
+    ScimException badGroupAttr =
+        assertThrows(
+            ScimException.class, () -> adaptor.listGroups(null, 1, 100, "userName", null));
+    assertEquals(400, badGroupAttr.getHttpStatus());
+    assertEquals("invalidValue", badGroupAttr.getScimType());
+
+    ScimException badOrder =
+        assertThrows(
+            ScimException.class, () -> adaptor.listUsers(null, 1, 100, "userName", "sideways"));
+    assertEquals(400, badOrder.getHttpStatus());
+    assertEquals("invalidValue", badOrder.getScimType());
+
+    // An invalid sortOrder is rejected even without a sortBy.
+    assertThrows(ScimException.class, () -> adaptor.listGroups(null, 1, 100, null, "up"));
+  }
+
+  @Test
+  void listGroupsSortsByDisplayName() {
+    // Seeded roles: Editors, System, Default.
+    var descending = adaptor.listGroups(null, 1, 100, "displayName", "descending");
+    assertEquals(
+        List.of("System", "Editors", "Default"),
+        descending.getResources().stream().map(ScimGroup::getDisplayName).toList());
+
+    var ascendingPage = adaptor.listGroups(null, 1, 2, "id", "ascending");
+    assertEquals(3, ascendingPage.getTotalResults());
+    assertEquals(
+        List.of("Default", "Editors"),
+        ascendingPage.getResources().stream().map(ScimGroup::getDisplayName).toList());
+  }
+
   private ScimUser createUserWithExternalId(String name, String email, String externalId) {
     ScimUser body = new ScimUser();
     body.setUserName(name);

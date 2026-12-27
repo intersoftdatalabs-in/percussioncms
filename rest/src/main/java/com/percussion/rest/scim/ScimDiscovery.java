@@ -29,9 +29,9 @@ import java.util.List;
  *
  * <p>Capability flags are accurate for what the SCIM endpoints implement: PATCH, filtering with
  * the RFC 7644 filter grammar (eq/ne/co/sw/ew/pr/gt/ge/lt/le with and/or/not and grouping, #9195),
- * password updates, and ETag/If-Match are supported; bulk operations and sorting are not. Every
- * call returns fresh DTO instances because the resource annotates each document with request-scoped
- * {@code meta.location}.
+ * password updates, ETag/If-Match, bounded bulk operations, and {@code sortBy}/{@code sortOrder}
+ * sorting (#9242) are supported. Every call returns fresh DTO instances because the resource
+ * annotates each document with request-scoped {@code meta.location}.
  */
 public final class ScimDiscovery {
 
@@ -41,16 +41,22 @@ public final class ScimDiscovery {
   /** Maximum resources returned by a filtered/paged list request (mirrors the adaptor page cap). */
   public static final int MAX_RESULTS = 1000;
 
+  /** Maximum operations accepted by one {@code POST /scim/v2/Bulk} request (#9242, RFC 7644 §3.7). */
+  public static final int MAX_BULK_OPERATIONS = 100;
+
+  /** Maximum serialized size, in bytes, of one {@code POST /scim/v2/Bulk} request body (#9242). */
+  public static final int MAX_BULK_PAYLOAD_SIZE = 1024 * 1024;
+
   private ScimDiscovery() {}
 
   /** Capabilities of the CMS SCIM 2.0 provisioning surface (RFC 7643 section 5). */
   public static ScimServiceProviderConfig serviceProviderConfig() {
     ScimServiceProviderConfig config = new ScimServiceProviderConfig();
     config.setPatch(new ScimSupported(true));
-    config.setBulk(new ScimBulk(false, 0, 0));
+    config.setBulk(new ScimBulk(true, MAX_BULK_OPERATIONS, MAX_BULK_PAYLOAD_SIZE));
     config.setFilter(new ScimFilter(true, MAX_RESULTS));
     config.setChangePassword(new ScimSupported(true));
-    config.setSort(new ScimSupported(false));
+    config.setSort(new ScimSupported(true));
     config.setEtag(new ScimSupported(true));
     config.setAuthenticationSchemes(
         List.of(

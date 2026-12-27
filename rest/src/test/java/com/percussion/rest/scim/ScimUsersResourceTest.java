@@ -63,7 +63,7 @@ public class ScimUsersResourceTest {
   public void unauthenticatedReturnsScim401() {
     doThrow(ScimException.unauthenticated()).when(adaptor).authenticate(null);
 
-    Response response = resource.listUsers(null, null, 1, 100);
+    Response response = resource.listUsers(null, null, 1, 100, null, null);
 
     assertEquals(401, response.getStatus());
     assertEquals("Bearer", response.getHeaderString("WWW-Authenticate"));
@@ -79,14 +79,15 @@ public class ScimUsersResourceTest {
     ScimUserListResponse expected = new ScimUserListResponse();
     expected.setTotalResults(1);
     expected.setResources(List.of(user("alice")));
-    when(adaptor.listUsers("userName eq \"alice\"", 1, 25)).thenReturn(expected);
+    when(adaptor.listUsers("userName eq \"alice\"", 1, 25, "userName", "descending")).thenReturn(expected);
 
-    Response response = resource.listUsers("Bearer tok", "userName eq \"alice\"", 1, 25);
+    Response response =
+        resource.listUsers("Bearer tok", "userName eq \"alice\"", 1, 25, "userName", "descending");
 
     assertEquals(200, response.getStatus());
     assertEquals(expected, response.getEntity());
     verify(adaptor).authenticate("Bearer tok");
-    verify(adaptor).listUsers("userName eq \"alice\"", 1, 25);
+    verify(adaptor).listUsers("userName eq \"alice\"", 1, 25, "userName", "descending");
   }
 
   @Test
@@ -133,9 +134,9 @@ public class ScimUsersResourceTest {
     ScimUserListResponse expected = new ScimUserListResponse();
     expected.setTotalResults(2);
     expected.setResources(List.of(user("alice"), user("bob")));
-    when(adaptor.listUsers(null, 1, 100)).thenReturn(expected);
+    when(adaptor.listUsers(null, 1, 100, null, null)).thenReturn(expected);
 
-    Response response = resource.listUsers("Bearer tok", null, 1, 100);
+    Response response = resource.listUsers("Bearer tok", null, 1, 100, null, null);
 
     assertEquals(200, response.getStatus());
     ScimUserListResponse body = (ScimUserListResponse) response.getEntity();

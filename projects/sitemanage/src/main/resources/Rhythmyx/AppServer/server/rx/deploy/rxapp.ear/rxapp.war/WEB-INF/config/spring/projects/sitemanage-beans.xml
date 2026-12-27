@@ -161,6 +161,8 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <ref bean="restScimAdminResource" />
             <!-- #9194 SCIM 2.0 RFC 7644 discovery endpoints (missing → CXF 404) -->
             <ref bean="restScimDiscoveryResource" />
+            <!-- #9242 SCIM 2.0 bulk operations (missing → CXF 404) -->
+            <ref bean="restScimBulkResource" />
         </jaxrs:serviceBeans>
         <jaxrs:extensionMappings>
             <entry key="json" value="application/json" />

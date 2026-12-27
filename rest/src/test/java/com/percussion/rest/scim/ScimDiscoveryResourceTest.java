@@ -73,12 +73,13 @@ public class ScimDiscoveryResourceTest {
     ScimServiceProviderConfig config = (ScimServiceProviderConfig) response.getEntity();
     assertEquals(List.of(ScimServiceProviderConfig.SCHEMA), config.getSchemas());
     assertTrue(config.getPatch().isSupported());
-    assertFalse(config.getBulk().isSupported());
-    assertEquals(0, config.getBulk().getMaxOperations());
+    assertTrue(config.getBulk().isSupported());
+    assertEquals(ScimDiscovery.MAX_BULK_OPERATIONS, config.getBulk().getMaxOperations());
+    assertEquals(ScimDiscovery.MAX_BULK_PAYLOAD_SIZE, config.getBulk().getMaxPayloadSize());
     assertTrue(config.getFilter().isSupported());
     assertEquals(ScimDiscovery.MAX_RESULTS, config.getFilter().getMaxResults());
     assertTrue(config.getChangePassword().isSupported());
-    assertFalse(config.getSort().isSupported());
+    assertTrue(config.getSort().isSupported());
     assertTrue(config.getEtag().isSupported());
     List<ScimAuthenticationScheme> schemes = config.getAuthenticationSchemes();
     assertEquals(1, schemes.size());

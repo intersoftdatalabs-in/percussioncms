@@ -77,17 +77,20 @@ public class ScimGroupsResourceTest {
   public void listAndPatchDelegate() {
     ScimGroupListResponse expected = new ScimGroupListResponse();
     expected.setResources(List.of(group("Editors")));
-    when(adaptor.listGroups(null, 1, 100)).thenReturn(expected);
+    when(adaptor.listGroups(null, 1, 100, "displayName", "ascending")).thenReturn(expected);
     ScimPatchOp op = new ScimPatchOp();
     op.setOp("add");
     op.setPath("members");
     when(adaptor.patchGroup("Editors", List.of(op), null)).thenReturn(group("Editors"));
 
-    assertEquals(200, resource.listGroups("Bearer tok", null, 1, 100).getStatus());
+    assertEquals(
+        200,
+        resource.listGroups("Bearer tok", null, 1, 100, "displayName", "ascending")
+            .getStatus());
     ScimPatchRequest patchBody = new ScimPatchRequest();
     patchBody.setOperations(List.of(op));
     assertEquals(200, resource.patchGroup("Bearer tok", null, "Editors", patchBody).getStatus());
-    verify(adaptor).listGroups(null, 1, 100);
+    verify(adaptor).listGroups(null, 1, 100, "displayName", "ascending");
     verify(adaptor).patchGroup("Editors", List.of(op), null);
   }
 
@@ -111,9 +114,9 @@ public class ScimGroupsResourceTest {
   public void listGroupsAnnotatesEachResourceWithMetaVersion() {
     ScimGroupListResponse expected = new ScimGroupListResponse();
     expected.setResources(List.of(group("Editors"), group("Authors")));
-    when(adaptor.listGroups(null, 1, 100)).thenReturn(expected);
+    when(adaptor.listGroups(null, 1, 100, "displayName", "ascending")).thenReturn(expected);
 
-    Response response = resource.listGroups("Bearer tok", null, 1, 100);
+    Response response = resource.listGroups("Bearer tok", null, 1, 100, "displayName", "ascending");
 
     assertEquals(200, response.getStatus());
     ScimGroupListResponse body = (ScimGroupListResponse) response.getEntity();
