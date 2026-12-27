@@ -1557,9 +1557,43 @@ class SsoIdpConfigAdaptorTest {
     assertEquals(Boolean.FALSE, result.getEmailVerified());
     assertTrue(result.getMatchedRoles().isEmpty(), result.getMatchedRoles().toString());
     assertEquals(List.of("Editor"), result.getUnmatchedRoles());
+    assertEquals("VALUE_MISMATCH", result.getMappings().get(0).getReasonCode());
     assertTrue(
         result.getMappings().get(0).getReason().contains("cms-editors"),
         result.getMappings().get(0).getReason());
+  }
+
+  @Test
+  void previewUsernameClaimPointedAtEmailKeepsVerifiedGuard() {
+    // Codex P1 (#9241): usernameClaim=email must not bypass the email_verified safeguard.
+    SsoIdpConfig body = oidcBody();
+    body.setUsernameClaim("email");
+    adaptor.saveConfig("okta", body);
+
+    SsoClaimMappingPreviewResult unverified =
+        previewAdaptor()
+            .previewClaimMapping(
+                "okta",
+                previewRequest(
+                    java.util.Map.of(
+                        "email", "admin@example.com",
+                        "email_verified", Boolean.FALSE,
+                        "sub", "subject-123")));
+    assertEquals("subject-123", unverified.getResolvedUserName());
+    assertEquals("sub", unverified.getUserNameSource());
+    assertNull(unverified.getResolvedEmail());
+
+    SsoClaimMappingPreviewResult verified =
+        previewAdaptor()
+            .previewClaimMapping(
+                "okta",
+                previewRequest(
+                    java.util.Map.of(
+                        "email", "admin@example.com",
+                        "email_verified", Boolean.TRUE,
+                        "sub", "subject-123")));
+    assertEquals("admin@example.com", verified.getResolvedUserName());
+    assertEquals("verifiedEmail", verified.getUserNameSource());
   }
 
   @Test
@@ -1589,6 +1623,8 @@ class SsoIdpConfigAdaptorTest {
     // Canonicalization: GhostRole is not a defined role; editor canonicalizes to Editor.
     assertEquals(List.of("Editor"), result.getMatchedRoles());
     assertEquals(List.of("GhostRole"), result.getUnmatchedRoles());
+    assertEquals(Boolean.TRUE, result.getRolesCanonicalized());
+    assertEquals("UNKNOWN_ROLE", result.getMappings().get(0).getReasonCode());
     assertTrue(
         result.getMappings().get(0).getReason().contains("not a defined role"),
         result.getMappings().get(0).getReason());

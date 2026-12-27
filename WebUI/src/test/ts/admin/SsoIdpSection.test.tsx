@@ -82,6 +82,7 @@ describe("SsoIdpSection", () => {
       groupValues: ["cms-editors"],
       matchedRoles: ["Editor"],
       unmatchedRoles: [],
+      rolesCanonicalized: true,
       mappings: [
         {
           sourceClaim: "groups",
@@ -1129,6 +1130,54 @@ describe("SsoIdpSection", () => {
     expect(screen.getByTestId("sso-idp-claim-preview-email").textContent).toContain(
       "preview.user@example.com",
     );
+    expect(screen.getByTestId("sso-idp-claim-preview-notice").textContent).toContain(
+      "Dry-run preview only",
+    );
+  });
+
+  it("localizes unmatched-mapping reasons from reasonCode and clears stale results (#9241)", async () => {
+    vi.mocked(api.previewSsoClaimMapping).mockResolvedValue({
+      id: "okta",
+      type: "OIDC",
+      resolvedUserName: "preview.user",
+      userNameSource: "preferred_username",
+      effectiveUsernameClaim: "preferred_username",
+      effectiveEmailClaim: "email",
+      effectiveGroupsClaim: "groups",
+      groupValues: ["other-group"],
+      matchedRoles: [],
+      unmatchedRoles: ["Editor"],
+      rolesCanonicalized: true,
+      mappings: [
+        {
+          sourceClaim: "groups",
+          externalValue: "cms-editors",
+          roleName: "Editor",
+          matched: false,
+          claimValues: ["other-group"],
+          reason: "Claim 'groups' does not contain the required value 'cms-editors'",
+          reasonCode: "VALUE_MISMATCH",
+        },
+      ],
+      messages: [],
+    });
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-claim-preview-run"));
+
+    // The TMX-rendered reason substitutes {0}/{1} instead of showing raw server English.
+    const mappings = await screen.findByTestId("sso-idp-claim-preview-mappings");
+    expect(mappings.textContent).toContain("groups");
+    expect(mappings.textContent).toContain("cms-editors");
+    expect(mappings.textContent).not.toContain("Claim 'groups'");
+
+    // A failing rerun (server rejects the override) clears the previous success.
+    vi.mocked(api.previewSsoClaimMapping).mockRejectedValueOnce(
+      new Error("usernameClaim must be a single claim name"),
+    );
+    fireEvent.click(screen.getByTestId("sso-idp-claim-preview-run"));
+    expect(await screen.findByTestId("sso-idp-claim-preview-error")).toBeDefined();
+    expect(screen.queryByTestId("sso-idp-claim-preview-result")).toBeNull();
   });
 
   it("rejects invalid preview JSON locally without calling the API (#9241)", async () => {

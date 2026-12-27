@@ -642,6 +642,8 @@ export const SsoIdpSection: React.FC = () => {
     const seq = editorSeq.current;
     setPreviewBusy(true);
     setPreviewError(null);
+    // A rerun must never leave a previous success visible beside a new error (#9241 Codex P2).
+    setPreviewResult(null);
     try {
       const mappings: ClaimRoleMapping[] = (form.claimRoleMappings ?? [])
         .map((m) => ({
@@ -676,6 +678,40 @@ export const SsoIdpSection: React.FC = () => {
       if (editorSeq.current === seq) {
         setPreviewBusy(false);
       }
+    }
+  };
+
+  /**
+   * Localized explanation for an unmatched preview mapping (#9241): the server sends a
+   * machine-readable reasonCode (plus the English reason for API consumers); the panel
+   * renders the TMX string for the code so non-English sessions never see raw English chrome.
+   */
+  const previewOutcomeReason = (outcome: {
+    reasonCode?: string;
+    reason?: string;
+    sourceClaim?: string;
+    externalValue?: string;
+    roleName?: string;
+  }): string => {
+    switch (outcome.reasonCode) {
+      case "CLAIM_ABSENT":
+        return message(ADMIN_MSG.SSO_CLAIM_REASON_ABSENT).replace(
+          "{0}",
+          outcome.sourceClaim ?? "",
+        );
+      case "VALUE_MISMATCH":
+        return message(ADMIN_MSG.SSO_CLAIM_REASON_VALUE_MISMATCH)
+          .replace("{0}", outcome.sourceClaim ?? "")
+          .replace("{1}", outcome.externalValue ?? "");
+      case "UNKNOWN_ROLE":
+        return message(ADMIN_MSG.SSO_CLAIM_REASON_UNKNOWN_ROLE).replace(
+          "{0}",
+          outcome.roleName ?? "",
+        );
+      case "INCOMPLETE_MAPPING":
+        return message(ADMIN_MSG.SSO_CLAIM_REASON_INCOMPLETE);
+      default:
+        return outcome.reason ?? message(ADMIN_MSG.SSO_CLAIM_PREVIEW_UNMATCHED);
     }
   };
 
@@ -1504,18 +1540,19 @@ export const SsoIdpSection: React.FC = () => {
                           {outcome.sourceClaim ?? ""} {"->"} {outcome.roleName ?? ""}:{" "}
                           {outcome.matched
                             ? message(ADMIN_MSG.SSO_CLAIM_PREVIEW_MATCHED)
-                            : (outcome.reason ?? message(ADMIN_MSG.SSO_CLAIM_PREVIEW_UNMATCHED))}
+                            : previewOutcomeReason(outcome)}
                         </li>
                       ))}
                     </ul>
                   )}
-                  {(previewResult.messages ?? []).length > 0 && (
-                    <ul data-testid="sso-idp-claim-preview-messages">
-                      {(previewResult.messages ?? []).map((msg, i) => (
-                        <li key={i}>{msg}</li>
-                      ))}
-                    </ul>
+                  {previewResult.rolesCanonicalized === false && (
+                    <p data-testid="sso-idp-claim-preview-roles-unavailable">
+                      {message(ADMIN_MSG.SSO_CLAIM_PREVIEW_ROLES_UNAVAILABLE)}
+                    </p>
                   )}
+                  <p data-testid="sso-idp-claim-preview-notice">
+                    {message(ADMIN_MSG.SSO_CLAIM_PREVIEW_NOTICE)}
+                  </p>
                 </div>
               )}
             </div>

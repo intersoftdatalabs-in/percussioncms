@@ -46,6 +46,12 @@ import org.apache.commons.lang3.StringUtils;
  */
 final class SsoOidcClaimResolution {
 
+  /** Reason codes for unmatched preview mappings (the UI localizes them via TMX, #9241). */
+  static final String REASON_CLAIM_ABSENT = "CLAIM_ABSENT";
+  static final String REASON_VALUE_MISMATCH = "VALUE_MISMATCH";
+  static final String REASON_UNKNOWN_ROLE = "UNKNOWN_ROLE";
+  static final String REASON_INCOMPLETE_MAPPING = "INCOMPLETE_MAPPING";
+
   static final String SOURCE_USERNAME_CLAIM = "usernameClaim";
   static final String SOURCE_PREFERRED_USERNAME = "preferred_username";
   static final String SOURCE_VERIFIED_EMAIL = "verifiedEmail";
@@ -80,14 +86,26 @@ final class SsoOidcClaimResolution {
 
   /**
    * Resolve the CMS user name from claims. A non-blank {@code usernameClaim} override is tried
-   * first; the remaining chain is exactly the pre-#9241 resolution.
+   * first; the remaining chain is exactly the pre-#9241 resolution. When the override names an
+   * email claim (the configured email claim or {@code email}), the verified-email guard applies
+   * to that branch too, so an unverified address can never select an account through the
+   * override either (Codex P1, #9241).
    */
   static UserNameResolution resolveUserName(
       Map<String, ?> claims, String usernameClaim, String emailClaim) {
     String configured = StringUtils.trimToNull(usernameClaim);
     if (configured != null) {
       String fromOverride = claimAsString(claims, configured);
-      if (isUsableUserName(fromOverride)) {
+      // Fail-closed (Codex P1, #9241): pointing the username override at an email claim
+      // (the configured email claim, or the standard email claim) must not bypass the
+      // verified-email safeguard — an unverified email address never selects an account.
+      if (configured.equals(effectiveEmailClaim(emailClaim))
+          || configured.equals(SsoIdpConfig.DEFAULT_EMAIL_CLAIM)) {
+        String verified = resolveEmail(claims, configured);
+        if (verified != null) {
+          return new UserNameResolution(verified, SOURCE_VERIFIED_EMAIL);
+        }
+      } else if (isUsableUserName(fromOverride)) {
         return new UserNameResolution(fromOverride.trim(), SOURCE_USERNAME_CLAIM);
       }
     }
@@ -185,6 +203,7 @@ final class SsoOidcClaimResolution {
     SsoClaimMappingOutcome outcome = new SsoClaimMappingOutcome();
     if (mapping == null) {
       outcome.setMatched(false);
+      outcome.setReasonCode(REASON_INCOMPLETE_MAPPING);
       outcome.setReason("Mapping is empty");
       return outcome;
     }
@@ -196,6 +215,7 @@ final class SsoOidcClaimResolution {
     outcome.setRoleName(roleName);
     if (claimName == null || roleName == null) {
       outcome.setMatched(false);
+      outcome.setReasonCode(REASON_INCOMPLETE_MAPPING);
       outcome.setReason("Every mapping needs a source claim and a CMS role");
       return outcome;
     }
@@ -203,6 +223,7 @@ final class SsoOidcClaimResolution {
     outcome.setClaimValues(values);
     if (values.isEmpty()) {
       outcome.setMatched(false);
+      outcome.setReasonCode(REASON_CLAIM_ABSENT);
       outcome.setReason("Claim '" + claimName + "' is absent or empty in the sample claims");
       return outcome;
     }
@@ -210,6 +231,7 @@ final class SsoOidcClaimResolution {
         expected == null || values.stream().anyMatch(value -> value.trim().equals(expected));
     if (!valueMatches) {
       outcome.setMatched(false);
+      outcome.setReasonCode(REASON_VALUE_MISMATCH);
       outcome.setReason(
           "Claim '" + claimName + "' does not contain the required value '" + expected + "'");
       return outcome;
@@ -217,6 +239,7 @@ final class SsoOidcClaimResolution {
     String canonical = allRoles == null ? roleName : canonicalRoleName(allRoles, roleName);
     if (canonical == null) {
       outcome.setMatched(false);
+      outcome.setReasonCode(REASON_UNKNOWN_ROLE);
       outcome.setReason("CMS role '" + roleName + "' is not a defined role");
       return outcome;
     }

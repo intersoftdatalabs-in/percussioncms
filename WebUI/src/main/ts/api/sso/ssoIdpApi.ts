@@ -236,6 +236,7 @@ function mapClaimMappingOutcome(value: unknown): SsoClaimMappingOutcome | null {
     matched: asBoolean(rec.matched),
     claimValues: asStringArray(rec.claimValues),
     reason: asString(rec.reason),
+    reasonCode: asString(rec.reasonCode),
   };
 }
 
@@ -262,6 +263,7 @@ function mapClaimMappingPreviewResult(
     matchedRoles: asStringArray(rec.matchedRoles),
     unmatchedRoles: asStringArray(rec.unmatchedRoles),
     mappings,
+    rolesCanonicalized: asBoolean(rec.rolesCanonicalized),
     messages: asStringArray(rec.messages),
   };
 }

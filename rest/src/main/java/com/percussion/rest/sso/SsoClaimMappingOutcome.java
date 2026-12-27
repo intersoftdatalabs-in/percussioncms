@@ -42,6 +42,7 @@ public class SsoClaimMappingOutcome {
   private Boolean matched;
   private List<String> claimValues = new ArrayList<>();
   private String reason;
+  private String reasonCode;
 
   public SsoClaimMappingOutcome() {}
 
@@ -97,5 +98,17 @@ public class SsoClaimMappingOutcome {
 
   public void setReason(String reason) {
     this.reason = reason;
+  }
+
+  @Schema(
+      description =
+          "Machine-readable non-match code (CLAIM_ABSENT, VALUE_MISMATCH, UNKNOWN_ROLE,"
+              + " INCOMPLETE_MAPPING) so clients can localize the explanation; null when matched")
+  public String getReasonCode() {
+    return reasonCode;
+  }
+
+  public void setReasonCode(String reasonCode) {
+    this.reasonCode = reasonCode;
   }
 }

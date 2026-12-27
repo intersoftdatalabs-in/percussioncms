@@ -804,6 +804,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     result.setMatchedRoles(SsoOidcClaimResolution.matchedRoles(outcomes));
     result.setUnmatchedRoles(SsoOidcClaimResolution.unmatchedRoles(outcomes));
     result.setMappings(outcomes);
+    result.setRolesCanonicalized(allRoles != null);
     List<String> messages = new ArrayList<>();
     if (resolution.userName() == null) {
       messages.add("No CMS user name could be resolved from the sample claims.");

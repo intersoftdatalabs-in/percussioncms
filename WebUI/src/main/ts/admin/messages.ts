@@ -608,6 +608,18 @@ export const ADMIN_MSG = {
     "perc.ui.admin.sso@Sample claims must be a valid JSON object.",
   SSO_CLAIM_PREVIEW_UNRESOLVED:
     "perc.ui.admin.sso@No user name could be resolved from the sample claims.",
+  SSO_CLAIM_PREVIEW_NOTICE:
+    "perc.ui.admin.sso@Dry-run preview only: no users, roles, or configuration were changed.",
+  SSO_CLAIM_PREVIEW_ROLES_UNAVAILABLE:
+    "perc.ui.admin.sso@CMS role directory is unavailable; role names are shown as configured without canonicalization.",
+  SSO_CLAIM_REASON_ABSENT:
+    "perc.ui.admin.sso@Claim {0} is absent or empty in the sample claims",
+  SSO_CLAIM_REASON_VALUE_MISMATCH:
+    "perc.ui.admin.sso@Claim {0} does not contain the required value {1}",
+  SSO_CLAIM_REASON_UNKNOWN_ROLE:
+    "perc.ui.admin.sso@CMS role {0} is not a defined role",
+  SSO_CLAIM_REASON_INCOMPLETE:
+    "perc.ui.admin.sso@Every mapping needs a source claim and a CMS role",
 
   /** SCIM 2.0 provisioning panel (#9124, parent #8977) */
   SCIM_TITLE: "perc.ui.admin.scim@SCIM Provisioning",

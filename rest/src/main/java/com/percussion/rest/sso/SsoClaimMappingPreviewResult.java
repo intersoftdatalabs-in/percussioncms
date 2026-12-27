@@ -50,6 +50,7 @@ public class SsoClaimMappingPreviewResult {
   private List<String> matchedRoles = new ArrayList<>();
   private List<String> unmatchedRoles = new ArrayList<>();
   private List<SsoClaimMappingOutcome> mappings = new ArrayList<>();
+  private Boolean rolesCanonicalized;
   private List<String> messages = new ArrayList<>();
 
   public SsoClaimMappingPreviewResult() {}
@@ -178,6 +179,18 @@ public class SsoClaimMappingPreviewResult {
 
   public void setMappings(List<SsoClaimMappingOutcome> mappings) {
     this.mappings = mappings != null ? new ArrayList<>(mappings) : new ArrayList<>();
+  }
+
+  @Schema(
+      description =
+          "True when matched roles were canonicalized against the defined CMS roles; false"
+              + " when the role directory was unavailable and names are shown as configured")
+  public Boolean getRolesCanonicalized() {
+    return rolesCanonicalized;
+  }
+
+  public void setRolesCanonicalized(Boolean rolesCanonicalized) {
+    this.rolesCanonicalized = rolesCanonicalized;
   }
 
   @Schema(description = "Human-readable summary messages (never contain secret values)")

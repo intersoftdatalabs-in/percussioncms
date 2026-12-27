@@ -127,6 +127,8 @@ export interface SsoClaimMappingOutcome {
   matched?: boolean;
   claimValues?: string[];
   reason?: string;
+  /** CLAIM_ABSENT | VALUE_MISMATCH | UNKNOWN_ROLE | INCOMPLETE_MAPPING (localize via TMX). */
+  reasonCode?: string;
 }
 
 /** Dry-run outcome for sample OIDC claims against one stored provider (#9241). */
@@ -145,6 +147,8 @@ export interface SsoClaimMappingPreviewResult {
   matchedRoles?: string[];
   unmatchedRoles?: string[];
   mappings?: SsoClaimMappingOutcome[];
+  /** False when the role directory was unavailable and names are uncanonicalized. */
+  rolesCanonicalized?: boolean;
   messages?: string[];
 }
 

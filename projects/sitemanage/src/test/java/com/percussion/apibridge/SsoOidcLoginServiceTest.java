@@ -735,6 +735,29 @@ class SsoOidcLoginServiceTest {
   }
 
   @Test
+  void usernameClaimPointedAtEmailStillRequiresVerifiedEmail() throws Exception {
+    // Codex P1 (#9241): usernameClaim=email must not bypass the verified-email safeguard —
+    // an unverified email address must never select the default mock account (oidc-editor).
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUsernameClaim("email");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "bad name with spaces");
+    idp.extraClaims.put("email", "victim@example.com");
+    idp.extraClaims.put("email_verified", Boolean.FALSE);
+    idp.extraClaims.put("groups", List.of("qa-editors"));
+    directory.roles.put("victim@example.com", java.util.Set.of("Contributor"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    // Falls through to sub (the mock IdP subject), never the unverified email account.
+    assertEquals("sub-123", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(Set.of("Contributor"), directory.roles.get("victim@example.com"));
+  }
+
+  @Test
   void stalledDiscoveryBodyReadTimesOut() throws Exception {
     // Regression (#8979 Erlang P2): response headers followed by a stalled body must fail at the
     // body-read deadline instead of pinning the caller thread (short test deadline injected).
