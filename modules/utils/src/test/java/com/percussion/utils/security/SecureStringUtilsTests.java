@@ -26,14 +26,11 @@ import com.ibm.icu.text.Normalizer2;
 import com.ibm.icu.text.StringPrep;
 import com.ibm.icu.text.StringPrepParseException;
 import com.percussion.security.SecureStringUtils;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 public class SecureStringUtilsTests {
 
-  // TODO: Fix Me
   @Test
-  @Disabled
   public void testHeaderValidation() {
     String cleaned =
         SecureStringUtils.stripAllLineBreaks(
@@ -54,7 +51,13 @@ public class SecureStringUtilsTests {
                 + "%0a"
                 + "");
 
-    assertEquals("A Multiline Test9_8-p  Test", cleaned);
+    // Header sanitization removes all line-break characters (CR/LF, vertical tab, form feed,
+    // NEL, LS, PS and encoded %0d/%0a) rather than replacing them with spaces.
+    assertEquals("AMultilineTest9_8-p      Test", cleaned);
+    assertFalse(cleaned.contains("\n"), "line feed must be stripped");
+    assertFalse(cleaned.contains("\r"), "carriage return must be stripped");
+    assertFalse(cleaned.contains("\u2028"), "line separator must be stripped");
+    assertFalse(cleaned.contains("\u2029"), "paragraph separator must be stripped");
 
     cleaned =
         SecureStringUtils.stripAllLineBreaks("This%20Is%20An%20ENCODED%0dSTRING%0aWITH_SOME%20");

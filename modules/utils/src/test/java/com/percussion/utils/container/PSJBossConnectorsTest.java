@@ -17,12 +17,16 @@
 
 package com.percussion.utils.container;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -35,16 +39,17 @@ public class PSJBossConnectorsTest {
   @BeforeEach
   public void setup() throws IOException {
     root = tempFolder.toFile();
-    if (!Files.exists(root.toPath().resolve("AppServer/server/rx/deploy/jboss-web.deployer"))) {
-      Path p =
-          Files.createDirectories(
-              root.toPath().resolve("AppServer/server/rx/deploy/jboss-web.deployer"));
+    Path deployDir = tempFolder.resolve("AppServer/server/rx/deploy/jboss-web.deployer");
+    if (!Files.exists(deployDir)) {
+      Files.createDirectories(deployDir);
 
-      Files.copy(
+      try (InputStream serverXml =
           getClass()
               .getResourceAsStream(
-                  "/com/percussion/utils/container/AppServer/server/rx/deploy/jboss-web.deployer/server.xml"),
-          p.resolve("server.xml"));
+                  "/com/percussion/utils/container/AppServer/server/rx/deploy/jboss-web.deployer/server.xml")) {
+        assertNotNull(serverXml, "missing server.xml test resource");
+        Files.copy(serverXml, deployDir.resolve("server.xml"));
+      }
     }
   }
 
@@ -53,15 +58,27 @@ public class PSJBossConnectorsTest {
 
     PSJBossConnectors c = new PSJBossConnectors(root);
     c.load();
-    System.out.println(c);
+    assertNotNull(c.getConnectors());
   }
 
   @Test
-  @Disabled("TODO: This test is failing. Fix it please!")
   public void save() throws IOException {
 
     PSJBossConnectors c = new PSJBossConnectors(root);
     c.load();
+    int loadedCount = c.getConnectors().size();
+    assertTrue(loadedCount > 0, "expected connectors loaded from server.xml");
+
     c.save();
+
+    Path serverXml =
+        tempFolder.resolve("AppServer/server/rx/deploy/jboss-web.deployer/server.xml");
+    assertTrue(Files.exists(serverXml), "save() must write server.xml");
+    assertTrue(Files.size(serverXml) > 0, "saved server.xml must not be empty");
+
+    // reload the saved file to prove the round-trip is valid XML with connectors intact
+    PSJBossConnectors reloaded = new PSJBossConnectors(root);
+    reloaded.load();
+    assertEquals(loadedCount, reloaded.getConnectors().size());
   }
 }

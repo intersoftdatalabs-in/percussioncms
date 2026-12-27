@@ -19,14 +19,12 @@ package com.percussion.utils.io;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -34,58 +32,87 @@ public class PathUtilsTests {
 
   @TempDir public Path temporaryFolder;
   private String rxdeploydir;
+  private String userDir;
+  private String userHome;
 
   @BeforeEach
   public void setup() throws IOException {
-
     rxdeploydir = System.getProperty("rxdeploydir");
-    System.setProperty("rxdeploydir", temporaryFolder.toAbsolutePath().toString());
+    userDir = System.getProperty("user.dir");
+    userHome = System.getProperty("user.home");
   }
 
   @AfterEach
   public void teardown() {
-    if (rxdeploydir != null) System.setProperty("rxdeploydir", rxdeploydir);
+    restoreProperty("rxdeploydir", rxdeploydir);
+    restoreProperty("user.dir", userDir);
+    restoreProperty("user.home", userHome);
+    PathUtils.clearRxDir();
   }
 
   public PathUtilsTests() {}
 
-  // TODO: Finish adding various test cases.
   @Test
-  @Disabled
   public void testAutodetect() throws IOException {
+    Path tempRoot = temporaryFolder.toAbsolutePath().normalize();
+    Path fakeHome = tempRoot.resolve("home");
+    Path userConfig = fakeHome.resolve(PathUtils.USER_FOLDER_CHECK_ITEM);
+    Files.createDirectories(userConfig);
+    Path rxconfig = tempRoot.resolve(PathUtils.ROOT_FOLDER_CHECK_ITEM);
+    Files.createDirectories(rxconfig);
+    Path dtsBase = tempRoot.resolve("Deployment").resolve("Server");
+    Files.createDirectories(dtsBase);
+    Path jettyBase = tempRoot.resolve("jetty").resolve("base");
+    Files.createDirectories(jettyBase);
+
+    // 1. Auto-detect .perc_config under the user home directory
     System.setProperty("rxdeploydir", "");
-    System.setProperty("user.dir", System.getProperty("user.home"));
+    System.setProperty("user.home", fakeHome.toString());
+    System.setProperty("user.dir", fakeHome.toString());
     PathUtils.clearRxDir();
 
-    Path p = Paths.get(System.getProperty("user.home"), PathUtils.USER_FOLDER_CHECK_ITEM);
-    if (!Files.exists(p)) Files.createDirectory(p);
-
     assertEquals(
-        String.format("%s%s%s", System.getProperty("user.home"), File.separator, ".perc_config"),
+        userConfig.toAbsolutePath().normalize().toString(),
         PathUtils.getRxDir(null).getAbsolutePath());
 
-    File dtsBase = temporaryFolder.resolve("Deployment").resolve("Server").toFile();
-    File rxconfig = temporaryFolder.resolve("rxconfig").toFile();
+    // 2. Explicit rxconfig start directory resolves to its parent (the install root)
     PathUtils.clearRxDir();
-
     assertEquals(
-        temporaryFolder.toAbsolutePath(),
-        PathUtils.getRxDir(rxconfig.getAbsolutePath()).getAbsolutePath());
+        tempRoot.toString(),
+        Paths.get(PathUtils.getRxDir(rxconfig.toString()).getAbsolutePath())
+            .toAbsolutePath()
+            .normalize()
+            .toString());
 
+    // 3. DTS layout: Deployment/Server nested under the install root containing rxconfig
     System.setProperty("rxdeploydir", "");
-    System.setProperty("user.dir", dtsBase.getAbsolutePath());
+    System.setProperty("user.dir", dtsBase.toString());
     PathUtils.clearRxDir();
 
     assertEquals(
-        temporaryFolder.toAbsolutePath(),
-        PathUtils.getRxDir(dtsBase.getAbsolutePath()).getAbsolutePath());
+        tempRoot.toString(),
+        Paths.get(PathUtils.getRxDir(dtsBase.toString()).getAbsolutePath())
+            .toAbsolutePath()
+            .normalize()
+            .toString());
 
-    File jettyBase = temporaryFolder.resolve("jetty").resolve("base").toFile();
-    System.setProperty("user.dir", jettyBase.getAbsolutePath());
+    // 4. Jetty layout: jetty/base nested under the install root containing rxconfig
+    System.setProperty("user.dir", jettyBase.toString());
     PathUtils.clearRxDir();
 
     assertEquals(
-        temporaryFolder.toAbsolutePath(),
-        PathUtils.getRxDir(jettyBase.getAbsolutePath()).getAbsolutePath());
+        tempRoot.toString(),
+        Paths.get(PathUtils.getRxDir(jettyBase.toString()).getAbsolutePath())
+            .toAbsolutePath()
+            .normalize()
+            .toString());
+  }
+
+  private static void restoreProperty(String key, String value) {
+    if (value != null) {
+      System.setProperty(key, value);
+    } else {
+      System.clearProperty(key);
+    }
   }
 }

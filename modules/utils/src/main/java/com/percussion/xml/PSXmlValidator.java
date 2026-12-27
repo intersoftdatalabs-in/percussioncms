@@ -19,11 +19,14 @@ package com.percussion.xml;
 import com.percussion.security.xml.PSSecureXMLUtils;
 import com.percussion.security.xml.PSXmlSecurityOptions;
 import java.io.File;
+import java.io.InputStream;
+import java.nio.file.Files;
 import java.util.Iterator;
 import java.util.List;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
+import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
 import org.xml.sax.SAXParseException;
 
@@ -59,15 +62,17 @@ public class PSXmlValidator {
         "http://java.sun.com/xml/jaxp/properties/schemaLanguage",
         XMLConstants.W3C_XML_SCHEMA_NS_URI);
 
-    try {
-      factory.setAttribute(
-          "http://java.sun.com/xml/jaxp/properties/schemaSource", SchemaFile.toURL().toString());
-    } catch (Exception ignore) {
-    }
-
     PSSaxErrorHandler errorHandler = new PSSaxErrorHandler();
     errorHandler.throwOnFatalErrors(false);
-    try {
+    // Pass the schema as a stream-backed InputSource. Passing a URL/URI string makes Xerces
+    // resolve the schema through the hardened entity-resolver installed by PSSecureXMLUtils,
+    // which returns an empty no-op source for any identifier not mapped in the local XML
+    // catalog, so validation always failed with "Premature end of file.".
+    try (InputStream schemaStream = Files.newInputStream(SchemaFile.toPath())) {
+      InputSource schemaSource = new InputSource(schemaStream);
+      schemaSource.setSystemId(SchemaFile.toURI().toString());
+      factory.setAttribute("http://java.sun.com/xml/jaxp/properties/schemaSource", schemaSource);
+
       DocumentBuilder parser = factory.newDocumentBuilder();
 
       parser.setErrorHandler(errorHandler);
