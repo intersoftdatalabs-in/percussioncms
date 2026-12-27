@@ -414,6 +414,10 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 | SP Encryption Certificate, SP Encryption Private Key | SAML | Optional pair, supplied together (an RSA key pair whose private key matches the certificate). The certificate is published in the SP metadata as an `encryption` KeyDescriptor so the IdP can encrypt assertions to it; the private key is write-only, encrypted at rest, never returned, and blank-on-edit keeps the stored key. To remove the pair, tick **Clear the SP encryption keypair on save** — clearing the fields alone is rejected as a half-pair rather than silently dropping the stored key. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
 | Claim Role Mappings | both | External claim/attribute → CMS role rules (for example IdP `groups` value `cms-editors` → CMS role `Editor`). An empty external value matches any value for that claim. |
 | Username Claim, Email Claim, Groups Claim | OIDC | Optional claim-name overrides for IdPs that do not assert the standard claim names (for example `upn`, `mail`, or `memberOf`). All three are optional: leaving a field blank keeps the historical defaults — user name from `preferred_username`, email from `email`, groups from `groups`. A configured username claim is tried first and sign-in then falls through to the default chain; the email claim is used only when `email_verified` is boolean `true`, exactly as with the default `email` claim. The groups claim names the claim whose values the dry-run preview reports; role granting always stays claim-role-mapping driven. |
+| OIDC Prompt | OIDC | Optional `prompt` parameter sent on the authorization request: a space-separated combination of `none`, `login`, `consent`, and `select_account` (`none` cannot be combined with other values). Use `login` to force a fresh IdP sign-in (step-up), `consent` to re-prompt for consent, or `select_account` to let the user pick an account. Blank sends no `prompt` parameter. |
+| Requested acr Values | OIDC | Optional `acr_values` requested on the authorization request (space-separated authentication context class references your IdP supports, for example `phr` or a URN). The IdP is asked — but not required by CMS — to satisfy them. Blank sends no `acr_values` parameter. |
+| Required acr Values | OIDC | Optional enforcement: when set, sign-in succeeds only if the ID token's `acr` claim is present and one of these values; a missing or mismatched `acr` fails sign-in closed with no session. Set this together with **Requested acr Values** when your policy requires a specific authentication strength (for example MFA) at this IdP. |
+| OIDC Max Age (seconds) | OIDC | Optional `max_age` (whole seconds, 0–604800) sent on the authorization request, asking the IdP to re-authenticate when the user's last authentication is older than this. When set, CMS also enforces it: the ID token must carry an `auth_time` claim within `max_age` of sign-in, otherwise sign-in fails closed with no session. Blank sends no `max_age` parameter and imposes no `auth_time` requirement. |
 
 Service URLs must use `https` (plain `http` is accepted only for `localhost` loopback mock
 IdPs in development/QA), and URLs with embedded credentials are rejected. Use **Test** on a
@@ -551,7 +555,15 @@ Selecting one starts an OpenID Connect Authorization Code flow with PKCE (`S256`
    authorized-party checks for multi-audience tokens), `exp`, `nbf`, and `nonce`. Any failure —
    invalid or replayed `state`, bad signature, wrong `iss`/`aud`/`exp`/`nbf`/`nonce`, or token
    endpoint rejection — returns the user to the sign-in page with a fixed error message and
-   issues **no** CMS session.
+   issues **no** CMS session. When the provider configures **OIDC Prompt**, **Requested acr
+   Values**, or **OIDC Max Age**, those values ride along as the `prompt`, `acr_values`, and
+   `max_age` authorization parameters; unconfigured providers send exactly the baseline
+   parameters. After the standard token checks, a configured **Required acr Values** list is
+   enforced against the ID token `acr` claim and a configured **OIDC Max Age** is enforced
+   against `auth_time` (a missing or stale `auth_time` fails closed); either failure rejects
+   sign-in with no session and an operator-visible log entry on the server. The `amr`
+   (authentication methods references) claim is not separately enforced — gate on `acr` via
+   **Required acr Values** when your IdP expresses its MFA/step-up assurance there.
 4. Claims map to a CMS account in this order: the provider's optional **Username Claim** when
    configured, then `preferred_username`, then a valid email address from the provider's optional
    **Email Claim** (or `email` when blank) whose `email_verified` claim is boolean `true`, then

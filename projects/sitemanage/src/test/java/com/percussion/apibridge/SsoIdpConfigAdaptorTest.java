@@ -1485,6 +1485,62 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void policyControlsPersistForOidcAndAreDroppedForSaml() throws Exception {
+    SsoIdpConfig body = oidcBody();
+    body.setPrompt(" Login  consent ");
+    body.setAcrValues(List.of("phr", " phr ", "urn:mace:incommon:iap:silver"));
+    body.setMaxAge(300);
+    body.setRequiredAcrValues(List.of("phr"));
+    SsoIdpConfig stored = adaptor.saveConfig("okta", body);
+
+    assertEquals("login consent", stored.getPrompt());
+    assertEquals(List.of("phr", "urn:mace:incommon:iap:silver"), stored.getAcrValues());
+    assertEquals(Integer.valueOf(300), stored.getMaxAge());
+    assertEquals(List.of("phr"), stored.getRequiredAcrValues());
+    String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertTrue(fileText.contains("\"prompt\":\"login consent\""), fileText);
+    assertTrue(fileText.contains("\"maxAge\":300"), fileText);
+
+    SsoIdpConfigAdaptor reloaded =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER);
+    assertEquals("login consent", reloaded.getConfig("okta").getPrompt());
+    assertEquals(List.of("phr"), reloaded.getConfig("okta").getRequiredAcrValues());
+
+    // SAML is not an OIDC protocol: policy controls typed for it are dropped on save.
+    SsoIdpConfig saml = samlBody();
+    saml.setPrompt("login");
+    saml.setMaxAge(60);
+    SsoIdpConfig storedSaml = adaptor.saveConfig("adfs", saml);
+    assertNull(storedSaml.getPrompt());
+    assertNull(storedSaml.getMaxAge());
+    assertTrue(storedSaml.getAcrValues().isEmpty());
+    assertTrue(storedSaml.getRequiredAcrValues().isEmpty());
+  }
+
+  @Test
+  void invalidPolicyControlsRejectedOnSave() {
+    SsoIdpConfig badPrompt = oidcBody();
+    badPrompt.setPrompt("bogus");
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("bad1", badPrompt));
+
+    SsoIdpConfig combinedNone = oidcBody();
+    combinedNone.setPrompt("none login");
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("bad2", combinedNone));
+
+    SsoIdpConfig spacedAcr = oidcBody();
+    spacedAcr.setAcrValues(List.of("phr mfa"));
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("bad3", spacedAcr));
+
+    SsoIdpConfig negativeMaxAge = oidcBody();
+    negativeMaxAge.setMaxAge(-1);
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("bad4", negativeMaxAge));
+
+    SsoIdpConfig hugeMaxAge = oidcBody();
+    hugeMaxAge.setMaxAge(604801);
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("bad5", hugeMaxAge));
+  }
+
+  @Test
   void previewWithBlankOverridesPreservesDefaultResolution() throws Exception {
     adaptor.saveConfig("okta", oidcBody());
     SsoClaimMappingPreviewResult result =

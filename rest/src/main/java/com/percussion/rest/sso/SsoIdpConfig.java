@@ -105,6 +105,13 @@ public class SsoIdpConfig {
   private String emailClaim;
   private String groupsClaim;
 
+  // OIDC authentication-policy controls (#9318). All optional: blank/absent preserves the
+  // exact historical authorization request and ID-token validation behavior.
+  private String prompt;
+  private List<String> acrValues = new ArrayList<>();
+  private Integer maxAge;
+  private List<String> requiredAcrValues = new ArrayList<>();
+
   // SAML 2.0 fields
   private String entityId;
   private String ssoServiceUrl;
@@ -413,6 +420,109 @@ public class SsoIdpConfig {
 
   public void setGroupsClaim(String groupsClaim) {
     this.groupsClaim = groupsClaim;
+  }
+
+  /**
+   * Effective {@code prompt} request value (#9318): the configured space-separated prompt tokens
+   * ({@code none}, {@code login}, {@code consent}, {@code select_account}), trimmed and joined
+   * with single spaces, or {@code null} when unconfigured. Not a bean getter — never serialized
+   * as its own wire field. Save-time validation is stricter (allowlist, {@code none} alone);
+   * this normalization is the login path's defense-in-depth for stubbed configs.
+   */
+  public String effectivePrompt() {
+    if (prompt == null || prompt.isBlank()) {
+      return null;
+    }
+    List<String> tokens = new ArrayList<>();
+    for (String token : prompt.trim().split("\\s+")) {
+      if (!token.isBlank() && !tokens.contains(token)) {
+        tokens.add(token);
+      }
+    }
+    return tokens.isEmpty() ? null : String.join(" ", tokens);
+  }
+
+  /**
+   * Effective requested {@code acr_values} (#9318): configured values trimmed, blank-dropped,
+   * deduplicated in order. Not a bean getter — never serialized as its own wire field.
+   */
+  public List<String> effectiveAcrValues() {
+    return effectiveTokenList(acrValues);
+  }
+
+  /**
+   * Effective enforced {@code acr} values (#9318): configured values trimmed, blank-dropped,
+   * deduplicated in order. Sign-in fails closed unless the ID token {@code acr} claim is one
+   * of these. Not a bean getter — never serialized as its own wire field.
+   */
+  public List<String> effectiveRequiredAcrValues() {
+    return effectiveTokenList(requiredAcrValues);
+  }
+
+  private static List<String> effectiveTokenList(List<String> values) {
+    List<String> out = new ArrayList<>();
+    if (values != null) {
+      for (String value : values) {
+        if (value != null && !value.isBlank()) {
+          String trimmed = value.trim();
+          if (!out.contains(trimmed)) {
+            out.add(trimmed);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  @Schema(
+      description =
+          "Optional OIDC prompt parameter sent on authorization requests (space-separated"
+              + " combination of none, login, consent, select_account; none cannot be combined"
+              + " with other values) (#9318). Blank sends no prompt parameter.")
+  public String getPrompt() {
+    return prompt;
+  }
+
+  public void setPrompt(String prompt) {
+    this.prompt = prompt;
+  }
+
+  @Schema(
+      description =
+          "Optional OIDC acr_values requested on authorization requests (#9318). Blank/absent"
+              + " sends no acr_values parameter.")
+  public List<String> getAcrValues() {
+    return acrValues;
+  }
+
+  public void setAcrValues(List<String> acrValues) {
+    this.acrValues = acrValues != null ? new ArrayList<>(acrValues) : new ArrayList<>();
+  }
+
+  @Schema(
+      description =
+          "Optional OIDC max_age (seconds) sent on authorization requests (#9318). When set,"
+              + " sign-in also fails closed unless the ID token auth_time is within this age.")
+  public Integer getMaxAge() {
+    return maxAge;
+  }
+
+  public void setMaxAge(Integer maxAge) {
+    this.maxAge = maxAge;
+  }
+
+  @Schema(
+      description =
+          "Optional acr values enforced on the ID token at sign-in (#9318): when non-empty,"
+              + " the ID token acr claim must be one of these values or sign-in fails closed"
+              + " with no session.")
+  public List<String> getRequiredAcrValues() {
+    return requiredAcrValues;
+  }
+
+  public void setRequiredAcrValues(List<String> requiredAcrValues) {
+    this.requiredAcrValues =
+        requiredAcrValues != null ? new ArrayList<>(requiredAcrValues) : new ArrayList<>();
   }
 
   @Schema(description = "SAML IdP entityID")

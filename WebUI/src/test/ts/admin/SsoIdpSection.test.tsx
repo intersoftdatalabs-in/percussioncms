@@ -1189,6 +1189,60 @@ describe("SsoIdpSection", () => {
     expect(payload.groupsClaim).toBe("memberOf");
   });
 
+  // ------------------------------------------------- OIDC policy controls (#9318)
+
+  it("prefills OIDC policy fields on edit and submits parsed values (#9318)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        prompt: "login consent",
+        acrValues: ["phr", "urn:mace:incommon:iap:silver"],
+        maxAge: 300,
+        requiredAcrValues: ["phr"],
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    expect((screen.getByTestId("sso-idp-prompt") as HTMLInputElement).value).toBe(
+      "login consent",
+    );
+    expect((screen.getByTestId("sso-idp-acr-values") as HTMLInputElement).value).toBe(
+      "phr urn:mace:incommon:iap:silver",
+    );
+    expect((screen.getByTestId("sso-idp-required-acr") as HTMLInputElement).value).toBe("phr");
+    expect((screen.getByTestId("sso-idp-max-age") as HTMLInputElement).value).toBe("300");
+
+    fireEvent.change(screen.getByTestId("sso-idp-acr-values"), {
+      target: { value: "  phr   mfa " },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-max-age"), { target: { value: "600" } });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.prompt).toBe("login consent");
+    expect(payload.acrValues).toEqual(["phr", "mfa"]);
+    expect(payload.requiredAcrValues).toEqual(["phr"]);
+    expect(payload.maxAge).toBe(600);
+  });
+
+  it("rejects an invalid OIDC prompt and max_age locally (#9318)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-prompt"), {
+      target: { value: "none login" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-max-age"), { target: { value: "soon" } });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    const errors = await screen.findByTestId("sso-idp-form-errors");
+    expect(errors.textContent).toMatch(/prompt/);
+    expect(errors.textContent).toMatch(/max_age/);
+    expect(api.saveSsoIdpConfig).not.toHaveBeenCalled();
+  });
+
   it("runs the dry-run preview with unsaved form values and renders matched roles (#9241)", async () => {
     render(<SsoIdpSection />);
     fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
@@ -1317,6 +1371,10 @@ describe("SsoIdpSection", () => {
     expect(screen.queryByTestId("sso-idp-username-claim")).toBeNull();
     expect(screen.queryByTestId("sso-idp-email-claim")).toBeNull();
     expect(screen.queryByTestId("sso-idp-groups-claim")).toBeNull();
+    expect(screen.queryByTestId("sso-idp-prompt")).toBeNull();
+    expect(screen.queryByTestId("sso-idp-acr-values")).toBeNull();
+    expect(screen.queryByTestId("sso-idp-required-acr")).toBeNull();
+    expect(screen.queryByTestId("sso-idp-max-age")).toBeNull();
     expect(screen.queryByTestId("sso-idp-claim-preview-panel")).toBeNull();
   });
 

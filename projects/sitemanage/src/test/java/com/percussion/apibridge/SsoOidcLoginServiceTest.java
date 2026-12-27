@@ -244,6 +244,121 @@ class SsoOidcLoginServiceTest {
     assertEquals("openid profile groups", queryParam(start.authorizationUrl(), "scope"));
   }
 
+  // ------------------------------------------------------- policy controls (#9318)
+
+  @Test
+  void startLoginOmitsPolicyParamsWhenUnconfigured() throws Exception {
+    saveProvider("corp", oidcBody(true));
+
+    PSSsoLoginStart start = start();
+
+    assertNull(queryParam(start.authorizationUrl(), "prompt"));
+    assertNull(queryParam(start.authorizationUrl(), "acr_values"));
+    assertNull(queryParam(start.authorizationUrl(), "max_age"));
+  }
+
+  @Test
+  void startLoginSendsConfiguredPromptAcrValuesAndMaxAge() throws Exception {
+    SsoIdpConfig body = oidcBody(true);
+    body.setPrompt("login consent");
+    body.setAcrValues(List.of("phr", "urn:mace:incommon:iap:silver"));
+    body.setMaxAge(300);
+    saveProvider("corp", body);
+
+    PSSsoLoginStart start = start();
+
+    assertEquals("login consent", queryParam(start.authorizationUrl(), "prompt"));
+    assertEquals(
+        "phr urn:mace:incommon:iap:silver", queryParam(start.authorizationUrl(), "acr_values"));
+    assertEquals("300", queryParam(start.authorizationUrl(), "max_age"));
+  }
+
+  private SsoIdpConfig policyBody() {
+    SsoIdpConfig body =
+        oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setRequiredAcrValues(List.of("phr"));
+    body.setMaxAge(300);
+    saveProvider("corp", body);
+    return body;
+  }
+
+  private void setExtraClaim(String name, Object value) {
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put(name, value);
+  }
+
+  @Test
+  void completeLoginAllowsSatisfiedAcrAndFreshAuthTime() throws Exception {
+    policyBody();
+    setExtraClaim("acr", "phr");
+    idp.extraClaims.put("auth_time", System.currentTimeMillis() / 1000);
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+  }
+
+  @Test
+  void completeLoginRejectsMissingAcrWhenRequired() throws Exception {
+    policyBody();
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+
+    assertEquals(ErrorCode.INVALID_TOKEN, ex.getErrorCode());
+    assertTrue(directory.roles.isEmpty(), "no session/JIT provisioning on acr rejection");
+  }
+
+  @Test
+  void completeLoginRejectsMismatchedAcrWhenRequired() throws Exception {
+    policyBody();
+    setExtraClaim("acr", "password");
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+
+    assertEquals(ErrorCode.INVALID_TOKEN, ex.getErrorCode());
+    assertTrue(directory.roles.isEmpty(), "no session/JIT provisioning on acr rejection");
+  }
+
+  @Test
+  void completeLoginRejectsStaleAuthTimeWhenMaxAgeConfigured() throws Exception {
+    policyBody();
+    setExtraClaim("acr", "phr");
+    idp.extraClaims.put("auth_time", System.currentTimeMillis() / 1000 - 7200);
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+
+    assertEquals(ErrorCode.INVALID_TOKEN, ex.getErrorCode());
+    assertTrue(directory.roles.isEmpty(), "no session/JIT provisioning on stale auth_time");
+  }
+
+  @Test
+  void completeLoginRejectsMissingAuthTimeWhenMaxAgeConfigured() throws Exception {
+    policyBody();
+    setExtraClaim("acr", "phr");
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+
+    assertEquals(ErrorCode.INVALID_TOKEN, ex.getErrorCode());
+    assertTrue(directory.roles.isEmpty(), "no session/JIT provisioning on missing auth_time");
+  }
+
   @Test
   void discoveryRejectsIssuerMismatch() throws Exception {
     saveProvider("corp", oidcBody(true));

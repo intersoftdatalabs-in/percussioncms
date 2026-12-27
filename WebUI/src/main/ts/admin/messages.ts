@@ -627,6 +627,17 @@ export const ADMIN_MSG = {
   SSO_FORM_USERNAME_CLAIM: "perc.ui.admin.sso@Username Claim (optional)",
   SSO_FORM_EMAIL_CLAIM: "perc.ui.admin.sso@Email Claim (optional)",
   SSO_FORM_GROUPS_CLAIM: "perc.ui.admin.sso@Groups Claim (optional)",
+  /** OIDC authentication-policy controls (#9318). */
+  SSO_FORM_OIDC_PROMPT: "perc.ui.admin.sso@OIDC Prompt (optional)",
+  SSO_FORM_ACR_VALUES:
+    "perc.ui.admin.sso@Requested acr Values (space separated, optional)",
+  SSO_FORM_REQUIRED_ACR:
+    "perc.ui.admin.sso@Required acr Values (space separated, optional)",
+  SSO_FORM_MAX_AGE: "perc.ui.admin.sso@OIDC Max Age (seconds, optional)",
+  SSO_ERR_OIDC_PROMPT:
+    "perc.ui.admin.sso@OIDC prompt must be a space-separated combination of none, login, consent, and select_account; none cannot be combined with other values.",
+  SSO_ERR_OIDC_MAX_AGE:
+    "perc.ui.admin.sso@OIDC max_age must be a whole number of seconds between 0 and 604800.",
   SSO_CLAIM_PREVIEW_TITLE: "perc.ui.admin.sso@Claim Mapping Dry-Run Preview",
   SSO_CLAIM_PREVIEW_LABEL: "perc.ui.admin.sso@Sample Claims JSON",
   SSO_CLAIM_PREVIEW_RUN: "perc.ui.admin.sso@Run Dry-Run Preview",

@@ -80,6 +80,14 @@ export interface SsoIdpConfig {
   emailClaim?: string;
   /** OIDC claim carrying group memberships, shown in dry-run previews; blank uses `groups` (#9241). */
   groupsClaim?: string;
+  /** OIDC prompt parameter (space-separated; `none` alone) sent on authorization requests (#9318). */
+  prompt?: string;
+  /** OIDC acr_values requested on authorization requests (#9318). */
+  acrValues?: string[];
+  /** OIDC max_age seconds sent on authorization requests and enforced against `auth_time` (#9318). */
+  maxAge?: number;
+  /** acr values enforced on the ID token at sign-in; missing/mismatched `acr` fails closed (#9318). */
+  requiredAcrValues?: string[];
   // SAML
   entityId?: string;
   ssoServiceUrl?: string;

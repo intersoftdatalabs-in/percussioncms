@@ -55,7 +55,8 @@ import org.xml.sax.InputSource;
  * 5 SP encryption keypair keys backfilled under #9272, taking the pin to 95 TUs, plus the 20
  * claim-override/dry-run-preview keys under #9241, taking the pin to 115 TUs, plus the 4 role-sync-mode
  * keys under #9316, taking the pin to 119 TUs, plus the 9 OIDC discovery auto-import keys under
- * #9273, taking the pin to 128 TUs): every TU
+ * #9273, taking the pin to 128 TUs, plus the 6 OIDC authentication-policy keys under #9318,
+ * taking the pin to 134 TUs): every TU
  * in scope must ship
  * a non-blank segment for {@code en-us} and for each of the 21 ship-matrix non-en locales (same
  * {@code REQUIRED_NON_EN_LOCALES} contract as the sibling admin/assembly parity guards), with
@@ -86,9 +87,9 @@ public class PSAdminSsoMessagesTmxParityTest {
    * Total {@code perc.ui.admin.sso@*} translation units in {@code CmsUi.tmx} (74 at #9013, +7 at
    * #9191, +9 net-new at #9193, +5 SP encryption keypair keys at #9272, +20 claim-override and
    * dry-run-preview keys at #9241, +4 role-sync-mode keys at #9316, +9 OIDC discovery auto-import
-   * keys at #9273; 128 total).
+   * keys at #9273, +6 OIDC authentication-policy keys at #9318; 134 total).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 128;
+  private static final int EXPECTED_TOTAL_COUNT = 134;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");
