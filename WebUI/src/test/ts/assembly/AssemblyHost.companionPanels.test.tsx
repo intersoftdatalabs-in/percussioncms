@@ -705,6 +705,103 @@ describe("AssemblyHost companion panels (#9277)", () => {
     expect(loadRelatedCanvas).toHaveBeenCalledWith(43);
   });
 
+  it("remounts the related panel in Preview only so drafts and dialogs cannot mutate (Codex P2)", async () => {
+    const slotCanvas = {
+      ownerId: 42,
+      templateId: 7,
+      slots: [{ slotId: 9, name: "content", label: "Content", items: [] }],
+    };
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadRelatedCanvas: vi.fn().mockResolvedValue(slotCanvas),
+      }),
+    );
+    await awaitTitleField();
+    fireEvent.click(await awaitToggleEnabled("assembly-related-toggle"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-related-insert")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("editor-related-item"), {
+      target: { value: "55" },
+    });
+    expect(
+      (screen.getByTestId("editor-related-item") as HTMLInputElement).value,
+    ).toBe("55");
+
+    fireEvent.click(screen.getByTestId("assembly-preview-only-toggle"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("editor-related-insert")).toBeNull();
+    });
+    fireEvent.click(screen.getByTestId("assembly-preview-only-toggle"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-related-insert")).toBeTruthy();
+    });
+    // Remounted on the mode round-trip: the pre-Preview-only draft is gone.
+    expect(
+      (screen.getByTestId("editor-related-item") as HTMLInputElement).value,
+    ).toBe("");
+  });
+
+  it("reloads the related panel after a host slot removal (Codex P2)", async () => {
+    const hostCanvas = {
+      ownerId: 42,
+      templateId: 7,
+      slots: [
+        {
+          slotId: 3,
+          name: "sidebar",
+          label: "Sidebar",
+          items: [
+            {
+              relationshipId: 88,
+              ownerId: 42,
+              dependentId: 7,
+              slotId: 3,
+              templateId: 4,
+              sortRank: 0,
+            },
+          ],
+        },
+      ],
+    };
+    const loadCanvas = vi.fn().mockResolvedValue(hostCanvas);
+    const removeSlotRel = vi.fn().mockResolvedValue(undefined);
+    const loadRelatedCanvas = vi
+      .fn()
+      .mockResolvedValue({ ownerId: 42, templateId: 7, slots: [] });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ loadCanvas, removeSlotRel, loadRelatedCanvas }),
+    );
+    await awaitTitleField();
+    fireEvent.click(await awaitToggleEnabled("assembly-related-toggle"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-related-panel")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-related-empty")).toBeTruthy();
+    });
+    const relatedCallsBefore = loadRelatedCanvas.mock.calls.length;
+    expect(relatedCallsBefore).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByTestId("assembly-slot-3"));
+    fireEvent.click(screen.getByTestId("assembly-slot-item-88"));
+    fireEvent.click(screen.getByTestId("assembly-slot-remove"));
+    expect(await screen.findByTestId("assembly-slot-confirm")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("assembly-slot-confirm-ok"));
+    await waitFor(() => {
+      expect(removeSlotRel).toHaveBeenCalledWith(88);
+    });
+    // Host canvas refresh remounts the panel, which reloads its rows.
+    await waitFor(() => {
+      expect(loadRelatedCanvas.mock.calls.length).toBeGreaterThan(
+        relatedCallsBefore,
+      );
+    });
+    expect(screen.getByTestId("editor-related-panel")).toBeTruthy();
+  });
+
   it("hides delegation in Preview only while history stays available", async () => {
     renderHost("?contentId=42&templateId=7", baseProps());
     await awaitTitleField();

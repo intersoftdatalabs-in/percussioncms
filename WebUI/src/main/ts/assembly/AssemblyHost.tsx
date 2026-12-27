@@ -1364,6 +1364,14 @@ export function AssemblyHost({
   }, [contentId]);
   /** Related content + site impact sections (#9277); each panel loads only when its section opens. */
   const [relatedContentOpen, setRelatedContentOpen] = useState(false);
+  /**
+   * Host slot-canvas version (#9277 Codex P2): bumped by every
+   * {@code refreshCanvas} so the related panel remounts (and reloads)
+   * after host slot mutations instead of acting on stale relationship
+   * rows. The related panel's own loads call the slot loader directly,
+   * never {@code refreshCanvas}, so this cannot loop.
+   */
+  const [slotCanvasVersion, setSlotCanvasVersion] = useState(0);
   const [siteImpactOpen, setSiteImpactOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleBusy, setScheduleBusy] = useState(false);
@@ -2356,6 +2364,7 @@ export function AssemblyHost({
     } catch {
       setCanvas({ ownerId: contentId, templateId, slots: [] });
     }
+    setSlotCanvasVersion((version) => version + 1);
   }, [contentId, templateId, loadCanvas]);
 
   useEffect(() => {
@@ -2372,6 +2381,19 @@ export function AssemblyHost({
     (ownerId: number) => loadCanvas(ownerId, templateId),
     [loadCanvas, templateId],
   );
+
+  /**
+   * Preview-only write guard for related mutations (#9277 Codex P2):
+   * the shared panel renders its mutation dialogs independent of
+   * {@code readOnly}, so the host must refuse the write itself (the
+   * panel surfaces the generic failure and sends nothing) even if a
+   * dialog was opened before switching to Preview only.
+   */
+  function assertRelatedWritable(): void {
+    if (previewOnlyRef.current) {
+      throw new Error("Related content is read-only in Preview only.");
+    }
+  }
 
   /**
    * Load the full {@code Page} document for Layout/Style overrides
@@ -4925,27 +4947,30 @@ export function AssemblyHost({
           id="assembly-related-panel"
           data-testid="assembly-related-section"
         >
-          {/* Keyed by item (#9277 Codex P2): navigating between items
-              remounts the panel so template/slot-move dialogs and insert
-              drafts from the previous item can never be applied to the
-              new one. */}
+          {/* Keyed by item + mode + host canvas version (#9277 Codex
+              P2s): navigating items, switching Preview only, or any
+              host slot mutation remounts the panel so its dialogs and
+              drafts can never act on stale rows or in read-only mode. */}
           <EditorRelatedContentPanel
-            key={String(contentId)}
+            key={`${String(contentId)}|${previewOnly ? "view" : "edit"}|${slotCanvasVersion}`}
             itemId={String(contentId)}
             readOnly={previewOnly}
             hostMode={previewOnly ? "view" : "edit"}
             loadCanvas={loadRelatedCanvas ?? relatedCanvasLoader}
             loadLocal={loadRelatedLocal}
             insertRelationship={async (request) => {
+              assertRelatedWritable();
               const created = await addToSlot(request);
               await refreshCanvas();
               return created;
             }}
             removeRelationship={async (relationshipId) => {
+              assertRelatedWritable();
               await removeSlotRel(relationshipId);
               await refreshCanvas();
             }}
             moveRelationship={async (relationshipId, direction) => {
+              assertRelatedWritable();
               await moveSlotRel(relationshipId, direction);
               await refreshCanvas();
             }}
@@ -4954,6 +4979,7 @@ export function AssemblyHost({
               slotId,
               nextTemplateId,
             ) => {
+              assertRelatedWritable();
               const changed = await changeSlotTemplate(
                 relationshipId,
                 slotId,
