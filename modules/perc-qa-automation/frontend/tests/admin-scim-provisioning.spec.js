@@ -108,13 +108,37 @@ test.describe("Admin SCIM Provisioning (#9124)", () => {
     expect(firstToken.length).toBeGreaterThan(20);
     await expect(page.getByTestId("scim-token-status")).toContainText("Configured");
 
-    // Rotate: a different plaintext is issued.
+    // Rotate with expiry + overlap grace (#9239): a different plaintext is issued, the new
+    // token carries an expiry, and the previous token stays valid for the grace window.
+    await page.getByTestId("scim-expires-in-days").fill("30");
+    await page.getByTestId("scim-overlap-minutes").fill("60");
     await page.getByTestId("scim-generate-token").click();
     await expect
       .poll(async () => page.getByTestId("scim-fresh-token-value").inputValue(), {
         timeout: 15_000,
       })
       .not.toBe(firstToken);
+    await expect(page.getByTestId("scim-token-expires")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("scim-previous-token-valid-until")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId("scim-previous-token-valid-until")).toContainText(
+      "minutes remaining",
+    );
+    // C5 live proof (#9239): expiry + overlap countdown visible on the passing run.
+    await page.getByTestId("scim-previous-token-valid-until").scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: "test-results/live-proof-9239-admin-scim-provisioning.png",
+    });
+
+    // Revoke-previous ends the grace window early; the current token stays configured.
+    await page.getByTestId("scim-revoke-previous-token").click();
+    await expect(page.getByTestId("scim-revoke-previous-prompt")).toBeVisible();
+    await page.getByTestId("scim-revoke-previous-confirm").click();
+    await expect(page.getByTestId("scim-previous-token-valid-until")).toBeHidden({
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId("scim-token-status")).toContainText("Configured");
 
     // Revoke with confirmation: status returns to not configured.
     await page.getByTestId("scim-revoke-token").click();

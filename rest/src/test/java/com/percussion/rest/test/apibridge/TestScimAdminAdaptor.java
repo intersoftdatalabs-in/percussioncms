@@ -50,7 +50,17 @@ public class TestScimAdminAdaptor implements IScimAdminAdaptor {
   }
 
   @Override
+  public ScimTokenResult generateToken(Integer expiresInDays, Integer overlapMinutes) {
+    return new ScimTokenResult("test-token", null, null, null);
+  }
+
+  @Override
   public void revokeToken() {
+    // Test stub: no registry to mutate.
+  }
+
+  @Override
+  public void revokePreviousToken() {
     // Test stub: no registry to mutate.
   }
 }

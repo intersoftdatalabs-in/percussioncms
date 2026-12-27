@@ -16,7 +16,11 @@
 
 import { del, get, isApiError, post, put } from "../client";
 import { PATHS } from "../paths";
-import type { ScimAdminConfig, ScimTokenResult } from "./types";
+import type {
+  ScimAdminConfig,
+  ScimGenerateTokenOptions,
+  ScimTokenResult,
+} from "./types";
 
 export class ScimForbiddenError extends Error {
   readonly status = 403;
@@ -72,6 +76,9 @@ function mapConfig(raw: unknown): ScimAdminConfig {
     enabled: asBoolean(rec.enabled) ?? false,
     tokenConfigured: asBoolean(rec.tokenConfigured) ?? false,
     tokenCreatedAt: asString(rec.tokenCreatedAt),
+    tokenExpiresAt: asString(rec.tokenExpiresAt),
+    previousTokenConfigured: asBoolean(rec.previousTokenConfigured) ?? false,
+    previousTokenExpiresAt: asString(rec.previousTokenExpiresAt),
     basePath: asString(rec.basePath),
   };
 }
@@ -81,6 +88,8 @@ function mapTokenResult(raw: unknown): ScimTokenResult {
   return {
     token: typeof rec.token === "string" ? rec.token : "",
     createdAt: asString(rec.createdAt),
+    expiresAt: asString(rec.expiresAt),
+    previousTokenExpiresAt: asString(rec.previousTokenExpiresAt),
   };
 }
 
@@ -109,12 +118,38 @@ export async function setScimEnabled(enabled: boolean): Promise<ScimAdminConfig>
 
 /**
  * POST /scim/admin/token — generate or rotate the bearer token (Admin). The plaintext is
- * returned exactly once; rotating invalidates the previous token immediately.
+ * returned exactly once. Optional expiry/overlap parameters (#9239) ride as query parameters:
+ * {@code expiresInDays} bounds the new token's lifetime and {@code overlapMinutes} keeps the
+ * previous token valid for a bounded grace window (zero-downtime rotation); omitting both keeps
+ * the legacy immediate-invalidation behavior.
  */
-export async function generateScimToken(): Promise<ScimTokenResult> {
+export async function generateScimToken(
+  options: ScimGenerateTokenOptions = {},
+): Promise<ScimTokenResult> {
   try {
-    const raw = await post<unknown>(PATHS.SCIM_ADMIN_TOKEN, {});
+    const params = new URLSearchParams();
+    if (options.expiresInDays != null) {
+      params.set("expiresInDays", String(options.expiresInDays));
+    }
+    if (options.overlapMinutes != null) {
+      params.set("overlapMinutes", String(options.overlapMinutes));
+    }
+    const query = params.toString();
+    const url = query ? `${PATHS.SCIM_ADMIN_TOKEN}?${query}` : PATHS.SCIM_ADMIN_TOKEN;
+    const raw = await post<unknown>(url, {});
     return mapTokenResult(raw);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/**
+ * DELETE /scim/admin/token/previous — revoke only the previous overlap token (#9239), leaving
+ * the current token valid. The previous token stops authenticating immediately.
+ */
+export async function revokePreviousScimToken(): Promise<void> {
+  try {
+    await del<unknown>(`${PATHS.SCIM_ADMIN_TOKEN}/previous`);
   } catch (err) {
     rethrowIfForbidden(err);
   }

@@ -243,6 +243,53 @@ class ScimProvisioningAdaptorTest {
         assertThrows(ScimException.class, () -> adaptor.authenticate("Bearer good-token")).getHttpStatus());
   }
 
+  @Test
+  void expiredPrimaryTokenIs401OnAuthPath() {
+    String pastExpiry = java.time.Instant.now().minus(java.time.Duration.ofDays(1)).toString();
+    store.save(
+        new ScimConfigStore.Config(
+            true,
+            ScimConfigStore.sha256Hex("good-token"),
+            "2026-01-01T00:00:00Z",
+            pastExpiry,
+            null,
+            null));
+    assertEquals(
+        401,
+        assertThrows(ScimException.class, () -> adaptor.authenticate("Bearer good-token"))
+            .getHttpStatus());
+  }
+
+  @Test
+  void previousTokenAuthenticatesOnlyInsideOverlapGrace() {
+    String futureGrace = java.time.Instant.now().plus(java.time.Duration.ofHours(1)).toString();
+    store.save(
+        new ScimConfigStore.Config(
+            true,
+            ScimConfigStore.sha256Hex("new-token"),
+            "2026-01-01T00:00:00Z",
+            null,
+            ScimConfigStore.sha256Hex("good-token"),
+            futureGrace));
+    adaptor.authenticate("Bearer good-token");
+    adaptor.authenticate("Bearer new-token");
+
+    String pastGrace = java.time.Instant.now().minus(java.time.Duration.ofHours(1)).toString();
+    store.save(
+        new ScimConfigStore.Config(
+            true,
+            ScimConfigStore.sha256Hex("new-token"),
+            "2026-01-01T00:00:00Z",
+            null,
+            ScimConfigStore.sha256Hex("good-token"),
+            pastGrace));
+    assertEquals(
+        401,
+        assertThrows(ScimException.class, () -> adaptor.authenticate("Bearer good-token"))
+            .getHttpStatus());
+    adaptor.authenticate("Bearer new-token");
+  }
+
   // -------------------------------------------------------------------------------------------
   // Users
   // -------------------------------------------------------------------------------------------

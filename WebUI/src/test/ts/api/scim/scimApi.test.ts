@@ -19,6 +19,7 @@ import * as client from "../../../../main/ts/api/client";
 import {
   fetchScimAdminConfig,
   generateScimToken,
+  revokePreviousScimToken,
   revokeScimToken,
   scimDiscoveryUrls,
   setScimEnabled,
@@ -72,6 +73,51 @@ describe("scimApi (#9124)", () => {
     expect(url).toContain("/scim/admin/config");
     expect(body).toEqual({ enabled: true });
     expect(out.enabled).toBe(true);
+  });
+
+  it("maps expiry/overlap fields on config and token result (#9239)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      ScimAdminConfig: {
+        enabled: true,
+        tokenConfigured: true,
+        tokenCreatedAt: "2026-01-01T00:00:00Z",
+        tokenExpiresAt: "2026-01-31T00:00:00Z",
+        previousTokenConfigured: true,
+        previousTokenExpiresAt: "2026-01-01T01:00:00Z",
+        basePath: "/services/scim/v2",
+      },
+    });
+
+    const out = await fetchScimAdminConfig();
+
+    expect(out.tokenExpiresAt).toBe("2026-01-31T00:00:00Z");
+    expect(out.previousTokenConfigured).toBe(true);
+    expect(out.previousTokenExpiresAt).toBe("2026-01-01T01:00:00Z");
+  });
+
+  it("sends expiry/overlap as query params and revokes previous via DELETE previous (#9239)", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      ScimTokenResult: {
+        token: "abc123",
+        createdAt: "2026-01-02T00:00:00Z",
+        expiresAt: "2026-02-01T00:00:00Z",
+        previousTokenExpiresAt: "2026-01-02T01:00:00Z",
+      },
+    });
+    vi.mocked(client.del).mockResolvedValue(undefined);
+
+    const issued = await generateScimToken({ expiresInDays: 30, overlapMinutes: 60 });
+    expect(issued.expiresAt).toBe("2026-02-01T00:00:00Z");
+    expect(issued.previousTokenExpiresAt).toBe("2026-01-02T01:00:00Z");
+    expect(client.post).toHaveBeenCalledWith(
+      expect.stringContaining("/scim/admin/token?expiresInDays=30&overlapMinutes=60"),
+      {},
+    );
+
+    await revokePreviousScimToken();
+    expect(client.del).toHaveBeenCalledWith(
+      expect.stringContaining("/scim/admin/token/previous"),
+    );
   });
 
   it("maps the one-time token result on generate and calls DELETE on revoke", async () => {

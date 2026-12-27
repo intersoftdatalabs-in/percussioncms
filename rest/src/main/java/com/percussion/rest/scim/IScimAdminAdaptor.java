@@ -30,11 +30,35 @@ public interface IScimAdminAdaptor {
   ScimAdminConfig setEnabled(boolean enabled);
 
   /**
-   * Generate a new bearer token (rotating any existing token: the old token stops working
-   * immediately). Returns the plaintext exactly once.
+   * Generate a new bearer token with no expiry and no overlap grace (rotating any existing token:
+   * the old token stops working immediately — the pre-#9239 behavior). Returns the plaintext
+   * exactly once.
    */
   ScimTokenResult generateToken();
 
-  /** Revoke the bearer token immediately. */
+  /**
+   * Generate a new bearer token with an optional expiry and dual-token overlap grace (#9239).
+   *
+   * @param expiresInDays {@code null} for a token that never expires; otherwise the new token
+   *     expires this many days from issuance (expired tokens are rejected with 401)
+   * @param overlapMinutes {@code null} or {@code 0} for immediate invalidation of the previous
+   *     token; otherwise the previous token remains accepted alongside the new one until this
+   *     many minutes from rotation (bounded by the implementation; also bounded by the previous
+   *     token's own expiry when it has one)
+   * @return the plaintext exactly once, plus the new expiry / overlap deadline when set
+   */
+  default ScimTokenResult generateToken(Integer expiresInDays, Integer overlapMinutes) {
+    return generateToken();
+  }
+
+  /** Revoke the bearer token immediately (primary and any previous overlap token). */
   void revokeToken();
+
+  /**
+   * Revoke only the previous overlap token (#9239), leaving the current token untouched. The
+   * previous token stops authenticating immediately. No-op when no previous token is configured.
+   */
+  default void revokePreviousToken() {
+    // Default no-op keeps older adaptor implementations source-compatible.
+  }
 }
