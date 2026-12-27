@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties and perc-ssl.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -43,10 +43,15 @@ delivery targets (#9237); and the **read-only operational domains** (#9270):
 `rxconfig/Server/audit-log.properties`, `perc-auditlog.conf`,
 `rxlogger.properties`, `objectstore.properties`, `authtypes.properties`, plus the
 remaining `PSXAcl`/`JdbcDriverConfigs`/`SecurityProviders`/
-`ResultProcessingExits` sections of `config.xml`.
+`ResultProcessingExits` sections of `config.xml`; and the **read-only DTS
+security, Catalina, logging, and Tomcat 11 domains** (#9271) under the
+co-located `Deployment/Server` (or `Staging/Deployment/Server`) directory:
+`conf/perc/perc-catalina.properties`, `conf/perc/perc-security.properties`,
+the seven `conf/perc/*-log4j2.xml` service files, `conf/catalina.properties`,
+`conf/context.xml`, `conf/server.xml`, and `log4j2/conf/log4j2-tomcat.xml`.
 Each entry carries typed metadata: key, display name, description, category
 (for example Server, Threading, Logging, Security, Datasources, HTTP/TLS, JVM,
-Shutdown, Outbound, Publishing, Audit, ObjectStore, Auth), source
+Shutdown, Outbound, Publishing, Audit, ObjectStore, Auth, Tomcat), source
 file, data type, shipped default value, live configured value, secret flag,
 restart-required flag, primary visibility (Admin or Developer), a
 modified-from-default indicator, and a read-only flag for the discovered
@@ -454,6 +459,66 @@ failing the catalog, and the same 405 write/rollback rejection and
 UNCHANGED/INVALID/SKIPPED_SECRET import behavior described above applies to
 every discovered entry.
 
+## DTS security, Catalina, logging, and Tomcat 11 domains (#9271)
+
+The catalog also discovers the co-located Delivery Tier Service (DTS)
+configuration files under `Deployment/Server` (production preferred; the
+`Staging/Deployment/Server` layout is the fallback when a file is absent from
+production). Every entry is **read-only** and **Admin-only** (Designer-only
+callers never receive them; direct key lookups return 404 like an unknown key),
+and files are parsed with the XXE-hardened XML parser. When DTS is not
+co-located with the CMS, the missing directories degrade gracefully — no DTS
+entries appear and no error is raised.
+
+- **DTS Catalina connectors (`conf/perc/perc-catalina.properties`)** — flat
+  settings prefixed `dts.catalina.<key>`: `http.*` and `https.*` connector
+  settings (for example `dts.catalina.http.port`, `dts.catalina.https.port`,
+  `dts.catalina.https.keystoreFile`, `dts.catalina.https.protocols`,
+  `dts.catalina.https.ciphers`) under category `HTTP/TLS`, `shutdown.port`
+  under category `Shutdown`, and any other key under `Tomcat`.
+  `https.keystorePass` (and short `*keystorePass`/`*truststorePass` names) is
+  **always masked**.
+- **DTS security headers (`conf/perc/perc-security.properties`)** — flat
+  settings prefixed `dts.security.<key>` under category `Security`
+  (`contentSecurityPolicy`, `cspReportOnly`, `xframeOptionsPolicy`,
+  `xssProtection`, `accessControlAllowedOrigins`, `hstsIncludeSubDomains`,
+  `hstsMaxAgeSeconds`, `disableCSRFProtection`, `referrerPolicy`,
+  `csrfCookieHttpOnly`, `cacheControlMaxAgeValue`/`Unit`, and so on).
+- **DTS per-service logging (`conf/perc/<service>-log4j2.xml`)** — one set of
+  entries per shipped service file (`caching`, `comments`, `feeds`, `forms`,
+  `membership`, `metadata`, `polls`) under category `Logging`, prefixed
+  `dts.log4j2.<service>.`: configured logger levels
+  (`dts.log4j2.<service>.logger.<name>.level`, including `root`) and appender
+  file paths/patterns (`dts.log4j2.<service>.appender.<name>.fileName` /
+  `.filePattern`), with `sourceFile` set to that service file.
+- **Tomcat 11 catalina properties (`conf/catalina.properties`)** — flat
+  settings prefixed `dts.tomcat.catalina.<key>` under category `Tomcat`
+  (`package.access`, `package.definition`, `common.loader`, jar-scan filters,
+  StringCache flags, and the Percussion `PROPERTY_SOURCE` setting).
+- **Tomcat 11 context (`conf/context.xml`)** — entries under category `Tomcat`
+  prefixed `dts.tomcat.context.` for the context attributes and each watched
+  resource (`dts.tomcat.context.watchedResource.<n>`).
+- **Tomcat 11 server (`conf/server.xml`)** — entries under category `Tomcat`
+  prefixed `dts.tomcat.server.` flattening the server attributes, listeners,
+  global naming resources, service and connectors (indexed when repeated, for
+  example `dts.tomcat.server.service.connector.0.port`), nested
+  `SSLHostConfig`/`Certificate` attributes (for example
+  `...sslHostConfig.certificate.certificateKeystorePassword`, **always
+  masked**), engine, realms/credential handlers, hosts, and valves. The
+  `Server` element's `shutdown` command (`dts.tomcat.server.shutdown`) is
+  **always masked** (`********`), as are keystore/truststore passphrases,
+  credential-named attributes, and credential-bearing values. The Tomcat
+  `Resource` `auth="Container"` authentication mechanism is not a credential
+  and stays visible.
+- **Tomcat logging (`log4j2/conf/log4j2-tomcat.xml`)** — logger levels and
+  appender file paths/patterns prefixed `dts.log4j2.tomcat.` under category
+  `Logging`.
+
+The same read-only contract as the earlier domains applies: `PUT` and rollback
+return 405 without touching disk, and import restating a discovered value is
+`UNCHANGED` while a differing value is `INVALID`; masked secrets are
+`SKIPPED_SECRET`.
+
 ## Authentication, mail, and security-header keys (#9119)
 
 The catalog now also maps the remaining high-value authentication and HTTP
@@ -624,6 +689,12 @@ response showing a raw password as a defect and report it.
 | Outbound URL lists (`allowedUrls.properties`/`blockedUrls.properties`, read-only #9237) | `outbound.allowedUrls.pattern.<n>`, `outbound.blockedUrls.pattern.<n>` (active glob patterns; userinfo stripped) |
 | Outbound proxy (`proxy-config.xml`, read-only #9237) | `proxy.config.<n>.host`/`.port`/`.protocols`, `.user`/`.password` (masked) |
 | Delivery servers (`delivery-servers.xml`, read-only #9237) | `delivery.server.<n>.serverType`/`.connectionUrl`/`.adminConnectionUrl`/`.allowSelfSignedCertificate`/`.availableServices`, `.user`/`.password` (masked) |
+| DTS Catalina (`perc-catalina.properties`, read-only #9271) | `dts.catalina.http.*`/`https.*` (HTTP/TLS), `dts.catalina.https.keystorePass` (masked), `dts.catalina.https.keystoreFile`/`keyAlias`/`protocols`/`ciphers`, `dts.catalina.shutdown.port` (Shutdown) |
+| DTS security headers (`perc-security.properties`, read-only #9271) | `dts.security.contentSecurityPolicy`, `cspReportOnly`, `xframeOptionsPolicy`, `xssProtection`, `accessControlAllowedOrigins`, `hsts*`, `disableCSRFProtection`, `referrerPolicy`, `csrfCookieHttpOnly`, `cacheControlMaxAge*` |
+| DTS service logging (`caching`/`comments`/`feeds`/`forms`/`membership`/`metadata`/`polls` `*-log4j2.xml`, read-only #9271) | `dts.log4j2.<service>.logger.<name>.level` (incl. `root`), `dts.log4j2.<service>.appender.<name>.fileName`/`.filePattern` |
+| Tomcat 11 catalina (`catalina.properties`, read-only #9271) | `dts.tomcat.catalina.package.access`, `.package.definition`, `.common.loader`, jar-scan filters, StringCache flags, `...digester.PROPERTY_SOURCE` |
+| Tomcat 11 context/server (`context.xml`, `server.xml`, read-only #9271) | `dts.tomcat.context.watchedResource.<n>`, `dts.tomcat.server.port`/`.shutdown` (shutdown masked), `dts.tomcat.server.service.connector.<n>.*`, `...sslHostConfig.certificate.certificateKeystorePassword` (masked), engine/realm/host/valve attributes |
+| Tomcat logging (`log4j2-tomcat.xml`, read-only #9271) | `dts.log4j2.tomcat.logger.<name>.level` (incl. `root`), `dts.log4j2.tomcat.appender.<name>.fileName`/`.filePattern` |
 
 See [Server Operations](id:admin-server-ops) for process control and the
 restart procedure. Prefer this screen (or the REST writes below) over
@@ -633,20 +704,23 @@ hand-editing the files: writes are validated, backed up, and audited.
 
 REST (secrets masked in every response):
 
-- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties>`
+- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml>`
   — Admin or Designer role required. Designer-only callers receive only
   `DEVELOPER`-visibility entries; Admins receive both visibilities. Discovered
   read-only domain entries (#9122, categories `Logging`/`Datasources`), the
   CMS Jetty domains (#9236, categories `Datasources`/`HTTP/TLS`/`JVM`/`Shutdown`),
-  and the outbound domains (#9237, categories `Outbound`/`Publishing`) and the
+  and the outbound domains (#9237, categories `Outbound`/`Publishing`), the
   operational domains (#9270, categories `Audit`/`Logging`/`ObjectStore`/`Auth`
-  plus the remaining `config.xml` `Security`/`Datasources`/`Search` entries)
+  plus the remaining `config.xml` `Security`/`Datasources`/`Search` entries),
+  and the DTS security/Catalina/logging and Tomcat 11 domains (#9271, categories
+  `Security`/`HTTP/TLS`/`Shutdown`/`Logging`/`Tomcat`)
   carry `readOnly: true` and `ADMIN` visibility; datasource, proxy, and
   delivery-server usernames/passwords, object store login id/password, TLS
-  keystore/truststore/key-manager passwords, the shutdown key, password-named
-  XML keys, and credential-bearing values are masked, and JDBC and connection
-  URLs are credential-free host summaries.
-- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties>`
+  keystore/truststore/key-manager and Tomcat `keystorePass` passphrases, the
+  Jetty and Tomcat shutdown secrets, password-named XML keys/attributes, and
+  credential-bearing values are masked, and JDBC and connection URLs are
+  credential-free host summaries.
+- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml>`
   — **redacted JSON download** of the filtered catalog as
   `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>", "entries": [...] }`
   for auditing/environment diffing (#9068). Same Admin-or-Designer RBAC, visibility filtering,
@@ -661,7 +735,7 @@ REST (secrets masked in every response):
   **Admin only**. Invalid values return 400 with nothing written; unknown
   keys return 404; **read-only keys (`log4j2.xml`/`perc-datasources`, #9122;
   `perc-ds.*`/`installation.properties`/`perc-ssl.xml`/`start.d` ini keys,
-  #9236; outbound files, #9237; `audit-log.properties`/`perc-auditlog.conf`/`rxlogger.properties`/`objectstore.properties`/`authtypes.properties` and read-only `config.xml` section keys, #9270) return 405** with nothing written. For secret keys, `""` or `"********"`
+  #9236; outbound files, #9237; `audit-log.properties`/`perc-auditlog.conf`/`rxlogger.properties`/`objectstore.properties`/`authtypes.properties` and read-only `config.xml` section keys, #9270; DTS `perc-catalina.properties`/`perc-security.properties`/`*-log4j2.xml`/`catalina.properties`/`context.xml`/`server.xml`/`log4j2-tomcat.xml` keys, #9271) return 405** with nothing written. For secret keys, `""` or `"********"`
   keeps the stored secret. The response entry carries `pendingRestart: true`
   for restart-required keys, plus durable `changedBy`, `changedAt`, and
   `restartRequiredSince` metadata (#9189) that survives restarts until the edited node
@@ -712,7 +786,7 @@ REST (secrets masked in every response):
   nothing written); otherwise it backs up each touched source file, applies atomically, audits
   masked changes, and marks restart-required keys pending restart. Malformed payloads
   (missing `entries`, duplicate keys, unsupported `schemaVersion`) are HTTP 400. Read-only
-  domain rows (#9122; #9236 Jetty files; #9237 outbound files) that restate the discovered value are `UNCHANGED`; a differing read-only
+  domain rows (#9122; #9236 Jetty files; #9237 outbound files; #9270 operational/config.xml; #9271 DTS/Tomcat 11 files) that restate the discovered value are `UNCHANGED`; a differing read-only
   value is `INVALID` and blocks the apply.
 
 Unknown keys return 404; callers without the role return 403 before any

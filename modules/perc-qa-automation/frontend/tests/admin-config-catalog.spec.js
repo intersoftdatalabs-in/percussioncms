@@ -350,6 +350,72 @@ const CONFIG_XML_JDBC_ENTRY = {
   readOnly: true,
 };
 
+// Read-only DTS security, Catalina, logging, and Tomcat 11 domain samples (#9271).
+const DTS_KEYSTORE_PASS_ENTRY = {
+  key: "dts.catalina.https.keystorePass",
+  displayName: "DTS Tomcat keystore password",
+  category: "HTTP/TLS",
+  sourceFile: "perc-catalina.properties",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const DTS_TOMCAT_SHUTDOWN_ENTRY = {
+  key: "dts.tomcat.server.shutdown",
+  displayName: "Tomcat server shutdown",
+  category: "Tomcat",
+  sourceFile: "server.xml",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const DTS_SERVICE_LOG_ENTRY = {
+  key: "dts.log4j2.caching.logger.root.level",
+  displayName: "Root logger level",
+  category: "Logging",
+  sourceFile: "caching-log4j2.xml",
+  dataType: "string",
+  currentValue: "error",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const DTS_SECURITY_ENTRY = {
+  key: "dts.security.xframeOptionsPolicy",
+  displayName: "DTS X-Frame-Options policy",
+  category: "Security",
+  sourceFile: "perc-security.properties",
+  dataType: "string",
+  currentValue: "SAMEORIGIN",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const DTS_ENTRIES = [
+  DTS_KEYSTORE_PASS_ENTRY,
+  DTS_TOMCAT_SHUTDOWN_ENTRY,
+  DTS_SERVICE_LOG_ENTRY,
+  DTS_SECURITY_ENTRY,
+];
+
 test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   test("Admin can search the live catalog and inspect the restart flag", async ({
     page,
@@ -1823,6 +1889,136 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       }
       expect(source.putStatus).toBe(405);
       expect(source.rollbackStatus).toBe(405);
+    }
+  });
+
+  test("DTS/Tomcat read-only domains render masked badges and filters (#9271)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const url = route.request().url();
+      const detail = DTS_ENTRIES.find((entry) =>
+        url.includes(`/configcatalog/${entry.key}`),
+      );
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(detail || DTS_ENTRIES),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    for (const entry of DTS_ENTRIES) {
+      await expect(page.getByTestId(`config-readonly-${entry.key}`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId(`config-visibility-${entry.key}`)).toContainText(
+        "Admin",
+      );
+    }
+    await expect(
+      page.getByTestId("config-current-dts.catalina.https.keystorePass"),
+    ).toContainText("********");
+    await expect(
+      page.getByTestId("config-current-dts.tomcat.server.shutdown"),
+    ).toContainText("********");
+
+    for (const category of ["Tomcat", "HTTP/TLS", "Security", "Logging"]) {
+      await expect(
+        page.locator(`#perc-config-category option[value="${category}"]`),
+      ).toHaveCount(1);
+    }
+    for (const source of [
+      "perc-catalina.properties",
+      "perc-security.properties",
+      "caching-log4j2.xml",
+      "comments-log4j2.xml",
+      "feeds-log4j2.xml",
+      "forms-log4j2.xml",
+      "membership-log4j2.xml",
+      "metadata-log4j2.xml",
+      "polls-log4j2.xml",
+      "catalina.properties",
+      "context.xml",
+      "server.xml",
+      "log4j2-tomcat.xml",
+    ]) {
+      await expect(
+        page.locator(`#perc-config-source option[value="${source}"]`),
+      ).toHaveCount(1);
+    }
+
+    await page.getByTestId("config-inspect-dts.catalina.https.keystorePass").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-detail-readonly")).toContainText("Yes");
+    await expect(page.getByTestId("config-readonly-hint")).toContainText(
+      "perc-catalina.properties",
+    );
+    await expect(page.getByTestId("config-edit-input")).toBeDisabled();
+    await expect(page.getByTestId("config-save-button")).toBeDisabled();
+    await expect(page.getByTestId("config-rollback-button")).toBeDisabled();
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9271-config-dts-readonly.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live DTS config discovery degrades gracefully and stays read-only when present (#9271)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
+      timeout: 30_000,
+    });
+
+    const result = await page.evaluate(async (baseUrl) => {
+      const sources = [
+        "perc-catalina.properties",
+        "perc-security.properties",
+        "caching-log4j2.xml",
+        "catalina.properties",
+        "context.xml",
+        "server.xml",
+        "log4j2-tomcat.xml",
+      ];
+      const outcomes = [];
+      for (const sourceFile of sources) {
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers: { Accept: "application/json" } },
+        );
+        const body = JSON.parse(await response.text());
+        const entries = Array.isArray(body)
+          ? body
+          : body.ConfigurationCatalogEntry || body.entries || [];
+        outcomes.push({ sourceFile, status: response.status, entries });
+      }
+      return outcomes;
+    }, BASE_URL);
+
+    // No co-located DTS directory on a CMS-only cell yields empty lists (never 500);
+    // when present, every discovered DTS entry is read-only Admin with secrets masked.
+    for (const outcome of result) {
+      expect(outcome.status).toBe(200);
+      expect(Array.isArray(outcome.entries)).toBe(true);
+      for (const entry of outcome.entries) {
+        expect(entry.readOnly).toBe(true);
+        expect(entry.visibility).toBe("ADMIN");
+        expect(entry.sourceFile).toBe(outcome.sourceFile);
+      }
     }
   });
 
