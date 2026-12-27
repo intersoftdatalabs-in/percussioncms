@@ -229,18 +229,29 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           String clientSecret = decryptSecret(stored.encryptedClientSecret(), "client secret");
           String signingKey =
               decryptSecret(stored.encryptedSigningPrivateKey(), "signing private key");
+          String encryptionKey =
+              decryptSecret(
+                  stored.encryptedEncryptionPrivateKey(), "encryption private key");
           String encryptedClientSecret =
               clientSecret == null ? stored.encryptedClientSecret() : cipher.encrypt(clientSecret);
           String encryptedSigningKey =
               signingKey == null
                   ? stored.encryptedSigningPrivateKey()
                   : cipher.encrypt(signingKey);
+          String encryptedEncryptionKey =
+              encryptionKey == null
+                  ? stored.encryptedEncryptionPrivateKey()
+                  : cipher.encrypt(encryptionKey);
           if (!java.util.Objects.equals(encryptedClientSecret, stored.encryptedClientSecret())
-              || !java.util.Objects.equals(encryptedSigningKey, stored.encryptedSigningPrivateKey())) {
+              || !java.util.Objects.equals(encryptedSigningKey, stored.encryptedSigningPrivateKey())
+              || !java.util.Objects.equals(
+                  encryptedEncryptionKey, stored.encryptedEncryptionPrivateKey())) {
             changed = true;
           }
           rotated.put(
-              e.getKey(), stored.withSecrets(encryptedClientSecret, encryptedSigningKey));
+              e.getKey(),
+              stored.withSecrets(
+                  encryptedClientSecret, encryptedSigningKey, encryptedEncryptionKey));
         } catch (RuntimeException ex) {
           log.error(
               "SSO secure-key rotation: failed to re-encrypt provider {}, leaving stored secrets untouched",
@@ -400,7 +411,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     boolean secretChanged =
         oidc
             ? StringUtils.isNotBlank(body.getClientSecret())
-            : StringUtils.isNotBlank(body.getSigningPrivateKey());
+            : StringUtils.isNotBlank(body.getSigningPrivateKey())
+                || StringUtils.isNotBlank(body.getEncryptionPrivateKey())
+                || Boolean.TRUE.equals(body.getClearEncryptionKeypair());
     String detail =
         "type="
             + candidate.type()
@@ -427,24 +440,44 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return toWire(key, candidate);
   }
 
-  /** Effective secret ciphertexts for a save: the selected protocol's secret, the other's null. */
-  private record EffectiveSecrets(String encryptedClientSecret, String encryptedSigningKey) {}
+  /**
+   * Effective secret ciphertexts for a save: the selected protocol's secrets, the other's null.
+   */
+  private record EffectiveSecrets(
+      String encryptedClientSecret,
+      String encryptedSigningKey,
+      String encryptedEncryptionKey) {}
 
   /**
    * Resolves the effective secrets for a save before any candidate field is cleaned, matching
    * the pre-refactor order (an encryption failure still surfaces ahead of field validation).
-   * Both supplied secrets pass through {@link #blankToNull(String)} first, so blank keeps the
-   * stored ciphertext and an over-long value is rejected even for the inactive protocol.
+   * Supplied secrets pass through {@link #blankToNull(String)} first, so blank keeps the stored
+   * ciphertext and an over-long value is rejected even for the inactive protocol. The SP
+   * encryption pair is the one exception to blank-keeps-stored: an explicit {@code
+   * clearEncryptionKeypair} request (#9272) removes it, and combining that instruction with new
+   * encryption material in the same save is rejected instead of guessed at.
    */
   private EffectiveSecrets resolveEffectiveSecrets(
       SsoIdpConfig body, boolean oidc, StoredIdp existing) {
     String newClientSecret = blankToNull(body.getClientSecret());
     String newSigningKey = blankToNull(body.getSigningPrivateKey());
+    String newEncryptionKey = blankToNull(body.getEncryptionPrivateKey());
+    boolean clearEncryption = !oidc && Boolean.TRUE.equals(body.getClearEncryptionKeypair());
+    if (clearEncryption
+        && (newEncryptionKey != null || StringUtils.isNotBlank(body.getEncryptionCertificate()))) {
+      throw new IllegalArgumentException(
+          "clearEncryptionKeypair cannot be combined with a new SP encryption certificate or"
+              + " private key in the same save");
+    }
     return new EffectiveSecrets(
         effectiveEncryptedSecret(
             oidc, newClientSecret, storedClientSecret(existing), "client secret"),
         effectiveEncryptedSecret(
-            !oidc, newSigningKey, storedSigningKey(existing), "signing private key"));
+            !oidc, newSigningKey, storedSigningKey(existing), "signing private key"),
+        clearEncryption
+            ? null
+            : effectiveEncryptedSecret(
+                !oidc, newEncryptionKey, storedEncryptionKey(existing), "encryption private key"));
   }
 
   /**
@@ -470,6 +503,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
 
   private static String storedSigningKey(StoredIdp existing) {
     return existing == null ? null : existing.encryptedSigningPrivateKey();
+  }
+
+  private static String storedEncryptionKey(StoredIdp existing) {
+    return existing == null ? null : existing.encryptedEncryptionPrivateKey();
   }
 
   /**
@@ -515,6 +552,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         List.of(),
         null,
         null,
+        null,
+        null,
         cleanMappings(body.getClaimRoleMappings()));
   }
 
@@ -528,6 +567,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     String ssoServiceBinding = cleanSamlBinding(body.getSsoServiceBinding(), "ssoServiceBinding");
     String sloServiceUrl = cleanUrl(body.getSloServiceUrl(), "sloServiceUrl");
     String sloServiceBinding = cleanSamlBinding(body.getSloServiceBinding(), "sloServiceBinding");
+    // Explicit clear (#9272) removes the encryption certificate with its key; the secret side was
+    // already nulled in resolveEffectiveSecrets. Without the flag, a blank certificate field
+    // cleans to null and pair validation reports the half-pair instead of silently dropping it.
+    boolean clearEncryption = Boolean.TRUE.equals(body.getClearEncryptionKeypair());
+    String encryptionCertificate =
+        clearEncryption
+            ? null
+            : cleanText(body.getEncryptionCertificate(), "encryptionCertificate", MAX_CERT_LENGTH, null);
     return new StoredIdp(
         cleanDisplayName(body, key),
         body.getType(),
@@ -555,6 +602,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         cleanIdpCertificates(body.getIdpCertificates()),
         cleanText(body.getSigningCertificate(), "signingCertificate", MAX_CERT_LENGTH, null),
         secrets.encryptedSigningKey(),
+        encryptionCertificate,
+        secrets.encryptedEncryptionKey(),
         cleanMappings(body.getClaimRoleMappings()));
   }
 
@@ -976,6 +1025,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
                 : List.of(),
             existing.signingCertificate(),
             existing.encryptedSigningPrivateKey(),
+            existing.encryptionCertificate(),
+            existing.encryptedEncryptionPrivateKey(),
             existing.claimRoleMappings());
     registry.put(key, candidate);
     writeRegistry(registry);
@@ -1003,11 +1054,13 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return Optional.of(
         new SsoSecrets(
             decryptSecret(stored.encryptedClientSecret(), "client secret"),
-            decryptSecret(stored.encryptedSigningPrivateKey(), "signing private key")));
+            decryptSecret(stored.encryptedSigningPrivateKey(), "signing private key"),
+            decryptSecret(stored.encryptedEncryptionPrivateKey(), "encryption private key")));
   }
 
-  /** Decrypted secret pair for internal login flows. Never serialize. */
-  public record SsoSecrets(String clientSecret, String signingPrivateKey) {}
+  /** Decrypted secrets for internal login flows. Never serialize. */
+  public record SsoSecrets(
+      String clientSecret, String signingPrivateKey, String encryptionPrivateKey) {}
 
   /**
    * Non-admin internal seam for the SAML 2.0 login flow (#8980): one stored provider by id with
@@ -1088,6 +1141,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     boolean hasKey = StringUtils.isNotBlank(stored.encryptedSigningPrivateKey());
     if (hasCert != hasKey) {
       problems.add("SAML signingCertificate and signingPrivateKey must be supplied together");
+    }
+    // The SP encryption pair (#9272) is optional but likewise all-or-nothing: without both
+    // halves the IdP cannot encrypt to this SP and encrypted assertions cannot be decrypted.
+    boolean hasEncryptionCert = StringUtils.isNotBlank(stored.encryptionCertificate());
+    boolean hasEncryptionKey = StringUtils.isNotBlank(stored.encryptedEncryptionPrivateKey());
+    if (hasEncryptionCert != hasEncryptionKey) {
+      problems.add(
+          "SAML encryptionCertificate and encryptionPrivateKey must be supplied together");
     }
   }
 
@@ -1425,6 +1486,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     out.setSigningCertificate(stored.signingCertificate());
     out.setSigningPrivateKey(null);
     out.setSigningPrivateKeyConfigured(StringUtils.isNotBlank(stored.encryptedSigningPrivateKey()));
+    out.setEncryptionCertificate(stored.encryptionCertificate());
+    out.setEncryptionPrivateKey(null);
+    out.setEncryptionPrivateKeyConfigured(
+        StringUtils.isNotBlank(stored.encryptedEncryptionPrivateKey()));
+    out.setClearEncryptionKeypair(null);
     out.setClaimRoleMappings(new ArrayList<>(stored.claimRoleMappings()));
     return out;
   }
@@ -1587,6 +1653,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         stringListOrEmpty(node, "idpCertificates"),
         textOrNull(node, "signingCertificate"),
         textOrNull(node, "encryptedSigningPrivateKey"),
+        textOrNull(node, "encryptionCertificate"),
+        textOrNull(node, "encryptedEncryptionPrivateKey"),
         mappings);
   }
 
@@ -1684,6 +1752,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         }
         putText(node, "signingCertificate", s.signingCertificate());
         putText(node, "encryptedSigningPrivateKey", s.encryptedSigningPrivateKey());
+        putText(node, "encryptionCertificate", s.encryptionCertificate());
+        putText(node, "encryptedEncryptionPrivateKey", s.encryptedEncryptionPrivateKey());
         for (ClaimRoleMapping m : s.claimRoleMappings()) {
           ObjectNode mapping = node.withArrayProperty("claimRoleMappings").addObject();
           putText(mapping, "sourceClaim", m.getSourceClaim());
@@ -1826,6 +1896,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       List<String> idpCertificates,
       String signingCertificate,
       String encryptedSigningPrivateKey,
+      String encryptionCertificate,
+      String encryptedEncryptionPrivateKey,
       List<ClaimRoleMapping> claimRoleMappings) {
     StoredIdp(String displayName, SsoProviderType type, boolean enabled, SsoLoginPolicy policy,
         boolean breakGlassLocalAdminEnabled, boolean jitProvisioningEnabled, String issuer, String clientId, String encryptedClientSecret,
@@ -1833,7 +1905,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         String endSessionEndpoint, String redirectUri, List<String> scopes, String entityId,
         String ssoServiceUrl, String ssoServiceBinding, String sloServiceUrl, String sloServiceBinding,
         String idpCertificate, List<String> idpCertificates, String signingCertificate,
-        String encryptedSigningPrivateKey, List<ClaimRoleMapping> claimRoleMappings) {
+        String encryptedSigningPrivateKey, String encryptionCertificate,
+        String encryptedEncryptionPrivateKey, List<ClaimRoleMapping> claimRoleMappings) {
       this.displayName = displayName;
       this.type = type;
       this.enabled = enabled;
@@ -1861,6 +1934,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           idpCertificates != null ? List.copyOf(idpCertificates) : List.of();
       this.signingCertificate = signingCertificate;
       this.encryptedSigningPrivateKey = encryptedSigningPrivateKey;
+      this.encryptionCertificate = encryptionCertificate;
+      this.encryptedEncryptionPrivateKey = encryptedEncryptionPrivateKey;
       this.claimRoleMappings = claimRoleMappings != null ? List.copyOf(claimRoleMappings) : List.of();
     }
 
@@ -1885,7 +1960,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
 
     /** Copy with rotated secret ciphertexts (key-rotation re-encryption). */
-    StoredIdp withSecrets(String newEncryptedClientSecret, String newEncryptedSigningKey) {
+    StoredIdp withSecrets(
+        String newEncryptedClientSecret,
+        String newEncryptedSigningKey,
+        String newEncryptedEncryptionKey) {
       return new StoredIdp(
           displayName,
           type,
@@ -1913,6 +1991,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           idpCertificates,
           signingCertificate,
           newEncryptedSigningKey,
+          encryptionCertificate,
+          newEncryptedEncryptionKey,
           claimRoleMappings);
     }
   }

@@ -33,6 +33,7 @@ const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 
 const PROVIDER_ID = `qa-sso-${Date.now()}`;
 const SAML_PROVIDER_ID = `qa-sso-saml-${Date.now() + 1}`;
+const ENC_PROVIDER_ID = `qa-sso-enc-${Date.now() + 2}`;
 const CLIENT_SECRET = "qa-sso-secret-must-not-render";
 
 function ssoTabUrl() {
@@ -64,7 +65,7 @@ test.describe("Admin SSO Providers (#8978)", () => {
       .catch((err) => {
         console.warn(`sso-idp cleanup navigation failed: ${err.message}`);
       });
-    for (const providerId of [PROVIDER_ID, SAML_PROVIDER_ID]) {
+    for (const providerId of [PROVIDER_ID, SAML_PROVIDER_ID, ENC_PROVIDER_ID]) {
       const row = page.getByTestId(`sso-idp-row-${providerId}`);
       const visible = await row.isVisible().catch((err) => {
         console.warn(`sso-idp cleanup visibility check failed: ${err.message}`);
@@ -215,6 +216,63 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await expect(
       page.getByTestId(`sso-idp-test-live-${SAML_PROVIDER_ID}`),
     ).toBeVisible();
+  });
+
+  test("configures, keeps and clears the SP encryption keypair (#9272)", async ({
+    page,
+  }) => {
+    const encryptionKey = "qa-sso-encryption-key-must-not-render";
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-type").selectOption("SAML");
+    await page.getByTestId("sso-idp-id").fill(ENC_PROVIDER_ID);
+    await page.getByTestId("sso-idp-entity-id").fill("https://idp.example.com/saml");
+    await page
+      .getByTestId("sso-idp-sso-url")
+      .fill("https://idp.example.com/saml/sso");
+    await page.getByTestId("sso-idp-idp-cert").fill("MIICertIdp");
+    await page.getByTestId("sso-idp-encryption-cert").fill("MIICertEnc");
+    await page.getByTestId("sso-idp-encryption-key").fill(encryptionKey);
+    await page.getByTestId("sso-idp-save").click();
+
+    const row = page.getByTestId(`sso-idp-row-${ENC_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await expect(row).toContainText("SAML");
+    await expect(page.getByTestId("perc-sso-idp-section")).not.toContainText(
+      encryptionKey,
+    );
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9272-sso-encryption.png",
+      ),
+    });
+
+    // Edit: certificate prefilled, private key blank with the keep-stored hint.
+    await page.getByTestId(`sso-idp-edit-${ENC_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-encryption-cert")).toHaveValue(
+      "MIICertEnc",
+    );
+    await expect(page.getByTestId("sso-idp-encryption-key")).toHaveValue("");
+    await expect(page.getByTestId("sso-idp-encryption-key-keep")).toBeVisible();
+
+    // Explicit clear removes cert + key together on save.
+    await page.getByTestId("sso-idp-encryption-clear").check();
+    await expect(page.getByTestId("sso-idp-encryption-cert")).toBeDisabled();
+    await page.getByTestId("sso-idp-save").click();
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    // Re-open: the pair is gone (no certificate, no keep hint, no clear checkbox).
+    await page.getByTestId(`sso-idp-edit-${ENC_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-encryption-cert")).toHaveValue("");
+    await expect(
+      page.getByTestId("sso-idp-encryption-key-keep"),
+    ).toHaveCount(0);
+    await expect(page.getByTestId("sso-idp-encryption-clear")).toHaveCount(0);
+    await page.getByTestId("sso-idp-cancel").click();
   });
 
   test("shows the SAML field set when SAML is selected", async ({ page }) => {

@@ -78,6 +78,13 @@ export interface SsoIdpConfig {
   /** Write-only: sent on PUT, never returned by reads. */
   signingPrivateKey?: string;
   signingPrivateKeyConfigured?: boolean;
+  /** SP encryption certificate (public; published in SP metadata, #9272). */
+  encryptionCertificate?: string;
+  /** Write-only: sent on PUT, never returned by reads. */
+  encryptionPrivateKey?: string;
+  encryptionPrivateKeyConfigured?: boolean;
+  /** Write-only clear instruction: true removes the stored encryption keypair (#9272). */
+  clearEncryptionKeypair?: boolean;
   claimRoleMappings?: ClaimRoleMapping[];
 }
 

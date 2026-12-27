@@ -913,4 +913,107 @@ describe("SsoIdpSection", () => {
       (screen.getByTestId("sso-idp-entity-id") as HTMLInputElement).value,
     ).toBe("https://azure.example.com/saml");
   });
+
+  it("submits the SP encryption keypair on SAML create and blocks a half-pair (#9272)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+    fireEvent.change(screen.getByTestId("sso-idp-type"), {
+      target: { value: "SAML" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "adfs-enc" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-entity-id"), {
+      target: { value: "https://idp.example.com/saml" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-sso-url"), {
+      target: { value: "https://idp.example.com/saml/sso" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-idp-cert"), {
+      target: { value: "MIICertIdp" },
+    });
+    // Certificate without a private key is a half-pair: blocked client-side.
+    fireEvent.change(screen.getByTestId("sso-idp-encryption-cert"), {
+      target: { value: "MIICertEnc" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    expect(await screen.findByTestId("sso-idp-form-errors")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-form-errors").textContent).toMatch(
+      /encryption certificate and private key must be supplied together/,
+    );
+    expect(api.saveSsoIdpConfig).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("sso-idp-encryption-key"), {
+      target: { value: "enc-private-key-value" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.encryptionCertificate).toBe("MIICertEnc");
+    expect(payload.encryptionPrivateKey).toBe("enc-private-key-value");
+    expect(payload.clearEncryptionKeypair).toBeUndefined();
+  });
+
+  it("keeps the stored encryption key on blank edit and clears only on explicit clear (#9272)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleSamlConfig(),
+        encryptionCertificate: "MIICertEnc",
+        encryptionPrivateKeyConfigured: true,
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    // Public cert prefilled; the private key is never rendered back.
+    expect(
+      (screen.getByTestId("sso-idp-encryption-cert") as HTMLTextAreaElement)
+        .value,
+    ).toBe("MIICertEnc");
+    expect(
+      (screen.getByTestId("sso-idp-encryption-key") as HTMLTextAreaElement)
+        .value,
+    ).toBe("");
+    expect(screen.getByTestId("sso-idp-encryption-key-keep")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-encryption-clear")).toBeDefined();
+
+    // Blank key on edit keeps the stored key: no key material, no clear instruction.
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    let payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.encryptionCertificate).toBe("MIICertEnc");
+    expect(payload.encryptionPrivateKey).toBeUndefined();
+    expect(payload.clearEncryptionKeypair).toBeUndefined();
+
+    // Explicit clear: fields disabled (values retained in form state), payload carries
+    // only the instruction. Unchecking first restores the certificate exactly (Codex P2).
+    vi.mocked(api.saveSsoIdpConfig).mockClear();
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+    fireEvent.click(screen.getByTestId("sso-idp-encryption-clear"));
+    const encCert = screen.getByTestId(
+      "sso-idp-encryption-cert",
+    ) as HTMLTextAreaElement;
+    expect(encCert.disabled).toBe(true);
+    expect(encCert.value).toBe("MIICertEnc");
+    expect(screen.queryByTestId("sso-idp-encryption-key-keep")).toBeNull();
+    fireEvent.click(screen.getByTestId("sso-idp-encryption-clear"));
+    expect(encCert.disabled).toBe(false);
+    expect(encCert.value).toBe("MIICertEnc");
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.clearEncryptionKeypair).toBeUndefined();
+    expect(payload.encryptionCertificate).toBe("MIICertEnc");
+
+    // Re-open and clear for real.
+    vi.mocked(api.saveSsoIdpConfig).mockClear();
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+    fireEvent.click(screen.getByTestId("sso-idp-encryption-clear"));
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.clearEncryptionKeypair).toBe(true);
+    expect(payload.encryptionCertificate).toBeUndefined();
+    expect(payload.encryptionPrivateKey).toBeUndefined();
+  });
 });

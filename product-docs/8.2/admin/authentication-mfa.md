@@ -395,6 +395,7 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 | Issuer URL, Client ID, Client Secret, Scopes | OIDC | Issuer and client ID are required; the client secret is required when creating a provider and is **write-only** — it is encrypted at rest with the cluster encryption key, never returned by the API or shown in the UI, and blank-on-edit keeps the stored secret. |
 | Token Endpoint Auth Method | OIDC | How client credentials are presented at the token endpoint: **Automatic (from discovery)** (default), **Client secret (HTTP Basic header)** (`client_secret_basic`), or **Client secret (form body)** (`client_secret_post`). An explicit basic/post choice always wins over discovery metadata — including when explicit endpoint overrides skip discovery. Set this explicitly for IdPs that require Basic authentication but whose discovery metadata is unavailable or omits `token_endpoint_auth_methods_supported`. |
 | IdP Entity ID, IdP SSO URL, IdP SLO URL, IdP Signing Certificate, Additional IdP Signing Certificates | SAML | Entity ID and SSO URL are required, as is at least one trusted IdP signing certificate: the primary certificate, or an entry under **Additional IdP Signing Certificates** for rollover. The SP signing certificate and private key must be supplied together; the private key is likewise write-only and encrypted at rest. |
+| SP Encryption Certificate, SP Encryption Private Key | SAML | Optional pair, supplied together (an RSA key pair whose private key matches the certificate). The certificate is published in the SP metadata as an `encryption` KeyDescriptor so the IdP can encrypt assertions to it; the private key is write-only, encrypted at rest, never returned, and blank-on-edit keeps the stored key. To remove the pair, tick **Clear the SP encryption keypair on save** — clearing the fields alone is rejected as a half-pair rather than silently dropping the stored key. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
 | Claim Role Mappings | both | External claim/attribute → CMS role rules (for example IdP `groups` value `cms-editors` → CMS role `Editor`). An empty external value matches any value for that claim. |
 
 Service URLs must use `https` (plain `http` is accepted only for `localhost` loopback mock
@@ -504,7 +505,7 @@ Configured SAML 2.0 providers expose Service Provider endpoints under `/auth/sam
 
 | Endpoint | Method | Purpose |
 |---|---|---|
-| `/auth/saml/{providerId}/metadata` | `GET` | Download SP metadata XML (entityID, HTTP-POST ACS URL, SLO URL, and the configured SP signing certificate) for import into the IdP. |
+| `/auth/saml/{providerId}/metadata` | `GET` | Download SP metadata XML (entityID, HTTP-POST ACS URL, SLO URL, and the configured SP signing and encryption certificates) for import into the IdP. |
 | `/auth/saml/{providerId}/login` | `GET` | Start SP-initiated sign-in. Uses the binding recorded for the provider's SSO endpoint (from metadata import; HTTP-Redirect for manually entered endpoints); add `binding=post` or `binding=redirect` to override for one request. Optional `sys_redirect` and `j_locale` parameters preserve the post-login target and locale. |
 | `/auth/saml/{providerId}/acs` | `POST` | Assertion Consumer Service callback receiving the IdP's `SAMLResponse` and `RelayState`. |
 | `/auth/saml/{providerId}/slo` | `GET`/`POST` | Single Logout Service endpoint; clears the local CMS session and returns to sign-in. Also receives the IdP `LogoutResponse` that completes SP-initiated logout (see below). |
@@ -521,7 +522,22 @@ XML signature), and SP-initiated SAML **LogoutRequest** redirects are signed the
 Without an SP signing pair, requests remain unsigned. Supported private-key encodings are PKCS#8
 PEM (a `PRIVATE KEY` PEM block) or Base64 and PKCS#1 RSA PEM (an `RSA PRIVATE KEY` PEM block);
 the private key is write-only and encrypted at rest, and an unusable or mismatched pair causes
-SAML sign-in start and SLO redirect to fail closed. The
+SAML sign-in start and SLO redirect to fail closed.
+
+**Encrypted assertions.** Optionally configure the SP encryption certificate/private key pair
+(RSA; the private key must match the certificate and uses the same PKCS#8/PKCS#1 encodings as the
+signing key). The certificate is published in the SP metadata with
+`use="encryption"`, so configure the IdP to encrypt assertions to it. When an IdP returns an
+`EncryptedAssertion`, the server decrypts it with the configured private key before running the
+same validation as plaintext assertions (the decrypted XML is parsed with the same XXE
+protections, and both Response and Assertion signatures are still verified — a Response signature
+is checked over the encrypted form before decryption, an Assertion signature after). Supported
+algorithms are an allowlist: AES-GCM (128/192/256) or AES-CBC (128/192/256) data encryption with
+RSA-OAEP key transport using SHA-256/384/512 digests. RSA PKCS#1 v1.5 key transport, DES/3DES,
+SHA-1 digests, and external cipher references are rejected. Receiving an encrypted assertion
+without a configured encryption pair, decrypting with the wrong key, or using a non-allowlisted
+algorithm fails sign-in with no CMS session issued. The encryption pair is independent of the
+signing pair: either, both, or neither may be configured. The
 `/auth/saml/{providerId}/acs` and `/slo` routes are exempted from the OWASP CSRFGuard token filter
 because IdP POSTs cannot carry a CMS CSRF token; they remain bound to the initiating browser by
 the single-use pending state and `SameSite=None` correlation cookie, plus signed-assertion and
@@ -533,7 +549,9 @@ assertion is accepted only when all of these hold, otherwise the browser returns
 fixed error message and **no** CMS session is issued:
 
 - The XML Response is parsed with DOCTYPE, external entities, and external DTDs disabled (XXE-safe),
-  contains exactly one Assertion, and its `Destination` matches this SP's ACS URL.
+  contains exactly one Assertion — plain, or a single `EncryptedAssertion` decrypted with the
+  configured SP encryption private key (allowlisted algorithms only; see above) — and its
+  `Destination` matches this SP's ACS URL.
 - Status is `Success` and Issuer matches the configured IdP Entity ID.
 - The Response or Assertion carries a valid XML signature from a trusted IdP certificate — the
   primary certificate or any additional (staged) rollover certificate — (RSA/ECDSA

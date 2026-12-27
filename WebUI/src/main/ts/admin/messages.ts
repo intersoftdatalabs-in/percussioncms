@@ -534,6 +534,12 @@ export const ADMIN_MSG = {
   SSO_FORM_SIGNING_KEY: "perc.ui.admin.sso@SP Signing Private Key",
   SSO_FORM_SIGNING_KEY_KEEP:
     "perc.ui.admin.sso@Leave blank to keep the stored private key.",
+  SSO_FORM_ENCRYPTION_CERT: "perc.ui.admin.sso@SP Encryption Certificate",
+  SSO_FORM_ENCRYPTION_KEY: "perc.ui.admin.sso@SP Encryption Private Key",
+  SSO_FORM_ENCRYPTION_KEY_KEEP:
+    "perc.ui.admin.sso@Leave blank to keep the stored encryption private key.",
+  SSO_FORM_ENCRYPTION_CLEAR:
+    "perc.ui.admin.sso@Clear the SP encryption keypair on save",
   SSO_MAPPINGS_TITLE: "perc.ui.admin.sso@Claim Role Mappings",
   SSO_MAPPING_CLAIM: "perc.ui.admin.sso@Claim or Attribute",
   SSO_MAPPING_VALUE: "perc.ui.admin.sso@External Value (optional)",
@@ -555,6 +561,8 @@ export const ADMIN_MSG = {
     "perc.ui.admin.sso@Every mapping needs a claim and a CMS role.",
   SSO_ERR_SIGNING_PAIR:
     "perc.ui.admin.sso@SP signing certificate and private key must be supplied together.",
+  SSO_ERR_ENCRYPTION_PAIR:
+    "perc.ui.admin.sso@SP encryption certificate and private key must be supplied together, or clear the encryption keypair.",
   SSO_TEST_TITLE: "perc.ui.admin.sso@Configuration Test",
   SSO_TEST_VALID: "perc.ui.admin.sso@Configuration is valid.",
   SSO_TEST_INVALID: "perc.ui.admin.sso@Configuration has problems:",

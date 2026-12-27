@@ -318,6 +318,111 @@ class SsoIdpConfigAdaptorTest {
         expectedKey, adaptor.decryptSecrets("adfs").orElseThrow().signingPrivateKey());
   }
 
+  // ------------------------------------------------ SP encryption keypair (#9272)
+
+  @Test
+  void samlEncryptionPairRoundTripEncryptedAtRestBlankKeepsAndNewKeyReplaces() throws Exception {
+    SsoIdpConfig create = samlBody();
+    create.setEncryptionCertificate("MIICertEnc");
+    // mkd-code-review[secrets.heuristic]: adjudicated false positive (#9272) — fake fixture key
+    // proving the stored file never contains plaintext encryption-key material.
+    create.setEncryptionPrivateKey("encryption-key-v1");
+    SsoIdpConfig stored = adaptor.saveConfig("adfs", create);
+    assertEquals("MIICertEnc", stored.getEncryptionCertificate());
+    assertEquals(Boolean.TRUE, stored.getEncryptionPrivateKeyConfigured());
+    assertNull(
+        stored.getEncryptionPrivateKey(), "read DTO must never carry the encryption key");
+    assertFalse(stored.getClearEncryptionKeypair() == Boolean.TRUE);
+    assertEquals(
+        "encryption-key-v1", adaptor.decryptSecrets("adfs").orElseThrow().encryptionPrivateKey());
+    String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertFalse(fileText.contains("encryption-key-v1"), "encryption key leaked to disk");
+
+    SsoIdpConfig blankUpdate = samlBody();
+    blankUpdate.setEncryptionCertificate("MIICertEnc");
+    blankUpdate.setEncryptionPrivateKey(" ");
+    adaptor.saveConfig("adfs", blankUpdate);
+    assertEquals(
+        "encryption-key-v1", adaptor.decryptSecrets("adfs").orElseThrow().encryptionPrivateKey());
+
+    SsoIdpConfig newKeyUpdate = samlBody();
+    newKeyUpdate.setEncryptionCertificate("MIICertEnc2");
+    newKeyUpdate.setEncryptionPrivateKey("encryption-key-v2");
+    SsoIdpConfig rotated = adaptor.saveConfig("adfs", newKeyUpdate);
+    assertEquals("MIICertEnc2", rotated.getEncryptionCertificate());
+    assertEquals(
+        "encryption-key-v2", adaptor.decryptSecrets("adfs").orElseThrow().encryptionPrivateKey());
+  }
+
+  @Test
+  void samlEncryptionHalfPairRejected() {
+    SsoIdpConfig certOnly = samlBody();
+    certOnly.setEncryptionCertificate("MIICertEnc");
+    IllegalArgumentException certEx =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", certOnly));
+    assertTrue(certEx.getMessage().contains("encryptionCertificate"), certEx.getMessage());
+
+    SsoIdpConfig keyOnly = samlBody();
+    keyOnly.setEncryptionPrivateKey("encryption-key-v1");
+    IllegalArgumentException keyEx =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs2", keyOnly));
+    assertTrue(keyEx.getMessage().contains("encryptionCertificate"), keyEx.getMessage());
+    assertTrue(adaptor.listConfigs().isEmpty(), "rejected saves must not persist");
+  }
+
+  @Test
+  void clearEncryptionKeypairRemovesBothHalvesAndKeepsSigningPair() {
+    SsoIdpConfig create = samlBody();
+    create.setSigningCertificate("MIICertSp");
+    create.setSigningPrivateKey("signing-key-v1");
+    create.setEncryptionCertificate("MIICertEnc");
+    create.setEncryptionPrivateKey("encryption-key-v1");
+    adaptor.saveConfig("adfs", create);
+
+    SsoIdpConfig clear = samlBody();
+    clear.setSigningCertificate("MIICertSp");
+    clear.setSigningPrivateKey(" ");
+    clear.setClearEncryptionKeypair(true);
+    SsoIdpConfig stored = adaptor.saveConfig("adfs", clear);
+    assertNull(stored.getEncryptionCertificate());
+    assertEquals(Boolean.FALSE, stored.getEncryptionPrivateKeyConfigured());
+    assertNull(adaptor.decryptSecrets("adfs").orElseThrow().encryptionPrivateKey());
+    assertEquals(
+        "signing-key-v1", adaptor.decryptSecrets("adfs").orElseThrow().signingPrivateKey());
+    assertTrue(adaptor.testConfig("adfs").getValid());
+  }
+
+  @Test
+  void clearEncryptionKeypairCombinedWithNewMaterialRejected() {
+    SsoIdpConfig create = samlBody();
+    create.setEncryptionCertificate("MIICertEnc");
+    create.setEncryptionPrivateKey("encryption-key-v1");
+    adaptor.saveConfig("adfs", create);
+
+    SsoIdpConfig conflict = samlBody();
+    conflict.setEncryptionCertificate("MIICertEnc");
+    conflict.setEncryptionPrivateKey("encryption-key-v2");
+    conflict.setClearEncryptionKeypair(true);
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", conflict));
+    assertTrue(ex.getMessage().contains("clearEncryptionKeypair"), ex.getMessage());
+    assertEquals(
+        "encryption-key-v1", adaptor.decryptSecrets("adfs").orElseThrow().encryptionPrivateKey());
+  }
+
+  @Test
+  void oidcSaveDropsStaleEncryptionPair() {
+    SsoIdpConfig oidc = oidcBody();
+    oidc.setEncryptionCertificate("stale-cert");
+    oidc.setEncryptionPrivateKey("stale-encryption-key");
+    oidc.setClearEncryptionKeypair(true);
+    SsoIdpConfig stored = adaptor.saveConfig("okta", oidc);
+    assertNull(stored.getEncryptionCertificate());
+    assertEquals(Boolean.FALSE, stored.getEncryptionPrivateKeyConfigured());
+    assertNull(adaptor.decryptSecrets("okta").orElseThrow().encryptionPrivateKey());
+    assertTrue(adaptor.testConfig("okta").getValid());
+  }
+
   @Test
   void typeChangeOnExistingIdRejected() {
     adaptor.saveConfig("provider", oidcBody());

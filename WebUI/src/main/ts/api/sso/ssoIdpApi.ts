@@ -194,6 +194,9 @@ function mapConfig(raw: unknown): SsoIdpConfig | null {
     idpCertificates: mapCertificates(rec.idpCertificates),
     signingCertificate: asString(rec.signingCertificate),
     signingPrivateKeyConfigured: asBoolean(rec.signingPrivateKeyConfigured),
+    // SP encryption pair (#9272): certificate is public; the private key stays write-only.
+    encryptionCertificate: asString(rec.encryptionCertificate),
+    encryptionPrivateKeyConfigured: asBoolean(rec.encryptionPrivateKeyConfigured),
     claimRoleMappings: mapMapping(rec.claimRoleMappings),
   };
 }

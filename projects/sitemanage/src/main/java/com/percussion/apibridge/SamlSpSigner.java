@@ -331,7 +331,12 @@ final class SamlSpSigner {
     }
   }
 
-  private static PrivateKey parsePrivateKey(String raw) {
+  /**
+   * Parse a PKCS#8 (PEM/base64) or PKCS#1 RSA (PEM/base64) private key. Package-visible so the
+   * SP encryption-key resolver ({@code SamlAssertionDecryptor}, #9272) reuses the exact encodings
+   * the signer accepts instead of growing a second parser.
+   */
+  static PrivateKey parsePrivateKey(String raw) {
     String trimmed = raw.trim();
     boolean pkcs1Header = trimmed.contains(PKCS1_LABEL);
     boolean sec1Header = trimmed.contains(SEC1_LABEL);
