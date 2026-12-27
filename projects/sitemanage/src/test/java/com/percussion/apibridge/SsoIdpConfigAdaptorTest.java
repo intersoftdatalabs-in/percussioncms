@@ -35,6 +35,8 @@ import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoIdpConfigTestResult;
 import com.percussion.rest.sso.SsoJwksDiagnostics;
 import com.percussion.rest.sso.SsoLoginPolicy;
+import com.percussion.rest.sso.SsoOidcDiscoveryChange;
+import com.percussion.rest.sso.SsoOidcDiscoveryRefreshResult;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.rest.sso.SsoRoleSyncMode;
 import com.percussion.services.auth.sso.SsoSamlTestSupport;
@@ -702,6 +704,11 @@ class SsoIdpConfigAdaptorTest {
     assertEquals(
         403,
         assertThrows(WebApplicationException.class, () -> denied.testConfig("okta"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, () -> denied.refreshOidcDiscovery("okta"))
             .getResponse()
             .getStatus());
     assertTrue(adaptor.listConfigs().isEmpty(), "denied writes must not persist");
@@ -1666,6 +1673,267 @@ class SsoIdpConfigAdaptorTest {
             WebApplicationException.class,
             () -> denied.previewClaimMapping("okta", previewRequest(java.util.Map.of())));
     assertEquals(403, forbidden.getResponse().getStatus());
+  // ------------------------------- OIDC discovery auto-import / refresh (#9273)
+
+  private static final String DISCOVERY_JSON =
+      """
+      {
+        "issuer": "https://idp.example.com",
+        "authorization_endpoint": "https://idp.example.com/oauth2/authorize",
+        "token_endpoint": "https://idp.example.com/oauth2/token",
+        "jwks_uri": "https://idp.example.com/oauth2/jwks",
+        "userinfo_endpoint": "https://idp.example.com/oauth2/userinfo",
+        "end_session_endpoint": "https://idp.example.com/oauth2/logout",
+        "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"]
+      }
+      """;
+
+  private SsoIdpConfigAdaptor adaptorWithFetcher(
+      SsoLiveIdpProbe.Fetcher fetcher) {
+    return new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER, fetcher);
+  }
+
+  private SsoIdpConfigAdaptor adaptorWithDiscoveryBody(
+      String body, AtomicInteger fetches, int status) {
+    return adaptorWithFetcher(
+        (url, accept) -> {
+          if (fetches != null) {
+            fetches.incrementAndGet();
+          }
+          return new SsoLiveIdpProbe.FetchOutcome(
+              status, body == null ? null : body.getBytes(StandardCharsets.UTF_8));
+        });
+  }
+
+  @Test
+  void oidcDiscoveryRefreshPopulatesEndpointsAndReportsChanges() {
+    adaptor.saveConfig("okta", oidcBody());
+    AtomicInteger fetches = new AtomicInteger();
+    SsoIdpConfigAdaptor fetching = adaptorWithDiscoveryBody(DISCOVERY_JSON, fetches, 200);
+
+    SsoOidcDiscoveryRefreshResult result = fetching.refreshOidcDiscovery("okta");
+
+    assertEquals(Boolean.TRUE, result.getChanged());
+    assertEquals(1, fetches.get());
+    assertEquals("https://idp.example.com/oauth2/authorize", result.getConfig().getAuthorizationEndpoint());
+    assertEquals("https://idp.example.com/oauth2/token", result.getConfig().getTokenEndpoint());
+    assertEquals("https://idp.example.com/oauth2/jwks", result.getConfig().getJwksUri());
+    assertEquals("https://idp.example.com/oauth2/userinfo", result.getConfig().getUserInfoEndpoint());
+    assertEquals("https://idp.example.com/oauth2/logout", result.getConfig().getEndSessionEndpoint());
+    assertEquals("client_secret_post", result.getConfig().getTokenEndpointAuthMethod());
+    assertEquals(
+        java.util.Set.of(
+            "authorizationEndpoint",
+            "tokenEndpoint",
+            "jwksUri",
+            "userInfoEndpoint",
+            "endSessionEndpoint",
+            "tokenEndpointAuthMethod"),
+        result.getChanges().stream()
+            .map(SsoOidcDiscoveryChange::getField)
+            .collect(java.util.stream.Collectors.toSet()));
+    SsoOidcDiscoveryChange authChange =
+        result.getChanges().stream()
+            .filter(c -> "authorizationEndpoint".equals(c.getField()))
+            .findFirst()
+            .orElseThrow();
+    assertNull(authChange.getPreviousValue());
+    assertEquals("https://idp.example.com/oauth2/authorize", authChange.getNewValue());
+    assertFalse(result.getMessages().stream().anyMatch(m -> m.contains("plain-secret-value")));
+
+    // Persisted and idempotent on a second refresh.
+    SsoIdpConfig stored = adaptor.getConfig("okta");
+    assertEquals("https://idp.example.com/oauth2/authorize", stored.getAuthorizationEndpoint());
+    assertEquals("client_secret_post", stored.getTokenEndpointAuthMethod());
+
+    SsoOidcDiscoveryRefreshResult second = fetching.refreshOidcDiscovery("okta");
+    assertEquals(Boolean.FALSE, second.getChanged());
+    assertTrue(second.getChanges().isEmpty());
+    assertEquals(2, fetches.get());
+  }
+
+  @Test
+  void oidcDiscoveryRefreshRejectsUnsafeIssuerAndCrossOriginEndpointWithoutFetching() throws Exception {
+    adaptor.saveConfig("okta", oidcBody());
+    AtomicInteger fetches = new AtomicInteger();
+    SsoIdpConfigAdaptor fetching = adaptorWithDiscoveryBody(DISCOVERY_JSON, fetches, 200);
+
+    // Unsafe stored issuer (plain http, non-loopback) is rejected before any fetch.
+    Path file = registryFile.get();
+    String safeRegistry = Files.readString(file, StandardCharsets.UTF_8);
+    Files.writeString(
+        file,
+        safeRegistry.replace(
+            "\"issuer\":\"https://idp.example.com\"", "\"issuer\":\"http://idp.example.com\""),
+        StandardCharsets.UTF_8);
+    assertThrows(IllegalArgumentException.class, () -> fetching.refreshOidcDiscovery("okta"));
+    assertEquals(0, fetches.get(), "unsafe issuer must not be fetched");
+
+    // Embedded credentials in the stored issuer are likewise rejected.
+    Files.writeString(
+        file,
+        safeRegistry.replace(
+            "\"issuer\":\"https://idp.example.com\"",
+            "\"issuer\":\"https://user:pw@idp.example.com\""),
+        StandardCharsets.UTF_8);
+    assertThrows(IllegalArgumentException.class, () -> fetching.refreshOidcDiscovery("okta"));
+    assertEquals(0, fetches.get());
+
+    // Restore the safe issuer, then serve a cross-origin discovered endpoint: fail closed and
+    // leave the stored endpoints untouched.
+    Files.writeString(file, safeRegistry, StandardCharsets.UTF_8);
+    String crossOrigin =
+        DISCOVERY_JSON.replace(
+            "\"authorization_endpoint\": \"https://idp.example.com/oauth2/authorize\"",
+            "\"authorization_endpoint\": \"https://evil.example.com/oauth2/authorize\"");
+    SsoIdpConfigAdaptor crossOriginFetching =
+        adaptorWithDiscoveryBody(crossOrigin, fetches, 200);
+    WebApplicationException crossOriginEx =
+        assertThrows(
+            WebApplicationException.class, () -> crossOriginFetching.refreshOidcDiscovery("okta"));
+    assertEquals(502, crossOriginEx.getResponse().getStatus());
+    assertEquals(1, fetches.get());
+    assertNull(adaptor.getConfig("okta").getAuthorizationEndpoint());
+
+    // Plain-http discovered endpoint is unsafe even on the same host.
+    String plainHttpEndpoint =
+        DISCOVERY_JSON.replace(
+            "\"jwks_uri\": \"https://idp.example.com/oauth2/jwks\"",
+            "\"jwks_uri\": \"http://idp.example.com/oauth2/jwks\"");
+    WebApplicationException httpEx =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptorWithDiscoveryBody(plainHttpEndpoint, fetches, 200)
+                .refreshOidcDiscovery("okta"));
+    assertEquals(502, httpEx.getResponse().getStatus());
+    assertNull(adaptor.getConfig("okta").getJwksUri());
+  }
+
+  @Test
+  void oidcDiscoveryRefreshRejectsIssuerMismatchMalformedAndFailedFetches() {
+    adaptor.saveConfig("okta", oidcBody());
+
+    String mismatched =
+        DISCOVERY_JSON.replace(
+            "\"issuer\": \"https://idp.example.com\"",
+            "\"issuer\": \"https://other.example.com\"");
+    assertEquals(
+        502,
+        assertThrows(
+                WebApplicationException.class,
+                () -> adaptorWithDiscoveryBody(mismatched, null, 200).refreshOidcDiscovery("okta"))
+            .getResponse()
+            .getStatus());
+
+    assertEquals(
+        502,
+        assertThrows(
+                WebApplicationException.class,
+                () -> adaptorWithDiscoveryBody("not-json", null, 200).refreshOidcDiscovery("okta"))
+            .getResponse()
+            .getStatus());
+
+    String missingJwks =
+        DISCOVERY_JSON.replace(
+            "\"jwks_uri\": \"https://idp.example.com/oauth2/jwks\",\n", "");
+    assertEquals(
+        502,
+        assertThrows(
+                WebApplicationException.class,
+                () -> adaptorWithDiscoveryBody(missingJwks, null, 200).refreshOidcDiscovery("okta"))
+            .getResponse()
+            .getStatus());
+
+    assertEquals(
+        502,
+        assertThrows(
+                WebApplicationException.class,
+                () -> adaptorWithDiscoveryBody(DISCOVERY_JSON, null, 302).refreshOidcDiscovery("okta"))
+            .getResponse()
+            .getStatus());
+
+    SsoIdpConfigAdaptor unreachable =
+        adaptorWithFetcher(
+            (url, accept) -> {
+              throw new IOException("connection refused");
+            });
+    WebApplicationException ioEx =
+        assertThrows(
+            WebApplicationException.class, () -> unreachable.refreshOidcDiscovery("okta"));
+    assertEquals(502, ioEx.getResponse().getStatus());
+    assertTrue(
+        !ioEx.getMessage().contains("connection refused"),
+        "fetch failure message must not echo exception text");
+
+    // No stored endpoint was changed by any failed refresh.
+    SsoIdpConfig stored = adaptor.getConfig("okta");
+    assertNull(stored.getAuthorizationEndpoint());
+    assertNull(stored.getTokenEndpoint());
+    assertNull(stored.getJwksUri());
+    assertEquals("auto", stored.getTokenEndpointAuthMethod());
+  }
+
+  @Test
+  void oidcDiscoveryRefreshPreservesExplicitAuthMethodAndOptionalEndpoints() {
+    SsoIdpConfig explicit = oidcBody();
+    explicit.setTokenEndpointAuthMethod("client_secret_basic");
+    explicit.setUserInfoEndpoint("https://idp.example.com/custom/userinfo");
+    adaptor.saveConfig("okta", explicit);
+
+    String withoutOptional =
+        """
+        {
+          "issuer": "https://idp.example.com",
+          "authorization_endpoint": "https://idp.example.com/oauth2/authorize",
+          "token_endpoint": "https://idp.example.com/oauth2/token",
+          "jwks_uri": "https://idp.example.com/oauth2/jwks",
+          "token_endpoint_auth_methods_supported": ["client_secret_post"]
+        }
+        """;
+
+    SsoOidcDiscoveryRefreshResult result =
+        adaptorWithDiscoveryBody(withoutOptional, null, 200).refreshOidcDiscovery("okta");
+
+    // Explicit basic override wins over discovery; auto is the only value replaced.
+    assertEquals("client_secret_basic", result.getConfig().getTokenEndpointAuthMethod());
+    assertTrue(
+        result.getChanges().stream()
+            .noneMatch(c -> "tokenEndpointAuthMethod".equals(c.getField())));
+    // Absent optional endpoints keep the stored values.
+    assertEquals(
+        "https://idp.example.com/custom/userinfo", result.getConfig().getUserInfoEndpoint());
+    assertTrue(
+        result.getChanges().stream().noneMatch(c -> "userInfoEndpoint".equals(c.getField())));
+    assertNull(result.getConfig().getEndSessionEndpoint());
+
+    // Auto with a discovery document advertising no supported method keeps auto.
+    adaptor.saveConfig("azure", oidcBody());
+    String unsupported =
+        """
+        {
+          "issuer": "https://idp.example.com",
+          "authorization_endpoint": "https://idp.example.com/oauth2/authorize",
+          "token_endpoint": "https://idp.example.com/oauth2/token",
+          "jwks_uri": "https://idp.example.com/oauth2/jwks",
+          "token_endpoint_auth_methods_supported": ["private_key_jwt"]
+        }
+        """;
+    SsoOidcDiscoveryRefreshResult unsupportedResult =
+        adaptorWithDiscoveryBody(unsupported, null, 200).refreshOidcDiscovery("azure");
+    assertEquals("auto", unsupportedResult.getConfig().getTokenEndpointAuthMethod());
+    assertTrue(
+        unsupportedResult.getChanges().stream()
+            .noneMatch(c -> "tokenEndpointAuthMethod".equals(c.getField())));
+  }
+
+  @Test
+  void oidcDiscoveryRefreshRejectsSamlAndMissingProviders() {
+    adaptor.saveConfig("adfs", samlBody());
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.refreshOidcDiscovery("adfs"));
+    assertTrue(ex.getMessage().contains("OIDC"), ex.getMessage());
+    assertNull(adaptor.refreshOidcDiscovery("missing"));
   }
   @Test
   void roleSyncModeAuthoritativeRoundTripsForBothProtocols() throws Exception {

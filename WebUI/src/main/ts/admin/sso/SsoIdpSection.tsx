@@ -22,6 +22,7 @@ import {
   fetchSsoJwksDiagnostics,
   isSsoIdpForbiddenError,
   refreshSsoJwks,
+  refreshSsoOidcDiscovery,
   importSamlMetadata,
   previewSsoClaimMapping,
   refreshSamlMetadata,
@@ -39,6 +40,7 @@ import type {
   SsoIdpConfig,
   SsoIdpConfigTestResult,
   SsoJwksDiagnostics,
+  SsoOidcDiscoveryRefreshResult,
   SsoProviderType,
   SsoRoleSyncMode,
   SsoTokenEndpointAuthMethod,
@@ -133,6 +135,11 @@ export const SsoIdpSection: React.FC = () => {
     useState<SsoClaimMappingPreviewResult | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewBusy, setPreviewBusy] = useState<boolean>(false);
+  // OIDC discovery auto-import / refresh (#9273).
+  const [discoveryBusy, setDiscoveryBusy] = useState<boolean>(false);
+  const [discoveryResult, setDiscoveryResult] =
+    useState<SsoOidcDiscoveryRefreshResult | null>(null);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   // Monotonic editor-session sequence (cf. jwksRequestSeq below): bumping it on every
   // openCreate/openEdit/Cancel/save-close invalidates a metadata import/refresh that is
   // still in flight, so its late completion cannot reopen a cancelled editor or
@@ -193,6 +200,8 @@ export const SsoIdpSection: React.FC = () => {
     setMetadataXmlText("");
     setMetadataUrlText("");
     resetClaimPreview();
+    setDiscoveryResult(null);
+    setDiscoveryError(null);
     setFormErrors([]);
     setTestResult(null);
     setFormOpen(true);
@@ -217,6 +226,8 @@ export const SsoIdpSection: React.FC = () => {
     setMetadataXmlText("");
     setMetadataUrlText("");
     resetClaimPreview();
+    setDiscoveryResult(null);
+    setDiscoveryError(null);
     setFormErrors([]);
     setFormOpen(true);
   };
@@ -396,9 +407,11 @@ export const SsoIdpSection: React.FC = () => {
     setError(null);
     try {
       await saveSsoIdpConfig(payload);
-      // Closing this editor session invalidates any in-flight metadata completion.
+      // Closing this editor session invalidates any in-flight metadata/discovery completion.
       editorSeq.current += 1;
       setFormOpen(false);
+      setDiscoveryResult(null);
+      setDiscoveryError(null);
       setNotice(message(ADMIN_MSG.SSO_SAVED));
       await load();
     } catch (err) {
@@ -722,6 +735,56 @@ export const SsoIdpSection: React.FC = () => {
     }
   };
 
+  /**
+   * SSRF-safe OIDC discovery auto-import / refresh (#9273). The server fetches only the
+   * stored provider's issuer discovery document; on success the refreshed endpoints are
+   * applied to the form and the field-level diff is shown inline.
+   */
+  const onRefreshDiscovery = async (): Promise<void> => {
+    const targetId = editingId;
+    if (!targetId) {
+      return;
+    }
+    const seq = editorSeq.current;
+    setDiscoveryBusy(true);
+    setDiscoveryError(null);
+    setDiscoveryResult(null);
+    setError(null);
+    try {
+      const result = await refreshSsoOidcDiscovery(targetId);
+      await load();
+      if (editorSeq.current !== seq) {
+        return;
+      }
+      const updated = result.config;
+      if (updated) {
+        setForm((prev) => ({
+          ...prev,
+          authorizationEndpoint: updated.authorizationEndpoint,
+          tokenEndpoint: updated.tokenEndpoint,
+          tokenEndpointAuthMethod:
+            updated.tokenEndpointAuthMethod ?? prev.tokenEndpointAuthMethod,
+          jwksUri: updated.jwksUri,
+          userInfoEndpoint: updated.userInfoEndpoint,
+          endSessionEndpoint: updated.endSessionEndpoint,
+        }));
+      }
+      setDiscoveryResult(result);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setDiscoveryError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setDiscoveryBusy(false);
+    }
+  };
+
+
   const updateMapping = (index: number, patch: Partial<ClaimRoleMapping>): void => {
     setForm((prev) => ({
       ...prev,
@@ -774,6 +837,11 @@ export const SsoIdpSection: React.FC = () => {
   };
 
   const text = (value: string | undefined): string => value ?? "";
+  const hasDiscoveryEndpoints = Boolean(
+    cleanOptional(form.authorizationEndpoint) ||
+      cleanOptional(form.tokenEndpoint) ||
+      cleanOptional(form.jwksUri),
+  );
 
   if (forbidden) {
     return (
@@ -1162,6 +1230,64 @@ export const SsoIdpSection: React.FC = () => {
                 value={text(form.issuer)}
                 onChange={(e) => setForm({ ...form, issuer: e.target.value })}
               />
+              {editingId != null && (
+                <>
+                  <p data-testid="sso-idp-discovery-hint">
+                    {message(ADMIN_MSG.SSO_DISCOVERY_HINT)}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="sso-idp-discovery-refresh"
+                    disabled={discoveryBusy || !cleanOptional(form.issuer)}
+                    onClick={() => void onRefreshDiscovery()}
+                  >
+                    {discoveryBusy
+                      ? message(ADMIN_MSG.SSO_DISCOVERY_BUSY)
+                      : hasDiscoveryEndpoints
+                        ? message(ADMIN_MSG.SSO_DISCOVERY_REFRESH)
+                        : message(ADMIN_MSG.SSO_DISCOVERY_FETCH)}
+                  </button>
+                  {discoveryError && (
+                    <p role="alert" data-testid="sso-idp-discovery-error">
+                      {discoveryError}
+                    </p>
+                  )}
+                  {discoveryResult && (
+                    <div role="status" data-testid="sso-idp-discovery-result">
+                      <p data-testid="sso-idp-discovery-status">
+                        {discoveryResult.changed
+                          ? message(ADMIN_MSG.SSO_DISCOVERY_UPDATED, [
+                              discoveryResult.changes?.length ?? 0,
+                            ])
+                          : message(ADMIN_MSG.SSO_DISCOVERY_NO_CHANGES)}
+                      </p>
+                      {(discoveryResult.changes ?? []).length > 0 && (
+                        <ul data-testid="sso-idp-discovery-changes">
+                          {(discoveryResult.changes ?? []).map((change) => (
+                            <li
+                              key={change.field}
+                              data-testid={`sso-idp-discovery-change-${change.field}`}
+                            >
+                              {message(ADMIN_MSG.SSO_DISCOVERY_CHANGE_LINE, [
+                                change.field,
+                                change.previousValue ?? "-",
+                                change.newValue ?? "-",
+                              ])}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {(discoveryResult.messages ?? []).length > 0 && (
+                        <ul data-testid="sso-idp-discovery-messages">
+                          {(discoveryResult.messages ?? []).map((msg, i) => (
+                            <li key={i}>{msg}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
               <label htmlFor="sso-idp-client-id">{message(ADMIN_MSG.SSO_FORM_CLIENT_ID)}</label>
               <input
                 id="sso-idp-client-id"
@@ -1602,6 +1728,8 @@ export const SsoIdpSection: React.FC = () => {
               setFormOpen(false);
               setFormErrors([]);
               resetClaimPreview();
+              setDiscoveryResult(null);
+              setDiscoveryError(null);
             }}
           >
             {message(ADMIN_MSG.CANCEL)}

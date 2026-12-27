@@ -1245,6 +1245,13 @@ export const PATHS = {
   ssoIdpClaimMappingPreview(id: string) {
     return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/claim-mapping/preview`;
   },
+   * OIDC discovery auto-import / refresh for one provider (#9273, parent #8977).
+   * {@code POST} fetches the stored provider's issuer discovery document SSRF-safely and
+   * returns a field-level change summary.
+   */
+  ssoIdpDiscoveryRefresh(id: string) {
+    return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/discovery/refresh`;
+  },
   /**
    * Signed-in user's own SSO account links (#8981, parent #8977 Track A).
    * {@code /services/sso/account-links} — self-service list/unlink only.

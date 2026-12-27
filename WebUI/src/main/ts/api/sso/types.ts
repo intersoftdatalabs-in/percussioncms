@@ -162,6 +162,24 @@ export interface SsoClaimMappingPreviewResult {
   messages?: string[];
 }
 
+/** One field changed by an OIDC discovery refresh (#9273). */
+export interface SsoOidcDiscoveryChange {
+  field: string;
+  previousValue?: string;
+  newValue?: string;
+}
+
+/** Result of an OIDC discovery auto-import / refresh for one provider (#9273). */
+export interface SsoOidcDiscoveryRefreshResult {
+  id: string;
+  type?: SsoProviderType;
+  issuer?: string;
+  changed?: boolean;
+  changes?: SsoOidcDiscoveryChange[];
+  config?: SsoIdpConfig;
+  messages?: string[];
+}
+
 /** Cached OIDC JWKS diagnostics for one IdP (#9192; read-cache only, refresh is explicit). */
 export interface SsoJwksDiagnostics {
   id: string;

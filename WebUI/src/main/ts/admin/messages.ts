@@ -652,6 +652,15 @@ export const ADMIN_MSG = {
     "perc.ui.admin.sso@CMS role {0} is not a defined role",
   SSO_CLAIM_REASON_INCOMPLETE:
     "perc.ui.admin.sso@Every mapping needs a source claim and a CMS role",
+  /** OIDC discovery auto-import / refresh (#9273). */
+  SSO_DISCOVERY_HINT:
+    "perc.ui.admin.sso@Populate OIDC endpoints from the issuer discovery document.",
+  SSO_DISCOVERY_FETCH: "perc.ui.admin.sso@Fetch from discovery",
+  SSO_DISCOVERY_REFRESH: "perc.ui.admin.sso@Refresh discovery",
+  SSO_DISCOVERY_BUSY: "perc.ui.admin.sso@Fetching discovery...",
+  SSO_DISCOVERY_UPDATED: "perc.ui.admin.sso@Discovery updated {0} field(s).",
+  SSO_DISCOVERY_NO_CHANGES: "perc.ui.admin.sso@Discovery returned no changes.",
+  SSO_DISCOVERY_CHANGE_LINE: "perc.ui.admin.sso@{0}: {1} -> {2}",
 
   /** SCIM 2.0 provisioning panel (#9124, parent #8977) */
   SCIM_TITLE: "perc.ui.admin.scim@SCIM Provisioning",

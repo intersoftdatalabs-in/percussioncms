@@ -235,6 +235,49 @@ public class SsoIdpConfigsResourceTest {
   }
 
   @Test
+  public void refreshOidcDiscoveryDelegatesAndMissingIs404() {
+    SsoOidcDiscoveryRefreshResult expected = new SsoOidcDiscoveryRefreshResult();
+    expected.setId("okta");
+    expected.setType(SsoProviderType.OIDC);
+    expected.setChanged(true);
+    expected.setChanges(
+        List.of(
+            new SsoOidcDiscoveryChange(
+                "authorizationEndpoint", null, "https://idp.example.com/oauth2/authorize")));
+    when(adaptor.refreshOidcDiscovery(eq("okta"))).thenReturn(expected);
+    when(adaptor.refreshOidcDiscovery(eq("missing"))).thenReturn(null);
+
+    SsoOidcDiscoveryRefreshResult out = resource.refreshOidcDiscovery("okta");
+    assertEquals("okta", out.getId());
+    assertEquals(Boolean.TRUE, out.getChanged());
+    assertEquals(1, out.getChanges().size());
+    assertEquals(
+        "authorizationEndpoint", out.getChanges().get(0).getField());
+    verify(adaptor).refreshOidcDiscovery(eq("okta"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.refreshOidcDiscovery("missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void refreshOidcDiscoveryPreserves403AndNonOidc400() {
+    when(adaptor.refreshOidcDiscovery(eq("okta")))
+        .thenThrow(new WebApplicationException("Admin required", 403));
+    when(adaptor.refreshOidcDiscovery(eq("adfs")))
+        .thenThrow(
+            new IllegalArgumentException(
+                "OIDC discovery refresh is only available for OIDC providers"));
+
+    WebApplicationException forbidden =
+        assertThrows(WebApplicationException.class, () -> resource.refreshOidcDiscovery("okta"));
+    assertEquals(403, forbidden.getResponse().getStatus());
+    WebApplicationException badRequest =
+        assertThrows(WebApplicationException.class, () -> resource.refreshOidcDiscovery("adfs"));
+    assertEquals(400, badRequest.getResponse().getStatus());
+  }
+
+  @Test
   public void metadataImportDelegatesAndNullBodyIs400() {
     SsoSamlMetadataImportRequest body = new SsoSamlMetadataImportRequest();
     body.setMetadataXml("<md:EntityDescriptor/>");
