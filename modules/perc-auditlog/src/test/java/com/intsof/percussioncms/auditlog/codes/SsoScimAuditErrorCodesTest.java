@@ -61,7 +61,7 @@ class SsoScimAuditErrorCodesTest {
       assertTrue(code.qualifiedCode().startsWith("SCIM-"), code.name());
       assertEquals(3, countPlaceholders(code.logMessageTemplate()), code.name());
     }
-    assertEquals(10, ScimAuditErrorCodes.values().length);
+    assertEquals(11, ScimAuditErrorCodes.values().length);
   }
 
   @Test
@@ -87,6 +87,13 @@ class SsoScimAuditErrorCodesTest {
     assertEquals(AuditEventType.ROLE_ASSIGN, SsoAuditErrorCodes.ROLE_SYNCED.eventType());
     assertEquals(
         AuditEventType.CONFIG_CHANGE, ScimAuditErrorCodes.TOKEN_GENERATED.eventType());
+    assertEquals(
+        AuditEventType.CONFIG_CHANGE, ScimAuditErrorCodes.TOKEN_REVOKED.eventType());
+    assertEquals(
+        AuditEventType.CONFIG_CHANGE, ScimAuditErrorCodes.PREVIOUS_TOKEN_REVOKED.eventType());
+    assertEquals(3005, ScimAuditErrorCodes.PREVIOUS_TOKEN_REVOKED.numericCode());
+    assertEquals(
+        "SCIM-3005", ScimAuditErrorCodes.PREVIOUS_TOKEN_REVOKED.qualifiedCode());
     assertEquals(AuditEventType.USER_CREATE, ScimAuditErrorCodes.USER_CREATED.eventType());
     assertEquals(AuditEventType.USER_DELETE, ScimAuditErrorCodes.USER_DELETED.eventType());
     assertEquals(AuditEventType.ROLE_ASSIGN, ScimAuditErrorCodes.GROUP_UPDATED.eventType());

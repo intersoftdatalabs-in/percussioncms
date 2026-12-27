@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.intsof.percussioncms.auditlog.AuditModule;
@@ -30,6 +31,7 @@ import com.percussion.rest.sso.ClaimRoleMapping;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoLoginPolicy;
 import com.percussion.rest.sso.SsoProviderType;
+import jakarta.ws.rs.WebApplicationException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Base64;
@@ -223,5 +225,46 @@ class SsoScimAuditLoggingTest {
     for (AuditRecord record : auditRepo.findAll()) {
       assertEquals(AuditModule.SCIM, record.code().module());
     }
+  }
+
+  @Test
+  void scimPreviousTokenRevocationEmitsDedicatedRedactedEvent() {
+    AtomicReference<Path> scimRegistry = new AtomicReference<>(tempDir.resolve("scim.json"));
+    AtomicBoolean admin = new AtomicBoolean(true);
+    ScimAdminAdaptor scimAdmin = new ScimAdminAdaptor(scimRegistry::get, admin::get);
+
+    ScimTokenResult first = scimAdmin.generateToken();
+    ScimTokenResult second = scimAdmin.generateToken(null, 60);
+
+    // A non-admin attempt is rejected before any structured audit event is emitted (#9285).
+    admin.set(false);
+    assertThrows(WebApplicationException.class, scimAdmin::revokePreviousToken);
+    assertTrue(recordsWithCode("SCIM-3005").isEmpty(), "forbidden attempt emits no event");
+
+    admin.set(true);
+    scimAdmin.revokePreviousToken();
+
+    List<AuditRecord> revoked = recordsWithCode("SCIM-3005");
+    assertEquals(1, revoked.size());
+    assertEquals("scim", revoked.get(0).target().orElseThrow());
+    assertEquals(AuditModule.SCIM, revoked.get(0).code().module());
+    assertTrue(
+        revoked.get(0).attributes().get("detail").contains("previousTokenPresent=true"));
+    assertTrue(
+        recordsWithCode("SCIM-3004").isEmpty(),
+        "previous-token revocation must not be reported as full token revocation");
+
+    // Repeating the admin action still audits it, now recording that no previous token remained.
+    scimAdmin.revokePreviousToken();
+    assertEquals(2, recordsWithCode("SCIM-3005").size());
+    assertTrue(
+        recordsWithCode("SCIM-3005").stream()
+            .anyMatch(
+                r -> r.attributes().get("detail").contains("previousTokenPresent=false")));
+
+    assertNoRecordContains(first.getToken());
+    assertNoRecordContains(second.getToken());
+    assertNoRecordContains(ScimConfigStore.sha256Hex(first.getToken()));
+    assertNoRecordContains(ScimConfigStore.sha256Hex(second.getToken()));
   }
 }
