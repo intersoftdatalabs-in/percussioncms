@@ -1451,6 +1451,26 @@ describe("SsoIdpSection", () => {
     expect(screen.queryByTestId("sso-idp-discovery-result")).toBeNull();
   });
 
+  it("treats issuer paths as case-sensitive when gating discovery (#9273 Codex P2)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      { ...sampleConfig(), issuer: "https://idp.example.com/realms/Team" },
+    ]);
+    vi.mocked(api.refreshSsoOidcDiscovery).mockClear();
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://idp.example.com/realms/team" },
+    });
+
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+
+    const error = await screen.findByTestId("sso-idp-discovery-error");
+    expect(error.textContent).toContain(
+      "Save issuer changes before fetching discovery.",
+    );
+    expect(api.refreshSsoOidcDiscovery).not.toHaveBeenCalled();
+  });
+
   it("does not merge discovery endpoints when the issuer changes mid-request (#9273 Codex P2)", async () => {
     let resolveDiscovery!: (
       value: Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>,

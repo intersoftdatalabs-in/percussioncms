@@ -1155,6 +1155,43 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return out;
   }
 
+  /**
+   * Issuer identity comparison: scheme, host, and effective port are case-insensitive, but the
+   * path/query are case-sensitive (URL paths such as {@code /realms/Team} and {@code /realms/team}
+   * identify different issuers). Trailing slashes are ignored.
+   */
+  private static boolean issuersMatch(String first, String second) {
+    String left = stripTrailingSlash(first == null ? "" : first.trim());
+    String right = stripTrailingSlash(second == null ? "" : second.trim());
+    if (left.isEmpty() || right.isEmpty()) {
+      return false;
+    }
+    if (left.equals(right)) {
+      return true;
+    }
+    try {
+      URI a = new URI(left);
+      URI b = new URI(right);
+      if (a.getScheme() == null
+          || b.getScheme() == null
+          || a.getHost() == null
+          || b.getHost() == null) {
+        return false;
+      }
+      return a.getScheme().equalsIgnoreCase(b.getScheme())
+          && a.getHost().equalsIgnoreCase(b.getHost())
+          && effectivePort(a) == effectivePort(b)
+          && equalOrNull(a.getRawPath(), b.getRawPath())
+          && equalOrNull(a.getRawQuery(), b.getRawQuery());
+    } catch (URISyntaxException e) {
+      return false;
+    }
+  }
+
+  private static boolean equalOrNull(String a, String b) {
+    return a == null ? b == null : a.equals(b);
+  }
+
   private static boolean isSameOriginUrl(String candidate, String issuer) {
     try {
       URI a = new URI(candidate.trim());
@@ -1246,8 +1283,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       // the stored issuer while the fetch was in flight, applying them would leave a provider
       // whose endpoints are outside the current issuer origin (rejected by login). Fail closed.
       String latestIssuer = StringUtils.trimToNull(latest.issuer());
-      if (latestIssuer == null
-          || !stripTrailingSlash(latestIssuer).equalsIgnoreCase(normalizedIssuer)) {
+      if (latestIssuer == null || !issuersMatch(latestIssuer, normalizedIssuer)) {
         throw new WebApplicationException(
             "Identity provider issuer changed during the discovery refresh; refresh again",
             Response.Status.CONFLICT);
@@ -1379,8 +1415,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           Response.Status.BAD_GATEWAY);
     }
     String discoveredIssuer = StringUtils.trimToNull(textOrNull(discovery, "issuer"));
-    if (discoveredIssuer == null
-        || !stripTrailingSlash(discoveredIssuer).equalsIgnoreCase(normalizedIssuer)) {
+    if (discoveredIssuer == null || !issuersMatch(discoveredIssuer, normalizedIssuer)) {
       throw new WebApplicationException(
           "OIDC discovery issuer does not match the configured issuer at " + label,
           Response.Status.BAD_GATEWAY);

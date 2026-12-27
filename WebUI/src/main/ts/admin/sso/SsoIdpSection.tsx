@@ -72,13 +72,25 @@ function isSafeServiceUrl(value: string): boolean {
   }
 }
 
-/** Compare issuer URLs ignoring trailing slashes and case (mirrors the server comparison). */
+/**
+ * Compare issuer URLs ignoring trailing slashes and scheme/host case, while preserving path case
+ * (URL paths such as /realms/Team vs /realms/team identify different issuers; mirrors the
+ * server comparison).
+ */
 function normalizeIssuer(value: string | undefined): string {
   let out = (value ?? "").trim();
   while (out.endsWith("/")) {
     out = out.slice(0, -1);
   }
-  return out.toLowerCase();
+  if (!out) {
+    return "";
+  }
+  try {
+    const url = new URL(out);
+    return `${url.protocol.toLowerCase()}//${url.host.toLowerCase()}${url.pathname}${url.search}`;
+  } catch {
+    return out;
+  }
 }
 
 function blankForm(type: SsoProviderType = "OIDC"): SsoIdpConfig {

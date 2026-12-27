@@ -1825,6 +1825,25 @@ class SsoIdpConfigAdaptorTest {
             .getResponse()
             .getStatus());
 
+    // Case-distinct issuer path is a different issuer (URL paths are case-sensitive).
+    SsoIdpConfig team = oidcBody();
+    team.setIssuer("https://idp.example.com/realms/Team");
+    adaptor.saveConfig("team", team);
+    String caseDistinctIssuer =
+        DISCOVERY_JSON.replace(
+            "\"issuer\": \"https://idp.example.com\"",
+            "\"issuer\": \"https://idp.example.com/realms/team\"");
+    assertEquals(
+        502,
+        assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptorWithDiscoveryBody(caseDistinctIssuer, null, 200)
+                        .refreshOidcDiscovery("team"))
+            .getResponse()
+            .getStatus());
+    assertNull(adaptor.getConfig("team").getAuthorizationEndpoint());
+
     assertEquals(
         502,
         assertThrows(
@@ -1928,11 +1947,17 @@ class SsoIdpConfigAdaptorTest {
 
   @Test
   void oidcDiscoveryRefreshRejectsStoredIssuerChangedDuringFetch() throws Exception {
-    adaptor.saveConfig("okta", oidcBody());
+    SsoIdpConfig initial = oidcBody();
+    initial.setIssuer("https://idp.example.com/realms/Team");
+    adaptor.saveConfig("okta", initial);
     // Simulate a concurrent save changing the stored issuer while discovery is in flight:
-    // the fetcher rewrites the registry (with a still-valid issuer) before returning the
-    // discovery document resolved for the old issuer.
+    // the fetcher rewrites the registry to a case-distinct issuer path (URL paths are
+    // case-sensitive) before returning the discovery document for the old issuer.
     AtomicInteger fetches = new AtomicInteger();
+    String discoveryForTeam =
+        DISCOVERY_JSON.replace(
+            "\"issuer\": \"https://idp.example.com\"",
+            "\"issuer\": \"https://idp.example.com/realms/Team\"");
     SsoIdpConfigAdaptor racing =
         adaptorWithFetcher(
             (url, accept) -> {
@@ -1943,14 +1968,14 @@ class SsoIdpConfigAdaptorTest {
                 Files.writeString(
                     file,
                     current.replace(
-                        "\"issuer\":\"https://idp.example.com\"",
-                        "\"issuer\":\"https://idp2.example.com\""),
+                        "\"issuer\":\"https://idp.example.com/realms/Team\"",
+                        "\"issuer\":\"https://idp.example.com/realms/team\""),
                     StandardCharsets.UTF_8);
               } catch (IOException e) {
                 throw new IllegalStateException(e);
               }
               return new SsoLiveIdpProbe.FetchOutcome(
-                  200, DISCOVERY_JSON.getBytes(StandardCharsets.UTF_8));
+                  200, discoveryForTeam.getBytes(StandardCharsets.UTF_8));
             });
 
     WebApplicationException conflict =
@@ -1958,7 +1983,7 @@ class SsoIdpConfigAdaptorTest {
     assertEquals(409, conflict.getResponse().getStatus());
     assertEquals(1, fetches.get(), "discovery fetch should have run");
     SsoIdpConfig stored = adaptor.getConfig("okta");
-    assertEquals("https://idp2.example.com", stored.getIssuer());
+    assertEquals("https://idp.example.com/realms/team", stored.getIssuer());
     assertNull(stored.getAuthorizationEndpoint());
     assertNull(stored.getTokenEndpoint());
     assertNull(stored.getJwksUri());
