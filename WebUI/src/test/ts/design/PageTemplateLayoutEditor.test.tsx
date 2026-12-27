@@ -1214,7 +1214,6 @@ describe("PageTemplateLayoutEditor drag-and-drop, palette & drawer (#8964)", () 
     expect(spanSelect.value).toBe("12");
   });
 
-<<<<<<< HEAD
   it("reorders via Alt+ArrowDown and ignores modified split chords (#9308)", async () => {
     await openEditor();
     const content = () => screen.getByTestId("design-layout-region-1");
