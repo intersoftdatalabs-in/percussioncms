@@ -27,9 +27,11 @@ import java.util.List;
  * Persistent identity-provider configuration (#8978, parent #8977 Track A).
  *
  * <p>One record configures one OIDC or SAML 2.0 provider. Secret fields ({@code clientSecret},
- * {@code signingPrivateKey}) are <strong>write-only</strong>: accepted on PUT, encrypted at rest
- * by the sitemanage adaptor, and never serialized on read — responses carry only the {@code
- * *Configured} flags. On update, an absent/blank secret keeps the stored value.
+ * {@code signingPrivateKey}, {@code encryptionPrivateKey}) are <strong>write-only</strong>:
+ * accepted on PUT, encrypted at rest by the sitemanage adaptor, and never serialized on read —
+ * responses carry only the {@code *Configured} flags. On update, an absent/blank secret keeps the
+ * stored value; the SP encryption keypair is removed only by an explicit {@code
+ * clearEncryptionKeypair} request (#9272), never by blanking a field.
  */
 @XmlRootElement(name = "SsoIdpConfig")
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -90,6 +92,25 @@ public class SsoIdpConfig {
   private String signingPrivateKey;
 
   private Boolean signingPrivateKeyConfigured;
+
+  // SAML SP encryption keypair (#9272): optional; when configured, the certificate is published
+  // in SP metadata as an encryption KeyDescriptor and the private key decrypts encrypted
+  // assertions. Independent of the signing pair (either, both, or neither may be configured).
+  private String encryptionCertificate;
+
+  @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+  private String encryptionPrivateKey;
+
+  private Boolean encryptionPrivateKeyConfigured;
+
+  /**
+   * Write-only instruction (#9272): {@code true} on a save removes the stored SP encryption
+   * certificate and private key together. Blank/absent keeps the stored pair (the standing
+   * secret rule above), so clearing is always explicit. Never persisted and never echoed on
+   * read.
+   */
+  @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+  private Boolean clearEncryptionKeypair;
 
   private List<ClaimRoleMapping> claimRoleMappings = new ArrayList<>();
 
@@ -407,6 +428,53 @@ public class SsoIdpConfig {
 
   public void setSigningPrivateKeyConfigured(Boolean signingPrivateKeyConfigured) {
     this.signingPrivateKeyConfigured = signingPrivateKeyConfigured;
+  }
+
+  @Schema(
+      description =
+          "SP encryption certificate presented to the IdP for encrypted assertions (public;"
+              + " published in SP metadata as an encryption KeyDescriptor)")
+  public String getEncryptionCertificate() {
+    return encryptionCertificate;
+  }
+
+  public void setEncryptionCertificate(String encryptionCertificate) {
+    this.encryptionCertificate = encryptionCertificate;
+  }
+
+  @Schema(
+      description =
+          "SP encryption private key (RSA). Write-only: encrypted at rest, never returned."
+              + " Blank on update keeps the stored key; use clearEncryptionKeypair to remove"
+              + " the pair.")
+  public String getEncryptionPrivateKey() {
+    return encryptionPrivateKey;
+  }
+
+  public void setEncryptionPrivateKey(String encryptionPrivateKey) {
+    this.encryptionPrivateKey = encryptionPrivateKey;
+  }
+
+  @Schema(description = "True when an encryption private key is stored (read-only flag)")
+  public Boolean getEncryptionPrivateKeyConfigured() {
+    return encryptionPrivateKeyConfigured;
+  }
+
+  public void setEncryptionPrivateKeyConfigured(Boolean encryptionPrivateKeyConfigured) {
+    this.encryptionPrivateKeyConfigured = encryptionPrivateKeyConfigured;
+  }
+
+  @Schema(
+      description =
+          "Write-only clear instruction: true removes the stored SP encryption certificate and"
+              + " private key together. Cannot be combined with new encryption keypair material;"
+              + " never persisted and never returned on read.")
+  public Boolean getClearEncryptionKeypair() {
+    return clearEncryptionKeypair;
+  }
+
+  public void setClearEncryptionKeypair(Boolean clearEncryptionKeypair) {
+    this.clearEncryptionKeypair = clearEncryptionKeypair;
   }
 
   @Schema(description = "Claim/attribute-to-CMS-role mappings evaluated at SSO sign-in")

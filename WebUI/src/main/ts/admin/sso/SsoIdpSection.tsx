@@ -176,6 +176,8 @@ export const SsoIdpSection: React.FC = () => {
       // Secrets are never prefilled: blank keeps the stored value on save.
       clientSecret: undefined,
       signingPrivateKey: undefined,
+      encryptionPrivateKey: undefined,
+      clearEncryptionKeypair: undefined,
       claimRoleMappings:
         config.claimRoleMappings && config.claimRoleMappings.length > 0
           ? config.claimRoleMappings.map((m) => ({ ...m }))
@@ -228,6 +230,20 @@ export const SsoIdpSection: React.FC = () => {
       if (certPresent !== keyPresent) {
         errors.push(message(ADMIN_MSG.SSO_ERR_SIGNING_PAIR));
       }
+      // SP encryption pair (#9272): optional, but all-or-nothing like signing — unless the
+      // admin explicitly clears the stored pair, which removes both halves on save.
+      const encryptionClear = Boolean(form.clearEncryptionKeypair);
+      const encryptionCertPresent = Boolean(
+        cleanOptional(form.encryptionCertificate),
+      );
+      const encryptionKeyPresent =
+        Boolean(cleanOptional(form.encryptionPrivateKey)) ||
+        Boolean(form.encryptionPrivateKeyConfigured);
+      if (!encryptionClear && encryptionCertPresent !== encryptionKeyPresent) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_ENCRYPTION_PAIR));
+      }
+      // With Clear ticked, typed cert/key values stay in form state (so unticking restores
+      // them) but are never submitted — payload construction defers the actual clearing.
     }
     // SLO is a SAML-only field: a stale hidden value must not block an OIDC save.
     if (form.type === "SAML") {
@@ -320,6 +336,23 @@ export const SsoIdpSection: React.FC = () => {
         : form.signingPrivateKey && form.signingPrivateKey.trim()
           ? form.signingPrivateKey
           : undefined,
+      // SP encryption pair (#9272): submitted only for SAML; an explicit clear sends the
+      // clear instruction alone (no cert/key material) so the server removes the stored pair.
+      encryptionCertificate:
+        isOidc || form.clearEncryptionKeypair
+          ? undefined
+          : cleanOptional(form.encryptionCertificate),
+      encryptionPrivateKeyConfigured: isOidc
+        ? undefined
+        : form.encryptionPrivateKeyConfigured,
+      encryptionPrivateKey:
+        isOidc || form.clearEncryptionKeypair
+          ? undefined
+          : form.encryptionPrivateKey && form.encryptionPrivateKey.trim()
+            ? form.encryptionPrivateKey
+            : undefined,
+      clearEncryptionKeypair:
+        !isOidc && form.clearEncryptionKeypair ? true : undefined,
       claimRoleMappings: mappings,
     };
     setSaving(true);
@@ -575,6 +608,10 @@ export const SsoIdpSection: React.FC = () => {
             signingCertificate: undefined,
             signingPrivateKey: undefined,
             signingPrivateKeyConfigured: undefined,
+            encryptionCertificate: undefined,
+            encryptionPrivateKey: undefined,
+            encryptionPrivateKeyConfigured: undefined,
+            clearEncryptionKeypair: undefined,
           }
         : {
             issuer: undefined,
@@ -1064,6 +1101,54 @@ export const SsoIdpSection: React.FC = () => {
                 <p data-testid="sso-idp-signing-key-keep">
                   {message(ADMIN_MSG.SSO_FORM_SIGNING_KEY_KEEP)}
                 </p>
+              )}
+              <label htmlFor="sso-idp-encryption-cert">
+                {message(ADMIN_MSG.SSO_FORM_ENCRYPTION_CERT)}
+              </label>
+              <textarea
+                id="sso-idp-encryption-cert"
+                data-testid="sso-idp-encryption-cert"
+                disabled={Boolean(form.clearEncryptionKeypair)}
+                value={text(form.encryptionCertificate)}
+                onChange={(e) =>
+                  setForm({ ...form, encryptionCertificate: e.target.value })
+                }
+              />
+              <label htmlFor="sso-idp-encryption-key">
+                {message(ADMIN_MSG.SSO_FORM_ENCRYPTION_KEY)}
+              </label>
+              <textarea
+                id="sso-idp-encryption-key"
+                data-testid="sso-idp-encryption-key"
+                autoComplete="off"
+                disabled={Boolean(form.clearEncryptionKeypair)}
+                value={text(form.encryptionPrivateKey)}
+                onChange={(e) =>
+                  setForm({ ...form, encryptionPrivateKey: e.target.value })
+                }
+              />
+              {editingId != null &&
+                form.encryptionPrivateKeyConfigured &&
+                !form.clearEncryptionKeypair && (
+                  <p data-testid="sso-idp-encryption-key-keep">
+                    {message(ADMIN_MSG.SSO_FORM_ENCRYPTION_KEY_KEEP)}
+                  </p>
+                )}
+              {editingId != null && form.encryptionPrivateKeyConfigured && (
+                <label>
+                  <input
+                    type="checkbox"
+                    data-testid="sso-idp-encryption-clear"
+                    checked={Boolean(form.clearEncryptionKeypair)}
+                    onChange={(e) => {
+                      // Do NOT blank the fields here (Codex P2, #9272): unchecking must
+                      // restore the administrator's cert/key exactly. The inputs are
+                      // disabled while ticked and payload construction omits them.
+                      setForm({ ...form, clearEncryptionKeypair: e.target.checked });
+                    }}
+                  />{" "}
+                  {message(ADMIN_MSG.SSO_FORM_ENCRYPTION_CLEAR)}
+                </label>
               )}
               <span>{message(ADMIN_MSG.SSO_FORM_IDP_CERTS_ADD)}</span>
               {(form.idpCertificates ?? []).map((entry, index) => (

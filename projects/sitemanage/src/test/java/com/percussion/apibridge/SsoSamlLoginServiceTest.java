@@ -243,6 +243,258 @@ class SsoSamlLoginServiceTest {
             .getLength());
   }
 
+  // ------------------------------------------------ encrypted assertions (#9272)
+
+  private KeyMaterial configureEncryptionProvider(String provider) throws Exception {
+    KeyMaterial spEncryption = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body =
+        samlBody(
+            true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    body.setEncryptionCertificate(spEncryption.certificatePem());
+    body.setEncryptionPrivateKey(spEncryption.privateKeyPkcs8Pem());
+    adaptor.saveConfig(provider, body);
+    return spEncryption;
+  }
+
+  private ResponseSpec validSpecFor(String provider) {
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.destination = BASE_URL + "/auth/saml/" + provider + "/acs";
+    spec.recipient = spec.destination;
+    spec.audience = BASE_URL + "/auth/saml/" + provider;
+    return spec;
+  }
+
+  private PSSsoSamlLoginState pendingFor(String provider) {
+    return new PSSsoSamlLoginState(
+        provider, REQUEST_ID, RELAY_STATE, "/cm/app/", "en-us", NOW.toEpochMilli());
+  }
+
+  @Test
+  void encryptedAssertionRoundTripsWithGcmAndRsaOaep() throws Exception {
+    KeyMaterial spEncryption = configureEncryptionProvider("corp-enc");
+    SignedResponse signed = sign(validSpecFor("corp-enc"));
+    SignedResponse encrypted = SsoSamlTestSupport.encryptAssertion(signed, spEncryption);
+    assertTrue(encrypted.xml.contains("EncryptedAssertion"));
+    assertFalse(encrypted.xml.contains("alice@example.com"), "assertion must be ciphertext");
+
+    PSSsoSamlLoginResult result =
+        service.completeLogin("corp-enc", encrypted.base64, pendingFor("corp-enc"), BASE_URL);
+    assertEquals("alice", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+  }
+
+  @Test
+  void encryptedAssertionRoundTripsWithCbcAndRsaOaep() throws Exception {
+    // CBC data encryption with XML-Enc 1.1 RSA-OAEP (explicit SHA-256 digest + mgf1sha256):
+    // legacy rsa-oaep-mgf1p without an MGF element resolves to MGF1-SHA1 per spec and is
+    // rejected by the allowlist (see encryptedAssertionOmittedOaepParametersResolveToSha1Defaults).
+    KeyMaterial spEncryption = configureEncryptionProvider("corp-enc-cbc");
+    SignedResponse signed = sign(validSpecFor("corp-enc-cbc"));
+    SignedResponse encrypted =
+        SsoSamlTestSupport.encryptAssertion(
+            signed,
+            spEncryption,
+            "http://www.w3.org/2001/04/xmlenc#aes256-cbc",
+            "http://www.w3.org/2009/xmlenc11#rsa-oaep");
+
+    PSSsoSamlLoginResult result =
+        service.completeLogin("corp-enc-cbc", encrypted.base64, pendingFor("corp-enc-cbc"), BASE_URL);
+    assertEquals("alice", result.userName());
+  }
+
+  @Test
+  void encryptedAssertionWithSiblingEncryptedKeyRoundTrips() throws Exception {
+    // Codex P2 (#9272): EncryptedKey beside EncryptedData (EncryptedElementType placement).
+    KeyMaterial spEncryption = configureEncryptionProvider("corp-enc-sibling");
+    SignedResponse encrypted =
+        SsoSamlTestSupport.encryptAssertionSiblingKey(
+            sign(validSpecFor("corp-enc-sibling")), spEncryption);
+
+    PSSsoSamlLoginResult result =
+        service.completeLogin(
+            "corp-enc-sibling", encrypted.base64, pendingFor("corp-enc-sibling"), BASE_URL);
+    assertEquals("alice", result.userName());
+  }
+
+  @Test
+  void encryptedAssertionWithOnlyResponseSignatureValidatesOverEncryptedForm() throws Exception {
+    KeyMaterial spEncryption = configureEncryptionProvider("corp-enc-resp");
+    SignedResponse encrypted =
+        SsoSamlTestSupport.encryptUnsignedAssertionAndSignResponse(
+            validSpecFor("corp-enc-resp"), key, spEncryption);
+
+    PSSsoSamlLoginResult result =
+        service.completeLogin("corp-enc-resp", encrypted.base64, pendingFor("corp-enc-resp"), BASE_URL);
+    assertEquals("alice", result.userName());
+  }
+
+  @Test
+  void encryptedAssertionWithWrongSpKeyIsRejected() throws Exception {
+    configureEncryptionProvider("corp-enc");
+    KeyMaterial otherSp = SsoSamlTestSupport.newKeyMaterial();
+    SignedResponse encrypted =
+        SsoSamlTestSupport.encryptAssertion(sign(validSpecFor("corp-enc")), otherSp);
+
+    PSSsoSamlException ex =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    "corp-enc", encrypted.base64, pendingFor("corp-enc"), BASE_URL));
+    assertEquals(ErrorCode.INVALID_RESPONSE, ex.getErrorCode());
+    assertTrue(ex.getMessage().contains("could not be decrypted"), ex.getMessage());
+  }
+
+  @Test
+  void encryptedAssertionWithoutConfiguredEncryptionPairIsConfigError() throws Exception {
+    KeyMaterial spEncryption = SsoSamlTestSupport.newKeyMaterial();
+    SignedResponse encrypted =
+        SsoSamlTestSupport.encryptAssertion(sign(validSpec(REQUEST_ID)), spEncryption);
+
+    PSSsoSamlException ex =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    PROVIDER, encrypted.base64, pending(NOW.toEpochMilli()), BASE_URL));
+    assertEquals(ErrorCode.CONFIG_ERROR, ex.getErrorCode());
+  }
+
+  @Test
+  void encryptedAssertionDisallowedAlgorithmsAreRejectedClearly() throws Exception {
+    KeyMaterial spEncryption = configureEncryptionProvider("corp-enc-alg");
+    SignedResponse encrypted =
+        SsoSamlTestSupport.encryptAssertion(sign(validSpecFor("corp-enc-alg")), spEncryption);
+
+    String weakData =
+        encrypted.xml.replace(
+            "http://www.w3.org/2009/xmlenc11#aes256-gcm",
+            "http://www.w3.org/2001/04/xmlenc#tripledes-cbc");
+    PSSsoSamlException dataEx =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    "corp-enc-alg",
+                    SsoSamlTestSupport.base64(weakData),
+                    pendingFor("corp-enc-alg"),
+                    BASE_URL));
+    assertEquals(ErrorCode.INVALID_RESPONSE, dataEx.getErrorCode());
+    assertTrue(dataEx.getMessage().contains("data algorithm is not allowed"), dataEx.getMessage());
+
+    String weakTransport =
+        encrypted.xml.replace(
+            "http://www.w3.org/2009/xmlenc11#rsa-oaep",
+            "http://www.w3.org/2001/04/xmlenc#rsa-1_5");
+    PSSsoSamlException transportEx =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    "corp-enc-alg",
+                    SsoSamlTestSupport.base64(weakTransport),
+                    pendingFor("corp-enc-alg"),
+                    BASE_URL));
+    assertEquals(ErrorCode.INVALID_RESPONSE, transportEx.getErrorCode());
+    assertTrue(
+        transportEx.getMessage().contains("key transport algorithm is not allowed"),
+        transportEx.getMessage());
+  }
+
+  @Test
+  void encryptedAssertionUnsupportedEncryptedDataTypeIsRejected() throws Exception {
+    // Erlang BLOCK (#9272 follow-up): XML Encryption defines Type on EncryptedData. The
+    // decryptor previously read it from the EncryptedAssertion wrapper, so the allowlist
+    // never fired and an unsupported EncryptedData Type was accepted. A well-formed,
+    // otherwise-valid encrypted assertion carrying an unsupported Type must be rejected
+    // before decryption (on the old code this login succeeded).
+    KeyMaterial spEncryption = configureEncryptionProvider("corp-enc-type");
+    SignedResponse encrypted =
+        SsoSamlTestSupport.encryptAssertion(sign(validSpecFor("corp-enc-type")), spEncryption);
+    assertTrue(
+        encrypted.xml.contains("Type=\"http://www.w3.org/2001/04/xmlenc#Element\""),
+        "fixture must carry the EncryptedData Type to replace");
+
+    String unsupportedType =
+        encrypted.xml.replace(
+            "Type=\"http://www.w3.org/2001/04/xmlenc#Element\"",
+            "Type=\"http://www.w3.org/2001/04/xmlenc#UnsupportedType\"");
+    assertFalse(
+        unsupportedType.equals(encrypted.xml), "fixture Type replacement must apply");
+
+    PSSsoSamlException ex =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    "corp-enc-type",
+                    SsoSamlTestSupport.base64(unsupportedType),
+                    pendingFor("corp-enc-type"),
+                    BASE_URL));
+    assertEquals(ErrorCode.INVALID_RESPONSE, ex.getErrorCode());
+    assertTrue(ex.getMessage().contains("type is not supported"), ex.getMessage());
+  }
+
+  @Test
+  void encryptedAssertionOmittedOaepParametersResolveToSha1DefaultsAndAreRejected()
+      throws Exception {
+    // Codex round-2 (#9272): XML Encryption s5.5.2 defaults an omitted DigestMethod to SHA-1
+    // and an omitted MGF to MGF1-SHA1 (fixed for rsa-oaep-mgf1p) — the allowlist rejects the
+    // resolved SHA-1 parameters instead of substituting stronger ones the sender never used.
+    KeyMaterial spEncryption = configureEncryptionProvider("corp-enc-oaep-defaults");
+
+    SignedResponse legacyNoMgf =
+        SsoSamlTestSupport.encryptAssertion(
+            sign(validSpecFor("corp-enc-oaep-defaults")),
+            spEncryption,
+            "http://www.w3.org/2001/04/xmlenc#aes256-cbc",
+            "http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p");
+    PSSsoSamlException mgfEx =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    "corp-enc-oaep-defaults",
+                    legacyNoMgf.base64,
+                    pendingFor("corp-enc-oaep-defaults"),
+                    BASE_URL));
+    assertEquals(ErrorCode.INVALID_RESPONSE, mgfEx.getErrorCode());
+    assertTrue(mgfEx.getMessage().contains("OAEP MGF algorithm is not allowed"), mgfEx.getMessage());
+
+    SignedResponse encrypted =
+        SsoSamlTestSupport.encryptAssertion(sign(validSpecFor("corp-enc-oaep-defaults")), spEncryption);
+    String noDigest =
+        encrypted.xml.replace(
+            "<ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/>", "");
+    assertFalse(noDigest.equals(encrypted.xml), "fixture must contain a DigestMethod to remove");
+    PSSsoSamlException digestEx =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    "corp-enc-oaep-defaults",
+                    SsoSamlTestSupport.base64(noDigest),
+                    pendingFor("corp-enc-oaep-defaults"),
+                    BASE_URL));
+    assertEquals(ErrorCode.INVALID_RESPONSE, digestEx.getErrorCode());
+    assertTrue(
+        digestEx.getMessage().contains("OAEP digest algorithm is not allowed"),
+        digestEx.getMessage());
+  }
+
+  @Test
+  void metadataPublishesEncryptionKeyDescriptorWhenConfigured() throws Exception {
+    KeyMaterial spEncryption = configureEncryptionProvider("corp-enc-meta");
+    String xml = service.buildSpMetadata("corp-enc-meta", BASE_URL);
+    Document doc = SsoSamlTestSupport.parseXml(xml);
+    var descriptors =
+        doc.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:metadata", "KeyDescriptor");
+    assertEquals(1, descriptors.getLength());
+    assertEquals("encryption", ((Element) descriptors.item(0)).getAttribute("use"));
+    assertTrue(xml.contains(spEncryption.certificateBase64()));
+    assertFalse(xml.contains("use=\"signing\""), "no signing pair configured on this provider");
+  }
+
   @Test
   void metadataRejectsUnknownOrNonSamlProviders() {
     assertThrows(

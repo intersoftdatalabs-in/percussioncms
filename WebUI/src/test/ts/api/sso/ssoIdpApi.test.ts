@@ -119,6 +119,25 @@ describe("fetchSsoIdpConfigs", () => {
     expect(out.messages).toEqual(["Live check failed: unreachable"]);
   });
 
+  it("maps the SP encryption certificate/flag and never surfaces the encryption key (#9272)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      SsoIdpConfig: [
+        {
+          ...SAMPLE,
+          type: "SAML",
+          encryptionCertificate: "MIICertEnc",
+          encryptionPrivateKeyConfigured: true,
+          // Even a misbehaving server echo must not surface the write-only key.
+          encryptionPrivateKey: "must-not-surface",
+        },
+      ],
+    });
+    const out = await fetchSsoIdpConfigs();
+    expect(out[0]?.encryptionCertificate).toBe("MIICertEnc");
+    expect(out[0]?.encryptionPrivateKeyConfigured).toBe(true);
+    expect(out[0]?.encryptionPrivateKey).toBeUndefined();
+  });
+
   it("maps tokenEndpointAuthMethod and defaults unknown/absent values to auto (#9056)", async () => {
     const raw: unknown[] = [
       { ...SAMPLE, tokenEndpointAuthMethod: "client_secret_basic" },

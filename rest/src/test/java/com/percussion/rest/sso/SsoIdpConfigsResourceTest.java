@@ -182,6 +182,43 @@ public class SsoIdpConfigsResourceTest {
         true, readJson.contains("\"tokenEndpointAuthMethod\":\"client_secret_basic\""), readJson);
   }
 
+  /**
+   * SP encryption keypair wire contract (#9272): the encryption private key is write-only (never
+   * serialized), the public encryption certificate round-trips, and the clear instruction decodes
+   * on PUT but is never persisted/echoed on reads.
+   */
+  @Test
+  public void encryptionKeyWireContractNeverSerializedAndClearDecodes() throws Exception {
+    ObjectMapper mapper = new JacksonContextResolver().getContext(SsoIdpConfig.class);
+
+    String putJson =
+        "{\"SsoIdpConfig\":{\"id\":\"adfs\",\"type\":\"SAML\","
+            + "\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\","
+            + "\"idpCertificate\":\"MIICertIdp\","
+            + "\"encryptionCertificate\":\"MIICertEnc\","
+            + "\"encryptionPrivateKey\":\"enc-private-key-value\","
+            + "\"clearEncryptionKeypair\":true}}";
+    SsoIdpConfig decoded = mapper.readValue(putJson, SsoIdpConfig.class);
+    assertEquals("MIICertEnc", decoded.getEncryptionCertificate());
+    assertEquals("enc-private-key-value", decoded.getEncryptionPrivateKey());
+    assertEquals(true, decoded.getClearEncryptionKeypair());
+
+    SsoIdpConfig readBack = config("adfs");
+    readBack.setType(SsoProviderType.SAML);
+    readBack.setEncryptionCertificate("MIICertEnc");
+    readBack.setEncryptionPrivateKey("enc-private-key-value");
+    readBack.setEncryptionPrivateKeyConfigured(true);
+    readBack.setClearEncryptionKeypair(true);
+    String readJson = mapper.writeValueAsString(readBack);
+    assertEquals(false, readJson.contains("enc-private-key-value"), readJson);
+    assertEquals(false, readJson.contains("\"encryptionPrivateKey\":"), readJson);
+    assertEquals(true, readJson.contains("\"encryptionCertificate\":\"MIICertEnc\""), readJson);
+    assertEquals(
+        true, readJson.contains("\"encryptionPrivateKeyConfigured\":true"), readJson);
+    assertEquals(false, readJson.contains("clearEncryptionKeypair"), readJson);
+  }
+
   @Test
   public void testConfigDelegatesAndMissingIs404() {
     SsoIdpConfigTestResult expected = new SsoIdpConfigTestResult();

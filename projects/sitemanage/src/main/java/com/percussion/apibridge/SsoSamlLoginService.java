@@ -85,7 +85,7 @@ import org.xml.sax.SAXException;
  *
  * <ol>
  *   <li>{@link #buildSpMetadata} renders SP metadata (entityID, HTTP-POST ACS URL, SLO URL, and
- *       the configured SP signing certificate) for import into an IdP.
+ *       the configured SP signing and encryption certificates) for import into an IdP.
  *   <li>{@link #startLogin} builds an AuthnRequest with a fresh request ID and single-use
  *       RelayState, returned as an HTTP-Redirect URL or auto-submitting HTTP-POST form.
  *   <li>{@link #completeLogin} enforces an XXE-hardened XML parse, XML signature verification
@@ -212,6 +212,18 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
             ErrorCode.CONFIG_ERROR, "SP signing certificate is not a valid X.509 certificate", e);
       }
     }
+    String encryptionCertBase64 = null;
+    if (StringUtils.isNotBlank(cfg.getEncryptionCertificate())) {
+      try {
+        encryptionCertBase64 = normalizeCertificateBase64(cfg.getEncryptionCertificate());
+        parseCertificate(cfg.getEncryptionCertificate());
+      } catch (CertificateException | IllegalArgumentException e) {
+        throw new PSSsoSamlException(
+            ErrorCode.CONFIG_ERROR,
+            "SP encryption certificate is not a valid X.509 certificate",
+            e);
+      }
+    }
     StringBuilder sb = new StringBuilder(1024);
     sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     sb.append("<md:EntityDescriptor xmlns:md=\"")
@@ -227,15 +239,11 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         .append(NS_SAML_PROTOCOL)
         .append("\">\n");
     if (signingCertBase64 != null) {
-      sb.append("    <md:KeyDescriptor use=\"signing\">\n");
-      sb.append("      <ds:KeyInfo xmlns:ds=\"")
-          .append(NS_XMLDSIG)
-          .append("\">\n");
-      sb.append("        <ds:X509Data><ds:X509Certificate>")
-          .append(signingCertBase64)
-          .append("</ds:X509Certificate></ds:X509Data>\n");
-      sb.append("      </ds:KeyInfo>\n");
-      sb.append("    </md:KeyDescriptor>\n");
+      appendKeyDescriptor(sb, "signing", signingCertBase64);
+    }
+    // #9272: advertise the SP encryption certificate so the IdP can encrypt assertions to it.
+    if (encryptionCertBase64 != null) {
+      appendKeyDescriptor(sb, "encryption", encryptionCertBase64);
     }
     sb.append("    <md:SingleLogoutService Binding=\"")
         .append(BINDING_REDIRECT)
@@ -258,6 +266,16 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     sb.append("  </md:SPSSODescriptor>\n");
     sb.append("</md:EntityDescriptor>\n");
     return sb.toString();
+  }
+
+  private static void appendKeyDescriptor(StringBuilder sb, String use, String certBase64) {
+    sb.append("    <md:KeyDescriptor use=\"").append(use).append("\">\n");
+    sb.append("      <ds:KeyInfo xmlns:ds=\"").append(NS_XMLDSIG).append("\">\n");
+    sb.append("        <ds:X509Data><ds:X509Certificate>")
+        .append(certBase64)
+        .append("</ds:X509Certificate></ds:X509Data>\n");
+    sb.append("      </ds:KeyInfo>\n");
+    sb.append("    </md:KeyDescriptor>\n");
   }
 
   @Override
@@ -365,9 +383,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
                 ErrorCode.INVALID_RESPONSE));
     Element response = doc.getDocumentElement();
     requireValidResponseEnvelope(response, endpoints, pendingState);
-    Element assertion = requireSingleAssertion(doc, response);
-
-    verifySignatures(doc, response, assertion, idpCerts);
+    Element assertion =
+        resolveAssertion(doc, response, cfg, idpCerts);
 
     validateIssuer(response, assertion, cfg.getEntityId());
     String userName = extractNameId(assertion);
@@ -485,17 +502,117 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   private static Element requireSingleAssertion(Document doc, Element response)
       throws PSSsoSamlException {
     List<Element> assertions = childElements(response, NS_SAML_ASSERTION, "Assertion");
+    List<Element> encrypted =
+        childElements(response, NS_SAML_ASSERTION, "EncryptedAssertion");
     NodeList allAssertions = doc.getElementsByTagNameNS(NS_SAML_ASSERTION, "Assertion");
-    if (assertions.size() != 1 || allAssertions.getLength() != 1) {
+    NodeList allEncrypted =
+        doc.getElementsByTagNameNS(NS_SAML_ASSERTION, "EncryptedAssertion");
+    if (assertions.size() != 1 || allAssertions.getLength() != 1 || !encrypted.isEmpty()
+        || allEncrypted.getLength() != 0) {
       throw new PSSsoSamlException(
           ErrorCode.INVALID_RESPONSE, "SAML Response must contain exactly one Assertion");
     }
-    if (!childElements(response, NS_SAML_ASSERTION, "EncryptedAssertion").isEmpty()) {
-      throw new PSSsoSamlException(
-          ErrorCode.INVALID_RESPONSE, "Encrypted SAML assertions are not supported");
-    }
     rejectDuplicateIds(doc);
     return assertions.get(0);
+  }
+
+  /**
+   * Resolve the single assertion from a Response, decrypting an {@code EncryptedAssertion} when
+   * present (#9272). Ordering is security-critical: a Response signature covers the encrypted
+   * form, so it is verified <em>before</em> decryption replaces the element; the Assertion
+   * signature (inside the encrypted content) is verified <em>after</em> the decrypted assertion
+   * is installed. At least one of the two signatures must be present and valid, exactly as for
+   * plaintext assertions. Decrypted bytes go through the same XXE-hardened parse as the outer
+   * document, must be a single Assertion element, and must not duplicate any outer ID.
+   */
+  private Element resolveAssertion(
+      Document doc, Element response, SsoIdpConfig cfg, List<X509Certificate> idpCerts)
+      throws PSSsoSamlException {
+    List<Element> encrypted =
+        childElements(response, NS_SAML_ASSERTION, "EncryptedAssertion");
+    if (encrypted.isEmpty()) {
+      Element assertion = requireSingleAssertion(doc, response);
+      verifySignatures(doc, response, assertion, idpCerts);
+      return assertion;
+    }
+    List<Element> assertions = childElements(response, NS_SAML_ASSERTION, "Assertion");
+    NodeList allAssertions = doc.getElementsByTagNameNS(NS_SAML_ASSERTION, "Assertion");
+    NodeList allEncrypted =
+        doc.getElementsByTagNameNS(NS_SAML_ASSERTION, "EncryptedAssertion");
+    if (encrypted.size() != 1 || !assertions.isEmpty() || allAssertions.getLength() != 0
+        || allEncrypted.getLength() != 1) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_RESPONSE,
+          "SAML Response must contain exactly one Assertion or EncryptedAssertion");
+    }
+    rejectDuplicateIds(doc);
+    boolean responseSigned = verifyResponseSignatureIfPresent(doc, response, idpCerts);
+
+    SamlAssertionDecryptor decryptor;
+    try {
+      decryptor = SamlAssertionDecryptor.resolveForProvider(cfg, configAdaptor);
+    } catch (IllegalArgumentException e) {
+      throw new PSSsoSamlException(
+          ErrorCode.CONFIG_ERROR, "SP encryption key pair is not usable", e);
+    }
+    if (decryptor == null) {
+      throw new PSSsoSamlException(
+          ErrorCode.CONFIG_ERROR,
+          "SAML EncryptedAssertion received but no SP encryption key pair is configured");
+    }
+    byte[] decrypted = decryptor.decrypt(encrypted.get(0));
+    Document plainDoc = parseSecureXml(decrypted);
+    Element plainAssertion = plainDoc.getDocumentElement();
+    if (!isElement(plainAssertion, NS_SAML_ASSERTION, "Assertion")
+        || plainDoc.getElementsByTagNameNS(NS_SAML_ASSERTION, "Assertion").getLength() != 1
+        || plainDoc.getElementsByTagNameNS(NS_SAML_ASSERTION, "EncryptedAssertion").getLength()
+            != 0) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_RESPONSE,
+          "Decrypted SAML assertion is not a single Assertion element");
+    }
+    Element assertion = (Element) doc.importNode(plainAssertion, true);
+    response.replaceChild(assertion, encrypted.get(0));
+    rejectDuplicateIds(doc);
+    verifyAssertionSignature(doc, assertion, idpCerts, responseSigned);
+    return assertion;
+  }
+
+  /** Verify the Response signature over the as-received (possibly encrypted) form, if present. */
+  private static boolean verifyResponseSignatureIfPresent(
+      Document doc, Element response, List<X509Certificate> idpCerts)
+      throws PSSsoSamlException {
+    List<Element> responseSigs = childElements(response, NS_XMLDSIG, "Signature");
+    if (responseSigs.size() > 1) {
+      throw new PSSsoSamlException(ErrorCode.INVALID_SIGNATURE, "Multiple SAML signatures found");
+    }
+    if (responseSigs.isEmpty()) {
+      return false;
+    }
+    verifyWithAnyTrustedKey(doc, responseSigs.get(0), response, "Response", idpCerts);
+    return true;
+  }
+
+  /**
+   * Verify the decrypted Assertion signature. When the Response was already verified over the
+   * encrypted form, an unsigned assertion is acceptable; otherwise the assertion signature is
+   * the required trust root.
+   */
+  private static void verifyAssertionSignature(
+      Document doc, Element assertion, List<X509Certificate> idpCerts, boolean responseSigned)
+      throws PSSsoSamlException {
+    List<Element> assertionSigs = childElements(assertion, NS_XMLDSIG, "Signature");
+    if (assertionSigs.size() > 1) {
+      throw new PSSsoSamlException(ErrorCode.INVALID_SIGNATURE, "Multiple SAML signatures found");
+    }
+    if (assertionSigs.isEmpty()) {
+      if (!responseSigned) {
+        throw new PSSsoSamlException(
+            ErrorCode.INVALID_SIGNATURE, "SAML Response or Assertion is not signed");
+      }
+      return;
+    }
+    verifyWithAnyTrustedKey(doc, assertionSigs.get(0), assertion, "Assertion", idpCerts);
   }
 
   private static String requireAssertionId(Element assertion) throws PSSsoSamlException {

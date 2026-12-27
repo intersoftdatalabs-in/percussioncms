@@ -34,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import javax.crypto.Cipher;
 import javax.xml.crypto.dsig.CanonicalizationMethod;
 import javax.xml.crypto.dsig.DigestMethod;
 import javax.xml.crypto.dsig.Reference;
@@ -278,6 +279,211 @@ public final class SsoSamlTestSupport {
 
   public static SignedResponse unsignedResponse(ResponseSpec spec) throws Exception {
     return new SignedResponse(serialize(buildResponseDocument(spec)));
+  }
+
+  private static final String NS_XENC = "http://www.w3.org/2001/04/xmlenc#";
+  private static final String NS_XENC11 = "http://www.w3.org/2009/xmlenc11#";
+  private static final String NS_XMLDSIG = "http://www.w3.org/2000/09/xmldsig#";
+
+  /** AES-256-GCM data encryption with RSA-OAEP (XML Enc 1.1, SHA-256) key transport (#9272). */
+  public static SignedResponse encryptAssertion(SignedResponse signed, KeyMaterial spEncryptionKey)
+      throws Exception {
+    return encryptAssertion(
+        signed, spEncryptionKey, NS_XENC11 + "aes256-gcm", NS_XENC11 + "rsa-oaep");
+  }
+
+  /**
+   * Encrypt the (already signed) assertion inside {@code signed} to the SP encryption keypair,
+   * replacing it with an {@code EncryptedAssertion}. Data/key algorithm URIs are parameters so
+   * tests can exercise the CBC + legacy {@code rsa-oaep-mgf1p} shape as well as rejection cases
+   * (by rewriting the URIs afterwards).
+   */
+  public static SignedResponse encryptAssertion(
+      SignedResponse signed,
+      KeyMaterial spEncryptionKey,
+      String dataAlgorithm,
+      String keyTransportAlgorithm)
+      throws Exception {
+    Document doc = parseXml(signed.xml);
+    Element assertion =
+        (Element) doc.getElementsByTagNameNS(NS_SAML_ASSERTION, "Assertion").item(0);
+    Element encrypted =
+        buildEncryptedAssertion(doc, assertion, spEncryptionKey, dataAlgorithm, keyTransportAlgorithm);
+    assertion.getParentNode().replaceChild(encrypted, assertion);
+    return new SignedResponse(serialize(doc));
+  }
+
+  /**
+   * Variant with the {@code EncryptedKey} as a sibling of {@code EncryptedData} inside {@code
+   * EncryptedAssertion} (SAML {@code EncryptedElementType} placement, Codex P2 #9272), instead
+   * of inside {@code EncryptedData/ds:KeyInfo}.
+   */
+  public static SignedResponse encryptAssertionSiblingKey(
+      SignedResponse signed, KeyMaterial spEncryptionKey) throws Exception {
+    Document doc = parseXml(signed.xml);
+    Element assertion =
+        (Element) doc.getElementsByTagNameNS(NS_SAML_ASSERTION, "Assertion").item(0);
+    Element encrypted =
+        buildEncryptedAssertion(
+            doc,
+            assertion,
+            spEncryptionKey,
+            NS_XENC11 + "aes256-gcm",
+            NS_XENC11 + "rsa-oaep",
+            true);
+    assertion.getParentNode().replaceChild(encrypted, assertion);
+    return new SignedResponse(serialize(doc));
+  }
+
+  /**
+   * Encrypt an unsigned assertion and sign the enclosing Response over the encrypted form
+   * (#9272): the shape where only the Response signature provides trust.
+   */
+  public static SignedResponse encryptUnsignedAssertionAndSignResponse(
+      ResponseSpec spec, KeyMaterial idpKey, KeyMaterial spEncryptionKey) throws Exception {
+    Document doc = buildResponseDocument(spec);
+    Element assertion =
+        (Element) doc.getElementsByTagNameNS(NS_SAML_ASSERTION, "Assertion").item(0);
+    Element encrypted =
+        buildEncryptedAssertion(
+            doc, assertion, spEncryptionKey, NS_XENC11 + "aes256-gcm", NS_XENC11 + "rsa-oaep");
+    assertion.getParentNode().replaceChild(encrypted, assertion);
+    // Sign the reparsed serialization (as a real IdP signs its wire form): elements created
+    // programmatically carry no xmlns attribute nodes, so signing the in-memory DOM directly
+    // would canonicalize differently from the reparsed document the SP validates.
+    Document reparsed = parseXml(serialize(doc));
+    signElement(reparsed, reparsed.getDocumentElement(), "", idpKey);
+    return new SignedResponse(serialize(reparsed));
+  }
+
+  private static Element buildEncryptedAssertion(
+      Document doc,
+      Element assertion,
+      KeyMaterial spEncryptionKey,
+      String dataAlgorithm,
+      String keyTransportAlgorithm)
+      throws Exception {
+    return buildEncryptedAssertion(
+        doc, assertion, spEncryptionKey, dataAlgorithm, keyTransportAlgorithm, false);
+  }
+
+  private static Element buildEncryptedAssertion(
+      Document doc,
+      Element assertion,
+      KeyMaterial spEncryptionKey,
+      String dataAlgorithm,
+      String keyTransportAlgorithm,
+      boolean siblingKeyPlacement)
+      throws Exception {
+    byte[] assertionBytes = serializeNode(assertion).getBytes(StandardCharsets.UTF_8);
+    boolean gcm = dataAlgorithm.contains("-gcm");
+    int keyBytes = dataAlgorithm.contains("aes128") ? 16 : dataAlgorithm.contains("aes192") ? 24 : 32;
+    byte[] sessionKey = new byte[keyBytes];
+    new SecureRandom().nextBytes(sessionKey);
+    byte[] iv = new byte[gcm ? 12 : 16];
+    new SecureRandom().nextBytes(iv);
+    javax.crypto.spec.SecretKeySpec aesKey = new javax.crypto.spec.SecretKeySpec(sessionKey, "AES");
+    byte[] encryptedData;
+    if (gcm) {
+      Cipher dataCipher = Cipher.getInstance("AES/GCM/NoPadding");
+      dataCipher.init(Cipher.ENCRYPT_MODE, aesKey, new javax.crypto.spec.GCMParameterSpec(128, iv));
+      encryptedData = dataCipher.doFinal(assertionBytes);
+    } else {
+      // XML Encryption CBC padding (Codex P1, #9272): arbitrary filler bytes terminated by a
+      // final length byte — deliberately NOT PKCS#5/#7, matching Santuario/OpenSAML IdPs so the
+      // fixture cannot pass only because producer and consumer share a wrong assumption.
+      int padLength = 16 - (assertionBytes.length % 16);
+      byte[] padded = new byte[assertionBytes.length + padLength];
+      System.arraycopy(assertionBytes, 0, padded, 0, assertionBytes.length);
+      byte[] filler = new byte[padLength];
+      new SecureRandom().nextBytes(filler);
+      System.arraycopy(filler, 0, padded, assertionBytes.length, padLength);
+      padded[padded.length - 1] = (byte) padLength;
+      Cipher dataCipher = Cipher.getInstance("AES/CBC/NoPadding");
+      dataCipher.init(Cipher.ENCRYPT_MODE, aesKey, new javax.crypto.spec.IvParameterSpec(iv));
+      encryptedData = dataCipher.doFinal(padded);
+    }
+    byte[] cipherBytes = new byte[iv.length + encryptedData.length];
+    System.arraycopy(iv, 0, cipherBytes, 0, iv.length);
+    System.arraycopy(encryptedData, 0, cipherBytes, iv.length, encryptedData.length);
+
+    Cipher keyCipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
+    keyCipher.init(
+        Cipher.ENCRYPT_MODE,
+        spEncryptionKey.certificate.getPublicKey(),
+        new javax.crypto.spec.OAEPParameterSpec(
+            "SHA-256",
+            "MGF1",
+            java.security.spec.MGF1ParameterSpec.SHA256,
+            javax.crypto.spec.PSource.PSpecified.DEFAULT));
+    byte[] wrappedKey = keyCipher.doFinal(sessionKey);
+
+    Element encryptedAssertion = doc.createElementNS(NS_SAML_ASSERTION, "saml:EncryptedAssertion");
+    Element encryptedDataElement = doc.createElementNS(NS_XENC, "xenc:EncryptedData");
+    encryptedDataElement.setAttribute("Type", NS_XENC + "Element");
+    encryptedAssertion.appendChild(encryptedDataElement);
+
+    Element dataMethod = doc.createElementNS(NS_XENC, "xenc:EncryptionMethod");
+    dataMethod.setAttribute("Algorithm", dataAlgorithm);
+    encryptedDataElement.appendChild(dataMethod);
+
+    Element encryptedKey = doc.createElementNS(NS_XENC, "xenc:EncryptedKey");
+    if (siblingKeyPlacement) {
+      encryptedAssertion.appendChild(encryptedKey);
+    } else {
+      Element keyInfo = doc.createElementNS(NS_XMLDSIG, "ds:KeyInfo");
+      encryptedDataElement.appendChild(keyInfo);
+      keyInfo.appendChild(encryptedKey);
+    }
+    Element keyMethod = doc.createElementNS(NS_XENC, "xenc:EncryptionMethod");
+    keyMethod.setAttribute("Algorithm", keyTransportAlgorithm);
+    encryptedKey.appendChild(keyMethod);
+    Element digestMethod = doc.createElementNS(NS_XMLDSIG, "ds:DigestMethod");
+    digestMethod.setAttribute("Algorithm", NS_XENC + "sha256");
+    keyMethod.appendChild(digestMethod);
+    if (keyTransportAlgorithm.equals(NS_XENC11 + "rsa-oaep")) {
+      Element mgf = doc.createElementNS(NS_XENC11, "xenc11:MGF");
+      mgf.setAttribute("Algorithm", NS_XENC11 + "mgf1sha256");
+      keyMethod.appendChild(mgf);
+    }
+    appendCipherData(doc, encryptedKey, wrappedKey);
+    if (siblingKeyPlacement) {
+      // Sibling-key shape with an explicit local link (Codex round-2, #9272): EncryptedData
+      // carries an Id and the EncryptedKey references it via ReferenceList/DataReference.
+      encryptedDataElement.setAttribute("Id", "enc-data-1");
+      Element referenceList = doc.createElementNS(NS_XENC, "xenc:ReferenceList");
+      Element dataReference = doc.createElementNS(NS_XENC, "xenc:DataReference");
+      dataReference.setAttribute("URI", "#enc-data-1");
+      referenceList.appendChild(dataReference);
+      encryptedKey.appendChild(referenceList);
+    }
+    appendCipherData(doc, encryptedDataElement, cipherBytes);
+    return encryptedAssertion;
+  }
+
+  private static void appendCipherData(Document doc, Element parent, byte[] cipherBytes) {
+    Element cipherData = doc.createElementNS(NS_XENC, "xenc:CipherData");
+    Element cipherValue = doc.createElementNS(NS_XENC, "xenc:CipherValue");
+    cipherValue.setTextContent(Base64.getEncoder().encodeToString(cipherBytes));
+    cipherData.appendChild(cipherValue);
+    parent.appendChild(cipherData);
+  }
+
+  private static String serializeNode(org.w3c.dom.Node node) throws Exception {
+    // A Transformer over a DOMSource subtree serializes the owning document, not the subtree,
+    // so clone the node into a standalone document first.
+    javax.xml.parsers.DocumentBuilderFactory tempFactory =
+        javax.xml.parsers.DocumentBuilderFactory.newInstance();
+    tempFactory.setNamespaceAware(true);
+    Document tempDoc = tempFactory.newDocumentBuilder().newDocument();
+    tempDoc.appendChild(tempDoc.importNode(node, true));
+    Transformer transformer = TransformerFactory.newInstance().newTransformer();
+    transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes");
+    transformer.setOutputProperty(OutputKeys.ENCODING, "UTF-8");
+    transformer.setOutputProperty(OutputKeys.INDENT, "no");
+    StringWriter writer = new StringWriter();
+    transformer.transform(new DOMSource(tempDoc), new StreamResult(writer));
+    return writer.toString();
   }
 
   public static String serialize(Document doc) throws Exception {
