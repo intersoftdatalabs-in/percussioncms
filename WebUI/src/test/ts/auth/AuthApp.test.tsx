@@ -307,6 +307,39 @@ describe("AuthApp", () => {
     });
   });
 
+  it("renders cataloged TOTP and recovery placeholders in MfaChallengePage (#9225)", () => {
+    const boot = makeBootstrap({
+      view: "mfa-challenge",
+      mfaState: {
+        hasValidTx: true,
+        txType: "CHALLENGE",
+        totpAvailable: true,
+        passkeyAvailable: false,
+        recoveryCodeAvailable: true,
+      },
+    });
+    const codeInput = () =>
+      screen.getByTestId("perc-auth-mfa-code-input") as HTMLInputElement;
+
+    const { unmount } = render(<MfaChallengePage bootstrap={boot} />);
+    expect(codeInput().placeholder).toBe("000000");
+    fireEvent.click(screen.getByTestId("perc-auth-mfa-toggle-recovery"));
+    expect(codeInput().placeholder).toBe("XXXXX-XXXXX");
+    unmount();
+
+    // Catalog path (tmx.jsp resolves catalog keys to the same literal tokens).
+    vi.stubGlobal("I18N", {
+      message: (key: string) =>
+        key === "perc.ui.auth.modern@XXXXX-XXXXX"
+          ? "XXXXX-XXXXX"
+          : key.slice(key.indexOf("@") + 1),
+    });
+    render(<MfaChallengePage bootstrap={boot} />);
+    expect(codeInput().placeholder).toBe("000000");
+    fireEvent.click(screen.getByTestId("perc-auth-mfa-toggle-recovery"));
+    expect(codeInput().placeholder).toBe("XXXXX-XXXXX");
+  });
+
   it("handles mfa-setup start, QR display, confirm recovery codes, and continue redirect", async () => {
     const sampleKey = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
     const navigateSpy = vi.fn();

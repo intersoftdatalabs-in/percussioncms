@@ -53,6 +53,12 @@ export const AUTH_MSG = {
     "perc.ui.auth.modern@Enter a verification code.",
   MFA_CHALLENGE_GENERIC_ERROR:
     "perc.ui.auth.modern@Verification failed. Check your code and try again.",
+  /**
+   * Challenge code input placeholders (#9225); language-neutral tokens. The TOTP
+   * token shares the {@code @000000} TU with {@link MFA_SETUP_CODE_PLACEHOLDER}.
+   */
+  MFA_CHALLENGE_CODE_PLACEHOLDER: "perc.ui.auth.modern@000000",
+  MFA_CHALLENGE_RECOVERY_PLACEHOLDER: "perc.ui.auth.modern@XXXXX-XXXXX",
   MFA_CANCEL: "perc.ui.auth.modern@Cancel sign-in",
   MFA_SETUP_TITLE:
     "perc.ui.auth.modern@Set up two-step verification",
