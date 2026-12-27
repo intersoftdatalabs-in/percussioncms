@@ -53,7 +53,7 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>Bearer-token authenticated exactly like the Users/Groups resources. The request is rejected
  * before any operation runs when it exceeds the advertised bounds ({@link
  * ScimDiscovery#MAX_BULK_OPERATIONS} operations or {@link ScimDiscovery#MAX_BULK_PAYLOAD_SIZE}
- * serialized bytes, {@code 413}), when {@code failOnErrors} is negative, or when it carries no
+ * request body bytes, {@code 413}), when {@code failOnErrors} is negative, or when it carries no
  * operations ({@code 400}). Otherwise operations run sequentially through the same adaptor
  * methods as the single-resource endpoints (so audit events, session revocation, and ETag
  * semantics are identical), and the {@code 200} BulkResponse reports a per-operation RFC 7644
@@ -110,10 +110,25 @@ public class ScimBulkResource {
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
         @ApiResponse(responseCode = "413", description = "Bulk request exceeds advertised bounds")
       })
-  public Response bulk(@HeaderParam("Authorization") String authorization, ScimBulkRequest body) {
+  public Response bulk(@HeaderParam("Authorization") String authorization, String rawBody) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
+      // Enforce the payload bound on the incoming bytes, before deserialization, so whitespace
+      // or properties this server ignores cannot smuggle an oversized request past the limit
+      // advertised in ServiceProviderConfig (#9242 review round 2).
+      if (rawBody == null || rawBody.isBlank()) {
+        throw ScimException.invalidValue("Bulk request body is required");
+      }
+      if (rawBody.getBytes(StandardCharsets.UTF_8).length > ScimDiscovery.MAX_BULK_PAYLOAD_SIZE) {
+        throw new ScimException(
+            413,
+            null,
+            "Bulk request exceeds the maximum payload size of "
+                + ScimDiscovery.MAX_BULK_PAYLOAD_SIZE
+                + " bytes");
+      }
+      ScimBulkRequest body = parseRequest(rawBody);
       validateRequest(body);
       int failOnErrors = body.getFailOnErrors() == null ? 1 : body.getFailOnErrors();
       List<ScimBulkOperationResult> results = new ArrayList<>();
@@ -158,19 +173,13 @@ public class ScimBulkResource {
               + ScimDiscovery.MAX_BULK_OPERATIONS
               + " operations");
     }
-    int payloadSize;
+  }
+
+  private static ScimBulkRequest parseRequest(String rawBody) {
     try {
-      payloadSize = MAPPER.writeValueAsBytes(body).length;
+      return MAPPER.readValue(rawBody, ScimBulkRequest.class);
     } catch (RuntimeException e) {
-      throw ScimException.invalidValue("Unable to measure bulk request payload");
-    }
-    if (payloadSize > ScimDiscovery.MAX_BULK_PAYLOAD_SIZE) {
-      throw new ScimException(
-          413,
-          null,
-          "Bulk request exceeds the maximum payload size of "
-              + ScimDiscovery.MAX_BULK_PAYLOAD_SIZE
-              + " bytes");
+      throw ScimException.invalidValue("Invalid bulk request body: " + e.getMessage());
     }
   }
 
@@ -229,6 +238,7 @@ public class ScimBulkResource {
       resolveUserGroups(user, createdByBulkId);
       ScimUser created = a.createUser(user);
       applyUserMeta(created);
+      result.setVersion(created == null || created.getMeta() == null ? null : created.getMeta().getVersion());
       registerCreated(createdByBulkId, bulkId, created == null ? null : created.getId(), "User");
       result.setStatus("201");
       result.setLocation(locationFor("User", created == null ? null : created.getId()));
@@ -238,6 +248,7 @@ public class ScimBulkResource {
       resolveGroupMembers(group, createdByBulkId);
       ScimGroup created = a.createGroup(group);
       applyGroupMeta(created);
+      result.setVersion(created == null || created.getMeta() == null ? null : created.getMeta().getVersion());
       registerCreated(createdByBulkId, bulkId, created == null ? null : created.getId(), "Group");
       result.setStatus("201");
       result.setLocation(locationFor("Group", created == null ? null : created.getId()));
@@ -258,6 +269,7 @@ public class ScimBulkResource {
       resolveUserGroups(user, createdByBulkId);
       ScimUser replaced = a.replaceUser(id, user, op.getVersion());
       applyUserMeta(replaced);
+      result.setVersion(replaced == null || replaced.getMeta() == null ? null : replaced.getMeta().getVersion());
       result.setStatus("200");
       result.setLocation(locationFor("User", id));
       result.setResponse(replaced);
@@ -266,6 +278,7 @@ public class ScimBulkResource {
       resolveGroupMembers(group, createdByBulkId);
       ScimGroup replaced = a.replaceGroup(id, group, op.getVersion());
       applyGroupMeta(replaced);
+      result.setVersion(replaced == null || replaced.getMeta() == null ? null : replaced.getMeta().getVersion());
       result.setStatus("200");
       result.setLocation(locationFor("Group", id));
       result.setResponse(replaced);
@@ -294,12 +307,14 @@ public class ScimBulkResource {
     if (path.isUser()) {
       ScimUser patched = a.patchUser(id, ops, op.getVersion());
       applyUserMeta(patched);
+      result.setVersion(patched == null || patched.getMeta() == null ? null : patched.getMeta().getVersion());
       result.setStatus("200");
       result.setLocation(locationFor("User", id));
       result.setResponse(patched);
     } else {
       ScimGroup patched = a.patchGroup(id, ops, op.getVersion());
       applyGroupMeta(patched);
+      result.setVersion(patched == null || patched.getMeta() == null ? null : patched.getMeta().getVersion());
       result.setStatus("200");
       result.setLocation(locationFor("Group", id));
       result.setResponse(patched);
@@ -593,7 +608,7 @@ public class ScimBulkResource {
    */
   private static String percentDecode(String segment) {
     java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(segment.length());
-    for (int i = 0; i < segment.length(); i++) {
+    for (int i = 0; i < segment.length(); ) {
       char c = segment.charAt(i);
       if (c == '%') {
         if (i + 2 >= segment.length()) {
@@ -605,10 +620,14 @@ public class ScimBulkResource {
           throw ScimException.invalidPath("Malformed percent-encoding in bulk path: " + segment);
         }
         bytes.write((hi << 4) + lo);
-        i += 2;
+        i += 3;
       } else {
-        byte[] encoded = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+        // Encode whole code points so supplementary characters (surrogate pairs) survive.
+        int codePoint = segment.codePointAt(i);
+        byte[] encoded =
+            new String(Character.toChars(codePoint)).getBytes(StandardCharsets.UTF_8);
         bytes.write(encoded, 0, encoded.length);
+        i += Character.charCount(codePoint);
       }
     }
     try {

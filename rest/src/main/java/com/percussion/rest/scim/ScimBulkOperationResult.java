@@ -20,8 +20,10 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
  * One SCIM 2.0 bulk operation result (RFC 7644 section 3.7.3, #9242): the HTTP {@code status} of
- * the operation, its {@code location} when a resource was addressed, and the {@code response}
- * payload — the created/replaced resource on success or a {@link ScimError} on failure.
+ * the operation, its {@code location} when a resource was addressed, its {@code version} (the
+ * resulting resource's ETag, present on successful {@code POST}/{@code PUT}/{@code PATCH} because
+ * this server supports versioning), and the {@code response} payload — the created/replaced
+ * resource on success or a {@link ScimError} on failure.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class ScimBulkOperationResult {
@@ -29,6 +31,7 @@ public class ScimBulkOperationResult {
   private String method;
   private String bulkId;
   private String location;
+  private String version;
   private String status;
   private Object response;
 
@@ -56,6 +59,14 @@ public class ScimBulkOperationResult {
 
   public void setLocation(String location) {
     this.location = location;
+  }
+
+  public String getVersion() {
+    return version;
+  }
+
+  public void setVersion(String version) {
+    this.version = version;
   }
 
   public String getStatus() {

@@ -121,12 +121,22 @@ public class ScimBulkResourceTest {
     return (ScimBulkResponse) response.getEntity();
   }
 
+  private static final ObjectMapper TEST_MAPPER = JsonMapper.builder().build();
+
+  private static String toJson(ScimBulkRequest req) {
+    return req == null ? null : TEST_MAPPER.writeValueAsString(req);
+  }
+
+  private Response callBulk(String authorization, ScimBulkRequest req) {
+    return resource.bulk(authorization, toJson(req));
+  }
+
   @Test
   public void unauthenticatedReturnsScim401AndExecutesNothing() {
     doThrow(ScimException.unauthenticated()).when(adaptor).authenticate("Bearer bad");
 
     Response response =
-        resource.bulk("Bearer bad", request(null, List.of(op("POST", "u1", "/Users", userData("alice")))));
+        callBulk("Bearer bad", request(null, List.of(op("POST", "u1", "/Users", userData("alice")))));
 
     assertEquals(401, response.getStatus());
     assertTrue(response.getEntity() instanceof ScimError);
@@ -144,7 +154,7 @@ public class ScimBulkResourceTest {
 
     ScimBulkResponse response =
         body(
-            resource.bulk(
+            callBulk(
                 "Bearer tok",
                 request(
                     null,
@@ -195,7 +205,7 @@ public class ScimBulkResourceTest {
 
     ScimBulkResponse response =
         body(
-            resource.bulk(
+            callBulk(
                 "Bearer tok",
                 request(
                     0,
@@ -229,7 +239,7 @@ public class ScimBulkResourceTest {
   public void unresolvedAndTypeMismatchedBulkIdsFailOnlyThatOperation() {
     ScimBulkResponse response =
         body(
-            resource.bulk(
+            callBulk(
                 "Bearer tok",
                 request(
                     0,
@@ -255,7 +265,7 @@ public class ScimBulkResourceTest {
 
     ScimBulkResponse response =
         body(
-            resource.bulk(
+            callBulk(
                 "Bearer tok",
                 request(
                     null,
@@ -276,7 +286,7 @@ public class ScimBulkResourceTest {
 
     ScimBulkResponse two =
         body(
-            resource.bulk(
+            callBulk(
                 "Bearer tok",
                 request(
                     2,
@@ -289,7 +299,7 @@ public class ScimBulkResourceTest {
 
     ScimBulkResponse all =
         body(
-            resource.bulk(
+            callBulk(
                 "Bearer tok",
                 request(
                     0,
@@ -307,7 +317,7 @@ public class ScimBulkResourceTest {
       ops.add(op("POST", null, "/Users", userData("user" + i)));
     }
 
-    Response response = resource.bulk("Bearer tok", request(0, ops));
+    Response response = callBulk("Bearer tok", request(0, ops));
 
     assertEquals(413, response.getStatus());
     assertEquals("413", ((ScimError) response.getEntity()).getStatus());
@@ -320,7 +330,7 @@ public class ScimBulkResourceTest {
     huge.put("externalId", "x".repeat(ScimDiscovery.MAX_BULK_PAYLOAD_SIZE));
 
     Response response =
-        resource.bulk("Bearer tok", request(0, List.of(op("POST", "u1", "/Users", huge))));
+        callBulk("Bearer tok", request(0, List.of(op("POST", "u1", "/Users", huge))));
 
     assertEquals(413, response.getStatus());
     assertEquals("413", ((ScimError) response.getEntity()).getStatus());
@@ -329,9 +339,9 @@ public class ScimBulkResourceTest {
 
   @Test
   public void malformedRequestsReturnTopLevel400() {
-    assertEquals(400, resource.bulk("Bearer tok", null).getStatus());
-    assertEquals(400, resource.bulk("Bearer tok", request(null, List.of())).getStatus());
-    assertEquals(400, resource.bulk("Bearer tok", request(-1, List.of(op("POST", null, "/Users", userData("alice"))))).getStatus());
+    assertEquals(400, callBulk("Bearer tok", null).getStatus());
+    assertEquals(400, callBulk("Bearer tok", request(null, List.of())).getStatus());
+    assertEquals(400, callBulk("Bearer tok", request(-1, List.of(op("POST", null, "/Users", userData("alice"))))).getStatus());
     verify(adaptor, never()).createUser(any(ScimUser.class));
   }
 
@@ -339,7 +349,7 @@ public class ScimBulkResourceTest {
   public void unsupportedMethodPathAndDuplicateBulkIdFailPerOperation() {
     ScimBulkResponse response =
         body(
-            resource.bulk(
+            callBulk(
                 "Bearer tok",
                 request(
                     0,
@@ -362,7 +372,7 @@ public class ScimBulkResourceTest {
   public void missingDataFailsPerOperation() {
     ScimBulkResponse response =
         body(
-            resource.bulk(
+            callBulk(
                 "Bearer tok",
                 request(0, List.of(op("POST", "u1", "/Users", null)))));
 
@@ -376,7 +386,7 @@ public class ScimBulkResourceTest {
     ObjectMapper mapper = JsonMapper.builder().build();
     ScimBulkResponse response =
         body(
-            resource.bulk(
+            callBulk(
                 "Bearer tok",
                 request(0, List.of(op("POST", "u1", "/Users", userData("alice"))))));
 
@@ -385,6 +395,7 @@ public class ScimBulkResourceTest {
     assertTrue(json.contains("\"Operations\""), json);
     assertTrue(json.contains("\"bulkId\":\"u1\""), json);
     assertTrue(json.contains("\"status\":\"201\""), json);
+    assertTrue(json.contains("\"version\""), json);
     assertTrue(json.contains("\"location\":\"/Users/alice\""), json);
   }
 
@@ -392,7 +403,7 @@ public class ScimBulkResourceTest {
   public void percentEncodedPathIdsAreDecodedBeforeAdaptorLookup() {
     ScimBulkResponse response =
         body(
-            resource.bulk(
+            callBulk(
                 "Bearer tok",
                 request(
                     0,
@@ -419,7 +430,7 @@ public class ScimBulkResourceTest {
 
     ScimBulkResponse response =
         body(
-            resource.bulk(
+            callBulk(
                 "Bearer tok",
                 request(0, List.of(op("POST", "u1", "/Users", userData("alice"))))));
 
@@ -433,10 +444,54 @@ public class ScimBulkResourceTest {
   }
 
   @Test
+  public void whitespacePaddedOversizedBodiesReturn413BeforeDeserialization() {
+    String json = toJson(request(0, List.of(op("POST", "u1", "/Users", userData("alice")))));
+    String padded = "{" + " ".repeat(ScimDiscovery.MAX_BULK_PAYLOAD_SIZE) + json.substring(1);
+
+    Response response = resource.bulk("Bearer tok", padded);
+
+    assertEquals(413, response.getStatus());
+    verify(adaptor, never()).createUser(any(ScimUser.class));
+  }
+
+  @Test
+  public void supplementaryUnicodePathIdsSurviveDecoding() {
+    String globe = "Editors\uD83C\uDF0D";
+    ScimBulkResponse response =
+        body(
+            callBulk(
+                "Bearer tok",
+                request(
+                    0,
+                    List.of(
+                        op("DELETE", null, "/Groups/" + globe, null),
+                        op("DELETE", null, "/Groups/Editors%F0%9F%8C%8D", null)))));
+
+    assertEquals(List.of("204", "204"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+    verify(adaptor, times(2)).deleteGroup(globe, null);
+  }
+
+  @Test
+  public void successfulResultsCarryResultVersionFromResourceEtag() {
+    ScimBulkResponse response =
+        body(
+            callBulk(
+                "Bearer tok",
+                request(0, List.of(op("POST", "u1", "/Users", userData("alice"))))));
+
+    ScimBulkOperationResult result = response.getOperations().get(0);
+    ScimUser created = (ScimUser) result.getResponse();
+    assertNotNull(result.getVersion());
+    assertEquals(created.getMeta().getVersion(), result.getVersion());
+    assertEquals(ScimEtag.forUser(created), result.getVersion());
+  }
+
+  @Test
   public void missingAdaptorReturns503ScimError() {
     Response response =
         new ScimBulkResource()
-            .bulk("Bearer tok", request(0, List.of(op("POST", null, "/Users", userData("alice")))));
+            .bulk("Bearer tok", toJson(request(0, List.of(op("POST", null, "/Users", userData("alice"))))));
 
     assertEquals(503, response.getStatus());
     assertTrue(response.getEntity() instanceof ScimError);
