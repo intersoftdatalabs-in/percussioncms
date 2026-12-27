@@ -1144,6 +1144,16 @@ export function AssemblyHost({
   const [workflowAssigneeError, setWorkflowAssigneeError] = useState<
     string | null
   >(null);
+  /**
+   * Request-epoch guards (#9321 Codex P2 round 2): a late completion from a
+   * previous item/request must never clear the busy flag or update the state
+   * of a newer write after navigation.
+   */
+  const workflowTransitionGenRef = useRef(0);
+  const approveRejectWriteGenRef = useRef(0);
+  const incrementalApproveGenRef = useRef(0);
+  const incrementalUnapproveGenRef = useRef(0);
+  const incrementalRemoveGenRef = useRef(0);
   const [dragRelId, setDragRelId] = useState<number | null>(null);
   const [dragOverRelId, setDragOverRelId] = useState<number | null>(null);
   const [dragOverSlotId, setDragOverSlotId] = useState<number | null>(null);
@@ -1706,7 +1716,13 @@ export function AssemblyHost({
     setPostScheduleRefreshBusy(false);
     setScheduleRefreshError(null);
     // Workflow dialog state resets per item (#9321) so a staged assignee or
-    // open confirm can never carry over to the next item.
+    // open confirm can never carry over to the next item; bump every write
+    // epoch so late completions are dropped.
+    workflowTransitionGenRef.current += 1;
+    approveRejectWriteGenRef.current += 1;
+    incrementalApproveGenRef.current += 1;
+    incrementalUnapproveGenRef.current += 1;
+    incrementalRemoveGenRef.current += 1;
     setWorkflowRunning(false);
     setWorkflowAssignees([]);
     setWorkflowAssigneeDraft("");
@@ -3216,7 +3232,7 @@ export function AssemblyHost({
   }
 
   type WorkflowWriteOutcome =
-    | { status: "ok" }
+    | { status: "ok"; refreshed: boolean }
     | { status: "error"; error: string }
     | { status: "stale" };
 
@@ -3275,8 +3291,10 @@ export function AssemblyHost({
       return { status: "error", error: message(ASSEMBLY_MSG.WORKFLOW_FAILED) };
     }
     const itemId = String(contentId);
+    const gen = ++workflowTransitionGenRef.current;
     const isCurrentItem = (): boolean =>
-      activeContentIdRef.current === itemId;
+      activeContentIdRef.current === itemId &&
+      gen === workflowTransitionGenRef.current;
     const names = normalizeAdhocAssignees(assignees);
     setWorkflowRunning(true);
     setWorkflowNotice(null);
@@ -3299,10 +3317,10 @@ export function AssemblyHost({
         return { status: "stale" };
       }
       if (!refreshed) {
-        return {
-          status: "error",
-          error: message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED),
-        };
+        // The workflow transition already committed; the refresh banner
+        // offers a read-only retry instead of leaving the confirm dialog
+        // open where a second click would repeat the mutation.
+        return { status: "ok", refreshed: false };
       }
       // A transition may itself change ad-hoc assignees, so an open
       // delegation section reloads best-effort (#9277 peer EditorHost);
@@ -3313,7 +3331,7 @@ export function AssemblyHost({
       if (!isCurrentItem()) {
         return { status: "stale" };
       }
-      return { status: "ok" };
+      return { status: "ok", refreshed: true };
     } catch (err) {
       if (!isCurrentItem()) {
         return { status: "stale" };
@@ -3323,7 +3341,7 @@ export function AssemblyHost({
       }
       return { status: "error", error: workflowFailureText(err) };
     } finally {
-      if (activeContentIdRef.current === itemId) {
+      if (isCurrentItem()) {
         setWorkflowRunning(false);
       }
     }
@@ -3390,7 +3408,12 @@ export function AssemblyHost({
     if (outcome.status === "ok") {
       setWorkflowAssignees([]);
       setWorkflowAssigneeDraft("");
-      setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_DONE));
+      if (outcome.refreshed) {
+        setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_DONE));
+      } else {
+        setWorkflowNoticeRole("alert");
+        setWorkflowNotice(message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED));
+      }
     }
   }
 
@@ -3441,7 +3464,12 @@ export function AssemblyHost({
       setWorkflowAssigneeError(null);
       setWorkflowAssignees([]);
       setWorkflowAssigneeDraft("");
-      setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_DONE));
+      if (outcome.refreshed) {
+        setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_DONE));
+      } else {
+        setWorkflowNoticeRole("alert");
+        setWorkflowNotice(message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED));
+      }
     }
   }
 
@@ -4033,6 +4061,7 @@ export function AssemblyHost({
       contentId == null ||
       current == null ||
       approveRejectBusy ||
+      workflowRunning ||
       postScheduleRefreshBusy ||
       previewOnly
     ) {
@@ -4063,6 +4092,11 @@ export function AssemblyHost({
       setWorkflowAssigneeDialog(current.trigger);
       return;
     }
+    const itemId = String(contentId);
+    const gen = ++approveRejectWriteGenRef.current;
+    const isCurrentWrite = (): boolean =>
+      gen === approveRejectWriteGenRef.current &&
+      activeContentIdRef.current === itemId;
     setApproveRejectBusy(true);
     setApproveRejectDone(null);
     setApproveRejectError(null);
@@ -4073,15 +4107,22 @@ export function AssemblyHost({
         comment.length > 0 ? comment : undefined,
         [],
       );
+      if (!isCurrentWrite()) {
+        return;
+      }
       if (outcome.status === "error") {
         setApproveRejectError(outcome.error);
       } else if (outcome.status === "ok") {
+        // Committed: close the confirm (refresh failures surface through
+        // the schedule-refresh retry banner, never a duplicate write).
         setApproveReject(null);
         setApproveRejectComment("");
         setApproveRejectDone(current.action);
       }
     } finally {
-      setApproveRejectBusy(false);
+      if (isCurrentWrite()) {
+        setApproveRejectBusy(false);
+      }
     }
   }
 
@@ -4089,6 +4130,7 @@ export function AssemblyHost({
     if (
       contentId == null ||
       previewOnly ||
+      workflowRunning ||
       postScheduleRefreshBusy ||
       savingFields ||
       workflowAssigneeDialog != null ||
@@ -4107,13 +4149,16 @@ export function AssemblyHost({
     if (
       contentId == null ||
       incrementalApproveBusy ||
+      workflowRunning ||
       postScheduleRefreshBusy ||
       previewOnly
     ) {
       return;
     }
     const itemId = String(contentId);
+    const gen = ++incrementalApproveGenRef.current;
     const isCurrentItem = (): boolean =>
+      gen === incrementalApproveGenRef.current &&
       activeContentIdRef.current === itemId;
     const kind = resolveEditorPublishKind(fieldPayload?.contentType, {
       id: itemId,
@@ -4139,18 +4184,11 @@ export function AssemblyHost({
       }
       // Backend approve runs performApproveTransition, which can check in
       // and advance the item (#9321 Codex P2): refresh workflow/checkout/
-      // revision and keep unsaved drafts before claiming success.
-      const refreshed = await refreshWorkflowAndCheckout(
-        itemId,
-        isCurrentItem,
-      );
+      // revision and keep unsaved drafts. The write is already committed,
+      // so the confirm closes even if the refresh fails (the refresh
+      // banner offers a read-only retry; a retry here would re-approve).
+      await refreshWorkflowAndCheckout(itemId, isCurrentItem);
       if (!isCurrentItem()) {
-        return;
-      }
-      if (!refreshed) {
-        setIncrementalApproveError(
-          message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED),
-        );
         return;
       }
       setIncrementalApproveOpen(false);
@@ -4176,6 +4214,7 @@ export function AssemblyHost({
     if (
       contentId == null ||
       previewOnly ||
+      workflowRunning ||
       postScheduleRefreshBusy ||
       savingFields ||
       workflowAssigneeDialog != null ||
@@ -4194,13 +4233,16 @@ export function AssemblyHost({
     if (
       contentId == null ||
       incrementalUnapproveBusy ||
+      workflowRunning ||
       postScheduleRefreshBusy ||
       previewOnly
     ) {
       return;
     }
     const itemId = String(contentId);
+    const gen = ++incrementalUnapproveGenRef.current;
     const isCurrentItem = (): boolean =>
+      gen === incrementalUnapproveGenRef.current &&
       activeContentIdRef.current === itemId;
     const kind = resolveEditorPublishKind(fieldPayload?.contentType, {
       id: itemId,
@@ -4225,18 +4267,10 @@ export function AssemblyHost({
         return;
       }
       // Backend unapprove runs a Reject transition (#9321 Codex P2):
-      // refresh workflow/checkout/revision and keep unsaved drafts.
-      const refreshed = await refreshWorkflowAndCheckout(
-        itemId,
-        isCurrentItem,
-      );
+      // refresh workflow/checkout/revision and keep unsaved drafts. The
+      // write is committed, so close the confirm even if refresh fails.
+      await refreshWorkflowAndCheckout(itemId, isCurrentItem);
       if (!isCurrentItem()) {
-        return;
-      }
-      if (!refreshed) {
-        setIncrementalUnapproveError(
-          message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED),
-        );
         return;
       }
       setIncrementalUnapproveOpen(false);
@@ -4262,6 +4296,7 @@ export function AssemblyHost({
     if (
       contentId == null ||
       previewOnly ||
+      workflowRunning ||
       postScheduleRefreshBusy ||
       savingFields ||
       workflowAssigneeDialog != null ||
@@ -4280,13 +4315,16 @@ export function AssemblyHost({
     if (
       contentId == null ||
       incrementalRemoveBusy ||
+      workflowRunning ||
       postScheduleRefreshBusy ||
       previewOnly
     ) {
       return;
     }
     const itemId = String(contentId);
+    const gen = ++incrementalRemoveGenRef.current;
     const isCurrentItem = (): boolean =>
+      gen === incrementalRemoveGenRef.current &&
       activeContentIdRef.current === itemId;
     const kind = resolveEditorPublishKind(fieldPayload?.contentType, {
       id: itemId,
@@ -5801,6 +5839,7 @@ export function AssemblyHost({
             data-testid="editor-incremental-approve"
             disabled={
               incrementalApproveBusy ||
+              workflowRunning ||
               incrementalUnapproveBusy ||
               incrementalUnapproveOpen ||
               incrementalRemoveBusy ||
@@ -5823,6 +5862,7 @@ export function AssemblyHost({
             data-testid="editor-incremental-unapprove"
             disabled={
               incrementalUnapproveBusy ||
+              workflowRunning ||
               incrementalApproveBusy ||
               incrementalApproveOpen ||
               publishOpen ||
@@ -5849,6 +5889,7 @@ export function AssemblyHost({
             data-testid="editor-incremental-remove"
             disabled={
               incrementalRemoveBusy ||
+              workflowRunning ||
               incrementalApproveBusy ||
               incrementalApproveOpen ||
               publishOpen ||

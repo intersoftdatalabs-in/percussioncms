@@ -780,6 +780,101 @@ describe("AssemblyHost incremental queue dialogs (#9321)", () => {
     ).toBeGreaterThanOrEqual(2);
   });
 
+  it("closes the approved dialog and offers a read-only refresh retry when the refresh fails", async () => {
+    const approveIncremental = vi.fn(async () => true);
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(pageFields)
+      .mockRejectedValueOnce(new Error("fields down"))
+      .mockResolvedValue(pageFields);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ approveIncremental, loadFields }),
+    );
+    await awaitTitleField();
+    await awaitEnabled("editor-incremental-approve");
+    fireEvent.click(screen.getByTestId("editor-incremental-approve"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-incremental-approve-dialog"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-incremental-approve-confirm"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-incremental-approved"),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.queryByTestId("editor-incremental-approve-dialog"),
+    ).toBeNull();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-schedule-refresh-error"),
+      ).toBeTruthy();
+    });
+    expect(approveIncremental).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId("assembly-schedule-refresh-retry"));
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("assembly-schedule-refresh-error"),
+      ).toBeNull();
+    });
+    expect(approveIncremental).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables incremental actions while a workflow transition is running", async () => {
+    let resolveTransition: ((value: unknown) => void) | null = null;
+    const runWorkflowTransition = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveTransition = resolve;
+        }),
+    );
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        runWorkflowTransition,
+        loadTransitions: vi
+          .fn()
+          .mockResolvedValue(transitions("Draft", ["Approve"])),
+      }),
+    );
+    await awaitTitleField();
+    await awaitEnabled("editor-incremental-approve");
+    fireEvent.click(screen.getByTestId("editor-workflow-trigger-Approve"));
+    await waitFor(() => {
+      expect(runWorkflowTransition).toHaveBeenCalledWith(
+        "42",
+        "Approve",
+        "",
+      );
+    });
+    expect(
+      (screen.getByTestId("editor-incremental-approve") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("editor-incremental-unapprove") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("editor-incremental-remove") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    await act(async () => {
+      resolveTransition?.({});
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-incremental-approve") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+  });
+
   it("drops a stale incremental approve response after navigating to another item", async () => {
     let resolveApprove: ((value: boolean) => void) | null = null;
     const approveIncremental = vi.fn(
