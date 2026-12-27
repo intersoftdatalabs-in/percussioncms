@@ -91,6 +91,17 @@ import org.w3c.dom.NodeList;
  * credential-looking key or value are carried internally only as secret raw values and masked by
  * {@link ConfigurationCatalog#toEntry}.
  *
+ * <p>The DTS security, Catalina, logging, and Tomcat 11 domains (#9271, Slice of #9029) extend
+ * the same discovery to the co-located Delivery Tier Service under {@code Deployment/Server} (or
+ * the {@code Staging/Deployment/Server} layout): {@code conf/perc/perc-catalina.properties},
+ * {@code conf/perc/perc-security.properties}, the seven per-service {@code conf/perc/*-log4j2.xml}
+ * files, {@code conf/catalina.properties}, {@code conf/context.xml}, {@code conf/server.xml}, and
+ * {@code log4j2/conf/log4j2-tomcat.xml}. Keystore/truststore passphrases, credential-named
+ * properties/attributes, and the Tomcat {@code shutdown} command are carried internally only as
+ * secret raw values and masked by {@link ConfigurationCatalog#toEntry}. Missing DTS directories
+ * degrade gracefully (no DTS entries, no errors). All path resolution uses {@link Path} joins
+ * (Windows/Linux/macOS safe).
+ *
  * <p>Missing files yield an empty discovery (the static Server/JVM catalog is unaffected), so
  * unit/embedded contexts without a deployed logging/datasource layout simply show no read-only
  * domain entries. All path resolution uses {@link Path} joins (Windows/Linux/macOS safe).
@@ -118,6 +129,23 @@ final class ReadOnlyConfigDomains {
   static final String SOURCE_RXLOGGER_PROPERTIES = "rxlogger.properties";
   static final String SOURCE_OBJECTSTORE_PROPERTIES = "objectstore.properties";
   static final String SOURCE_AUTHTYPES_PROPERTIES = "authtypes.properties";
+  static final String SOURCE_PERC_CATALINA_PROPERTIES = "perc-catalina.properties";
+  static final String SOURCE_PERC_SECURITY_PROPERTIES = "perc-security.properties";
+  static final String SOURCE_TOMCAT_CATALINA_PROPERTIES = "catalina.properties";
+  static final String SOURCE_TOMCAT_CONTEXT_XML = "context.xml";
+  static final String SOURCE_TOMCAT_SERVER_XML = "server.xml";
+  static final String SOURCE_LOG4J2_TOMCAT = "log4j2-tomcat.xml";
+
+  /** Per-service DTS log4j2 files shipped under DTS {@code conf/perc/} (#9271). */
+  static final List<String> DTS_SERVICE_LOG4J2_FILES =
+      List.of(
+          "caching-log4j2.xml",
+          "comments-log4j2.xml",
+          "feeds-log4j2.xml",
+          "forms-log4j2.xml",
+          "membership-log4j2.xml",
+          "metadata-log4j2.xml",
+          "polls-log4j2.xml");
 
   static final String CATEGORY_LOGGING = "Logging";
   static final String CATEGORY_DATASOURCES = "Datasources";
@@ -131,6 +159,7 @@ final class ReadOnlyConfigDomains {
   static final String CATEGORY_AUTH = "Auth";
   static final String CATEGORY_SECURITY = "Security";
   static final String CATEGORY_SEARCH = "Search";
+  static final String CATEGORY_TOMCAT = "Tomcat";
 
   /** Object store keys whose values are credentials even though their names lack a marker. */
   private static final Set<String> OBJECTSTORE_SECRET_KEYS = Set.of("loginId", "loginPw");
@@ -542,15 +571,32 @@ final class ReadOnlyConfigDomains {
   // ---------------------------------------------------------------------------------------------
 
   private static void parseLog4j2(Path path, Accumulator acc) {
-    Document doc = parseXmlQuietly(path, SOURCE_LOG4J2);
+    parseLog4j2(
+        path, SOURCE_LOG4J2, "log4j2.", acc, ConfigurationCatalog.VISIBILITY_DEVELOPER);
+  }
+
+  /**
+   * Parse one log4j2 XML file into logger level and appender path entries. The CMS {@code
+   * log4j2.xml} keeps its #9122 key names ({@code log4j2.*}, DEVELOPER visibility); DTS
+   * per-service and Tomcat log4j2 files (#9271) pass a {@code dts.log4j2.<service>.} key prefix
+   * and ADMIN visibility.
+   */
+  private static void parseLog4j2(
+      Path path,
+      String sourceFile,
+      String keyPrefix,
+      Accumulator acc,
+      String visibility) {
+    Document doc = parseXmlQuietly(path, sourceFile);
     if (doc == null) {
       return;
     }
-    addLoggerLevelEntries(doc, acc);
-    addAppenderEntries(doc, acc);
+    addLoggerLevelEntries(doc, acc, keyPrefix, sourceFile, visibility);
+    addAppenderEntries(doc, acc, keyPrefix, sourceFile, visibility);
   }
 
-  private static void addLoggerLevelEntries(Document doc, Accumulator acc) {
+  private static void addLoggerLevelEntries(
+      Document doc, Accumulator acc, String keyPrefix, String sourceFile, String visibility) {
     for (String tag : LOGGER_TAGS) {
       NodeList loggers = doc.getElementsByTagName(tag);
       for (int i = 0; i < loggers.getLength(); i++) {
@@ -567,7 +613,7 @@ final class ReadOnlyConfigDomains {
         if (keyName == null) {
           continue;
         }
-        String key = "log4j2.logger." + keyName + ".level";
+        String key = keyPrefix + "logger." + keyToken(keyName, "logger") + ".level";
         String display = root && name == null ? "Root logger level" : "Logger level: " + keyName;
         acc.add(
             readOnlyDef(
@@ -575,19 +621,24 @@ final class ReadOnlyConfigDomains {
                 display,
                 "Level configured for logger '"
                     + keyName
-                    + "' in log4j2.xml (read-only; edit log4j2.xml and restart to change).",
+                    + "' in "
+                    + sourceFile
+                    + " (read-only; edit "
+                    + sourceFile
+                    + " and restart to change).",
                 CATEGORY_LOGGING,
-                SOURCE_LOG4J2,
+                sourceFile,
                 "string",
                 valueLooksCredentialBearing(level),
                 true,
-                ConfigurationCatalog.VISIBILITY_DEVELOPER),
+                visibility),
             level);
       }
     }
   }
 
-  private static void addAppenderEntries(Document doc, Accumulator acc) {
+  private static void addAppenderEntries(
+      Document doc, Accumulator acc, String keyPrefix, String sourceFile, String visibility) {
     NodeList appenders = doc.getElementsByTagName("Appenders");
     if (appenders.getLength() > 0 && appenders.item(0) instanceof Element appendersElement) {
       NodeList children = appendersElement.getChildNodes();
@@ -600,33 +651,53 @@ final class ReadOnlyConfigDomains {
           continue;
         }
         addAppenderPath(
-            acc, appenderName, "fileName", appender.getAttribute("fileName"),
-            "Log file written by appender '" + appenderName + "' in log4j2.xml (read-only).");
+            acc,
+            keyPrefix,
+            sourceFile,
+            visibility,
+            appenderName,
+            "fileName",
+            appender.getAttribute("fileName"),
+            "Log file written by appender '" + appenderName + "' in " + sourceFile
+                + " (read-only).");
         addAppenderPath(
-            acc, appenderName, "filePattern", appender.getAttribute("filePattern"),
-            "Rolled log file pattern for appender '" + appenderName + "' in log4j2.xml"
+            acc,
+            keyPrefix,
+            sourceFile,
+            visibility,
+            appenderName,
+            "filePattern",
+            appender.getAttribute("filePattern"),
+            "Rolled log file pattern for appender '" + appenderName + "' in " + sourceFile
                 + " (read-only).");
       }
     }
   }
 
   private static void addAppenderPath(
-      Accumulator acc, String appenderName, String attribute, String value, String description) {
+      Accumulator acc,
+      String keyPrefix,
+      String sourceFile,
+      String visibility,
+      String appenderName,
+      String attribute,
+      String value,
+      String description) {
     String path = StringUtils.trimToNull(value);
     if (path == null) {
       return;
     }
     acc.add(
         readOnlyDef(
-            "log4j2.appender." + appenderName + "." + attribute,
+            keyPrefix + "appender." + keyToken(appenderName, "appender") + "." + attribute,
             "Appender " + attribute + ": " + appenderName,
             description,
             CATEGORY_LOGGING,
-            SOURCE_LOG4J2,
+            sourceFile,
             "string",
             valueLooksCredentialBearing(path),
             true,
-            ConfigurationCatalog.VISIBILITY_DEVELOPER),
+            visibility),
         path);
   }
 
@@ -1693,14 +1764,15 @@ final class ReadOnlyConfigDomains {
 
   /**
    * Production discovery for the catalog: every read-only domain (logging/datasources #9122, CMS
-   * Jetty #9236, outbound #9237 via {@link #discover()}, plus the {@code system/config}
-   * operational files and remaining {@code config.xml} sections #9270). Missing files contribute
-   * no entries.
+   * Jetty #9236, outbound #9237 via {@link #discover()}, the {@code system/config} operational
+   * files and remaining {@code config.xml} sections #9270, plus the DTS security/Catalina/logging
+   * and Tomcat 11 files #9271). Missing files contribute no entries.
    */
   static Discovery discoverAll() {
     Accumulator acc = new Accumulator();
     acc.addAll(discover());
     discoverSystemConfig(systemConfigFiles(), acc);
+    discoverDts(dtsConfigFiles(), acc);
     return acc.toDiscovery();
   }
 
@@ -2258,6 +2330,388 @@ final class ReadOnlyConfigDomains {
   }
 
   // ---------------------------------------------------------------------------------------------
+  // DTS security, Catalina, logging, and Tomcat 11 domains (#9271)
+  // ---------------------------------------------------------------------------------------------
+
+  /** Human display names for known DTS {@code perc-catalina.properties} keys. */
+  private static final Map<String, String> DTS_CATALINA_DISPLAY_NAMES =
+      Map.ofEntries(
+          Map.entry("http.port", "DTS Tomcat HTTP port"),
+          Map.entry("http.address", "DTS Tomcat HTTP bind address"),
+          Map.entry("http.maxThreads", "DTS Tomcat HTTP max threads"),
+          Map.entry("http.minSpareThreads", "DTS Tomcat HTTP min spare threads"),
+          Map.entry("http.connectionTimeout", "DTS Tomcat HTTP connection timeout"),
+          Map.entry("http.keepAliveTimeout", "DTS Tomcat HTTP keep-alive timeout"),
+          Map.entry("http.maxPostSize", "DTS Tomcat HTTP max POST size"),
+          Map.entry("https.port", "DTS Tomcat HTTPS port"),
+          Map.entry("https.address", "DTS Tomcat HTTPS bind address"),
+          Map.entry("https.keystoreFile", "DTS Tomcat keystore path"),
+          Map.entry("https.keystorePass", "DTS Tomcat keystore password"),
+          Map.entry("https.keystoreType", "DTS Tomcat keystore type"),
+          Map.entry("https.keyAlias", "DTS Tomcat key alias"),
+          Map.entry("https.clientAuth", "DTS Tomcat HTTPS client authentication"),
+          Map.entry("https.protocols", "DTS Tomcat HTTPS protocols"),
+          Map.entry("https.sslEnabledProtocols", "DTS Tomcat HTTPS enabled protocols"),
+          Map.entry("https.ciphers", "DTS Tomcat HTTPS ciphers"),
+          Map.entry("shutdown.port", "DTS Tomcat shutdown port"));
+
+  /** Human display names for known DTS {@code perc-security.properties} keys. */
+  private static final Map<String, String> DTS_SECURITY_DISPLAY_NAMES =
+      Map.ofEntries(
+          Map.entry("encryption.type", "DTS encryption type"),
+          Map.entry("contentSecurityPolicy", "DTS Content Security Policy"),
+          Map.entry("cspReportOnly", "DTS CSP report-only mode"),
+          Map.entry("xframeOptionsPolicy", "DTS X-Frame-Options policy"),
+          Map.entry("xssProtection", "DTS XSS protection header"),
+          Map.entry("accessControlAllowedOrigins", "DTS CORS allowed origins"),
+          Map.entry("hstsIncludeSubDomains", "DTS HSTS include subdomains"),
+          Map.entry("hstsMaxAgeSeconds", "DTS HSTS max age (seconds)"),
+          Map.entry("disableCSRFProtection", "Disable DTS CSRF protection"),
+          Map.entry("referrerPolicy", "DTS referrer policy"),
+          Map.entry("csrfCookieHttpOnly", "DTS CSRF cookie HttpOnly"),
+          Map.entry("cacheControlMaxAgeValue", "DTS cache-control max age value"),
+          Map.entry("cacheControlMaxAgeUnit", "DTS cache-control max age unit"));
+
+  /**
+   * Resolved DTS configuration files (any component may be {@code null}/absent). The service
+   * log4j2 list follows the fixed service order of {@link #DTS_SERVICE_LOG4J2_FILES}.
+   */
+  record DtsConfigFiles(
+      Path percCatalinaProperties,
+      Path percSecurityProperties,
+      List<Path> serviceLog4j2Files,
+      Path catalinaProperties,
+      Path contextXml,
+      Path serverXml,
+      Path log4j2TomcatXml) {
+
+    DtsConfigFiles {
+      serviceLog4j2Files =
+          serviceLog4j2Files == null ? List.of() : List.copyOf(serviceLog4j2Files);
+    }
+
+    static DtsConfigFiles of(
+        Path percCatalinaProperties,
+        Path percSecurityProperties,
+        List<Path> serviceLog4j2Files,
+        Path catalinaProperties,
+        Path contextXml,
+        Path serverXml,
+        Path log4j2TomcatXml) {
+      return new DtsConfigFiles(
+          percCatalinaProperties,
+          percSecurityProperties,
+          serviceLog4j2Files,
+          catalinaProperties,
+          contextXml,
+          serverXml,
+          log4j2TomcatXml);
+    }
+
+    static DtsConfigFiles none() {
+      return of(null, null, List.of(), null, null, null, null);
+    }
+
+    /** Resolve the DTS files under one deployed {@code Deployment/Server} directory. */
+    static DtsConfigFiles under(Path dtsServerRoot) {
+      Path conf = dtsServerRoot.resolve("conf");
+      Path confPerc = conf.resolve("perc");
+      List<Path> serviceLog4j2 = new ArrayList<>();
+      for (String fileName : DTS_SERVICE_LOG4J2_FILES) {
+        serviceLog4j2.add(confPerc.resolve(fileName));
+      }
+      return of(
+          confPerc.resolve(SOURCE_PERC_CATALINA_PROPERTIES),
+          confPerc.resolve(SOURCE_PERC_SECURITY_PROPERTIES),
+          serviceLog4j2,
+          conf.resolve(SOURCE_TOMCAT_CATALINA_PROPERTIES),
+          conf.resolve(SOURCE_TOMCAT_CONTEXT_XML),
+          conf.resolve(SOURCE_TOMCAT_SERVER_XML),
+          dtsServerRoot.resolve("log4j2").resolve("conf").resolve(SOURCE_LOG4J2_TOMCAT));
+    }
+  }
+
+  /**
+   * Parse the given DTS files (any may be {@code null}/absent). Absent or unreadable files
+   * contribute no entries; malformed or entity-bearing XML contributes none for that file.
+   */
+  static Discovery discoverDts(DtsConfigFiles files) {
+    Accumulator acc = new Accumulator();
+    discoverDts(files, acc);
+    return acc.toDiscovery();
+  }
+
+  private static void discoverDts(DtsConfigFiles files, Accumulator acc) {
+    if (files == null) {
+      return;
+    }
+    if (isRegular(files.percCatalinaProperties())) {
+      addDtsCatalinaProperties(files.percCatalinaProperties(), acc);
+    }
+    if (isRegular(files.percSecurityProperties())) {
+      addDtsSecurityProperties(files.percSecurityProperties(), acc);
+    }
+    for (Path serviceLog4j2 : files.serviceLog4j2Files()) {
+      if (!isRegular(serviceLog4j2)) {
+        continue;
+      }
+      String fileName = serviceLog4j2.getFileName().toString();
+      String service = dtsLog4j2Service(fileName);
+      parseLog4j2(
+          serviceLog4j2,
+          fileName,
+          "dts.log4j2." + keyToken(service, "service") + ".",
+          acc,
+          ConfigurationCatalog.VISIBILITY_ADMIN);
+    }
+    if (isRegular(files.catalinaProperties())) {
+      addDtsTomcatCatalinaProperties(files.catalinaProperties(), acc);
+    }
+    if (isRegular(files.contextXml())) {
+      parseTomcatXml(files.contextXml(), SOURCE_TOMCAT_CONTEXT_XML, acc);
+    }
+    if (isRegular(files.serverXml())) {
+      parseTomcatXml(files.serverXml(), SOURCE_TOMCAT_SERVER_XML, acc);
+    }
+    if (isRegular(files.log4j2TomcatXml())) {
+      parseLog4j2(
+          files.log4j2TomcatXml(),
+          SOURCE_LOG4J2_TOMCAT,
+          "dts.log4j2.tomcat.",
+          acc,
+          ConfigurationCatalog.VISIBILITY_ADMIN);
+    }
+  }
+
+  private static String dtsLog4j2Service(String fileName) {
+    String suffix = "-log4j2.xml";
+    return fileName.endsWith(suffix)
+        ? fileName.substring(0, fileName.length() - suffix.length())
+        : fileName;
+  }
+
+  private static void addDtsCatalinaProperties(Path path, Accumulator acc) {
+    for (Map.Entry<String, String> entry : parseOrderedProperties(path).entrySet()) {
+      String rawKey = entry.getKey();
+      String category =
+          rawKey.startsWith("http.") || rawKey.startsWith("https.")
+              ? CATEGORY_HTTP_TLS
+              : rawKey.startsWith("shutdown.") ? CATEGORY_SHUTDOWN : CATEGORY_TOMCAT;
+      addDtsSetting(
+          acc,
+          "dts.catalina." + rawKey,
+          DTS_CATALINA_DISPLAY_NAMES.getOrDefault(
+              rawKey, "DTS Tomcat catalina setting: " + rawKey),
+          "DTS Tomcat catalina setting '"
+              + rawKey
+              + "' from "
+              + SOURCE_PERC_CATALINA_PROPERTIES
+              + " (read-only; edit "
+              + SOURCE_PERC_CATALINA_PROPERTIES
+              + " and restart the Delivery Tier to change).",
+          category,
+          SOURCE_PERC_CATALINA_PROPERTIES,
+          entry.getValue(),
+          false);
+    }
+  }
+
+  private static void addDtsSecurityProperties(Path path, Accumulator acc) {
+    for (Map.Entry<String, String> entry : parseOrderedProperties(path).entrySet()) {
+      String rawKey = entry.getKey();
+      addDtsSetting(
+          acc,
+          "dts.security." + rawKey,
+          DTS_SECURITY_DISPLAY_NAMES.getOrDefault(rawKey, "DTS security setting: " + rawKey),
+          "DTS security setting '"
+              + rawKey
+              + "' from "
+              + SOURCE_PERC_SECURITY_PROPERTIES
+              + " (read-only; edit "
+              + SOURCE_PERC_SECURITY_PROPERTIES
+              + " and restart the Delivery Tier to change).",
+          CATEGORY_SECURITY,
+          SOURCE_PERC_SECURITY_PROPERTIES,
+          entry.getValue(),
+          false);
+    }
+  }
+
+  private static void addDtsTomcatCatalinaProperties(Path path, Accumulator acc) {
+    for (Map.Entry<String, String> entry : parseOrderedProperties(path).entrySet()) {
+      String rawKey = entry.getKey();
+      addDtsSetting(
+          acc,
+          "dts.tomcat.catalina." + rawKey,
+          "Tomcat catalina setting: " + rawKey,
+          "Tomcat 11 catalina setting '"
+              + rawKey
+              + "' from "
+              + SOURCE_TOMCAT_CATALINA_PROPERTIES
+              + " (read-only; edit "
+              + SOURCE_TOMCAT_CATALINA_PROPERTIES
+              + " and restart the Delivery Tier to change).",
+          CATEGORY_TOMCAT,
+          SOURCE_TOMCAT_CATALINA_PROPERTIES,
+          entry.getValue(),
+          false);
+    }
+  }
+
+  private static void addDtsSetting(
+      Accumulator acc,
+      String key,
+      String displayName,
+      String description,
+      String category,
+      String sourceFile,
+      String rawValue,
+      boolean forceSecret) {
+    String value = rawValue == null ? "" : rawValue;
+    boolean secret =
+        forceSecret || looksSecretKey(key) || valueLooksCredentialBearing(value);
+    acc.add(
+        readOnlyDef(
+            key,
+            displayName,
+            description,
+            category,
+            sourceFile,
+            dataTypeFor(value),
+            secret,
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN),
+        value);
+  }
+
+  private static void parseTomcatXml(Path path, String sourceFile, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, sourceFile);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null) {
+      return;
+    }
+    addTomcatXmlElement(root, "dts.tomcat." + tomcatTagToken(root.getTagName()), sourceFile, acc);
+  }
+
+  /**
+   * Flatten one Tomcat XML element tree into read-only catalog entries: every attribute becomes
+   * {@code <path>.<attribute>} and leaf element text becomes {@code <path>}. Sibling elements of
+   * the same tag are indexed from 0 only when more than one shares the parent (so single-element
+   * containers stay stable and readable). Credential-named attributes and the Tomcat {@code
+   * shutdown} command are masked.
+   */
+  private static void addTomcatXmlElement(
+      Element element, String path, String sourceFile, Accumulator acc) {
+    for (String attribute : sortedAttributeNames(element)) {
+      String value = StringUtils.trimToNull(element.getAttribute(attribute));
+      if (value == null) {
+        continue;
+      }
+      String key = path + "." + keyToken(attribute, attribute);
+      addTomcatXmlValue(acc, key, tomcatDisplayName(key), sourceFile, attribute, value);
+    }
+    List<Element> children = directElementChildren(element);
+    if (children.isEmpty()) {
+      String text = StringUtils.trimToNull(element.getTextContent());
+      if (text != null) {
+        addTomcatXmlValue(acc, path, tomcatDisplayName(path), sourceFile, null, text);
+      }
+      return;
+    }
+    Map<String, Integer> totals = new LinkedHashMap<>();
+    for (Element child : children) {
+      totals.merge(child.getTagName(), 1, Integer::sum);
+    }
+    Map<String, Integer> seen = new LinkedHashMap<>();
+    for (Element child : children) {
+      String tag = child.getTagName();
+      int index = seen.merge(tag, 1, Integer::sum) - 1;
+      String childPath = path + "." + tomcatTagToken(tag);
+      if (totals.get(tag) > 1) {
+        childPath += "." + index;
+      }
+      addTomcatXmlElement(child, childPath, sourceFile, acc);
+    }
+  }
+
+  private static List<Element> directElementChildren(Element parent) {
+    List<Element> children = new ArrayList<>();
+    for (Node node = parent.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (node instanceof Element child) {
+        children.add(child);
+      }
+    }
+    return children;
+  }
+
+  private static String tomcatTagToken(String tag) {
+    if ("SSLHostConfig".equals(tag)) {
+      return "sslHostConfig";
+    }
+    return lowerFirst(tag);
+  }
+
+  private static String tomcatDisplayName(String key) {
+    String prefix = "dts.tomcat.";
+    String suffix = key.startsWith(prefix) ? key.substring(prefix.length()) : key;
+    return "Tomcat " + suffix.replace('.', ' ');
+  }
+
+  private static void addTomcatXmlValue(
+      Accumulator acc,
+      String key,
+      String displayName,
+      String sourceFile,
+      String rawName,
+      String rawValue) {
+    String value = rawValue == null ? "" : rawValue.trim();
+    boolean secret =
+        isDtsSecretName(rawName)
+            || valueLooksCredentialBearing(value)
+            || dtsTomcatKeyLooksSecret(key, rawName);
+    acc.add(
+        readOnlyDef(
+            key,
+            displayName,
+            "Read-only Tomcat value discovered from "
+                + sourceFile
+                + " (edit "
+                + sourceFile
+                + " and restart the Delivery Tier to change).",
+            CATEGORY_TOMCAT,
+            sourceFile,
+            dataTypeFor(value),
+            secret,
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN),
+        value);
+  }
+
+  private static boolean isDtsSecretName(String rawName) {
+    return rawName != null && "shutdown".equalsIgnoreCase(rawName.trim());
+  }
+
+  /**
+   * Classify a Tomcat XML attribute/element name for masking. Only the leaf attribute name is
+   * checked (not the full flattened path), so an ancestor element such as {@code
+   * CredentialHandler} does not cause benign children ({@code className}, {@code algorithm}) to
+   * be masked; Tomcat's Resource {@code auth="Container"} authentication mechanism is likewise
+   * not a credential.
+   */
+  private static boolean dtsTomcatKeyLooksSecret(String key, String rawName) {
+    if (rawName == null) {
+      return looksSecretKey(key);
+    }
+    if ("auth".equalsIgnoreCase(rawName)) {
+      return false;
+    }
+    return looksSecretKey(rawName) || SECRET_KEY_NAME.matcher(rawName).find();
+  }
+
+  // ---------------------------------------------------------------------------------------------
   // Outbound security & publishing domains (#9237): allowed/blocked URL globs, proxy, delivery
   // ---------------------------------------------------------------------------------------------
 
@@ -2355,7 +2809,13 @@ final class ReadOnlyConfigDomains {
           "username",
           "user",
           "auth",
-          "authorization");
+          "authorization",
+          // Keystore/truststore short "pass" spellings (#9271): Tomcat catalina properties use
+          // `https.keystorePass`, which SECRET_KEY_NAME's `password` pattern does not cover.
+          "keystorepass",
+          "truststorepass",
+          "keypass",
+          "storepass");
 
   /**
    * Whole-token (non-alphanumeric-separated) credential tokens for {@link
@@ -2956,6 +3416,64 @@ final class ReadOnlyConfigDomains {
     return roots;
   }
 
+
+  /**
+   * Production DTS discovery: resolve co-located DTS descriptors portably under the configured
+   * install roots, then parse whichever exist. Production {@code Deployment/Server} wins over
+   * {@code Staging/Deployment/Server}; when no DTS directory is co-located every component is
+   * {@code null}/empty and no DTS entries are produced.
+   */
+  static DtsConfigFiles dtsConfigFiles() {
+    List<Path> roots = dtsServerRootCandidates();
+    List<Path> serviceLog4j2Files = new ArrayList<>();
+    for (String fileName : DTS_SERVICE_LOG4J2_FILES) {
+      Path found = firstExistingUnder(roots, "conf", "perc", fileName);
+      if (found != null) {
+        serviceLog4j2Files.add(found);
+      }
+    }
+    Path log4j2Tomcat = firstExistingUnder(roots, "log4j2", "conf", SOURCE_LOG4J2_TOMCAT);
+    if (log4j2Tomcat == null) {
+      log4j2Tomcat = firstExistingUnder(roots, "conf", SOURCE_LOG4J2_TOMCAT);
+    }
+    return new DtsConfigFiles(
+        firstExistingUnder(roots, "conf", "perc", SOURCE_PERC_CATALINA_PROPERTIES),
+        firstExistingUnder(roots, "conf", "perc", SOURCE_PERC_SECURITY_PROPERTIES),
+        serviceLog4j2Files,
+        firstExistingUnder(roots, "conf", SOURCE_TOMCAT_CATALINA_PROPERTIES),
+        firstExistingUnder(roots, "conf", SOURCE_TOMCAT_CONTEXT_XML),
+        firstExistingUnder(roots, "conf", SOURCE_TOMCAT_SERVER_XML),
+        log4j2Tomcat);
+  }
+
+  /**
+   * Candidate DTS Tomcat base directories under the CMS install roots: every production
+   * {@code Deployment/Server} layout first, then {@code Staging/Deployment/Server}. Missing
+   * directories are simply skipped by {@link #firstExistingUnder}.
+   */
+  private static List<Path> dtsServerRootCandidates() {
+    Set<Path> roots = new LinkedHashSet<>();
+    for (Path installRoot : installRoots()) {
+      roots.add(installRoot.resolve("Deployment").resolve("Server"));
+    }
+    for (Path installRoot : installRoots()) {
+      roots.add(installRoot.resolve("Staging").resolve("Deployment").resolve("Server"));
+    }
+    return new ArrayList<>(roots);
+  }
+
+  private static Path firstExistingUnder(List<Path> roots, String... segments) {
+    for (Path root : roots) {
+      Path candidate = root;
+      for (String segment : segments) {
+        candidate = candidate.resolve(segment);
+      }
+      if (Files.isRegularFile(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
+  }
 
   /**
    * Append the deployed-layout candidates for one file: under the Jetty {@code jetty.base}, the

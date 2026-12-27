@@ -1853,6 +1853,129 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect((screen.getByTestId("config-save-button") as HTMLButtonElement).disabled).toBe(true);
   });
 
+  // Read-only DTS security, Catalina, logging, and Tomcat 11 domains (#9271).
+  const DTS_KEYSTORE_PASS_ENTRY = {
+    key: "dts.catalina.https.keystorePass",
+    displayName: "DTS Tomcat keystore password",
+    category: "HTTP/TLS",
+    sourceFile: "perc-catalina.properties",
+    dataType: "string",
+    currentValue: "********",
+    secret: true,
+    secretConfigured: true,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const DTS_TOMCAT_SHUTDOWN_ENTRY = {
+    key: "dts.tomcat.server.shutdown",
+    displayName: "Tomcat server shutdown",
+    category: "Tomcat",
+    sourceFile: "server.xml",
+    dataType: "string",
+    currentValue: "********",
+    secret: true,
+    secretConfigured: true,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const DTS_SERVICE_LOG_ENTRY = {
+    key: "dts.log4j2.caching.logger.root.level",
+    displayName: "Root logger level",
+    category: "Logging",
+    sourceFile: "caching-log4j2.xml",
+    dataType: "string",
+    currentValue: "error",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const DTS_SECURITY_ENTRY = {
+    key: "dts.security.xframeOptionsPolicy",
+    displayName: "DTS X-Frame-Options policy",
+    category: "Security",
+    sourceFile: "perc-security.properties",
+    dataType: "string",
+    currentValue: "SAMEORIGIN",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  it("renders DTS read-only domain rows masked and offers their categories/sources (#9271)", async () => {
+    mockedList.mockResolvedValue([
+      DTS_KEYSTORE_PASS_ENTRY,
+      DTS_TOMCAT_SHUTDOWN_ENTRY,
+      DTS_SERVICE_LOG_ENTRY,
+      DTS_SECURITY_ENTRY,
+    ]);
+    render(<ConfigurationCatalogSection />);
+
+    for (const entry of [
+      DTS_KEYSTORE_PASS_ENTRY,
+      DTS_TOMCAT_SHUTDOWN_ENTRY,
+      DTS_SERVICE_LOG_ENTRY,
+      DTS_SECURITY_ENTRY,
+    ]) {
+      expect(await screen.findByTestId(`config-readonly-${entry.key}`)).toBeDefined();
+      expect(screen.getByTestId(`config-visibility-${entry.key}`).textContent).toContain("Admin");
+    }
+    expect(
+      screen.getByTestId("config-current-dts.catalina.https.keystorePass").textContent?.trim(),
+    ).toBe("********");
+    expect(
+      screen.getByTestId("config-current-dts.tomcat.server.shutdown").textContent?.trim(),
+    ).toBe("********");
+
+    const categoryOptions = Array.from(
+      (screen.getByTestId("config-category-filter") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(categoryOptions).toContain("Tomcat");
+    expect(categoryOptions).toContain("HTTP/TLS");
+    expect(categoryOptions).toContain("Security");
+    expect(categoryOptions).toContain("Logging");
+
+    const sourceOptions = Array.from(
+      (screen.getByTestId("config-source-filter") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(sourceOptions).toContain("perc-catalina.properties");
+    expect(sourceOptions).toContain("perc-security.properties");
+    expect(sourceOptions).toContain("caching-log4j2.xml");
+    expect(sourceOptions).toContain("comments-log4j2.xml");
+    expect(sourceOptions).toContain("feeds-log4j2.xml");
+    expect(sourceOptions).toContain("forms-log4j2.xml");
+    expect(sourceOptions).toContain("membership-log4j2.xml");
+    expect(sourceOptions).toContain("metadata-log4j2.xml");
+    expect(sourceOptions).toContain("polls-log4j2.xml");
+    expect(sourceOptions).toContain("catalina.properties");
+    expect(sourceOptions).toContain("context.xml");
+    expect(sourceOptions).toContain("server.xml");
+    expect(sourceOptions).toContain("log4j2-tomcat.xml");
+
+    fireEvent.change(screen.getByTestId("config-category-filter"), {
+      target: { value: "Tomcat" },
+    });
+    fireEvent.change(screen.getByTestId("config-source-filter"), {
+      target: { value: "server.xml" },
+    });
+    fireEvent.click(screen.getByTestId("config-refresh"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenCalledWith(
+        expect.objectContaining({ category: "Tomcat", sourceFile: "server.xml" }),
+      ),
+    );
+  });
+
   it("renders system/config read-only domain rows masked and offers their categories/sources (#9270)", async () => {
     mockedList.mockResolvedValue([
       AUDIT_LOG_ENTRY,

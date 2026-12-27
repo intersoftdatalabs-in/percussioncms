@@ -56,7 +56,8 @@ import { ADMIN_MSG } from "../messages";
  * servers remain under the existing Publishing category; Assembly, Import and Licensing are
  * the #9268 remaining static categories, so every catalog category and all 152 static keys
  * are reachable from the filter; Audit, ObjectStore and Auth are the read-only
- * system/config operational domains, #9270).
+ * system/config operational domains, #9270; Tomcat is the read-only DTS Tomcat 11
+ * configuration domain, #9271).
  */
 const CATEGORIES = [
   "Server",
@@ -79,6 +80,7 @@ const CATEGORIES = [
   "Audit",
   "ObjectStore",
   "Auth",
+  "Tomcat",
 ] as const;
 
 const VISIBILITY_OPTIONS = ["", "ADMIN", "DEVELOPER"] as const;
@@ -134,7 +136,9 @@ function visibilityLabel(visibility: string | undefined): string {
  * log4j2.xml + DTS perc-datasources; #9236: CMS Jetty perc-ds, installation.properties,
  * perc-ssl.xml and start.d ini files; #9237 outbound URL lists, proxy, delivery servers;
  * #9270: audit-log.properties, perc-auditlog.conf, rxlogger.properties,
- * objectstore.properties and authtypes.properties).
+ * objectstore.properties and authtypes.properties; #9271: DTS perc-catalina,
+ * perc-security, per-service *-log4j2, and Tomcat 11 catalina.properties,
+ * context.xml, server.xml, and log4j2-tomcat.xml).
  */
 const SOURCE_FILES = [
   "server.properties",
@@ -158,6 +162,19 @@ const SOURCE_FILES = [
   "rxlogger.properties",
   "objectstore.properties",
   "authtypes.properties",
+  "perc-catalina.properties",
+  "perc-security.properties",
+  "caching-log4j2.xml",
+  "comments-log4j2.xml",
+  "feeds-log4j2.xml",
+  "forms-log4j2.xml",
+  "membership-log4j2.xml",
+  "metadata-log4j2.xml",
+  "polls-log4j2.xml",
+  "catalina.properties",
+  "context.xml",
+  "server.xml",
+  "log4j2-tomcat.xml",
 ] as const;
 
 const inputStyle: React.CSSProperties = {
