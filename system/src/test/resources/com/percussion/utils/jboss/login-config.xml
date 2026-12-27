@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policy>
+  <application-policy name="rx.datasource.jdbc_RhythmyxData">
+    <authentication>
+      <login-module code="org.jboss.security.auth.spi.UsersRolesLoginModule" flag="required">
+        <module-option name="usersProperties">props/rxusers.properties</module-option>
+        <module-option name="rolesProperties">props/rxroles.properties</module-option>
+      </login-module>
+    </authentication>
+  </application-policy>
+</policy>

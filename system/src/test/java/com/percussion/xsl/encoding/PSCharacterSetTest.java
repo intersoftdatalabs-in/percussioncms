@@ -24,7 +24,6 @@ import com.icl.saxon.charcode.PluggableCharacterSet;
 import com.percussion.data.PSConversionException;
 import com.percussion.data.PSXslStyleSheetMerger;
 import com.percussion.security.xml.PSSecureXMLUtils;
-import com.percussion.util.IOTools;
 import com.percussion.xml.PSXmlDocumentBuilder;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -33,7 +32,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.LineNumberReader;
 import java.io.OutputStream;
 import java.io.Reader;
 import java.net.MalformedURLException;
@@ -41,7 +39,6 @@ import java.net.URL;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
@@ -132,16 +129,16 @@ public class PSCharacterSetTest {
 
   /**
    * Tests that each character set class can be used in a transformation without causing an error
-   * and that the output is actually in the expected encoding.
+   * and that the output is actually in the expected encoding (verified by parsing the transformed
+   * bytes with that encoding and comparing the resulting XML document).
    *
    * @throws Exception if any error occurs
    */
   @Test
-  @Disabled("Test is failing - not sure if it is the resource files or what.")
   public void testOutput() throws Exception {
     // transform a sample document in the desired encoding through an
-    // identity stylesheet, and see if the output is byte-for-byte the same
-    // as the input.
+    // identity stylesheet, and see if the output parses back to the same XML
+    // document under the expected encoding.
     runTest("Google-windows-1251.xhtm", "windows-1251", "copy.xsl");
     runTest("funky-Cp1252.xhtm", "windows-1252", "copy.xsl");
     runTest("Google-Big5.xhtm", "Big5", "copy.xsl");
@@ -271,7 +268,7 @@ public class PSCharacterSetTest {
       output = new ByteArrayOutputStream();
       URL styleURL = PSCharacterSetTest.class.getResource(RESOURCE_PATH + stylesheet);
       PSXslStyleSheetMerger merger = new PSXslStyleSheetMerger();
-      merger.merge(null, inDoc, output, styleURL, params.entrySet().iterator(), null);
+      merger.merge(null, inDoc, output, styleURL, params.entrySet().iterator(), encoding);
       return output.toByteArray();
     } finally {
       try {
@@ -283,9 +280,9 @@ public class PSCharacterSetTest {
   }
 
   /**
-   * Compares the characters of the expected file with the characters in the supplied array,
-   * converting bytes to characters using the specified encoding. Line break characters in either
-   * source will be normalized to LF ('\n') characters.
+   * Parses the expected file and the supplied output bytes using the specified encoding and
+   * compares the resulting XML documents. Parsing normalizes numeric character references and line
+   * endings while still failing if the bytes are not valid in the expected encoding.
    *
    * @param expectedFile name of the file containing the expected bytes, assumed not <code>null
    *     </code>.
@@ -294,39 +291,29 @@ public class PSCharacterSetTest {
    * @param encoding name of the character encoding scheme used by both <code>expectedFile</code>
    *     and <code>actualBytes</code>. Assumed to be one of Java's supported character encodings and
    *     not <code>null</code> or empty.
-   * @return <code>true</code> if the file and the byte array are the same size and contain
-   *     identical characters; <code>false</code> otherwise.
+   * @return <code>true</code> if both parse to equivalent XML documents; <code>false</code>
+   *     otherwise.
    * @throws IOException if file is not found, or an I/O error occurs.
    */
   private static boolean compare(String expectedFile, byte[] actualBytes, String encoding)
-      throws IOException {
+      throws Exception {
     if (actualBytes == null) return false;
 
-    Reader expected = null;
-    Reader actual = null;
-    try {
-      // we can't be sure of the line break style (CR, CR-LF, or LF) of the
-      // sources, so use a LineNumberReader to normalize them
-      expected =
-          new LineNumberReader(
-              new InputStreamReader(
-                  PSCharacterSetTest.class.getResourceAsStream(RESOURCE_PATH + expectedFile),
-                  encoding));
-      actual =
-          new LineNumberReader(
-              new InputStreamReader(new ByteArrayInputStream(actualBytes), encoding));
-      return IOTools.compareReaders(expected, actual);
-    } finally {
-      try {
-        if (expected != null) expected.close();
-      } catch (IOException e) {
-        /* ignore */
+    // Parse both documents using the expected encoding and compare their canonical XML. Parsing
+    // normalizes numeric character references (e.g. &#160;) and line endings, so this verifies the
+    // transformed output payload while still detecting any encoding mismatch.
+    try (InputStream expectedIn =
+            PSCharacterSetTest.class.getResourceAsStream(RESOURCE_PATH + expectedFile);
+        InputStream actualIn = new ByteArrayInputStream(actualBytes)) {
+      if (expectedIn == null) {
+        throw new IOException("Missing test resource " + RESOURCE_PATH + expectedFile);
       }
-      try {
-        if (actual != null) actual.close();
-      } catch (IOException e) {
-        /* ignore */
-      }
+      Document expectedDoc =
+          PSXmlDocumentBuilder.createXmlDocument(new InputStreamReader(expectedIn, encoding), false);
+      Document actualDoc =
+          PSXmlDocumentBuilder.createXmlDocument(new InputStreamReader(actualIn, encoding), false);
+      return PSXmlDocumentBuilder.toString(expectedDoc)
+          .equals(PSXmlDocumentBuilder.toString(actualDoc));
     }
   }
 

@@ -23,20 +23,37 @@ import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.testing.PSClientTestCase;
 import com.percussion.xml.PSXmlDocumentBuilder;
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.util.Properties;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 import org.w3c.dom.NodeList;
 
-@Disabled("Temporarily disabled — failing in perc-system test run")
 @Deprecated
 
 // TODO: Remove me @SuppressFBWarnings("INFORMATION_EXPOSURE_THROUGH_AN_ERROR_MESSAGE")
 public class HTTPClientTest extends PSClientTestCase {
   private static final Logger log = LogManager.getLogger(IPSConstants.TEST_LOG);
+
+  @BeforeAll
+  public static void checkRemoteServerAvailable() {
+    try {
+      Properties props = getConnectionProps(CONN_TYPE_TOMCAT);
+      String host = props.getProperty(PROP_HOST_NAME);
+      int port = Integer.parseInt(props.getProperty(PROP_PORT));
+      try (Socket s = new Socket()) {
+        s.connect(new InetSocketAddress(host, port), 300);
+      }
+    } catch (Exception e) {
+      Assumptions.assumeTrue(
+          false, "Remote Rhythmyx Tomcat server not available - skipping HTTPClientTest");
+    }
+  }
 
   public HTTPConnection getConnection() {
     Properties props;

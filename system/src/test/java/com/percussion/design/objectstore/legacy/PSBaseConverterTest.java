@@ -32,10 +32,12 @@ import java.util.List;
 public abstract class PSBaseConverterTest extends PSBaseXmlConfigTest {
 
   /** Constant for the test login config file. */
-  public static final String TEST_LOGIN_CFG_FILE = "/com/percussion/utils/jboss/login-config.xml";
+  public static final String TEST_LOGIN_CFG_FILE =
+      "/com/percussion/utils/jboss/login-config.xml";
 
   /** Constant for the test ds config file. */
-  public static final String TEST_DATASOURCE_FILE = "/com/percussion/utils/jboss/rx-ds.xml";
+  public static final String TEST_DATASOURCE_FILE =
+      "/com/percussion/utils/jboss/rx-ds.xml";
 
   /**
    * Get the list of datsource configs from the supplied context.

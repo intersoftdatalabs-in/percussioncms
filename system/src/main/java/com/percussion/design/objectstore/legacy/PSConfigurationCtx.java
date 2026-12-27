@@ -23,16 +23,21 @@ import com.percussion.utils.container.DefaultConfigurationContextImpl;
 import com.percussion.utils.container.IPSContainerUtils;
 import com.percussion.utils.container.IPSJndiDatasource;
 import com.percussion.utils.container.PSContainerUtilsFactory;
+import com.percussion.utils.container.jboss.PSJBossJndiDatasource;
 import com.percussion.utils.container.PSMissingApplicationPolicyException;
 import com.percussion.utils.spring.PSSpringConfiguration;
 import com.percussion.utils.xml.PSInvalidXmlException;
 import com.percussion.xml.PSXmlDocumentBuilder;
+import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import org.apache.commons.lang3.StringUtils;
 import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
 import org.xml.sax.SAXException;
 
 /**
@@ -77,7 +82,31 @@ public class PSConfigurationCtx {
 
     m_serverConfig = new PSLegacyServerConfig(serverConfigDoc);
     m_springConfig = new PSSpringConfiguration(m_locator.getSpringConfigFile());
-    m_datasources = PSContainerUtilsFactory.getInstance().getDatasources();
+    m_datasources = loadJndiDatasources(m_locator.getJndiDsFile());
+  }
+
+  /**
+   * Loads the JNDI datasources from the supplied JBoss-style datasource file. Falls back to the
+   * container configuration when the file is missing or contains no local-tx-datasource entries.
+   */
+  private static List<IPSJndiDatasource> loadJndiDatasources(File jndiDsFile)
+      throws IOException, SAXException, PSInvalidXmlException {
+    if (jndiDsFile == null || !jndiDsFile.exists()) {
+      return PSContainerUtilsFactory.getInstance().getDatasources();
+    }
+
+    List<IPSJndiDatasource> result = new ArrayList<>();
+    try (FileInputStream in = new FileInputStream(jndiDsFile)) {
+      Document doc = PSXmlDocumentBuilder.createXmlDocument(in, false);
+      NodeList nodes = doc.getElementsByTagName("local-tx-datasource");
+      for (int i = 0; i < nodes.getLength(); i++) {
+        result.add(new PSJBossJndiDatasource((Element) nodes.item(i)));
+      }
+    }
+    if (result.isEmpty()) {
+      return PSContainerUtilsFactory.getInstance().getDatasources();
+    }
+    return result;
   }
 
   public IPSContainerUtils getUtils() {

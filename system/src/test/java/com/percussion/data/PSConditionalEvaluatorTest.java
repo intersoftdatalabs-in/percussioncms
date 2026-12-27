@@ -25,7 +25,6 @@ import com.percussion.design.objectstore.PSNumericLiteral;
 import com.percussion.design.objectstore.PSTextLiteral;
 import java.util.ArrayList;
 import org.apache.commons.lang3.time.FastDateFormat;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -35,7 +34,6 @@ import org.junit.jupiter.api.Test;
  * @version 1.0
  * @since 1.0
  */
-@Disabled("Temporarily disabled — failing in perc-system test run")
 public class PSConditionalEvaluatorTest {
 
   @Test

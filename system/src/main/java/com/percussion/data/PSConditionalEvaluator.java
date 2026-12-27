@@ -20,6 +20,7 @@ import com.intsof.percussioncms.auditlog.codes.DataErrorCodes;
 import com.percussion.debug.PSDebugLogHandler;
 import com.percussion.debug.PSTraceMessageFactory;
 import com.percussion.design.objectstore.IPSReplacementValue;
+import com.percussion.design.objectstore.PSBackEndColumn;
 import com.percussion.design.objectstore.PSConditional;
 import com.percussion.design.objectstore.PSDateLiteral;
 import com.percussion.design.objectstore.PSExtensionParamDef;
@@ -316,8 +317,7 @@ public class PSConditionalEvaluator {
 
   // ...existing code...
   private void tokenize(PSCollection conds) throws PSEvaluationException {
-    if ((conds == null) || (conds.size() == 0)) {
-      // no conditions means always match!
+    if ((conds == null) || (conds.size() == 0)) { // no conditions means always match!
       m_tokens = null;
       return;
     }
@@ -331,8 +331,67 @@ public class PSConditionalEvaluator {
           "coll bad content type, Conditional Handler: " + conds.getMemberClassName());
     }
 
-    // ...tokenization logic goes here...
-    // TODO: Restore or refactor the tokenization logic if needed.
+    /* tokenize the conditionals for fast execution
+     * (create appropriate PSConditionalToken objects)
+     */
+    m_tokens = new java.util.ArrayList<>();
+
+    PSConditionalToken condToken;
+    PSConditionalToken condTokenAND = new PSConditionalToken(OPCODE_AND);
+    PSConditionalToken condTokenOR = new PSConditionalToken(OPCODE_OR);
+
+    PSConditional cur; // with attributes: variable_name, operator, value, boolean
+    String opBool = null;
+    int preBoolType = 0;
+    int orCount = 0;
+    int intOp = 0;
+    for (int i = 0; i < conds.size(); i++) {
+      cur = (PSConditional) conds.get(i);
+
+      IPSReplacementValue condVar = cur.getVariable();
+      condToken = new PSConditionalToken(condVar); // var_name attribute
+      if (condVar instanceof PSBackEndColumn) {
+        m_backEndColNames.add(((PSBackEndColumn) condVar).getColumn());
+      }
+      m_tokens.add(condToken);
+
+      intOp = intOpBool(cur.getOperator());
+      if (!cur.isUnary()) {
+        if (cur.getValue() == null) {
+          String arg = "null";
+          throw new PSEvaluationException(DataErrorCodes.UNKNOWN_OPCODE_LOAD_TYPE, arg);
+        }
+
+        condToken = new PSConditionalToken(cur.getValue()); // value attribute
+        m_tokens.add(condToken);
+      }
+
+      condToken = new PSConditionalToken(intOp);
+      m_tokens.add(condToken);
+
+      opBool = cur.getBoolean();
+
+      if (i == 0) {
+        preBoolType = intOpBool(opBool);
+        continue;
+      }
+
+      if (preBoolType == OPCODE_AND) {
+        m_tokens.add(condTokenAND);
+        preBoolType = intOpBool(opBool);
+      } else if (preBoolType == OPCODE_OR) {
+        if (opBool.length() == 0) { // reach the last one
+          m_tokens.add(condTokenOR);
+        } else { // opBool.equals(cur.OPBOOL_OR) || opBool.equals(cur.OPBOOL_AND)
+          orCount += 1;
+          preBoolType = intOpBool(opBool);
+        }
+      }
+    }
+
+    for (int i = 0; i < orCount; i++) {
+      m_tokens.add(condTokenOR);
+    }
   }
 
   /**
@@ -906,9 +965,19 @@ public class PSConditionalEvaluator {
     /* this method doesn't support comparing sets with sets, must use
        {@link @makeComparable2Lists(List, List, int)} instead.
     */
-    // REFACTORED: CP-JAVA11 - Removed unsupported set type checks (DATATYPE_SET_FLAG) as not
-    // present in PSDataConverter
-    // Instead, check for List or PSLiteralSet types directly if needed.
+    if (((leftType & PSDataConverter.DATATYPE_SET_FLAG) != 0)
+        && ((rightType & PSDataConverter.DATATYPE_SET_FLAG) != 0)) {
+      Object[] args = {left.getClass().getName(), right.getClass().getName()};
+      throw new PSEvaluationException(DataErrorCodes.TYPE_COMPARISON_UNSUPPORTED, args);
+    }
+
+    /* this method doesn't compare left side of type SET, must use
+       {@link @makeComparable2Lists(List, List, int)} instead.
+    */
+    if ((leftType & PSDataConverter.DATATYPE_SET_FLAG) != 0) {
+      Object[] args = {left.getClass().getName()};
+      throw new PSEvaluationException(DataErrorCodes.LVALUE_INVALID_TYPE, args);
+    }
 
     /*
        If opCode is of type OPCODE_IN || OPCODE_NOTIN || OPCODE_BETWEEN ||
@@ -927,8 +996,7 @@ public class PSConditionalEvaluator {
     validateBetweenRightOperand(right, rightType, opCode);
 
     /* Get the best type for comparison */
-    // REFACTORED: CP-JAVA11 - getBestComparisonType not present; use leftType/rightType as needed.
-    int bestType = leftType; // fallback: use leftType
+    int bestType = PSDataConverter.getBestComparisonType(leftType, rightType);
 
     // this is important to handle conversion from string to date
     FastDateFormat dateFormat = resolveDateFormat(left, right);
@@ -943,11 +1011,15 @@ public class PSConditionalEvaluator {
     } catch (Exception e) {
       bestType = leftType;
     }
+
     try {
       // PSLiteralSet type will remain the same, no conversion is made
       right = PSDataConverter.convert(right, bestType, dateFormat);
     } catch (Exception e) {
-      Object[] args = {rightType, bestType, right};
+      Object[] args = {
+        PSDataConverter.getTypeString(rightType), PSDataConverter.getTypeString(bestType), right
+      };
+
       throw new PSEvaluationException(DataErrorCodes.UNSUPPORTED_CONVERSION, args);
     }
 
@@ -985,9 +1057,10 @@ public class PSConditionalEvaluator {
   private static Object convertRightToLiteralSet(Object right, int rightType, int opCode)
       throws PSEvaluationException {
     try {
+      // attempt to convert into a PSLiteralSet
       return PSDataConverter.convertToSet(right);
     } catch (Exception e) {
-      Object[] args = {rightType, getStringOperator(opCode)};
+      Object[] args = {PSDataConverter.getTypeString(rightType), getStringOperator(opCode)};
       throw new PSEvaluationException(DataErrorCodes.OPERATOR_INVALID_FOR_TYPE, args);
     }
   }
@@ -997,9 +1070,8 @@ public class PSConditionalEvaluator {
       throws PSEvaluationException {
     if ((opCode != OPCODE_BETWEEN) && (opCode != OPCODE_NOTBETWEEN)) return;
 
-    // Accept List or PSLiteralSet of size 2
-    if (literalSetSize(right) != 2) {
-      Object[] args = {rightType, getStringOperator(opCode)};
+    if (((rightType & PSDataConverter.DATATYPE_SET_FLAG) == 0) || literalSetSize(right) != 2) {
+      Object[] args = {PSDataConverter.getTypeString(rightType), getStringOperator(opCode)};
       throw new PSEvaluationException(DataErrorCodes.OPERATOR_INVALID_FOR_TYPE, args);
     }
   }
@@ -1043,12 +1115,6 @@ public class PSConditionalEvaluator {
       case PSDataConverter.DATATYPE_NULL:
         return compareNulls(opCode);
 
-      // case PSDataConverter.DATATYPE_BINARY:
-      // case PSDataConverter.DATATYPE_UNKNOWN:
-      // case PSDataConverter.DATATYPE_NUMERICSET:
-      // case PSDataConverter.DATATYPE_DATESET:
-      // case PSDataConverter.DATATYPE_TEXTSET:
-      // case PSDataConverter.DATATYPE_BINARYSET:
       default:
         Object[] args = {left.getClass().getName(), right.getClass().getName()};
         throw new PSEvaluationException(DataErrorCodes.TYPE_COMPARISON_UNSUPPORTED, args);
@@ -1064,7 +1130,10 @@ public class PSConditionalEvaluator {
     }
 
     // based on the type must be one of the Comparable classes
+    @SuppressWarnings("unchecked")
     Comparable<Object> leftComp = (Comparable<Object>) left;
+
+    @SuppressWarnings("unchecked")
     Comparable<Object> rightComp = (Comparable<Object>) right;
     return compare(opCode, leftComp, rightComp);
   }
@@ -1104,6 +1173,26 @@ public class PSConditionalEvaluator {
 
   /** Determine whether the operator code is valid or not. */
   private static boolean validateOperatorCode(int opCode) {
+    switch (opCode) {
+      case OPCODE_EQUALS:
+      case OPCODE_NOTEQUALS:
+      case OPCODE_LESSTHAN:
+      case OPCODE_LESSTHANOREQUALS:
+      case OPCODE_GREATERTHAN:
+      case OPCODE_GREATERTHANOREQUALS:
+      case OPCODE_ISNULL:
+      case OPCODE_ISNOTNULL:
+      case OPCODE_BETWEEN:
+      case OPCODE_NOTBETWEEN:
+      case OPCODE_IN:
+      case OPCODE_NOTIN:
+      case OPCODE_LIKE:
+      case OPCODE_NOTLIKE:
+      case OPCODE_AND:
+      case OPCODE_OR:
+        return true;
+    }
+
     return false;
   }
 
@@ -1129,18 +1218,40 @@ public class PSConditionalEvaluator {
     validateBetweenSetSize(opCode, setSize, leftName, rightName);
 
     if ((opCode == OPCODE_IN) || (opCode == OPCODE_NOTIN)) {
-      // REFACTORED: CP-JAVA11 - Dead code removed. Implement logic as needed.
+      for (int i = 0; i < numSet.size(); i++) {
+        try {
+          PSLiteral lit = (PSLiteral) numSet.get(i);
+          if (convertTextLiteralToDate) {
+            Object obj;
+            obj = lit;
+            String str = ((PSTextLiteral) lit).getText();
+            try {
+              Date d = dateFormat.parse(str);
+              obj = d;
+            } catch (Exception ignore) {
+              // If this fails, let it fall through to the data converter
+              // to attempt the comparison.
+            }
+            if (PSDataConverter.compare(left, obj) == 0) return (opCode == OPCODE_IN);
+
+          } else {
+            if (PSDataConverter.compare(left, numSet.get(i)) == 0) return (opCode == OPCODE_IN);
+          }
+        } catch (IllegalArgumentException e) {
+          throw new PSEvaluationException(0, e.getLocalizedMessage());
+        }
+      }
       return (opCode == OPCODE_NOTIN);
     }
 
     //  It's a between
+    int return1, return2;
     Object obj1 = convertTextBound(numSet.get(0), convertTextLiteralToDate, dateFormat);
     Object obj2 = convertTextBound(numSet.get(1), convertTextLiteralToDate, dateFormat);
 
-    int return1 = Integer.MIN_VALUE;
-    int return2 = Integer.MIN_VALUE;
     try {
-      // TODO: Implement comparison logic for left, obj1, obj2
+      return1 = PSDataConverter.compare(left, obj1);
+      return2 = PSDataConverter.compare(left, obj2);
     } catch (IllegalArgumentException e) {
       throw new PSEvaluationException(0, e.getLocalizedMessage());
     }

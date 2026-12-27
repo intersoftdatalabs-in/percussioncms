@@ -22,11 +22,11 @@ import com.percussion.design.objectstore.PSJdbcDriverConfig;
 import com.percussion.design.objectstore.PSUnknownNodeTypeException;
 import com.percussion.legacy.security.deprecated.PSCryptographer;
 import com.percussion.utils.container.IPSJndiDatasource;
-import com.percussion.utils.container.PSContainerUtilsFactory;
 import com.percussion.utils.container.PSJndiDatasourceImpl;
-import com.percussion.utils.container.config.model.impl.BaseContainerUtils;
 import com.percussion.utils.jdbc.IPSDatasourceConfig;
 import com.percussion.utils.jdbc.PSDatasourceConfig;
+import com.percussion.utils.jdbc.PSDatasourceResolver;
+import com.percussion.utils.spring.PSSpringConfiguration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -117,12 +117,20 @@ public abstract class PSBaseDSConverter {
     String normalizedDatabase = database == null ? "" : database;
     String normalizedOrigin = origin == null ? "" : origin;
 
-    Set<String> configNames = new HashSet<>();
-    BaseContainerUtils containerUtils = PSContainerUtilsFactory.getInstance();
-    List<IPSDatasourceConfig> configs =
-        containerUtils.getDatasourceResolver().getDatasourceConfigurations();
+    PSSpringConfiguration springConfig = m_configCtx.getSpringConfig();
+    PSDatasourceResolver resolver;
+    try {
+      resolver =
+          (PSDatasourceResolver)
+              springConfig.getBean(PSSpringConfiguration.DS_RESOLVER_NAME);
+    } catch (Exception e) {
+      throw new IllegalArgumentException("Unable to load datasource resolver", e);
+    }
 
-    String repoDSName = containerUtils.getDatasourceResolver().getRepositoryDatasource();
+    Set<String> configNames = new HashSet<>();
+    List<IPSDatasourceConfig> configs = resolver.getDatasourceConfigurations();
+
+    String repoDSName = resolver.getRepositoryDatasource();
     for (IPSDatasourceConfig config : configs) {
       if (isDatasourceConfigMatch(config, ds, normalizedDatabase, normalizedOrigin)) {
         return config.getName().equals(repoDSName) ? "" : config.getName();
@@ -133,7 +141,13 @@ public abstract class PSBaseDSConverter {
     String configName =
         m_updateConfig
             ? createDatasourceConfig(
-                containerUtils, configs, configNames, ds, normalizedDatabase, normalizedOrigin)
+                resolver,
+                springConfig,
+                configs,
+                configNames,
+                ds,
+                normalizedDatabase,
+                normalizedOrigin)
             : null;
 
     if (configName == null) {
@@ -157,7 +171,8 @@ public abstract class PSBaseDSConverter {
    * @return The created configuration name, or empty if it references the repository datasource.
    */
   private String createDatasourceConfig(
-      BaseContainerUtils containerUtils,
+      PSDatasourceResolver resolver,
+      PSSpringConfiguration springConfig,
       List<IPSDatasourceConfig> configs,
       Set<String> configNames,
       IPSJndiDatasource ds,
@@ -172,15 +187,12 @@ public abstract class PSBaseDSConverter {
 
     // need to determine if it references the repository
     if (matchesRepository(ds, newConfig)) {
-      containerUtils.getDatasourceResolver().setRepositoryDatasource(configName);
+      resolver.setRepositoryDatasource(configName);
       configName = "";
     }
 
-    containerUtils
-        .getDatasourceResolver()
-        .addDatasourceConfig(configName, ds.getName(), origin, database);
-
-    PSContainerUtilsFactory.getConfigurationContextInstance().save();
+    resolver.setDatasourceConfigurations(configs);
+    springConfig.setBean(resolver);
 
     getLogger().info("Created datatsource configuration with name: " + configName);
     return configName;

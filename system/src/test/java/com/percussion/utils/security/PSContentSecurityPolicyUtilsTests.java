@@ -25,7 +25,6 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 public class PSContentSecurityPolicyUtilsTests {
@@ -37,7 +36,6 @@ public class PSContentSecurityPolicyUtilsTests {
   public void teardown() {}
 
   @Test
-  @Disabled // FIXME Test is failing
   public void testEditCSP() {
     List<PSDeliveryInfo> psDeliveryInfoList = new ArrayList<>();
     String contentSecurityString = PSSecurityUtility.CONTENT_SECURITY_POLICY_DEFAULT;

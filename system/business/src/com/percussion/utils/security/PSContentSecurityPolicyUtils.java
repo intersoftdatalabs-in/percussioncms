@@ -34,6 +34,9 @@ public class PSContentSecurityPolicyUtils {
      * @return the updated CSP string
      */
     public static String editContentSecurityPolicy(List<PSDeliveryInfo> psDeliveryInfoList, String contentSecurityString) {
+        if (psDeliveryInfoList == null || psDeliveryInfoList.isEmpty()) {
+            return contentSecurityString;
+        }
         var serverString = new StringBuilder();
         for (var psDeliveryInfo : psDeliveryInfoList) {
             serverString.append(psDeliveryInfo.getUrl()).append(" ");

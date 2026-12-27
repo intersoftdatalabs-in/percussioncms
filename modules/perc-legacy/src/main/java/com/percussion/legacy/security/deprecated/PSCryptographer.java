@@ -152,7 +152,7 @@ public class PSCryptographer {
 
     try {
 
-      IPSKey key = PSEncryptionKeyFactory.getKeyGenerator(PSEncryptionKeyFactory.DES_ALGORITHM);
+      IPSKey key = new PSDESKey();
       byte[] encrData = str.getBytes(StandardCharsets.UTF_8);
 
       if ((key != null) && (key instanceof IPSSecretKey)) {
@@ -219,7 +219,7 @@ public class PSCryptographer {
    */
   @Deprecated
   public static String decrypt(String key1, String key2, String str) {
-    IPSKey key = PSEncryptionKeyFactory.getKeyGenerator(PSEncryptionKeyFactory.DES_ALGORITHM);
+    IPSKey key = new PSDESKey();
     return decryptWithAlgo(key1, key2, str, key);
   }
 

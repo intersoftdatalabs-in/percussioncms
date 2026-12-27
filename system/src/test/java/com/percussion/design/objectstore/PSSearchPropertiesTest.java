@@ -20,7 +20,6 @@ package com.percussion.design.objectstore;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.percussion.xml.PSXmlDocumentBuilder;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 
@@ -30,7 +29,6 @@ import org.w3c.dom.Document;
  *
  * @author paulhoward
  */
-@Disabled("Temporarily disabled — failing in perc-system test run")
 public class PSSearchPropertiesTest {
   /**
    * Makes a few objects and verifies that all appropriate bits are considered and the skipped bits

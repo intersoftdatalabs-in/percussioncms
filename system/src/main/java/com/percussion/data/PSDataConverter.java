@@ -85,6 +85,15 @@ public final class PSDataConverter {
       return null;
     }
 
+    // unwrap literal wrappers so comparisons operate on plain JDK types
+    if (data instanceof PSNumericLiteral) {
+      data = ((PSNumericLiteral) data).getNumber();
+    } else if (data instanceof PSDateLiteral) {
+      data = ((PSDateLiteral) data).getDate();
+    } else if (data instanceof PSTextLiteral) {
+      data = data.toString();
+    }
+
     var srcType = getDataType(data);
 
     switch (srcType) {
@@ -126,6 +135,36 @@ public final class PSDataConverter {
 
     if (data instanceof PSLiteralSet) {
       return data; // already a literal set
+    }
+
+    if (data instanceof List<?>) {
+      PSLiteralSet literalSet = new PSLiteralSet(PSLiteral.class);
+      for (Object obj : (List<?>) data) {
+        if (obj instanceof PSLiteral) {
+          literalSet.add((PSLiteral) obj);
+          continue;
+        }
+        int type = getDataType(obj);
+        PSLiteral literal;
+        switch (type) {
+          case DATATYPE_NUMERIC:
+          case DATATYPE_LONG:
+          case DATATYPE_INT:
+          case DATATYPE_DOUBLE:
+            literal = new PSNumericLiteral((Number) obj, new DecimalFormat());
+            break;
+          case DATATYPE_DATE:
+            literal = new PSDateLiteral((Date) obj, FastDateFormat.getInstance());
+            break;
+          case DATATYPE_TEXT:
+            literal = new PSTextLiteral(obj.toString());
+            break;
+          default:
+            return data;
+        }
+        literalSet.add(literal);
+      }
+      return literalSet;
     }
 
     if (getDataType(data) != DATATYPE_TEXT) {
@@ -176,8 +215,182 @@ public final class PSDataConverter {
       var text = data.toString();
       return text.isEmpty() ? DATATYPE_NULLTEXT : DATATYPE_TEXT;
     }
+    if (data instanceof PSLiteralSet) {
+      PSLiteralSet set = (PSLiteralSet) data;
+      if (set.isEmpty()) return DATATYPE_NULL;
+      return getDataType(set.get(0)) | DATATYPE_SET_FLAG;
+    }
+    if (data instanceof List<?>) {
+      List<?> list = (List<?>) data;
+      if (list.isEmpty()) return DATATYPE_NULL;
+      return getDataType(list.get(0)) | DATATYPE_SET_FLAG;
+    }
     if (data instanceof File) {
       return DATATYPE_FILE;
+    }
+
+    return DATATYPE_UNKNOWN;
+  }
+
+  /**
+   * Determine the best data type to use when comparing the specified types.
+   *
+   * @param leftType the left data type
+   * @param rightType the right data type
+   * @return the PSDataConverter.DATATYPE_xxx type flag
+   */
+  public static int getBestComparisonType(int leftType, int rightType) {
+    /* Special case the case where the DB contains null ("" here) to use string comparison, so an
+    error will not occur when saying, for instance 1=NULL */
+    if ((leftType == DATATYPE_NULLTEXT) || (rightType == DATATYPE_NULLTEXT)) {
+      if ((leftType == DATATYPE_FILE) || (rightType == DATATYPE_FILE)) {
+        return DATATYPE_NULLTEXT;
+      }
+      return DATATYPE_TEXT;
+    }
+
+    switch (leftType) {
+      case DATATYPE_NUMERICSET:
+      case DATATYPE_NUMERIC:
+        switch (rightType) {
+          case DATATYPE_NUMERIC:
+          case DATATYPE_NUMERICSET:
+          case DATATYPE_DATE:
+          case DATATYPE_DATESET:
+          case DATATYPE_TEXT:
+          case DATATYPE_TEXTSET:
+          case DATATYPE_DOUBLE:
+          case DATATYPE_LONG:
+          case DATATYPE_INT:
+            return DATATYPE_NUMERIC;
+          default:
+            break;
+        }
+        break;
+
+      case DATATYPE_LONG:
+        switch (rightType) {
+          case DATATYPE_NUMERIC:
+          case DATATYPE_DOUBLE:
+          case DATATYPE_NUMERICSET:
+          case DATATYPE_DATE:
+          case DATATYPE_DATESET:
+            return DATATYPE_NUMERIC;
+          case DATATYPE_INT:
+          case DATATYPE_LONG:
+          case DATATYPE_TEXT:
+          case DATATYPE_TEXTSET:
+            return DATATYPE_LONG;
+          default:
+            break;
+        }
+        break;
+
+      case DATATYPE_INT:
+        switch (rightType) {
+          case DATATYPE_NUMERIC:
+          case DATATYPE_NUMERICSET:
+          case DATATYPE_DATE:
+          case DATATYPE_DATESET:
+            return DATATYPE_NUMERIC;
+          case DATATYPE_INT:
+            return DATATYPE_INT;
+          case DATATYPE_TEXT:
+          case DATATYPE_TEXTSET:
+          case DATATYPE_DOUBLE:
+            return DATATYPE_DOUBLE;
+          case DATATYPE_LONG:
+            return DATATYPE_LONG;
+          default:
+            break;
+        }
+        break;
+
+      case DATATYPE_DOUBLE:
+        switch (rightType) {
+          case DATATYPE_LONG:
+          case DATATYPE_NUMERIC:
+          case DATATYPE_NUMERICSET:
+          case DATATYPE_DATE:
+          case DATATYPE_DATESET:
+            return DATATYPE_NUMERIC;
+          case DATATYPE_INT:
+          case DATATYPE_TEXT:
+          case DATATYPE_TEXTSET:
+          case DATATYPE_DOUBLE:
+            return DATATYPE_DOUBLE;
+          default:
+            break;
+        }
+        break;
+
+      case DATATYPE_DATESET:
+      case DATATYPE_DATE:
+        switch (rightType) {
+          case DATATYPE_INT:
+          case DATATYPE_LONG:
+          case DATATYPE_DOUBLE:
+          case DATATYPE_NUMERIC:
+          case DATATYPE_NUMERICSET:
+          case DATATYPE_DATE:
+          case DATATYPE_DATESET:
+            return DATATYPE_NUMERIC;
+          case DATATYPE_TEXT:
+          case DATATYPE_TEXTSET:
+            return DATATYPE_DATE;
+          default:
+            break;
+        }
+        break;
+
+      case DATATYPE_TEXTSET:
+      case DATATYPE_TEXT:
+        switch (rightType) {
+          case DATATYPE_NUMERIC:
+          case DATATYPE_NUMERICSET:
+            return DATATYPE_NUMERIC;
+          case DATATYPE_LONG:
+            return DATATYPE_LONG;
+          case DATATYPE_INT:
+          case DATATYPE_DOUBLE:
+            return DATATYPE_DOUBLE;
+          case DATATYPE_DATE:
+          case DATATYPE_DATESET:
+            return DATATYPE_DATE;
+          case DATATYPE_TEXT:
+          case DATATYPE_TEXTSET:
+            return DATATYPE_TEXT;
+          default:
+            break;
+        }
+        break;
+
+      case DATATYPE_NULL:
+        if (rightType == DATATYPE_FILE) return DATATYPE_NULL;
+        return rightType & ~DATATYPE_SET_FLAG;
+
+      case DATATYPE_FILE:
+        switch (rightType) {
+          case DATATYPE_NULL:
+          case DATATYPE_NULLTEXT:
+            return rightType;
+          default:
+            break;
+        }
+        break;
+
+      case DATATYPE_UNKNOWN:
+        switch (rightType) {
+          case DATATYPE_TEXT:
+          case DATATYPE_TEXTSET:
+            return DATATYPE_TEXT;
+          default:
+            break;
+        }
+        break;
+
+      default:
+        break;
     }
 
     return DATATYPE_UNKNOWN;
@@ -197,6 +410,9 @@ public final class PSDataConverter {
     if (a == null) return (b == null) ? 0 : -1;
     if (b == null) return 1;
     if (a.equals(b)) return 0;
+
+    int leftType = getDataType(a);
+    int rightType = getDataType(b);
 
     // If same or compatible class and Comparable, use Comparable
     if (a.getClass().isInstance(b) && a instanceof Comparable) {
@@ -232,10 +448,25 @@ public final class PSDataConverter {
       // not date
     }
 
-    // Fallback to string comparison
-    String sa = a.toString();
-    String sb = b.toString();
-    return sa.compareTo(sb);
+    // Fallback to string comparison only when both operands are textual; mixed
+    // numeric/date vs non-convertible text is an invalid comparison.
+    if (isTextLike(leftType) && isTextLike(rightType)) {
+      String sa = a.toString();
+      String sb = b.toString();
+      return sa.compareTo(sb);
+    }
+
+    throw new IllegalArgumentException(
+        "unsupported comparison: "
+            + getTypeString(leftType)
+            + " "
+            + getTypeString(rightType)
+            + " "
+            + a);
+  }
+
+  private static boolean isTextLike(int type) {
+    return type == DATATYPE_TEXT || type == DATATYPE_NULLTEXT;
   }
 
   // Private helper methods for conversion
@@ -257,8 +488,10 @@ public final class PSDataConverter {
                 + getTypeString(DATATYPE_NUMERIC)
                 + " to "
                 + getTypeString(dstType));
+      case DATATYPE_NUMERIC:
+        return number;
       default:
-        return data;
+        return number;
     }
   }
 
@@ -469,7 +702,7 @@ public final class PSDataConverter {
     return literalSet;
   }
 
-  private static String getTypeString(int type) {
+  public static String getTypeString(int type) {
     switch (type) {
       case DATATYPE_NUMERIC:
         return "NUMERIC";
@@ -489,6 +722,12 @@ public final class PSDataConverter {
         return "FILE";
       case DATATYPE_NULL:
         return "NULL";
+      case DATATYPE_NUMERICSET:
+        return "NUMERICSET";
+      case DATATYPE_DATESET:
+        return "DATESET";
+      case DATATYPE_TEXTSET:
+        return "TEXTSET";
       default:
         return "UNKNOWN";
     }
@@ -509,6 +748,10 @@ public final class PSDataConverter {
   public static final int DATATYPE_NULLTEXT = 7;
   public static final int DATATYPE_FILE = 8;
   public static final int DATATYPE_NULL = 9;
+  public static final int DATATYPE_SET_FLAG = 0x8000;
+  public static final int DATATYPE_NUMERICSET = DATATYPE_NUMERIC | DATATYPE_SET_FLAG;
+  public static final int DATATYPE_DATESET = DATATYPE_DATE | DATATYPE_SET_FLAG;
+  public static final int DATATYPE_TEXTSET = DATATYPE_TEXT | DATATYPE_SET_FLAG;
 
   // Private constructor to prevent instantiation
   private PSDataConverter() {

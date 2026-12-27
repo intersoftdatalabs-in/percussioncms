@@ -49,8 +49,13 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
-/** Tests for the object store. These tests require the server to be running. */
-@Disabled("Temporarily disabled — failing in perc-system test run")
+/**
+ * Tests for the object store. These tests require a live Rhythmyx server to be running
+ * (designer connection that reads/mutates server configuration).
+ */
+@Disabled(
+    "External-only: requires a live Rhythmyx server with a designer connection; cannot run"
+        + " hermetically in the perc-system suite")
 public class PSObjectStoreTest extends PSClientTestCase {
 
   @BeforeAll

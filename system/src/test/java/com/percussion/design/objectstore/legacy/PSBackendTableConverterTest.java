@@ -31,13 +31,11 @@ import com.percussion.xml.PSXmlDocumentBuilder;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
 /** Test case for the {@link PSBackendTableConverter} class. */
-@Disabled
 public class PSBackendTableConverterTest extends PSBaseConverterTest {
   /**
    * Test the converter with existing conversions.

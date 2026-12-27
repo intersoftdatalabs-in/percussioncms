@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.percussion.design.objectstore.PSApplication;
 import com.percussion.design.objectstore.PSObjectFactory;
 import com.percussion.error.PSException;
+import com.percussion.utils.io.PathUtils;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -30,7 +31,8 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -44,7 +46,26 @@ public class PSXmlObjectStoreLockManagerTest {
 
   @TempDir public Path temporaryFolder;
 
+  private String originalRxDeployDir;
+
   public PSXmlObjectStoreLockManagerTest() {}
+
+  @BeforeEach
+  public void setRxDeployDir() {
+    originalRxDeployDir = System.getProperty(PathUtils.DEPLOY_DIR_PROP);
+    System.setProperty(PathUtils.DEPLOY_DIR_PROP, temporaryFolder.toAbsolutePath().toString());
+    PathUtils.clearRxDir();
+  }
+
+  @AfterEach
+  public void restoreRxDeployDir() {
+    if (originalRxDeployDir != null) {
+      System.setProperty(PathUtils.DEPLOY_DIR_PROP, originalRxDeployDir);
+    } else {
+      System.clearProperty(PathUtils.DEPLOY_DIR_PROP);
+    }
+    PathUtils.clearRxDir();
+  }
 
   @Test
   public void testThreads() throws Exception {
@@ -80,43 +101,47 @@ public class PSXmlObjectStoreLockManagerTest {
 
   /** Test {@link PSServerXmlObjectStore.RecoverableFile} class */
   @Test
-  @Disabled("TODO: This test has a logic problem.  Please fix it.")
   public void testBackFile() throws IOException, PSException {
     PSServerXmlObjectStore.RecoverableFile dirBkup;
 
-    // cleanup both source and destination directories if exist
     Path newAppDirPath = temporaryFolder.resolve(Paths.get("Temp", "TestDirDest"));
-    Files.createDirectories(newAppDirPath);
-    File newAppDir = newAppDirPath.toFile();
     Path appDirPath = temporaryFolder.resolve(Paths.get("Temp", "TestDir"));
+
+    // clean destination if it exists
+    Files.createDirectories(newAppDirPath);
+    dirBkup = new PSServerXmlObjectStore.RecoverableFile(newAppDirPath.toFile());
+    assertTrue(dirBkup.delete());
+    assertFalse(newAppDirPath.toFile().exists());
+
+    // create the source directory that will be backed up
     Files.createDirectories(appDirPath);
     File appDir = appDirPath.toFile();
-    dirBkup = new PSServerXmlObjectStore.RecoverableFile(newAppDir);
-    dirBkup.delete();
-    dirBkup = new PSServerXmlObjectStore.RecoverableFile(appDir);
-    dirBkup.delete();
+    File newAppDir = newAppDirPath.toFile();
 
     dirBkup = new PSServerXmlObjectStore.RecoverableFile(appDir);
-    assertTrue(!appDir.exists());
+    assertFalse(appDir.exists(), "source should be renamed to backup");
 
-    // test rename
+    // test rename of backup to a new destination
     boolean renamed = dirBkup.renameTo(newAppDir);
     assertTrue(renamed);
     assertTrue(newAppDir.exists());
+    assertFalse(appDir.exists());
 
-    // test recover
+    // test recover moves the backup back to the original source location
     boolean recovered = dirBkup.recover();
     assertTrue(recovered);
     assertTrue(appDir.exists());
+    assertFalse(newAppDir.exists());
 
-    // failed to recover the 2nd time because it has already been done.
-    recovered = dirBkup.recover();
-    assertFalse(recovered);
+    // second recover is a no-op because the backup was already restored
+    assertFalse(dirBkup.recover());
 
-    // test delete
+    // construct again (moves appDir aside) and test delete of the backup
     dirBkup = new PSServerXmlObjectStore.RecoverableFile(appDir);
+    assertFalse(appDir.exists());
     boolean deleted = dirBkup.delete();
     assertTrue(deleted);
+    assertFalse(appDir.exists());
 
     // has already been deleted
     assertFalse(dirBkup.delete());

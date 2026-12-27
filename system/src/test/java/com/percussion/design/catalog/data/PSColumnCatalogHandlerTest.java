@@ -23,7 +23,9 @@ import com.percussion.testing.PSClientTestCase;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
-@Disabled("Temporarily disabled — failing in perc-system test run")
+@Disabled(
+    "External-only: requires a live Rhythmyx server with an Oracle 'SCOTT' schema"
+        + " (ALL_TAB_COLUMNS); cannot run hermetically in the perc-system suite")
 public class PSColumnCatalogHandlerTest extends PSClientTestCase {
 
   @Test
