@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties and perc-ssl.xml), and JVM/shutdown (start.d ini) domains
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties and perc-ssl.xml), JVM/shutdown (start.d ini), and outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers) domains
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -36,10 +36,13 @@ configuration (`PSXServerConfiguration`, including its `PSXLogger`, `PSXServerCa
 host summary, username/password masked, pool size, datasource/JNDI name); and
 the **read-only CMS Jetty domains** (#9236): `jetty/base/etc/perc-ds.properties` /
 `perc-ds.xml`, `installation.properties`, `perc-ssl.xml`, and
-`jetty/base/start.d/{jvm,perc,shutdown}.ini`.
+`jetty/base/start.d/{jvm,perc,shutdown}.ini`; and the outbound security & publishing
+files — `allowedUrls.properties` / `blockedUrls.properties` SSRF URL glob lists,
+`proxy-config.xml` outbound proxy routing, and `delivery-servers.xml` publishing
+delivery targets (#9237).
 Each entry carries typed metadata: key, display name, description, category
 (for example Server, Threading, Logging, Security, Datasources, HTTP/TLS, JVM,
-Shutdown), source
+Shutdown, Outbound, Publishing), source
 file, data type, shipped default value, live configured value, secret flag,
 restart-required flag, primary visibility (Admin or Developer), a
 modified-from-default indicator, and a read-only flag for the discovered
@@ -327,6 +330,37 @@ contributes no entries for that file. To change any of these values, edit the
 backing file under `jetty/base/` (or `jetty/defaults/` for shipped defaults)
 and restart the CMS.
 
+## Read-only outbound security and publishing domains (#9237)
+
+The catalog also discovers the outbound files an administrator needs for SSRF
+audits and publishing checks — all **read-only**, **Admin-visible**, and
+**restart-required** (edit the file and restart the server to change them,
+exactly as today):
+
+- **Outbound URL lists (`allowedUrls.properties` / `blockedUrls.properties`)** —
+  one entry per *active* pattern (`outbound.allowedUrls.pattern.<n>` /
+  `outbound.blockedUrls.pattern.<n>`, category **Outbound**). Blank lines,
+  `#` comments, commented examples, and a lone `*` produce no entry, matching
+  the server-side loader. Any authority userinfo or credential parameter in a
+  pattern is stripped/redacted before display.
+- **Outbound proxy (`proxy-config.xml`)** — per configured proxy
+  (`proxy.config.<n>.host`, `.port`, `.protocols`, category **Outbound**, plus
+  `.user` and `.password`, which are **always masked** like other secrets).
+- **Delivery servers (`delivery-servers.xml`)** — per configured server
+  (category **Publishing**): `delivery.server.<n>.serverType` (production,
+  staging, license, …), `.connectionUrl` and `.adminConnectionUrl` (authority
+  userinfo stripped), `.allowSelfSignedCertificate`, `.availableServices`,
+  plus `.user` and `.password` (**always masked**).
+
+The same read-only contract as the #9122 domains applies: `PUT` and rollback
+return **HTTP 405** without touching disk, imports that restate the
+discovered value are `UNCHANGED` while differing values are `INVALID`
+(blocking the apply), masked credentials are `SKIPPED_SECRET`, and redacted
+exports carry the same masking. Files are parsed with the XXE-hardened parser
+and resolved portably under `rxconfig/Server`, `rxconfig/Proxy`, and
+`rxconfig/DeliveryServer`; a missing, malformed, or entity-bearing file
+simply contributes no entries.
+
 ## Authentication, mail, and security-header keys (#9119)
 
 The catalog now also maps the remaining high-value authentication and HTTP
@@ -488,6 +522,9 @@ response showing a raw password as a defect and report it.
 | CMS Jetty datasources (`perc-ds.properties`/`perc-ds.xml`, read-only #9236) | `perc.ds.<n>.name`, `.driver.name`, `.driver.class`, `.connectiontest`, `.server` (credential-free summary), `.uid`/`.pwd` (masked), `.pwd.encrypted`, `.connections.min`/`.max`, `.idle.ms` |
 | CMS Jetty HTTP/TLS (`installation.properties`/`perc-ssl.xml`, read-only #9236) | `jetty.http.port`, `jetty.ssl.port`, `jetty.sslContext.keyStorePath`/`trustStorePath`, keystore/truststore/key-manager passwords (masked), `perc.ssl.protocols`, `perc-ssl.includeProtocols`/`includeCipherSuites`, `jetty.sslContext.keystoreType` |
 | CMS Jetty JVM/shutdown (`start.d/{jvm,perc,shutdown}.ini`, read-only #9236) | `jvm.xms`/`jvm.xmx`, `jvm.system.<name>` (credential-looking names masked), `jvm.flag.<n>`, `jetty.httpConfig.sendServerVersion`, `jetty.shutdown.host`/`port`/`exit`, `jetty.shutdown.key` (masked) |
+| Outbound URL lists (`allowedUrls.properties`/`blockedUrls.properties`, read-only #9237) | `outbound.allowedUrls.pattern.<n>`, `outbound.blockedUrls.pattern.<n>` (active glob patterns; userinfo stripped) |
+| Outbound proxy (`proxy-config.xml`, read-only #9237) | `proxy.config.<n>.host`/`.port`/`.protocols`, `.user`/`.password` (masked) |
+| Delivery servers (`delivery-servers.xml`, read-only #9237) | `delivery.server.<n>.serverType`/`.connectionUrl`/`.adminConnectionUrl`/`.allowSelfSignedCertificate`/`.availableServices`, `.user`/`.password` (masked) |
 
 See [Server Operations](id:admin-server-ops) for process control and the
 restart procedure. Prefer this screen (or the REST writes below) over
@@ -497,16 +534,17 @@ hand-editing the files: writes are validated, backed up, and audited.
 
 REST (secrets masked in every response):
 
-- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini>`
+- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml>`
   — Admin or Designer role required. Designer-only callers receive only
   `DEVELOPER`-visibility entries; Admins receive both visibilities. Discovered
-  read-only domain entries (#9122, categories `Logging`/`Datasources`) and the
-  CMS Jetty domains (#9236, categories `Datasources`/`HTTP/TLS`/`JVM`/`Shutdown`)
-  carry `readOnly: true` and `ADMIN` visibility; datasource usernames/passwords,
-  TLS keystore/truststore/key-manager passwords, the shutdown key, and
-  credential-bearing JVM properties are masked, and JDBC URLs are credential-free
-  host summaries.
-- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini>`
+  read-only domain entries (#9122, categories `Logging`/`Datasources`), the
+  CMS Jetty domains (#9236, categories `Datasources`/`HTTP/TLS`/`JVM`/`Shutdown`),
+  and the outbound domains (#9237, categories `Outbound`/`Publishing`)
+  carry `readOnly: true` and `ADMIN` visibility; datasource, proxy, and
+  delivery-server usernames/passwords, TLS keystore/truststore/key-manager
+  passwords, the shutdown key, and credential-bearing JVM properties are masked,
+  and JDBC/connection URLs are credential-free host summaries.
+- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml>`
   — **redacted JSON download** of the filtered catalog as
   `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>", "entries": [...] }`
   for auditing/environment diffing (#9068). Same Admin-or-Designer RBAC, visibility filtering,
@@ -521,7 +559,7 @@ REST (secrets masked in every response):
   **Admin only**. Invalid values return 400 with nothing written; unknown
   keys return 404; **read-only keys (`log4j2.xml`/`perc-datasources`, #9122;
   `perc-ds.*`/`installation.properties`/`perc-ssl.xml`/`start.d` ini keys,
-  #9236) return 405** with nothing written. For secret keys, `""` or `"********"`
+  #9236; outbound files, #9237) return 405** with nothing written. For secret keys, `""` or `"********"`
   keeps the stored secret. The response entry carries `pendingRestart: true`
   for restart-required keys, plus durable `changedBy`, `changedAt`, and
   `restartRequiredSince` metadata (#9189) that survives restarts until the edited node
@@ -564,7 +602,7 @@ REST (secrets masked in every response):
   nothing written); otherwise it backs up each touched source file, applies atomically, audits
   masked changes, and marks restart-required keys pending restart. Malformed payloads
   (missing `entries`, duplicate keys, unsupported `schemaVersion`) are HTTP 400. Read-only
-  domain rows (#9122) that restate the discovered value are `UNCHANGED`; a differing read-only
+  domain rows (#9122; #9236 Jetty files; #9237 outbound files) that restate the discovered value are `UNCHANGED`; a differing read-only
   value is `INVALID` and blocks the apply.
 
 Unknown keys return 404; callers without the role return 403 before any

@@ -47,7 +47,8 @@ import { ADMIN_MSG } from "../messages";
  * Catalog categories shipped in the Server/JVM domain (#9029 Slice 1; Diagnostics added #9067;
  * Cache added with the config.xml operational sections #9235; Datasources is the read-only
  * perc-datasources domain, #9122; HTTP/TLS, JVM and Shutdown are the read-only CMS Jetty
- * domains, #9236).
+ * domains, #9236; Outbound is the read-only outbound security domain, #9237 — delivery
+ * servers remain under the existing Publishing category).
  */
 const CATEGORIES = [
   "Server",
@@ -63,6 +64,7 @@ const CATEGORIES = [
   "HTTP/TLS",
   "JVM",
   "Shutdown",
+  "Outbound",
 ] as const;
 
 const VISIBILITY_OPTIONS = ["", "ADMIN", "DEVELOPER"] as const;
@@ -107,7 +109,7 @@ function visibilityLabel(visibility: string | undefined): string {
 /**
  * Source-file filter values: the writable Server/JVM pair plus the read-only domains (#9122:
  * log4j2.xml + DTS perc-datasources; #9236: CMS Jetty perc-ds, installation.properties,
- * perc-ssl.xml and start.d ini files).
+ * perc-ssl.xml and start.d ini files; #9237 outbound URL lists, proxy, delivery servers).
  */
 const SOURCE_FILES = [
   "server.properties",
@@ -122,6 +124,10 @@ const SOURCE_FILES = [
   "jvm.ini",
   "perc.ini",
   "shutdown.ini",
+  "allowedUrls.properties",
+  "blockedUrls.properties",
+  "proxy-config.xml",
+  "delivery-servers.xml",
 ] as const;
 
 const inputStyle: React.CSSProperties = {

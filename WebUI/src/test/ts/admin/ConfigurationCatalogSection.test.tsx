@@ -1598,6 +1598,107 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect((screen.getByTestId("config-rollback-button") as HTMLButtonElement).disabled).toBe(true);
   });
 
+  // Outbound security & publishing domains (#9237): SSRF URL globs, proxy, delivery servers.
+  const BLOCKED_URL_ENTRY = {
+    key: "outbound.blockedUrls.pattern.0",
+    displayName: "Blocked outbound URL pattern 1",
+    category: "Outbound",
+    sourceFile: "blockedUrls.properties",
+    dataType: "string",
+    currentValue: "http://169.254.169.254/*",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const PROXY_PASSWORD_ENTRY = {
+    key: "proxy.config.0.password",
+    displayName: "Proxy configuration 1 password",
+    category: "Outbound",
+    sourceFile: "proxy-config.xml",
+    dataType: "string",
+    currentValue: "********",
+    secret: true,
+    secretConfigured: true,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const DELIVERY_URL_ENTRY = {
+    key: "delivery.server.0.connectionUrl",
+    displayName: "Delivery server (production) connection URL",
+    category: "Publishing",
+    sourceFile: "delivery-servers.xml",
+    dataType: "string",
+    currentValue: "http://dts.internal.example.com:9980",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  it("offers Outbound category and outbound source files; outbound secrets render masked (#9237)", async () => {
+    mockedList.mockResolvedValue([BLOCKED_URL_ENTRY, PROXY_PASSWORD_ENTRY, DELIVERY_URL_ENTRY]);
+    mockedGet.mockResolvedValue(PROXY_PASSWORD_ENTRY);
+    render(<ConfigurationCatalogSection />);
+
+    expect(
+      await screen.findByTestId("config-readonly-outbound.blockedUrls.pattern.0"),
+    ).toBeDefined();
+    expect(screen.getByTestId("config-readonly-delivery.server.0.connectionUrl")).toBeDefined();
+    // The proxy secret cell renders only the mask.
+    expect(screen.getByTestId("config-current-proxy.config.0.password").textContent?.trim()).toBe(
+      "********",
+    );
+
+    const categoryOptions = Array.from(
+      (screen.getByTestId("config-category-filter") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(categoryOptions).toContain("Outbound");
+    expect(categoryOptions).toContain("Publishing");
+
+    const sourceOptions = Array.from(
+      (screen.getByTestId("config-source-filter") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(sourceOptions).toContain("allowedUrls.properties");
+    expect(sourceOptions).toContain("blockedUrls.properties");
+    expect(sourceOptions).toContain("proxy-config.xml");
+    expect(sourceOptions).toContain("delivery-servers.xml");
+
+    fireEvent.change(screen.getByTestId("config-category-filter"), {
+      target: { value: "Outbound" },
+    });
+    fireEvent.change(screen.getByTestId("config-source-filter"), {
+      target: { value: "proxy-config.xml" },
+    });
+    fireEvent.click(screen.getByTestId("config-refresh"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenCalledWith(
+        expect.objectContaining({ category: "Outbound", sourceFile: "proxy-config.xml" }),
+      ),
+    );
+  });
+
+  it("disables edit/save for outbound read-only entries with the source-file hint (#9237)", async () => {
+    mockedList.mockResolvedValue([DELIVERY_URL_ENTRY]);
+    mockedGet.mockResolvedValue(DELIVERY_URL_ENTRY);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(
+      await screen.findByTestId("config-inspect-delivery.server.0.connectionUrl"),
+    );
+    await waitFor(() => expect(screen.getByTestId("config-detail-readonly")).toBeDefined());
+    expect(screen.getByTestId("config-readonly-hint").textContent).toContain(
+      "delivery-servers.xml",
+    );
+    expect((screen.getByTestId("config-edit-input") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByTestId("config-save-button") as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("writable entries keep enabled edit controls and no read-only hint (#9122)", async () => {
     mockedList.mockResolvedValue([PORT]);
     mockedGet.mockResolvedValue(PORT);
