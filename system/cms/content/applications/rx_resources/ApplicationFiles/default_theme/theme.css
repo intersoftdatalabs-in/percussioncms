@@ -70,14 +70,38 @@ body {
   min-height: 480px;
 }
 
+.hspan_1 {
+  width: 80px;
+}
 .hspan_2 {
   width: 160px;
+}
+.hspan_3 {
+  width: 240px;
+}
+.hspan_4 {
+  width: 320px;
+}
+.hspan_5 {
+  width: 400px;
+}
+.hspan_6 {
+  width: 480px;
+}
+.hspan_7 {
+  width: 560px;
 }
 .hspan_8 {
   width: 640px;
 }
+.hspan_9 {
+  width: 720px;
+}
 .hspan_10 {
   width: 800px;
+}
+.hspan_11 {
+  width: 880px;
 }
 .hspan_12 {
   width: 960px;
@@ -1249,14 +1273,38 @@ a.perc-navigation-skiplink:hover {
 .vspan_8 {
   min-height: 480px;
 }
+.hspan_1 {
+  width: 80px;
+}
 .hspan_2 {
   width: 160px;
+}
+.hspan_3 {
+  width: 240px;
+}
+.hspan_4 {
+  width: 320px;
+}
+.hspan_5 {
+  width: 400px;
+}
+.hspan_6 {
+  width: 480px;
+}
+.hspan_7 {
+  width: 560px;
 }
 .hspan_8 {
   width: 640px;
 }
+.hspan_9 {
+  width: 720px;
+}
 .hspan_10 {
   width: 800px;
+}
+.hspan_11 {
+  width: 880px;
 }
 .hspan_12 {
   width: 960px;
@@ -1352,14 +1400,38 @@ body {
   min-height: 480px;
 }
 
+.hspan_1 {
+  width: 80px;
+}
 .hspan_2 {
   width: 160px;
+}
+.hspan_3 {
+  width: 240px;
+}
+.hspan_4 {
+  width: 320px;
+}
+.hspan_5 {
+  width: 400px;
+}
+.hspan_6 {
+  width: 480px;
+}
+.hspan_7 {
+  width: 560px;
 }
 .hspan_8 {
   width: 640px;
 }
+.hspan_9 {
+  width: 720px;
+}
 .hspan_10 {
   width: 800px;
+}
+.hspan_11 {
+  width: 880px;
 }
 .hspan_12 {
   width: 960px;
@@ -2529,14 +2601,38 @@ a.perc-navigation-skiplink:hover {
 .vspan_8 {
   min-height: 480px;
 }
+.hspan_1 {
+  width: 80px;
+}
 .hspan_2 {
   width: 160px;
+}
+.hspan_3 {
+  width: 240px;
+}
+.hspan_4 {
+  width: 320px;
+}
+.hspan_5 {
+  width: 400px;
+}
+.hspan_6 {
+  width: 480px;
+}
+.hspan_7 {
+  width: 560px;
 }
 .hspan_8 {
   width: 640px;
 }
+.hspan_9 {
+  width: 720px;
+}
 .hspan_10 {
   width: 800px;
+}
+.hspan_11 {
+  width: 880px;
 }
 .hspan_12 {
   width: 960px;

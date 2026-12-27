@@ -218,12 +218,350 @@ export function nextRegionId(root: LayoutRegion): string {
   return `region${n}`;
 }
 
+/**
+ * Region column spans (#9245): a region's width in the legacy 12-column
+ * grid is carried by an {@code hspan_1}..{@code hspan_12} class token on the
+ * region's own opening div in its {@code startTag} (created regions start
+ * at {@code hspan_12}; parser-produced regions may carry no token at all,
+ * which renders full width). Resize helpers below rewrite only that token
+ * — every sibling class, style, and attribute on the tag survives — and
+ * clamp to {@code [1, 12]} so drag/keyboard input can never persist an
+ * invalid span. Resizes are ordinary immutable layout edits, so they flow
+ * through {@link LayoutHistory} undo/redo and the XML serializer unchanged.
+ */
+export const MIN_REGION_COLUMN_SPAN = 1;
+export const MAX_REGION_COLUMN_SPAN = 12;
+
+const REGION_COLUMN_SPAN_TOKEN_RE = /^hspan_(\d+)$/;
+const REGION_COLUMN_SPAN_TOKEN_IN_VALUE_RE = /(^|\s)hspan_\d+(?=\s|$)/;
+
+/** Clamp {@code span} to a whole column count in {@code [1, 12]}. */
+export function clampRegionColumnSpan(span: number): number {
+  if (!Number.isFinite(span)) return MAX_REGION_COLUMN_SPAN;
+  return Math.min(
+    MAX_REGION_COLUMN_SPAN,
+    Math.max(MIN_REGION_COLUMN_SPAN, Math.round(span)),
+  );
+}
+
+/**
+ * The first {@code <div ...>} tag slice of a startTag, or {@code null}. The
+ * closing {@code >} is located outside quoted attribute values, so a
+ * {@code >} inside e.g. {@code title="a > b"} does not truncate the tag.
+ */
+function firstDivTag(
+  startTag: string,
+): { readonly start: number; readonly end: number; readonly tag: string } | null {
+  const start = startTag.search(/<div\b/i);
+  if (start < 0) return null;
+  let quote: string | null = null;
+  for (let i = start + 4; i < startTag.length; i += 1) {
+    const ch = startTag[i];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return { start, end: i, tag: startTag.slice(start, i + 1) };
+    }
+  }
+  return null;
+}
+
+/**
+ * The named attribute's value span within one tag, found by scanning
+ * complete attribute names outside quoted values — so a {@code data-class}
+ * attribute (for {@code class}), or a {@code class=}-looking string inside
+ * another attribute's quoted value, never matches. {@code valueStart}/
+ * {@code valueEnd} delimit the raw value inside its quotes, letting callers
+ * rewrite just the value while preserving the tag's other attributes
+ * byte-for-byte.
+ */
+function attributeValue(
+  tag: string,
+  attributeName: string,
+): {
+  readonly value: string;
+  readonly valueStart: number;
+  readonly valueEnd: number;
+  readonly quoted: boolean;
+} | null {
+  let i = tag.search(/\s/);
+  if (i < 0) return null;
+  while (i < tag.length) {
+    while (i < tag.length && /\s/.test(tag[i])) i += 1;
+    if (i >= tag.length || tag[i] === ">") return null;
+    if (tag[i] === "/") {
+      i += 1;
+      continue;
+    }
+    const nameStart = i;
+    while (i < tag.length && !/[\s=/>]/.test(tag[i])) i += 1;
+    const name = tag.slice(nameStart, i).toLowerCase();
+    while (i < tag.length && /\s/.test(tag[i])) i += 1;
+    let valueStart = -1;
+    let valueEnd = -1;
+    let quoted = false;
+    if (tag[i] === "=") {
+      i += 1;
+      while (i < tag.length && /\s/.test(tag[i])) i += 1;
+      const quote = tag[i];
+      if (quote === '"' || quote === "'") {
+        quoted = true;
+        i += 1;
+        valueStart = i;
+        while (i < tag.length && tag[i] !== quote) i += 1;
+        valueEnd = i;
+        i += 1;
+      } else {
+        valueStart = i;
+        while (i < tag.length && !/[\s>]/.test(tag[i])) i += 1;
+        valueEnd = i;
+      }
+    }
+    if (name === attributeName && valueStart >= 0) {
+      return {
+        value: tag.slice(valueStart, valueEnd),
+        valueStart,
+        valueEnd,
+        quoted,
+      };
+    }
+  }
+  return null;
+}
+
+/** The tag's {@code class} attribute value span, or {@code null}. */
+function classAttribute(tag: string) {
+  return attributeValue(tag, "class");
+}
+
+/**
+ * Rewrite an attribute value in place. An originally unquoted value is
+ * wrapped in double quotes when the new value needs it (whitespace between
+ * tokens, or empty), so an appended span token stays INSIDE the class
+ * attribute instead of becoming a separate attribute.
+ */
+function withAttributeValue(
+  tag: string,
+  attr: {
+    readonly valueStart: number;
+    readonly valueEnd: number;
+    readonly quoted: boolean;
+  },
+  nextValue: string,
+): string {
+  const needsQuotes =
+    !attr.quoted && (nextValue === "" || /\s/.test(nextValue));
+  const replacement = needsQuotes ? `"${nextValue}"` : nextValue;
+  return tag.slice(0, attr.valueStart) + replacement + tag.slice(attr.valueEnd);
+}
+
+/**
+ * Remove any inline {@code width:} declaration from a tag's {@code style}
+ * attribute, preserving every other declaration (including
+ * {@code min-width}/{@code max-width}). Legacy regions persisted by the old
+ * editor carry px widths inline, which would override the theme's
+ * {@code hspan_N} width and silently defeat a span resize; dropping the
+ * declaration lets the span class govern, as the user just requested.
+ */
+function withoutInlineWidth(tag: string): string {
+  const style = attributeValue(tag, "style");
+  if (!style) return tag;
+  const declarations = style.value.split(";");
+  const kept = declarations.filter((decl) => !/^\s*width\s*:/i.test(decl));
+  if (kept.length === declarations.length) return tag;
+  let nextValue = kept.join(";");
+  if (
+    nextValue !== "" &&
+    style.value.trimEnd().endsWith(";") &&
+    !nextValue.endsWith(";")
+  ) {
+    nextValue += ";";
+  }
+  return withAttributeValue(tag, style, nextValue);
+}
+
+/**
+ * The region's current valid {@code hspan_N} column span, or {@code null}
+ * when its startTag carries no valid token (absent, or out of range such as
+ * {@code hspan_0}/{@code hspan_16} in legacy markup) — both render full
+ * width until a resize writes a token. Only whitespace-delimited tokens of
+ * the FIRST div's {@code class} attribute count as span tokens: an
+ * {@code hspan_N}-looking string in another attribute (e.g. an id) or as
+ * part of a hyphenated custom class is not a span.
+ */
+export function regionColumnSpan(region: LayoutRegion): number | null {
+  const div = firstDivTag(region.startTag ?? "");
+  if (!div) return null;
+  const cls = classAttribute(div.tag);
+  if (!cls) return null;
+  for (const token of cls.value.split(/\s+/)) {
+    const match = REGION_COLUMN_SPAN_TOKEN_RE.exec(token);
+    if (!match) continue;
+    const value = Number.parseInt(match[1] ?? "", 10);
+    if (
+      !Number.isInteger(value) ||
+      value < MIN_REGION_COLUMN_SPAN ||
+      value > MAX_REGION_COLUMN_SPAN
+    ) {
+      return null;
+    }
+    return value;
+  }
+  return null;
+}
+
+/**
+ * Return {@code region} with its column-span token set to the clamped
+ * {@code span}: the existing whitespace-delimited {@code hspan_N} token in
+ * the FIRST div's class attribute is replaced in place; otherwise the
+ * token is appended to that class attribute, or injected as a new
+ * {@code class} attribute when the tag has none (the region's own tag — a
+ * created region's startTag also carries its inner docker div, which must
+ * stay span-free). Any inline {@code width:} declaration is removed (see
+ * {@link withoutInlineWidth}); all other attributes are never rewritten.
+ * Regions whose startTag contains no div are returned unchanged (same
+ * reference).
+ */
+export function withRegionColumnSpan(
+  region: LayoutRegion,
+  span: number,
+): LayoutRegion {
+  const token = `hspan_${clampRegionColumnSpan(span)}`;
+  const startTag = region.startTag ?? "";
+  const div = firstDivTag(startTag);
+  if (!div) return region;
+  const cls = classAttribute(div.tag);
+  if (!cls) {
+    const orientedTag = withoutInlineWidth(
+      div.tag.replace(/<div/i, `<div class="${token}"`),
+    );
+    return {
+      ...region,
+      startTag:
+        startTag.slice(0, div.start) + orientedTag + startTag.slice(div.end + 1),
+    };
+  }
+  const nextValue = REGION_COLUMN_SPAN_TOKEN_IN_VALUE_RE.test(cls.value)
+    ? cls.value.replace(
+        REGION_COLUMN_SPAN_TOKEN_IN_VALUE_RE,
+        (_match, prefix: string) => `${prefix}${token}`,
+      )
+    : cls.value.trimEnd()
+      ? `${cls.value.trimEnd()} ${token}`
+      : token;
+  const orientedTag = withoutInlineWidth(
+    withAttributeValue(div.tag, cls, nextValue),
+  );
+  return {
+    ...region,
+    startTag:
+      startTag.slice(0, div.start) + orientedTag + startTag.slice(div.end + 1),
+  };
+}
+
+/**
+ * Return {@code region} in the token-less full-width state: the span class
+ * token is removed (every other class token preserved) AND any inline
+ * {@code width:} declaration is dropped — the same cleanup numeric resizes
+ * apply — so "full width" never reports 12 columns while a legacy inline
+ * width still pins the rendered page. Regions with neither a span token
+ * nor an inline width are returned unchanged (same reference).
+ */
+export function withoutRegionColumnSpan(region: LayoutRegion): LayoutRegion {
+  const startTag = region.startTag ?? "";
+  const div = firstDivTag(startTag);
+  if (!div) return region;
+  const cls = classAttribute(div.tag);
+  let orientedTag = div.tag;
+  if (cls) {
+    const tokens = cls.value.split(/\s+/).filter((token) => token !== "");
+    const kept = tokens.filter(
+      (token) => !REGION_COLUMN_SPAN_TOKEN_RE.test(token),
+    );
+    if (kept.length !== tokens.length) {
+      orientedTag = withAttributeValue(div.tag, cls, kept.join(" "));
+    }
+  }
+  orientedTag = withoutInlineWidth(orientedTag);
+  if (orientedTag === div.tag) return region;
+  return {
+    ...region,
+    startTag:
+      startTag.slice(0, div.start) + orientedTag + startTag.slice(div.end + 1),
+  };
+}
+
+/**
+ * Resize the region at {@code path} to {@code span} columns (clamped to
+ * 1–12). The root region cannot be resized, and a resize to the region's
+ * current span is a no-op returning the same layout reference (so history
+ * records nothing), exactly like the other region mutators.
+ */
+export function resizeRegion(
+  layout: PageTemplateLayout,
+  path: readonly number[],
+  span: number,
+): PageTemplateLayout {
+  if (path.length === 0) return layout;
+  const target = clampRegionColumnSpan(span);
+  const rootRegion = replaceRegionAtPath(layout.rootRegion, path, (region) =>
+    regionColumnSpan(region) === target
+      ? region
+      : withRegionColumnSpan(region, target),
+  );
+  if (rootRegion === layout.rootRegion) return layout;
+  return { ...layout, rootRegion };
+}
+
+/**
+ * Remove the region at {@code path}'s column-span token, returning it to
+ * the token-less full-width state. The root region and already token-less
+ * regions are no-ops returning the same layout reference.
+ */
+export function removeRegionColumnSpan(
+  layout: PageTemplateLayout,
+  path: readonly number[],
+): PageTemplateLayout {
+  if (path.length === 0) return layout;
+  const rootRegion = replaceRegionAtPath(layout.rootRegion, path, (region) =>
+    withoutRegionColumnSpan(region),
+  );
+  if (rootRegion === layout.rootRegion) return layout;
+  return { ...layout, rootRegion };
+}
+
+/**
+ * Column span for a resize-handle drag: {@code deltaPx} moved from a region
+ * box whose rendered width at drag start was {@code boxWidthPx} at
+ * {@code startSpan} columns. The box already occupies only its span's
+ * fraction of the parent, so one column measures
+ * {@code boxWidthPx / startSpan} pixels — deriving the increment from the
+ * full parent width instead would over-fast-track narrow regions. When no
+ * layout width is measurable (e.g. jsdom), fall back to one column per
+ * 24px so drags stay deterministic without a layout engine. Always clamped.
+ */
+export function columnSpanForResizeDrag(
+  startSpan: number,
+  deltaPx: number,
+  boxWidthPx: number,
+): number {
+  const base = clampRegionColumnSpan(startSpan);
+  const delta = Number.isFinite(deltaPx) ? deltaPx : 0;
+  if (!Number.isFinite(boxWidthPx) || boxWidthPx <= 0) {
+    return clampRegionColumnSpan(base + Math.round(delta / 24));
+  }
+  const columnPx = boxWidthPx / base;
+  return clampRegionColumnSpan(base + Math.round(delta / columnPx));
+}
+
 export function createDefaultRegion(regionId: string): LayoutRegion {
   const id = regionId.trim();
   return {
     kind: "region",
     regionId: id,
-    startTag: `<div class="perc-region perc-region-leaf perc-vertical hspan_12 " noAutoResize="false" id="${id}"> <div class=" perc-vertical "> `,
+    startTag: `<div class="perc-region perc-region-leaf perc-vertical hspan_${MAX_REGION_COLUMN_SPAN} " noAutoResize="false" id="${id}"> <div class=" perc-vertical "> `,
     endTag: " </div></div> ",
     cssClass: "",
     attributes: [],

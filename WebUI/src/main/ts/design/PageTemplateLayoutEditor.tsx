@@ -52,6 +52,7 @@ import {
   canRemoveRegion,
   canUndoLayoutHistory,
   canvasSelectionsEqual,
+  clampRegionColumnSpan,
   canNestRegion,
   canOutdentRegion,
   canReorderRegion,
@@ -66,6 +67,9 @@ import {
   pushLayoutHistory,
   redoLayoutHistory,
   regionCanvasSelection,
+  regionColumnSpan,
+  removeRegionColumnSpan,
+  resizeRegion,
   removeRegion,
   removeWidget,
   removeWidgetProperty,
@@ -73,6 +77,7 @@ import {
   undoLayoutHistory,
   layoutsEqual,
   locateWidget,
+  MAX_REGION_COLUMN_SPAN,
   moveRegion,
   moveWidgetToRegion,
   nestRegion,
@@ -554,6 +559,16 @@ export function PageTemplateLayoutEditor({
     patchLayout((current) => removeRegion(current, path));
   }
 
+  /**
+   * Column-span resize (#9245): same {@link patchLayout} history path
+   * as split/remove, so a resize is one undo step. The canvas fires this
+   * once per drag release / slider key press; the tree select and
+   * Alt+[ / Alt+] keys call {@link resizeRegion} directly.
+   */
+  function handleResizeRegion(path: readonly number[], span: number): void {
+    patchLayout((current) => resizeRegion(current, path, span));
+  }
+
   function handleDropRegion(
     fromPath: readonly number[],
     targetPath: readonly number[],
@@ -751,6 +766,26 @@ export function PageTemplateLayoutEditor({
     if (altKey && key === "ArrowLeft") {
       event.preventDefault();
       applyKeyMutation(row, (current) => outdentRegion(current, row.path));
+      return;
+    }
+    if (altKey && (key === "[" || key === "]")) {
+      // Column-span shrink/grow (#9245), the keyboard equivalent of the
+      // canvas resize handle and the tree Column span select. A token-less
+      // region spans the full 12 columns, so growing it is a no-op (no
+      // token materializes) while shrinking writes the first token.
+      event.preventDefault();
+      const currentSpan = regionColumnSpan(row.region);
+      const baseSpan = currentSpan ?? MAX_REGION_COLUMN_SPAN;
+      const nextSpan = clampRegionColumnSpan(
+        baseSpan + (key === "]" ? 1 : -1),
+      );
+      if (currentSpan === nextSpan) return;
+      if (currentSpan === null && nextSpan === MAX_REGION_COLUMN_SPAN) {
+        return;
+      }
+      applyKeyMutation(row, (current) =>
+        resizeRegion(current, row.path, nextSpan),
+      );
       return;
     }
     if (!altKey && !ctrlKey && !metaKey && (key === "s" || key === "S")) {
@@ -1145,6 +1180,7 @@ export function PageTemplateLayoutEditor({
             onDropWidgetMove={handleDropWidgetMove}
             onSplitRegion={handleSplitRegion}
             onRemoveRegion={handleRemoveRegion}
+            onResizeRegion={handleResizeRegion}
             hoveredRegionId={
               hoveredCanvas?.kind === "region" ? hoveredCanvas.regionId : ""
             }
@@ -1183,6 +1219,12 @@ export function PageTemplateLayoutEditor({
               style={{ color: catalogColors.muted, fontSize: "0.85rem" }}
             >
               {DESIGN_MSG.LAYOUT_REGION_KEYBOARD_HINT}
+            </p>
+            <p
+              data-testid="design-layout-regions-resize-hint"
+              style={{ color: catalogColors.muted, fontSize: "0.85rem" }}
+            >
+              {DESIGN_MSG.LAYOUT_REGION_RESIZE_HINT}
             </p>
             {widgetOptions.length === 0 ? (
               <div
@@ -1224,7 +1266,7 @@ export function PageTemplateLayoutEditor({
                   role="treeitem"
                   aria-level={row.depth + 1}
                   aria-selected={selectedRegionId === region.regionId}
-                  aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowRight Alt+ArrowLeft S Delete"
+                  aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowRight Alt+ArrowLeft Alt+[ Alt+] S Delete"
                   tabIndex={0}
                   data-region-id={region.regionId}
                   onFocus={() => {
@@ -1308,6 +1350,56 @@ export function PageTemplateLayoutEditor({
                         )
                       }
                     />
+                  </div>
+
+                  <div style={{ marginTop: 8, maxWidth: 420 }}>
+                    <label
+                      htmlFor={`design-layout-region-span-${regionIndex}`}
+                      style={{ display: "block", marginBottom: 4 }}
+                    >
+                      {DESIGN_MSG.LAYOUT_REGION_COLUMN_SPAN}
+                    </label>
+                    <select
+                      id={`design-layout-region-span-${regionIndex}`}
+                      data-testid={`design-layout-region-span-${regionIndex}`}
+                      aria-label={DESIGN_MSG.LAYOUT_REGION_COLUMN_SPAN_ARIA.replace(
+                        "{0}",
+                        region.regionId,
+                      )}
+                      style={inputStyle}
+                      value={regionColumnSpan(region) ?? ""}
+                      disabled={disabled}
+                      onChange={(e) => {
+                        // Empty value = Full width (no span): remove the
+                        // token through the same undoable patch path, so
+                        // users can always return to the token-less state.
+                        if (!e.target.value) {
+                          patchLayout((current) =>
+                            removeRegionColumnSpan(current, row.path),
+                          );
+                          return;
+                        }
+                        const nextSpan = Number(e.target.value);
+                        patchLayout((current) =>
+                          resizeRegion(current, row.path, nextSpan),
+                        );
+                      }}
+                    >
+                      <option value="">
+                        {DESIGN_MSG.LAYOUT_REGION_COLUMN_SPAN_UNSPECIFIED}
+                      </option>
+                      {Array.from(
+                        { length: MAX_REGION_COLUMN_SPAN },
+                        (_unused, i) => i + 1,
+                      ).map((span) => (
+                        <option key={span} value={span}>
+                          {DESIGN_MSG.LAYOUT_REGION_COLUMN_SPAN_OPTION.replace(
+                            "{0}",
+                            String(span),
+                          )}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div

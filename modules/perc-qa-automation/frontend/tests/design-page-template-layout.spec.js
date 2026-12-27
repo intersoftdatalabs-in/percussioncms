@@ -1113,4 +1113,110 @@ test.describe("Design page template layout editor (#8395)", () => {
     }
   });
 
+  test("resizes region column spans via select, slider keys, drag, undo, and save (#9245) @ui", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const marker = String(Date.now());
+    const templateName = `qa.span.${marker}`;
+    let templateId = null;
+    try {
+      const opened = await openCreatedTemplateEditor(page, templateName);
+      if (opened.skip) {
+        test.skip(true, opened.reason || "No CM1 page templates on this QA cell");
+        return;
+      }
+      templateId = opened.templateId;
+
+      const spanSelect = page.locator('[data-testid="design-layout-region-span-0"]');
+      const slider = page.locator('[data-testid="design-layout-canvas-resize-0"]');
+      await expect(spanSelect).toBeVisible({ timeout: 15_000 });
+      await expect(slider).toBeVisible({ timeout: 15_000 });
+
+      // Tree select: the outer region starts at some span in 1..12 (or the
+      // token-less full-width ""), and choosing 4 updates the canvas slider.
+      await spanSelect.selectOption("4");
+      await expect(spanSelect).toHaveValue("4");
+      await expect(slider).toHaveAttribute("aria-valuenow", "4");
+      await expect(
+        page.locator('[data-testid="design-layout-canvas-resize-value-0"]'),
+      ).toContainText("4/12");
+
+      // Canvas slider keyboard: ArrowRight grows one column.
+      await slider.focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(spanSelect).toHaveValue("5");
+      await expect(slider).toHaveAttribute("aria-valuenow", "5");
+
+      // Canvas drag: a long leftward drag clamps at the 1-column minimum.
+      const box = await slider.boundingBox();
+      expect(box).toBeTruthy();
+      const startX = box.x + box.width / 2;
+      const startY = box.y + box.height / 2;
+      await page.mouse.move(startX, startY);
+      await page.mouse.down();
+      await page.mouse.move(startX - 2000, startY, { steps: 10 });
+      await expect(slider).toHaveAttribute("aria-valuenow", "1");
+      await page.mouse.up();
+      await expect(spanSelect).toHaveValue("1");
+
+      // Tree keyboard clamp: Alt+[ at span 1 stays at 1 (no invalid span).
+      await page.locator('[data-testid="design-layout-region-0"]').focus();
+      await page.keyboard.press("Alt+[");
+      await expect(spanSelect).toHaveValue("1");
+
+      // Undo returns to the pre-drag span (5); redo reapplies the drag (1).
+      await page.locator('[data-testid="design-layout-undo"]').click();
+      await expect(spanSelect).toHaveValue("5");
+      await page.locator('[data-testid="design-layout-redo"]').click();
+      await expect(spanSelect).toHaveValue("1");
+
+      // Full width (no span) removes the token; the slider reports 12.
+      await spanSelect.selectOption("");
+      await expect(spanSelect).toHaveValue("");
+      await expect(slider).toHaveAttribute("aria-valuenow", "12");
+      await spanSelect.selectOption("1");
+      await expect(spanSelect).toHaveValue("1");
+
+      // Live Proof (#9245): capture the canvas at the clamped 1/12 span.
+      await page
+        .locator('[data-testid="design-layout-canvas"]')
+        .screenshot({ path: "test-results/live-proof-9245-region-resize.png" });
+
+      // Save, reload, and reopen: the resized span persists server-side.
+      await page.locator('[data-testid="design-layout-save"]').click();
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-error"]')).toHaveCount(0);
+
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloadedRow = page
+        .locator('tr[data-testid^="design-layout-row-"]')
+        .filter({ hasText: templateName });
+      await expect(reloadedRow).toHaveCount(1, { timeout: 20_000 });
+      await reloadedRow.locator('[data-testid^="design-layout-open-"]').click();
+      await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-region-span-0"]')).toHaveValue(
+        "1",
+      );
+
+      expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+    } finally {
+      if (templateId) {
+        await deleteTemplate(page, templateId);
+      }
+    }
+  });
+
 });
