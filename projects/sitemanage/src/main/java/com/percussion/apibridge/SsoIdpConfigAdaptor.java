@@ -2076,7 +2076,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         String entry = value.trim();
         if (entry.length() > MAX_ACR_VALUE_LENGTH
             || entry.chars().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c))) {
-          throw new IllegalArgumentException("Invalid " + field + " entry: " + entry);
+          // Never echo the raw entry: it may carry control characters (log/response hygiene).
+          throw new IllegalArgumentException(
+              field + " entries must be single tokens of at most " + MAX_ACR_VALUE_LENGTH
+                  + " characters");
         }
         if (!out.contains(entry)) {
           out.add(entry);
@@ -2458,7 +2461,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       return null;
     }
     JsonNode value = node.get(field);
-    if (value != null && value.isNumber()) {
+    if (value != null && value.isNumber() && value.canConvertToInt()) {
       return value.intValue();
     }
     return null;
