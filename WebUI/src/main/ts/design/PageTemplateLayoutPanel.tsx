@@ -25,10 +25,12 @@ import {
   assignPageTemplateToSites,
   createPageTemplateFromSource,
   deletePageTemplate,
+  downloadPageTemplateXml,
   importPageTemplateXml,
   listPageTemplateSiteIds,
   listPageTemplateSites,
   listPageTemplates,
+  loadPageTemplateLayout,
   type PageTemplateSiteOption,
   type PageTemplateSummary,
 } from "../api/design/pageTemplateLayoutApi";
@@ -117,6 +119,9 @@ export function PageTemplateLayoutPanel({
   const [importOpen, setImportOpen] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+
+  const [exportBusyId, setExportBusyId] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const appliedFocusRef = useRef<string | null>(null);
 
@@ -420,11 +425,22 @@ export function PageTemplateLayoutPanel({
     </div>
   ) : null;
 
+  const exportErrorBanner = exportError ? (
+    <div
+      role="alert"
+      data-testid="design-layout-export-error"
+      style={{ color: catalogColors.error, marginBottom: "8px" }}
+    >
+      {exportError}
+    </div>
+  ) : null;
+
   if (error) {
     return (
       <div data-testid="design-layout-panel">
         {toolbar}
         {noticeBanner}
+        {exportErrorBanner}
         <div
           role="alert"
           data-testid="design-layout-list-error"
@@ -455,6 +471,7 @@ export function PageTemplateLayoutPanel({
     <div data-testid="design-layout-panel">
       {toolbar}
       {noticeBanner}
+      {exportErrorBanner}
       <p
         data-testid="design-layout-list-hint"
         style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
@@ -586,6 +603,47 @@ export function PageTemplateLayoutPanel({
                         style={actionButtonStyle}
                       >
                         {DESIGN_MSG.PT_METADATA}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`design-layout-export-${index}`}
+                        aria-label={DESIGN_MSG.PT_EXPORT_ARIA.replace(
+                          "{0}",
+                          label,
+                        )}
+                        disabled={exportBusyId != null}
+                        onClick={() => {
+                          setExportBusyId(item.id);
+                          setExportError(null);
+                          setNotice(null);
+                          loadPageTemplateLayout(item.id)
+                            .then((layout) => {
+                              const filename =
+                                downloadPageTemplateXml(layout);
+                              setNotice(
+                                DESIGN_MSG.PT_EXPORT_SUCCESS.replace(
+                                  "{0}",
+                                  filename,
+                                ),
+                              );
+                            })
+                            .catch((e: unknown) => {
+                              setExportError(
+                                listErrMsg(e, DESIGN_MSG.PT_EXPORT_ERROR),
+                              );
+                            })
+                            .finally(() => {
+                              setExportBusyId(null);
+                            });
+                        }}
+                        style={{
+                          ...actionButtonStyle,
+                          ...(exportBusyId != null
+                            ? { opacity: 0.5, cursor: "not-allowed" }
+                            : {}),
+                        }}
+                      >
+                        {DESIGN_MSG.PT_EXPORT}
                       </button>
                       <button
                         type="button"

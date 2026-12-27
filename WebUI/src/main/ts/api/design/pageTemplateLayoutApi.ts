@@ -638,6 +638,111 @@ function stripTemplateXmlForImport(xml: string): string {
   return new XMLSerializer().serializeToString(doc);
 }
 
+/** Client-side page-template XML export payload (issue #9246). */
+export interface PageTemplateXmlExport {
+  xml: string;
+  filename: string;
+}
+
+/**
+ * Safe download filename for a page-template export (issue #9246): control
+ * chars, quotes, and path separators or wildcards in the template name become
+ * underscores, leading/trailing dots are dropped, and the result always ends
+ * in {@code .xml}. This is a browser download basename, never a filesystem
+ * path join.
+ */
+export function pageTemplateXmlFilename(name: string | null | undefined): string {
+  const raw = name == null ? "" : String(name).trim();
+  let base = "";
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charAt(i);
+    const code = raw.charCodeAt(i);
+    if (
+      code <= 31 ||
+      code === 127 ||
+      c === '"' ||
+      c === "<" ||
+      c === ">" ||
+      c === ":" ||
+      c === "/" ||
+      c === "\\" ||
+      c === "|" ||
+      c === "?" ||
+      c === "*"
+    ) {
+      base += "_";
+    } else {
+      base += c;
+    }
+  }
+  base = base
+    .trim()
+    .replace(/^\.+/, "")
+    .replace(/[. ]+$/, "")
+    .trim();
+  if (!base) {
+    base = "page-template";
+  }
+  if (base.length > 200) {
+    base = base.slice(0, 200).replace(/[. ]+$/, "");
+    if (!base) {
+      base = "page-template";
+    }
+  }
+  if (!base.toLowerCase().endsWith(".xml")) {
+    base += ".xml";
+  }
+  return base;
+}
+
+/**
+ * Build the downloadable XML export for a page template (issue #9246):
+ * serialize the layout with {@link serializePageTemplateXml} and re-parse the
+ * result so a broken export fails here instead of producing a file that
+ * {@link importPageTemplateXml} would reject.
+ */
+export function exportPageTemplateXml(
+  layout: PageTemplateLayout,
+): PageTemplateXmlExport {
+  const xml = serializePageTemplateXml(layout);
+  parsePageTemplateXml(xml);
+  const named = layout.name && layout.name.trim() ? layout.name : layout.label;
+  return { xml, filename: pageTemplateXmlFilename(named) };
+}
+
+/**
+ * Trigger a browser download of the page-template XML export (issue #9246).
+ * Returns the sanitized filename used for the download.
+ */
+export function downloadPageTemplateXml(layout: PageTemplateLayout): string {
+  const { xml, filename } = exportPageTemplateXml(layout);
+  if (typeof document === "undefined") {
+    return filename;
+  }
+  const blob = new Blob([xml], { type: "application/xml" });
+  let href = `data:application/xml;charset=utf-8,${encodeURIComponent(xml)}`;
+  let objectUrl: string | null = null;
+  if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    objectUrl = URL.createObjectURL(blob);
+    href = objectUrl;
+  }
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = filename;
+  a.rel = "noopener";
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  if (objectUrl && typeof URL.revokeObjectURL === "function") {
+    const toRevoke = objectUrl;
+    globalThis.setTimeout(() => {
+      URL.revokeObjectURL(toRevoke);
+    }, 1000);
+  }
+  return filename;
+}
+
 /**
  * Import a CM1 page-template XML file for a site (issue #8540).
  *

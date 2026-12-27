@@ -32,6 +32,7 @@ vi.mock("../../../main/ts/api/design/pageTemplateLayoutApi", async (importOrigin
     listPageTemplates: vi.fn(),
     createPageTemplateFromSource: vi.fn(),
     deletePageTemplate: vi.fn(),
+    downloadPageTemplateXml: vi.fn(),
     listPageTemplateSites: vi.fn(),
     listPageTemplateSiteIds: vi.fn(),
     assignPageTemplateToSites: vi.fn(),
@@ -48,6 +49,9 @@ const listPageTemplates = layoutApi.listPageTemplates as ReturnType<typeof vi.fn
 const createPageTemplateFromSource =
   layoutApi.createPageTemplateFromSource as ReturnType<typeof vi.fn>;
 const deletePageTemplate = layoutApi.deletePageTemplate as ReturnType<
+  typeof vi.fn
+>;
+const downloadPageTemplateXml = layoutApi.downloadPageTemplateXml as ReturnType<
   typeof vi.fn
 >;
 const listPageTemplateSites = layoutApi.listPageTemplateSites as ReturnType<
@@ -103,6 +107,7 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
       readOnly: false,
     });
     deletePageTemplate.mockReset().mockResolvedValue(undefined);
+    downloadPageTemplateXml.mockReset().mockReturnValue("perc.base.Box.xml");
     listPageTemplateSites
       .mockReset()
       .mockResolvedValue([
@@ -190,7 +195,43 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
         .disabled,
     ).toBe(true);
     expect(screen.getByTestId("design-layout-metadata-0")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-export-0")).toBeTruthy();
     expect(screen.getByTestId("design-layout-delete-0")).toBeTruthy();
+  });
+
+  it("export row action loads the template, downloads its XML, and notices (#9246)", async () => {
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-export-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-export-0"));
+    await waitFor(() => {
+      expect(downloadPageTemplateXml).toHaveBeenCalledTimes(1);
+    });
+    expect(loadPageTemplateLayout).toHaveBeenCalledWith("src-1");
+    expect(downloadPageTemplateXml.mock.calls[0]?.[0]).toMatchObject({
+      id: "src-1",
+      name: "perc.base.Box",
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-notice").textContent).toContain(
+        "perc.base.Box.xml",
+      );
+    });
+    expect(screen.queryByTestId("design-layout-export-error")).toBeNull();
+  });
+
+  it("export row action shows an error when the template cannot load (#9246)", async () => {
+    loadPageTemplateLayout.mockReset().mockRejectedValue(new Error("boom"));
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-export-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-export-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-export-error")).toBeTruthy();
+    });
+    expect(downloadPageTemplateXml).not.toHaveBeenCalled();
   });
 
   it("disables Sites for read-only base templates and never loads assignments", async () => {

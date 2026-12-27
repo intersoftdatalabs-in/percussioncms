@@ -29,6 +29,7 @@
  * Entry: spa.jsp?entry=design&section=page-templates
  */
 
+const fs = require("fs");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { filterConsoleNoise } = require("./helpers/design-spa-surface");
@@ -1210,6 +1211,103 @@ test.describe("Design page template layout editor (#8395)", () => {
       await expect(page.locator('[data-testid="design-layout-region-span-0"]')).toHaveValue(
         "1",
       );
+
+      expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+    } finally {
+      if (templateId) {
+        await deleteTemplate(page, templateId);
+      }
+    }
+  });
+
+  test("exports page template XML from list and editor (#9246) @ui", async ({ page }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const marker = String(Date.now());
+    const templateName = `qa.export.${marker}`;
+    let templateId = null;
+    try {
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const tab = page.locator('[data-testid="tab-design-page-templates"]');
+      await expect(tab).toBeVisible({ timeout: 15_000 });
+      await tab.click();
+      await expect(page.locator('[data-testid="design-layout-panel"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      if (await page.locator('[data-testid="design-layout-empty"]').isVisible()) {
+        test.skip(true, "No CM1 page templates installed on this QA cell");
+        return;
+      }
+
+      const fixture = await createWritableLayoutTemplate(page, templateName);
+      if (fixture.skip) {
+        test.skip(true, fixture.skip);
+        return;
+      }
+      templateId = fixture.templateId;
+
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-panel"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      const row = page
+        .locator('tr[data-testid^="design-layout-row-"]')
+        .filter({ hasText: templateName });
+      await expect(row).toHaveCount(1, { timeout: 20_000 });
+
+      // List-row Export XML: loads the saved template and downloads its XML.
+      const listDownloadPromise = page.waitForEvent("download", { timeout: 30_000 });
+      await row.locator('[data-testid^="design-layout-export-"]').click();
+      const listDownload = await listDownloadPromise;
+      expect(listDownload.suggestedFilename()).toBe(`${templateName}.xml`);
+      const listPath = await listDownload.path();
+      expect(listPath).toBeTruthy();
+      const listXml = fs.readFileSync(listPath, "utf8");
+      expect(listXml).toContain("<Template");
+      expect(listXml).toContain(`<name>${templateName}</name>`);
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toContainText(
+        `${templateName}.xml`,
+        { timeout: 15_000 },
+      );
+      await expect(page.locator('[data-testid="design-layout-export-error"]')).toHaveCount(0);
+
+      // Editor Export XML: serializes the open layout to the same download.
+      await row.locator('[data-testid^="design-layout-open-"]').click();
+      await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-region-0"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const editorDownloadPromise = page.waitForEvent("download", { timeout: 30_000 });
+      await page.locator('[data-testid="design-layout-export"]').click();
+      const editorDownload = await editorDownloadPromise;
+      expect(editorDownload.suggestedFilename()).toBe(`${templateName}.xml`);
+      const editorPath = await editorDownload.path();
+      expect(editorPath).toBeTruthy();
+      const editorXml = fs.readFileSync(editorPath, "utf8");
+      expect(editorXml).toContain("<Template");
+      expect(editorXml).toContain(`<name>${templateName}</name>`);
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toContainText(
+        `${templateName}.xml`,
+        { timeout: 15_000 },
+      );
+      await expect(page.locator('[data-testid="design-layout-error"]')).toHaveCount(0);
+
+      // Live Proof (#9246): pass-run capture of the editor surface.
+      await page
+        .locator('[data-testid="design-layout-editor"]')
+        .screenshot({ path: "test-results/live-proof-9246-page-template-export.png" });
 
       expect(filterConsoleNoise(consoleErrors)).toEqual([]);
     } finally {

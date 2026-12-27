@@ -630,6 +630,24 @@ directly in the chosen site's template folder via
 multipart import servlet path `/services/pagemanagement/template/import/*`
 is stubbed in this build.)
 
+### Export a page template as XML
+
+1. In the **Page templates** tab, choose **Export XML** on a template row, or
+   open the template and choose **Export XML** in the layout editor.
+2. The browser downloads the template's CM1 page-template XML
+   (`<Template>` document, produced by the same serializer the layout editor
+   saves with) as `<template-name>.xml`. Template names containing path
+   separators or other unsafe filename characters are sanitized in the
+   downloaded filename.
+
+Export is read-only and never writes to the server: the row export loads the
+saved template, while the editor export serializes the layout currently open
+in the editor (including unsaved edits) without saving them. It does not
+acquire or steal a design lock, and the downloaded file can be brought back with
+**Import XML** above (ids are stripped on import and new ones are generated).
+This page-template XML export is separate from the assembly-template design
+XML export under [Export template design XML (AS-08)](#export-template-design-xml-as-08).
+
 ### Open in Page Templates (from the Templates tab)
 
 Site (pagemanagement) templates that only exist in the page-template catalog

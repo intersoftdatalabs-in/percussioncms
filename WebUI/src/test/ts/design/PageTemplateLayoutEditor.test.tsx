@@ -38,6 +38,7 @@ vi.mock("../../../main/ts/api/design/pageTemplateLayoutApi", async (importOrigin
     listPageTemplates: vi.fn(),
     loadPageTemplateLayout: vi.fn(),
     savePageTemplateLayout: vi.fn(),
+    downloadPageTemplateXml: vi.fn(),
     listLayoutThemes: vi.fn(),
     listLayoutWidgets: vi.fn(),
   };
@@ -48,6 +49,9 @@ const loadPageTemplateLayout = layoutApi.loadPageTemplateLayout as ReturnType<
   typeof vi.fn
 >;
 const savePageTemplateLayout = layoutApi.savePageTemplateLayout as ReturnType<
+  typeof vi.fn
+>;
+const downloadPageTemplateXml = layoutApi.downloadPageTemplateXml as ReturnType<
   typeof vi.fn
 >;
 const listLayoutThemes = layoutApi.listLayoutThemes as ReturnType<typeof vi.fn>;
@@ -105,6 +109,23 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
       ...layout,
       sourceXml: layout.sourceXml,
     }));
+    downloadPageTemplateXml.mockReset().mockReturnValue("sample.layout.xml");
+  });
+
+  it("exports the open layout as downloadable XML (#9246)", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-export"));
+    expect(downloadPageTemplateXml).toHaveBeenCalledTimes(1);
+    expect(downloadPageTemplateXml.mock.calls[0]?.[0]).toMatchObject({
+      id: "1-101-7",
+      name: "sample.layout",
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-notice").textContent).toContain(
+        "sample.layout.xml",
+      );
+    });
+    expect(screen.queryByTestId("design-layout-error")).toBeNull();
   });
 
   it("lists page templates and opens the layout editor", async () => {
