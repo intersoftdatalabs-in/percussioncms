@@ -20,10 +20,13 @@ package com.percussion.data;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.percussion.design.objectstore.PSDateLiteral;
+import com.percussion.design.objectstore.PSLiteral;
 import com.percussion.design.objectstore.PSLiteralSet;
 import com.percussion.design.objectstore.PSNumericLiteral;
 import com.percussion.design.objectstore.PSTextLiteral;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import org.apache.commons.lang3.time.FastDateFormat;
 import org.junit.jupiter.api.Test;
 
@@ -515,6 +518,100 @@ public class PSConditionalEvaluatorTest {
     right.add(Integer.valueOf(2));
     testLessThan(left, right);
     testLikeCase(left, right, false, false);
+  }
+
+  /**
+   * Regression (Erlang review 6524444166, PR #9350): a singular value tested against an empty
+   * list/set must evaluate membership (IN=false, NOTIN=true) instead of throwing
+   * IndexOutOfBoundsException from getDateFormat().
+   */
+  @Test
+  public void testInNotInEmptyListAndSet() throws Exception {
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of(), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of(), PSConditionalEvaluator.OPCODE_NOTIN));
+
+    PSLiteralSet emptySet = new PSLiteralSet(PSLiteral.class);
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            "a", emptySet, PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "a", emptySet, PSConditionalEvaluator.OPCODE_NOTIN));
+  }
+
+  /**
+   * Regression (Erlang review 6524444166, PR #9350): empty-string (DATATYPE_NULLTEXT) elements in
+   * a list must convert to text literals so membership evaluates instead of throwing
+   * ClassCastException (or a wrong-type PSEvaluationException for a leading empty element).
+   */
+  @Test
+  public void testInNotInListWithEmptyStringElements() throws Exception {
+    // trailing empty element
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of("a", ""), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of("a", ""), PSConditionalEvaluator.OPCODE_NOTIN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "", List.of("a", ""), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            "b", List.of("a", ""), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "b", List.of("a", ""), PSConditionalEvaluator.OPCODE_NOTIN));
+
+    // only an empty element
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "", List.of(""), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of(""), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of(""), PSConditionalEvaluator.OPCODE_NOTIN));
+
+    // leading empty element (set type must normalize to TEXTSET)
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of("", "a"), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "", List.of("", "a"), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of("", "a"), PSConditionalEvaluator.OPCODE_NOTIN));
+
+    // null element represents DB null (""), same as an empty string
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "", Arrays.asList("a", null), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "a", Arrays.asList("a", null), PSConditionalEvaluator.OPCODE_IN));
+  }
+
+  /** BETWEEN against an empty set must fail with the declared PSEvaluationException, not IOOBE. */
+  @Test
+  public void testBetweenEmptySetThrowsDeclaredException() {
+    PSLiteralSet emptySet = new PSLiteralSet(PSLiteral.class);
+    assertThrows(
+        com.percussion.error.PSEvaluationException.class,
+        () ->
+            PSConditionalEvaluator.makeComparable2(
+                "a", emptySet, PSConditionalEvaluator.OPCODE_BETWEEN));
+    assertThrows(
+        com.percussion.error.PSEvaluationException.class,
+        () ->
+            PSConditionalEvaluator.makeComparable2(
+                "a", List.of(), PSConditionalEvaluator.OPCODE_BETWEEN));
   }
 
   private void testTheseCases(Object left, Object right) {

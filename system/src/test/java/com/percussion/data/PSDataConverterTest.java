@@ -19,9 +19,13 @@ package com.percussion.data;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.percussion.design.objectstore.PSLiteralSet;
+import com.percussion.design.objectstore.PSTextLiteral;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.GregorianCalendar;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -95,5 +99,68 @@ public class PSDataConverterTest {
       assertEquals(t.seconds, cal.get(Calendar.SECOND), "For seconds in " + t.dateText);
       // TODO: test milliseconds
     }
+  }
+
+  /**
+   * Regression (Erlang review 6524444166, PR #9350): empty-string elements in a LIST must convert
+   * to PSTextLiteral elements (not fall through to returning the raw List), and a leading empty
+   * element must not mistype the resulting set as NULLTEXT|SET_FLAG.
+   */
+  @Test
+  public void testConvertToSetListWithEmptyStringElements() {
+    // trailing empty element
+    Object result = PSDataConverter.convertToSet(List.of("a", ""));
+    assertInstanceOf(PSLiteralSet.class, result);
+    PSLiteralSet set = (PSLiteralSet) result;
+    assertEquals(2, set.size());
+    assertEquals("a", ((PSTextLiteral) set.get(0)).getText());
+    assertEquals("", ((PSTextLiteral) set.get(1)).getText());
+    assertEquals(PSDataConverter.DATATYPE_TEXTSET, PSDataConverter.getDataType(result));
+
+    // only an empty element
+    result = PSDataConverter.convertToSet(List.of(""));
+    assertInstanceOf(PSLiteralSet.class, result);
+    set = (PSLiteralSet) result;
+    assertEquals(1, set.size());
+    assertEquals("", ((PSTextLiteral) set.get(0)).getText());
+    assertEquals(PSDataConverter.DATATYPE_TEXTSET, PSDataConverter.getDataType(result));
+
+    // leading empty element: set type normalizes to TEXTSET
+    result = PSDataConverter.convertToSet(List.of("", "a"));
+    assertInstanceOf(PSLiteralSet.class, result);
+    set = (PSLiteralSet) result;
+    assertEquals(2, set.size());
+    assertEquals("", ((PSTextLiteral) set.get(0)).getText());
+    assertEquals("a", ((PSTextLiteral) set.get(1)).getText());
+    assertEquals(PSDataConverter.DATATYPE_TEXTSET, PSDataConverter.getDataType(result));
+
+    // null element represents DB null (""), same as an empty string
+    result = PSDataConverter.convertToSet(Arrays.asList("a", null));
+    assertInstanceOf(PSLiteralSet.class, result);
+    set = (PSLiteralSet) result;
+    assertEquals(2, set.size());
+    assertEquals("", ((PSTextLiteral) set.get(1)).getText());
+  }
+
+  @Test
+  public void testGetDataTypeSetWithLeadingEmptyElement() {
+    assertEquals(
+        PSDataConverter.DATATYPE_TEXTSET, PSDataConverter.getDataType(List.of("", "a")));
+    assertEquals(PSDataConverter.DATATYPE_TEXTSET, PSDataConverter.getDataType(List.of("")));
+
+    PSLiteralSet set = new PSLiteralSet(PSTextLiteral.class);
+    set.add(new PSTextLiteral(""));
+    set.add(new PSTextLiteral("a"));
+    assertEquals(PSDataConverter.DATATYPE_TEXTSET, PSDataConverter.getDataType(set));
+  }
+
+  /** Regression: an empty LIST converts to an empty PSLiteralSet (typed DATATYPE_NULL). */
+  @Test
+  public void testConvertToSetEmptyList() {
+    Object result = PSDataConverter.convertToSet(List.of());
+    assertInstanceOf(PSLiteralSet.class, result);
+    assertEquals(0, ((PSLiteralSet) result).size());
+    assertEquals(PSDataConverter.DATATYPE_NULL, PSDataConverter.getDataType(result));
+    assertEquals(PSDataConverter.DATATYPE_NULL, PSDataConverter.getDataType(List.of()));
   }
 }

@@ -158,8 +158,13 @@ public final class PSDataConverter {
           case DATATYPE_DATE:
             literal = new PSDateLiteral((Date) obj, FastDateFormat.getInstance());
             break;
+          // Empty strings (DATATYPE_NULLTEXT) and null elements (DATATYPE_NULL, the DB-null
+          // representation is "") are text literals; falling through to the default would
+          // return the raw List and break membership evaluation downstream.
+          case DATATYPE_NULLTEXT:
+          case DATATYPE_NULL:
           case DATATYPE_TEXT:
-            literal = new PSTextLiteral(obj.toString());
+            literal = new PSTextLiteral(obj == null ? "" : obj.toString());
             break;
           default:
             return data;
@@ -220,18 +225,32 @@ public final class PSDataConverter {
     if (data instanceof PSLiteralSet) {
       PSLiteralSet set = (PSLiteralSet) data;
       if (set.isEmpty()) return DATATYPE_NULL;
-      return getDataType(set.get(0)) | DATATYPE_SET_FLAG;
+      return getSetDataType(set.get(0));
     }
     if (data instanceof List<?>) {
       List<?> list = (List<?>) data;
       if (list.isEmpty()) return DATATYPE_NULL;
-      return getDataType(list.get(0)) | DATATYPE_SET_FLAG;
+      return getSetDataType(list.get(0));
     }
     if (data instanceof File) {
       return DATATYPE_FILE;
     }
 
     return DATATYPE_UNKNOWN;
+  }
+
+  /**
+   * Get the set data type for a collection whose first element is {@code firstElement}. A leading
+   * empty-string element ({@code DATATYPE_NULLTEXT}) normalizes to a text set: an empty string is
+   * a text value, and typing the set as NULLTEXT|SET_FLAG would make membership comparison
+   * against non-empty text unsupported.
+   */
+  private static int getSetDataType(Object firstElement) {
+    int elementType = getDataType(firstElement);
+    if (elementType == DATATYPE_NULLTEXT) {
+      elementType = DATATYPE_TEXT;
+    }
+    return elementType | DATATYPE_SET_FLAG;
   }
 
   /**

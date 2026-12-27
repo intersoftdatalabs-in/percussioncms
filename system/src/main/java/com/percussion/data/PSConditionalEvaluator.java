@@ -990,6 +990,17 @@ public class PSConditionalEvaluator {
     }
 
     /*
+     * An empty set (e.g. from an empty List) contains nothing: IN is false and NOTIN is true
+     * for any left value. Short-circuit here, before getDateFormat() or the set comparisons
+     * inspect element 0 of the empty set.
+     */
+    if ((opCode == OPCODE_IN || opCode == OPCODE_NOTIN)
+        && ((right instanceof PSLiteralSet && ((PSLiteralSet) right).isEmpty())
+            || (right instanceof List<?> && ((List<?>) right).isEmpty()))) {
+      return opCode == OPCODE_NOTIN;
+    }
+
+    /*
      * make sure that on the right of the BETWEEN operand we have a set
      * of exactly two items.
      */
@@ -1360,7 +1371,7 @@ public class PSConditionalEvaluator {
   private static FastDateFormat getDateFormat(PSLiteralSet literalSet) {
     FastDateFormat dateFormat = null;
 
-    if (literalSet == null) return dateFormat;
+    if (literalSet == null || literalSet.isEmpty()) return dateFormat;
 
     if ((literalSet.get(0)) instanceof PSDateLiteral)
       dateFormat = ((PSDateLiteral) (literalSet.get(0))).getDateFormat();
