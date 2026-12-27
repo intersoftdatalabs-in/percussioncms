@@ -50,13 +50,18 @@ import org.xml.sax.InputSource;
  *
  * <p>All 76 {@code perc.ui.admin.configcatalog@*} TUs (the distinct {@code messages.ts} values for
  * the Admin Configuration Catalog screen) shipped absent from {@code CmsUi.tmx} at the #9119
- * baseline. This test pins the #9119 backfill: every TU in scope must ship a non-blank segment
+ * baseline. Issue #9234 backfilled the remaining 31 distinct keys added by #9189 (pending-restart
+ * detail), #9121 (backup history), and #9190 (audit history), bringing the namespace to 107 TUs
+ * (123 {@code CONFIG_*} constants). This test pins the #9119/#9234 backfill: every TU in scope
+ * must ship a non-blank segment
  * for {@code en-us} and for each of the 21 ship-matrix non-en locales (same {@code
  * REQUIRED_NON_EN_LOCALES} contract as the sibling admin parity guards), with message
  * placeholders ({@code {0}}) preserved exactly, with embedded technical literals ({@code JSON},
  * {@code server.properties}, {@code config.xml}, {@code ********}) kept byte-identical in every
  * locale, with the reviewed Arabic sense pins holding (the machine pass transliterated {@code
- * JSON} as جسون in two short cells; repaired to keep the literal), and with the shipped segments
+ * JSON} as جسون in two short cells; repaired to keep the literal; the #9234 machine pass also
+ * rendered the actor {@code {1}} in "Pending restart since {0} by {1}" as a deadline in nine
+ * locales; pinned to the actor sense), and with the shipped segments
  * agreeing with the checked-in {@code scripts/cache/i18n_translate.json} entry (cache key {@code
  * sha256(target + "\0" + source)}, same as {@code i18n_translate.cache_key}).
  *
@@ -64,7 +69,8 @@ import org.xml.sax.InputSource;
  * {@code i18n_translate_direct.py --tuid-prefix perc.ui.admin.configcatalog@ --batch-size 25},
  * and {@code zh-tw} derived from {@code zh-cn} via OpenCC {@code s2tw} (generic strings reuse
  * their existing accepted zh-tw cache entries). {@code lou} is the pre-existing mirror pattern
- * (identical to {@code en-us}) and is not required to carry a cache entry.
+ * (identical to {@code en-us}) and is not required to carry a cache entry. Issue #9234 added the
+ * 31 missing keys (76 -&gt; 107) with the same pipeline and cache-in-lockstep contract.
  */
 public class PSAdminConfigCatalogMessagesTmxParityTest {
 
@@ -77,15 +83,18 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
           "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
           "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
 
-  /** Total {@code perc.ui.admin.configcatalog@*} translation units in {@code CmsUi.tmx}. */
-  private static final int EXPECTED_TOTAL_COUNT = 76;
+  /**
+   * Total {@code perc.ui.admin.configcatalog@*} translation units in {@code CmsUi.tmx}: 76 from
+   * #9119 plus 31 backfilled by #9234.
+   */
+  private static final int EXPECTED_TOTAL_COUNT = 107;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");
 
   /** Technical/product literals that must survive translation verbatim. */
   private static final List<String> EMBEDDED_LITERALS =
-      List.of("JSON", "server.properties", "config.xml", "********");
+      List.of("JSON", "server.properties", "config.xml", "********", "ISO-8601");
 
   /**
    * Reviewed product-sense pins (source en-us -> locale -> expected segment) for the #9119
@@ -96,7 +105,77 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
   private static final Map<String, Map<String, String>> SENSE_PINS =
       Map.ofEntries(
           Map.entry("Import JSON", Map.ofEntries(Map.entry("ar", "استيراد JSON"))),
-          Map.entry("Paste JSON", Map.ofEntries(Map.entry("ar", "لصق JSON"))));
+          Map.entry("Paste JSON", Map.ofEntries(Map.entry("ar", "لصق JSON"))),
+          // #9234 review repair: {1} is the actor (changedBy), not a deadline; the machine pass
+          // rendered "by" as "until/by-deadline" in these locales.
+          Map.entry(
+              "Pending restart since {0} by {1}",
+              Map.ofEntries(
+                  Map.entry("fr", "Redémarrage en attente depuis {0} par {1}"),
+                  Map.entry("hi", "{0} से {1} द्वारा पुनरारंभ लंबित है"),
+                  Map.entry("ja-jp", "{0} 以降、{1} による再起動が保留されています"),
+                  Map.entry("pl", "Oczekuje na ponowne uruchomienie od {0} przez {1}"),
+                  Map.entry("pt", "Reinicialização pendente desde {0} por {1}"),
+                  Map.entry(
+                      "tr",
+                      "{0} tarihinden itibaren {1} tarafından yeniden başlatma bekleniyor"),
+                  Map.entry("uk", "Очікує перезавантаження з {0} від {1}"),
+                  Map.entry("zh-cn", "自 {0} 起由 {1} 等待重新启动"),
+                  Map.entry("zh-tw", "自 {0} 起由 {1} 等待重新啟動"))),
+          // #9234 review repair: the button hides the audit history panel, so "close" must be
+          // the dismiss verb, not the adjective "near/tight" or "finish the audit".
+          Map.entry(
+              "Close audit",
+              Map.ofEntries(
+                  Map.entry("de", "Audit-Historie schließen"),
+                  Map.entry("fr", "Fermer l'audit"),
+                  Map.entry("he", "סגור ביקורת"),
+                  Map.entry("ja-jp", "監査を閉じる"),
+                  Map.entry("nb", "Lukk revisjon"),
+                  Map.entry("sv", "Stäng revision"))),
+          // #9234 review repair: the audit date filters need the temporal "since/until" sense
+          // (not "because") and the ISO-8601 literal untransliterated.
+          Map.entry(
+              "Since (ISO-8601)",
+              Map.ofEntries(
+                  Map.entry("bn", "থেকে (ISO-8601)"),
+                  Map.entry("hi", "से (ISO-8601)"),
+                  Map.entry("ru", "Начиная с (ISO-8601)"),
+                  Map.entry("uk", "Починаючи з (ISO-8601)"))),
+          Map.entry(
+              "Until (ISO-8601)",
+              Map.ofEntries(Map.entry("hi", "जब तक (ISO-8601)"))),
+          // #9234 review repair: "masked" on audit before/after headers is data masking, matching
+          // the sibling "Configured (masked)" / "masked secrets" vocabulary (not a face mask).
+          // Follow-up round: hi used the face-covering person sense and ar "After" used the
+          // masked-people sense; both now use the shipped data-concealment vocabulary.
+          Map.entry(
+              "Before (masked)",
+              Map.ofEntries(
+                  Map.entry("ar", "قبل (مقنع)"),
+                  Map.entry("he", "לפני (מסווה)"),
+                  Map.entry("hi", "पहले (छिपा हुआ)"),
+                  Map.entry("ru", "До (замаскировано)"),
+                  Map.entry("uk", "Раніше (замасковано)"),
+                  Map.entry("zh-cn", "之前（屏蔽）"),
+                  Map.entry("zh-tw", "之前（屏蔽）"))),
+          Map.entry(
+              "After (masked)",
+              Map.ofEntries(
+                  Map.entry("ar", "بعد (مقنع)"),
+                  Map.entry("he", "אחרי (מסווה)"),
+                  Map.entry("hi", "के बाद (छिपा हुआ)"),
+                  Map.entry("ru", "После (замаскировано)"),
+                  Map.entry("uk", "Після (замасковано)"),
+                  Map.entry("zh-cn", "之后（屏蔽）"),
+                  Map.entry("zh-tw", "之後（屏蔽）"))),
+          // #9234 review repair: "Backup time" heads the timestamp column (when the backup was
+          // taken), so tr must not read as a duration and uk must not read as a spare hour.
+          Map.entry(
+              "Backup time",
+              Map.ofEntries(
+                  Map.entry("tr", "Yedekleme zamanı"),
+                  Map.entry("uk", "Час резервного копіювання"))));
 
   @Test
   public void adminConfigCatalogKeys_haveExpectedCount() throws Exception {
@@ -104,7 +183,8 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
     assertEquals(
         EXPECTED_TOTAL_COUNT,
         segsByTuid.size(),
-        "perc.ui.admin.configcatalog@* TU count changed: update the #9119 parity pin deliberately");
+        "perc.ui.admin.configcatalog@* TU count changed: update the #9119/#9234 parity pin"
+            + " deliberately");
   }
 
   @Test

@@ -90,9 +90,12 @@ public class PSAdminMessagesTmxParityTest {
    * 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 1 added by #9194
    * ({@code perc.ui.admin.scim@Discovery endpoints} SCIM discovery panel label, full
    * 21-locale parity with the real translations shipped in the same PR), plus 1 added by #9203
-   * ({@code perc.ui.admin.authreadiness@admin@example.com} mail-test placeholder token).
+   * ({@code perc.ui.admin.authreadiness@admin@example.com} mail-test placeholder token), plus 31
+   * added by #9234 ({@code perc.ui.admin.configcatalog@*} pending-restart/backup-history/
+   * audit-history keys, full 21-locale parity pinned by
+   * PSAdminConfigCatalogMessagesTmxParityTest).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 424;
+  private static final int EXPECTED_TOTAL_COUNT = 455;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
