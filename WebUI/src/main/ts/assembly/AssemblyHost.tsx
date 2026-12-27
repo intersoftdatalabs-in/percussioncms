@@ -93,7 +93,11 @@ import {
   type SlotCanvas,
   type SlotRelationship,
 } from "../api/contentExplorer/slotRelationshipApi";
-import type { MenuAction, SelectionResult } from "../api/contentExplorer/types";
+import type {
+  MenuAction,
+  PSPathItem,
+  SelectionResult,
+} from "../api/contentExplorer/types";
 import { getContentTypeDetail } from "../api/developer/contentTypesApi";
 import { listKeywords } from "../api/developer/keywordsApi";
 import type { ContentTypeFieldSummary, KeywordSummary } from "../api/developer/types";
@@ -501,6 +505,8 @@ export interface AssemblyHostProps {
    */
   loadRelatedCanvas?: (ownerId: number) => Promise<SlotCanvas>;
   loadRelatedLocal?: (itemId: string) => Promise<PSLocalDependencySummary>;
+  /** Related panel folder pathname seam (#9277); undefined resolves the panel folder-children default. */
+  loadRelatedFolder?: (path: string) => Promise<PSPathItem[]>;
   /**
    * Page site-impact loader (#9277): reverse-link pages/templates for a
    * page item. Undefined resolves {@code fetchPageSiteImpact} in the panel.
@@ -1007,6 +1013,7 @@ export function AssemblyHost({
   delegateAssignees = delegateItemAssignees,
   loadRelatedCanvas,
   loadRelatedLocal,
+  loadRelatedFolder,
   loadSiteImpact,
 }: AssemblyHostProps = {}): React.ReactElement {
   const [params] = useSearchParams();
@@ -1365,11 +1372,11 @@ export function AssemblyHost({
   /** Related content + site impact sections (#9277); each panel loads only when its section opens. */
   const [relatedContentOpen, setRelatedContentOpen] = useState(false);
   /**
-   * Host slot-canvas version (#9277 Codex P2): bumped by every
-   * {@code refreshCanvas} so the related panel remounts (and reloads)
-   * after host slot mutations instead of acting on stale relationship
-   * rows. The related panel's own loads call the slot loader directly,
-   * never {@code refreshCanvas}, so this cannot loop.
+   * Host slot-canvas version (#9277 Codex P2): bumped by host-originated
+   * {@code refreshCanvas} calls so the related panel remounts (and
+   * reloads) after host slot mutations instead of acting on stale
+   * relationship rows. Related-originated writes refresh quietly (see
+   * {@code applyCanvasRefresh}) so in-flight panel dialogs survive.
    */
   const [slotCanvasVersion, setSlotCanvasVersion] = useState(0);
   const [siteImpactOpen, setSiteImpactOpen] = useState(false);
@@ -2353,19 +2360,37 @@ export function AssemblyHost({
     previewPaintedRef.current = false;
   }, [previewHref]);
 
-  const refreshCanvas = useCallback(async () => {
-    if (contentId == null) {
-      setCanvas(null);
-      return;
-    }
-    try {
-      const next = await loadCanvas(contentId, templateId);
-      setCanvas(next);
-    } catch {
-      setCanvas({ ownerId: contentId, templateId, slots: [] });
-    }
-    setSlotCanvasVersion((version) => version + 1);
-  }, [contentId, templateId, loadCanvas]);
+  /**
+   * Host canvas reload (#9277): host-originated refreshes bump
+   * {@code slotCanvasVersion} so an open related panel remounts and
+   * reloads instead of showing stale rows. Related-originated writes
+   * pass {@code syncRelatedPanel=false} — the panel reloads itself
+   * after its own mutations, and remounting it mid-operation would
+   * destroy in-flight dialogs (e.g. the bulk-attach report).
+   */
+  const applyCanvasRefresh = useCallback(
+    async (syncRelatedPanel: boolean) => {
+      if (contentId == null) {
+        setCanvas(null);
+        return;
+      }
+      try {
+        const next = await loadCanvas(contentId, templateId);
+        setCanvas(next);
+      } catch {
+        setCanvas({ ownerId: contentId, templateId, slots: [] });
+      }
+      if (syncRelatedPanel) {
+        setSlotCanvasVersion((version) => version + 1);
+      }
+    },
+    [contentId, templateId, loadCanvas],
+  );
+
+  const refreshCanvas = useCallback(
+    () => applyCanvasRefresh(true),
+    [applyCanvasRefresh],
+  );
 
   useEffect(() => {
     void refreshCanvas();
@@ -4961,18 +4986,18 @@ export function AssemblyHost({
             insertRelationship={async (request) => {
               assertRelatedWritable();
               const created = await addToSlot(request);
-              await refreshCanvas();
+              await applyCanvasRefresh(false);
               return created;
             }}
             removeRelationship={async (relationshipId) => {
               assertRelatedWritable();
               await removeSlotRel(relationshipId);
-              await refreshCanvas();
+              await applyCanvasRefresh(false);
             }}
             moveRelationship={async (relationshipId, direction) => {
               assertRelatedWritable();
               await moveSlotRel(relationshipId, direction);
-              await refreshCanvas();
+              await applyCanvasRefresh(false);
             }}
             changeSnippetTemplate={async (
               relationshipId,
@@ -4985,10 +5010,11 @@ export function AssemblyHost({
                 slotId,
                 nextTemplateId,
               );
-              await refreshCanvas();
+              await applyCanvasRefresh(false);
               return changed;
             }}
             loadAllowedTemplates={loadAllowedTemplates}
+            listFolder={loadRelatedFolder}
             createRelatedItem={createItem}
           />
         </section>

@@ -802,6 +802,65 @@ describe("AssemblyHost companion panels (#9277)", () => {
     expect(screen.getByTestId("editor-related-panel")).toBeTruthy();
   });
 
+  it("preserves the related bulk-attach dialog and report across its own inserts (Codex P2)", async () => {
+    const slotCanvas = {
+      ownerId: 42,
+      templateId: 7,
+      slots: [{ slotId: 9, name: "content", label: "Content", items: [] }],
+    };
+    const addToSlot = vi.fn(async (request: { dependentId: number }) => ({
+      relationshipId: request.dependentId,
+      ownerId: 42,
+      dependentId: request.dependentId,
+      slotId: 9,
+      templateId: 7,
+      sortRank: 0,
+    }));
+    const loadRelatedFolder = vi.fn().mockResolvedValue([
+      { name: "News", path: "/Sites/News/", type: "folder" },
+      { id: "1-101-77", name: "About", path: "/Sites/About", type: "page" },
+      { id: "88", name: "Logo", path: "/Assets/logo", category: "asset" },
+    ]);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadRelatedCanvas: vi.fn().mockResolvedValue(slotCanvas),
+        loadRelatedFolder,
+        addToSlot,
+      }),
+    );
+    await awaitTitleField();
+    fireEvent.click(await awaitToggleEnabled("assembly-related-toggle"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-related-bulk-attach")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-related-bulk-attach"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-related-bulk-dialog")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("editor-related-bulk-loading")).toBeNull();
+    });
+    const toggles = screen.getAllByTestId("editor-related-bulk-toggle");
+    expect(toggles).toHaveLength(2);
+    fireEvent.click(toggles[0]);
+    fireEvent.click(toggles[1]);
+    fireEvent.click(screen.getByTestId("editor-related-bulk-run"));
+    // The dialog and its attached/skipped/failed report survive the
+    // per-item inserts (quiet host refresh, no panel remount).
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-related-bulk-summary")).toHaveTextContent(
+        /Attached 2, skipped 0, failed 0/,
+      );
+    });
+    expect(addToSlot).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("editor-related-bulk-dialog")).toBeTruthy();
+    const rows = screen.getAllByTestId("editor-related-bulk-row");
+    expect(
+      rows.filter((row) => row.getAttribute("data-outcome") === "attached"),
+    ).toHaveLength(2);
+  });
+
   it("hides delegation in Preview only while history stays available", async () => {
     renderHost("?contentId=42&templateId=7", baseProps());
     await awaitTitleField();
