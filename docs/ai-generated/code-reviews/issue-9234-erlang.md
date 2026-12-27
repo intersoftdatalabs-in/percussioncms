@@ -1,6 +1,8 @@
 # Issue #9234 — Erlang / codex pre-push review
 
-Branch: `fix/issue-9234-configcatalog-tmx-backfill` against `origin/main`. Static gate: `mkd-code-review analyze --pack percussion --format markdown --gate advisory --git-base origin/main --machine-only` (LLM stage skipped by operator direction; no local Ollama).
+Branch: `fix/issue-9234-configcatalog-tmx-backfill` against `origin/main`.
+
+Static gate: `mkd-code-review analyze --pack percussion --format markdown --gate advisory --git-base origin/main --machine-only` (LLM stage skipped by operator direction; no local Ollama).
 
 ## Summary
 
@@ -10,7 +12,7 @@ Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 2 analyzed
+- Files: 3 analyzed
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -29,19 +31,18 @@ _No issues._
 
 ### Codex review
 
-The new pending-restart translations misrepresent actor metadata in several locales. The focused Maven package build passed, and structural checks confirmed locale coverage, placeholder preservation, and cache agreement.
+No actionable defects were identified. The 31 added translation units parse successfully, preserve placeholders, include all expected locales, and agree with the translation cache; the parity-test counts match the additions.
 
-Review comment:
+Earlier codex review rounds (all in-diff [P2] findings fixed and re-reviewed; final round above found no
+actionable defects):
 
-- [P2] Preserve actor attribution in the pending-restart translations — ~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-stonemonkey-20261226T2249/modules/perc-i18n/src/main/resources/i18n/CmsUi.tmx:39812-39812
-  When restart metadata includes a username, `pendingRestartDetail()` supplies `changedBy` as `{1}`, but several new translations interpret it as an end date or deadline: French uses `d'ici {1}`, Portuguese uses `até {1}`, and Chinese uses `至 {1}`. Administrators therefore see a username presented as a deadline rather than the person who changed the configuration. Correct the affected translations to express actor attribution and synchronize their cache entries as required by [the translation-pipeline contract](modules/perc-i18n/AGENTS.md#L127-L129).
+- Round 1 — `Pending restart since {0} by {1}`: `{1}` is the actor (`changedBy`), but fr/hi/ja-jp/pl/pt/tr/uk/zh-cn/zh-tw rendered it as a deadline (`d'ici`, `até`, `至`, `до`, `kadar`, `までに`). Fixed to the actor sense, cache synced, pinned in `SENSE_PINS`.
+- Round 2 — `Close audit` hides the audit panel, but de/he/fr/ja-jp/nb/sv rendered "close" as complete-the-audit / near-or-tight audit. Fixed to the dismiss-panel verb, cache synced, pinned in `SENSE_PINS`.
+- Round 3 — `Since (ISO-8601)` used the causal "because" sense in bn/hi/ru/uk and hi transliterated the `ISO-8601` literal in Since/Until. Fixed to temporal wording + literal restored, cache synced, `ISO-8601` added to the embedded-literal guard, pinned in `SENSE_PINS`.
+- Round 4 — `Before (masked)` / `After (masked)` used a face-covering sense in he/ru/uk/zh-cn/zh-tw. Aligned to the sibling data-masking vocabulary (`Configured (masked)` / masked secrets), cache synced, pinned in `SENSE_PINS`.
 
-**Remediation (in-diff [P2] fixed before PR):** corrected the `{1}` actor sense for
-"Pending restart since {0} by {1}" in fr, hi, ja-jp, pl, pt, tr, uk, zh-cn, zh-tw
-(`d'ici`/`até`/`至`/`до`/`kadar`/`までに` deadline readings replaced with the "by actor"
-form), synced the nine shared-cache entries, and pinned the reviewed segments in
-`PSAdminConfigCatalogMessagesTmxParityTest.SENSE_PINS`. Re-ran the full `perc-i18n`
-suite: 359 tests, 1 failure — only the pre-existing `PSEditorMessagesTmxParityTest`
-missing editor key from #9212 (tracked by #9246), present on `origin/main`;
-`PSAdminConfigCatalogMessagesTmxParityTest` 7/7 and `PSAdminMessagesTmxParityTest`
-7/7 green.
+Full `perc-i18n` module suite (`cd modules/perc-i18n && JAVA_HOME=<jdk25> ../../mvnw clean package`):
+359 tests, 1 failure — only the pre-existing `PSEditorMessagesTmxParityTest`
+missing `perc.ui.editor@` key from #9212, already absent on `origin/main`
+(tracked by queued #9246). `PSAdminConfigCatalogMessagesTmxParityTest` 7/7 and
+`PSAdminMessagesTmxParityTest` 7/7 green.
