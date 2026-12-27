@@ -1,0 +1,400 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.rest.scim;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import jakarta.ws.rs.core.Response;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * SCIM 2.0 bulk operations (#9242, RFC 7644 section 3.7): bearer auth, bounded operations/payload
+ * ({@code 413} before any execution), {@code bulkId} definition/reference resolution in paths and
+ * membership values, {@code failOnErrors} abort thresholds, per-operation RFC status entries, and
+ * {@code version} → {@code If-Match} delegation.
+ */
+@Tag("UnitTest")
+public class ScimBulkResourceTest {
+
+  private IScimProvisioningAdaptor adaptor;
+  private ScimBulkResource resource;
+
+  @BeforeEach
+  public void setUp() {
+    adaptor = mock(IScimProvisioningAdaptor.class);
+    resource = new ScimBulkResource(adaptor);
+    when(adaptor.createUser(any(ScimUser.class)))
+        .thenAnswer(
+            inv -> {
+              ScimUser body = inv.getArgument(0);
+              return user(body.getUserName());
+            });
+    when(adaptor.createGroup(any(ScimGroup.class)))
+        .thenAnswer(
+            inv -> {
+              ScimGroup body = inv.getArgument(0);
+              return group(body.getDisplayName());
+            });
+  }
+
+  private static ScimUser user(String name) {
+    ScimUser user = new ScimUser();
+    user.setId(name);
+    user.setUserName(name);
+    user.setActive(Boolean.TRUE);
+    return user;
+  }
+
+  private static ScimGroup group(String name) {
+    ScimGroup group = new ScimGroup();
+    group.setId(name);
+    group.setDisplayName(name);
+    return group;
+  }
+
+  private static ScimBulkOperation op(
+      String method, String bulkId, String path, Object data) {
+    ScimBulkOperation op = new ScimBulkOperation();
+    op.setMethod(method);
+    op.setBulkId(bulkId);
+    op.setPath(path);
+    op.setData(data);
+    return op;
+  }
+
+  private static Map<String, Object> userData(String name) {
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("userName", name);
+    data.put("active", Boolean.TRUE);
+    return data;
+  }
+
+  private static Map<String, Object> groupData(String name) {
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("displayName", name);
+    return data;
+  }
+
+  private static ScimBulkRequest request(Integer failOnErrors, List<ScimBulkOperation> ops) {
+    ScimBulkRequest request = new ScimBulkRequest();
+    request.setFailOnErrors(failOnErrors);
+    request.setOperations(ops);
+    return request;
+  }
+
+  private static ScimBulkResponse body(Response response) {
+    assertEquals(200, response.getStatus());
+    return (ScimBulkResponse) response.getEntity();
+  }
+
+  @Test
+  public void unauthenticatedReturnsScim401AndExecutesNothing() {
+    doThrow(ScimException.unauthenticated()).when(adaptor).authenticate("Bearer bad");
+
+    Response response =
+        resource.bulk("Bearer bad", request(null, List.of(op("POST", "u1", "/Users", userData("alice")))));
+
+    assertEquals(401, response.getStatus());
+    assertTrue(response.getEntity() instanceof ScimError);
+    verify(adaptor, never()).createUser(any(ScimUser.class));
+  }
+
+  @Test
+  public void bulkIdReferencesResolveInGroupsAndMembersValues() {
+    Map<String, Object> groupWithMember = groupData("Editors");
+    groupWithMember.put("members", List.of(Map.of("value", "bulkId:u1")));
+    Map<String, Object> userInGroup = userData("alice");
+    userInGroup.put("groups", List.of(Map.of("value", "bulkId:g1")));
+    when(adaptor.replaceUser(eq("alice"), any(ScimUser.class), eq(null)))
+        .thenReturn(user("alice"));
+
+    ScimBulkResponse response =
+        body(
+            resource.bulk(
+                "Bearer tok",
+                request(
+                    null,
+                    List.of(
+                        op("POST", "g1", "/Groups", groupData("Editors")),
+                        op("POST", "u1", "/Users", userData("alice")),
+                        op("POST", "g2", "/Groups", groupWithMember),
+                        op("PUT", null, "/Users/alice", userInGroup)))));
+
+    // The second group create saw the resolved member id; the PUT saw the resolved group id.
+    ArgumentCaptor<ScimGroup> groupCaptor = ArgumentCaptor.forClass(ScimGroup.class);
+    verify(adaptor, times(2)).createGroup(groupCaptor.capture());
+    assertEquals("alice", groupCaptor.getAllValues().get(1).getMembers().get(0).getValue());
+
+    ArgumentCaptor<ScimUser> replaceCaptor = ArgumentCaptor.forClass(ScimUser.class);
+    verify(adaptor).replaceUser(eq("alice"), replaceCaptor.capture(), eq(null));
+    assertEquals("Editors", replaceCaptor.getValue().getGroups().get(0).getValue());
+    ArgumentCaptor<ScimUser> userCaptor = ArgumentCaptor.forClass(ScimUser.class);
+    verify(adaptor).createUser(userCaptor.capture());
+    assertTrue(userCaptor.getValue().getGroups().isEmpty());
+
+    assertEquals(4, response.getOperations().size());
+    assertEquals("201", response.getOperations().get(0).getStatus());
+    assertEquals("g1", response.getOperations().get(0).getBulkId());
+    assertEquals("/Groups/Editors", response.getOperations().get(0).getLocation());
+    assertEquals("201", response.getOperations().get(2).getStatus());
+    assertEquals("200", response.getOperations().get(3).getStatus());
+    ScimUser created = (ScimUser) response.getOperations().get(1).getResponse();
+    assertNotNull(created.getMeta());
+    assertEquals("User", created.getMeta().getResourceType());
+    assertEquals(ScimEtag.forUser(created), created.getMeta().getVersion());
+  }
+
+  @Test
+  public void bulkIdReferenceResolvesInPathForPutPatchAndDelete() {
+    when(adaptor.replaceUser(eq("alice"), any(ScimUser.class), eq("\"v9\"")))
+        .thenReturn(user("alice"));
+    when(adaptor.patchGroup(eq("Editors"), any(), eq(null))).thenReturn(group("Editors"));
+
+    Map<String, Object> patchData = new LinkedHashMap<>();
+    patchData.put(
+        "Operations",
+        List.of(
+            Map.of(
+                "op", "add",
+                "path", "members",
+                "value", List.of(Map.of("value", "bulkId:u1")))));
+
+    ScimBulkResponse response =
+        body(
+            resource.bulk(
+                "Bearer tok",
+                request(
+                    0,
+                    List.of(
+                        op("POST", "g1", "/Groups", groupData("Editors")),
+                        op("POST", "u1", "/Users", userData("alice")),
+                        bulkPut("/Users/bulkId:u1", "\"v9\""),
+                        op("PATCH", null, "/Groups/bulkId:g1", patchData),
+                        op("DELETE", null, "/Users/bulkId:u1", null)))));
+
+    verify(adaptor).replaceUser(eq("alice"), any(ScimUser.class), eq("\"v9\""));
+    verify(adaptor).deleteUser("alice", null);
+    ArgumentCaptor<List<ScimPatchOp>> patchCaptor = ArgumentCaptor.forClass(List.class);
+    verify(adaptor).patchGroup(eq("Editors"), patchCaptor.capture(), eq(null));
+    Object patchValue = patchCaptor.getValue().get(0).getValue();
+    assertTrue(patchValue instanceof List<?>);
+    assertEquals("alice", ((Map<?, ?>) ((List<?>) patchValue).get(0)).get("value"));
+
+    assertEquals(List.of("201", "201", "200", "200", "204"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+    assertNull(response.getOperations().get(4).getResponse());
+  }
+
+  private static ScimBulkOperation bulkPut(String path, String version) {
+    ScimBulkOperation op = op("PUT", null, path, userData("alice"));
+    op.setVersion(version);
+    return op;
+  }
+
+  @Test
+  public void unresolvedAndTypeMismatchedBulkIdsFailOnlyThatOperation() {
+    ScimBulkResponse response =
+        body(
+            resource.bulk(
+                "Bearer tok",
+                request(
+                    0,
+                    List.of(
+                        op("POST", "u1", "/Users", userData("alice")),
+                        op("DELETE", null, "/Groups/bulkId:u1", null),
+                        op("DELETE", null, "/Users/bulkId:missing", null),
+                        op("DELETE", null, "/Users/alice", null)))));
+
+    assertEquals(List.of("201", "400", "400", "204"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+    ScimError mismatch = (ScimError) response.getOperations().get(1).getResponse();
+    assertEquals("invalidValue", mismatch.getScimType());
+    verify(adaptor, never()).deleteGroup(any(), any());
+    verify(adaptor, times(1)).deleteUser("alice", null);
+  }
+
+  @Test
+  public void failOnErrorsAbsentDefaultsToAbortOnFirstError() {
+    doThrow(ScimException.uniqueness("User already exists: alice"))
+        .when(adaptor)
+        .createUser(any(ScimUser.class));
+
+    ScimBulkResponse response =
+        body(
+            resource.bulk(
+                "Bearer tok",
+                request(
+                    null,
+                    List.of(
+                        op("POST", "u1", "/Users", userData("alice")),
+                        op("POST", "g1", "/Groups", groupData("Editors"))))));
+
+    assertEquals(1, response.getOperations().size());
+    assertEquals("409", response.getOperations().get(0).getStatus());
+    assertEquals(
+        "uniqueness", ((ScimError) response.getOperations().get(0).getResponse()).getScimType());
+    verify(adaptor, never()).createGroup(any(ScimGroup.class));
+  }
+
+  @Test
+  public void failOnErrorsThresholdAndZeroDisableAbort() {
+    doThrow(ScimException.uniqueness("duplicate")).when(adaptor).createUser(any(ScimUser.class));
+
+    ScimBulkResponse two =
+        body(
+            resource.bulk(
+                "Bearer tok",
+                request(
+                    2,
+                    List.of(
+                        op("POST", "u1", "/Users", userData("alice")),
+                        op("POST", "u2", "/Users", userData("bob")),
+                        op("POST", "g1", "/Groups", groupData("Editors"))))));
+    assertEquals(2, two.getOperations().size());
+    verify(adaptor, never()).createGroup(any(ScimGroup.class));
+
+    ScimBulkResponse all =
+        body(
+            resource.bulk(
+                "Bearer tok",
+                request(
+                    0,
+                    List.of(
+                        op("POST", "u1", "/Users", userData("alice")),
+                        op("POST", "g1", "/Groups", groupData("Editors"))))));
+    assertEquals(List.of("409", "201"),
+        all.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+  }
+
+  @Test
+  public void operationLimitReturns413BeforeExecutingAnything() {
+    List<ScimBulkOperation> ops = new ArrayList<>();
+    for (int i = 0; i < ScimDiscovery.MAX_BULK_OPERATIONS + 1; i++) {
+      ops.add(op("POST", null, "/Users", userData("user" + i)));
+    }
+
+    Response response = resource.bulk("Bearer tok", request(0, ops));
+
+    assertEquals(413, response.getStatus());
+    assertEquals("413", ((ScimError) response.getEntity()).getStatus());
+    verify(adaptor, never()).createUser(any(ScimUser.class));
+  }
+
+  @Test
+  public void payloadLimitReturns413BeforeExecutingAnything() {
+    Map<String, Object> huge = userData("alice");
+    huge.put("externalId", "x".repeat(ScimDiscovery.MAX_BULK_PAYLOAD_SIZE));
+
+    Response response =
+        resource.bulk("Bearer tok", request(0, List.of(op("POST", "u1", "/Users", huge))));
+
+    assertEquals(413, response.getStatus());
+    assertEquals("413", ((ScimError) response.getEntity()).getStatus());
+    verify(adaptor, never()).createUser(any(ScimUser.class));
+  }
+
+  @Test
+  public void malformedRequestsReturnTopLevel400() {
+    assertEquals(400, resource.bulk("Bearer tok", null).getStatus());
+    assertEquals(400, resource.bulk("Bearer tok", request(null, List.of())).getStatus());
+    assertEquals(400, resource.bulk("Bearer tok", request(-1, List.of(op("POST", null, "/Users", userData("alice"))))).getStatus());
+    verify(adaptor, never()).createUser(any(ScimUser.class));
+  }
+
+  @Test
+  public void unsupportedMethodPathAndDuplicateBulkIdFailPerOperation() {
+    ScimBulkResponse response =
+        body(
+            resource.bulk(
+                "Bearer tok",
+                request(
+                    0,
+                    List.of(
+                        op("GET", null, "/Users", null),
+                        op("POST", null, "/Widgets", Map.of()),
+                        op("POST", null, "/Users/alice", userData("alice")),
+                        op("PUT", null, "/Users", userData("alice")),
+                        op("POST", "u1", "/Users", userData("alice")),
+                        op("POST", "u1", "/Users", userData("bob"))))));
+
+    assertEquals(List.of("400", "400", "400", "400", "201", "400"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+    assertEquals("invalidPath", ((ScimError) response.getOperations().get(1).getResponse()).getScimType());
+    assertEquals("invalidPath", ((ScimError) response.getOperations().get(2).getResponse()).getScimType());
+    verify(adaptor, times(1)).createUser(any(ScimUser.class));
+  }
+
+  @Test
+  public void missingDataFailsPerOperation() {
+    ScimBulkResponse response =
+        body(
+            resource.bulk(
+                "Bearer tok",
+                request(0, List.of(op("POST", "u1", "/Users", null)))));
+
+    assertEquals("400", response.getOperations().get(0).getStatus());
+    assertEquals("invalidValue", ((ScimError) response.getOperations().get(0).getResponse()).getScimType());
+    verify(adaptor, never()).createUser(any(ScimUser.class));
+  }
+
+  @Test
+  public void bulkResponseSerializesAsRfc7644Json() throws Exception {
+    ObjectMapper mapper = JsonMapper.builder().build();
+    ScimBulkResponse response =
+        body(
+            resource.bulk(
+                "Bearer tok",
+                request(0, List.of(op("POST", "u1", "/Users", userData("alice"))))));
+
+    String json = mapper.writeValueAsString(response);
+    assertTrue(json.contains(ScimBulkResponse.SCHEMA), json);
+    assertTrue(json.contains("\"Operations\""), json);
+    assertTrue(json.contains("\"bulkId\":\"u1\""), json);
+    assertTrue(json.contains("\"status\":\"201\""), json);
+    assertTrue(json.contains("\"location\":\"/Users/alice\""), json);
+  }
+
+  @Test
+  public void missingAdaptorReturns503ScimError() {
+    Response response =
+        new ScimBulkResource()
+            .bulk("Bearer tok", request(0, List.of(op("POST", null, "/Users", userData("alice")))));
+
+    assertEquals(503, response.getStatus());
+    assertTrue(response.getEntity() instanceof ScimError);
+  }
+}

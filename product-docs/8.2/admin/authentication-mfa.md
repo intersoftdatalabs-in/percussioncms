@@ -656,10 +656,11 @@ Provisioning**.
 
 | Endpoint | Methods | Purpose |
 |---|---|---|
-| `/services/scim/v2/Users` | `GET` (list/filter), `POST` | Create users; list with `filter`, `startIndex`, and `count`. |
+| `/services/scim/v2/Users` | `GET` (list/filter/sort), `POST` | Create users; list with `filter`, `sortBy`, `sortOrder`, `startIndex`, and `count`. |
 | `/services/scim/v2/Users/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, fully replace, patch, and deprovision one user. `PATCH` supports `active`, `displayName`, `externalId`, `emails`, `groups`, and `password` operations. |
-| `/services/scim/v2/Groups` | `GET` (list/filter), `POST` | Create groups; list with `filter`, `startIndex`, and `count`. |
+| `/services/scim/v2/Groups` | `GET` (list/filter/sort), `POST` | Create groups; list with `filter`, `sortBy`, `sortOrder`, `startIndex`, and `count`. |
 | `/services/scim/v2/Groups/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, replace membership, patch `members`/`externalId`, and delete one group. |
+| `/services/scim/v2/Bulk` | `POST` | Run a bounded batch of `POST`/`PUT`/`PATCH`/`DELETE` operations on `/Users` and `/Groups` in one request (max 100 operations, max 1 MiB payload). |
 | `/services/scim/v2/ServiceProviderConfig` | `GET` | RFC 7644 discovery document describing the server's SCIM capabilities. |
 | `/services/scim/v2/ResourceTypes`, `/services/scim/v2/ResourceTypes/{id}` | `GET` | Discover the `User` and `Group` resource types (`/Users`, `/Groups`). |
 | `/services/scim/v2/Schemas`, `/services/scim/v2/Schemas/{id}` | `GET` | Discover the supported core schemas (`urn:ietf:params:scim:schemas:core:2.0:User` and `urn:ietf:params:scim:schemas:core:2.0:Group`) and their attributes. |
@@ -668,9 +669,10 @@ Provisioning**.
 `ResourceTypes`, `Schemas`) require the same SCIM bearer token as the provisioning endpoints.
 `ServiceProviderConfig` reports the capabilities the server actually implements: `patch`
 supported, `filter` supported (`maxResults` = 1000; RFC 7644 filter grammar with the attributes
-listed below), `changePassword` supported, `etag` supported, `bulk` and `sort` **not** supported,
-and an `oauthbearertoken` authentication scheme. The **Admin → SSO Providers → SCIM Provisioning** panel
-displays the full discovery endpoint URLs alongside the SCIM base URL.
+listed below), `changePassword` supported, `etag` supported, `bulk` supported (`maxOperations` =
+100, `maxPayloadSize` = 1048576), `sort` supported, and an `oauthbearertoken` authentication
+scheme. The **Admin → SSO Providers → SCIM Provisioning** panel displays the full discovery
+endpoint URLs alongside the SCIM base URL.
 
 **ETag and optimistic concurrency.** User and Group responses include a strong `ETag` header
 whose value matches `meta.version`; the version changes whenever the resource state changes
@@ -710,6 +712,34 @@ An `externalId` sent on `POST`, `PUT`, or `PATCH` is returned on the resource an
 the SCIM configuration in `rxconfig/Scim/scim-resource-metadata.json`; `meta.lastModified` records
 the last SCIM write, so both are filterable (for example `externalId eq "00u1abc"` or
 `displayName sw "Eng" and active eq true`).
+
+**Sorting.** List requests on `/Users` and `/Groups` accept `sortBy` with `sortOrder=ascending`
+(the default) or `sortOrder=descending`. Sorting is deterministic (ties break by `id`) and is
+applied before pagination, so `startIndex`/`count` pages are stable. Attribute names are
+case-insensitive and may be schema-qualified. Supported sort attributes are `userName`, `id`,
+`displayName`, `externalId`, `emails.value`, `active`, and `meta.lastModified` for users, and
+`id`, `displayName`, `externalId`, and `meta.lastModified` for groups; missing values sort last in
+ascending order. An unsupported attribute or order returns `400` with `scimType: "invalidValue"`.
+
+**Bulk operations.** `POST /services/scim/v2/Bulk` runs a batch of operations against `/Users`
+and `/Groups` in one request, using the same bearer authentication, mapping, deprovisioning, and
+audit behavior as the single-resource endpoints. Each operation carries a `method` (`POST`,
+`PUT`, `PATCH`, or `DELETE`), a `path` (`/Users`, `/Groups`, or either with a resource id), the
+resource `data` (`POST`/`PUT`), and an optional `version` passed as the `If-Match` precondition
+(`PUT`/`PATCH`/`DELETE`). A `POST` may also carry a `bulkId`; later operations in the same request
+can reference the created resource as `bulkId:{bulkId}` in the path (for example
+`/Users/bulkId:u1`) or in a `groups`/`members` value, which is how an initial sync creates a user
+and a group and links them in one batch. References must name an earlier successful `POST` of the
+matching type; an unresolved or duplicate `bulkId` fails that operation with `400`.
+
+The request is bounded: at most 100 operations and 1 MiB of payload (the values advertised in
+`ServiceProviderConfig`); a larger request returns `413` before any operation runs. The response
+is always a `200` BulkResponse whose `Operations` entries report each attempted operation's
+`method`, `bulkId`, `location`, HTTP `status` (`201` created, `200` replaced/patched, `204`
+deleted), and `response` (the resource on success, a SCIM error object on failure). `failOnErrors`
+controls abort behavior: when omitted it aborts after the first failed operation, a value of `N`
+aborts once `N` operations have failed (the failing operations are still reported; later ones are
+not attempted), and `0` attempts every operation. A negative `failOnErrors` returns `400`.
 
 **Authentication.** Every `/services/scim/v2/*` request requires
 `Authorization: Bearer <token>`. Unauthenticated or invalid-bearer requests — including when

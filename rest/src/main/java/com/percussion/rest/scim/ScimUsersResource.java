@@ -75,18 +75,20 @@ public class ScimUsersResource {
       summary = "List SCIM users",
       responses = {
         @ApiResponse(responseCode = "200", description = "OK"),
-        @ApiResponse(responseCode = "400", description = "Invalid filter"),
+        @ApiResponse(responseCode = "400", description = "Invalid filter or sort"),
         @ApiResponse(responseCode = "401", description = "Bearer token required")
       })
   public Response listUsers(
       @HeaderParam("Authorization") String authorization,
       @QueryParam("filter") String filter,
       @QueryParam("startIndex") @DefaultValue("1") int startIndex,
-      @QueryParam("count") @DefaultValue("100") int count) {
+      @QueryParam("count") @DefaultValue("100") int count,
+      @QueryParam("sortBy") String sortBy,
+      @QueryParam("sortOrder") String sortOrder) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
-      ScimUserListResponse list = a.listUsers(filter, startIndex, count);
+      ScimUserListResponse list = a.listUsers(filter, startIndex, count, sortBy, sortOrder);
       annotateAll(list);
       return Response.ok(list, ScimResponses.WIRE_JSON).build();
     } catch (ScimException e) {

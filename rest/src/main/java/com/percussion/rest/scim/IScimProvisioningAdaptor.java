@@ -44,6 +44,20 @@ public interface IScimProvisioningAdaptor {
   ScimUserListResponse listUsers(String filter, int startIndex, int count);
 
   /**
+   * List users with optional SCIM filter, 1-based pagination, and RFC 7644 sorting (#9242):
+   * {@code sortBy} names an allowlisted attribute and {@code sortOrder} is {@code ascending} or
+   * {@code descending} (blank means ascending). Sorting is deterministic and applied before
+   * pagination. The default delegates to the unsorted overload so existing implementations keep
+   * compiling; production implementations override it.
+   *
+   * @throws ScimException 400 {@code invalidValue} on an unsupported sort attribute or order
+   */
+  default ScimUserListResponse listUsers(
+      String filter, int startIndex, int count, String sortBy, String sortOrder) {
+    return listUsers(filter, startIndex, count);
+  }
+
+  /**
    * One user by SCIM id (CMS user name).
    *
    * @throws ScimException 404 unknown id
@@ -102,6 +116,17 @@ public interface IScimProvisioningAdaptor {
 
   /** List groups (CMS roles) with optional SCIM filter and 1-based pagination. */
   ScimGroupListResponse listGroups(String filter, int startIndex, int count);
+
+  /**
+   * List groups with optional SCIM filter, 1-based pagination, and RFC 7644 sorting (#9242); see
+   * {@link #listUsers(String, int, int, String, String)}.
+   *
+   * @throws ScimException 400 {@code invalidValue} on an unsupported sort attribute or order
+   */
+  default ScimGroupListResponse listGroups(
+      String filter, int startIndex, int count, String sortBy, String sortOrder) {
+    return listGroups(filter, startIndex, count);
+  }
 
   /**
    * One group by SCIM id (CMS role name).

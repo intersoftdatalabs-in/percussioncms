@@ -1,0 +1,590 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.rest.scim;
+
+import com.percussion.system.utils.PSSiteManageBean;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.HeaderParam;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.UriInfo;
+import jakarta.xml.bind.annotation.XmlRootElement;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.springframework.beans.factory.annotation.Autowired;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * SCIM 2.0 bulk operations (#9242, parent #8977): {@code POST /scim/v2/Bulk} (RFC 7644 section
+ * 3.7) supporting {@code POST}/{@code PUT}/{@code PATCH}/{@code DELETE} on {@code /Users} and
+ * {@code /Groups} in one bounded request.
+ *
+ * <p>Bearer-token authenticated exactly like the Users/Groups resources. The request is rejected
+ * before any operation runs when it exceeds the advertised bounds ({@link
+ * ScimDiscovery#MAX_BULK_OPERATIONS} operations or {@link ScimDiscovery#MAX_BULK_PAYLOAD_SIZE}
+ * serialized bytes, {@code 413}), when {@code failOnErrors} is negative, or when it carries no
+ * operations ({@code 400}). Otherwise operations run sequentially through the same adaptor
+ * methods as the single-resource endpoints (so audit events, session revocation, and ETag
+ * semantics are identical), and the {@code 200} BulkResponse reports a per-operation RFC 7644
+ * status. {@code failOnErrors} (default {@code 1}; {@code 0} disables aborting) stops processing
+ * once that many operations have failed; the failing operation is still reported and later
+ * operations are not attempted.
+ *
+ * <p>A {@code POST} may carry a {@code bulkId}; later operations may reference the created
+ * resource as {@code bulkId:{bulkId}} in the operation path ({@code /Users/bulkId:x}) or in a
+ * {@code groups}/{@code members} value. References must match the created resource type and must
+ * name an earlier successful {@code POST}; anything else fails that operation with {@code 400
+ * invalidValue}. An operation {@code version} is passed through as the {@code If-Match}
+ * precondition for {@code PUT}/{@code PATCH}/{@code DELETE}.
+ */
+@PSSiteManageBean(value = "restScimBulkResource")
+@Path("/scim/v2/Bulk")
+@XmlRootElement
+@Tag(
+    name = "SCIM 2.0 provisioning",
+    description = "SCIM 2.0 bulk operations (Bearer token; SCIM error schema)")
+public class ScimBulkResource {
+
+  private static final Logger log = LogManager.getLogger(ScimBulkResource.class);
+
+  /** SCIM-shaped mapper for payload-size measurement and operation data conversion. */
+  private static final JsonMapper MAPPER =
+      JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+
+  private static final String USERS = "/Users";
+  private static final String GROUPS = "/Groups";
+  private static final String BULK_ID_PREFIX = "bulkId:";
+
+  private final IScimProvisioningAdaptor adaptor;
+
+  @Context private UriInfo uriInfo;
+
+  public ScimBulkResource() {
+    this.adaptor = null;
+  }
+
+  @Autowired
+  public ScimBulkResource(IScimProvisioningAdaptor adaptor) {
+    this.adaptor = adaptor;
+  }
+
+  @POST
+  @Consumes({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
+  @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Execute SCIM bulk operations",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "BulkResponse with per-operation results"),
+        @ApiResponse(responseCode = "400", description = "Invalid bulk request"),
+        @ApiResponse(responseCode = "401", description = "Bearer token required"),
+        @ApiResponse(responseCode = "413", description = "Bulk request exceeds advertised bounds")
+      })
+  public Response bulk(@HeaderParam("Authorization") String authorization, ScimBulkRequest body) {
+    try {
+      IScimProvisioningAdaptor a = requireAdaptor();
+      a.authenticate(authorization);
+      validateRequest(body);
+      int failOnErrors = body.getFailOnErrors() == null ? 1 : body.getFailOnErrors();
+      List<ScimBulkOperationResult> results = new ArrayList<>();
+      Map<String, CreatedRef> createdByBulkId = new LinkedHashMap<>();
+      Set<String> definedBulkIds = new LinkedHashSet<>();
+      int errorCount = 0;
+      for (ScimBulkOperation op : body.getOperations()) {
+        ScimBulkOperationResult result = executeOperation(a, op, createdByBulkId, definedBulkIds);
+        results.add(result);
+        if (isError(result)) {
+          errorCount++;
+          if (failOnErrors > 0 && errorCount >= failOnErrors) {
+            break;
+          }
+        }
+      }
+      ScimBulkResponse response = new ScimBulkResponse();
+      response.setOperations(results);
+      return Response.ok(response, ScimResponses.WIRE_JSON).build();
+    } catch (ScimException e) {
+      return ScimResponses.error(e);
+    } catch (RuntimeException e) {
+      return ScimResponses.serverError(e);
+    }
+  }
+
+  /** A resource created earlier in the same bulk request, keyed by its client {@code bulkId}. */
+  private record CreatedRef(String id, String resourceType) {}
+
+  private void validateRequest(ScimBulkRequest body) {
+    if (body == null || body.getOperations() == null || body.getOperations().isEmpty()) {
+      throw ScimException.invalidValue("At least one bulk operation is required");
+    }
+    if (body.getFailOnErrors() != null && body.getFailOnErrors() < 0) {
+      throw ScimException.invalidValue("failOnErrors must be >= 0");
+    }
+    if (body.getOperations().size() > ScimDiscovery.MAX_BULK_OPERATIONS) {
+      throw new ScimException(
+          413,
+          null,
+          "Bulk request exceeds the maximum of "
+              + ScimDiscovery.MAX_BULK_OPERATIONS
+              + " operations");
+    }
+    int payloadSize;
+    try {
+      payloadSize = MAPPER.writeValueAsBytes(body).length;
+    } catch (RuntimeException e) {
+      throw ScimException.invalidValue("Unable to measure bulk request payload");
+    }
+    if (payloadSize > ScimDiscovery.MAX_BULK_PAYLOAD_SIZE) {
+      throw new ScimException(
+          413,
+          null,
+          "Bulk request exceeds the maximum payload size of "
+              + ScimDiscovery.MAX_BULK_PAYLOAD_SIZE
+              + " bytes");
+    }
+  }
+
+  private ScimBulkOperationResult executeOperation(
+      IScimProvisioningAdaptor a,
+      ScimBulkOperation op,
+      Map<String, CreatedRef> createdByBulkId,
+      Set<String> definedBulkIds) {
+    String method = op == null || op.getMethod() == null ? "" : op.getMethod().trim();
+    ScimBulkOperationResult result = new ScimBulkOperationResult();
+    result.setMethod(method.isEmpty() ? null : method.toUpperCase(Locale.ROOT));
+    result.setBulkId(op == null ? null : op.getBulkId());
+    try {
+      if (op == null) {
+        throw ScimException.invalidValue("Bulk operation is required");
+      }
+      switch (method.toUpperCase(Locale.ROOT)) {
+        case "POST" -> executeCreate(a, op, createdByBulkId, definedBulkIds, result);
+        case "PUT" -> executeReplace(a, op, createdByBulkId, result);
+        case "PATCH" -> executePatch(a, op, createdByBulkId, result);
+        case "DELETE" -> executeDelete(a, op, createdByBulkId, result);
+        default -> throw ScimException.invalidValue("Unsupported bulk method: " + method);
+      }
+      return result;
+    } catch (ScimException e) {
+      result.setStatus(String.valueOf(e.getHttpStatus()));
+      result.setResponse(e.toError());
+      result.setLocation(null);
+      return result;
+    } catch (RuntimeException e) {
+      log.error("SCIM bulk operation failure ({})", method, e);
+      result.setStatus("500");
+      result.setResponse(new ScimError(500, null, "Internal provisioning error"));
+      result.setLocation(null);
+      return result;
+    }
+  }
+
+  private void executeCreate(
+      IScimProvisioningAdaptor a,
+      ScimBulkOperation op,
+      Map<String, CreatedRef> createdByBulkId,
+      Set<String> definedBulkIds,
+      ScimBulkOperationResult result) {
+    ParsedPath path = parsePath(op.getPath());
+    if (path.idPart() != null) {
+      throw ScimException.invalidPath("POST path must not include a resource id: " + op.getPath());
+    }
+    requireData(op);
+    String bulkId = blankToNull(op.getBulkId());
+    if (bulkId != null && !definedBulkIds.add(bulkId)) {
+      throw ScimException.invalidValue("Duplicate bulkId: " + bulkId);
+    }
+    if (path.isUser()) {
+      ScimUser user = convert(op.getData(), ScimUser.class, "user");
+      resolveUserGroups(user, createdByBulkId);
+      ScimUser created = a.createUser(user);
+      applyUserMeta(created);
+      registerCreated(createdByBulkId, bulkId, created == null ? null : created.getId(), "User");
+      result.setStatus("201");
+      result.setLocation(locationFor("User", created == null ? null : created.getId()));
+      result.setResponse(created);
+    } else {
+      ScimGroup group = convert(op.getData(), ScimGroup.class, "group");
+      resolveGroupMembers(group, createdByBulkId);
+      ScimGroup created = a.createGroup(group);
+      applyGroupMeta(created);
+      registerCreated(createdByBulkId, bulkId, created == null ? null : created.getId(), "Group");
+      result.setStatus("201");
+      result.setLocation(locationFor("Group", created == null ? null : created.getId()));
+      result.setResponse(created);
+    }
+  }
+
+  private void executeReplace(
+      IScimProvisioningAdaptor a,
+      ScimBulkOperation op,
+      Map<String, CreatedRef> createdByBulkId,
+      ScimBulkOperationResult result) {
+    ParsedPath path = parsePath(op.getPath());
+    String id = requireId(path, op, createdByBulkId);
+    requireData(op);
+    if (path.isUser()) {
+      ScimUser user = convert(op.getData(), ScimUser.class, "user");
+      resolveUserGroups(user, createdByBulkId);
+      ScimUser replaced = a.replaceUser(id, user, op.getVersion());
+      applyUserMeta(replaced);
+      result.setStatus("200");
+      result.setLocation(locationFor("User", id));
+      result.setResponse(replaced);
+    } else {
+      ScimGroup group = convert(op.getData(), ScimGroup.class, "group");
+      resolveGroupMembers(group, createdByBulkId);
+      ScimGroup replaced = a.replaceGroup(id, group, op.getVersion());
+      applyGroupMeta(replaced);
+      result.setStatus("200");
+      result.setLocation(locationFor("Group", id));
+      result.setResponse(replaced);
+    }
+  }
+
+  private void executePatch(
+      IScimProvisioningAdaptor a,
+      ScimBulkOperation op,
+      Map<String, CreatedRef> createdByBulkId,
+      ScimBulkOperationResult result) {
+    ParsedPath path = parsePath(op.getPath());
+    String id = requireId(path, op, createdByBulkId);
+    requireData(op);
+    List<ScimPatchOp> ops = patchOperations(op.getData());
+    for (ScimPatchOp patchOp : ops) {
+      if (patchOp != null && patchOp.getPath() != null) {
+        String patchPath = patchOp.getPath().trim();
+        if (path.isUser() && patchPath.equalsIgnoreCase("groups")) {
+          patchOp.setValue(resolveRefValue(patchOp.getValue(), "Group", createdByBulkId));
+        } else if (!path.isUser() && patchPath.equalsIgnoreCase("members")) {
+          patchOp.setValue(resolveRefValue(patchOp.getValue(), "User", createdByBulkId));
+        }
+      }
+    }
+    if (path.isUser()) {
+      ScimUser patched = a.patchUser(id, ops, op.getVersion());
+      applyUserMeta(patched);
+      result.setStatus("200");
+      result.setLocation(locationFor("User", id));
+      result.setResponse(patched);
+    } else {
+      ScimGroup patched = a.patchGroup(id, ops, op.getVersion());
+      applyGroupMeta(patched);
+      result.setStatus("200");
+      result.setLocation(locationFor("Group", id));
+      result.setResponse(patched);
+    }
+  }
+
+  private void executeDelete(
+      IScimProvisioningAdaptor a,
+      ScimBulkOperation op,
+      Map<String, CreatedRef> createdByBulkId,
+      ScimBulkOperationResult result) {
+    ParsedPath path = parsePath(op.getPath());
+    String id = requireId(path, op, createdByBulkId);
+    if (path.isUser()) {
+      a.deleteUser(id, op.getVersion());
+      result.setLocation(locationFor("User", id));
+    } else {
+      a.deleteGroup(id, op.getVersion());
+      result.setLocation(locationFor("Group", id));
+    }
+    result.setStatus("204");
+    result.setResponse(null);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Path and bulkId reference resolution
+  // ---------------------------------------------------------------------------------------------
+
+  /** Parsed bulk operation path: a known collection plus an optional raw id segment. */
+  private record ParsedPath(boolean isUser, String idPart) {}
+
+  private static ParsedPath parsePath(String rawPath) {
+    if (rawPath == null || rawPath.isBlank()) {
+      throw ScimException.invalidPath("Bulk operation path is required");
+    }
+    String path = rawPath.trim();
+    if (path.startsWith("/")) {
+      path = path.substring(1);
+    }
+    if (path.toLowerCase(Locale.ROOT).startsWith("scim/v2/")) {
+      path = path.substring("scim/v2/".length());
+    }
+    String[] parts = path.split("/", -1);
+    boolean isUser;
+    if (parts[0].equalsIgnoreCase("Users")) {
+      isUser = true;
+    } else if (parts[0].equalsIgnoreCase("Groups")) {
+      isUser = false;
+    } else {
+      throw ScimException.invalidPath("Unsupported bulk path: " + rawPath);
+    }
+    if (parts.length == 1) {
+      return new ParsedPath(isUser, null);
+    }
+    if (parts.length == 2 && !parts[1].isBlank()) {
+      return new ParsedPath(isUser, parts[1].trim());
+    }
+    throw ScimException.invalidPath("Unsupported bulk path: " + rawPath);
+  }
+
+  private static String requireId(
+      ParsedPath path, ScimBulkOperation op, Map<String, CreatedRef> createdByBulkId) {
+    if (path.idPart() == null) {
+      throw ScimException.invalidPath(
+          "Bulk " + op.getMethod() + " path must include a resource id: " + op.getPath());
+    }
+    return resolveId(path.idPart(), path.isUser() ? "User" : "Group", createdByBulkId);
+  }
+
+  private static String resolveId(
+      String value, String expectedType, Map<String, CreatedRef> createdByBulkId) {
+    String bulkId = bulkIdOf(value);
+    if (bulkId == null) {
+      return value;
+    }
+    return resolveBulkId(bulkId, expectedType, createdByBulkId);
+  }
+
+  private static String resolveBulkId(
+      String bulkId, String expectedType, Map<String, CreatedRef> createdByBulkId) {
+    CreatedRef created = createdByBulkId.get(bulkId);
+    if (created == null) {
+      throw ScimException.invalidValue("Unresolved bulkId: " + bulkId);
+    }
+    if (!expectedType.equals(created.resourceType())) {
+      throw ScimException.invalidValue(
+          "bulkId " + bulkId + " references a " + created.resourceType() + ", not a " + expectedType);
+    }
+    return created.id();
+  }
+
+  /** The {@code bulkId} named by a {@code bulkId:*} reference (colon may arrive URL-encoded). */
+  private static String bulkIdOf(String value) {
+    if (value == null) {
+      return null;
+    }
+    String trimmed = value.trim();
+    String normalized = trimmed.replaceFirst("(?i)^bulkId%3A", BULK_ID_PREFIX);
+    if (normalized.length() > BULK_ID_PREFIX.length()
+        && normalized.regionMatches(true, 0, BULK_ID_PREFIX, 0, BULK_ID_PREFIX.length())) {
+      return normalized.substring(BULK_ID_PREFIX.length()).trim();
+    }
+    return null;
+  }
+
+  private static void registerCreated(
+      Map<String, CreatedRef> createdByBulkId, String bulkId, String id, String resourceType) {
+    if (bulkId != null && id != null) {
+      createdByBulkId.put(bulkId, new CreatedRef(id, resourceType));
+    }
+  }
+
+  private void resolveUserGroups(ScimUser user, Map<String, CreatedRef> createdByBulkId) {
+    if (user == null || user.getGroups() == null) {
+      return;
+    }
+    for (ScimGroupRef ref : user.getGroups()) {
+      if (ref != null && bulkIdOf(ref.getValue()) != null) {
+        ref.setValue(resolveBulkId(bulkIdOf(ref.getValue()), "Group", createdByBulkId));
+      }
+    }
+  }
+
+  private void resolveGroupMembers(ScimGroup group, Map<String, CreatedRef> createdByBulkId) {
+    if (group == null || group.getMembers() == null) {
+      return;
+    }
+    for (ScimGroupRef ref : group.getMembers()) {
+      if (ref != null && bulkIdOf(ref.getValue()) != null) {
+        ref.setValue(resolveBulkId(bulkIdOf(ref.getValue()), "User", createdByBulkId));
+      }
+    }
+  }
+
+  /**
+   * Replaces {@code bulkId:*} references in a PATCH {@code groups}/{@code members} value (a scalar,
+   * a list, or a list of {@code {"value": ...}} maps) with the created resource ids.
+   */
+  private static Object resolveRefValue(
+      Object value, String expectedType, Map<String, CreatedRef> createdByBulkId) {
+    if (value instanceof String text) {
+      String bulkId = bulkIdOf(text);
+      return bulkId == null ? value : resolveBulkId(bulkId, expectedType, createdByBulkId);
+    }
+    if (value instanceof List<?> list) {
+      List<Object> resolved = new ArrayList<>(list.size());
+      for (Object item : list) {
+        resolved.add(resolveRefValue(item, expectedType, createdByBulkId));
+      }
+      return resolved;
+    }
+    if (value instanceof Map<?, ?> map) {
+      Map<Object, Object> copy = new LinkedHashMap<>(map);
+      Object refValue = copy.get("value");
+      if (refValue instanceof String text && bulkIdOf(text) != null) {
+        copy.put("value", resolveBulkId(bulkIdOf(text), expectedType, createdByBulkId));
+      }
+      return copy;
+    }
+    return value;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Data conversion
+  // ---------------------------------------------------------------------------------------------
+
+  private static void requireData(ScimBulkOperation op) {
+    if (op.getData() == null) {
+      throw ScimException.invalidValue(
+          "Bulk " + op.getMethod() + " requires a data payload for path: " + op.getPath());
+    }
+  }
+
+  private static <T> T convert(Object data, Class<T> type, String what) {
+    if (type.isInstance(data)) {
+      return type.cast(data);
+    }
+    try {
+      T converted = MAPPER.convertValue(data, type);
+      if (converted == null) {
+        throw ScimException.invalidValue("Invalid bulk " + what + " data");
+      }
+      return converted;
+    } catch (ScimException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw ScimException.invalidValue("Invalid bulk " + what + " data: " + e.getMessage());
+    }
+  }
+
+  private static List<ScimPatchOp> patchOperations(Object data) {
+    if (data instanceof ScimPatchRequest patchRequest) {
+      return patchRequest.getOperations();
+    }
+    if (data instanceof Map<?, ?> map) {
+      Object ops = map.containsKey("Operations") ? map.get("Operations") : map.get("operations");
+      if (ops instanceof List<?> list) {
+        List<ScimPatchOp> out = new ArrayList<>(list.size());
+        for (Object item : list) {
+          out.add(convert(item, ScimPatchOp.class, "PATCH operation"));
+        }
+        if (!out.isEmpty()) {
+          return out;
+        }
+      }
+    }
+    List<ScimPatchOp> ops = convert(data, ScimPatchRequest.class, "PATCH").getOperations();
+    if (ops == null || ops.isEmpty()) {
+      throw ScimException.invalidValue("PATCH bulk operation requires at least one operation");
+    }
+    return ops;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Meta / location helpers (mirrors ScimUsersResource / ScimGroupsResource)
+  // ---------------------------------------------------------------------------------------------
+
+  private void applyUserMeta(ScimUser user) {
+    if (user == null) {
+      return;
+    }
+    ScimMeta meta = user.getMeta();
+    if (meta == null) {
+      meta = new ScimMeta();
+      user.setMeta(meta);
+    }
+    meta.setResourceType("User");
+    meta.setVersion(ScimEtag.forUser(user));
+    String location = locationFor("User", user.getId());
+    if (location != null) {
+      meta.setLocation(location);
+    }
+  }
+
+  private void applyGroupMeta(ScimGroup group) {
+    if (group == null) {
+      return;
+    }
+    ScimMeta meta = group.getMeta();
+    if (meta == null) {
+      meta = new ScimMeta();
+      group.setMeta(meta);
+    }
+    meta.setResourceType("Group");
+    meta.setVersion(ScimEtag.forGroup(group));
+    String location = locationFor("Group", group.getId());
+    if (location != null) {
+      meta.setLocation(location);
+    }
+  }
+
+  private String locationFor(String resourceType, String id) {
+    String relative = ("/Users".equals(resourceType) || "User".equals(resourceType) ? USERS : GROUPS)
+        + (id == null ? "" : "/" + id);
+    if (uriInfo == null) {
+      return relative;
+    }
+    try {
+      String segment = "scim/v2" + relative;
+      return uriInfo.getBaseUri().resolve(segment.substring(1)).toString();
+    } catch (RuntimeException e) {
+      return relative;
+    }
+  }
+
+  private static boolean isError(ScimBulkOperationResult result) {
+    String status = result.getStatus();
+    if (status == null) {
+      return true;
+    }
+    try {
+      return Integer.parseInt(status) >= 400;
+    } catch (NumberFormatException e) {
+      return true;
+    }
+  }
+
+  private static String blankToNull(String value) {
+    return value == null || value.isBlank() ? null : value.trim();
+  }
+
+  private IScimProvisioningAdaptor requireAdaptor() {
+    if (adaptor == null) {
+      throw new ScimException(503, null, "SCIM provisioning adaptor not configured");
+    }
+    return adaptor;
+  }
+}
