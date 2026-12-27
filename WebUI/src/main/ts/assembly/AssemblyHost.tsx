@@ -2363,6 +2363,17 @@ export function AssemblyHost({
   }, [refreshCanvas]);
 
   /**
+   * Stable related-canvas adapter (#9277 Codex P2): the related panel
+   * lists {@code loadCanvas} in its loading-effect deps, so an inline
+   * adapter would refetch both relationship reads on every host render
+   * (e.g. each keystroke in a field) and flash-clear its insert form.
+   */
+  const relatedCanvasLoader = useCallback(
+    (ownerId: number) => loadCanvas(ownerId, templateId),
+    [loadCanvas, templateId],
+  );
+
+  /**
    * Load the full {@code Page} document for Layout/Style overrides
    * (T014–T015). Failure (or a non-page item) leaves the context null:
    * the panels render their unavailable state and the slot bar — which
@@ -4914,14 +4925,16 @@ export function AssemblyHost({
           id="assembly-related-panel"
           data-testid="assembly-related-section"
         >
+          {/* Keyed by item (#9277 Codex P2): navigating between items
+              remounts the panel so template/slot-move dialogs and insert
+              drafts from the previous item can never be applied to the
+              new one. */}
           <EditorRelatedContentPanel
+            key={String(contentId)}
             itemId={String(contentId)}
             readOnly={previewOnly}
             hostMode={previewOnly ? "view" : "edit"}
-            loadCanvas={
-              loadRelatedCanvas ??
-              ((ownerId: number) => loadCanvas(ownerId, templateId))
-            }
+            loadCanvas={loadRelatedCanvas ?? relatedCanvasLoader}
             loadLocal={loadRelatedLocal}
             insertRelationship={async (request) => {
               const created = await addToSlot(request);

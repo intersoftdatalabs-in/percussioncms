@@ -613,6 +613,98 @@ describe("AssemblyHost companion panels (#9277)", () => {
     expect(screen.getByTestId("assembly-related-toggle")).toBeTruthy();
   });
 
+  it("keeps the default related-canvas loader stable across host re-renders (Codex P2)", async () => {
+    const loadCanvas = vi
+      .fn()
+      .mockResolvedValue({ ownerId: 42, templateId: 7, slots: [] });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ loadCanvas, loadRelatedCanvas: undefined }),
+    );
+    await awaitTitleField();
+    fireEvent.click(await awaitToggleEnabled("assembly-related-toggle"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-related-empty")).toBeTruthy();
+    });
+    const relatedCanvasCalls = (): number =>
+      loadCanvas.mock.calls.filter(
+        (call) => call[0] === 42 && call[1] === 7,
+      ).length;
+    const baseline = relatedCanvasCalls();
+    expect(baseline).toBeGreaterThan(0);
+
+    // Field edits re-render the host; the related panel must not refetch.
+    await dirtyMetadataTitle("Typing must not reload related");
+    fireEvent.change(screen.getByTestId("assembly-metadata-field-page_title"), {
+      target: { value: "Typing must not reload related either" },
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(relatedCanvasCalls()).toBe(baseline);
+    expect(screen.getByTestId("editor-related-empty")).toBeTruthy();
+  });
+
+  it("remounts the related panel on item change so drafts cannot cross items (Codex P2)", async () => {
+    const slotCanvas = {
+      ownerId: 42,
+      templateId: 7,
+      slots: [{ slotId: 9, name: "content", label: "Content", items: [] }],
+    };
+    const loadRelatedCanvas = vi.fn(async (ownerId: number) => ({
+      ...slotCanvas,
+      ownerId,
+    }));
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields,
+      contentId: id,
+      name: id === "42" ? "Home" : "About",
+    }));
+    render(
+      <MemoryRouter initialEntries={["/assembly?contentId=42&templateId=7"]}>
+        <Routes>
+          <Route
+            path="/assembly"
+            element={
+              <>
+                <AssemblyHost
+                  {...baseProps({ loadRelatedCanvas, loadFields })}
+                />
+                <NavProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await awaitTitleField();
+    fireEvent.click(await awaitToggleEnabled("assembly-related-toggle"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-related-insert")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("editor-related-item"), {
+      target: { value: "55" },
+    });
+    expect(
+      (screen.getByTestId("editor-related-item") as HTMLInputElement).value,
+    ).toBe("55");
+
+    fireEvent.click(screen.getByTestId("nav-probe"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-content-id").textContent).toContain(
+        "43",
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-related-insert")).toBeTruthy();
+    });
+    // Remounted for item 43: the previous item's insert draft is gone.
+    expect(
+      (screen.getByTestId("editor-related-item") as HTMLInputElement).value,
+    ).toBe("");
+    expect(loadRelatedCanvas).toHaveBeenCalledWith(43);
+  });
+
   it("hides delegation in Preview only while history stays available", async () => {
     renderHost("?contentId=42&templateId=7", baseProps());
     await awaitTitleField();
