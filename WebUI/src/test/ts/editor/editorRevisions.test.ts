@@ -29,6 +29,7 @@ import {
   isEmptyRevisionCompare,
   parseRevisionId,
   refineWordSubstitution,
+  restoreOpenSelection,
   restoreRevisionConfirmBody,
   revisionCompareSelection,
   summarizeRevisionRow,
@@ -144,6 +145,67 @@ describe("editorRevisions", () => {
     expect(isEmptyRevisionCompare([])).toBe(true);
     expect(isEmptyRevisionCompare(null)).toBe(true);
     expect(isEmptyRevisionCompare([{ length: 1 }])).toBe(false);
+  });
+
+  it("defaults the compare pair to the lowest and highest revision ids", () => {
+    const row = (revId: number) => ({
+      revId,
+      status: "",
+      lastModifier: "",
+      lastModifiedDate: "",
+    });
+    // Selected stays the first listed revision; compare ids are sorted.
+    expect(
+      restoreOpenSelection({
+        restorable: true,
+        revisions: [row(5), row(2), row(9)],
+        comments: [],
+      }),
+    ).toEqual({
+      revisions: [row(5), row(2), row(9)],
+      restorable: true,
+      selected: 5,
+      compareLeft: 2,
+      compareRight: 9,
+    });
+    expect(
+      restoreOpenSelection({
+        restorable: false,
+        revisions: [row(7)],
+        comments: [],
+      }),
+    ).toEqual({
+      revisions: [row(7)],
+      restorable: false,
+      selected: 7,
+      compareLeft: 7,
+      compareRight: 7,
+    });
+    // Non-finite ids never seed the compare pair.
+    const mixed = restoreOpenSelection({
+      restorable: true,
+      revisions: [row(Number.NaN), row(3), row(1)],
+      comments: [],
+    });
+    expect(mixed.compareLeft).toBe(1);
+    expect(mixed.compareRight).toBe(3);
+    expect(
+      restoreOpenSelection({
+        restorable: true,
+        revisions: [row(Number.POSITIVE_INFINITY)],
+        comments: [],
+      }),
+    ).toMatchObject({ selected: Number.POSITIVE_INFINITY, compareLeft: "", compareRight: "" });
+    // An empty summary clears every selection, flag included.
+    expect(
+      restoreOpenSelection({ restorable: true, revisions: [], comments: [] }),
+    ).toEqual({
+      revisions: [],
+      restorable: false,
+      selected: "",
+      compareLeft: "",
+      compareRight: "",
+    });
   });
 
   it("copies one revision field value into the draft and keeps the rest", () => {
