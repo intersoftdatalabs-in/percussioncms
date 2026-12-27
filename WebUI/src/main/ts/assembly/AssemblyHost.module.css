@@ -385,6 +385,20 @@
   cursor: not-allowed;
 }
 
+/* Widget name appended to the visible "Move up"/"Move down" label so the
+   accessible name keeps the visible text verbatim (WCAG 2.5.3 / #9218). */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .dialog {
   position: absolute;
   inset: 0;
