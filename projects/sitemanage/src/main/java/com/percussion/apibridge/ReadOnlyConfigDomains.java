@@ -613,7 +613,9 @@ final class ReadOnlyConfigDomains {
         if (keyName == null) {
           continue;
         }
-        String key = keyPrefix + "logger." + keyToken(keyName, "logger") + ".level";
+        // Preserve the logger name verbatim so distinct names never collide on a lossy
+        // sanitization (a/b vs a-b) and existing CMS log4j2 keys keep their identity.
+        String key = keyPrefix + "logger." + keyName + ".level";
         String display = root && name == null ? "Root logger level" : "Logger level: " + keyName;
         acc.add(
             readOnlyDef(
@@ -689,7 +691,7 @@ final class ReadOnlyConfigDomains {
     }
     acc.add(
         readOnlyDef(
-            keyPrefix + "appender." + keyToken(appenderName, "appender") + "." + attribute,
+            keyPrefix + "appender." + appenderName + "." + attribute,
             "Appender " + attribute + ": " + appenderName,
             description,
             CATEGORY_LOGGING,
@@ -2605,19 +2607,22 @@ final class ReadOnlyConfigDomains {
    */
   private static void addTomcatXmlElement(
       Element element, String path, String sourceFile, Accumulator acc) {
+    String declaredName = StringUtils.trimToNull(element.getAttribute("name"));
     for (String attribute : sortedAttributeNames(element)) {
       String value = StringUtils.trimToNull(element.getAttribute(attribute));
       if (value == null) {
         continue;
       }
       String key = path + "." + keyToken(attribute, attribute);
-      addTomcatXmlValue(acc, key, tomcatDisplayName(key), sourceFile, attribute, value);
+      addTomcatXmlValue(
+          acc, key, tomcatDisplayName(key), sourceFile, attribute, declaredName, value);
     }
     List<Element> children = directElementChildren(element);
     if (children.isEmpty()) {
       String text = StringUtils.trimToNull(element.getTextContent());
       if (text != null) {
-        addTomcatXmlValue(acc, path, tomcatDisplayName(path), sourceFile, null, text);
+        addTomcatXmlValue(
+            acc, path, tomcatDisplayName(path), sourceFile, null, declaredName, text);
       }
       return;
     }
@@ -2666,12 +2671,14 @@ final class ReadOnlyConfigDomains {
       String displayName,
       String sourceFile,
       String rawName,
+      String declaredName,
       String rawValue) {
     String value = rawValue == null ? "" : rawValue.trim();
     boolean secret =
         isDtsSecretName(rawName)
             || valueLooksCredentialBearing(value)
-            || dtsTomcatKeyLooksSecret(key, rawName);
+            || dtsTomcatKeyLooksSecret(key, rawName)
+            || dtsTomcatDeclaredNameLooksSecret(declaredName, rawName);
     acc.add(
         readOnlyDef(
             key,
@@ -2709,6 +2716,33 @@ final class ReadOnlyConfigDomains {
       return false;
     }
     return looksSecretKey(rawName) || SECRET_KEY_NAME.matcher(rawName).find();
+  }
+
+  /**
+   * Mask the {@code value}/{@code defaultValue} of a name/value Tomcat element (for example
+   * {@code <Environment name="db/password" value="…"/>} or {@code <SystemProperty
+   * name="api.token" value="…"/>}) when the declared {@code name} is credential-bearing, since
+   * the generic attribute name {@code value} alone carries no secret hint.
+   */
+  private static boolean dtsTomcatDeclaredNameLooksSecret(
+      String declaredName, String rawName) {
+    if (declaredName == null || rawName == null) {
+      return false;
+    }
+    if (!"value".equalsIgnoreCase(rawName) && !"defaultValue".equalsIgnoreCase(rawName)) {
+      return false;
+    }
+    if (declaredNameLooksSecret(declaredName)) {
+      return true;
+    }
+    int slash = declaredName.lastIndexOf('/');
+    return slash >= 0 && declaredNameLooksSecret(declaredName.substring(slash + 1));
+  }
+
+  private static boolean declaredNameLooksSecret(String name) {
+    String trimmed = name.trim();
+    return !trimmed.isEmpty()
+        && (looksSecretKey(trimmed) || SECRET_KEY_NAME.matcher(trimmed).find());
   }
 
   // ---------------------------------------------------------------------------------------------

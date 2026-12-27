@@ -64,6 +64,7 @@ class ConfigurationCatalogDtsReadOnlyDomainsTest {
   private static final String RAW_SERVER_PASSWORD = "connector-fixture-password-value";
   private static final String RAW_CERT_PASSWORD = "certificate-fixture-password-value";
   private static final String RAW_TOMCAT_SHUTDOWN = "SHUTDOWN-FIXTURE-SECRET";
+  private static final String RAW_ENV_PASSWORD = "environment-fixture-password-value";
 
   private static final List<String> RAW_SECRETS =
       List.of(
@@ -73,7 +74,8 @@ class ConfigurationCatalogDtsReadOnlyDomainsTest {
           "userinfo-fixture-secret",
           RAW_SERVER_PASSWORD,
           RAW_CERT_PASSWORD,
-          RAW_TOMCAT_SHUTDOWN);
+          RAW_TOMCAT_SHUTDOWN,
+          RAW_ENV_PASSWORD);
 
   private static final List<String> DTS_SOURCES =
       List.of(
@@ -159,8 +161,12 @@ class ConfigurationCatalogDtsReadOnlyDomainsTest {
         <WatchedResource>WEB-INF/web.xml</WatchedResource>
         <WatchedResource>WEB-INF/tomcat-web.xml</WatchedResource>
         <WatchedResource>${catalina.base}/conf/web.xml</WatchedResource>
+        <Environment name="db/password" type="java.lang.String"
+          value="@@ENV_PASSWORD@@" />
+        <Environment name="jdbc/visible" type="java.lang.String" value="visible-env-value" />
       </Context>
-      """;
+      """
+          .replace("@@ENV_PASSWORD@@", RAW_ENV_PASSWORD);
 
   private static final String TOMCAT_SERVER_XML =
       """
@@ -223,6 +229,8 @@ class ConfigurationCatalogDtsReadOnlyDomainsTest {
             filePattern="${logdir}/catalina.%d{yyyy-MM-dd}.log.gz">
             <PatternLayout pattern="%d [%t] %-5p %c- %m%n" />
           </RollingFile>
+          <RollingFile name="app/one" fileName="logs/one.log" />
+          <RollingFile name="app-one" fileName="logs/two.log" />
         </Appenders>
         <Loggers>
           <Root level="info">
@@ -232,6 +240,8 @@ class ConfigurationCatalogDtsReadOnlyDomainsTest {
             level="info" additivity="false">
             <AppenderRef ref="LOCALHOST" />
           </Logger>
+          <Logger name="a/b" level="info" />
+          <Logger name="a-b" level="debug" />
         </Loggers>
       </Configuration>
       """;
@@ -474,6 +484,18 @@ class ConfigurationCatalogDtsReadOnlyDomainsTest {
     assertEquals("context.xml", watchedResource.getSourceFile());
     assertEquals("ADMIN", watchedResource.getVisibility());
     assertTrue(watchedResource.getReadOnly());
+    // Codex P1 (#9271): name/value elements classify by the declared Environment name.
+    ConfigurationCatalogEntry envPassword =
+        entry(adaptor, "dts.tomcat.context.environment.0.value");
+    assertTrue(envPassword.getSecret());
+    assertEquals("********", envPassword.getCurrentValue());
+    assertTrue(envPassword.getSecretConfigured());
+    ConfigurationCatalogEntry envVisible =
+        entry(adaptor, "dts.tomcat.context.environment.1.value");
+    assertFalse(envVisible.getSecret());
+    assertEquals("visible-env-value", envVisible.getCurrentValue());
+    assertEquals(
+        "db/password", entry(adaptor, "dts.tomcat.context.environment.0.name").getCurrentValue());
 
     // --- Tomcat 11 server.xml ---
     assertEquals(
@@ -571,9 +593,22 @@ class ConfigurationCatalogDtsReadOnlyDomainsTest {
         entry(
             adaptor,
             "dts.log4j2.tomcat.logger.org.apache.catalina.core.ContainerBase"
-                + ".-Catalina-.-localhost-.level");
+                + ".[Catalina].[localhost].level");
     assertEquals("info", bracketLogger.getCurrentValue());
     assertEquals("log4j2-tomcat.xml", bracketLogger.getSourceFile());
+    // Codex P2 (#9271): lossy tokenization must not collapse distinct logger/appender names.
+    assertEquals(
+        "info",
+        entry(adaptor, "dts.log4j2.tomcat.logger.a/b.level").getCurrentValue());
+    assertEquals(
+        "debug",
+        entry(adaptor, "dts.log4j2.tomcat.logger.a-b.level").getCurrentValue());
+    assertEquals(
+        "logs/one.log",
+        entry(adaptor, "dts.log4j2.tomcat.appender.app/one.fileName").getCurrentValue());
+    assertEquals(
+        "logs/two.log",
+        entry(adaptor, "dts.log4j2.tomcat.appender.app-one.fileName").getCurrentValue());
 
     // Every DTS entry is read-only + Admin-only and no field/export leaks a raw secret.
     List<ConfigurationCatalogEntry> dtsEntries = new ArrayList<>();
