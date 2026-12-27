@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml) and datasource (perc-datasources) domains
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties and perc-ssl.xml), and JVM/shutdown (start.d ini) domains
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -30,12 +30,16 @@ default?", and "will changing this require a restart?".
 The catalog covers the **Server/JVM domain** — keys sourced from
 `rxconfig/Server/server.properties` and the `config.xml` server
 configuration (`PSXServerConfiguration`, including its `PSXLogger`, `PSXServerCacheSettings`,
-`PSXSearchConfig`, auth, sandbox, ACL, and applet operational sections) — plus two **read-only discovered domains**
+`PSXSearchConfig`, auth, sandbox, ACL, and applet operational sections) — plus **read-only discovered domains**
 (#9122): `log4j2.xml` logger levels and appender file paths, and
 `perc-datasources` datasource definitions (driver, credential-free JDBC URL
-host summary, username/password masked, pool size, datasource/JNDI name).
+host summary, username/password masked, pool size, datasource/JNDI name); and
+the **read-only CMS Jetty domains** (#9236): `jetty/base/etc/perc-ds.properties` /
+`perc-ds.xml`, `installation.properties`, `perc-ssl.xml`, and
+`jetty/base/start.d/{jvm,perc,shutdown}.ini`.
 Each entry carries typed metadata: key, display name, description, category
-(for example Server, Threading, Logging, Security, Datasources), source
+(for example Server, Threading, Logging, Security, Datasources, HTTP/TLS, JVM,
+Shutdown), source
 file, data type, shipped default value, live configured value, secret flag,
 restart-required flag, primary visibility (Admin or Developer), a
 modified-from-default indicator, and a read-only flag for the discovered
@@ -271,6 +275,58 @@ containing read-only entries round-trips cleanly through preview. Read-only
 entries are included in redacted exports with the same masking (the JDBC URL
 appears only as its host summary).
 
+## CMS Jetty datasource, HTTP/TLS, JVM, and shutdown domains (#9236)
+
+The catalog also discovers the deployed **CMS Jetty** runtime configuration
+files under `jetty/base/` (resolved portably on Linux, Windows, and macOS;
+absent files are omitted with no error). Every entry is **read-only** and
+**Admin-only** (Designer-only callers never receive them; direct key lookups
+return 404 like an unknown key):
+
+- **CMS Jetty datasources (`etc/perc-ds.properties` / `etc/perc-ds.xml`,
+  category `Datasources`)** — one set of entries per `perc.ds.<n>.*`
+  datasource: `name`, `driver.name`, `driver.class`, `connectiontest`,
+  `server` (a credential-free summary — embedded JDBC/userinfo credentials and
+  connection properties/query parameters from the first `;` or `?` are
+  stripped), `uid` and `pwd`
+  (**always masked** with the `********` mask and *Configured (masked)*
+  state), `pwd.encrypted`, `connections.min`, `connections.max`, and
+  `idle.ms`. When both files are present, `perc-ds.properties` wins for
+  duplicate keys and `perc-ds.xml` supplies defaults for keys the properties
+  file omits.
+- **HTTP/TLS (`etc/installation.properties` and `etc/perc-ssl.xml`,
+  category `HTTP/TLS`)** — `jetty.http.port`, `jetty.ssl.port`, keystore/
+  truststore paths, and the TLS protocol list (`perc.ssl.protocols`, or the
+  `IncludeProtocols` / `IncludeCipherSuites` arrays from `perc-ssl.xml` as
+  comma-separated lists under `perc-ssl.includeProtocols` /
+  `perc-ssl.includeCipherSuites`), plus Jetty properties such as
+  `jetty.sslContext.keystoreType`. **Keystore, truststore, and key-manager
+  passwords are always masked** (`********`).
+- **JVM and start.d settings (`start.d/jvm.ini`, category `JVM`)** — heap
+  sizes as `jvm.xms` / `jvm.xmx`, each `-Dname=value` system property as
+  `jvm.system.<name>`, and remaining JVM options as `jvm.flag.<n>` (in file
+  order, with the option text in the display name). System properties whose
+  name looks credential-bearing (password/secret/token/apiKey/key) **or whose
+  value embeds credentials** (credential parameters, URL userinfo, or Oracle
+  inline credentials) are **always masked**.
+- **HTTP start settings (`start.d/perc.ini`, category `HTTP/TLS`)** — Jetty
+  properties such as `jetty.httpConfig.sendServerVersion`.
+- **Jetty shutdown (`start.d/shutdown.ini`, category `Shutdown`)** —
+  `jetty.shutdown.host`, `jetty.shutdown.port`, `jetty.shutdown.exit`, and
+  `jetty.shutdown.key` (**always masked**).
+
+`start.d` overrides under `jetty/base/start.d` are merged with the shipped
+`jetty/defaults/start.d` files (base values win), matching how the Jetty
+launchers include both directories; defaults are used when the base directory
+has no override file.
+
+`perc-ds.xml` and `perc-ssl.xml` are parsed with the XXE-hardened parser: the
+shipped Jetty `<!DOCTYPE>` declaration is tolerated without ever fetching the
+external DTD or resolving entities, and a malformed or entity-bearing file
+contributes no entries for that file. To change any of these values, edit the
+backing file under `jetty/base/` (or `jetty/defaults/` for shipped defaults)
+and restart the CMS.
+
 ## Authentication, mail, and security-header keys (#9119)
 
 The catalog now also maps the remaining high-value authentication and HTTP
@@ -429,6 +485,9 @@ response showing a raw password as a defect and report it.
 | Server XML (`config.xml`) | Request root, default application, session timeout, full-text search, `PSXLogger` flags, server cache, `PSXSearchConfig` operational settings, auth/sandbox/ACL/applet flags (#9235) |
 | Logging XML (`log4j2.xml`, read-only #9122) | `log4j2.logger.<name>.level`, root level, appender `fileName`/`filePattern` |
 | Datasources (`perc-datasources`, read-only #9122) | `datasources.jdbcDriver`, `datasources.jdbcUrl` (host summary), `datasources.username`/`password` (masked), `maximumPoolSize`, datasource/JNDI name |
+| CMS Jetty datasources (`perc-ds.properties`/`perc-ds.xml`, read-only #9236) | `perc.ds.<n>.name`, `.driver.name`, `.driver.class`, `.connectiontest`, `.server` (credential-free summary), `.uid`/`.pwd` (masked), `.pwd.encrypted`, `.connections.min`/`.max`, `.idle.ms` |
+| CMS Jetty HTTP/TLS (`installation.properties`/`perc-ssl.xml`, read-only #9236) | `jetty.http.port`, `jetty.ssl.port`, `jetty.sslContext.keyStorePath`/`trustStorePath`, keystore/truststore/key-manager passwords (masked), `perc.ssl.protocols`, `perc-ssl.includeProtocols`/`includeCipherSuites`, `jetty.sslContext.keystoreType` |
+| CMS Jetty JVM/shutdown (`start.d/{jvm,perc,shutdown}.ini`, read-only #9236) | `jvm.xms`/`jvm.xmx`, `jvm.system.<name>` (credential-looking names masked), `jvm.flag.<n>`, `jetty.httpConfig.sendServerVersion`, `jetty.shutdown.host`/`port`/`exit`, `jetty.shutdown.key` (masked) |
 
 See [Server Operations](id:admin-server-ops) for process control and the
 restart procedure. Prefer this screen (or the REST writes below) over
@@ -438,13 +497,16 @@ hand-editing the files: writes are validated, backed up, and audited.
 
 REST (secrets masked in every response):
 
-- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml>`
+- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini>`
   — Admin or Designer role required. Designer-only callers receive only
   `DEVELOPER`-visibility entries; Admins receive both visibilities. Discovered
-  read-only domain entries (#9122, categories `Logging`/`Datasources`) carry
-  `readOnly: true`; datasource usernames/passwords are masked and JDBC URLs
-  are credential-free host summaries.
-- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml>`
+  read-only domain entries (#9122, categories `Logging`/`Datasources`) and the
+  CMS Jetty domains (#9236, categories `Datasources`/`HTTP/TLS`/`JVM`/`Shutdown`)
+  carry `readOnly: true` and `ADMIN` visibility; datasource usernames/passwords,
+  TLS keystore/truststore/key-manager passwords, the shutdown key, and
+  credential-bearing JVM properties are masked, and JDBC URLs are credential-free
+  host summaries.
+- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini>`
   — **redacted JSON download** of the filtered catalog as
   `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>", "entries": [...] }`
   for auditing/environment diffing (#9068). Same Admin-or-Designer RBAC, visibility filtering,
@@ -457,8 +519,9 @@ REST (secrets masked in every response):
   same as an unknown key.
 - `PUT /services/configcatalog/{key}` with `{ "value": "<typed value>" }` —
   **Admin only**. Invalid values return 400 with nothing written; unknown
-  keys return 404; **read-only keys (`log4j2.xml`/`perc-datasources`, #9122)
-  return 405** with nothing written. For secret keys, `""` or `"********"`
+  keys return 404; **read-only keys (`log4j2.xml`/`perc-datasources`, #9122;
+  `perc-ds.*`/`installation.properties`/`perc-ssl.xml`/`start.d` ini keys,
+  #9236) return 405** with nothing written. For secret keys, `""` or `"********"`
   keeps the stored secret. The response entry carries `pendingRestart: true`
   for restart-required keys, plus durable `changedBy`, `changedAt`, and
   `restartRequiredSince` metadata (#9189) that survives restarts until the edited node

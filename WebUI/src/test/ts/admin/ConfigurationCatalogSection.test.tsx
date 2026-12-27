@@ -1332,6 +1332,66 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     readOnly: true,
   };
 
+  // Read-only CMS Jetty domains (#9236): perc-ds datasource, TLS/HTTP, JVM and shutdown entries.
+  const PERC_DS_PWD_ENTRY = {
+    key: "perc.ds.1.pwd",
+    displayName: "Datasource 1 password",
+    category: "Datasources",
+    sourceFile: "perc-ds.properties",
+    dataType: "string",
+    currentValue: "********",
+    secret: true,
+    secretConfigured: true,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const TLS_SECRET_ENTRY = {
+    key: "jetty.sslContext.keyStorePassword",
+    displayName: "TLS keystore password",
+    category: "HTTP/TLS",
+    sourceFile: "installation.properties",
+    dataType: "string",
+    currentValue: "********",
+    secret: true,
+    secretConfigured: true,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const JVM_ENTRY = {
+    key: "jvm.xmx",
+    displayName: "JVM maximum heap (-Xmx)",
+    category: "JVM",
+    sourceFile: "jvm.ini",
+    dataType: "string",
+    currentValue: "4096m",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const SHUTDOWN_KEY_ENTRY = {
+    key: "jetty.shutdown.key",
+    displayName: "Jetty shutdown key",
+    category: "Shutdown",
+    sourceFile: "shutdown.ini",
+    dataType: "string",
+    currentValue: "********",
+    secret: true,
+    secretConfigured: true,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
   it("renders a Read-only badge on read-only domain rows only (#9122)", async () => {
     mockedList.mockResolvedValue([PORT, LOGGER_ENTRY, DS_PASSWORD_ENTRY]);
     render(<ConfigurationCatalogSection />);
@@ -1463,6 +1523,79 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(
       (screen.getByTestId("config-history-button") as HTMLButtonElement).disabled,
     ).toBe(true);
+  });
+
+  it("renders CMS Jetty read-only domain rows masked and offers their categories/sources (#9236)", async () => {
+    mockedList.mockResolvedValue([
+      PERC_DS_PWD_ENTRY,
+      TLS_SECRET_ENTRY,
+      JVM_ENTRY,
+      SHUTDOWN_KEY_ENTRY,
+    ]);
+    render(<ConfigurationCatalogSection />);
+
+    for (const entry of [PERC_DS_PWD_ENTRY, TLS_SECRET_ENTRY, JVM_ENTRY, SHUTDOWN_KEY_ENTRY]) {
+      expect(await screen.findByTestId(`config-readonly-${entry.key}`)).toBeDefined();
+      expect(screen.getByTestId(`config-visibility-${entry.key}`).textContent).toContain("Admin");
+    }
+    expect(
+      screen.getByTestId("config-current-jetty.sslContext.keyStorePassword").textContent?.trim(),
+    ).toBe("********");
+    expect(screen.getByTestId("config-current-jetty.shutdown.key").textContent?.trim()).toBe(
+      "********",
+    );
+    expect(screen.getByTestId("config-current-jvm.xmx").textContent?.trim()).toBe("4096m");
+
+    const categoryOptions = Array.from(
+      (screen.getByTestId("config-category-filter") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(categoryOptions).toContain("HTTP/TLS");
+    expect(categoryOptions).toContain("JVM");
+    expect(categoryOptions).toContain("Shutdown");
+
+    const sourceOptions = Array.from(
+      (screen.getByTestId("config-source-filter") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(sourceOptions).toContain("perc-ds.properties");
+    expect(sourceOptions).toContain("perc-ds.xml");
+    expect(sourceOptions).toContain("installation.properties");
+    expect(sourceOptions).toContain("perc-ssl.xml");
+    expect(sourceOptions).toContain("jvm.ini");
+    expect(sourceOptions).toContain("perc.ini");
+    expect(sourceOptions).toContain("shutdown.ini");
+
+    fireEvent.change(screen.getByTestId("config-category-filter"), {
+      target: { value: "HTTP/TLS" },
+    });
+    fireEvent.change(screen.getByTestId("config-source-filter"), {
+      target: { value: "installation.properties" },
+    });
+    fireEvent.click(screen.getByTestId("config-refresh"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenCalledWith(
+        expect.objectContaining({
+          category: "HTTP/TLS",
+          sourceFile: "installation.properties",
+        }),
+      ),
+    );
+  });
+
+  it("disables edit controls for a CMS Jetty TLS secret entry (#9236)", async () => {
+    mockedList.mockResolvedValue([TLS_SECRET_ENTRY]);
+    mockedGet.mockResolvedValue(TLS_SECRET_ENTRY);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(
+      await screen.findByTestId("config-inspect-jetty.sslContext.keyStorePassword"),
+    );
+    await waitFor(() => expect(screen.getByTestId("config-detail-readonly")).toBeDefined());
+    expect(screen.getByTestId("config-detail-readonly").textContent).toMatch(/Yes/);
+    expect(screen.getByTestId("config-readonly-hint").textContent).toContain(
+      "installation.properties",
+    );
+    expect((screen.getByTestId("config-edit-input") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByTestId("config-save-button") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("config-rollback-button") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("writable entries keep enabled edit controls and no read-only hint (#9122)", async () => {

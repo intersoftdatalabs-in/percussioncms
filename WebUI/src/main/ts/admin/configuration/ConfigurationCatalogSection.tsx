@@ -46,7 +46,8 @@ import { ADMIN_MSG } from "../messages";
 /**
  * Catalog categories shipped in the Server/JVM domain (#9029 Slice 1; Diagnostics added #9067;
  * Cache added with the config.xml operational sections #9235; Datasources is the read-only
- * perc-datasources domain, #9122).
+ * perc-datasources domain, #9122; HTTP/TLS, JVM and Shutdown are the read-only CMS Jetty
+ * domains, #9236).
  */
 const CATEGORIES = [
   "Server",
@@ -59,6 +60,9 @@ const CATEGORIES = [
   "Cache",
   "Diagnostics",
   "Datasources",
+  "HTTP/TLS",
+  "JVM",
+  "Shutdown",
 ] as const;
 
 const VISIBILITY_OPTIONS = ["", "ADMIN", "DEVELOPER"] as const;
@@ -100,13 +104,24 @@ function visibilityLabel(visibility: string | undefined): string {
   return visibility ?? message(ADMIN_MSG.CONFIG_NOT_SET);
 }
 
-/** Source-file filter values: the writable Server/JVM pair plus the read-only domains (#9122). */
+/**
+ * Source-file filter values: the writable Server/JVM pair plus the read-only domains (#9122:
+ * log4j2.xml + DTS perc-datasources; #9236: CMS Jetty perc-ds, installation.properties,
+ * perc-ssl.xml and start.d ini files).
+ */
 const SOURCE_FILES = [
   "server.properties",
   "config.xml",
   "log4j2.xml",
   "perc-datasources.properties",
   "perc-datasources.xml",
+  "perc-ds.properties",
+  "perc-ds.xml",
+  "installation.properties",
+  "perc-ssl.xml",
+  "jvm.ini",
+  "perc.ini",
+  "shutdown.ini",
 ] as const;
 
 const inputStyle: React.CSSProperties = {

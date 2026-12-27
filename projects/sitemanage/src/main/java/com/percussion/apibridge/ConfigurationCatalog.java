@@ -52,7 +52,8 @@ final class ConfigurationCatalog {
   static final String VISIBILITY_DEVELOPER = "DEVELOPER";
 
   private static final Pattern SECRET_KEY_MARKER =
-      Pattern.compile("(?i)(password|passwd|secret|private[-_]?key)");
+      Pattern.compile(
+          "(?i)(password|passwd|secret|private[-_]?key|api[-_]?key|access[-_]?key|passphrase)");
 
   /**
    * Non-credential keys that merely mention passwords (policy/lifetime knobs). Checked before
