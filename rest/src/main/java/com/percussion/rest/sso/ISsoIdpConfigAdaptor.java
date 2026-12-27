@@ -157,4 +157,25 @@ public interface ISsoIdpConfigAdaptor {
         "SAML metadata refresh is not available",
         jakarta.ws.rs.core.Response.Status.NOT_IMPLEMENTED);
   }
+
+  /**
+   * Dry-run preview of sample OIDC claims against one stored provider's claim mapping (#9241,
+   * Admin): resolves the CMS user name/email with the configured username/email claim overrides
+   * (blank preserves the historical defaults) and evaluates claim-role mappings exactly as
+   * sign-in would, mutating no user, role, or configuration state. Optional request overrides
+   * let the Admin editor preview unsaved form edits; see {@link SsoClaimMappingPreviewRequest}.
+   *
+   * <p>The default implementation returns {@code null} so existing test stubs keep compiling; the
+   * sitemanage production adaptor overrides this method.
+   *
+   * @param id provider id
+   * @param request sample claims plus optional per-preview overrides
+   * @return preview outcome, or {@code null} when no provider with that id is stored
+   * @throws IllegalArgumentException non-OIDC provider, invalid id, missing/invalid sample
+   *     claims, or invalid overrides (HTTP 400)
+   */
+  default SsoClaimMappingPreviewResult previewClaimMapping(
+      String id, SsoClaimMappingPreviewRequest request) {
+    return null;
+  }
 }

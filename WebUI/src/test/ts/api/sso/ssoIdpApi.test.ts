@@ -19,6 +19,7 @@ import * as client from "../../../../main/ts/api/client";
 import {
   fetchSsoIdpConfigs,
   fetchSsoJwksDiagnostics,
+  previewSsoClaimMapping,
   refreshSsoJwks,
   saveSsoIdpConfig,
   SsoIdpForbiddenError,
@@ -222,5 +223,78 @@ describe("JWKS diagnostics API (#9192)", () => {
     await expect(refreshSsoJwks("okta")).rejects.toBeInstanceOf(
       SsoIdpForbiddenError,
     );
+  });
+});
+
+describe("collapsed single-element lists (#9241 live wire shape)", () => {
+  it("maps claim overrides and a collapsed single mapping/scope on config read", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      SsoIdpConfig: [
+        {
+          ...SAMPLE,
+          usernameClaim: "upn",
+          emailClaim: "mail",
+          groupsClaim: "memberOf",
+          scopes: "openid",
+          claimRoleMappings: {
+            sourceClaim: "memberOf",
+            externalValue: "qa-editors",
+            roleName: "Editor",
+          },
+        },
+      ],
+    });
+    const out = await fetchSsoIdpConfigs();
+    expect(out[0]?.usernameClaim).toBe("upn");
+    expect(out[0]?.emailClaim).toBe("mail");
+    expect(out[0]?.groupsClaim).toBe("memberOf");
+    expect(out[0]?.scopes).toEqual(["openid"]);
+    expect(out[0]?.claimRoleMappings).toEqual([
+      { sourceClaim: "memberOf", externalValue: "qa-editors", roleName: "Editor" },
+    ]);
+  });
+
+  it("POSTs claimsJson wrapped and maps a collapsed preview result", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      SsoClaimMappingPreviewResult: {
+        id: "okta",
+        type: "OIDC",
+        resolvedUserName: "qa.preview",
+        userNameSource: "usernameClaim",
+        resolvedEmail: "qa.preview@example.com",
+        emailVerified: true,
+        effectiveUsernameClaim: "upn",
+        effectiveEmailClaim: "mail",
+        effectiveGroupsClaim: "memberOf",
+        groupValues: "qa-editors",
+        matchedRoles: "Editor",
+        unmatchedRoles: [],
+        rolesCanonicalized: true,
+        mappings: {
+          sourceClaim: "memberOf",
+          externalValue: "qa-editors",
+          roleName: "Editor",
+          matched: true,
+          claimValues: "qa-editors",
+        },
+        messages: ["Dry-run preview only"],
+      },
+    });
+    const out = await previewSsoClaimMapping("okta", {
+      claimsJson: "{\"upn\":\"qa.preview\"}",
+      usernameClaim: "upn",
+    });
+    const [url, body] = vi.mocked(client.post).mock.calls[0] as unknown as [
+      string,
+      Record<string, Record<string, unknown>>,
+    ];
+    expect(url).toContain("/sso/idp-configs/okta/claim-mapping/preview");
+    expect(body.SsoClaimMappingPreviewRequest?.claimsJson).toContain("qa.preview");
+    expect(out.resolvedUserName).toBe("qa.preview");
+    expect(out.groupValues).toEqual(["qa-editors"]);
+    expect(out.matchedRoles).toEqual(["Editor"]);
+    expect(out.mappings).toHaveLength(1);
+    expect(out.mappings?.[0]?.claimValues).toEqual(["qa-editors"]);
+    expect(out.rolesCanonicalized).toBe(true);
   });
 });

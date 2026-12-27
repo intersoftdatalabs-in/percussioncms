@@ -700,6 +700,64 @@ class SsoOidcLoginServiceTest {
   }
 
   @Test
+  void configuredUsernameAndEmailClaimsWinOverDefaults() throws Exception {
+    // #9241: upn/mail overrides take precedence over preferred_username/email at sign-in.
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUsernameClaim("upn");
+    body.setEmailClaim("mail");
+    saveProvider("corp", body);
+    idp.extraClaims.put("upn", "custom.user");
+    idp.extraClaims.put("mail", "custom.user@example.com");
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("custom.user", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    // The verified mail claim is stored on the JIT account, not the default email claim.
+    assertEquals("custom.user@example.com", directory.emails.get("custom.user"));
+  }
+
+  @Test
+  void absentConfiguredUsernameClaimFallsThroughToPreferredUsername() throws Exception {
+    // #9241: a configured username claim that the IdP did not assert does not break sign-in;
+    // resolution falls through to the historical default chain.
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUsernameClaim("upn");
+    saveProvider("corp", body);
+    idp.extraClaims.put("preferred_username", "fallback.user");
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("fallback.user", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+  }
+
+  @Test
+  void usernameClaimPointedAtEmailStillRequiresVerifiedEmail() throws Exception {
+    // Codex P1 (#9241): usernameClaim=email must not bypass the verified-email safeguard —
+    // an unverified email address must never select the default mock account (oidc-editor).
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUsernameClaim("email");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "bad name with spaces");
+    idp.extraClaims.put("email", "victim@example.com");
+    idp.extraClaims.put("email_verified", Boolean.FALSE);
+    idp.extraClaims.put("groups", List.of("qa-editors"));
+    directory.roles.put("victim@example.com", java.util.Set.of("Contributor"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    // Falls through to sub (the mock IdP subject), never the unverified email account.
+    assertEquals("sub-123", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(Set.of("Contributor"), directory.roles.get("victim@example.com"));
+  }
+
+  @Test
   void stalledDiscoveryBodyReadTimesOut() throws Exception {
     // Regression (#8979 Erlang P2): response headers followed by a stalled body must fail at the
     // body-read deadline instead of pinning the caller thread (short test deadline injected).

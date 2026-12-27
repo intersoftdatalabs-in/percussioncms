@@ -365,6 +365,47 @@ public class SsoIdpConfigsResource {
     }
   }
 
+  @POST
+  @Path("/{id}/claim-mapping/preview")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Dry-run preview sample OIDC claims against one provider's claim mapping",
+      description =
+          "Admin. Evaluates sample claim JSON against the provider's claim-role mappings and"
+              + " configured username/email claim overrides (blank preserves the defaults:"
+              + " preferred_username, then a verified email, then sub), reporting the resolved"
+              + " user name/email and matched/unmatched roles exactly as sign-in would. Strictly"
+              + " read-only: no user, role, or configuration state is mutated. Optional request"
+              + " overrides preview unsaved editor values without saving.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Preview outcome",
+            content =
+                @Content(schema = @Schema(implementation = SsoClaimMappingPreviewResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid id, provider type, or sample claims"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SsoClaimMappingPreviewResult previewClaimMapping(
+      @PathParam("id") String id, SsoClaimMappingPreviewRequest body) {
+    try {
+      if (body == null) {
+        throw new IllegalArgumentException("body is required");
+      }
+      SsoClaimMappingPreviewResult result = requireAdaptor().previewClaimMapping(id, body);
+      if (result == null) {
+        throw new WebApplicationException("Identity provider not found", 404);
+      }
+      return result;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
   /**
    * Map adaptor write failures to HTTP status. Admin 403 and not-found 404 are already {@link
    * WebApplicationException}s from the adaptor when applicable.

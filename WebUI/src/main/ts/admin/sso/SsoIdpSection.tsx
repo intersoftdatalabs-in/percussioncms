@@ -23,6 +23,7 @@ import {
   isSsoIdpForbiddenError,
   refreshSsoJwks,
   importSamlMetadata,
+  previewSsoClaimMapping,
   refreshSamlMetadata,
   saveSsoIdpConfig,
   testSsoIdpConfig,
@@ -34,6 +35,7 @@ import {
 } from "../../api/sso/ssoProviders";
 import type {
   ClaimRoleMapping,
+  SsoClaimMappingPreviewResult,
   SsoIdpConfig,
   SsoIdpConfigTestResult,
   SsoJwksDiagnostics,
@@ -82,6 +84,16 @@ function blankForm(type: SsoProviderType = "OIDC"): SsoIdpConfig {
   };
 }
 
+/** Starter sample claims for the dry-run preview panel (#9241); admins edit to taste. */
+const DEFAULT_PREVIEW_CLAIMS_JSON = [
+  "{",
+  '  "preferred_username": "preview.user",',
+  '  "email": "preview.user@example.com",',
+  '  "email_verified": true,',
+  '  "groups": ["cms-editors"]',
+  "}",
+].join("\n");
+
 function cleanOptional(value: string | undefined): string | undefined {
   const trimmed = value?.trim() ?? "";
   return trimmed ? trimmed : undefined;
@@ -111,6 +123,14 @@ export const SsoIdpSection: React.FC = () => {
   const [metadataXmlText, setMetadataXmlText] = useState<string>("");
   const [metadataUrlText, setMetadataUrlText] = useState<string>("");
   const [metadataBusy, setMetadataBusy] = useState<boolean>(false);
+  // Claim-mapping dry-run preview (#9241): sample claims JSON + latest preview outcome.
+  const [previewClaimsText, setPreviewClaimsText] = useState<string>(
+    DEFAULT_PREVIEW_CLAIMS_JSON,
+  );
+  const [previewResult, setPreviewResult] =
+    useState<SsoClaimMappingPreviewResult | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewBusy, setPreviewBusy] = useState<boolean>(false);
   // Monotonic editor-session sequence (cf. jwksRequestSeq below): bumping it on every
   // openCreate/openEdit/Cancel/save-close invalidates a metadata import/refresh that is
   // still in flight, so its late completion cannot reopen a cancelled editor or
@@ -156,6 +176,13 @@ export const SsoIdpSection: React.FC = () => {
     void load();
   }, [load]);
 
+  const resetClaimPreview = (): void => {
+    setPreviewClaimsText(DEFAULT_PREVIEW_CLAIMS_JSON);
+    setPreviewResult(null);
+    setPreviewError(null);
+    setPreviewBusy(false);
+  };
+
   const openCreate = (): void => {
     editorSeq.current += 1;
     setEditingId(null);
@@ -163,6 +190,7 @@ export const SsoIdpSection: React.FC = () => {
     setScopesText("");
     setMetadataXmlText("");
     setMetadataUrlText("");
+    resetClaimPreview();
     setFormErrors([]);
     setTestResult(null);
     setFormOpen(true);
@@ -186,6 +214,7 @@ export const SsoIdpSection: React.FC = () => {
     setScopesText((config.scopes ?? []).join(" "));
     setMetadataXmlText("");
     setMetadataUrlText("");
+    resetClaimPreview();
     setFormErrors([]);
     setFormOpen(true);
   };
@@ -310,6 +339,10 @@ export const SsoIdpSection: React.FC = () => {
       redirectUri: isOidc ? cleanOptional(form.redirectUri) : undefined,
       scopes:
         isOidc && scopesText.trim() ? scopesText.trim().split(/\s+/) : [],
+      // Claim-name overrides (#9241): OIDC only; blank keeps the historical defaults.
+      usernameClaim: isOidc ? cleanOptional(form.usernameClaim) : undefined,
+      emailClaim: isOidc ? cleanOptional(form.emailClaim) : undefined,
+      groupsClaim: isOidc ? cleanOptional(form.groupsClaim) : undefined,
       entityId: isOidc ? undefined : cleanOptional(form.entityId),
       ssoServiceUrl: isOidc ? undefined : cleanOptional(form.ssoServiceUrl),
       // Metadata-derived bindings (#9219 follow-up): preserved through edits so a later save
@@ -582,6 +615,109 @@ export const SsoIdpSection: React.FC = () => {
     }
   };
 
+  /**
+   * Dry-run the sample claims against the edited provider (#9241). Sends the current form's
+   * claim overrides and complete mappings (explicit blank restores the historical defaults),
+   * so unsaved editor edits preview exactly as they would save — without saving anything.
+   * The editorSeq guard keeps a late response from landing in a newer editor session.
+   */
+  const onRunClaimPreview = async (): Promise<void> => {
+    const targetId = editingId;
+    if (!targetId) {
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(previewClaimsText);
+    } catch {
+      setPreviewResult(null);
+      setPreviewError(message(ADMIN_MSG.SSO_CLAIM_PREVIEW_INVALID_JSON));
+      return;
+    }
+    if (parsed == null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      setPreviewResult(null);
+      setPreviewError(message(ADMIN_MSG.SSO_CLAIM_PREVIEW_INVALID_JSON));
+      return;
+    }
+    const seq = editorSeq.current;
+    setPreviewBusy(true);
+    setPreviewError(null);
+    // A rerun must never leave a previous success visible beside a new error (#9241 Codex P2).
+    setPreviewResult(null);
+    try {
+      const mappings: ClaimRoleMapping[] = (form.claimRoleMappings ?? [])
+        .map((m) => ({
+          sourceClaim: m.sourceClaim.trim(),
+          externalValue: cleanOptional(m.externalValue),
+          roleName: m.roleName.trim(),
+        }))
+        .filter((m) => m.sourceClaim && m.roleName);
+      const result = await previewSsoClaimMapping(targetId, {
+        // Raw text (already validated above): the server parses it — a bound Map field
+        // does not survive the production CXF provider (#9241).
+        claimsJson: previewClaimsText,
+        usernameClaim: form.usernameClaim?.trim() ?? "",
+        emailClaim: form.emailClaim?.trim() ?? "",
+        groupsClaim: form.groupsClaim?.trim() ?? "",
+        // Raw JSON string: bound bean-list fields do not survive the production provider.
+        claimRoleMappingsJson: JSON.stringify(mappings),
+      });
+      if (editorSeq.current === seq) {
+        setPreviewResult(result);
+      }
+    } catch (err) {
+      if (editorSeq.current !== seq) {
+        return;
+      }
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setPreviewError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      if (editorSeq.current === seq) {
+        setPreviewBusy(false);
+      }
+    }
+  };
+
+  /**
+   * Localized explanation for an unmatched preview mapping (#9241): the server sends a
+   * machine-readable reasonCode (plus the English reason for API consumers); the panel
+   * renders the TMX string for the code so non-English sessions never see raw English chrome.
+   */
+  const previewOutcomeReason = (outcome: {
+    reasonCode?: string;
+    reason?: string;
+    sourceClaim?: string;
+    externalValue?: string;
+    roleName?: string;
+  }): string => {
+    switch (outcome.reasonCode) {
+      case "CLAIM_ABSENT":
+        return message(ADMIN_MSG.SSO_CLAIM_REASON_ABSENT).replace(
+          "{0}",
+          outcome.sourceClaim ?? "",
+        );
+      case "VALUE_MISMATCH":
+        return message(ADMIN_MSG.SSO_CLAIM_REASON_VALUE_MISMATCH)
+          .replace("{0}", outcome.sourceClaim ?? "")
+          .replace("{1}", outcome.externalValue ?? "");
+      case "UNKNOWN_ROLE":
+        return message(ADMIN_MSG.SSO_CLAIM_REASON_UNKNOWN_ROLE).replace(
+          "{0}",
+          outcome.roleName ?? "",
+        );
+      case "INCOMPLETE_MAPPING":
+        return message(ADMIN_MSG.SSO_CLAIM_REASON_INCOMPLETE);
+      default:
+        return outcome.reason ?? message(ADMIN_MSG.SSO_CLAIM_PREVIEW_UNMATCHED);
+    }
+  };
+
   const updateMapping = (index: number, patch: Partial<ClaimRoleMapping>): void => {
     setForm((prev) => ({
       ...prev,
@@ -626,6 +762,9 @@ export const SsoIdpSection: React.FC = () => {
             endSessionEndpoint: undefined,
             redirectUri: undefined,
             scopes: [],
+            usernameClaim: undefined,
+            emailClaim: undefined,
+            groupsClaim: undefined,
           }),
     }));
   };
@@ -1047,6 +1186,36 @@ export const SsoIdpSection: React.FC = () => {
                 value={scopesText}
                 onChange={(e) => setScopesText(e.target.value)}
               />
+              <label htmlFor="sso-idp-username-claim">
+                {message(ADMIN_MSG.SSO_FORM_USERNAME_CLAIM)}
+              </label>
+              <input
+                id="sso-idp-username-claim"
+                data-testid="sso-idp-username-claim"
+                placeholder="preferred_username"
+                value={text(form.usernameClaim)}
+                onChange={(e) => setForm({ ...form, usernameClaim: e.target.value })}
+              />
+              <label htmlFor="sso-idp-email-claim">
+                {message(ADMIN_MSG.SSO_FORM_EMAIL_CLAIM)}
+              </label>
+              <input
+                id="sso-idp-email-claim"
+                data-testid="sso-idp-email-claim"
+                placeholder="email"
+                value={text(form.emailClaim)}
+                onChange={(e) => setForm({ ...form, emailClaim: e.target.value })}
+              />
+              <label htmlFor="sso-idp-groups-claim">
+                {message(ADMIN_MSG.SSO_FORM_GROUPS_CLAIM)}
+              </label>
+              <input
+                id="sso-idp-groups-claim"
+                data-testid="sso-idp-groups-claim"
+                placeholder="groups"
+                value={text(form.groupsClaim)}
+                onChange={(e) => setForm({ ...form, groupsClaim: e.target.value })}
+              />
             </>
           ) : (
             <>
@@ -1316,6 +1485,82 @@ export const SsoIdpSection: React.FC = () => {
             </button>
           </fieldset>
 
+          {editingId != null && form.type === "OIDC" && (
+            <div data-testid="sso-idp-claim-preview-panel">
+              <h4>{message(ADMIN_MSG.SSO_CLAIM_PREVIEW_TITLE)}</h4>
+              <label htmlFor="sso-idp-claim-preview-claims">
+                {message(ADMIN_MSG.SSO_CLAIM_PREVIEW_LABEL)}
+              </label>
+              <textarea
+                id="sso-idp-claim-preview-claims"
+                data-testid="sso-idp-claim-preview-claims"
+                value={previewClaimsText}
+                onChange={(e) => setPreviewClaimsText(e.target.value)}
+              />
+              <button
+                type="button"
+                data-testid="sso-idp-claim-preview-run"
+                disabled={previewBusy}
+                onClick={() => void onRunClaimPreview()}
+              >
+                {message(ADMIN_MSG.SSO_CLAIM_PREVIEW_RUN)}
+              </button>
+              {previewError && (
+                <p role="alert" data-testid="sso-idp-claim-preview-error">
+                  {previewError}
+                </p>
+              )}
+              {previewResult && (
+                <div role="status" data-testid="sso-idp-claim-preview-result">
+                  <p data-testid="sso-idp-claim-preview-username">
+                    {message(ADMIN_MSG.SSO_CLAIM_PREVIEW_USERNAME)}:{" "}
+                    {previewResult.resolvedUserName ??
+                      message(ADMIN_MSG.SSO_CLAIM_PREVIEW_UNRESOLVED)}
+                  </p>
+                  <p data-testid="sso-idp-claim-preview-email">
+                    {message(ADMIN_MSG.SSO_CLAIM_PREVIEW_EMAIL)}:{" "}
+                    {previewResult.resolvedEmail ?? message(ADMIN_MSG.SSO_CLAIM_PREVIEW_NONE)}
+                  </p>
+                  <p data-testid="sso-idp-claim-preview-groups">
+                    {message(ADMIN_MSG.SSO_CLAIM_PREVIEW_GROUPS)}:{" "}
+                    {(previewResult.groupValues ?? []).join(", ") ||
+                      message(ADMIN_MSG.SSO_CLAIM_PREVIEW_NONE)}
+                  </p>
+                  <p data-testid="sso-idp-claim-preview-matched">
+                    {message(ADMIN_MSG.SSO_CLAIM_PREVIEW_MATCHED)}:{" "}
+                    {(previewResult.matchedRoles ?? []).join(", ") ||
+                      message(ADMIN_MSG.SSO_CLAIM_PREVIEW_NONE)}
+                  </p>
+                  <p data-testid="sso-idp-claim-preview-unmatched">
+                    {message(ADMIN_MSG.SSO_CLAIM_PREVIEW_UNMATCHED)}:{" "}
+                    {(previewResult.unmatchedRoles ?? []).join(", ") ||
+                      message(ADMIN_MSG.SSO_CLAIM_PREVIEW_NONE)}
+                  </p>
+                  {(previewResult.mappings ?? []).length > 0 && (
+                    <ul data-testid="sso-idp-claim-preview-mappings">
+                      {(previewResult.mappings ?? []).map((outcome, i) => (
+                        <li key={i}>
+                          {outcome.sourceClaim ?? ""} {"->"} {outcome.roleName ?? ""}:{" "}
+                          {outcome.matched
+                            ? message(ADMIN_MSG.SSO_CLAIM_PREVIEW_MATCHED)
+                            : previewOutcomeReason(outcome)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {previewResult.rolesCanonicalized === false && (
+                    <p data-testid="sso-idp-claim-preview-roles-unavailable">
+                      {message(ADMIN_MSG.SSO_CLAIM_PREVIEW_ROLES_UNAVAILABLE)}
+                    </p>
+                  )}
+                  <p data-testid="sso-idp-claim-preview-notice">
+                    {message(ADMIN_MSG.SSO_CLAIM_PREVIEW_NOTICE)}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
           <button type="submit" data-testid="sso-idp-save" disabled={saving}>
             {message(ADMIN_MSG.SAVE)}
           </button>{" "}
@@ -1328,6 +1573,7 @@ export const SsoIdpSection: React.FC = () => {
               editorSeq.current += 1;
               setFormOpen(false);
               setFormErrors([]);
+              resetClaimPreview();
             }}
           >
             {message(ADMIN_MSG.CANCEL)}

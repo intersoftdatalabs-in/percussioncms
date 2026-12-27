@@ -617,6 +617,35 @@ export const ADMIN_MSG = {
   SSO_METADATA_REFRESH_LABEL: "perc.ui.admin.sso@IdP Metadata URL (https)",
   SSO_METADATA_REFRESH_BUTTON: "perc.ui.admin.sso@Refresh Metadata",
   SSO_METADATA_REFRESHED: "perc.ui.admin.sso@IdP metadata refreshed.",
+  /** Configurable OIDC claim names and dry-run preview (#9241). */
+  SSO_FORM_USERNAME_CLAIM: "perc.ui.admin.sso@Username Claim (optional)",
+  SSO_FORM_EMAIL_CLAIM: "perc.ui.admin.sso@Email Claim (optional)",
+  SSO_FORM_GROUPS_CLAIM: "perc.ui.admin.sso@Groups Claim (optional)",
+  SSO_CLAIM_PREVIEW_TITLE: "perc.ui.admin.sso@Claim Mapping Dry-Run Preview",
+  SSO_CLAIM_PREVIEW_LABEL: "perc.ui.admin.sso@Sample Claims JSON",
+  SSO_CLAIM_PREVIEW_RUN: "perc.ui.admin.sso@Run Dry-Run Preview",
+  SSO_CLAIM_PREVIEW_USERNAME: "perc.ui.admin.sso@Resolved user name",
+  SSO_CLAIM_PREVIEW_EMAIL: "perc.ui.admin.sso@Resolved email",
+  SSO_CLAIM_PREVIEW_GROUPS: "perc.ui.admin.sso@Group values",
+  SSO_CLAIM_PREVIEW_MATCHED: "perc.ui.admin.sso@Matched roles",
+  SSO_CLAIM_PREVIEW_UNMATCHED: "perc.ui.admin.sso@Unmatched roles",
+  SSO_CLAIM_PREVIEW_NONE: "perc.ui.admin.sso@None",
+  SSO_CLAIM_PREVIEW_INVALID_JSON:
+    "perc.ui.admin.sso@Sample claims must be a valid JSON object.",
+  SSO_CLAIM_PREVIEW_UNRESOLVED:
+    "perc.ui.admin.sso@No user name could be resolved from the sample claims.",
+  SSO_CLAIM_PREVIEW_NOTICE:
+    "perc.ui.admin.sso@Dry-run preview only: no users, roles, or configuration were changed.",
+  SSO_CLAIM_PREVIEW_ROLES_UNAVAILABLE:
+    "perc.ui.admin.sso@CMS role directory is unavailable; role names are shown as configured without canonicalization.",
+  SSO_CLAIM_REASON_ABSENT:
+    "perc.ui.admin.sso@Claim {0} is absent or empty in the sample claims",
+  SSO_CLAIM_REASON_VALUE_MISMATCH:
+    "perc.ui.admin.sso@Claim {0} does not contain the required value {1}",
+  SSO_CLAIM_REASON_UNKNOWN_ROLE:
+    "perc.ui.admin.sso@CMS role {0} is not a defined role",
+  SSO_CLAIM_REASON_INCOMPLETE:
+    "perc.ui.admin.sso@Every mapping needs a source claim and a CMS role",
 
   /** SCIM 2.0 provisioning panel (#9124, parent #8977) */
   SCIM_TITLE: "perc.ui.admin.scim@SCIM Provisioning",

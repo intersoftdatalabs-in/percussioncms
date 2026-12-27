@@ -18,6 +18,9 @@ package com.percussion.apibridge;
 
 import com.percussion.rest.sso.ClaimRoleMapping;
 import com.percussion.rest.sso.ISsoIdpConfigAdaptor;
+import com.percussion.rest.sso.SsoClaimMappingOutcome;
+import com.percussion.rest.sso.SsoClaimMappingPreviewRequest;
+import com.percussion.rest.sso.SsoClaimMappingPreviewResult;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoIdpCertificate;
 import com.percussion.rest.sso.SsoIdpConfigTestResult;
@@ -97,6 +100,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   static final String ADMIN_REQUIRED_TEST = "Admin role required to test SSO identity providers";
   static final String ADMIN_REQUIRED_JWKS =
       "Admin role required to inspect SSO JWKS diagnostics";
+  static final String ADMIN_REQUIRED_PREVIEW =
+      "Admin role required to preview SSO claim mappings";
   static final String INVALID_ID = "Invalid identity provider id";
   static final String ID_MISMATCH = "Body id must match the path identity provider id";
   static final String PROVIDER_NOT_FOUND = "Identity provider not found";
@@ -115,6 +120,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   private static final int MAX_MAPPINGS = 100;
   private static final int MAX_IDP_CERTIFICATES = 5;
   private static final int MAX_URL_LENGTH = 2048;
+  private static final int MAX_CLAIM_NAME_LENGTH = 256;
+  /** Bounds for one dry-run sample-claims payload (#9241): generous for real IdP claim sets. */
+  private static final int MAX_PREVIEW_CLAIMS = 200;
+  private static final int MAX_PREVIEW_CLAIM_VALUES = 100;
 
   /** OIDC token-endpoint client authentication values accepted on save (#9056). */
   private static final Set<String> TOKEN_AUTH_METHODS =
@@ -129,6 +138,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   private final BooleanSupplier adminChecker;
   private final SecretCipher cipher;
   private final SsoLiveIdpProbe.Fetcher liveFetcher;
+  private final Supplier<List<String>> allRolesSupplier;
   private transient SsoOidcJwksCache jwksCache;
 
   /**
@@ -282,12 +292,39 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       BooleanSupplier adminChecker,
       SecretCipher cipher,
       SsoLiveIdpProbe.Fetcher liveFetcher) {
+    this(registryFile, adminChecker, cipher, liveFetcher, SsoIdpConfigAdaptor::definedRolesOrNull);
+  }
+
+  /**
+   * Package-visible for tests with an explicit defined-role supplier (#9241): the dry-run preview
+   * canonicalizes mapped roles against it, exactly as sign-in canonicalizes against the role
+   * directory. A {@code null} result means the directory is unavailable and role names are
+   * reported as configured.
+   */
+  SsoIdpConfigAdaptor(
+      Supplier<Path> registryFile,
+      BooleanSupplier adminChecker,
+      SecretCipher cipher,
+      SsoLiveIdpProbe.Fetcher liveFetcher,
+      Supplier<List<String>> allRolesSupplier) {
     this.registryFile =
         registryFile != null ? registryFile : SsoIdpConfigAdaptor::defaultRegistryFile;
     this.adminChecker = adminChecker != null ? adminChecker : this::isCurrentUserAdmin;
     this.cipher = cipher != null ? cipher : new PsEncryptorCipher();
     this.liveFetcher = liveFetcher != null ? liveFetcher : SsoLiveIdpProbe.defaultFetcher();
+    this.allRolesSupplier =
+        allRolesSupplier != null ? allRolesSupplier : SsoIdpConfigAdaptor::definedRolesOrNull;
     this.jwksCache = new SsoOidcJwksCache();
+  }
+
+  /** Defined CMS roles for preview canonicalization; {@code null} when the directory is down. */
+  private static List<String> definedRolesOrNull() {
+    try {
+      return new PsSsoRoleDirectory().allRoles();
+    } catch (RuntimeException e) {
+      log.debug("SSO role directory unavailable for claim-mapping preview: {}", e.getMessage());
+      return null;
+    }
   }
 
   /**
@@ -543,6 +580,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         cleanUrl(body.getEndSessionEndpoint(), "endSessionEndpoint"),
         cleanUrl(body.getRedirectUri(), "redirectUri"),
         cleanScopes(body.getScopes()),
+        cleanClaimName(body.getUsernameClaim(), "usernameClaim"),
+        cleanClaimName(body.getEmailClaim(), "emailClaim"),
+        cleanClaimName(body.getGroupsClaim(), "groupsClaim"),
         null,
         null,
         null,
@@ -582,6 +622,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         policyOrDefault(body),
         breakGlassOrDefault(body),
         Boolean.TRUE.equals(body.getJitProvisioningEnabled()),
+        null,
+        null,
+        null,
         null,
         null,
         null,
@@ -686,6 +729,217 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
     result.setMessages(messages);
     return result;
+  }
+
+  // -------------------------------------------- OIDC claim-mapping dry-run preview (#9241)
+
+  /**
+   * Dry-run preview of sample OIDC claims against one stored provider (#9241). Admin-only and
+   * strictly read-only: the registry and the role directory are read, but no user, role, or
+   * configuration state is mutated, and nothing about the sample claims is audited or logged.
+   * Evaluation delegates to {@link SsoOidcClaimResolution} — the same code sign-in uses — with
+   * the stored provider's claim-name overrides and mappings, or the request's per-preview
+   * overrides when supplied (see {@link SsoClaimMappingPreviewRequest} for the three-state
+   * null/blank semantics).
+   */
+  @Override
+  public SsoClaimMappingPreviewResult previewClaimMapping(
+      String id, SsoClaimMappingPreviewRequest request) {
+    requireAdmin(ADMIN_REQUIRED_PREVIEW);
+    String key = normalizeId(id);
+    StoredIdp stored = readRegistry().get(key);
+    if (stored == null) {
+      return null;
+    }
+    if (stored.type() != SsoProviderType.OIDC) {
+      throw new IllegalArgumentException(
+          "Claim mapping preview is only available for OIDC providers");
+    }
+    if (request == null) {
+      throw new IllegalArgumentException("body is required");
+    }
+    Map<String, Object> claims = parseSampleClaims(request.getClaimsJson());
+    String usernameClaim =
+        request.getUsernameClaim() != null
+            ? cleanClaimName(request.getUsernameClaim(), "usernameClaim")
+            : stored.usernameClaim();
+    String emailClaim =
+        request.getEmailClaim() != null
+            ? cleanClaimName(request.getEmailClaim(), "emailClaim")
+            : stored.emailClaim();
+    String groupsClaim =
+        request.getGroupsClaim() != null
+            ? cleanClaimName(request.getGroupsClaim(), "groupsClaim")
+            : stored.groupsClaim();
+    List<ClaimRoleMapping> mappings =
+        request.getClaimRoleMappingsJson() != null
+            ? cleanMappings(parseClaimRoleMappingsJson(request.getClaimRoleMappingsJson()))
+            : stored.claimRoleMappings();
+
+    List<String> allRoles = null;
+    try {
+      allRoles = allRolesSupplier.get();
+    } catch (RuntimeException e) {
+      log.debug("SSO role directory unavailable for claim-mapping preview: {}", e.getMessage());
+      allRoles = null;
+    }
+    List<SsoClaimMappingOutcome> outcomes =
+        SsoOidcClaimResolution.evaluateMappings(mappings, claims, allRoles);
+    SsoOidcClaimResolution.UserNameResolution resolution =
+        SsoOidcClaimResolution.resolveUserName(claims, usernameClaim, emailClaim);
+
+    SsoClaimMappingPreviewResult result = new SsoClaimMappingPreviewResult();
+    result.setId(key);
+    result.setType(stored.type());
+    result.setResolvedUserName(resolution.userName());
+    result.setUserNameSource(resolution.source());
+    result.setResolvedEmail(SsoOidcClaimResolution.resolveEmail(claims, emailClaim));
+    result.setEmailVerified(SsoOidcClaimResolution.isEmailVerified(claims));
+    result.setEffectiveUsernameClaim(
+        SsoOidcClaimResolution.effectiveUsernameClaim(usernameClaim));
+    result.setEffectiveEmailClaim(SsoOidcClaimResolution.effectiveEmailClaim(emailClaim));
+    result.setEffectiveGroupsClaim(SsoOidcClaimResolution.effectiveGroupsClaim(groupsClaim));
+    result.setGroupValues(
+        SsoOidcClaimResolution.claimValues(claims, result.getEffectiveGroupsClaim()));
+    result.setMatchedRoles(SsoOidcClaimResolution.matchedRoles(outcomes));
+    result.setUnmatchedRoles(SsoOidcClaimResolution.unmatchedRoles(outcomes));
+    result.setMappings(outcomes);
+    result.setRolesCanonicalized(allRoles != null);
+    List<String> messages = new ArrayList<>();
+    if (resolution.userName() == null) {
+      messages.add("No CMS user name could be resolved from the sample claims.");
+    }
+    if (allRoles == null) {
+      messages.add(
+          "CMS role directory is unavailable; role names are shown as configured without"
+              + " canonicalization.");
+    }
+    messages.add("Dry-run preview only: no users, roles, or configuration were changed.");
+    result.setMessages(messages);
+    return result;
+  }
+
+  /**
+   * Parses the raw sample-claims JSON text (#9241) into a bounded claims map. Claims travel as
+   * a JSON string because the production CXF provider does not bind {@code Map} fields reliably
+   * (verified live: the map arrived empty while scalar fields bound). Malformed JSON and
+   * non-object documents are a 400 with no evaluation.
+   */
+  private static Map<String, Object> parseSampleClaims(String claimsJson) {
+    if (claimsJson == null || claimsJson.isBlank()) {
+      throw new IllegalArgumentException(
+          "claimsJson is required: supply a JSON object of sample IdP claims");
+    }
+    JsonNode node;
+    try {
+      node = MAPPER.readTree(claimsJson);
+    } catch (RuntimeException e) {
+      throw new IllegalArgumentException("claimsJson must be a valid JSON object");
+    }
+    if (node == null || !node.isObject()) {
+      throw new IllegalArgumentException("claimsJson must be a JSON object of sample IdP claims");
+    }
+    Map<String, Object> claims = new java.util.LinkedHashMap<>();
+    node.properties().forEach(entry -> claims.put(entry.getKey(), jsonValueToObject(entry.getValue())));
+    return validateSampleClaims(claims);
+  }
+
+  /**
+   * Parses the per-preview mappings JSON array (#9241): same raw-string rationale as {@link
+   * #parseSampleClaims}. Elements are read field-by-field so unknown keys are ignored and each
+   * entry's bounds are enforced by {@link #cleanMappings} exactly as on save.
+   */
+  private static List<ClaimRoleMapping> parseClaimRoleMappingsJson(String mappingsJson) {
+    JsonNode node;
+    try {
+      node = MAPPER.readTree(mappingsJson);
+    } catch (RuntimeException e) {
+      throw new IllegalArgumentException(
+          "claimRoleMappingsJson must be a valid JSON array of claim role mappings");
+    }
+    if (node == null || !node.isArray()) {
+      throw new IllegalArgumentException(
+          "claimRoleMappingsJson must be a JSON array of claim role mappings");
+    }
+    List<ClaimRoleMapping> mappings = new ArrayList<>();
+    node.forEach(
+        item -> {
+          if (item == null || !item.isObject()) {
+            throw new IllegalArgumentException(
+                "claimRoleMappingsJson entries must be JSON objects");
+          }
+          mappings.add(
+              new ClaimRoleMapping(
+                  textOrNull(item, "sourceClaim"),
+                  textOrNull(item, "externalValue"),
+                  textOrNull(item, "roleName")));
+        });
+    return mappings;
+  }
+
+  /** Converts one parsed JSON node to plain Java values (strings/booleans/lists/maps/numbers). */
+  private static Object jsonValueToObject(JsonNode node) {
+    if (node == null || node.isNull()) {
+      return null;
+    }
+    if (node.isString()) {
+      return node.stringValue();
+    }
+    if (node.isBoolean()) {
+      return node.booleanValue();
+    }
+    if (node.isNumber()) {
+      return node.numberValue();
+    }
+    if (node.isArray()) {
+      List<Object> values = new ArrayList<>();
+      node.forEach(item -> values.add(jsonValueToObject(item)));
+      return values;
+    }
+    if (node.isObject()) {
+      Map<String, Object> nested = new java.util.LinkedHashMap<>();
+      node.properties().forEach(entry -> nested.put(entry.getKey(), jsonValueToObject(entry.getValue())));
+      return nested;
+    }
+    return null;
+  }
+
+  /**
+   * Bounds-checks one sample-claims payload before evaluation (#9241): a JSON object with a
+   * bounded claim count and bounded per-claim value counts, so a preview request cannot smuggle
+   * an unbounded document into claim evaluation. Values keep their JSON types (strings,
+   * booleans, arrays); nested objects are tolerated and ignored by matching, as at sign-in.
+   */
+  private static Map<String, Object> validateSampleClaims(Map<String, Object> claims) {
+    if (claims == null) {
+      throw new IllegalArgumentException(
+          "claims is required: supply a JSON object of sample IdP claims");
+    }
+    if (claims.size() > MAX_PREVIEW_CLAIMS) {
+      throw new IllegalArgumentException(
+          "claims exceeds the maximum of " + MAX_PREVIEW_CLAIMS + " entries");
+    }
+    for (Map.Entry<String, Object> entry : claims.entrySet()) {
+      String name = entry.getKey();
+      if (name == null || name.isBlank() || name.length() > MAX_CLAIM_NAME_LENGTH) {
+        throw new IllegalArgumentException("Every sample claim needs a non-blank name");
+      }
+      Object value = entry.getValue();
+      if (value instanceof java.util.Collection<?> collection) {
+        if (collection.size() > MAX_PREVIEW_CLAIM_VALUES) {
+          throw new IllegalArgumentException(
+              "claims."
+                  + name
+                  + " exceeds the maximum of "
+                  + MAX_PREVIEW_CLAIM_VALUES
+                  + " values");
+        }
+      } else if (value instanceof String text && text.length() > MAX_TEXT_LENGTH * 2) {
+        throw new IllegalArgumentException(
+            "claims." + name + " exceeds the maximum length " + (MAX_TEXT_LENGTH * 2));
+      }
+    }
+    return claims;
   }
 
   // ------------------------------------------------------ OIDC JWKS diagnostics (#9192)
@@ -1014,6 +1268,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             existing.endSessionEndpoint(),
             existing.redirectUri(),
             existing.scopes(),
+            existing.usernameClaim(),
+            existing.emailClaim(),
+            existing.groupsClaim(),
             parsed.entityId(),
             parsed.ssoServiceUrl(),
             parsed.ssoServiceBinding(),
@@ -1331,6 +1588,25 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return trimmed;
   }
 
+  /**
+   * Normalizes a configurable claim-name override (#9241): blank means the historical default
+   * ({@code null} here); otherwise the trimmed name is kept. Claim names are single tokens —
+   * embedded whitespace or control characters are a 400, as is an over-long name.
+   */
+  private static String cleanClaimName(String value, String field) {
+    String cleaned = cleanText(value, field, MAX_CLAIM_NAME_LENGTH, null);
+    if (cleaned == null) {
+      return null;
+    }
+    for (int i = 0; i < cleaned.length(); i++) {
+      char c = cleaned.charAt(i);
+      if (Character.isWhitespace(c) || Character.isISOControl(c)) {
+        throw new IllegalArgumentException(field + " must be a single claim name without spaces");
+      }
+    }
+    return cleaned;
+  }
+
   private static List<String> cleanScopes(List<String> scopes) {
     List<String> out = new ArrayList<>();
     if (scopes != null) {
@@ -1476,6 +1752,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     out.setEndSessionEndpoint(stored.endSessionEndpoint());
     out.setRedirectUri(stored.redirectUri());
     out.setScopes(new ArrayList<>(stored.scopes()));
+    out.setUsernameClaim(stored.usernameClaim());
+    out.setEmailClaim(stored.emailClaim());
+    out.setGroupsClaim(stored.groupsClaim());
     out.setEntityId(stored.entityId());
     out.setSsoServiceUrl(stored.ssoServiceUrl());
     out.setSsoServiceBinding(stored.ssoServiceBinding());
@@ -1644,6 +1923,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         textOrNull(node, "endSessionEndpoint"),
         textOrNull(node, "redirectUri"),
         stringListOrEmpty(node, "scopes"),
+        textOrNull(node, "usernameClaim"),
+        textOrNull(node, "emailClaim"),
+        textOrNull(node, "groupsClaim"),
         textOrNull(node, "entityId"),
         textOrNull(node, "ssoServiceUrl"),
         normalizeSamlBinding(textOrNull(node, "ssoServiceBinding")),
@@ -1741,6 +2023,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         for (String scope : s.scopes()) {
           node.withArrayProperty("scopes").add(scope);
         }
+        putText(node, "usernameClaim", s.usernameClaim());
+        putText(node, "emailClaim", s.emailClaim());
+        putText(node, "groupsClaim", s.groupsClaim());
         putText(node, "entityId", s.entityId());
         putText(node, "ssoServiceUrl", s.ssoServiceUrl());
         putText(node, "ssoServiceBinding", s.ssoServiceBinding());
@@ -1887,6 +2172,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       String endSessionEndpoint,
       String redirectUri,
       List<String> scopes,
+      String usernameClaim,
+      String emailClaim,
+      String groupsClaim,
       String entityId,
       String ssoServiceUrl,
       String ssoServiceBinding,
@@ -1902,7 +2190,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     StoredIdp(String displayName, SsoProviderType type, boolean enabled, SsoLoginPolicy policy,
         boolean breakGlassLocalAdminEnabled, boolean jitProvisioningEnabled, String issuer, String clientId, String encryptedClientSecret,
         String authorizationEndpoint, String tokenEndpoint, String tokenEndpointAuthMethod, String jwksUri, String userInfoEndpoint,
-        String endSessionEndpoint, String redirectUri, List<String> scopes, String entityId,
+        String endSessionEndpoint, String redirectUri, List<String> scopes, String usernameClaim,
+        String emailClaim, String groupsClaim, String entityId,
         String ssoServiceUrl, String ssoServiceBinding, String sloServiceUrl, String sloServiceBinding,
         String idpCertificate, List<String> idpCertificates, String signingCertificate,
         String encryptedSigningPrivateKey, String encryptionCertificate,
@@ -1924,6 +2213,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       this.endSessionEndpoint = endSessionEndpoint;
       this.redirectUri = redirectUri;
       this.scopes = scopes != null ? List.copyOf(scopes) : List.of();
+      this.usernameClaim = usernameClaim;
+      this.emailClaim = emailClaim;
+      this.groupsClaim = groupsClaim;
       this.entityId = entityId;
       this.ssoServiceUrl = ssoServiceUrl;
       this.ssoServiceBinding = ssoServiceBinding;
@@ -1982,6 +2274,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           endSessionEndpoint,
           redirectUri,
           scopes,
+          usernameClaim,
+          emailClaim,
+          groupsClaim,
           entityId,
           ssoServiceUrl,
           ssoServiceBinding,

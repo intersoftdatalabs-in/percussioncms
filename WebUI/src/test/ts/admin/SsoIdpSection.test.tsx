@@ -32,6 +32,7 @@ vi.mock("../../../main/ts/api/sso/ssoIdpApi", async () => {
     fetchSsoJwksDiagnostics: vi.fn(),
     refreshSsoJwks: vi.fn(),
     saveSsoIdpConfig: vi.fn(),
+    previewSsoClaimMapping: vi.fn(),
     deleteSsoIdpConfig: vi.fn(),
     testSsoIdpConfig: vi.fn(),
     testSsoIdpConfigLive: vi.fn(),
@@ -68,6 +69,31 @@ describe("SsoIdpSection", () => {
       clientSecretConfigured: true,
     }));
     vi.mocked(api.deleteSsoIdpConfig).mockResolvedValue(undefined);
+    vi.mocked(api.previewSsoClaimMapping).mockResolvedValue({
+      id: "okta",
+      type: "OIDC",
+      resolvedUserName: "preview.user",
+      userNameSource: "preferred_username",
+      resolvedEmail: "preview.user@example.com",
+      emailVerified: true,
+      effectiveUsernameClaim: "preferred_username",
+      effectiveEmailClaim: "email",
+      effectiveGroupsClaim: "groups",
+      groupValues: ["cms-editors"],
+      matchedRoles: ["Editor"],
+      unmatchedRoles: [],
+      rolesCanonicalized: true,
+      mappings: [
+        {
+          sourceClaim: "groups",
+          externalValue: "cms-editors",
+          roleName: "Editor",
+          matched: true,
+          claimValues: ["cms-editors"],
+        },
+      ],
+      messages: ["Dry-run preview only: no users, roles, or configuration were changed."],
+    });
     vi.mocked(api.testSsoIdpConfig).mockResolvedValue({
       id: "okta",
       type: "OIDC",
@@ -1015,5 +1041,173 @@ describe("SsoIdpSection", () => {
     expect(payload.clearEncryptionKeypair).toBe(true);
     expect(payload.encryptionCertificate).toBeUndefined();
     expect(payload.encryptionPrivateKey).toBeUndefined();
+  });
+
+  // ------------------------------------------------- claim overrides + dry-run preview (#9241)
+
+  it("prefills claim override fields on OIDC edit and submits them trimmed (#9241)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        usernameClaim: "upn",
+        emailClaim: "mail",
+        groupsClaim: "memberOf",
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    expect(
+      (screen.getByTestId("sso-idp-username-claim") as HTMLInputElement).value,
+    ).toBe("upn");
+    expect((screen.getByTestId("sso-idp-email-claim") as HTMLInputElement).value).toBe(
+      "mail",
+    );
+    expect((screen.getByTestId("sso-idp-groups-claim") as HTMLInputElement).value).toBe(
+      "memberOf",
+    );
+
+    fireEvent.change(screen.getByTestId("sso-idp-username-claim"), {
+      target: { value: "  " },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    // Blank override submits undefined (historical defaults), the others round-trip.
+    expect(payload.usernameClaim).toBeUndefined();
+    expect(payload.emailClaim).toBe("mail");
+    expect(payload.groupsClaim).toBe("memberOf");
+  });
+
+  it("runs the dry-run preview with unsaved form values and renders matched roles (#9241)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-username-claim"), {
+      target: { value: "upn" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-claim-preview-claims"), {
+      target: {
+        value: JSON.stringify({
+          upn: "preview.user",
+          email_verified: true,
+          groups: ["cms-editors"],
+        }),
+      },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-claim-preview-run"));
+
+    await waitFor(() =>
+      expect(api.previewSsoClaimMapping).toHaveBeenCalledTimes(1),
+    );
+    const [previewId, request] = vi.mocked(api.previewSsoClaimMapping).mock.calls[0];
+    expect(previewId).toBe("okta");
+    // Claims travel as raw JSON text (the production CXF provider drops bound Map fields).
+    expect(typeof request.claimsJson).toBe("string");
+    expect(JSON.parse(request.claimsJson)).toEqual({
+      upn: "preview.user",
+      email_verified: true,
+      groups: ["cms-editors"],
+    });
+    // Unsaved editor values ride along; blank email/groups restore defaults server-side.
+    expect(request.usernameClaim).toBe("upn");
+    expect(request.emailClaim).toBe("");
+    expect(request.groupsClaim).toBe("");
+    expect(JSON.parse(request.claimRoleMappingsJson ?? "[]")).toEqual([
+      { sourceClaim: "groups", externalValue: "cms-editors", roleName: "Editor" },
+    ]);
+    // A preview never saves.
+    expect(api.saveSsoIdpConfig).not.toHaveBeenCalled();
+
+    expect(
+      (await screen.findByTestId("sso-idp-claim-preview-result")).textContent,
+    ).toContain("preview.user");
+    expect(screen.getByTestId("sso-idp-claim-preview-matched").textContent).toContain(
+      "Editor",
+    );
+    expect(screen.getByTestId("sso-idp-claim-preview-unmatched").textContent).toContain(
+      "None",
+    );
+    expect(screen.getByTestId("sso-idp-claim-preview-email").textContent).toContain(
+      "preview.user@example.com",
+    );
+    expect(screen.getByTestId("sso-idp-claim-preview-notice").textContent).toContain(
+      "Dry-run preview only",
+    );
+  });
+
+  it("localizes unmatched-mapping reasons from reasonCode and clears stale results (#9241)", async () => {
+    vi.mocked(api.previewSsoClaimMapping).mockResolvedValue({
+      id: "okta",
+      type: "OIDC",
+      resolvedUserName: "preview.user",
+      userNameSource: "preferred_username",
+      effectiveUsernameClaim: "preferred_username",
+      effectiveEmailClaim: "email",
+      effectiveGroupsClaim: "groups",
+      groupValues: ["other-group"],
+      matchedRoles: [],
+      unmatchedRoles: ["Editor"],
+      rolesCanonicalized: true,
+      mappings: [
+        {
+          sourceClaim: "groups",
+          externalValue: "cms-editors",
+          roleName: "Editor",
+          matched: false,
+          claimValues: ["other-group"],
+          reason: "Claim 'groups' does not contain the required value 'cms-editors'",
+          reasonCode: "VALUE_MISMATCH",
+        },
+      ],
+      messages: [],
+    });
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-claim-preview-run"));
+
+    // The TMX-rendered reason substitutes {0}/{1} instead of showing raw server English.
+    const mappings = await screen.findByTestId("sso-idp-claim-preview-mappings");
+    expect(mappings.textContent).toContain("groups");
+    expect(mappings.textContent).toContain("cms-editors");
+    expect(mappings.textContent).not.toContain("Claim 'groups'");
+
+    // A failing rerun (server rejects the override) clears the previous success.
+    vi.mocked(api.previewSsoClaimMapping).mockRejectedValueOnce(
+      new Error("usernameClaim must be a single claim name"),
+    );
+    fireEvent.click(screen.getByTestId("sso-idp-claim-preview-run"));
+    expect(await screen.findByTestId("sso-idp-claim-preview-error")).toBeDefined();
+    expect(screen.queryByTestId("sso-idp-claim-preview-result")).toBeNull();
+  });
+
+  it("rejects invalid preview JSON locally without calling the API (#9241)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-claim-preview-claims"), {
+      target: { value: "{not json" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-claim-preview-run"));
+
+    expect(await screen.findByTestId("sso-idp-claim-preview-error")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-claim-preview-error").textContent).toMatch(
+      /valid JSON object/,
+    );
+    expect(api.previewSsoClaimMapping).not.toHaveBeenCalled();
+  });
+
+  it("offers no claim fields or preview panel on SAML edit (#9241)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      { ...sampleConfig(), id: "adfs", type: "SAML" as const },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    expect(screen.queryByTestId("sso-idp-username-claim")).toBeNull();
+    expect(screen.queryByTestId("sso-idp-email-claim")).toBeNull();
+    expect(screen.queryByTestId("sso-idp-groups-claim")).toBeNull();
+    expect(screen.queryByTestId("sso-idp-claim-preview-panel")).toBeNull();
   });
 });

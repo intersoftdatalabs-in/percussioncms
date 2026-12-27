@@ -17,6 +17,9 @@
 import { del, get, isApiError, post, put } from "../client";
 import { PATHS } from "../paths";
 import type {
+  SsoClaimMappingOutcome,
+  SsoClaimMappingPreviewRequest,
+  SsoClaimMappingPreviewResult,
   SsoIdpCertificate,
   SsoIdpConfig,
   SsoIdpConfigTestResult,
@@ -86,6 +89,7 @@ function unwrapOne(raw: unknown): Record<string, unknown> | null {
     "ssoIdpConfig",
     "SsoIdpConfigTestResult",
     "SsoJwksDiagnostics",
+    "SsoClaimMappingPreviewResult",
   ]) {
     const inner = asRecord(rec[key]);
     if (inner) {
@@ -108,17 +112,30 @@ function asBoolean(value: unknown): boolean | undefined {
 }
 
 function asStringArray(value: unknown): string[] {
+  // The production CXF writer collapses single-element lists to a scalar (verified live,
+  // #9241: one matched role arrived as a bare string), so accept scalar-or-array everywhere.
+  if (typeof value === "string") {
+    return value.trim() ? [value] : [];
+  }
   return Array.isArray(value)
     ? value.filter((v): v is string => typeof v === "string")
     : [];
 }
 
-function mapMapping(value: unknown): SsoIdpConfig["claimRoleMappings"] {
-  if (!Array.isArray(value)) {
-    return [];
+/** Normalize a possibly-collapsed list: scalar object → one-element array (#9241). */
+function asArray(value: unknown): unknown[] {
+  if (Array.isArray(value)) {
+    return value;
   }
+  const rec = asRecord(value);
+  return rec ? [rec] : [];
+}
+
+function mapMapping(value: unknown): SsoIdpConfig["claimRoleMappings"] {
+  // Single-element lists collapse to a bare object on the production writer (#9241).
+  const items = asArray(value);
   const out: NonNullable<SsoIdpConfig["claimRoleMappings"]> = [];
-  for (const item of value) {
+  for (const item of items) {
     const rec = asRecord(item) ?? asRecord(asRecord(item)?.ClaimRoleMapping);
     if (!rec) {
       continue;
@@ -138,11 +155,8 @@ function mapMapping(value: unknown): SsoIdpConfig["claimRoleMappings"] {
 }
 
 function mapCertificates(value: unknown): SsoIdpCertificate[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
   const out: SsoIdpCertificate[] = [];
-  for (const item of value) {
+  for (const item of asArray(value)) {
     const rec = asRecord(item) ?? asRecord(asRecord(item)?.SsoIdpCertificate);
     if (!rec) {
       continue;
@@ -185,6 +199,10 @@ function mapConfig(raw: unknown): SsoIdpConfig | null {
     endSessionEndpoint: asString(rec.endSessionEndpoint),
     redirectUri: asString(rec.redirectUri),
     scopes: asStringArray(rec.scopes),
+    // OIDC claim-name overrides (#9241); absent/blank keeps the server-side defaults.
+    usernameClaim: asString(rec.usernameClaim),
+    emailClaim: asString(rec.emailClaim),
+    groupsClaim: asString(rec.groupsClaim),
     entityId: asString(rec.entityId),
     ssoServiceUrl: asString(rec.ssoServiceUrl),
     ssoServiceBinding: asSamlBinding(rec.ssoServiceBinding),
@@ -214,6 +232,48 @@ function mapTestResult(raw: unknown): SsoIdpConfigTestResult {
 
 function asNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function mapClaimMappingOutcome(value: unknown): SsoClaimMappingOutcome | null {
+  const rec = asRecord(value) ?? asRecord(asRecord(value)?.SsoClaimMappingOutcome);
+  if (!rec) {
+    return null;
+  }
+  return {
+    sourceClaim: asString(rec.sourceClaim),
+    externalValue: asString(rec.externalValue),
+    roleName: asString(rec.roleName),
+    matched: asBoolean(rec.matched),
+    claimValues: asStringArray(rec.claimValues),
+    reason: asString(rec.reason),
+    reasonCode: asString(rec.reasonCode),
+  };
+}
+
+function mapClaimMappingPreviewResult(
+  raw: unknown,
+): SsoClaimMappingPreviewResult {
+  const rec = unwrapOne(raw) ?? {};
+  const mappings = asArray(rec.mappings)
+    .map(mapClaimMappingOutcome)
+    .filter((m): m is SsoClaimMappingOutcome => m != null);
+  return {
+    id: typeof rec.id === "string" ? rec.id : "",
+    type: rec.type === "SAML" ? "SAML" : rec.type === "OIDC" ? "OIDC" : undefined,
+    resolvedUserName: asString(rec.resolvedUserName),
+    userNameSource: asString(rec.userNameSource),
+    resolvedEmail: asString(rec.resolvedEmail),
+    emailVerified: asBoolean(rec.emailVerified),
+    effectiveUsernameClaim: asString(rec.effectiveUsernameClaim),
+    effectiveEmailClaim: asString(rec.effectiveEmailClaim),
+    effectiveGroupsClaim: asString(rec.effectiveGroupsClaim),
+    groupValues: asStringArray(rec.groupValues),
+    matchedRoles: asStringArray(rec.matchedRoles),
+    unmatchedRoles: asStringArray(rec.unmatchedRoles),
+    mappings,
+    rolesCanonicalized: asBoolean(rec.rolesCanonicalized),
+    messages: asStringArray(rec.messages),
+  };
 }
 
 function mapJwksDiagnostics(raw: unknown): SsoJwksDiagnostics {
@@ -365,6 +425,30 @@ export async function refreshSsoJwks(id: string): Promise<SsoJwksDiagnostics> {
   try {
     const raw = await post<unknown>(PATHS.ssoIdpJwksRefresh(id), {});
     return mapJwksDiagnostics(raw);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/** Jackson/JAXB root for the claim-mapping preview request (#9241). */
+export const SSO_CLAIM_MAPPING_PREVIEW_ROOT = "SsoClaimMappingPreviewRequest";
+
+/**
+ * POST /sso/idp-configs/{id}/claim-mapping/preview — OIDC claim-mapping dry-run (#9241).
+ * Strictly read-only on the server: sample claims are evaluated exactly as sign-in would,
+ * with no user, role, or configuration mutation. Request overrides left `undefined` fall
+ * back to the stored provider values; supplied values (including `""`) preview unsaved
+ * editor edits for this call only.
+ */
+export async function previewSsoClaimMapping(
+  id: string,
+  request: SsoClaimMappingPreviewRequest,
+): Promise<SsoClaimMappingPreviewResult> {
+  try {
+    const raw = await post<unknown>(PATHS.ssoIdpClaimMappingPreview(id), {
+      [SSO_CLAIM_MAPPING_PREVIEW_ROOT]: request,
+    });
+    return mapClaimMappingPreviewResult(raw);
   } catch (err) {
     rethrowIfForbidden(err);
   }

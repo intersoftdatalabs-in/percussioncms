@@ -316,6 +316,99 @@ public class SsoIdpConfigsResourceTest {
     assertEquals(400, badRequest.getResponse().getStatus());
   }
 
+  // ------------------------------------------------ claim-mapping dry-run preview (#9241)
+
+  private static SsoClaimMappingPreviewRequest previewRequest() {
+    SsoClaimMappingPreviewRequest request = new SsoClaimMappingPreviewRequest();
+    request.setClaimsJson(
+        "{\"preferred_username\":\"preview.user\",\"email_verified\":true,"
+            + "\"groups\":[\"cms-editors\"]}");
+    return request;
+  }
+
+  @Test
+  public void previewClaimMappingDelegatesAndMissingIs404() {
+    SsoClaimMappingPreviewResult expected = new SsoClaimMappingPreviewResult();
+    expected.setId("okta");
+    expected.setType(SsoProviderType.OIDC);
+    expected.setResolvedUserName("preview.user");
+    expected.setMatchedRoles(java.util.List.of("Editor"));
+    when(adaptor.previewClaimMapping(eq("okta"), any())).thenReturn(expected);
+    when(adaptor.previewClaimMapping(eq("missing"), any())).thenReturn(null);
+
+    SsoClaimMappingPreviewResult out = resource.previewClaimMapping("okta", previewRequest());
+    assertEquals("preview.user", out.getResolvedUserName());
+    assertEquals(java.util.List.of("Editor"), out.getMatchedRoles());
+    verify(adaptor).previewClaimMapping(eq("okta"), any());
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.previewClaimMapping("missing", previewRequest()));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void previewClaimMappingNullBodyIs400AndForbiddenPreserved() {
+    WebApplicationException badRequest =
+        assertThrows(
+            WebApplicationException.class, () -> resource.previewClaimMapping("okta", null));
+    assertEquals(400, badRequest.getResponse().getStatus());
+
+    when(adaptor.previewClaimMapping(eq("okta"), any()))
+        .thenThrow(new WebApplicationException("Admin required", 403));
+    WebApplicationException forbidden =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.previewClaimMapping("okta", previewRequest()));
+    assertEquals(403, forbidden.getResponse().getStatus());
+  }
+
+  /**
+   * Claim-override + preview wire contract (#9241): the config overrides round-trip on PUT, the
+   * preview request keeps JSON types (boolean/array claims), and the result serializes with the
+   * wrapped root.
+   */
+  @Test
+  public void claimOverridesAndPreviewWireContract() throws Exception {
+    ObjectMapper mapper = new JacksonContextResolver().getContext(SsoIdpConfig.class);
+
+    String putJson =
+        "{\"SsoIdpConfig\":{\"id\":\"okta\",\"type\":\"OIDC\","
+            + "\"issuer\":\"https://idp.example.com\",\"clientId\":\"cms\","
+            + "\"usernameClaim\":\"upn\",\"emailClaim\":\"mail\",\"groupsClaim\":\"memberOf\"}}";
+    SsoIdpConfig decoded = mapper.readValue(putJson, SsoIdpConfig.class);
+    assertEquals("upn", decoded.getUsernameClaim());
+    assertEquals("mail", decoded.getEmailClaim());
+    assertEquals("memberOf", decoded.getGroupsClaim());
+
+    // Claims travel as a raw JSON string: the production CXF provider does not bind Map
+    // fields reliably (verified live #9241), while string fields bind under every provider.
+    String requestJson =
+        "{\"SsoClaimMappingPreviewRequest\":{"
+            + "\"claimsJson\":\"{\\\"preferred_username\\\":\\\"preview.user\\\","
+            + "\\\"email_verified\\\":true,\\\"groups\\\":[\\\"cms-editors\\\"]}\","
+            + "\"usernameClaim\":\"\"}}";
+    SsoClaimMappingPreviewRequest request =
+        mapper.readValue(requestJson, SsoClaimMappingPreviewRequest.class);
+    assertEquals(true, request.getClaimsJson().contains("preview.user"), request.getClaimsJson());
+    assertEquals(true, request.getClaimsJson().contains("cms-editors"), request.getClaimsJson());
+    // Explicit blank is preserved (three-state override semantics), unlike an absent field.
+    assertEquals("", request.getUsernameClaim());
+    assertNull(request.getEmailClaim());
+
+    SsoClaimMappingPreviewResult result = new SsoClaimMappingPreviewResult();
+    result.setId("okta");
+    result.setType(SsoProviderType.OIDC);
+    result.setResolvedUserName("preview.user");
+    result.setUserNameSource("preferred_username");
+    result.setMatchedRoles(java.util.List.of("Editor"));
+    String readJson = mapper.writeValueAsString(result);
+    assertEquals(true, readJson.contains("\"SsoClaimMappingPreviewResult\""), readJson);
+    assertEquals(true, readJson.contains("\"resolvedUserName\":\"preview.user\""), readJson);
+    assertEquals(true, readJson.contains("\"matchedRoles\":[\"Editor\"]"), readJson);
+  }
+
   @Test
   public void refreshJwksDelegatesAndMissingIs404() {
     SsoJwksDiagnostics expected = new SsoJwksDiagnostics();

@@ -397,6 +397,7 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 | IdP Entity ID, IdP SSO URL, IdP SLO URL, IdP Signing Certificate, Additional IdP Signing Certificates | SAML | Entity ID and SSO URL are required, as is at least one trusted IdP signing certificate: the primary certificate, or an entry under **Additional IdP Signing Certificates** for rollover. The SP signing certificate and private key must be supplied together; the private key is likewise write-only and encrypted at rest. |
 | SP Encryption Certificate, SP Encryption Private Key | SAML | Optional pair, supplied together (an RSA key pair whose private key matches the certificate). The certificate is published in the SP metadata as an `encryption` KeyDescriptor so the IdP can encrypt assertions to it; the private key is write-only, encrypted at rest, never returned, and blank-on-edit keeps the stored key. To remove the pair, tick **Clear the SP encryption keypair on save** — clearing the fields alone is rejected as a half-pair rather than silently dropping the stored key. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
 | Claim Role Mappings | both | External claim/attribute → CMS role rules (for example IdP `groups` value `cms-editors` → CMS role `Editor`). An empty external value matches any value for that claim. |
+| Username Claim, Email Claim, Groups Claim | OIDC | Optional claim-name overrides for IdPs that do not assert the standard claim names (for example `upn`, `mail`, or `memberOf`). All three are optional: leaving a field blank keeps the historical defaults — user name from `preferred_username`, email from `email`, groups from `groups`. A configured username claim is tried first and sign-in then falls through to the default chain; the email claim is used only when `email_verified` is boolean `true`, exactly as with the default `email` claim. The groups claim names the claim whose values the dry-run preview reports; role granting always stays claim-role-mapping driven. |
 
 Service URLs must use `https` (plain `http` is accepted only for `localhost` loopback mock
 IdPs in development/QA), and URLs with embedded credentials are rejected. Use **Test** on a
@@ -413,6 +414,19 @@ redirects, is bounded by connect/read timeouts and a response-size cap, sends no
 never echoes credential or response-body content in its result messages. For saved SAML providers,
 **Download SP Metadata** on the provider row downloads this CMS's SP metadata XML
 (`GET /auth/saml/{providerId}/metadata`) for import into the IdP.
+
+**Claim mapping dry-run preview (OIDC).** Before enabling a provider — and before switching it to
+**SSO only** — administrators can test how sample IdP claims would map at sign-in. Open a saved
+OIDC provider for editing, paste sample claims JSON (for example the claims an IdP administrator
+exported for a test user) into **Sample Claims JSON**, and choose **Run Dry-Run Preview**. The
+panel reports the resolved CMS user name and email, the values of the configured groups claim,
+and the matched and unmatched CMS roles, evaluating the claim-role mappings and claim overrides
+exactly as sign-in does — including using the form's current, unsaved edits. The preview is
+strictly read-only (`POST /services/sso/idp-configs/{providerId}/claim-mapping/preview`): no
+users are created, no roles are assigned, and nothing is saved or audited, so it is safe to run
+against production-shaped sample claims. Blank claim overrides in the preview restore the
+historical defaults (`preferred_username`, then a verified `email`, then `sub`); an unverified
+email is never used to resolve a user name, in the preview or at sign-in.
 
 **SAML certificate rollover and IdP metadata import/refresh.** When an IdP rotates its signing
 certificate, add the new certificate under **Additional IdP Signing Certificates** before the IdP
@@ -471,10 +485,12 @@ Selecting one starts an OpenID Connect Authorization Code flow with PKCE (`S256`
    invalid or replayed `state`, bad signature, wrong `iss`/`aud`/`exp`/`nbf`/`nonce`, or token
    endpoint rejection — returns the user to the sign-in page with a fixed error message and
    issues **no** CMS session.
-4. Claims map to a CMS account in this order: `preferred_username`, then a valid `email` whose
-   `email_verified` claim is boolean `true`, then `sub`. An `email` claim with a missing or
-   false `email_verified` is never used to match an existing CMS account (sign-in falls through
-   to `sub` instead) and is not stored on a JIT account. Claim-role mappings (for example
+4. Claims map to a CMS account in this order: the provider's optional **Username Claim** when
+   configured, then `preferred_username`, then a valid email address from the provider's optional
+   **Email Claim** (or `email` when blank) whose `email_verified` claim is boolean `true`, then
+   `sub`. Leaving the claim overrides blank preserves exactly this default chain. An email claim
+   with a missing or false `email_verified` is never used to match an existing CMS account
+   (sign-in falls through to `sub` instead) and is not stored on a JIT account. Claim-role mappings (for example
    `groups` containing `cms-editors` → CMS role `Editor`; an empty external value matches any
    value of that claim) are canonicalized against defined CMS roles. A pre-provisioned user
    (one that already holds at least one CMS role) keeps those roles and gains any mapped roles.
@@ -491,8 +507,9 @@ providers are likewise offered as live sign-in handshakes — see
 
 Admin-only JSON endpoints: `GET` list/get one (secrets redacted, `…Configured` flags only),
 `PUT /{id}` create or replace (secrets accepted once and encrypted at rest), `DELETE /{id}`,
-`POST /{id}/test` for the local configuration test, and `POST /{id}/test?live=true` to also run
-the SSRF-safe live IdP reachability probe described above (the result's `live` flag marks
+`POST /{id}/test` for the local configuration test, `POST /{id}/claim-mapping/preview` for the
+read-only claim-mapping dry-run preview described above, and `POST /{id}/test?live=true` to also
+run the SSRF-safe live IdP reachability probe described above (the result's `live` flag marks
 live-mode outcomes). OIDC providers also expose `GET /{id}/jwks` (cached JWKS diagnostics: key
 ids, last fetch time, next refresh time, last fetch/signature error; reads the in-memory cache
 only and never contacts the IdP) and `POST /{id}/jwks/refresh` (SSRF-safe manual refresh against
