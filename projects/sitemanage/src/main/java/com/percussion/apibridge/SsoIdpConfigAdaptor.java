@@ -583,6 +583,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         cleanUrl(body.getAuthorizationEndpoint(), "authorizationEndpoint"),
         cleanUrl(body.getTokenEndpoint(), "tokenEndpoint"),
         cleanTokenEndpointAuthMethod(body.getTokenEndpointAuthMethod()),
+        isExplicitTokenEndpointAuthMethod(body.getTokenEndpointAuthMethod()),
         cleanUrl(body.getJwksUri(), "jwksUri"),
         cleanUrl(body.getUserInfoEndpoint(), "userInfoEndpoint"),
         cleanUrl(body.getEndSessionEndpoint(), "endSessionEndpoint"),
@@ -637,6 +638,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         null,
         null,
         null,
+        false,
         null,
         null,
         null,
@@ -1238,9 +1240,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    * provider's validated issuer only (never a caller-supplied URL) and the fetch goes through the
    * shared SSRF-safe {@link SsoLiveIdpProbe} fetcher/allowlist. The discovered issuer must match
    * the configured issuer and every discovered endpoint must be an allowed URL on the issuer
-   * origin; any failure leaves the stored provider unchanged. An explicit basic/post
-   * token-endpoint auth-method override is preserved; {@code auto} is replaced with the method
-   * discovery advertises when one is supported.
+   * origin; any failure leaves the stored provider unchanged. An administrator-explicit basic/post
+   * token-endpoint auth-method override is preserved; a method that is {@code auto} or was itself
+   * selected by an earlier discovery refresh is re-derived from the current discovery document
+   * (provenance flag, so an IdP that drops {@code client_secret_post} adapts to
+   * {@code client_secret_basic}).
    */
   @Override
   public SsoOidcDiscoveryRefreshResult refreshOidcDiscovery(String id) {
@@ -1310,11 +1314,16 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           latest.tokenEndpointAuthMethod() == null
               ? SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO
               : latest.tokenEndpointAuthMethod();
+      // Provenance (#9273): only an administrator-explicit basic/post override is preserved
+      // across refreshes. A method persisted by an earlier discovery refresh
+      // (explicit=false) is re-derived from the current discovery document, so an IdP that
+      // drops client_secret_post adapts to client_secret_basic instead of failing token
+      // exchange with a frozen, discovery-derived value masquerading as explicit.
+      boolean explicitAuth =
+          latest.tokenEndpointAuthMethodExplicit()
+              && !SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(currentAuth);
       String chosenAuth = supportedDiscoveryAuthMethod(discovered.tokenEndpointAuthMethods());
-      String newAuth =
-          SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(currentAuth) && chosenAuth != null
-              ? chosenAuth
-              : currentAuth;
+      String newAuth = !explicitAuth && chosenAuth != null ? chosenAuth : currentAuth;
 
       List<SsoOidcDiscoveryChange> changes = new ArrayList<>();
       addDiscoveryChange(
@@ -1332,22 +1341,25 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           "OIDC discovery document fetched from "
               + SsoLiveIdpProbe.hostLabel(discoveryUrl)
               + ".");
-      if (!SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(currentAuth)
-          && !discovered.tokenEndpointAuthMethods().isEmpty()) {
+      if (explicitAuth && !discovered.tokenEndpointAuthMethods().isEmpty()) {
         messages.add(
             "Explicit token endpoint auth method preserved: " + currentAuth + ".");
-      } else if (SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(currentAuth)
-          && chosenAuth == null) {
+      } else if (!explicitAuth && chosenAuth != null) {
         messages.add(
-            "Discovery did not advertise a supported token endpoint auth method; automatic"
-                + " selection kept.");
+            "Token endpoint auth method selected from discovery: " + chosenAuth + ".");
+      } else if (!explicitAuth) {
+        messages.add(
+            "Discovery did not advertise a supported token endpoint auth method; keeping "
+                + currentAuth
+                + ".");
       }
 
       StoredIdp updated = latest;
       if (!changes.isEmpty()) {
         updated =
             latest.withOidcDiscovery(
-                newAuthorization, newToken, newJwks, newUserInfo, newEndSession, newAuth);
+                newAuthorization, newToken, newJwks, newUserInfo, newEndSession, newAuth,
+                explicitAuth);
         registry.put(key, updated);
         writeRegistry(registry);
         StringBuilder changedFields = new StringBuilder();
@@ -1610,6 +1622,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             existing.authorizationEndpoint(),
             existing.tokenEndpoint(),
             existing.tokenEndpointAuthMethod(),
+            existing.tokenEndpointAuthMethodExplicit(),
             existing.jwksUri(),
             existing.userInfoEndpoint(),
             existing.endSessionEndpoint(),
@@ -1883,6 +1896,35 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return TOKEN_AUTH_METHODS.contains(normalized)
         ? normalized
         : SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO;
+  }
+
+  /**
+   * Whether a save-time {@code tokenEndpointAuthMethod} value is an administrator-explicit
+   * override (non-{@code auto}). Evaluated after {@link #cleanTokenEndpointAuthMethod} in the
+   * candidate constructor, so invalid values have already been rejected there.
+   */
+  private static boolean isExplicitTokenEndpointAuthMethod(String value) {
+    return value != null
+        && !value.isBlank()
+        && !SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(value.trim().toLowerCase(Locale.ROOT));
+  }
+
+  /**
+   * Stored provenance of the token-endpoint auth method (#9273): {@code true} only when an
+   * administrator explicitly saved {@code client_secret_basic}/{@code client_secret_post}.
+   * Registries written before provenance was recorded have no field; a non-{@code auto} value
+   * there predates discovery persistence and is treated as explicit, while {@code auto} is not.
+   */
+  private static boolean tokenEndpointAuthMethodExplicit(
+      JsonNode node, String tokenEndpointAuthMethod) {
+    if (node != null && node.has("tokenEndpointAuthMethodExplicit")) {
+      JsonNode raw = node.get("tokenEndpointAuthMethodExplicit");
+      if (raw != null && raw.isBoolean()) {
+        return raw.booleanValue();
+      }
+    }
+    return tokenEndpointAuthMethod != null
+        && !SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(tokenEndpointAuthMethod);
   }
 
   private static final String SAML_BINDING_POST_URN =
@@ -2267,6 +2309,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         textOrNull(node, "authorizationEndpoint"),
         textOrNull(node, "tokenEndpoint"),
         type == SsoProviderType.OIDC ? tokenEndpointAuthMethodOrAuto(node) : null,
+        type == SsoProviderType.OIDC
+            ? tokenEndpointAuthMethodExplicit(node, tokenEndpointAuthMethodOrAuto(node))
+            : false,
         textOrNull(node, "jwksUri"),
         textOrNull(node, "userInfoEndpoint"),
         textOrNull(node, "endSessionEndpoint"),
@@ -2366,6 +2411,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         putText(node, "authorizationEndpoint", s.authorizationEndpoint());
         putText(node, "tokenEndpoint", s.tokenEndpoint());
         putText(node, "tokenEndpointAuthMethod", s.tokenEndpointAuthMethod());
+        if (s.tokenEndpointAuthMethod() != null) {
+          node.put("tokenEndpointAuthMethodExplicit", s.tokenEndpointAuthMethodExplicit());
+        }
         putText(node, "jwksUri", s.jwksUri());
         putText(node, "userInfoEndpoint", s.userInfoEndpoint());
         putText(node, "endSessionEndpoint", s.endSessionEndpoint());
@@ -2518,6 +2566,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       String authorizationEndpoint,
       String tokenEndpoint,
       String tokenEndpointAuthMethod,
+      boolean tokenEndpointAuthMethodExplicit,
       String jwksUri,
       String userInfoEndpoint,
       String endSessionEndpoint,
@@ -2540,7 +2589,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       List<ClaimRoleMapping> claimRoleMappings) {
     StoredIdp(String displayName, SsoProviderType type, boolean enabled, SsoLoginPolicy policy,
         boolean breakGlassLocalAdminEnabled, boolean jitProvisioningEnabled, SsoRoleSyncMode roleSyncMode, String issuer, String clientId, String encryptedClientSecret,
-        String authorizationEndpoint, String tokenEndpoint, String tokenEndpointAuthMethod, String jwksUri, String userInfoEndpoint,
+        String authorizationEndpoint, String tokenEndpoint, String tokenEndpointAuthMethod, boolean tokenEndpointAuthMethodExplicit, String jwksUri, String userInfoEndpoint,
         String endSessionEndpoint, String redirectUri, List<String> scopes, String usernameClaim,
         String emailClaim, String groupsClaim, String entityId,
         String ssoServiceUrl, String ssoServiceBinding, String sloServiceUrl, String sloServiceBinding,
@@ -2560,6 +2609,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       this.authorizationEndpoint = authorizationEndpoint;
       this.tokenEndpoint = tokenEndpoint;
       this.tokenEndpointAuthMethod = tokenEndpointAuthMethod;
+      this.tokenEndpointAuthMethodExplicit = tokenEndpointAuthMethodExplicit;
       this.jwksUri = jwksUri;
       this.userInfoEndpoint = userInfoEndpoint;
       this.endSessionEndpoint = endSessionEndpoint;
@@ -2610,7 +2660,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         String newJwksUri,
         String newUserInfoEndpoint,
         String newEndSessionEndpoint,
-        String newTokenEndpointAuthMethod) {
+        String newTokenEndpointAuthMethod,
+        boolean newTokenEndpointAuthMethodExplicit) {
       return new StoredIdp(
           displayName,
           type,
@@ -2618,12 +2669,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           policy,
           breakGlassLocalAdminEnabled,
           jitProvisioningEnabled,
+          roleSyncMode,
           issuer,
           clientId,
           encryptedClientSecret,
           newAuthorizationEndpoint,
           newTokenEndpoint,
           newTokenEndpointAuthMethod,
+          newTokenEndpointAuthMethodExplicit,
           newJwksUri,
           newUserInfoEndpoint,
           newEndSessionEndpoint,
@@ -2662,6 +2715,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           authorizationEndpoint,
           tokenEndpoint,
           tokenEndpointAuthMethod,
+          tokenEndpointAuthMethodExplicit,
           jwksUri,
           userInfoEndpoint,
           endSessionEndpoint,

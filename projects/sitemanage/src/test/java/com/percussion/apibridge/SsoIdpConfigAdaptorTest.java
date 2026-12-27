@@ -1946,6 +1946,104 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void oidcDiscoveryRefreshReDerivesDiscoveredAuthMethodWhenAdvertisedSetChanges() {
+    adaptor.saveConfig("okta", oidcBody());
+    AtomicReference<String> discovery = new AtomicReference<>(DISCOVERY_JSON);
+    SsoIdpConfigAdaptor fetching =
+        adaptorWithFetcher(
+            (url, accept) ->
+                new SsoLiveIdpProbe.FetchOutcome(
+                    200, discovery.get().getBytes(StandardCharsets.UTF_8)));
+
+    // AUTO + discovery advertising post+basic selects post (preferred), as a discovered value.
+    SsoOidcDiscoveryRefreshResult first = fetching.refreshOidcDiscovery("okta");
+    assertEquals("client_secret_post", first.getConfig().getTokenEndpointAuthMethod());
+    assertTrue(
+        first.getChanges().stream()
+            .anyMatch(c -> "tokenEndpointAuthMethod".equals(c.getField())));
+    assertTrue(
+        first.getMessages().stream().anyMatch(m -> m.contains("selected from discovery")));
+    assertFalse(
+        first.getMessages().stream()
+            .anyMatch(m -> m.contains("Explicit token endpoint auth method preserved")));
+    assertEquals("client_secret_post", adaptor.getConfig("okta").getTokenEndpointAuthMethod());
+
+    // The IdP drops client_secret_post: the next refresh must adapt to basic instead of
+    // freezing the discovery-derived post as if it were administrator-explicit (#9273).
+    discovery.set(
+        DISCOVERY_JSON.replace(
+            "[\"client_secret_basic\", \"client_secret_post\"]", "[\"client_secret_basic\"]"));
+    SsoOidcDiscoveryRefreshResult second = fetching.refreshOidcDiscovery("okta");
+    assertEquals("client_secret_basic", second.getConfig().getTokenEndpointAuthMethod());
+    SsoOidcDiscoveryChange authChange =
+        second.getChanges().stream()
+            .filter(c -> "tokenEndpointAuthMethod".equals(c.getField()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals("client_secret_post", authChange.getPreviousValue());
+    assertEquals("client_secret_basic", authChange.getNewValue());
+    assertFalse(
+        second.getMessages().stream()
+            .anyMatch(m -> m.contains("Explicit token endpoint auth method preserved")));
+    assertEquals("client_secret_basic", adaptor.getConfig("okta").getTokenEndpointAuthMethod());
+
+    // Idempotent once adapted.
+    SsoOidcDiscoveryRefreshResult third = fetching.refreshOidcDiscovery("okta");
+    assertEquals(Boolean.FALSE, third.getChanged());
+    assertEquals("client_secret_basic", third.getConfig().getTokenEndpointAuthMethod());
+  }
+
+  @Test
+  void oidcDiscoveryRefreshPreservesGenuinelyExplicitAuthMethodWhenAdvertisedSetChanges()
+      throws Exception {
+    // A genuinely explicit post wins even when discovery becomes basic-only.
+    SsoIdpConfig explicitPost = oidcBody();
+    explicitPost.setTokenEndpointAuthMethod("client_secret_post");
+    adaptor.saveConfig("okta", explicitPost);
+    String basicOnly =
+        DISCOVERY_JSON.replace(
+            "[\"client_secret_basic\", \"client_secret_post\"]", "[\"client_secret_basic\"]");
+    SsoOidcDiscoveryRefreshResult explicitResult =
+        adaptorWithDiscoveryBody(basicOnly, null, 200).refreshOidcDiscovery("okta");
+    assertEquals("client_secret_post", explicitResult.getConfig().getTokenEndpointAuthMethod());
+    assertTrue(
+        explicitResult.getChanges().stream()
+            .noneMatch(c -> "tokenEndpointAuthMethod".equals(c.getField())));
+    assertTrue(
+        explicitResult.getMessages().stream()
+            .anyMatch(
+                m ->
+                    m.contains(
+                        "Explicit token endpoint auth method preserved: client_secret_post")));
+
+    // A legacy registry entry (written before provenance was recorded, so no provenance
+    // field) with an explicit basic value is still preserved: pre-provenance non-auto values
+    // predate discovery persistence and must not be re-derived.
+    SsoIdpConfig legacyExplicit = oidcBody();
+    legacyExplicit.setTokenEndpointAuthMethod("client_secret_basic");
+    adaptor.saveConfig("legacy", legacyExplicit);
+    Path file = registryFile.get();
+    String registry = Files.readString(file, StandardCharsets.UTF_8);
+    String stripped =
+        registry.replace("\"tokenEndpointAuthMethodExplicit\":true,", "");
+    assertFalse(stripped.equals(registry), "provenance field must have been stripped");
+    assertFalse(stripped.contains("\"tokenEndpointAuthMethodExplicit\":true"));
+    Files.writeString(file, stripped, StandardCharsets.UTF_8);
+    SsoOidcDiscoveryRefreshResult legacyResult =
+        adaptorWithDiscoveryBody(DISCOVERY_JSON, null, 200).refreshOidcDiscovery("legacy");
+    assertEquals("client_secret_basic", legacyResult.getConfig().getTokenEndpointAuthMethod());
+    assertTrue(
+        legacyResult.getChanges().stream()
+            .noneMatch(c -> "tokenEndpointAuthMethod".equals(c.getField())));
+    assertTrue(
+        legacyResult.getMessages().stream()
+            .anyMatch(
+                m ->
+                    m.contains(
+                        "Explicit token endpoint auth method preserved: client_secret_basic")));
+  }
+
+  @Test
   void oidcDiscoveryRefreshRejectsStoredIssuerChangedDuringFetch() throws Exception {
     SsoIdpConfig initial = oidcBody();
     initial.setIssuer("https://idp.example.com/realms/Team");
