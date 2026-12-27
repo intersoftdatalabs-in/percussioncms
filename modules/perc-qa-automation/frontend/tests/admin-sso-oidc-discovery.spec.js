@@ -81,22 +81,44 @@ async function openSsoTab(page) {
 }
 
 async function deleteProviderIfPresent(page, providerId) {
-  await page
-    .goto(ssoTabUrl(), { waitUntil: "domcontentloaded" })
-    .catch((err) => {
-      console.warn(`sso-oidc-discovery cleanup navigation failed: ${err.message}`);
-    });
+  // Reuse openSsoTab's auto-waiting assertions (SPA app, admin shell, SSO section)
+  // instead of goto + immediate isVisible(): isVisible() does not wait for the async
+  // SPA/provider-list load, so the old cleanup could silently skip deleting the
+  // enabled QA provider and leave it in persistent CMS config under a green test.
+  await openSsoTab(page);
+  // The section renders while the provider list is still loading
+  // (sso-idp-loading -> sso-idp-empty/sso-idp-list); wait for that fetch to settle
+  // before deciding whether the row exists. An error/forbidden state renders
+  // neither list nor empty state and must fail cleanup loudly, not pass as
+  // "provider absent".
+  await expect(page.getByTestId("sso-idp-loading")).toHaveCount(0, {
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId("sso-idp-error")).toHaveCount(0, {
+    timeout: 5_000,
+  });
+  await expect(page.getByTestId("sso-idp-forbidden")).toHaveCount(0, {
+    timeout: 5_000,
+  });
+  await expect(
+    page.locator('[data-testid="sso-idp-list"], [data-testid="sso-idp-empty"]'),
+  ).toBeVisible({ timeout: 30_000 });
+
   const row = page.getByTestId(`sso-idp-row-${providerId}`);
-  const visible = await row.isVisible().catch(() => false);
-  if (visible) {
-    await page.getByTestId(`sso-idp-delete-${providerId}`).click();
-    await page.getByTestId(`sso-idp-delete-confirm-${providerId}`).click();
-    await expect(row)
-      .toHaveCount(0, { timeout: 15_000 })
-      .catch((err) => {
-        console.warn(`sso-oidc-discovery cleanup delete did not converge: ${err.message}`);
-      });
+  // Presence is now stable (list fetch settled above), so an immediate count is
+  // sound here — unlike the previous pre-load isVisible() check.
+  if ((await row.count()) === 0) {
+    return;
   }
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId(`sso-idp-delete-${providerId}`).click();
+  await expect(
+    page.getByTestId(`sso-idp-delete-prompt-${providerId}`),
+  ).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId(`sso-idp-delete-confirm-${providerId}`).click();
+  // Assert convergence without swallowing failures: a provider that survives
+  // cleanup must fail the test, not leave stray enabled config behind silently.
+  await expect(row).toHaveCount(0, { timeout: 15_000 });
 }
 
 /** Same-origin authenticated REST call (CSRF token read from the loaded Admin SPA page). */
