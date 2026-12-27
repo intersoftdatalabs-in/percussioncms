@@ -55,7 +55,8 @@ import { ADMIN_MSG } from "../messages";
  * domains, #9236; Outbound is the read-only outbound security domain, #9237 — delivery
  * servers remain under the existing Publishing category; Assembly, Import and Licensing are
  * the #9268 remaining static categories, so every catalog category and all 152 static keys
- * are reachable from the filter).
+ * are reachable from the filter; Audit, ObjectStore and Auth are the read-only
+ * system/config operational domains, #9270).
  */
 const CATEGORIES = [
   "Server",
@@ -75,6 +76,9 @@ const CATEGORIES = [
   "JVM",
   "Shutdown",
   "Outbound",
+  "Audit",
+  "ObjectStore",
+  "Auth",
 ] as const;
 
 const VISIBILITY_OPTIONS = ["", "ADMIN", "DEVELOPER"] as const;
@@ -128,7 +132,9 @@ function visibilityLabel(visibility: string | undefined): string {
 /**
  * Source-file filter values: the writable Server/JVM pair plus the read-only domains (#9122:
  * log4j2.xml + DTS perc-datasources; #9236: CMS Jetty perc-ds, installation.properties,
- * perc-ssl.xml and start.d ini files; #9237 outbound URL lists, proxy, delivery servers).
+ * perc-ssl.xml and start.d ini files; #9237 outbound URL lists, proxy, delivery servers;
+ * #9270: audit-log.properties, perc-auditlog.conf, rxlogger.properties,
+ * objectstore.properties and authtypes.properties).
  */
 const SOURCE_FILES = [
   "server.properties",
@@ -147,6 +153,11 @@ const SOURCE_FILES = [
   "blockedUrls.properties",
   "proxy-config.xml",
   "delivery-servers.xml",
+  "audit-log.properties",
+  "perc-auditlog.conf",
+  "rxlogger.properties",
+  "objectstore.properties",
+  "authtypes.properties",
 ] as const;
 
 const inputStyle: React.CSSProperties = {

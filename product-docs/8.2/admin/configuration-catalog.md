@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties and perc-ssl.xml), JVM/shutdown (start.d ini), and outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers) domains
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties and perc-ssl.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -36,13 +36,17 @@ configuration (`PSXServerConfiguration`, including its `PSXLogger`, `PSXServerCa
 host summary, username/password masked, pool size, datasource/JNDI name); and
 the **read-only CMS Jetty domains** (#9236): `jetty/base/etc/perc-ds.properties` /
 `perc-ds.xml`, `installation.properties`, `perc-ssl.xml`, and
-`jetty/base/start.d/{jvm,perc,shutdown}.ini`; and the outbound security & publishing
+`jetty/base/start.d/{jvm,perc,shutdown}.ini`; the outbound security & publishing
 files — `allowedUrls.properties` / `blockedUrls.properties` SSRF URL glob lists,
 `proxy-config.xml` outbound proxy routing, and `delivery-servers.xml` publishing
-delivery targets (#9237).
+delivery targets (#9237); and the **read-only operational domains** (#9270):
+`rxconfig/Server/audit-log.properties`, `perc-auditlog.conf`,
+`rxlogger.properties`, `objectstore.properties`, `authtypes.properties`, plus the
+remaining `PSXAcl`/`JdbcDriverConfigs`/`SecurityProviders`/
+`ResultProcessingExits` sections of `config.xml`.
 Each entry carries typed metadata: key, display name, description, category
 (for example Server, Threading, Logging, Security, Datasources, HTTP/TLS, JVM,
-Shutdown, Outbound, Publishing), source
+Shutdown, Outbound, Publishing, Audit, ObjectStore, Auth), source
 file, data type, shipped default value, live configured value, secret flag,
 restart-required flag, primary visibility (Admin or Developer), a
 modified-from-default indicator, and a read-only flag for the discovered
@@ -388,6 +392,67 @@ exports carry the same masking. Files are parsed with the XXE-hardened parser
 and resolved portably under `rxconfig/Server`, `rxconfig/Proxy`, and
 `rxconfig/DeliveryServer`; a missing, malformed, or entity-bearing file
 simply contributes no entries.
+## Audit logging, logger, object store, auth types, and remaining config.xml sections (#9270)
+
+The catalog also discovers the remaining operational files under the deployed
+`rxconfig/Server/` config directory (absent optional files are omitted with no
+error, so a layout without `perc-auditlog.conf` or `rxlogger.properties` still
+lists every other domain). Every entry is **read-only** and **Admin-only**
+(Designer-only callers never receive them; direct key lookups return 404 like
+an unknown key):
+
+- **Audit logging (`audit-log.properties` and `perc-auditlog.conf`, category
+  `Audit`)** — flat settings prefixed `auditLog.<key>` and
+  `percAuditlog.<key>`: `generateLog`, log file `filePath`/`fileName`/
+  `filePattern`/`extension`, `initiator_type_uri`/`target_type_uri`/
+  `observer_type_uri`, and the custom action/event mappings (`login`,
+  `adduser`, `pagePublishSchedule`, and so on). The same raw key name can
+  appear in both files; the domain prefix keeps each entry distinct.
+- **Logger (`rxlogger.properties`, category `Logging`)** — every legacy log4j
+  setting prefixed `rxlogger.` (for example `rxlogger.log4j.rootLogger`,
+  `rxlogger.log4j.appender.file.File`, `rxlogger.log4j.logger.globaltemplates`).
+- **Object store (`objectstore.properties`, category `ObjectStore`)** —
+  `objectStore.driverType`, `serverName`, `databaseName`, `objectDirectory`,
+  and the connection credentials `objectStore.loginId` / `objectStore.loginPw`
+  (**always masked** with the `********` mask and *Configured (masked)* state).
+  When `server.properties` overrides `objectStoreProperties`, the catalog
+  discovers that configured path (same root-relative semantics as `PSServer`)
+  instead of the default `rxconfig/Server/objectstore.properties`.
+- **Auth types (`authtypes.properties`, category `Auth`)** — one entry per
+  `authtype.N` registration (`authTypes.authtype.<N>`) giving the implementing
+  application/resource.
+- **Remaining `config.xml` sections (`config.xml`, read-only entries)** —
+  - `PSXAcl/PSXAclEntry` (category `Security`) —
+    `psxAcl.<type>.<name>.securityProviderType` and one entry per
+    `serverAccessLevel` attribute
+    (`psxAcl.<type>.<name>.serverAccessLevel.<attribute>`); the shipped
+    entries are `psxAcl.user.Default.*` and `psxAcl.role.Admin.*`.
+  - `JdbcDriverConfigs/PSXJdbcDriverConfig` (category `Datasources`) —
+    `jdbcDrivers.<driver>.className` and `.containerTypeMapping` (for example
+    `jdbcDrivers.oracle-thin.className`, `jdbcDrivers.h2.containerTypeMapping`).
+  - `SecurityProviders/PSXSecurityProviderInstance` (category `Security`) —
+    `securityProvider.<id>.type`, `.name`, and each `<Properties>` leaf
+    (`tableName`, `datasourceName`, `uidColumn`, `passwordColumn`,
+    `passwordFilter`), plus nested directory/role provider structures as
+    attribute entries (`securityProvider.<id>.DirectoryProvider.PSXProvider.class`/
+    `.type`, `.PSXProvider.PSXReference.name`/`.type`, and the `RoleProvider`
+    equivalents). Password-named leaf keys (`passwordColumn`,
+    `passwordFilter`) are **masked** by the catalog's defense-in-depth
+    classifier.
+  - `PSXSearchConfig/ResultProcessingExits` (category `Search`) —
+    `psxSearchConfig.resultProcessingExits.<setId>.<position>.name` per
+    `PSXExtensionCall` in each `PSXExtensionCallSet`.
+
+Any credential-looking key (password/passwd/pwd/secret/token/api key/…, plus
+exact-token `key`/`sig`/`signature`/`X-Amz-Signature` leaf names from the
+outbound classifier in #9237/#9267) or value (credential parameters including
+bare `key`/`sig`/`X-Amz-Signature`, URL userinfo) is masked in every response,
+export, import diff row, and audit record; the catalog's shared masking
+classifier and URL sanitizer are reused, not duplicated. `config.xml` is parsed with the XXE-hardened
+parser: a malformed or entity-bearing file contributes no entries instead of
+failing the catalog, and the same 405 write/rollback rejection and
+UNCHANGED/INVALID/SKIPPED_SECRET import behavior described above applies to
+every discovered entry.
 
 ## Authentication, mail, and security-header keys (#9119)
 
@@ -546,7 +611,12 @@ response showing a raw password as a defect and report it.
 | Search (#9067) | `maxIndexWriterRamBeforeFlush`, full-text search settings |
 | Diagnostics (#9067) | `enableDebugTools`, `enableEstimateStatistics`, `enablePagination`, `domain` |
 | Server XML (`config.xml`) | Request root, default application, session timeout, full-text search, `PSXLogger` flags, server cache, `PSXSearchConfig` operational settings, auth/sandbox/ACL/applet flags (#9235) |
+| Remaining `config.xml` sections (read-only #9270) | `psxAcl.<type>.<name>.securityProviderType` / `.serverAccessLevel.*`, `jdbcDrivers.<driver>.className`/`.containerTypeMapping`, `securityProvider.<id>.*` (`tableName`, `datasourceName`, `uidColumn`, `passwordColumn`/`passwordFilter` masked), `psxSearchConfig.resultProcessingExits.<setId>.<n>.name` |
 | Logging XML (`log4j2.xml`, read-only #9122) | `log4j2.logger.<name>.level`, root level, appender `fileName`/`filePattern` |
+| Logger (`rxlogger.properties`, read-only #9270) | `rxlogger.log4j.rootLogger`, `rxlogger.log4j.appender.<name>.<attr>`, `rxlogger.log4j.logger.<name>` |
+| Audit logging (`audit-log.properties`/`perc-auditlog.conf`, read-only #9270) | `auditLog.<key>` / `percAuditlog.<key>` (`generateLog`, `filePath`, `fileName`, `filePattern`, `extension`, `initiator_type_uri`, `target_type_uri`, `observer_type_uri`, action mappings) |
+| Object store (`objectstore.properties`, read-only #9270) | `objectStore.driverType`, `serverName`, `databaseName`, `objectDirectory`, `loginId`/`loginPw` (masked) |
+| Auth types (`authtypes.properties`, read-only #9270) | `authTypes.authtype.<N>` |
 | Datasources (`perc-datasources`, read-only #9122) | `datasources.jdbcDriver`, `datasources.jdbcUrl` (host summary), `datasources.username`/`password` (masked), `maximumPoolSize`, datasource/JNDI name |
 | CMS Jetty datasources (`perc-ds.properties`/`perc-ds.xml`, read-only #9236) | `perc.ds.<n>.name`, `.driver.name`, `.driver.class`, `.connectiontest`, `.server` (credential-free summary), `.uid`/`.pwd` (masked), `.pwd.encrypted`, `.connections.min`/`.max`, `.idle.ms` |
 | CMS Jetty HTTP/TLS (`installation.properties`/`perc-ssl.xml`, read-only #9236) | `jetty.http.port`, `jetty.ssl.port`, `jetty.sslContext.keyStorePath`/`trustStorePath`, keystore/truststore/key-manager passwords (masked), `perc.ssl.protocols`, `perc-ssl.includeProtocols`/`includeCipherSuites`, `jetty.sslContext.keystoreType` |
@@ -563,17 +633,20 @@ hand-editing the files: writes are validated, backed up, and audited.
 
 REST (secrets masked in every response):
 
-- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml>`
+- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties>`
   — Admin or Designer role required. Designer-only callers receive only
   `DEVELOPER`-visibility entries; Admins receive both visibilities. Discovered
   read-only domain entries (#9122, categories `Logging`/`Datasources`), the
   CMS Jetty domains (#9236, categories `Datasources`/`HTTP/TLS`/`JVM`/`Shutdown`),
-  and the outbound domains (#9237, categories `Outbound`/`Publishing`)
+  and the outbound domains (#9237, categories `Outbound`/`Publishing`) and the
+  operational domains (#9270, categories `Audit`/`Logging`/`ObjectStore`/`Auth`
+  plus the remaining `config.xml` `Security`/`Datasources`/`Search` entries)
   carry `readOnly: true` and `ADMIN` visibility; datasource, proxy, and
-  delivery-server usernames/passwords, TLS keystore/truststore/key-manager
-  passwords, the shutdown key, and credential-bearing JVM properties are masked,
-  and JDBC/connection URLs are credential-free host summaries.
-- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml>`
+  delivery-server usernames/passwords, object store login id/password, TLS
+  keystore/truststore/key-manager passwords, the shutdown key, password-named
+  XML keys, and credential-bearing values are masked, and JDBC and connection
+  URLs are credential-free host summaries.
+- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties>`
   — **redacted JSON download** of the filtered catalog as
   `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>", "entries": [...] }`
   for auditing/environment diffing (#9068). Same Admin-or-Designer RBAC, visibility filtering,
@@ -588,7 +661,7 @@ REST (secrets masked in every response):
   **Admin only**. Invalid values return 400 with nothing written; unknown
   keys return 404; **read-only keys (`log4j2.xml`/`perc-datasources`, #9122;
   `perc-ds.*`/`installation.properties`/`perc-ssl.xml`/`start.d` ini keys,
-  #9236; outbound files, #9237) return 405** with nothing written. For secret keys, `""` or `"********"`
+  #9236; outbound files, #9237; `audit-log.properties`/`perc-auditlog.conf`/`rxlogger.properties`/`objectstore.properties`/`authtypes.properties` and read-only `config.xml` section keys, #9270) return 405** with nothing written. For secret keys, `""` or `"********"`
   keeps the stored secret. The response entry carries `pendingRestart: true`
   for restart-required keys, plus durable `changedBy`, `changedAt`, and
   `restartRequiredSince` metadata (#9189) that survives restarts until the edited node

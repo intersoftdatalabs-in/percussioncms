@@ -82,6 +82,15 @@ import org.w3c.dom.NodeList;
  *       and connection properties stripped. See {@link #summarizeJdbcUrl(String)}.
  * </ul>
  *
+ * <p>The operational {@code system/config} domains (#9270, Slice of #9029) extend the same
+ * discovery to {@code rxconfig/Server/audit-log.properties}, {@code perc-auditlog.conf},
+ * {@code rxlogger.properties}, {@code objectstore.properties}, {@code authtypes.properties} and
+ * the remaining read-only sections of {@code config.xml} ({@code PSXAcl/PSXAclEntry},
+ * {@code JdbcDriverConfigs}, {@code SecurityProviders/PSXSecurityProviderInstance}, {@code
+ * PSXSearchConfig/ResultProcessingExits}). Object store login credentials and any
+ * credential-looking key or value are carried internally only as secret raw values and masked by
+ * {@link ConfigurationCatalog#toEntry}.
+ *
  * <p>Missing files yield an empty discovery (the static Server/JVM catalog is unaffected), so
  * unit/embedded contexts without a deployed logging/datasource layout simply show no read-only
  * domain entries. All path resolution uses {@link Path} joins (Windows/Linux/macOS safe).
@@ -104,6 +113,11 @@ final class ReadOnlyConfigDomains {
   static final String SOURCE_JVM_INI = "jvm.ini";
   static final String SOURCE_PERC_INI = "perc.ini";
   static final String SOURCE_SHUTDOWN_INI = "shutdown.ini";
+  static final String SOURCE_AUDIT_LOG_PROPERTIES = "audit-log.properties";
+  static final String SOURCE_PERC_AUDITLOG_CONF = "perc-auditlog.conf";
+  static final String SOURCE_RXLOGGER_PROPERTIES = "rxlogger.properties";
+  static final String SOURCE_OBJECTSTORE_PROPERTIES = "objectstore.properties";
+  static final String SOURCE_AUTHTYPES_PROPERTIES = "authtypes.properties";
 
   static final String CATEGORY_LOGGING = "Logging";
   static final String CATEGORY_DATASOURCES = "Datasources";
@@ -112,6 +126,14 @@ final class ReadOnlyConfigDomains {
   static final String CATEGORY_SHUTDOWN = "Shutdown";
   static final String CATEGORY_OUTBOUND = "Outbound";
   static final String CATEGORY_PUBLISHING = "Publishing";
+  static final String CATEGORY_AUDIT = "Audit";
+  static final String CATEGORY_OBJECTSTORE = "ObjectStore";
+  static final String CATEGORY_AUTH = "Auth";
+  static final String CATEGORY_SECURITY = "Security";
+  static final String CATEGORY_SEARCH = "Search";
+
+  /** Object store keys whose values are credentials even though their names lack a marker. */
+  private static final Set<String> OBJECTSTORE_SECRET_KEYS = Set.of("loginId", "loginPw");
 
   /** CMS Jetty {@code perc.ds.<index>.<field>} datasource property name. */
   private static final Pattern PERC_DS_KEY = Pattern.compile("^perc\\.ds\\.(\\d+)\\.(.+)$");
@@ -315,6 +337,16 @@ final class ReadOnlyConfigDomains {
     void add(ConfigurationCatalog.Definition definition, String rawValue) {
       if (definitionsByKey.putIfAbsent(definition.key(), definition) == null) {
         rawValues.put(definition.key(), rawValue);
+      }
+    }
+
+    /** Merge an already-built discovery (first definition per key wins). */
+    void addAll(Discovery discovery) {
+      if (discovery == null) {
+        return;
+      }
+      for (ConfigurationCatalog.Definition definition : discovery.definitions()) {
+        add(definition, discovery.rawValues().get(definition.key()));
       }
     }
 
@@ -1183,7 +1215,14 @@ final class ReadOnlyConfigDomains {
   /**
    * Credential-bearing Jetty/JVM/ini key heuristic: password/passwd/pwd/secret/credential/token/
    * passphrase anywhere in the name, or a bare {@code .key} suffix (shutdown key). Paths such as
-   * {@code keyStorePath} are not masked.
+   * {@code keyStorePath} are not masked. The leaf (last dot-separated) segment is additionally
+   * classified with the exact-token half of the shared outbound credential-name
+   * classifier {@link #isExactCredentialTokenName(String)} (#9237/#9267), so exact-token {@code key}/{@code sig}/
+   * {@code signature}/{@code X-Amz-Signature} leaf names are masked in every read-only domain
+   * (including the #9270 system/config domains) while substring look-alikes ({@code monkey},
+   * {@code keyboard}, {@code signal}, {@code keyStorePath}) are not. Only the leaf segment is
+   * classified: earlier dotted segments are structural (for example {@code psxAcl.user.…}
+   * identity segments), not the credential field name itself.
    */
   private static boolean looksSecretKey(String key) {
     if (key == null) {
@@ -1194,15 +1233,24 @@ final class ReadOnlyConfigDomains {
       return false;
     }
     String lower = trimmed.toLowerCase(Locale.ROOT);
+    String leaf = trimmed.substring(trimmed.lastIndexOf('.') + 1);
     return SECRET_KEY_NAME.matcher(trimmed).find()
         || lower.equals("key")
-        || lower.endsWith(".key");
+        || lower.endsWith(".key")
+        || isExactCredentialTokenName(leaf);
   }
 
   /**
    * True when a value itself embeds credentials (credential parameter such as {@code password=…},
    * URL authority userinfo {@code scheme://user@host}, or Oracle thin inline credentials) so
-   * the whole entry must be masked even when its key name looks benign.
+   * the whole entry must be masked even when its key name looks benign. The shared outbound
+   * sanitizer {@link #sanitizeUrlPattern(String)} (#9237/#9267) is reused as the detector for
+   * exact-token credential parameters ({@code key}/{@code sig}/{@code X-Amz-Signature}): any
+   * value it would redact or strip userinfo from is credential-bearing, while look-alike
+   * parameters ({@code monkey}/{@code keyboard}/{@code signal}) pass through unchanged. This
+   * applies the same classifier to the #9270 system/config domain values without introducing a
+   * divergent sanitizer; outbound URL-pattern entries themselves never call this helper (their
+   * sanitized pattern stays visible by design).
    */
   private static boolean valueLooksCredentialBearing(String value) {
     if (StringUtils.isBlank(value)) {
@@ -1212,6 +1260,10 @@ final class ReadOnlyConfigDomains {
       return true;
     }
     if (URL_USERINFO.matcher(value).find()) {
+      return true;
+    }
+    String sanitized = sanitizeUrlPattern(value);
+    if (sanitized != null && !sanitized.equals(value.trim())) {
       return true;
     }
     String prefix = "jdbc:oracle:thin:";
@@ -1544,6 +1596,612 @@ final class ReadOnlyConfigDomains {
     }
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // system/config operational files + remaining config.xml sections (#9270)
+  // ---------------------------------------------------------------------------------------------
+
+  /** Human display names for known {@code system/config} operational keys. */
+  private static final Map<String, String> SYSTEM_DISPLAY_NAMES =
+      Map.ofEntries(
+          Map.entry("generateLog", "Generate audit log"),
+          Map.entry("filePath", "Audit log directory"),
+          Map.entry("fileName", "Audit log file name"),
+          Map.entry("filePattern", "Audit log file date pattern"),
+          Map.entry("extension", "Audit log file extension"),
+          Map.entry("initiator_type_uri", "Initiator type URI"),
+          Map.entry("target_type_uri", "Target type URI"),
+          Map.entry("observer_type_uri", "Observer type URI"),
+          Map.entry("driverType", "Object store driver type"),
+          Map.entry("serverName", "Object store server (DSN)"),
+          Map.entry("databaseName", "Object store database name"),
+          Map.entry("loginId", "Object store login id"),
+          Map.entry("loginPw", "Object store login password"),
+          Map.entry("objectDirectory", "Object store directory"));
+
+  /**
+   * Resolved {@code system/config} operational files plus {@code config.xml} (any component may
+   * be {@code null}/absent). Tests supply fixture paths through {@link #of}.
+   */
+  record SystemConfigFiles(
+      Path auditLogProperties,
+      Path percAuditlogConf,
+      Path rxloggerProperties,
+      Path objectstoreProperties,
+      Path authtypesProperties,
+      Path configXml) {
+
+    static SystemConfigFiles of(
+        Path auditLogProperties,
+        Path percAuditlogConf,
+        Path rxloggerProperties,
+        Path objectstoreProperties,
+        Path authtypesProperties,
+        Path configXml) {
+      return new SystemConfigFiles(
+          auditLogProperties,
+          percAuditlogConf,
+          rxloggerProperties,
+          objectstoreProperties,
+          authtypesProperties,
+          configXml);
+    }
+
+    static SystemConfigFiles none() {
+      return of(null, null, null, null, null, null);
+    }
+
+    /** Resolve the six files under one {@code rxconfig/Server} directory (portable Path joins). */
+    static SystemConfigFiles under(Path rxConfigDir) {
+      return of(
+          rxConfigDir.resolve(SOURCE_AUDIT_LOG_PROPERTIES),
+          rxConfigDir.resolve(SOURCE_PERC_AUDITLOG_CONF),
+          rxConfigDir.resolve(SOURCE_RXLOGGER_PROPERTIES),
+          rxConfigDir.resolve(SOURCE_OBJECTSTORE_PROPERTIES),
+          rxConfigDir.resolve(SOURCE_AUTHTYPES_PROPERTIES),
+          rxConfigDir.resolve(ConfigurationCatalog.SOURCE_CONFIG_XML));
+    }
+  }
+
+  /**
+   * Production discovery for the catalog: every read-only domain (logging/datasources #9122, CMS
+   * Jetty #9236, outbound #9237 via {@link #discover()}, plus the {@code system/config}
+   * operational files and remaining {@code config.xml} sections #9270). Missing files contribute
+   * no entries.
+   */
+  static Discovery discoverAll() {
+    Accumulator acc = new Accumulator();
+    acc.addAll(discover());
+    discoverSystemConfig(systemConfigFiles(), acc);
+    return acc.toDiscovery();
+  }
+
+  /**
+   * Parse the given {@code system/config} files (any may be {@code null}/absent). Absent or
+   * unreadable files contribute no entries; malformed or entity-bearing XML contributes none for
+   * that file.
+   */
+  static Discovery discoverSystemConfig(SystemConfigFiles files) {
+    Accumulator acc = new Accumulator();
+    discoverSystemConfig(files, acc);
+    return acc.toDiscovery();
+  }
+
+  private static void discoverSystemConfig(SystemConfigFiles files, Accumulator acc) {
+    if (files == null) {
+      return;
+    }
+    if (isRegular(files.auditLogProperties())) {
+      addSystemPropertiesFile(
+          files.auditLogProperties(),
+          SOURCE_AUDIT_LOG_PROPERTIES,
+          CATEGORY_AUDIT,
+          "auditLog",
+          "Audit log",
+          null,
+          acc);
+    }
+    if (isRegular(files.percAuditlogConf())) {
+      addSystemPropertiesFile(
+          files.percAuditlogConf(),
+          SOURCE_PERC_AUDITLOG_CONF,
+          CATEGORY_AUDIT,
+          "percAuditlog",
+          "Audit event",
+          null,
+          acc);
+    }
+    if (isRegular(files.rxloggerProperties())) {
+      addSystemPropertiesFile(
+          files.rxloggerProperties(),
+          SOURCE_RXLOGGER_PROPERTIES,
+          CATEGORY_LOGGING,
+          "rxlogger",
+          "Logger",
+          null,
+          acc);
+    }
+    if (isRegular(files.objectstoreProperties())) {
+      addSystemPropertiesFile(
+          files.objectstoreProperties(),
+          SOURCE_OBJECTSTORE_PROPERTIES,
+          CATEGORY_OBJECTSTORE,
+          "objectStore",
+          "Object store",
+          OBJECTSTORE_SECRET_KEYS,
+          acc);
+    }
+    if (isRegular(files.authtypesProperties())) {
+      addSystemPropertiesFile(
+          files.authtypesProperties(),
+          SOURCE_AUTHTYPES_PROPERTIES,
+          CATEGORY_AUTH,
+          "authTypes",
+          "Auth type",
+          null,
+          acc);
+    }
+    if (isRegular(files.configXml())) {
+      parseSystemConfigXml(files.configXml(), acc);
+    }
+  }
+
+  /** Production {@code system/config} resolution: deployed config dir, then layout candidates. */
+  static SystemConfigFiles systemConfigFiles() {
+    return new SystemConfigFiles(
+        firstExistingFile(systemConfigCandidates(SOURCE_AUDIT_LOG_PROPERTIES)),
+        firstExistingFile(systemConfigCandidates(SOURCE_PERC_AUDITLOG_CONF)),
+        firstExistingFile(systemConfigCandidates(SOURCE_RXLOGGER_PROPERTIES)),
+        firstExistingFile(objectStoreCandidates()),
+        firstExistingFile(systemConfigCandidates(SOURCE_AUTHTYPES_PROPERTIES)),
+        firstExistingFile(systemConfigCandidates(ConfigurationCatalog.SOURCE_CONFIG_XML)));
+  }
+
+  /**
+   * Candidates for the object store properties file: when {@code server.properties} sets
+   * {@code objectStoreProperties} (the same root-relative property {@code PSServer} loads), honor
+   * that configured path only so discovery never reports an inactive default file; otherwise use
+   * the standard {@code rxconfig/Server/objectstore.properties} candidates.
+   */
+  private static List<Path> objectStoreCandidates() {
+    String configured = configuredObjectStorePath();
+    if (configured == null) {
+      return systemConfigCandidates(SOURCE_OBJECTSTORE_PROPERTIES);
+    }
+    Path configuredPath;
+    try {
+      configuredPath = Path.of(configured);
+    } catch (RuntimeException e) {
+      log.debug("Ignoring unparseable objectStoreProperties '{}': {}", configured, e.getMessage());
+      return systemConfigCandidates(SOURCE_OBJECTSTORE_PROPERTIES);
+    }
+    if (configuredPath.isAbsolute()) {
+      return List.of(configuredPath);
+    }
+    List<Path> candidates = new ArrayList<>();
+    try {
+      candidates.add(
+          PSServer.getRxDir().toPath().resolve(configuredPath).normalize());
+    } catch (RuntimeException e) {
+      log.debug(
+          "Unable to resolve rx dir for configured object store path: {}", e.getMessage());
+    }
+    for (Path base : baseCandidates()) {
+      candidates.add(base.resolve(configuredPath).normalize());
+    }
+    return candidates;
+  }
+
+  /** The {@code objectStoreProperties} server.properties override, when configured. */
+  private static String configuredObjectStorePath() {
+    try {
+      return StringUtils.trimToNull(PSServer.getProperty("objectStoreProperties"));
+    } catch (RuntimeException e) {
+      log.debug("Unable to read objectStoreProperties override: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  /**
+   * Candidates for one operational config file: the deployed {@code rxconfig/Server} config
+   * directory, then the {@code rxconfig/Server} and {@code system/config} layouts under each
+   * base candidate. Each segment is resolved separately so no OS separator is hardcoded.
+   */
+  private static List<Path> systemConfigCandidates(String fileName) {
+    List<Path> candidates = new ArrayList<>();
+    try {
+      candidates.add(Path.of(PSServer.getRxConfigDir()).resolve(fileName));
+    } catch (RuntimeException e) {
+      log.debug(
+          "Unable to resolve rxconfig dir for system config discovery: {}", e.getMessage());
+    }
+    for (Path base : baseCandidates()) {
+      candidates.add(base.resolve("rxconfig").resolve("Server").resolve(fileName));
+      candidates.add(base.resolve("system").resolve("config").resolve(fileName));
+    }
+    return candidates;
+  }
+
+  /**
+   * Map one flat key=value operational file (deterministic key order) onto read-only Admin
+   * entries. Keys are prefixed with the domain token ({@code auditLog.<key>}, …) so identically
+   * named keys in two files never collide; credential-looking names or values are masked.
+   */
+  private static void addSystemPropertiesFile(
+      Path path,
+      String sourceFile,
+      String category,
+      String keyPrefix,
+      String label,
+      Set<String> alwaysSecretKeys,
+      Accumulator acc) {
+    Map<String, String> values = parseOrderedProperties(path);
+    for (Map.Entry<String, String> entry : values.entrySet()) {
+      String rawKey = entry.getKey();
+      addSystemPropertyEntry(
+          sourceFile,
+          category,
+          keyPrefix,
+          rawKey,
+          systemDisplayName(keyPrefix, rawKey, label),
+          entry.getValue(),
+          alwaysSecretKeys,
+          acc);
+    }
+  }
+
+  private static void addSystemPropertyEntry(
+      String sourceFile,
+      String category,
+      String keyPrefix,
+      String rawKey,
+      String displayName,
+      String rawValue,
+      Set<String> alwaysSecretKeys,
+      Accumulator acc) {
+    String value = rawValue == null ? "" : rawValue;
+    String key = keyPrefix + "." + rawKey;
+    boolean secret =
+        (alwaysSecretKeys != null && alwaysSecretKeys.contains(rawKey))
+            || looksSecretKey(key)
+            || valueLooksCredentialBearing(value);
+    acc.add(
+        readOnlyDef(
+            key,
+            displayName,
+            "Setting '"
+                + rawKey
+                + "' from "
+                + sourceFile
+                + " (read-only; edit "
+                + sourceFile
+                + " and restart to change).",
+            category,
+            sourceFile,
+            dataTypeFor(value),
+            secret,
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN),
+        value);
+  }
+
+  private static String systemDisplayName(String keyPrefix, String rawKey, String label) {
+    if ("rxlogger".equals(keyPrefix)) {
+      return rxloggerDisplayName(rawKey);
+    }
+    if ("authTypes".equals(keyPrefix)) {
+      return authTypeDisplayName(rawKey);
+    }
+    return SYSTEM_DISPLAY_NAMES.getOrDefault(rawKey, label + " " + rawKey);
+  }
+
+  private static String rxloggerDisplayName(String rawKey) {
+    if ("log4j.rootLogger".equals(rawKey)) {
+      return "Root logger configuration";
+    }
+    String appenderPrefix = "log4j.appender.";
+    if (rawKey.startsWith(appenderPrefix)) {
+      String rest = rawKey.substring(appenderPrefix.length());
+      int dot = rest.indexOf('.');
+      if (dot > 0) {
+        return "Appender " + rest.substring(dot + 1) + ": " + rest.substring(0, dot);
+      }
+    }
+    String loggerPrefix = "log4j.logger.";
+    if (rawKey.startsWith(loggerPrefix)) {
+      return "Logger: " + rawKey.substring(loggerPrefix.length());
+    }
+    return "rxlogger setting: " + rawKey;
+  }
+
+  private static String authTypeDisplayName(String rawKey) {
+    String prefix = "authtype.";
+    if (rawKey.startsWith(prefix)) {
+      return "Auth type " + rawKey.substring(prefix.length()) + " implementation resource";
+    }
+    return "Auth types setting: " + rawKey;
+  }
+
+  /**
+   * Parse the read-only sections of {@code config.xml} with the XXE-hardened parser: malformed or
+   * entity-bearing files contribute no entries. The {@code PSXLogger},
+   * {@code PSXServerCacheSettings}, {@code PSXSearchConfig} attribute/Property, and auth/sandbox/
+   * ACL flag keys already cataloged writable (#9235) are not repeated here.
+   */
+  private static void parseSystemConfigXml(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, ConfigurationCatalog.SOURCE_CONFIG_XML);
+    if (doc == null) {
+      return;
+    }
+    addConfigXmlAclEntries(doc, acc);
+    addConfigXmlJdbcDriverConfigs(doc, acc);
+    addConfigXmlSecurityProviders(doc, acc);
+    addConfigXmlSearchResultExits(doc, acc);
+  }
+
+  private static void addConfigXmlAclEntries(Document doc, Accumulator acc) {
+    NodeList entries = doc.getElementsByTagName("PSXAclEntry");
+    Set<String> usedIdentities = new LinkedHashSet<>();
+    for (int i = 0; i < entries.getLength(); i++) {
+      if (entries.item(i) instanceof Element entry) {
+        addConfigXmlAclEntry(entry, i, usedIdentities, acc);
+      }
+    }
+  }
+
+  private static void addConfigXmlAclEntry(
+      Element entry, int index, Set<String> usedIdentities, Accumulator acc) {
+    String rawType = StringUtils.trimToNull(entry.getAttribute("type"));
+    String rawName = StringUtils.trimToNull(directChildText(entry, "name"));
+    String type = keyToken(rawType, "type");
+    String name = keyToken(rawName, "entry-" + index);
+    String identity = uniqueIdentity(type + "." + name, index, usedIdentities);
+    String label =
+        "ACL entry " + (rawType != null ? rawType : type) + " " + (rawName != null ? rawName : name);
+    String providerType = directChildText(entry, "securityProviderType");
+    if (providerType != null) {
+      addConfigXmlReadOnlyValue(
+          acc,
+          "psxAcl." + identity + ".securityProviderType",
+          label + " security provider type",
+          providerType,
+          CATEGORY_SECURITY);
+    }
+    Element access = firstDirectChild(entry, "serverAccessLevel");
+    if (access != null) {
+      for (String attribute : sortedAttributeNames(access)) {
+        addConfigXmlReadOnlyValue(
+            acc,
+            "psxAcl." + identity + ".serverAccessLevel." + keyToken(attribute, attribute),
+            label + " " + attribute,
+            access.getAttribute(attribute),
+            CATEGORY_SECURITY);
+      }
+    }
+  }
+
+  private static void addConfigXmlJdbcDriverConfigs(Document doc, Accumulator acc) {
+    NodeList drivers = doc.getElementsByTagName("PSXJdbcDriverConfig");
+    Set<String> usedIdentities = new LinkedHashSet<>();
+    for (int i = 0; i < drivers.getLength(); i++) {
+      if (!(drivers.item(i) instanceof Element driver)) {
+        continue;
+      }
+      String driverName = StringUtils.trimToNull(driver.getAttribute("driverName"));
+      if (driverName == null) {
+        continue;
+      }
+      String identity = uniqueIdentity(keyToken(driverName, "driver-" + i), i, usedIdentities);
+      for (String attribute : sortedAttributeNames(driver)) {
+        if ("driverName".equals(attribute) || "id".equals(attribute)) {
+          continue;
+        }
+        addConfigXmlReadOnlyValue(
+            acc,
+            "jdbcDrivers." + identity + "." + keyToken(attribute, attribute),
+            "JDBC driver " + driverName + " " + attribute,
+            driver.getAttribute(attribute),
+            CATEGORY_DATASOURCES);
+      }
+    }
+  }
+
+  private static void addConfigXmlSecurityProviders(Document doc, Accumulator acc) {
+    NodeList providers = doc.getElementsByTagName("PSXSecurityProviderInstance");
+    for (int i = 0; i < providers.getLength(); i++) {
+      if (providers.item(i) instanceof Element provider) {
+        addConfigXmlSecurityProvider(provider, i, acc);
+      }
+    }
+  }
+
+  private static void addConfigXmlSecurityProvider(
+      Element provider, int index, Accumulator acc) {
+    String id = StringUtils.trimToNull(provider.getAttribute("id"));
+    String keyBase =
+        "securityProvider." + (id != null ? keyToken(id, "provider-" + index) : "provider-" + index);
+    String label = "Security provider " + keyBase;
+    String type = StringUtils.trimToNull(provider.getAttribute("type"));
+    if (type != null) {
+      addConfigXmlReadOnlyValue(acc, keyBase + ".type", label + " type", type, CATEGORY_SECURITY);
+    }
+    addConfigXmlProviderChildren(provider, keyBase, label, acc);
+  }
+
+  /**
+   * Walk the provider's child elements, flattening the {@code <Properties>} wrapper (so leaves
+   * keep keys like {@code securityProvider.0.tableName}) while recursing into nested structures
+   * ({@code DirectoryProvider}/{@code RoleProvider} → {@code PSXProvider} → {@code PSXReference})
+   * so attribute-only references are surfaced instead of producing blank text rows.
+   */
+  private static void addConfigXmlProviderChildren(
+      Element parent, String keyBase, String label, Accumulator acc) {
+    for (Node node = parent.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (!(node instanceof Element child)) {
+        continue;
+      }
+      if ("Properties".equals(child.getTagName())) {
+        addConfigXmlProviderChildren(child, keyBase, label, acc);
+      } else {
+        addConfigXmlProviderElement(child, keyBase, label, acc);
+      }
+    }
+  }
+
+  private static void addConfigXmlProviderElement(
+      Element element, String keyBase, String label, Accumulator acc) {
+    String tag = element.getTagName();
+    String elementKey = keyBase + "." + keyToken(tag, tag);
+    String elementLabel = label + " " + tag;
+    List<String> attributes = sortedAttributeNames(element);
+    for (String attribute : attributes) {
+      if ("id".equals(attribute)) {
+        continue;
+      }
+      addConfigXmlReadOnlyValue(
+          acc,
+          elementKey + "." + keyToken(attribute, attribute),
+          elementLabel + " " + attribute,
+          element.getAttribute(attribute),
+          CATEGORY_SECURITY);
+    }
+    boolean hasElementChild = false;
+    for (Node node = element.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (!(node instanceof Element child)) {
+        continue;
+      }
+      hasElementChild = true;
+      if ("Properties".equals(child.getTagName())) {
+        addConfigXmlProviderChildren(child, elementKey, elementLabel, acc);
+      } else {
+        addConfigXmlProviderElement(child, elementKey, elementLabel, acc);
+      }
+    }
+    if (!hasElementChild) {
+      String text = element.getTextContent().trim();
+      if (!text.isEmpty() || attributes.isEmpty()) {
+        addConfigXmlReadOnlyValue(acc, elementKey, elementLabel, text, CATEGORY_SECURITY);
+      }
+    }
+  }
+
+  private static void addConfigXmlSearchResultExits(Document doc, Accumulator acc) {
+    NodeList searchConfigs = doc.getElementsByTagName("PSXSearchConfig");
+    for (int i = 0; i < searchConfigs.getLength(); i++) {
+      if (searchConfigs.item(i) instanceof Element searchConfig) {
+        addConfigXmlResultExits(searchConfig, acc);
+      }
+    }
+  }
+
+  private static void addConfigXmlResultExits(Element searchConfig, Accumulator acc) {
+    for (Node node = searchConfig.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (node instanceof Element child && "ResultProcessingExits".equals(child.getTagName())) {
+        addConfigXmlExitSets(child, acc);
+      }
+    }
+  }
+
+  private static void addConfigXmlExitSets(Element exits, Accumulator acc) {
+    Set<String> usedIdentities = new LinkedHashSet<>();
+    int setIndex = 0;
+    for (Node node = exits.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (!(node instanceof Element set) || !"PSXExtensionCallSet".equals(set.getTagName())) {
+        continue;
+      }
+      String setId = StringUtils.trimToNull(set.getAttribute("id"));
+      String token =
+          uniqueIdentity(keyToken(setId, "set-" + setIndex), setIndex, usedIdentities);
+      addConfigXmlExitCalls(set, token, acc);
+      setIndex++;
+    }
+  }
+
+  private static void addConfigXmlExitCalls(Element set, String setToken, Accumulator acc) {
+    int position = 0;
+    for (Node node = set.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (!(node instanceof Element call) || !"PSXExtensionCall".equals(call.getTagName())) {
+        continue;
+      }
+      position++;
+      String name = directChildText(call, "name");
+      if (name == null || name.isEmpty()) {
+        continue;
+      }
+      addConfigXmlReadOnlyValue(
+          acc,
+          "psxSearchConfig.resultProcessingExits." + setToken + "." + position + ".name",
+          "Search result processing exit " + position + " (set " + setToken + ")",
+          name,
+          CATEGORY_SEARCH);
+    }
+  }
+
+  private static void addConfigXmlReadOnlyValue(
+      Accumulator acc, String key, String displayName, String rawValue, String category) {
+    if (rawValue == null) {
+      return;
+    }
+    String value = rawValue.trim();
+    boolean secret = looksSecretKey(key) || valueLooksCredentialBearing(value);
+    acc.add(
+        readOnlyDef(
+            key,
+            displayName,
+            "Read-only value discovered from "
+                + ConfigurationCatalog.SOURCE_CONFIG_XML
+                + " (edit config.xml and restart to change).",
+            category,
+            ConfigurationCatalog.SOURCE_CONFIG_XML,
+            dataTypeFor(value),
+            secret,
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN),
+        value);
+  }
+
+  /** Safe catalog key segment: non {@code [A-Za-z0-9_.-]} characters become '-' (fallback when blank). */
+  private static String keyToken(String raw, String fallback) {
+    String trimmed = StringUtils.trimToNull(raw);
+    if (trimmed == null) {
+      return fallback;
+    }
+    String token = trimmed.replaceAll("[^A-Za-z0-9_.-]", "-");
+    return token.isEmpty() ? fallback : token;
+  }
+
+  private static String uniqueIdentity(String candidate, int index, Set<String> used) {
+    String identity = candidate;
+    if (!used.add(identity)) {
+      identity = candidate + "-" + index;
+      used.add(identity);
+    }
+    return identity;
+  }
+
+  private static Element firstDirectChild(Element parent, String tagName) {
+    for (Node node = parent.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (node instanceof Element child && tagName.equals(child.getTagName())) {
+        return child;
+      }
+    }
+    return null;
+  }
+
+  private static String directChildText(Element parent, String tagName) {
+    Element child = firstDirectChild(parent, tagName);
+    return child == null ? null : child.getTextContent().trim();
+  }
+
+  private static List<String> sortedAttributeNames(Element element) {
+    List<String> names = new ArrayList<>();
+    var attributes = element.getAttributes();
+    for (int i = 0; i < attributes.getLength(); i++) {
+      names.add(attributes.item(i).getNodeName());
+    }
+    Collections.sort(names);
+    return names;
+  }
+
   /** Infer a catalog data type from a raw value (boolean/integer/string). */
   private static String dataTypeFor(String rawValue) {
     if (rawValue == null) {
@@ -1660,6 +2318,19 @@ final class ReadOnlyConfigDomains {
     if (CREDENTIAL_PARAM_NAME.matcher(decodedName).find()) {
       return true;
     }
+    return isExactCredentialTokenName(decodedName);
+  }
+
+  /**
+   * Exact-token half of {@link #isCredentialParamName(String)}: {@code key}/{@code sig}/
+   * {@code signature} as a whole token, or a whole compact credential name ({@code apiKey},
+   * {@code XAmzSignature}, …). Shared with {@link #looksSecretKey(String)} for property-key
+   * leaf names in every read-only domain, where the strong-substring half is deliberately not
+   * applied: a property leaf such as {@code adduser} (a visible audit action name) merely
+   * contains {@code user}, and {@link #SECRET_KEY_NAME} already covers the strong
+   * password/token/secret words for key names.
+   */
+  private static boolean isExactCredentialTokenName(String decodedName) {
     String lower = decodedName.toLowerCase(Locale.ROOT);
     StringBuilder compact = new StringBuilder(lower.length());
     for (int i = 0; i < lower.length(); i++) {

@@ -277,6 +277,79 @@ const DELIVERY_URL_ENTRY = {
   readOnly: true,
 };
 
+// Read-only system/config operational domain samples (#9270): audit logging, logger, object
+// store, auth types, and the remaining config.xml sections.
+const AUDIT_LOG_ENTRY = {
+  key: "auditLog.generateLog",
+  displayName: "Generate audit log",
+  category: "Audit",
+  sourceFile: "audit-log.properties",
+  dataType: "boolean",
+  currentValue: "true",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const OBJECTSTORE_SECRET_ENTRY = {
+  key: "objectStore.loginPw",
+  displayName: "Object store login password",
+  category: "ObjectStore",
+  sourceFile: "objectstore.properties",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const RXLOGGER_ENTRY = {
+  key: "rxlogger.log4j.rootLogger",
+  displayName: "Root logger configuration",
+  category: "Logging",
+  sourceFile: "rxlogger.properties",
+  dataType: "string",
+  currentValue: "INFO, console, file",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const AUTHTYPES_ENTRY = {
+  key: "authTypes.authtype.0",
+  displayName: "Auth type 0 implementation resource",
+  category: "Auth",
+  sourceFile: "authtypes.properties",
+  dataType: "string",
+  currentValue: "sys_casSupport/casSupport_0",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const CONFIG_XML_JDBC_ENTRY = {
+  key: "jdbcDrivers.h2.className",
+  displayName: "JDBC driver h2 className",
+  category: "Datasources",
+  sourceFile: "config.xml",
+  dataType: "string",
+  currentValue: "org.h2.Driver",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
 test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   test("Admin can search the live catalog and inspect the restart flag", async ({
     page,
@@ -1475,6 +1548,282 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     expect(validation.retentionConflictBody).toContain("systemAuditLogRetentionDays");
     expect(validation.retentionConflictBody).toContain("must be 0 or greater");
     assertQuietConsole(consoleErrors);
+  });
+
+  test("system/config read-only domains render masked badges and filters (#9270)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: the system/config operational files (audit log, logger, object
+    // store, auth types) and remaining config.xml sections must show the Read-only badge with
+    // secrets masked, and the filters must offer the new categories and source files.
+    const consoleErrors = watchConsole(page);
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const url = route.request().url();
+      const payload = url.includes("/configcatalog/objectStore.loginPw")
+        ? OBJECTSTORE_SECRET_ENTRY
+        : [
+            AUDIT_LOG_ENTRY,
+            OBJECTSTORE_SECRET_ENTRY,
+            RXLOGGER_ENTRY,
+            AUTHTYPES_ENTRY,
+            CONFIG_XML_JDBC_ENTRY,
+          ];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    for (const entry of [
+      AUDIT_LOG_ENTRY,
+      OBJECTSTORE_SECRET_ENTRY,
+      RXLOGGER_ENTRY,
+      AUTHTYPES_ENTRY,
+      CONFIG_XML_JDBC_ENTRY,
+    ]) {
+      await expect(page.getByTestId(`config-readonly-${entry.key}`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId(`config-visibility-${entry.key}`)).toContainText(
+        "Admin",
+      );
+    }
+    await expect(page.getByTestId("config-current-objectStore.loginPw")).toContainText(
+      "********",
+    );
+    await expect(page.getByTestId("config-current-auditLog.generateLog")).toContainText(
+      "true",
+    );
+    await expect(
+      page.getByTestId("config-current-rxlogger.log4j.rootLogger"),
+    ).toContainText("INFO, console, file");
+
+    for (const category of ["Audit", "ObjectStore", "Auth", "Logging", "Datasources"]) {
+      await expect(
+        page.locator(`#perc-config-category option[value="${category}"]`),
+      ).toHaveCount(1);
+    }
+    for (const source of [
+      "audit-log.properties",
+      "perc-auditlog.conf",
+      "rxlogger.properties",
+      "objectstore.properties",
+      "authtypes.properties",
+    ]) {
+      await expect(
+        page.locator(`#perc-config-source option[value="${source}"]`),
+      ).toHaveCount(1);
+    }
+
+    await page.getByTestId("config-inspect-objectStore.loginPw").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-detail-readonly")).toContainText("Yes");
+    await expect(page.getByTestId("config-readonly-hint")).toContainText(
+      "objectstore.properties",
+    );
+    await expect(page.getByTestId("config-edit-input")).toBeDisabled();
+    await expect(page.getByTestId("config-save-button")).toBeDisabled();
+    await expect(page.getByTestId("config-rollback-button")).toBeDisabled();
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9270-config-system-readonly.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live system/config domains are discovered masked and read-only (#9270)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
+      timeout: 30_000,
+    });
+
+    const summary = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const fetchEntries = async (sourceFile) => {
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers },
+        );
+        const body = JSON.parse(await response.text());
+        return Array.isArray(body)
+          ? body
+          : body.ConfigurationCatalogEntry || body.entries || [];
+      };
+      const auditLog = await fetchEntries("audit-log.properties");
+      const objectStore = await fetchEntries("objectstore.properties");
+      const authTypes = await fetchEntries("authtypes.properties");
+      const configXml = await fetchEntries("config.xml");
+      return { auditLog, objectStore, authTypes, configXml };
+    }, BASE_URL);
+
+    // audit-log.properties / objectstore.properties / authtypes.properties ship in the deployed
+    // rxconfig/Server layout; perc-auditlog.conf and rxlogger.properties are optional and may be
+    // absent on this cell (unit tests cover them deterministically).
+    test.skip(
+      summary.auditLog.length === 0 && summary.objectStore.length === 0,
+      "no system/config operational files discovered on this cell layout",
+    );
+    // Assert discovery metadata and value shape rather than factory defaults, since a valid
+    // live installation may customize or disable any of these values.
+    const auditGenerate = summary.auditLog.find((e) => e.key === "auditLog.generateLog");
+    if (auditGenerate) {
+      expect(auditGenerate.category).toBe("Audit");
+      expect(auditGenerate.readOnly).toBe(true);
+      expect(auditGenerate.visibility).toBe("ADMIN");
+      expect(["true", "false"]).toContain(String(auditGenerate.currentValue));
+    }
+    const objectDriver = summary.objectStore.find((e) => e.key === "objectStore.driverType");
+    if (objectDriver) {
+      expect(objectDriver.category).toBe("ObjectStore");
+      expect(objectDriver.readOnly).toBe(true);
+      expect(objectDriver.visibility).toBe("ADMIN");
+      expect(typeof objectDriver.currentValue).toBe("string");
+    }
+    const objectLoginPw = summary.objectStore.find((e) => e.key === "objectStore.loginPw");
+    if (objectLoginPw) {
+      expect(objectLoginPw.secret).toBe(true);
+      // Unset secrets omit currentValue (NON_NULL); a configured secret is always masked.
+      expect(
+        objectLoginPw.currentValue == null || objectLoginPw.currentValue === "********",
+      ).toBe(true);
+    }
+    const authType0 = summary.authTypes.find((e) => e.key === "authTypes.authtype.0");
+    if (authType0) {
+      expect(authType0.category).toBe("Auth");
+      expect(authType0.readOnly).toBe(true);
+      expect(authType0.visibility).toBe("ADMIN");
+      expect(typeof authType0.currentValue).toBe("string");
+      expect(String(authType0.currentValue).length).toBeGreaterThan(0);
+    }
+    // Remaining config.xml sections are read-only Admin entries; the static config.xml keys stay
+    // writable (they are not readOnly). A valid installation may omit optional sections such as
+    // ResultProcessingExits, so any discovered read-only entries must be well-formed.
+    const readOnlyConfigXml = summary.configXml.filter((e) => e.readOnly === true);
+    for (const entry of readOnlyConfigXml) {
+      expect(entry.visibility).toBe("ADMIN");
+      expect(entry.readOnly).toBe(true);
+      expect(entry.sourceFile).toBe("config.xml");
+    }
+    if (summary.configXml.length > 0) {
+      expect(readOnlyConfigXml.length).toBeGreaterThan(0);
+    }
+    const providerPasswordColumn = readOnlyConfigXml.find(
+      (e) => e.key === "securityProvider.0.passwordColumn",
+    );
+    if (providerPasswordColumn) {
+      expect(providerPasswordColumn.secret).toBe(true);
+      expect(providerPasswordColumn.currentValue).toBe("********");
+    }
+  });
+
+  test("live system/config read-only entries reject PUT and rollback with 405 (#9270)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
+      timeout: 30_000,
+    });
+
+    const result = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const outcomes = [];
+      for (const sourceFile of [
+        "audit-log.properties",
+        "objectstore.properties",
+        "authtypes.properties",
+        "config.xml",
+      ]) {
+        const listResponse = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers },
+        );
+        const listBody = JSON.parse(await listResponse.text());
+        const all = Array.isArray(listBody)
+          ? listBody
+          : listBody.ConfigurationCatalogEntry || listBody.entries || [];
+        // config.xml also carries writable static keys; only the read-only discovered entries
+        // reject writes with 405.
+        const entries = all.filter((entry) => entry.readOnly === true);
+        const first = entries[0];
+        if (!first?.key) {
+          outcomes.push({ sourceFile, entries: [] });
+          continue;
+        }
+        const encoded = encodeURIComponent(first.key);
+        const putResponse = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/${encoded}`,
+          {
+            method: "PUT",
+            headers,
+            body: JSON.stringify({
+              ConfigurationValueUpdate: { value: "tampered" },
+            }),
+          },
+        );
+        const rollbackResponse = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/${encoded}/rollback`,
+          { method: "POST", headers },
+        );
+        outcomes.push({
+          sourceFile,
+          entries,
+          putStatus: putResponse.status,
+          rollbackStatus: rollbackResponse.status,
+        });
+      }
+      return outcomes;
+    }, BASE_URL);
+
+    const discovered = result.filter((r) => r.entries.length > 0);
+    test.skip(
+      discovered.length === 0,
+      "no system/config operational files discovered on this cell layout",
+    );
+    for (const source of discovered) {
+      for (const entry of source.entries) {
+        expect(entry.readOnly).toBe(true);
+        expect(entry.visibility).toBe("ADMIN");
+        expect(entry.sourceFile).toBe(source.sourceFile);
+      }
+      expect(source.putStatus).toBe(405);
+      expect(source.rollbackStatus).toBe(405);
+    }
   });
 
   test("Admin sees the new auth/security catalog keys live (#9119)", async ({
