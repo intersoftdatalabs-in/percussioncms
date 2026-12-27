@@ -1648,6 +1648,58 @@ describe("SsoIdpSection", () => {
     await waitFor(() => expect(edit.disabled).toBe(false));
   });
 
+  it("keeps the refreshing provider blocked after switching editors (#9273 Codex P2)", async () => {
+    const azure: SsoIdpConfig = {
+      ...sampleConfig(),
+      id: "azure",
+      displayName: "Azure OIDC",
+    };
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleConfig(), azure]);
+    let resolveDiscovery!: (
+      value: Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>,
+    ) => void;
+    const pending = new Promise<
+      Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>
+    >((resolve) => {
+      resolveDiscovery = resolve;
+    });
+    vi.mocked(api.refreshSsoOidcDiscovery).mockImplementation(() => pending);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+    await waitFor(() =>
+      expect(api.refreshSsoOidcDiscovery).toHaveBeenCalledWith("okta"),
+    );
+
+    // Switch to another provider mid-flight: the refreshing provider must stay blocked.
+    fireEvent.click(screen.getByTestId("sso-idp-edit-azure"));
+    const editOkta = screen.getByTestId("sso-idp-edit-okta") as HTMLButtonElement;
+    expect(editOkta.disabled).toBe(true);
+    fireEvent.click(editOkta);
+    expect(
+      (screen.getByTestId("sso-idp-display-name") as HTMLInputElement).value,
+    ).toBe("Azure OIDC");
+
+    resolveDiscovery({
+      id: "okta",
+      type: "OIDC",
+      issuer: "https://idp.example.com",
+      changed: true,
+      changes: [
+        {
+          field: "authorizationEndpoint",
+          newValue: "https://idp.example.com/oauth2/authorize",
+        },
+      ],
+      config: {
+        ...sampleConfig(),
+        authorizationEndpoint: "https://idp.example.com/oauth2/authorize",
+      },
+      messages: [],
+    });
+    await waitFor(() => expect(editOkta.disabled).toBe(false));
+  });
+
   it("disables Save while a discovery refresh is in flight (#9273 Codex P2)", async () => {
     let resolveDiscovery!: (
       value: Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>,

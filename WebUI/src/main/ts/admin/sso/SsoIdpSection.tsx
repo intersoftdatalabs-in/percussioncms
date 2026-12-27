@@ -158,6 +158,8 @@ export const SsoIdpSection: React.FC = () => {
   const [previewBusy, setPreviewBusy] = useState<boolean>(false);
   // OIDC discovery auto-import / refresh (#9273).
   const [discoveryBusy, setDiscoveryBusy] = useState<boolean>(false);
+  // Provider whose discovery refresh is in flight (independent of the active editor) (#9273 P2).
+  const [discoveryProviderId, setDiscoveryProviderId] = useState<string | null>(null);
   const [discoveryResult, setDiscoveryResult] =
     useState<SsoOidcDiscoveryRefreshResult | null>(null);
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
@@ -245,8 +247,10 @@ export const SsoIdpSection: React.FC = () => {
 
   const openEdit = (config: SsoIdpConfig): void => {
     // Reopening the provider that is currently refreshing discovery would load stale endpoints
-    // that a later save could restore over the persisted refresh (#9273 Codex P2).
-    if (discoveryBusy && config.id === editingId) {
+    // that a later save could restore over the persisted refresh (#9273 Codex P2). Track the
+    // refreshing provider independently of the active editor so switching editors cannot bypass
+    // this guard.
+    if (discoveryBusy && config.id === discoveryProviderId) {
       return;
     }
     editorSeq.current += 1;
@@ -803,6 +807,7 @@ export const SsoIdpSection: React.FC = () => {
       return;
     }
     const seq = editorSeq.current;
+    setDiscoveryProviderId(targetId);
     setDiscoveryBusy(true);
     setDiscoveryError(null);
     setDiscoveryResult(null);
@@ -853,6 +858,7 @@ export const SsoIdpSection: React.FC = () => {
         setDiscoveryError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
       }
     } finally {
+      setDiscoveryProviderId(null);
       setDiscoveryBusy(false);
     }
   };
@@ -988,7 +994,7 @@ export const SsoIdpSection: React.FC = () => {
                   <button
                     type="button"
                     data-testid={`sso-idp-edit-${config.id}`}
-                    disabled={discoveryBusy && editingId === config.id}
+                    disabled={discoveryBusy && discoveryProviderId === config.id}
                     onClick={() => openEdit(config)}
                   >
                     {message(ADMIN_MSG.SSO_EDIT)}
