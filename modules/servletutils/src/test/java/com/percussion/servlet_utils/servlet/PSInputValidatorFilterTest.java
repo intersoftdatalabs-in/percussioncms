@@ -164,6 +164,23 @@ public class PSInputValidatorFilterTest {
   }
 
   @Test
+  public void testEmptyGuidParamAllowed() throws Exception {
+    // Legacy flows submit optional ID params empty (sys_folderid=, sys_siteid=);
+    // empty means absent and must not be rejected, while a non-empty malformed
+    // GUID in the same request is still flagged.
+    HttpServletRequest req = createMockRequest("sys_folderid", "", "sys_siteid", "");
+    assertNull(filter.validateRequest(req), "Empty GUID parameters should pass validation");
+    filter.doFilter(req, response, filterChain);
+    assertOkStatus();
+    verify(filterChain).doFilter(any(), any());
+
+    HttpServletRequest badReq = createMockRequest("sys_folderid", "", "sys_contentid", "bad-id!");
+    PSInputValidatorFilter.ParamError error = filter.validateRequest(badReq);
+    assertNotNull(error, "Malformed non-empty GUID should still be rejected");
+    assertEquals("sys_contentid", error.getParameterName());
+  }
+
+  @Test
   public void testNoRestrict() throws Exception {
     HttpServletRequest req = createMockRequest(PARAM_TEST_NORESTRICT, "NonGuidValue <");
 

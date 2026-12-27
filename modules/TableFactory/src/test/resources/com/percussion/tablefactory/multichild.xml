@@ -3,6 +3,28 @@
 	drivertype="jtds:sqlserver" origin="dbo"
 	resourceName="CONTENT_DEVELOPMENT">
 	<tabledefset>
+		<tabledef allowSchemaChanges="n" alter="n" create="y"
+			delolddata="n" isView="n" name="TEST_PARENT">
+			<rowdef>
+				<columndef action="c" limitSizeForIndex="n"
+					name="CONTENTID">
+					<jdbctype>INTEGER</jdbctype>
+					<allowsnull>no</allowsnull>
+				</columndef>
+				<columndef action="c" limitSizeForIndex="n" name="TITLE">
+					<jdbctype>VARCHAR</jdbctype>
+					<size>50</size>
+					<allowsnull>yes</allowsnull>
+				</columndef>
+				<columndef action="c" limitSizeForIndex="n" name="BODY">
+					<jdbctype>CLOB</jdbctype>
+					<allowsnull>yes</allowsnull>
+				</columndef>
+			</rowdef>
+			<primarykey action="c">
+				<name>CONTENTID</name>
+			</primarykey>
+		</tabledef>
 
 		<tabledef allowSchemaChanges="n" alter="n" create="y"
 			delolddata="n" isView="n" name="TEST_CHILD2">

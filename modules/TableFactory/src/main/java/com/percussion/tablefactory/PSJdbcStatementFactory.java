@@ -1237,8 +1237,17 @@ public class PSJdbcStatementFactory {
         while (tables.hasNext()) {
           String tableName = tables.next();
           if (newTable != null && !tableName.equals(newTable)) continue;
+          // Default name must qualify with the OWNING table, not only the
+          // referenced one: two child tables referencing the same parent
+          // otherwise generate the identical constraint name
+          // (fk_<parent>_1), which collides schema-wide (e.g. Derby
+          // X0Y32) when the second child is processed. Mirrors the
+          // owning-table qualification used by the create-table path
+          // (getQualifiedFkName).
           String fkName =
-              StringUtils.isBlank(fKey.getName()) ? "fk_" + tableName + "_" + i : fKey.getName();
+              StringUtils.isBlank(fKey.getName())
+                  ? "fk_" + schema.getName() + "_" + tableName + "_" + i
+                  : fKey.getName();
 
           Iterator<String[]> cols = fKey.getColumns(tableName);
           HashSet<String> fkCols = new HashSet<>();

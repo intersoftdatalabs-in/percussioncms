@@ -24,6 +24,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -113,9 +114,29 @@ public class PSTablefactoryLoadTest {
       server = new NetworkServerControl(InetAddress.getByName("localhost"), 1529);
 
       server.start(null);
+      // start() returns before the listening socket accepts connections in
+      // this environment; wait (bounded) until the port accepts a socket so
+      // the factory's first connect cannot race startup.
+      long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+      boolean ready = false;
+      while (System.nanoTime() < deadline) {
+        try (java.net.Socket probe = new java.net.Socket()) {
+          probe.connect(new InetSocketAddress("localhost", 1529), 200);
+          ready = true;
+          break;
+        } catch (Exception notReady) {
+          Thread.sleep(100);
+        }
+      }
+      if (!ready) {
+        throw new IllegalStateException("Derby network server did not become ready on port 1529");
+      }
     } catch (Exception e) {
       log.error(PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      // A server that never came up makes every load in this test vacuous
+      // (main logs connection failures) - fail setup instead of passing.
+      throw new IllegalStateException("Failed to start Derby network server", e);
     }
   }
 
@@ -147,6 +168,27 @@ public class PSTablefactoryLoadTest {
     }
   }
 
+  /**
+   * Asserts the factory run actually loaded rows: connects to the networked
+   * Derby database the run targeted and checks the table's row count.
+   * (PSJdbcTableFactory.main catches and logs connection/load failures, so
+   * without this the test passed even when nothing was loaded.)
+   */
+  private void assertLoadedRows(String qualifiedTable, int minRows) throws Exception {
+    try (java.sql.Connection conn =
+            DriverManager.getConnection(
+                "jdbc:derby://localhost:1529/CMDB;create=false", "CMDB", "CMDB");
+        java.sql.Statement stmt = conn.createStatement();
+        java.sql.ResultSet rs =
+            stmt.executeQuery("SELECT COUNT(*) FROM " + qualifiedTable)) {
+      assertTrue(rs.next(), "count query should return a row");
+      int count = rs.getInt(1);
+      assertTrue(
+          count >= minRows,
+          "Expected at least " + minRows + " loaded rows in " + qualifiedTable + " but found " + count);
+    }
+  }
+
   @Test
   public void testAOCase() throws Exception {
     String args[] =
@@ -159,6 +201,7 @@ public class PSTablefactoryLoadTest {
         };
 
     PSJdbcTableFactory.main(args);
+    assertLoadedRows("CMDB.AO_EDITORIAL", 1);
   }
 
   @Test
@@ -175,6 +218,7 @@ public class PSTablefactoryLoadTest {
 
       PSJdbcTableFactory.main(args);
       assertTrue(server != null);
+      assertLoadedRows("CMDB.AO_EDITORIAL", 1);
     } catch (Exception e) {
       fail(e.getMessage());
     }
@@ -188,5 +232,9 @@ public class PSTablefactoryLoadTest {
         };
 
     PSJdbcTableFactory.main(args);
+    assertLoadedRows("CMDB.TEST_PARENT", 1);
+    // Nested childtable rows from the fixture data (9 x TEST_CHILD1, 4 x TEST_CHILD2)
+    assertLoadedRows("CMDB.TEST_CHILD1", 9);
+    assertLoadedRows("CMDB.TEST_CHILD2", 4);
   }
 }

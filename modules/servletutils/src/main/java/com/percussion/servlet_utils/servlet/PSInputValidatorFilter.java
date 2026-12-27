@@ -108,7 +108,10 @@ public class PSInputValidatorFilter implements Filter {
     // shipped PSInputValidatorFilter.properties maps sys_contentid, sys_folderid,
     // id, percpageid, etc. to GUID; without this type those parameters were
     // silently never validated ("Expression not properly enclosed in quotes").
-    GUID(Pattern.compile("-?\\d+(-\\d+){0,2}"));
+    // Empty is also accepted: legacy flows submit optional ID parameters empty
+    // (e.g. sys_folderid= / sys_siteid= hidden fields in SearchResults.xsl) and
+    // empty means "absent" for those params.
+    GUID(Pattern.compile("(-?\\d+(-\\d+){0,2})?"));
 
     /** Compiled regular expression associated with this restriction type. */
     private Pattern pattern;
