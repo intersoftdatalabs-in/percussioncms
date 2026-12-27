@@ -22,5 +22,6 @@
  */
 
 export * from "./canvasProtocol";
+export * from "./canvasSenderBridge";
 export * from "./viewportPresets";
 export * from "./focusManagement";

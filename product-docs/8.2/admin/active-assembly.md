@@ -49,9 +49,15 @@ chrome lists the same slots as chips (dependent title and template label
 where the server resolves them, numeric ids otherwise).
 
 - **Select a slot in the canvas.** Clicking a slot or snippet marker
-  inside the preview iframe selects that slot in the host; selecting in
-  the host highlights the same slot. **Edit outlines** toggles the
-  contenteditable outlines that make the slots obvious while editing.
+  inside the preview iframe selects that slot in the host; hovering a
+  marker highlights the matching slot chip. Selecting in the host
+  highlights the same slot. **Edit outlines** toggles the contenteditable
+  outlines that make the slots obvious while editing. The preview runs a
+  small same-origin sender bridge: click and hover post origin-checked
+  `canvas/select` / `canvas/hover` protocol messages back to the host
+  editor, targeted at the exact editor origin (never `*`). A preview frame
+  that is cross-origin or cannot be verified is ignored (fails closed), so
+  only validated same-origin preview content can drive host selection.
 - **Preview only.** The **Preview only** toggle hides the edit outlines
   and contenteditable chrome so the page reads as a visitor sees it.
   Unsaved field-bar edits are kept — toggling preview only and back does

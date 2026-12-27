@@ -1317,4 +1317,192 @@ test.describe("Design page template layout editor (#8395)", () => {
     }
   });
 
+  test("preview iframe sender bridge selects and highlights host regions and widgets (#9322) @ui", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const marker = String(Date.now());
+    const templateName = `qa.previewbridge.${marker}`;
+    let templateId = null;
+    try {
+      const opened = await openCreatedTemplateEditor(page, templateName);
+      if (opened.skip) {
+        test.skip(true, opened.reason || "No CM1 page templates on this QA cell");
+        return;
+      }
+      templateId = opened.templateId;
+
+      // Add a widget to the first region so the preview sketch annotates it.
+      const widgetSelect = page.locator(
+        '[data-testid="design-layout-add-widget-select-0"]',
+      );
+      await expect(widgetSelect).toBeVisible({ timeout: 15_000 });
+      const widgetOptions = await widgetSelect
+        .locator("option")
+        .evaluateAll((opts) => opts.map((o) => o.value).filter((v) => v));
+      if (widgetOptions.length === 0) {
+        test.skip(true, "Widget catalog returned no widget definitions on this QA cell");
+        return;
+      }
+      await widgetSelect.selectOption(widgetOptions[0]);
+      await page.locator('[data-testid="design-layout-add-widget-0"]').click();
+      await expect(
+        page.locator('[data-testid="design-layout-widget-0-0"]'),
+      ).toBeVisible({ timeout: 10_000 });
+
+      // Capture origin-checked canvas protocol messages from the preview.
+      await page.evaluate(() => {
+        window.__percCanvasMessages = [];
+        window.addEventListener("message", (event) => {
+          const data = event.data;
+          if (
+            data &&
+            data.channel === "percussion.visual-canvas" &&
+            typeof data.type === "string" &&
+            data.type.startsWith("canvas/")
+          ) {
+            window.__percCanvasMessages.push({
+              type: data.type,
+              direction: data.direction,
+              target: data.payload && data.payload.target,
+              origin: event.origin,
+            });
+          }
+        });
+      });
+
+      const previewIframe = page.locator(
+        '[data-testid="design-layout-style-preview-iframe"]',
+      );
+      const previewDoc = page.frameLocator(
+        '[data-testid="design-layout-style-preview-iframe"]',
+      );
+      const previewRegion = previewDoc.locator(
+        '[data-testid="design-layout-style-preview-region-0"]',
+      );
+      const previewWidget = previewDoc.locator(
+        '[data-testid="design-layout-style-preview-region-0-widget-0"]',
+      );
+      await expect(previewRegion).toBeVisible({ timeout: 15_000 });
+      await expect(previewWidget).toBeVisible({ timeout: 15_000 });
+      const regionId = await previewRegion.getAttribute("data-region-id");
+      const widgetId = await previewWidget.getAttribute("data-widget-id");
+      expect(regionId).toBeTruthy();
+      expect(widgetId).toBeTruthy();
+
+      // The preview document embeds the bridge with the exact host origin.
+      const hostOrigin = await page.evaluate(() => window.location.origin);
+      const srcdoc = (await previewIframe.getAttribute("srcdoc")) || "";
+      expect(srcdoc).toContain("<script data-perc-preview-canvas-bridge>");
+      expect(srcdoc).toContain(`"targetOrigin":"${hostOrigin}"`);
+      expect(srcdoc).not.toContain('"targetOrigin":"*"');
+
+      const hasMessage = (predicate) =>
+        page.evaluate(
+          ({ expectedType, targetKind, expectedId, origin }) =>
+            (window.__percCanvasMessages || []).some((entry) => {
+              const target = entry.target || {};
+              const id = targetKind === "widget" ? target.widgetId : target.regionId;
+              return (
+                entry.type === expectedType &&
+                entry.direction === "canvas->host" &&
+                entry.origin === origin &&
+                entry.target &&
+                target.kind === targetKind &&
+                id === expectedId
+              );
+            }),
+          {
+            expectedType: predicate.messageType,
+            targetKind: predicate.kind,
+            expectedId: predicate.id,
+            origin: hostOrigin,
+          },
+        );
+
+      // Clicking a region inside the live preview selects the host region.
+      await previewRegion.click({ position: { x: 5, y: 5 } });
+      await expect(
+        page.locator('[data-testid="design-layout-region-0"]'),
+      ).toHaveAttribute("data-selected", "true");
+      await expect
+        .poll(() =>
+          hasMessage({
+            messageType: "canvas/select",
+            kind: "region",
+            id: regionId,
+          }),
+          { timeout: 10_000 },
+        )
+        .toBe(true);
+
+      // Clicking the annotated widget selects the host widget row.
+      await previewWidget.click();
+      await expect(
+        page.locator('[data-testid="design-layout-widget-0-0"]'),
+      ).toHaveAttribute("data-selected", "true");
+      await expect
+        .poll(() =>
+          hasMessage({
+            messageType: "canvas/select",
+            kind: "widget",
+            id: widgetId,
+          }),
+          { timeout: 10_000 },
+        )
+        .toBe(true);
+
+      // Hovering the region background highlights the host region.
+      await previewRegion.hover({ position: { x: 5, y: 5 } });
+      await expect(
+        page.locator('[data-testid="design-layout-region-0"]'),
+      ).toHaveAttribute("data-hovered", "true");
+      await expect
+        .poll(() =>
+          hasMessage({
+            messageType: "canvas/hover",
+            kind: "region",
+            id: regionId,
+          }),
+          { timeout: 10_000 },
+        )
+        .toBe(true);
+
+      // Hovering the widget highlights the host widget row.
+      await previewWidget.hover();
+      await expect(
+        page.locator('[data-testid="design-layout-widget-0-0"]'),
+      ).toHaveAttribute("data-hovered", "true");
+      await expect
+        .poll(() =>
+          hasMessage({
+            messageType: "canvas/hover",
+            kind: "widget",
+            id: widgetId,
+          }),
+          { timeout: 10_000 },
+        )
+        .toBe(true);
+
+      // Leave the preview: the hover highlight clears.
+      await page
+        .locator('[data-testid="design-layout-editor"]')
+        .hover({ position: { x: 5, y: 5 } });
+      await expect(
+        page.locator('[data-testid="design-layout-widget-0-0"]'),
+      ).not.toHaveAttribute("data-hovered", "true");
+
+      expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+    } finally {
+      if (templateId) {
+        await deleteTemplate(page, templateId);
+      }
+    }
+  });
+
 });

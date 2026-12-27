@@ -1,0 +1,499 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  buildCanvasSenderBridgeScript,
+  injectCanvasSenderBridge,
+  parseCanvasMessage,
+  type CanvasMessage,
+} from "../../../main/ts/visualCanvas";
+
+interface PostedMessage {
+  readonly message: Record<string, unknown>;
+  readonly targetOrigin: string;
+}
+
+interface FakeHostWindow {
+  readonly location: { readonly origin: string } | (() => never);
+  readonly document?: unknown;
+  postMessage: (message: unknown, targetOrigin: string) => void;
+}
+
+function snippetObjectId(slotId: number, relationshipId: number): string {
+  const row: unknown[] = new Array(15).fill(null);
+  row[0] = 2;
+  row[1] = 20;
+  row[9] = slotId;
+  row[10] = relationshipId;
+  return JSON.stringify(row);
+}
+
+interface BridgeHarness {
+  readonly frameWindow: Record<string, unknown>;
+  readonly posted: PostedMessage[];
+  execute: (scriptSource: string) => void;
+  dispose: () => void;
+}
+
+function makeHarness(
+  previewDoc: Document,
+  hostOrigin = window.location.origin,
+): BridgeHarness {
+  const posted: PostedMessage[] = [];
+  const hostWindow: FakeHostWindow = {
+    location: { origin: hostOrigin },
+    document: {},
+    postMessage: (message: unknown, targetOrigin: string) => {
+      posted.push({
+        message: message as Record<string, unknown>,
+        targetOrigin,
+      });
+    },
+  };
+  const frameWindow: Record<string, unknown> = {
+    document: previewDoc,
+    parent: hostWindow,
+  };
+  const execute = (scriptSource: string): void => {
+    const run = new Function("window", "document", scriptSource) as (
+      win: unknown,
+      doc: Document,
+    ) => void;
+    run(frameWindow, previewDoc);
+  };
+  return {
+    frameWindow,
+    posted,
+    execute,
+    dispose: () => {
+      const handle = frameWindow.__percCanvasSenderBridge as
+        | { dispose?: () => void }
+        | undefined;
+      handle?.dispose?.();
+    },
+  };
+}
+
+function runBridge(
+  previewDoc: Document,
+  scriptSource: string,
+  hostOrigin = window.location.origin,
+): BridgeHarness {
+  const harness = makeHarness(previewDoc, hostOrigin);
+  harness.execute(scriptSource);
+  return harness;
+}
+
+function createPreviewDoc(html: string): Document {
+  const doc = document.implementation.createHTMLDocument("preview");
+  doc.body.innerHTML = html;
+  return doc;
+}
+
+function lastCanvasMessage(posted: PostedMessage[]): CanvasMessage {
+  const entry = posted[posted.length - 1];
+  expect(entry).toBeTruthy();
+  const parsed = parseCanvasMessage(entry.message);
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) {
+    throw new Error(parsed.reason);
+  }
+  return parsed.message;
+}
+
+describe("visualCanvas sender bridge (#9322)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("builds a script only for an exact http(s) origin (never a wildcard)", () => {
+    expect(buildCanvasSenderBridgeScript("*")).toBeNull();
+    expect(buildCanvasSenderBridgeScript("null")).toBeNull();
+    expect(buildCanvasSenderBridgeScript("")).toBeNull();
+    expect(buildCanvasSenderBridgeScript("file:///tmp/preview.html")).toBeNull();
+    expect(buildCanvasSenderBridgeScript("javascript:alert(1)")).toBeNull();
+
+    const script = buildCanvasSenderBridgeScript(
+      "http://localhost:3000/some/path",
+    );
+    expect(script).toBeTruthy();
+    expect(script).toContain('"targetOrigin":"http://localhost:3000"');
+    expect(script).not.toContain('"targetOrigin":"*"');
+  });
+
+  it("posts origin-checked canvas/select and canvas/hover for annotated region and widget nodes", () => {
+    const previewDoc = createPreviewDoc(
+      `<div data-region-id="content" data-testid="region">` +
+        `<div data-widget-id="w1" data-testid="widget"><span data-testid="widget-label">Hero</span></div>` +
+        `<p data-testid="region-blank">Region body</p>` +
+        `</div>` +
+        `<p data-testid="outside">Outside</p>`,
+    );
+    const origin = "http://localhost:3000";
+    const script = buildCanvasSenderBridgeScript(origin)!;
+    const { posted } = runBridge(previewDoc, script, origin);
+
+    const widgetLabel = previewDoc.querySelector(
+      '[data-testid="widget-label"]',
+    ) as HTMLElement;
+    widgetLabel.dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(posted).toHaveLength(1);
+    expect(posted[0].targetOrigin).toBe(origin);
+    const selected = lastCanvasMessage(posted);
+    expect(selected).toMatchObject({
+      channel: "percussion.visual-canvas",
+      version: 1,
+      direction: "canvas->host",
+      type: "canvas/select",
+      payload: {
+        target: { kind: "widget", regionId: "content", widgetId: "w1" },
+      },
+    });
+
+    // Hovering the widget posts, repeated moves dedupe, moving out clears.
+    widgetLabel.dispatchEvent(
+      new window.MouseEvent("mouseover", { bubbles: true, cancelable: true }),
+    );
+    widgetLabel.dispatchEvent(
+      new window.MouseEvent("mouseover", { bubbles: true, cancelable: true }),
+    );
+    expect(posted).toHaveLength(2);
+    expect(lastCanvasMessage(posted)).toMatchObject({
+      type: "canvas/hover",
+      payload: {
+        target: { kind: "widget", regionId: "content", widgetId: "w1" },
+      },
+    });
+
+    const regionBlank = previewDoc.querySelector(
+      '[data-testid="region-blank"]',
+    ) as HTMLElement;
+    regionBlank.dispatchEvent(
+      new window.MouseEvent("mouseover", { bubbles: true, cancelable: true }),
+    );
+    expect(lastCanvasMessage(posted)).toMatchObject({
+      type: "canvas/hover",
+      payload: { target: { kind: "region", regionId: "content" } },
+    });
+
+    const outside = previewDoc.querySelector(
+      '[data-testid="outside"]',
+    ) as HTMLElement;
+    regionBlank.dispatchEvent(
+      new window.MouseEvent("mouseout", {
+        bubbles: true,
+        cancelable: true,
+        relatedTarget: outside,
+      }),
+    );
+    expect(lastCanvasMessage(posted)).toMatchObject({
+      type: "canvas/hover",
+      payload: { target: null },
+    });
+
+    // Clicking the region background selects the region.
+    regionBlank.dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(lastCanvasMessage(posted)).toMatchObject({
+      type: "canvas/select",
+      payload: { target: { kind: "region", regionId: "content" } },
+    });
+    for (const entry of posted) {
+      expect(entry.targetOrigin).toBe(origin);
+    }
+  });
+
+  it("resolves classic PsAaSnippet/PsAaSlot ids and explicit slot markers", () => {
+    const previewDoc = createPreviewDoc(
+      `<div class="PsAaSnippet" id='${snippetObjectId(5, 99)}'><span data-testid="snippet">Hero</span></div>` +
+        `<div data-assembly-slot-id="7" data-assembly-relationship-id="88"><b data-testid="explicit">Pick</b></div>`,
+    );
+    const origin = "http://localhost:3000";
+    const { posted } = runBridge(
+      previewDoc,
+      buildCanvasSenderBridgeScript(origin)!,
+      origin,
+    );
+
+    (previewDoc.querySelector('[data-testid="snippet"]') as HTMLElement).dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(lastCanvasMessage(posted)).toMatchObject({
+      type: "canvas/select",
+      payload: {
+        target: { kind: "slot", slotId: 5, relationshipId: 99 },
+      },
+    });
+
+    (previewDoc.querySelector('[data-testid="explicit"]') as HTMLElement).dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(lastCanvasMessage(posted)).toMatchObject({
+      type: "canvas/select",
+      payload: {
+        target: { kind: "slot", slotId: 7, relationshipId: 88 },
+      },
+    });
+  });
+
+  it("resolves classic label-only PsAaSlot markers against the injected slot catalog", () => {
+    const previewDoc = createPreviewDoc(
+      `<div class="PsAaSlot" psAaLabel="Sidebar"><p data-testid="label-slot">Sidebar body</p></div>` +
+        `<div class="PsAaSlot" psAaLabel="Unknown slot"><p data-testid="unknown-slot">Other</p></div>`,
+    );
+    const origin = "http://localhost:3000";
+    const script = buildCanvasSenderBridgeScript(origin, [
+      { slotId: 3, name: "sidebar", label: "Sidebar" },
+      { slotId: 5, name: "main", label: "Main" },
+    ])!;
+    const { posted } = runBridge(previewDoc, script, origin);
+
+    (previewDoc.querySelector('[data-testid="label-slot"]') as HTMLElement).dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(posted).toHaveLength(1);
+    expect(lastCanvasMessage(posted)).toMatchObject({
+      type: "canvas/select",
+      payload: { target: { kind: "slot", slotId: 3 } },
+    });
+
+    // Unresolvable clicks post nothing (no bogus null-select clear).
+    (previewDoc.querySelector('[data-testid="unknown-slot"]') as HTMLElement).dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(posted).toHaveLength(1);
+  });
+
+  it("maps dependent-id markers to relationship ids via the slot catalog", () => {
+    const previewDoc = createPreviewDoc(
+      `<div data-assembly-slot-id="5" data-assembly-dependent-id="20"><b data-testid="explicit-dependent">Pick</b></div>` +
+        `<div class="PsAaSnippet" id='${snippetObjectId(5, 0)}'><span data-testid="snippet-dependent">Hero</span></div>`,
+    );
+    const origin = "http://localhost:3000";
+    const script = buildCanvasSenderBridgeScript(origin, [
+      {
+        slotId: 5,
+        name: "main",
+        label: "Main",
+        items: [{ relationshipId: 99, dependentId: 20 }],
+      },
+    ])!;
+    const { posted } = runBridge(previewDoc, script, origin);
+
+    (
+      previewDoc.querySelector(
+        '[data-testid="explicit-dependent"]',
+      ) as HTMLElement
+    ).dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(lastCanvasMessage(posted)).toMatchObject({
+      type: "canvas/select",
+      payload: { target: { kind: "slot", slotId: 5, relationshipId: 99 } },
+    });
+
+    (
+      previewDoc.querySelector(
+        '[data-testid="snippet-dependent"]',
+      ) as HTMLElement
+    ).dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(posted).toHaveLength(2);
+    expect(lastCanvasMessage(posted)).toMatchObject({
+      type: "canvas/select",
+      payload: { target: { kind: "slot", slotId: 5, relationshipId: 99 } },
+    });
+  });
+
+  it("removes all listeners on dispose, clears hover, and does not duplicate on reinstall", () => {
+    const previewDoc = createPreviewDoc(
+      `<div data-region-id="content"><span data-testid="hit">Body</span></div>`,
+    );
+    const origin = "http://localhost:3000";
+    const script = buildCanvasSenderBridgeScript(origin)!;
+    const harness = makeHarness(previewDoc, origin);
+    const hit = previewDoc.querySelector('[data-testid="hit"]') as HTMLElement;
+    hit.dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(harness.posted).toHaveLength(0);
+
+    harness.execute(script);
+    hit.dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(harness.posted).toHaveLength(1);
+
+    // Re-running on the same window installs a single active bridge
+    // (the previous handle is disposed first, so one post not two).
+    harness.execute(script);
+    hit.dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(harness.posted).toHaveLength(2);
+
+    // Hovering posts canvas/hover; disposing clears it with a null target so
+    // a replaced bridge cannot strand a host highlight.
+    hit.dispatchEvent(
+      new window.MouseEvent("mouseover", { bubbles: true, cancelable: true }),
+    );
+    expect(harness.posted).toHaveLength(3);
+    expect(lastCanvasMessage(harness.posted)).toMatchObject({
+      type: "canvas/hover",
+      payload: { target: { kind: "region", regionId: "content" } },
+    });
+
+    const handle = harness.frameWindow.__percCanvasSenderBridge as {
+      dispose: () => void;
+    };
+    expect(handle).toBeTruthy();
+    handle.dispose();
+    expect(harness.frameWindow.__percCanvasSenderBridge).toBeUndefined();
+    expect(harness.posted).toHaveLength(4);
+    expect(lastCanvasMessage(harness.posted)).toMatchObject({
+      type: "canvas/hover",
+      payload: { target: null },
+    });
+
+    hit.dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    hit.dispatchEvent(
+      new window.MouseEvent("mouseover", { bubbles: true, cancelable: true }),
+    );
+    expect(harness.posted).toHaveLength(4);
+  });
+
+  it("fails closed for cross-origin parents and mismatched host origins", () => {
+    const previewDoc = createPreviewDoc(`<div data-region-id="content"></div>`);
+    const origin = "http://localhost:3000";
+    const script = buildCanvasSenderBridgeScript(origin)!;
+    const hit = previewDoc.querySelector(
+      '[data-region-id="content"]',
+    ) as HTMLElement;
+
+    const postingSpy = vi.fn();
+    const crossOriginParent = {
+      get location(): { origin: string } {
+        throw new Error("SecurityError cross-origin");
+      },
+      get document(): unknown {
+        throw new Error("SecurityError cross-origin");
+      },
+      postMessage: postingSpy,
+    };
+    const crossOriginWindow: Record<string, unknown> = {
+      document: previewDoc,
+      parent: crossOriginParent,
+    };
+    const run = new Function("window", "document", script) as (
+      win: unknown,
+      doc: Document,
+    ) => void;
+    run(crossOriginWindow, previewDoc);
+    expect(crossOriginWindow.__percCanvasSenderBridge).toBeUndefined();
+    hit.dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(postingSpy).not.toHaveBeenCalled();
+
+    // Host origin differs from the configured target origin.
+    const otherHost = runBridge(previewDoc, script, "https://other.example");
+    expect(otherHost.frameWindow.__percCanvasSenderBridge).toBeUndefined();
+    hit.dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(otherHost.posted).toHaveLength(0);
+  });
+
+  it("injects the bridge script once into a same-origin document, failing closed otherwise", () => {
+    expect(injectCanvasSenderBridge(null, "http://localhost:3000")).toBe(false);
+    expect(injectCanvasSenderBridge(createPreviewDoc(""), "*")).toBe(false);
+    // Detached document has no live browsing context (no defaultView).
+    expect(
+      injectCanvasSenderBridge(
+        createPreviewDoc("<div></div>"),
+        "http://localhost:3000",
+      ),
+    ).toBe(false);
+
+    const appended: Array<{
+      attrs: Map<string, string>;
+      textContent: string;
+      setAttribute: (k: string, v: string) => void;
+      getAttribute: (k: string) => string | null;
+    }> = [];
+    const fakeDoc = {
+      defaultView: {
+        location: { origin: "https://host.example" },
+        parent: { document: {} },
+      },
+      querySelector: (selector: string) =>
+        selector.includes("script") && appended.length > 0 ? appended[0] : null,
+      createElement: () => {
+        const el = {
+          attrs: new Map<string, string>(),
+          textContent: "",
+          setAttribute(k: string, v: string) {
+            el.attrs.set(k, v);
+          },
+          getAttribute(k: string) {
+            return el.attrs.get(k) ?? null;
+          },
+        };
+        return el;
+      },
+      head: {
+        appendChild: (el: (typeof appended)[number]) => {
+          appended.push(el);
+        },
+      },
+    } as unknown as Document;
+
+    expect(injectCanvasSenderBridge(fakeDoc, "https://host.example")).toBe(true);
+    expect(appended).toHaveLength(1);
+    expect(appended[0].getAttribute("data-perc-canvas-sender-bridge")).toBe(
+      "https://host.example",
+    );
+    expect(appended[0].textContent).toContain(
+      '"targetOrigin":"https://host.example"',
+    );
+    // Idempotent: second injection sees the existing script marker.
+    expect(injectCanvasSenderBridge(fakeDoc, "https://host.example")).toBe(true);
+    expect(appended).toHaveLength(1);
+
+    const foreignDoc = {
+      defaultView: {
+        location: { origin: "https://foreign.example" },
+        parent: { document: {} },
+      },
+      querySelector: () => null,
+      createElement: () => {
+        throw new Error("must not create a script for a foreign frame");
+      },
+      head: { appendChild: () => undefined },
+    } as unknown as Document;
+    expect(
+      injectCanvasSenderBridge(foreignDoc, "https://host.example"),
+    ).toBe(false);
+  });
+});

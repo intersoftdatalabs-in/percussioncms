@@ -241,6 +241,7 @@ import {
   captureFocusRestorer,
   createCanvasMessage,
   handleRovingKeyDown,
+  injectCanvasSenderBridge,
   normalizeOrigin,
   postCanvasMessage,
   resolveViewportPreset,
@@ -331,7 +332,6 @@ import {
   persistOverlayEdits,
   readOverlayEdits,
   repaintFieldOverlay,
-  resolveCanvasSlotSelection,
   restoreOverlayValues,
   setPreviewOnly,
   type OverlayField,
@@ -1093,9 +1093,6 @@ export function AssemblyHost({
   /** Preview-Only (#8342): hides inline edit outlines/chrome in the preview. */
   const [previewOnly, setPreviewOnlyState] = useState(false);
   const previewOnlyRef = useRef(false);
-  /** Latest canvas for the preview-document click listener (attached once per doc). */
-  const canvasRef = useRef<SlotCanvas | null>(null);
-  canvasRef.current = canvas;
   const [dialog, setDialog] = useState<
     null | "add" | "create" | "change" | "sharedAsset"
   >(null);
@@ -2218,32 +2215,6 @@ export function AssemblyHost({
   );
 
   /**
-   * Direct-on-canvas slot selection (#8342): a click on a slot/snippet marker
-   * inside the preview iframe selects that slot (and snippet) in the host chip
-   * bar. Attached with the overlay paint like the rich-toolbar listeners, one
-   * marker per preview document; resolution reads the latest canvas via ref.
-   */
-  const attachCanvasSlotSelectionListeners = useCallback((doc: Document): void => {
-    const root = doc.documentElement;
-    if (root == null || root.getAttribute("data-aa-slot-listeners") === "true") {
-      return;
-    }
-    root.setAttribute("data-aa-slot-listeners", "true");
-    doc.addEventListener("click", (event: Event) => {
-      const selection = resolveCanvasSlotSelection(
-        event.target,
-        canvasRef.current?.slots ?? [],
-      );
-      if (selection == null) {
-        return;
-      }
-      setSelectedSlotId(selection.slotId);
-      setSelectedRelId(selection.relationshipId);
-      setSlotNotice(null);
-    });
-  }, []);
-
-  /**
    * Mirror inline preview edits into the unified session (T011): one input
    * listener per preview document, attached with the overlay paint like the
    * rich-toolbar listeners. The ref indirection keeps the once-attached
@@ -2286,7 +2257,6 @@ export function AssemblyHost({
     const painted = repaintFieldOverlay(doc, overlayFields, ownerId);
     setInlineFieldNames([...new Set(painted.hits.map((h) => h.name))]);
     attachRichToolbarListeners(doc);
-    attachCanvasSlotSelectionListeners(doc);
     attachAutosaveListeners(doc);
     // A repaint must not resurrect edit chrome while Preview Only is on (#8342).
     if (previewOnlyRef.current) {
@@ -2329,11 +2299,45 @@ export function AssemblyHost({
     ) {
       syncSessionDraftRef.current();
     }
-  }, [contentId, overlayFields, getPreviewDocument, schemaReady, attachRichToolbarListeners, attachCanvasSlotSelectionListeners, attachAutosaveListeners]);
+  }, [contentId, overlayFields, getPreviewDocument, schemaReady, attachRichToolbarListeners, attachAutosaveListeners]);
 
   useEffect(() => {
     paintFieldOverlay();
   }, [paintFieldOverlay, previewHref]);
+
+  // Inject the origin-checked preview canvas sender bridge (#9322) once the
+  // preview document has loaded and whenever the slot catalog changes, so
+  // classic psAaLabel-only slot markers resolve against loaded slot labels.
+  useEffect(() => {
+    if (
+      previewFrameLoadTick === 0 ||
+      canvasOrigin == null ||
+      previewHref == null
+    ) {
+      return;
+    }
+    const doc = getPreviewDocument(frameRef.current);
+    if (doc == null) return;
+    injectCanvasSenderBridge(
+      doc,
+      canvasOrigin,
+      (canvas?.slots ?? []).map((slot) => ({
+        slotId: slot.slotId,
+        name: slot.name,
+        label: slot.label,
+        items: slot.items.map((item) => ({
+          relationshipId: item.relationshipId,
+          dependentId: item.dependentId,
+        })),
+      })),
+    );
+  }, [
+    canvas,
+    canvasOrigin,
+    getPreviewDocument,
+    previewFrameLoadTick,
+    previewHref,
+  ]);
 
   useEffect(() => {
     markAssemblyFieldErrors(getPreviewDocument(frameRef.current), fieldErrors);
@@ -4476,35 +4480,57 @@ export function AssemblyHost({
     styleOverrideHistory,
   ]);
 
-  // Canvas -> host typed messages (#9069): exact-origin + iframe-source +
-  // schema validation through the shared visualCanvas protocol.
+  // Canvas -> host typed messages (#9322): exact-origin + iframe-source +
+  // schema validation through the shared visualCanvas protocol. The injected
+  // preview sender bridge posts canvas/select on click and canvas/hover on
+  // pointer move; targets are checked against the loaded canvas so a stale
+  // or unknown slot id never selects a slot the host does not know.
   useEffect(() => {
     if (canvasOrigin == null || typeof window === "undefined") return;
     const source = frameRef.current?.contentWindow;
     if (source == null) return;
+    const slots = canvas?.slots ?? [];
+    const knownSlot = (slotId: number): SlotCanvas["slots"][number] | null =>
+      slots.find((row) => row.slotId === slotId) ?? null;
     return subscribeCanvasMessages(window, {
       allowedOrigins: [canvasOrigin],
       expectedSource: source,
       onMessage: (message) => {
         if (message.type === "canvas/select") {
           const target = message.payload.target;
-          if (target?.kind === "slot") {
-            setSelectedSlotId(target.slotId);
-            setSelectedRelId(target.relationshipId ?? null);
-            setSlotNotice(null);
-          } else if (target == null) {
+          if (target == null) {
             setSelectedSlotId(null);
             setSelectedRelId(null);
+            return;
           }
+          if (target.kind !== "slot") {
+            return;
+          }
+          const slot = knownSlot(target.slotId);
+          if (slot == null) {
+            return;
+          }
+          const relationshipId =
+            target.relationshipId != null &&
+            slot.items.some(
+              (item) => item.relationshipId === target.relationshipId,
+            )
+              ? target.relationshipId
+              : null;
+          setSelectedSlotId(slot.slotId);
+          setSelectedRelId(relationshipId);
+          setSlotNotice(null);
           return;
         }
         if (message.type === "canvas/hover") {
           const target = message.payload.target;
-          setCanvasHoverSlotId(target?.kind === "slot" ? target.slotId : null);
+          const slot =
+            target?.kind === "slot" ? knownSlot(target.slotId) : null;
+          setCanvasHoverSlotId(slot?.slotId ?? null);
         }
       },
     });
-  }, [canvasOrigin, previewHref, previewReloadTick]);
+  }, [canvas, canvasOrigin, previewHref, previewReloadTick]);
 
   // Return focus to the compare opener after the overlay closes (#9069).
   useEffect(() => {
