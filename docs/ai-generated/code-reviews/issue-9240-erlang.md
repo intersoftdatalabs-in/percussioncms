@@ -37,3 +37,22 @@ Full review comments:
 
 - [P3] Localize the empty-target validation message — ~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-20261227T143140Z/WebUI/src/main/ts/admin/tools/AuthReadinessPanel.tsx:212-212
   Submitting a blank username displays this English literal even when the administrator selected another locale. Route the validation message through a TMX-backed `message()` key, consistent with the surrounding inspector chrome and the requirement in [WebUI/AGENTS.md:147](WebUI/AGENTS.md#L147).
+
+### Codex review (round 2)
+
+The patch leaves a partial-revocation failure mode and allows TOTP confirmation state to transfer between users during loading. The two focused Vitest files passed all 14 tests, but those scenarios are not covered.
+
+Full review comments:
+
+- [P2] Commit revocation and session invalidation atomically — ~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-20261227T143140Z/projects/sitemanage/src/main/java/com/percussion/apibridge/AuthReadinessAdaptor.java:363-368
+  If `incrementSessionVersion` fails after `revokePasskey` commits, the credential remains revoked but existing sessions remain valid. Retrying cannot finish invalidation because the initial lookup now rejects the revoked passkey. These DAO calls use separate transactions unless an outer transaction exists, and this adaptor supplies none. Wrap revocation, session-version increment, and enrollment-state updates in one transaction; the TOTP reset needs the same protection.
+
+- [P2] Prevent confirmations from transferring between inspected users — ~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-20261227T143140Z/WebUI/src/main/ts/admin/tools/AuthReadinessPanel.tsx:251-254
+  While Bob's inspection request is pending, Alice's previous factors and reset controls remain interactive. Clicking Alice's reset button during that interval sets `confirmResetTotp`; when Bob's response replaces the factors, that confirmation state survives and the confirmation button now resets Bob. Clear or disable the previous result while loading, or bind confirmation state to the target username so it cannot transfer between accounts.
+
+- [P3] Localize the empty-username validation message — ~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-20261227T143140Z/WebUI/src/main/ts/admin/tools/AuthReadinessPanel.tsx:241-241
+  Submitting an empty username displays an English literal regardless of the administrator's selected locale. Route this validation message through a TMX-backed `message()` key, as required by [WebUI/AGENTS.md:147](WebUI/AGENTS.md#L147).
+
+### Codex review (round 3)
+
+No actionable defects were identified in the changes relative to the supplied merge base. Both focused frontend test files passed, totaling 15 tests; backend builds and live-CMS verification were not run.
