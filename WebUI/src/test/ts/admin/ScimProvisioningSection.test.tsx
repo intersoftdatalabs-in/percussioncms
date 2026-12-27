@@ -181,6 +181,35 @@ describe("ScimProvisioningSection", () => {
     expect(api.generateScimToken).not.toHaveBeenCalled();
   });
 
+  it("rejects incomplete native number entries flagged badInput (#9239)", async () => {
+    render(<ScimProvisioningSection />);
+    const expiry = await screen.findByTestId("scim-expires-in-days");
+    const overlap = screen.getByTestId("scim-overlap-minutes");
+    // A native number input reports value="" with validity.badInput for inputs like "1e" or "-".
+    Object.defineProperty(expiry, "validity", {
+      value: { badInput: true },
+      configurable: true,
+    });
+    fireEvent.click(screen.getByTestId("scim-generate-token"));
+
+    expect(await screen.findByTestId("scim-error")).toBeDefined();
+    expect(api.generateScimToken).not.toHaveBeenCalled();
+
+    // Correcting the expiry clears badInput; an incomplete overlap is still rejected.
+    Object.defineProperty(expiry, "validity", {
+      value: { badInput: false },
+      configurable: true,
+    });
+    fireEvent.change(expiry, { target: { value: "30" } });
+    Object.defineProperty(overlap, "validity", {
+      value: { badInput: true },
+      configurable: true,
+    });
+    fireEvent.click(screen.getByTestId("scim-generate-token"));
+
+    expect(api.generateScimToken).not.toHaveBeenCalled();
+  });
+
   it("hides the previous-token block once its deadline has passed (#9239)", async () => {
     const past = new Date(Date.now() - 60 * 1000).toISOString();
     vi.mocked(api.fetchScimAdminConfig).mockResolvedValue(

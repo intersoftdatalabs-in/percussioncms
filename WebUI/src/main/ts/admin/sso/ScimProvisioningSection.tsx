@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import {
   fetchScimAdminConfig,
@@ -76,6 +76,11 @@ export const ScimProvisioningSection: React.FC = () => {
   const [freshToken, setFreshToken] = useState<string | null>(null);
   const [expiresInDaysDraft, setExpiresInDaysDraft] = useState<string>("");
   const [overlapMinutesDraft, setOverlapMinutesDraft] = useState<string>("");
+  // Native number inputs report badInput for incomplete entries such as "1e" or "-" while
+  // exposing an empty value; read the live validity at submit so an incomplete draft is never
+  // mistaken for blank (Codex review, #9239).
+  const expiresInputRef = useRef<HTMLInputElement | null>(null);
+  const overlapInputRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -145,6 +150,8 @@ export const ScimProvisioningSection: React.FC = () => {
     const expiresInDays = parseOptionalInt(expiresInDaysDraft);
     const overlapMinutes = parseOptionalInt(overlapMinutesDraft);
     const draftsInvalid =
+      expiresInputRef.current?.validity.badInput === true ||
+      overlapInputRef.current?.validity.badInput === true ||
       (expiresInDaysDraft.trim() !== "" &&
         (expiresInDays === undefined || expiresInDays < 1 || expiresInDays > 3650)) ||
       (overlapMinutesDraft.trim() !== "" &&
@@ -379,6 +386,7 @@ export const ScimProvisioningSection: React.FC = () => {
             <label>
               {message(ADMIN_MSG.SCIM_EXPIRES_IN_DAYS)}{" "}
               <input
+                ref={expiresInputRef}
                 type="number"
                 min="1"
                 data-testid="scim-expires-in-days"
@@ -389,6 +397,7 @@ export const ScimProvisioningSection: React.FC = () => {
             <label>
               {message(ADMIN_MSG.SCIM_OVERLAP_MINUTES)}{" "}
               <input
+                ref={overlapInputRef}
                 type="number"
                 min="0"
                 data-testid="scim-overlap-minutes"
