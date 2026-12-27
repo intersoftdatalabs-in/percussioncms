@@ -212,4 +212,46 @@ describe("PageStyleOverridesPanel (#9198 direct tests)", () => {
     // The author's CSS still previews without a theme.
     expect(doc).toContain(".hero { color: #123456; }");
   });
+
+  it("renders no undo/redo buttons until the host wires history handlers (#9244)", () => {
+    renderPanel();
+
+    expect(screen.queryByTestId("assembly-style-undo")).toBeNull();
+    expect(screen.queryByTestId("assembly-style-redo")).toBeNull();
+  });
+
+  it("renders Undo/Redo with disabled states and fires each handler once (#9244)", () => {
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+    renderPanel({ canUndo: false, canRedo: true, onUndo, onRedo });
+
+    const undo = screen.getByTestId("assembly-style-undo") as HTMLButtonElement;
+    const redo = screen.getByTestId("assembly-style-redo") as HTMLButtonElement;
+    expect(undo.disabled).toBe(true);
+    expect(redo.disabled).toBe(false);
+    expect(undo.getAttribute("aria-label")).toMatch(/^Undo/);
+    expect(redo.getAttribute("aria-label")).toMatch(/^Redo/);
+
+    fireEvent.click(undo);
+    fireEvent.click(redo);
+    expect(onUndo).not.toHaveBeenCalled();
+    expect(onRedo).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables Undo/Redo while saving even when the history stacks allow them (#9244)", () => {
+    renderPanel({
+      saving: true,
+      canUndo: true,
+      canRedo: true,
+      onUndo: vi.fn(),
+      onRedo: vi.fn(),
+    });
+
+    expect(
+      (screen.getByTestId("assembly-style-undo") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("assembly-style-redo") as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
 });

@@ -264,4 +264,15 @@ export const ASSEMBLY_MSG = {
   ASSET_BINARY_LOCKED: "perc.ui.assembly@This asset is checked out to {0}.",
   ASSET_BINARY_SHARED_CONTINUE: "perc.ui.assembly@Upload to shared asset",
   ASSET_BINARY_RESOLVE_FAILED: "perc.ui.assembly@Could not load this widget asset.",
+  /**
+   * Page Layout/Style override undo/redo aria labels (#9244). Visible
+   * Undo/Redo button text and the Desktop/Tablet/Mobile/Custom viewport
+   * labels reuse the cataloged design keys ({@code perc.ui.design.modern@Undo},
+   * {@code @Redo}, {@code @Preview viewport}, {@code @Desktop}, …) — full
+   * ship-matrix translations already — so this slice adds only the two
+   * override-specific aria strings, with full 21-locale TMX segments.
+   * The aria text starts with the visible label (label-content-name).
+   */
+  OVERRIDE_UNDO_ARIA: "perc.ui.assembly@Undo last page override change",
+  OVERRIDE_REDO_ARIA: "perc.ui.assembly@Redo page override change",
 };

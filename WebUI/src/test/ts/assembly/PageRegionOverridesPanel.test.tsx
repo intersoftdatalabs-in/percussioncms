@@ -548,4 +548,42 @@ describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
     });
     expect(onDropSharedAsset).not.toHaveBeenCalled();
   });
+
+  it("renders no undo/redo buttons until the host wires history handlers (#9244)", () => {
+    renderPanel();
+
+    expect(screen.queryByTestId("assembly-layout-override-undo")).toBeNull();
+    expect(screen.queryByTestId("assembly-layout-override-redo")).toBeNull();
+  });
+
+  it("renders Undo/Redo with disabled states and fires each handler once (#9244)", () => {
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+    renderPanel({ canUndo: true, canRedo: false, onUndo, onRedo });
+
+    const undo = button("assembly-layout-override-undo");
+    const redo = button("assembly-layout-override-redo");
+    expect(undo.disabled).toBe(false);
+    expect(redo.disabled).toBe(true);
+    expect(undo.getAttribute("aria-label")).toMatch(/^Undo/);
+    expect(redo.getAttribute("aria-label")).toMatch(/^Redo/);
+
+    fireEvent.click(undo);
+    fireEvent.click(redo);
+    expect(onUndo).toHaveBeenCalledTimes(1);
+    expect(onRedo).not.toHaveBeenCalled();
+  });
+
+  it("disables Undo/Redo while saving even when the history stacks allow them (#9244)", () => {
+    renderPanel({
+      saving: true,
+      canUndo: true,
+      canRedo: true,
+      onUndo: vi.fn(),
+      onRedo: vi.fn(),
+    });
+
+    expect(button("assembly-layout-override-undo").disabled).toBe(true);
+    expect(button("assembly-layout-override-redo").disabled).toBe(true);
+  });
 });

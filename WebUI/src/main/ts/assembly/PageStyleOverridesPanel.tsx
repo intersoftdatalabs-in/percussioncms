@@ -35,6 +35,7 @@ import { PageTemplateStylePreviewPanel } from "../design/PageTemplateStylePrevie
 import type { TemplatePreviewRegionInput } from "../design/pageTemplateStylePreview";
 import type { TemplatePreviewViewportId } from "../design/pageTemplateStylePreview";
 import { message } from "../i18n/message";
+import { DESIGN_MSG } from "../design/messages";
 import styles from "./AssemblyHost.module.css";
 import { ASSEMBLY_MSG } from "./messages";
 
@@ -53,6 +54,15 @@ export interface PageStyleOverridesPanelProps {
   noticeRole: "status" | "alert";
   onSave: () => void;
   onDiscard: () => void;
+  /**
+   * Bounded Style override undo/redo (#9244). Optional so panel-only
+   * callers/tests render no history buttons; AssemblyHost wires them to
+   * its style history stack with proper disabled states.
+   */
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }
 
 export function PageStyleOverridesPanel({
@@ -68,6 +78,10 @@ export function PageStyleOverridesPanel({
   noticeRole,
   onSave,
   onDiscard,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
 }: PageStyleOverridesPanelProps): React.ReactElement {
   const [viewport, setViewport] = useState<TemplatePreviewViewportId>("desktop");
   const [customWidth, setCustomWidth] = useState("");
@@ -107,6 +121,30 @@ export function PageStyleOverridesPanel({
               onChange={(event) => onCssChange(event.target.value)}
             />
             <div className={styles.overrideActions}>
+              {onUndo ? (
+                <button
+                  type="button"
+                  className={styles.slotBtn}
+                  data-testid="assembly-style-undo"
+                  aria-label={message(ASSEMBLY_MSG.OVERRIDE_UNDO_ARIA)}
+                  disabled={saving || !canUndo}
+                  onClick={onUndo}
+                >
+                  {DESIGN_MSG.LAYOUT_UNDO}
+                </button>
+              ) : null}
+              {onRedo ? (
+                <button
+                  type="button"
+                  className={styles.slotBtn}
+                  data-testid="assembly-style-redo"
+                  aria-label={message(ASSEMBLY_MSG.OVERRIDE_REDO_ARIA)}
+                  disabled={saving || !canRedo}
+                  onClick={onRedo}
+                >
+                  {DESIGN_MSG.LAYOUT_REDO}
+                </button>
+              ) : null}
               <button
                 type="button"
                 className={styles.slotBtn}

@@ -41,6 +41,7 @@ import {
   type SharedAssetDragPayload,
 } from "../contentBrowser/sharedAssetDrag";
 import { message } from "../i18n/message";
+import { DESIGN_MSG } from "../design/messages";
 import styles from "./AssemblyHost.module.css";
 import { ASSEMBLY_MSG } from "./messages";
 import {
@@ -69,6 +70,15 @@ export interface PageRegionOverridesPanelProps {
   onAdd: (regionName: string, option: LayoutWidgetOption) => void;
   onSave: () => void;
   onDiscard: () => void;
+  /**
+   * Bounded Layout override undo/redo (#9244). Optional so panel-only
+   * callers/tests render no history buttons; AssemblyHost wires them to
+   * its layout history stack with proper disabled states.
+   */
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
   /**
    * Widget asset scope actions (spec 998 T019 / #8969). All optional:
    * badges always render from wire scope, but promote/detach/usage
@@ -151,6 +161,10 @@ export function PageRegionOverridesPanel({
   onAdd,
   onSave,
   onDiscard,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
   onPromoteWidgetAsset,
   onDetachWidgetAsset,
   onLoadWidgetAssetUsage,
@@ -582,6 +596,30 @@ export function PageRegionOverridesPanel({
             );
           })}
           <div className={styles.overrideActions}>
+            {onUndo ? (
+              <button
+                type="button"
+                className={styles.slotBtn}
+                data-testid="assembly-layout-override-undo"
+                aria-label={message(ASSEMBLY_MSG.OVERRIDE_UNDO_ARIA)}
+                disabled={saving || !canUndo}
+                onClick={onUndo}
+              >
+                {DESIGN_MSG.LAYOUT_UNDO}
+              </button>
+            ) : null}
+            {onRedo ? (
+              <button
+                type="button"
+                className={styles.slotBtn}
+                data-testid="assembly-layout-override-redo"
+                aria-label={message(ASSEMBLY_MSG.OVERRIDE_REDO_ARIA)}
+                disabled={saving || !canRedo}
+                onClick={onRedo}
+              >
+                {DESIGN_MSG.LAYOUT_REDO}
+              </button>
+            ) : null}
             <button
               type="button"
               className={styles.slotBtn}
