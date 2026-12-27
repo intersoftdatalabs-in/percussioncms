@@ -1095,7 +1095,11 @@ class ConfigurationCatalogSystemConfigReadOnlyDomainsTest {
             "auth.rateLimit.passwordResetPerIpPerHour",
             "perc.ds.9.pwd.encrypted",
             "auth.mail.host",
-            "allowedOrigins")) {
+            "allowedOrigins",
+            // Tomcat CredentialHandler mechanism children (#9271) stay visible despite
+            // containing "credential" (#9314 marker parity).
+            "dts.tomcat.server.service.engine.realm.realm.credentialHandler.algorithm",
+            "dts.tomcat.server.service.engine.realm.realm.credentialHandler.className")) {
       assertFalse(ConfigurationCatalog.isSecretKey(key), key);
     }
   }

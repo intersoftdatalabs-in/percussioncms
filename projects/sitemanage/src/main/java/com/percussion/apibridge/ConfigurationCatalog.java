@@ -74,12 +74,15 @@ final class ConfigurationCatalog {
    * rather than a credential value, and the TTL/lifetime/rate-limit exemptions keep keys such
    * as {@code auth.token.passwordResetTtlMinutes} readable despite the {@code token} marker
    * (#9314). A trailing {@code .encrypted} flag segment ({@code perc.ds.<n>.pwd.encrypted}) is
-   * likewise a visibility flag, not a credential value, so it stays readable.
+   * likewise a visibility flag, not a credential value, so it stays readable. Tomcat
+   * {@code CredentialHandler} {@code className}/{@code algorithm} children (#9271) name the
+   * handler mechanism, not a credential value, so they stay readable despite containing
+   * {@code credential} (#9314 marker parity).
    */
   private static final Pattern NON_SECRET_KEY_MARKER =
       Pattern.compile(
           "(?i)(minlength|maxlength|ttl|expire|expiry|policy|history|complexity|age|attempts|ratelimit"
-              + "|allow[-_]?credentials?|[._-]?encrypted$)");
+              + "|allow[-_]?credentials?|[._-]?encrypted$|credentialhandler\\.(algorithm|classname)$)");
 
   /**
    * Catalog definition row. {@code defaultValue} is the shipped default (may be null).
