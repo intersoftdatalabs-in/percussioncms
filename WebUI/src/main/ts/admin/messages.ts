@@ -170,6 +170,10 @@ export const ADMIN_MSG = {
   AUDIT_FILTER_ALL: "perc.ui.admin.auditlog@All",
   AUDIT_APPLY_FILTERS: "perc.ui.admin.auditlog@Apply filters",
   AUDIT_RESET_FILTERS: "perc.ui.admin.auditlog@Reset",
+  /** Quick filter presets for SSO/SCIM audit modules (#9238). */
+  AUDIT_PRESETS_LABEL: "perc.ui.admin.auditlog@Quick filters",
+  AUDIT_PRESET_SSO: "perc.ui.admin.auditlog@SSO events",
+  AUDIT_PRESET_SCIM: "perc.ui.admin.auditlog@SCIM events",
   AUDIT_PAGE_SIZE: "perc.ui.admin.auditlog@Page size",
   AUDIT_PREV: "perc.ui.admin.auditlog@Previous",
   AUDIT_NEXT: "perc.ui.admin.auditlog@Next",

@@ -18,6 +18,8 @@ import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  applyAuditLogPreset,
+  AUDIT_LOG_PRESETS,
   auditCellText,
   formatAuditPageSummary,
   formatEventTime,
@@ -359,6 +361,70 @@ describe("SecurityAuditLogViewer", () => {
     expect(args).not.toHaveProperty("offset");
     expect(args).not.toHaveProperty("limit");
     expect(auditApi.downloadAuditLogExport).toHaveBeenCalled();
+  });
+
+  it("SSO/SCIM presets set the module filter and apply immediately (#9238)", async () => {
+    vi.mocked(auditApi.queryAuditLogEntries).mockResolvedValue({
+      entries: [],
+      total: 0,
+      offset: 0,
+      limit: 50,
+    });
+
+    render(<SecurityAuditLogViewer />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("audit-preset-sso")).toBeDefined();
+    });
+    expect(screen.getByTestId("audit-preset-scim")).toBeDefined();
+    expect(AUDIT_LOG_PRESETS.map((preset) => preset.module)).toEqual([
+      "SSO",
+      "SCIM",
+    ]);
+
+    // A stale event-type draft from another module must not survive a preset click.
+    fireEvent.change(screen.getByTestId("audit-filter-event-type"), {
+      target: { value: "LOGIN" },
+    });
+    fireEvent.click(screen.getByTestId("audit-preset-sso"));
+
+    await waitFor(() => {
+      const calls = vi.mocked(auditApi.queryAuditLogEntries).mock.calls;
+      const last = calls[calls.length - 1]?.[0];
+      expect(last?.module).toBe("SSO");
+      expect(last?.eventType).toBeFalsy();
+    });
+    expect(
+      (screen.getByTestId("audit-filter-module") as HTMLInputElement).value,
+    ).toBe("SSO");
+
+    fireEvent.click(screen.getByTestId("audit-preset-scim"));
+
+    await waitFor(() => {
+      const calls = vi.mocked(auditApi.queryAuditLogEntries).mock.calls;
+      const last = calls[calls.length - 1]?.[0];
+      expect(last?.module).toBe("SCIM");
+    });
+    expect(
+      (screen.getByTestId("audit-filter-module") as HTMLInputElement).value,
+    ).toBe("SCIM");
+  });
+
+  it("applyAuditLogPreset keeps other draft fields (#9238)", () => {
+    const draft = {
+      fromLocal: "2026-01-01T00:00",
+      toLocal: "",
+      module: "AUTH",
+      eventType: "LOGIN",
+      outcome: "SUCCESS",
+      actor: "Admin",
+    };
+    const next = applyAuditLogPreset(draft, "sso");
+    expect(next.module).toBe("SSO");
+    expect(next.eventType).toBe("");
+    expect(next.actor).toBe("Admin");
+    expect(next.outcome).toBe("SUCCESS");
+    expect(next.fromLocal).toBe("2026-01-01T00:00");
   });
 
   it("export 403 surfaces a permission error without download (#8208)", async () => {

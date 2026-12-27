@@ -24,6 +24,8 @@ import com.percussion.rest.sso.SsoIdpConfigTestResult;
 import com.percussion.rest.sso.SsoJwksDiagnostics;
 import com.percussion.rest.sso.SsoLoginPolicy;
 import com.percussion.rest.sso.SsoProviderType;
+import com.intsof.percussioncms.auditlog.codes.SsoAuditErrorCodes;
+import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.security.PSEncryptor;
 import com.percussion.security.PSEncryptionException;
@@ -393,6 +395,35 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
 
     registry.put(key, candidate);
     writeRegistry(registry);
+    // Structured audit (#9238): redacted summary only — the supplied secret itself never
+    // reaches the audit log; only whether a new secret was supplied is recorded.
+    boolean secretChanged =
+        oidc
+            ? StringUtils.isNotBlank(body.getClientSecret())
+            : StringUtils.isNotBlank(body.getSigningPrivateKey());
+    String detail =
+        "type="
+            + candidate.type()
+            + " enabled="
+            + candidate.enabled()
+            + " policy="
+            + candidate.policy()
+            + " breakGlass="
+            + candidate.breakGlassLocalAdminEnabled()
+            + " jit="
+            + candidate.jitProvisioningEnabled()
+            + " secretChanged="
+            + secretChanged;
+    auditSso(
+        existing == null ? SsoAuditErrorCodes.CONFIG_CREATED : SsoAuditErrorCodes.CONFIG_UPDATED,
+        key,
+        detail);
+    if (existing != null && secretChanged) {
+      auditSso(
+          SsoAuditErrorCodes.SECRET_ROTATED,
+          key,
+          "protocol=" + candidate.type() + " secretChanged=true");
+    }
     return toWire(key, candidate);
   }
 
@@ -549,10 +580,12 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       // Remove before writing: an unknown id leaves the registry file untouched (404, fail
       // closed) instead of rewriting it. Inside registryLock so a concurrent save cannot be
       // undone by a stale snapshot (Codex P2, #8978).
-      if (registry.remove(key) == null) {
+      StoredIdp removed = registry.remove(key);
+      if (removed == null) {
         throw new WebApplicationException(PROVIDER_NOT_FOUND, Response.Status.NOT_FOUND);
       }
       writeRegistry(registry);
+      auditSso(SsoAuditErrorCodes.CONFIG_DELETED, key, "type=" + removed.type());
     }
   }
 
@@ -946,6 +979,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             existing.claimRoleMappings());
     registry.put(key, candidate);
     writeRegistry(registry);
+    // Structured audit (#9238): certificate count only — never certificate material itself.
+    auditSso(
+        SsoAuditErrorCodes.CONFIG_UPDATED,
+        key,
+        "source=saml-metadata certificates=" + certificates.size());
     return toWire(key, candidate);
   }
 
@@ -1728,6 +1766,35 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     } catch (PSDataServiceException e) {
       log.debug("Unable to resolve current user for Admin check: {}", e.getMessage());
       return false;
+    }
+  }
+
+  /** Current CMS user name for audit attribution; {@code "unknown"} when unavailable (#9238). */
+  private String resolveActor() {
+    if (userService == null) {
+      return "unknown";
+    }
+    try {
+      PSCurrentUser current = userService.getCurrentUser();
+      if (current != null && StringUtils.isNotBlank(current.getName())) {
+        return current.getName().trim();
+      }
+    } catch (Exception e) {
+      log.debug("Unable to resolve current user for SSO audit: {}", e.getMessage());
+    }
+    return "unknown";
+  }
+
+  /**
+   * Emits a structured SSO audit event (#9238). Failures are swallowed (debug-logged) so an audit
+   * sink problem never fails the configuration mutation itself — the same posture as {@code
+   * AuthReadinessAdaptor} mail-test audit.
+   */
+  private void auditSso(SsoAuditErrorCodes code, String target, String detail) {
+    try {
+      PSSystemAuditLogger.ssoEvent(code, resolveActor(), target, detail);
+    } catch (RuntimeException e) {
+      log.debug("SSO audit emission skipped for {}: {}", code, e.getMessage());
     }
   }
 

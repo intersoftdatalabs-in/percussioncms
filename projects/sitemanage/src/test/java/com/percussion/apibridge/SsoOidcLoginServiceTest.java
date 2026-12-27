@@ -33,6 +33,9 @@ import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jose.util.Base64URL;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.intsof.percussioncms.auditlog.AuditRecord;
+import com.intsof.percussioncms.auditlog.DefaultAuditLogService;
+import com.intsof.percussioncms.auditlog.spi.ConcurrentMemoryAuditLogRepository;
 import com.percussion.rest.sso.ClaimRoleMapping;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
@@ -128,6 +131,25 @@ class SsoOidcLoginServiceTest {
     if (idp != null) {
       idp.close();
     }
+  }
+
+  private ConcurrentMemoryAuditLogRepository auditRepo;
+
+  @BeforeEach
+  void setUpAuditCapture() {
+    auditRepo = new ConcurrentMemoryAuditLogRepository();
+    DefaultAuditLogService.Holder.set(DefaultAuditLogService.create(auditRepo));
+  }
+
+  @AfterEach
+  void resetAuditHolder() {
+    DefaultAuditLogService.Holder.resetToDefault();
+  }
+
+  private List<AuditRecord> recordsWithCode(String qualifiedCode) {
+    return auditRepo.findAll().stream()
+        .filter(r -> qualifiedCode.equals(r.code().qualifiedCode()))
+        .toList();
   }
 
   // ------------------------------------------------------------------ helpers
@@ -473,6 +495,48 @@ class SsoOidcLoginServiceTest {
     assertEquals("oidc-admin", result.userName());
     assertEquals(List.of("Admin", "Editor"), result.roles());
     assertEquals(Set.of("Admin", "Editor"), directory.roles.get("oidc-admin"));
+  }
+
+  @Test
+  void jitProvisioningEmitsSsoAuditEventWithoutSecrets() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    service.completeLogin("corp", "good-code-1", start.state());
+
+    List<AuditRecord> jit = recordsWithCode("SSO-2007");
+    assertEquals(1, jit.size());
+    assertEquals("oidc-editor", jit.get(0).actor().orElseThrow());
+    assertEquals("oidc-editor", jit.get(0).target().orElseThrow());
+    String detail = jit.get(0).attributes().get("detail");
+    assertTrue(detail.contains("provider=corp"));
+    assertTrue(detail.contains("source=oidc"));
+    assertTrue(detail.contains("Editor"));
+    for (AuditRecord record : auditRepo.findAll()) {
+      String text = record.formattedLine() + record.logMessage() + record.attributes();
+      assertFalse(text.contains(CLIENT_SECRET), "client secret must never be audited");
+      assertFalse(text.contains("good-code-1"), "authorization code must never be audited");
+    }
+  }
+
+  @Test
+  void claimDrivenRoleSyncEmitsSsoAuditEvent() throws Exception {
+    directory.roles.put("oidc-admin", new LinkedHashSet<>(List.of("Admin")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", "oidc-admin");
+    saveProvider("corp", oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    service.completeLogin("corp", "good-code-1", start.state());
+
+    List<AuditRecord> synced = recordsWithCode("SSO-2008");
+    assertEquals(1, synced.size());
+    assertEquals("oidc-admin", synced.get(0).target().orElseThrow());
+    String detail = synced.get(0).attributes().get("detail");
+    assertTrue(detail.contains("source=oidc"));
+    assertTrue(detail.contains("added=[Editor]"), detail);
+    assertTrue(detail.contains("removed=[]"), detail);
+    assertTrue(recordsWithCode("SSO-2007").isEmpty(), "pre-provisioned user is not JIT");
   }
 
   @Test

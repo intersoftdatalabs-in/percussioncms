@@ -16,6 +16,8 @@
 
 package com.percussion.apibridge;
 
+import com.intsof.percussioncms.auditlog.codes.SsoAuditErrorCodes;
+import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.PSSsoLinkedIdentity;
 import com.percussion.system.utils.PSSiteManageBean;
@@ -145,6 +147,12 @@ public class SsoAccountLinkService implements IPSSsoAccountLinkService {
           new PSSsoLinkedIdentity(provider, type, subj, user, System.currentTimeMillis());
       links.add(created);
       writeLinks(links);
+      // Structured audit (#9238): the raw subject is account-identifying data, so only a
+      // short SHA-256 digest prefix is recorded for correlation.
+      auditSso(
+          SsoAuditErrorCodes.ACCOUNT_LINKED,
+          user,
+          "provider=" + provider + " type=" + type + " subjectDigest=" + subjectDigest(subj));
       return created;
     }
   }
@@ -171,6 +179,10 @@ public class SsoAccountLinkService implements IPSSsoAccountLinkService {
       }
       if (removed) {
         writeLinks(links);
+        auditSso(
+            SsoAuditErrorCodes.ACCOUNT_UNLINKED,
+            user,
+            "provider=" + provider + " subjectDigest=" + subjectDigest(subj));
       }
       return removed;
     }
@@ -223,6 +235,32 @@ public class SsoAccountLinkService implements IPSSsoAccountLinkService {
       throw new IllegalArgumentException("Invalid CMS user name");
     }
     return value;
+  }
+
+  /**
+   * Emits a structured SSO account-link audit event (#9238) attributed to the CMS account owner.
+   * Failures are swallowed (debug-logged) so audit problems never fail the link mutation.
+   */
+  private static void auditSso(SsoAuditErrorCodes code, String userName, String detail) {
+    try {
+      PSSystemAuditLogger.ssoEvent(code, userName, userName, detail);
+    } catch (RuntimeException e) {
+      log.debug("SSO account-link audit emission skipped for {}: {}", code, e.getMessage());
+    }
+  }
+
+  /** First 12 hex chars of the subject SHA-256 — correlatable without recording the subject. */
+  static String subjectDigest(String subject) {
+    try {
+      byte[] hash = MessageDigest.getInstance("SHA-256").digest(subject.getBytes(StandardCharsets.UTF_8));
+      StringBuilder out = new StringBuilder(12);
+      for (int i = 0; i < 6; i++) {
+        out.append(String.format(Locale.ROOT, "%02x", hash[i]));
+      }
+      return out.toString();
+    } catch (java.security.NoSuchAlgorithmException e) {
+      return "unavailable";
+    }
   }
 
   static boolean constantTimeEquals(String left, String right) {
