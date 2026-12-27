@@ -3125,13 +3125,14 @@ public class PSDeveloperMessagesTmxParityTest {
 
     List<String> scope = resolveBatch5Scope8933(segsByTuid.keySet());
     assertTrue(
-        scope.size() >= 437,
-        "Expected at least 437 M-Q Developer keys (372 missing-all + 65 already complete), got "
+        scope.size() >= 438,
+        "Expected at least 438 M-Q Developer keys (373 missing-all + 65 already complete), got "
             + scope.size());
     assertEquals(
-        372,
+        373,
         resolveBatch5BackfilledScope8933(segsByTuid.keySet()).size(),
-        "Expected exactly 372 Batch 5 M-Q backfilled keys (437 M-Q scope minus 65 pre-existing)");
+        "Expected exactly 373 Batch 5 M-Q backfilled keys (438 M-Q scope minus 65 pre-existing;"
+            + " 372 from #8933 plus Parent category added complete by #9304)");
 
     List<String> gaps = new ArrayList<>();
     for (String tuid : scope) {

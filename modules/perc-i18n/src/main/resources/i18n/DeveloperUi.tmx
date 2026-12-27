@@ -66832,5 +66832,29 @@
     <tu tuid="perc.ui.developer@Catalog...">
       <tuv xml:lang="en-us"><seg>Catalog...</seg></tuv>
     <tuv xml:lang="de"><seg>Katalog...</seg></tuv><tuv xml:lang="ar"><seg>كتالوج...</seg></tuv><tuv xml:lang="bn"><seg>ক্যাটালগ...</seg></tuv><tuv xml:lang="es"><seg>Catalogar...</seg></tuv><tuv xml:lang="fr"><seg>Catalogue...</seg></tuv><tuv xml:lang="he"><seg>קָטָלוֹג...</seg></tuv><tuv xml:lang="hi"><seg>कैटलॉग...</seg></tuv><tuv xml:lang="it"><seg>Catalogare...</seg></tuv><tuv xml:lang="ja-jp"><seg>カタログ...</seg></tuv><tuv xml:lang="nb"><seg>Katalog...</seg></tuv><tuv xml:lang="nl"><seg>Catalogus...</seg></tuv><tuv xml:lang="pl"><seg>Katalog...</seg></tuv><tuv xml:lang="pt"><seg>Catálogo...</seg></tuv><tuv xml:lang="ru"><seg>Каталог...</seg></tuv><tuv xml:lang="sv"><seg>Katalog...</seg></tuv><tuv xml:lang="te"><seg>కేటలాగ్...</seg></tuv><tuv xml:lang="tr"><seg>Katalog...</seg></tuv><tuv xml:lang="uk"><seg>Каталог...</seg></tuv><tuv xml:lang="zh-cn"><seg>目录...</seg></tuv><tuv xml:lang="zh-tw"><seg>目錄...</seg></tuv><tuv xml:lang="lou"><seg>Catalog...</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Parent category">
+      <tuv xml:lang="en-us"><seg>Parent category</seg></tuv>
+      <tuv xml:lang="ar"><seg>الفئة الأصلية</seg></tuv>
+      <tuv xml:lang="bn"><seg>মূল শ্রেণি</seg></tuv>
+      <tuv xml:lang="de"><seg>Übergeordnete Kategorie</seg></tuv>
+      <tuv xml:lang="es"><seg>Categoría padre</seg></tuv>
+      <tuv xml:lang="fr"><seg>Catégorie parente</seg></tuv>
+      <tuv xml:lang="he"><seg>קטגוריית אב</seg></tuv>
+      <tuv xml:lang="hi"><seg>मूल वर्ग</seg></tuv>
+      <tuv xml:lang="it"><seg>Categoria padre</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>親カテゴリ</seg></tuv>
+      <tuv xml:lang="lou"><seg>Katégori paran</seg></tuv>
+      <tuv xml:lang="nb"><seg>Overordnet kategori</seg></tuv>
+      <tuv xml:lang="nl"><seg>Bovenliggende categorie</seg></tuv>
+      <tuv xml:lang="pl"><seg>Kategoria nadrzędna</seg></tuv>
+      <tuv xml:lang="pt"><seg>Categoria pai</seg></tuv>
+      <tuv xml:lang="ru"><seg>Родительская категория</seg></tuv>
+      <tuv xml:lang="sv"><seg>Överordnad kategori</seg></tuv>
+      <tuv xml:lang="te"><seg>పేరెంట్ వర్గం</seg></tuv>
+      <tuv xml:lang="tr"><seg>Üst kategori</seg></tuv>
+      <tuv xml:lang="uk"><seg>Батьківська категорія</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>父级类别</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>父層類別</seg></tuv>
+    </tu>
   </body>
 </tmx>

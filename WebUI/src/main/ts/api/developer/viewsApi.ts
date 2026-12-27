@@ -33,11 +33,21 @@ export { resolveViewObjectGuid };
  * Writable identity fields for POST/PUT /services/views. Name is the catalog
  * key (not renamed on PUT). Field criteria are included on PUT when the SPA
  * saves the criterion list (omitted fields leave existing criteria unchanged).
- * Custom URL writes send {@code url} + {@code customView} instead of fields.
+ * {@code parentCategory} (1–4) sets the Content Explorer tree placement;
+ * omitted leaves the stored/default category unchanged. Custom URL writes send
+ * {@code url} + {@code customView} instead of fields.
  */
 export type ViewWriteBody = Pick<
   ViewDef,
-  "name" | "label" | "description" | "type" | "displayFormatId" | "fields" | "url" | "customView"
+  | "name"
+  | "label"
+  | "description"
+  | "type"
+  | "displayFormatId"
+  | "parentCategory"
+  | "fields"
+  | "url"
+  | "customView"
 > & {
   /** FTS / folder-scope options; omit to leave stored values unchanged. */
   searchEngineType?: ViewDef["searchEngineType"];
@@ -65,6 +75,40 @@ export const VIEW_NAME_MAX = 128;
 
 /** {@code PSSearch.CUSTOMURL_LENGTH} — custom URL max. */
 export const VIEW_URL_MAX = 255;
+
+/**
+ * Content Explorer placement values ({@code PSSearch.ParentCategory}, UI-07 /
+ * workbench-functional-inventory §8.6): 1 My Content, 2 Community Content,
+ * 3 All Content, 4 Other Content.
+ */
+export const VIEW_PARENT_CATEGORY_VALUES = [1, 2, 3, 4] as const;
+
+export type ViewParentCategoryValue = (typeof VIEW_PARENT_CATEGORY_VALUES)[number];
+
+/** Legacy default placement when a view has no explicit parent category. */
+export const VIEW_PARENT_CATEGORY_DEFAULT: ViewParentCategoryValue = 1;
+
+/**
+ * Coerce a wire/select {@code parentCategory} (number or numeric string) to 1–4.
+ * Returns {@code null} when absent or invalid so callers keep the default.
+ */
+export function parseViewParentCategory(raw: unknown): ViewParentCategoryValue | null {
+  if (typeof raw === "number" && Number.isInteger(raw)) {
+    return raw === 1 || raw === 2 || raw === 3 || raw === 4 ? raw : null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (/^[1-4]$/.test(trimmed)) {
+      return Number(trimmed) as ViewParentCategoryValue;
+    }
+  }
+  return null;
+}
+
+/** True when {@code raw} is a valid Content Explorer parent category (1–4). */
+export function isValidViewParentCategory(raw: unknown): raw is ViewParentCategoryValue {
+  return parseViewParentCategory(raw) != null;
+}
 
 /** Seed / DCE internal name for the operator Inbox view. */
 export const INBOX_VIEW_NAME = "Inbox";

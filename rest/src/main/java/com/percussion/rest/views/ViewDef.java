@@ -24,6 +24,11 @@ public class ViewDef {
   private String type;
   private String displayFormatId;
   private String url;
+  /**
+   * Content Explorer placement ({@code PSSearch.ParentCategory}): 1 My Content (default), 2
+   * Community Content, 3 All Content, 4 Other Content. Optional on create/save — {@code 0} or
+   * omitted leaves the stored/default category unchanged; any other value outside 1–4 is 400.
+   */
   private int parentCategory;
   private int maximumResultSize;
   private boolean standardView;

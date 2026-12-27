@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -124,6 +125,53 @@ class ViewAdaptorWriteTest {
     verify(view).setDisplayName("My View");
     verify(view).setDescription("created via REST");
     verify(view).setDisplayFormatId("1");
+  }
+
+  @Test
+  void create_appliesParentCategory() throws Exception {
+    PSSearch view = stubView("MyView", false);
+    when(view.getParentCategory()).thenReturn(2);
+    when(designWs.createViews(eq(List.of("MyView")), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(view));
+    stubCatalogVisibleAfterSave(view);
+
+    ViewDef body = new ViewDef();
+    body.setName("MyView");
+    body.setParentCategory(2);
+
+    ViewDef out = adaptor.createView(body);
+
+    assertEquals(2, out.getParentCategory());
+    verify(view).setParentCategory(2);
+  }
+
+  @Test
+  void create_omittedParentCategory_leavesDefault() throws Exception {
+    PSSearch view = stubView("MyView", false);
+    when(designWs.createViews(eq(List.of("MyView")), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(view));
+    stubCatalogVisibleAfterSave(view);
+
+    ViewDef body = new ViewDef();
+    body.setName("MyView");
+
+    adaptor.createView(body);
+
+    verify(view, never()).setParentCategory(anyInt());
+  }
+
+  @Test
+  void create_invalidParentCategory_is400BeforeCreate() {
+    ViewDef body = new ViewDef();
+    body.setName("MyView");
+    body.setParentCategory(5);
+
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.createView(body));
+
+    assertTrue(ex.getMessage().contains("parentCategory"), ex.getMessage());
+    verify(designWs, never()).createViews(anyList(), any(), any());
+    verify(designWs, never()).saveViews(anyList(), anyBoolean(), any(), any());
   }
 
   @Test
@@ -326,6 +374,46 @@ class ViewAdaptorWriteTest {
     verify(designWs).saveViews(anyList(), eq(true), eq("test-session"), eq("Admin"));
     verify(designWs, never()).createViews(anyList(), any(), any());
     verify(designWs).loadViews(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void update_savesParentCategory() throws Exception {
+    PSSearch existing = stubView("MyView", false);
+    stubCatalogLoad(existing);
+    PSSearch locked = stubView("MyView", false);
+    when(designWs.loadViews(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(locked));
+
+    ViewDef body = new ViewDef();
+    body.setParentCategory(3);
+
+    adaptor.saveView("MyView", body);
+
+    verify(locked).setParentCategory(3);
+    verify(designWs).saveViews(anyList(), eq(true), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void update_invalidParentCategory_is400BeforeLockLoad() throws Exception {
+    PSSearch existing = stubView("MyView", false);
+    stubCatalogLoad(existing);
+
+    ViewDef body = new ViewDef();
+    body.setParentCategory(-1);
+
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveView("MyView", body));
+
+    assertTrue(ex.getMessage().contains("parentCategory"), ex.getMessage());
+    verify(designWs, never()).loadViews(anyList(), eq(true), eq(false), any(), any());
+    verify(designWs, never()).saveViews(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void applyParentCategory_zeroLeavesUnchanged() {
+    PSSearch target = mock(PSSearch.class);
+    ViewAdaptor.applyParentCategory(target, new ViewDef());
+    verify(target, never()).setParentCategory(anyInt());
   }
 
   @Test

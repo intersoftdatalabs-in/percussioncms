@@ -56,7 +56,8 @@ public interface IViewAdaptor {
    * views may update a non-packaged {@code url}.
    *
    * @param idOrName catalog key (same rules as {@link #findViewByKey})
-   * @param body required writable fields (label, description, type, displayFormat, url)
+   * @param body required writable fields (label, description, type, displayFormat, parentCategory,
+   *     url)
    * @return the persisted view, or {@code null} when missing/unsafe
    */
   ViewDef saveView(String idOrName, ViewDef body);

@@ -18,6 +18,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   VIEW_DESIGN_GAPS,
+  VIEW_PARENT_CATEGORY_DEFAULT,
+  VIEW_PARENT_CATEGORY_VALUES,
   VIEW_TYPE_CUSTOM,
   VIEW_TYPE_STANDARD,
   createView,
@@ -30,10 +32,12 @@ import {
   isPackagedCxViewUrl,
   isProtectedViewWrite,
   isValidViewName,
+  isValidViewParentCategory,
   isValidViewUrl,
   isViewWriteReady,
   normalizeViewName,
   normalizeViewUrl,
+  parseViewParentCategory,
   saveView,
   unwrapViewDef,
   unwrapViewDefList,
@@ -146,6 +150,31 @@ describe("view name validation", () => {
     expect(isViewWriteReady({ isNew: true, name: "MyView", type: VIEW_TYPE_STANDARD })).toBe(
       true,
     );
+  });
+});
+
+describe("view parent category validation (UI-07 / §8.6)", () => {
+  it("accepts parent category values 1–4 and defaults to My Content (1)", () => {
+    expect(VIEW_PARENT_CATEGORY_VALUES).toEqual([1, 2, 3, 4]);
+    expect(VIEW_PARENT_CATEGORY_DEFAULT).toBe(1);
+    expect(parseViewParentCategory(1)).toBe(1);
+    expect(parseViewParentCategory(4)).toBe(4);
+    expect(parseViewParentCategory(" 3 ")).toBe(3);
+    expect(isValidViewParentCategory("2")).toBe(true);
+  });
+
+  it("rejects omitted or out-of-range parent category values", () => {
+    expect(parseViewParentCategory(0)).toBeNull();
+    expect(parseViewParentCategory(5)).toBeNull();
+    expect(parseViewParentCategory(-1)).toBeNull();
+    expect(parseViewParentCategory("abc")).toBeNull();
+    expect(parseViewParentCategory("3x")).toBeNull();
+    expect(parseViewParentCategory(2.5)).toBeNull();
+    expect(parseViewParentCategory(null)).toBeNull();
+    expect(parseViewParentCategory(undefined)).toBeNull();
+    expect(parseViewParentCategory(Number.NaN)).toBeNull();
+    expect(isValidViewParentCategory(0)).toBe(false);
+    expect(isValidViewParentCategory(9)).toBe(false);
   });
 });
 
@@ -332,13 +361,23 @@ describe("viewsApi write paths", () => {
     });
   });
 
-  it("PUTs save body to /services/views/{idOrName}", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({ name: "MyView", label: "Updated" }));
-    const saved = await saveView("MyView", { name: "MyView", label: "Updated" });
+  it("PUTs save body with parentCategory to /services/views/{idOrName}", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ name: "MyView", label: "Updated", parentCategory: 3 }),
+    );
+    const saved = await saveView("MyView", {
+      name: "MyView",
+      label: "Updated",
+      parentCategory: 3,
+    });
     expect(saved.label).toBe("Updated");
+    expect(saved.parentCategory).toBe(3);
     const init = fetchMock.mock.calls[0][1] as RequestInit;
     expect(init.method).toBe("PUT");
     expect(String(fetchMock.mock.calls[0][0])).toContain(`${PATHS.VIEWS}/MyView`);
+    expect(JSON.parse(String(init.body))).toEqual({
+      ViewDef: { name: "MyView", label: "Updated", parentCategory: 3 },
+    });
   });
 
   it("DELETEs /services/views/{idOrName}", async () => {

@@ -2924,6 +2924,7 @@ export const DEV_MSG_KEYS = {
   VW_FORM_TYPE: "perc.ui.developer@Type",
   VW_FORM_URL: "perc.ui.developer@URL",
   VW_FORM_DF: "perc.ui.developer@Display format id",
+  VW_FORM_PARENT_CATEGORY: "perc.ui.developer@Parent category",
   VW_URL_HINT:
     "perc.ui.developer@Required for a custom URL view. Classic relative path (for example ../sys_cxViews/myapp.xml), no spaces or schemes.",
   VW_INVALID_URL:
