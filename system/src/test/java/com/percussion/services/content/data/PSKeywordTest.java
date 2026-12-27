@@ -26,7 +26,9 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /** Unit tests for the {@link PSKeyword} class. */
-@Disabled("Temporarily disabled — failing in perc-system test run")
+@Disabled(
+    "External-only: exercises IPSContentService keyword CRUD against a live Rhythmyx service"
+        + " context and repository database; cannot run hermetically in the perc-system suite")
 public class PSKeywordTest {
 
   @Test

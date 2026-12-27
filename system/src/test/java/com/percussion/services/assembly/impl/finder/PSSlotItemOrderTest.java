@@ -24,7 +24,6 @@ import com.percussion.services.assembly.impl.finder.PSContentFinderBase.ContentI
 import com.percussion.services.assembly.impl.finder.PSContentFinderBase.ContentItemOrder;
 import com.percussion.utils.guid.IPSGuid;
 import java.util.Comparator;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -39,7 +38,6 @@ public class PSSlotItemOrderTest {
 
   /** Tests SlotItemOrder.compare() with variously configured <code>SlotItem</code>s. */
   @Test
-  @Disabled("TODO: This test is broken, please fix me")
   public void testOrder() {
     Comparator<ContentItem> c = new ContentItemOrder();
     int result;

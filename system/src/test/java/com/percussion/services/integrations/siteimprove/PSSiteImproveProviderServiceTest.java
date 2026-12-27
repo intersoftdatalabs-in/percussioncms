@@ -17,221 +17,145 @@
 
 package com.percussion.services.integrations.siteimprove;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.percussion.services.integrations.IPSIntegrationProviderService;
-import java.util.Collections;
+import com.percussion.services.integrations.IPSIntegrationProviderService.IntegrationProviderException;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.MethodOrderer.MethodName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestMethodOrder;
 
-// Remove @Disabled in order to run tests, these tests manually test siteimprove endpoints.
-@Disabled
-@TestMethodOrder(MethodName.class)
+/**
+ * Hermetic unit tests for {@link PSSiteImproveProviderService}. Covers credential validation and
+ * input validation without making network calls to SiteImprove.
+ */
 public class PSSiteImproveProviderServiceTest {
 
-  // Testing Resources
-  private static final String TESTING_USER = "percussionbot@gmail.com";
-  private static final String TESTING_TOKEN = "388c3dc6a18b9582baada754b1408b7e";
-  private static final String TESTING_SITE = "https://www.percussion.com/";
-  private static final String TESTING_PAGE = TESTING_SITE + "products/";
-  private static final String EMAIL = "email";
-  private static final String APIKEY = "apikey";
+  private static final String TOKEN = "token";
+  private static final String SITE_NAME = "sitename";
 
-  private static IPSIntegrationProviderService providerService = new PSSiteImproveProviderService();
-  private static Map<String, String> testingCredentials = new HashMap<String, String>();
-  private static String siteId;
+  private PSSiteImproveProviderService providerService;
+  private Map<String, String> credentials;
 
   @BeforeEach
   public void setUp() {
-    testingCredentials.put(EMAIL, TESTING_USER);
-    testingCredentials.put(APIKEY, TESTING_TOKEN);
+    providerService = new PSSiteImproveProviderService();
+    credentials = new HashMap<>();
+    credentials.put(TOKEN, "test-token");
+    credentials.put(SITE_NAME, "https://www.example.com/");
   }
-
-  // To prevent the test suite from failing.
-  public void testPlaceholderTest() throws Exception {}
 
   @Test
   public void validateCredentialsTest() throws Exception {
-    // Ensure a valid username and email validates properly.
-    assertTrue(providerService.validateCredentials(testingCredentials));
+    assertTrue(providerService.validateCredentials(credentials));
+    // Defaults are filled in for optional parameters.
+    assertEquals("http", credentials.get("siteProtocol"));
+    assertEquals("index.html", credentials.get("defaultDocument"));
+    assertEquals("pages", credentials.get("canonicalDist"));
+  }
+
+  @Test
+  public void validateCredentialsPreservesExplicitOptionals() throws Exception {
+    credentials.put("siteProtocol", "https");
+    credentials.put("defaultDocument", "home.html");
+    credentials.put("canonicalDist", "content");
+
+    assertTrue(providerService.validateCredentials(credentials));
+    assertEquals("https", credentials.get("siteProtocol"));
+    assertEquals("home.html", credentials.get("defaultDocument"));
+    assertEquals("content", credentials.get("canonicalDist"));
   }
 
   @Test
   public void validateInvalidCredentialsTest() throws Exception {
-    // Try invalid usernames and emails
-    Map<String, String> badCredentials = new HashMap<String, String>();
-    badCredentials.put(EMAIL, UUID.randomUUID().toString());
-    badCredentials.put(APIKEY, UUID.randomUUID().toString());
-    Map<String, String> otherBadCredentials = new HashMap<String, String>(badCredentials);
-    assertFalse(providerService.validateCredentials(badCredentials));
+    Map<String, String> missingToken = new HashMap<>(credentials);
+    missingToken.remove(TOKEN);
+    assertFalse(providerService.validateCredentials(missingToken));
 
-    // Remove email
-    try {
-      badCredentials.remove(EMAIL);
-      providerService.validateCredentials(badCredentials);
-    } catch (Exception e) {
-      assertTrue(e.getMessage().equals("Missing either email or apikey to validate"));
-      assertTrue(e instanceof Exception);
-    }
+    Map<String, String> blankToken = new HashMap<>(credentials);
+    blankToken.put(TOKEN, "   ");
+    assertFalse(providerService.validateCredentials(blankToken));
 
-    // Remove apikey
-    try {
-      otherBadCredentials.remove(APIKEY);
-      providerService.validateCredentials(otherBadCredentials);
-    } catch (Exception e) {
-      assertTrue(e.getMessage().equals("Missing either email or apikey to validate"));
-      assertTrue(e instanceof Exception);
-    }
+    Map<String, String> missingSite = new HashMap<>(credentials);
+    missingSite.remove(SITE_NAME);
+    assertFalse(providerService.validateCredentials(missingSite));
 
-    Map<String, String> emptyCredentials = new HashMap<String, String>();
+    Map<String, String> blankSite = new HashMap<>(credentials);
+    blankSite.put(SITE_NAME, " ");
+    assertFalse(providerService.validateCredentials(blankSite));
 
-    // Try empty credentials
-    try {
-      providerService.validateCredentials(emptyCredentials);
-    } catch (Exception e) {
-      assertTrue(e.getMessage().equals("Missing either email or apikey to validate"));
-      assertTrue(e instanceof Exception);
-    }
+    assertFalse(providerService.validateCredentials(new HashMap<>()));
 
-    // Try null credentials
-    try {
-      providerService.validateCredentials(null);
-    } catch (Exception e) {
-      assertTrue(e instanceof NullPointerException);
-    }
+    assertThrows(
+        NullPointerException.class, () -> providerService.validateCredentials(null));
   }
 
   @Test
-  public void a_SiteImproveGetSiteTest() throws Exception {
-    siteId = providerService.retrieveSiteInfo(TESTING_SITE, testingCredentials).orElseThrow();
-    assertTrue(!siteId.isEmpty());
+  public void retrieveSiteInfoIsNotImplemented() {
+    IntegrationProviderException ex =
+        assertThrows(
+            IntegrationProviderException.class,
+            () -> providerService.retrieveSiteInfo("https://www.example.com/", credentials));
+    assertTrue(ex.getMessage().contains("not implemented"));
   }
 
   @Test
-  public void b_SiteImproveGetPageTest() throws Exception {
-
-    String pageId =
-        providerService.retrievePageInfo(siteId, TESTING_PAGE, testingCredentials).orElseThrow();
-    assertTrue(!pageId.isEmpty());
+  public void retrievePageInfoIsNotImplemented() {
+    IntegrationProviderException ex =
+        assertThrows(
+            IntegrationProviderException.class,
+            () ->
+                providerService.retrievePageInfo(
+                    "https://www.example.com/", "https://www.example.com/products/", credentials));
+    assertTrue(ex.getMessage().contains("not implemented"));
   }
 
   @Test
-  public void c_SiteImproveUpdatePageTest() throws Exception {
-    providerService.updatePageInfo(siteId, TESTING_PAGE, testingCredentials);
-    Thread.sleep(2000);
+  public void updateSiteInfoValidatesInputs() {
+    assertThrows(
+        IntegrationProviderException.class, () -> providerService.updateSiteInfo(null, credentials));
+    assertThrows(
+        IntegrationProviderException.class, () -> providerService.updateSiteInfo("  ", credentials));
+    assertThrows(
+        NullPointerException.class, () -> providerService.updateSiteInfo("site", null));
+
+    Map<String, String> missingToken = new HashMap<>(credentials);
+    missingToken.remove(TOKEN);
+    assertThrows(
+        IntegrationProviderException.class,
+        () -> providerService.updateSiteInfo("site", missingToken));
+
+    Map<String, String> blankToken = new HashMap<>(credentials);
+    blankToken.put(TOKEN, " ");
+    assertThrows(
+        IntegrationProviderException.class,
+        () -> providerService.updateSiteInfo("site", blankToken));
   }
 
   @Test
-  public void d_SiteImproveUpdateSiteTest() throws Exception {
-    providerService.updateSiteInfo(siteId, testingCredentials);
-    Thread.sleep(2000);
-  }
+  public void updatePageInfoValidatesInputs() {
+    assertThrows(
+        IntegrationProviderException.class,
+        () -> providerService.updatePageInfo("site", null, credentials));
+    assertThrows(
+        IntegrationProviderException.class,
+        () -> providerService.updatePageInfo("site", "  ", credentials));
+    assertThrows(
+        IntegrationProviderException.class,
+        () -> providerService.updatePageInfo(null, "https://www.example.com/products/", credentials));
+    assertThrows(
+        NullPointerException.class,
+        () -> providerService.updatePageInfo("site", "https://www.example.com/products/", null));
 
-  @Test
-  public void siteImproveBadGetSiteTest() throws Exception {
-
-    Map<String, String> badTestingCredentials = new HashMap<String, String>();
-    badTestingCredentials.put(EMAIL, UUID.randomUUID().toString());
-    badTestingCredentials.put(APIKEY, UUID.randomUUID().toString());
-
-    try {
-      providerService.retrieveSiteInfo(TESTING_SITE, badTestingCredentials);
-    } catch (Exception e) {
-      assertNotNull(e);
-    }
-
-    // try combination of nulls
-    try {
-      providerService.retrieveSiteInfo(TESTING_SITE, null);
-    } catch (Exception e) {
-      assertTrue(e instanceof NullPointerException);
-      try {
-        providerService.retrieveSiteInfo(null, Collections.<String, String>emptyMap());
-      } catch (Exception ex) {
-        assertTrue(ex instanceof NullPointerException);
-        try {
-          providerService.retrieveSiteInfo("", Collections.<String, String>emptyMap());
-        } catch (Exception exe) {
-          assertTrue(exe instanceof NullPointerException);
-        }
-      }
-    }
-
-    try {
-      providerService.retrieveSiteInfo(UUID.randomUUID().toString(), testingCredentials);
-    } catch (Exception e) {
-      assertNotNull(e);
-    }
-  }
-
-  @Test
-  public void siteImproveBadGetPageTest() throws Exception {
-
-    try {
-      providerService.retrievePageInfo(
-          UUID.randomUUID().toString(), TESTING_PAGE, testingCredentials);
-    } catch (Exception e) {
-      assertNotNull(e);
-    }
-
-    // try combination of empty string and nulls
-    try {
-      providerService.retrievePageInfo(null, null, testingCredentials);
-    } catch (Exception e) {
-      assertTrue(e instanceof NullPointerException);
-      try {
-        providerService.retrievePageInfo(null, "", testingCredentials);
-      } catch (Exception ex) {
-        assertTrue(ex instanceof NullPointerException);
-      }
-    }
-  }
-
-  @Test
-  public void siteImproveBadUpdateSiteTest() throws Exception {
-
-    try {
-      providerService.updateSiteInfo(UUID.randomUUID().toString(), testingCredentials);
-    } catch (Exception e) {
-      assertNotNull(e);
-    }
-
-    try {
-      providerService.updateSiteInfo(null, testingCredentials);
-    } catch (Exception e) {
-      assertTrue(e instanceof NullPointerException);
-      try {
-        providerService.updateSiteInfo("", testingCredentials);
-      } catch (Exception ex) {
-        assertTrue(ex instanceof NullPointerException);
-      }
-    }
-  }
-
-  @Test
-  public void siteImproveBadUpdatePageTest() throws Exception {
-
-    try {
-      providerService.updatePageInfo(null, UUID.randomUUID().toString(), testingCredentials);
-    } catch (Exception e) {
-      assertNotNull(e);
-    }
-
-    try {
-      providerService.updatePageInfo(null, null, testingCredentials);
-    } catch (Exception e) {
-      assertTrue(e instanceof NullPointerException);
-      try {
-        providerService.updatePageInfo(null, "", testingCredentials);
-      } catch (Exception ex) {
-        assertTrue(ex instanceof NullPointerException);
-      }
-    }
+    Map<String, String> missingToken = new HashMap<>(credentials);
+    missingToken.remove(TOKEN);
+    assertThrows(
+        IntegrationProviderException.class,
+        () ->
+            providerService.updatePageInfo(
+                "site", "https://www.example.com/products/", missingToken));
   }
 }

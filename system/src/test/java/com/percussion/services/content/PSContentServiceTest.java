@@ -37,7 +37,10 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /** Unit test for the {@link IPSContentService} */
-@Disabled("Temporarily disabled — failing in perc-system test run")
+@Disabled(
+    "External-only: exercises IPSContentService keyword and auto-translation persistence against a"
+        + " live Rhythmyx service context and repository database; cannot run hermetically in the"
+        + " perc-system suite")
 public class PSContentServiceTest {
 
   private static final Logger log = LogManager.getLogger(PSContentServiceTest.class);

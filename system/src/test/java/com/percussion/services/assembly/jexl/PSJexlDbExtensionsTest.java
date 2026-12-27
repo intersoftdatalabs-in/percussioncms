@@ -18,12 +18,28 @@
 package com.percussion.services.assembly.jexl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.percussion.security.error.PSExceptionUtils;
+import com.percussion.services.datasource.PSDatasourceMgrLocator;
+import com.percussion.utils.jdbc.IPSDatasourceManager;
 import java.io.IOException;
 import java.io.StringWriter;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.util.HashMap;
 import java.util.Map;
+import javax.jcr.Value;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -32,10 +48,13 @@ import org.apache.velocity.app.VelocityEngine;
 import org.apache.velocity.exception.MethodInvocationException;
 import org.apache.velocity.exception.ParseErrorException;
 import org.apache.velocity.exception.ResourceNotFoundException;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
-@Disabled("Temporarily disabled — failing in perc-system test run")
+/**
+ * Hermetic unit tests for the velocity JEXL database extensions. The JDBC layer is mocked through
+ * the datasource manager locator so no live database is required.
+ */
 public class PSJexlDbExtensionsTest {
 
   private static final Logger log = LogManager.getLogger(PSJexlDbExtensionsTest.class);
@@ -58,15 +77,6 @@ public class PSJexlDbExtensionsTest {
     sys.put("link", new PSLinkUtils());
     sys.put("cond", new PSCondUtils());
     return rval;
-  }
-
-  public void doTest(VelocityContext ctx, String inputtemplate, String expectedoutput)
-      throws ParseErrorException,
-          MethodInvocationException,
-          ResourceNotFoundException,
-          IOException {
-    String out = run(ctx, inputtemplate);
-    assertEquals(expectedoutput, out);
   }
 
   /**
@@ -94,16 +104,61 @@ public class PSJexlDbExtensionsTest {
   }
 
   /**
-   * @throws Exception
+   * Evaluates {@code $sys.db.get} with a mocked JDBC layer and verifies the returned row is exposed
+   * to the velocity template.
    */
   @Test
   public void testDbUtils() throws Exception {
+    IPSDatasourceManager dsmgr = mock(IPSDatasourceManager.class);
+    Connection connection = mock(Connection.class);
+    PreparedStatement statement = mock(PreparedStatement.class);
+    ResultSet resultSet = mock(ResultSet.class);
+    ResultSetMetaData metaData = mock(ResultSetMetaData.class);
+
+    when(dsmgr.getDbConnection(any())).thenReturn(connection);
+    when(connection.prepareStatement(
+            anyString(), eq(ResultSet.TYPE_FORWARD_ONLY), eq(ResultSet.CONCUR_READ_ONLY)))
+        .thenReturn(statement);
+    when(statement.executeQuery()).thenReturn(resultSet);
+    when(resultSet.getMetaData()).thenReturn(metaData);
+    when(metaData.getColumnCount()).thenReturn(2);
+    when(metaData.getColumnName(1)).thenReturn("SLOTID");
+    when(metaData.getColumnName(2)).thenReturn("SLOTNAME");
+    when(resultSet.next()).thenReturn(true, false);
+    when(resultSet.getObject(1)).thenReturn(504);
+    when(resultSet.getObject(2)).thenReturn("rffContacts");
+
     VelocityContext ctx = getContext();
-    doTest(
-        ctx,
-        "$sys.db.get('rxdefault',"
-            + "'select SLOTID, SLOTNAME from RXSLOTTYPE where SLOTID = 504')",
-        "[{SLOTNAME=rffContacts, SLOTID=504}]");
+    String sql = "select SLOTID, SLOTNAME from RXSLOTTYPE where SLOTID = 504";
+    String out;
+    try (MockedStatic<PSDatasourceMgrLocator> locator =
+        mockStatic(PSDatasourceMgrLocator.class)) {
+      locator.when(PSDatasourceMgrLocator::getDatasourceMgr).thenReturn(dsmgr);
+      out = run(ctx, "$sys.db.get('rxdefault','" + sql + "')");
+    }
+
+    // Velocity renders the List<Map> result; HashMap iteration order is not guaranteed.
+    assertTrue(out.startsWith("[{") && out.endsWith("}]"), out);
+    assertTrue(out.contains("SLOTID=504"), out);
+    assertTrue(out.contains("SLOTNAME=rffContacts"), out);
+    verify(connection).prepareStatement(
+        eq(sql), eq(ResultSet.TYPE_FORWARD_ONLY), eq(ResultSet.CONCUR_READ_ONLY));
+  }
+
+  @Test
+  public void testDbUtilsRejectsBlankSql() {
+    PSDbUtils dbUtils = new PSDbUtils();
+    assertThrows(IllegalArgumentException.class, () -> dbUtils.get("rxdefault", " "));
+    assertThrows(IllegalArgumentException.class, () -> dbUtils.get("rxdefault", null));
+  }
+
+  @Test
+  public void testSequenceValue() throws Exception {
+    PSDbUtils dbUtils = new PSDbUtils();
+    Value sequence = dbUtils.sequence(5, 2);
+    assertEquals("5", sequence.getString());
+    assertEquals("7", sequence.getString());
+    assertEquals(9L, sequence.getLong());
   }
 
   /** Velocity engine eis initialized in the static block, never <code>null</code> afterward */

@@ -17,213 +17,127 @@
 
 package com.percussion.services.assembly.jexl;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
-import java.util.concurrent.TimeUnit;
-import org.apache.log4j.Logger;
+import com.percussion.services.memory.IPSCacheAccess;
+import com.percussion.services.memory.PSCacheAccessLocator;
+import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
-@Disabled("Temporarily disabled — failing in perc-system test run")
+/**
+ * Hermetic unit tests for {@link PSCacheUtils}. The cache accessor is mocked so the tests do not
+ * depend on a Spring bean context.
+ */
 public class PSCacheUtilsTest {
 
-  private static Logger logger = Logger.getLogger(PSCacheUtilsTest.class.getName());
-  private static final PSCacheUtils cache_utils = new PSCacheUtils();
-  private static String cache_value;
+  private IPSCacheAccess cacheAccess;
+  private MockedStatic<PSCacheAccessLocator> cacheAccessLocator;
+  private PSCacheUtils cacheUtils;
 
   @BeforeEach
-  protected void setUp() throws Exception {
-
-    cache_utils.put("testPrev", "I am testing prev!", PSCacheUtils.getVelocityPrevCache());
-    cache_utils.put("testPub", "I am testing pub!", PSCacheUtils.getVelocityPubCache());
-
-    // no-op; removed legacy super.setUp()
+  void setUp() {
+    cacheAccess = mock(IPSCacheAccess.class);
+    cacheAccessLocator = mockStatic(PSCacheAccessLocator.class);
+    cacheAccessLocator.when(PSCacheAccessLocator::getCacheAccess).thenReturn(cacheAccess);
+    cacheUtils = new PSCacheUtils();
   }
 
   @AfterEach
-  protected void tearDown() throws Exception {
+  void tearDown() {
+    cacheAccessLocator.close();
+  }
 
-    cache_utils.flush(PSCacheUtils.getVelocityPrevCache());
-    cache_utils.flush(PSCacheUtils.getVelocityPubCache());
-    // no-op; removed legacy super.tearDown()
+  @Test
+  public void testCacheNames() {
+    assertEquals("sys_VelocityPreviewCache", PSCacheUtils.getVelocityPrevCache());
+    assertEquals("sys_VelocityPublishCache", PSCacheUtils.getVelocityPubCache());
   }
 
   @Test
   public void testGet() {
+    String region = PSCacheUtils.getVelocityPrevCache();
+    when(cacheAccess.get("testPrev", region)).thenReturn(Optional.of("I am testing prev!"));
 
-    // test cache object in preview cache
-    cache_value = (String) cache_utils.get("testPrev", PSCacheUtils.getVelocityPrevCache());
-    assertNotNull(cache_value);
-    assertEquals("I am testing prev!", cache_value);
-    cache_value = null;
-    assertNull(cache_value);
+    Object value = cacheUtils.get("testPrev", region);
+    assertEquals(Optional.of("I am testing prev!"), value);
+    verify(cacheAccess).get("testPrev", region);
 
-    // test cache object in public cache
-    cache_value = (String) cache_utils.get("testPub", PSCacheUtils.getVelocityPubCache());
-    assertNotNull(cache_value);
-    assertEquals("I am testing pub!", cache_value);
-    cache_value = null;
-    assertNull(cache_value);
-
-    // try to access cache object from incorrect cache
-    cache_value = (String) cache_utils.get("testPrev", PSCacheUtils.getVelocityPubCache());
-    assertNull(cache_value);
-
-    cache_value = (String) cache_utils.get("testPub", PSCacheUtils.getVelocityPrevCache());
-    assertNull(cache_value);
+    String pubRegion = PSCacheUtils.getVelocityPubCache();
+    when(cacheAccess.get("missing", pubRegion)).thenReturn(Optional.empty());
+    assertEquals(Optional.empty(), cacheUtils.get("missing", pubRegion));
+    verify(cacheAccess).get("missing", pubRegion);
   }
 
   @Test
   public void testPut() {
+    String prevRegion = PSCacheUtils.getVelocityPrevCache();
+    cacheUtils.put("testPrev", "I am testing prev!", prevRegion);
+    verify(cacheAccess).save("testPrev", "I am testing prev!", prevRegion);
 
-    // test putting cache object in preview cache
-    cache_utils.put(
-        "testPrev",
-        "I am testing prev from the put test method!",
-        PSCacheUtils.getVelocityPrevCache());
-    cache_value = (String) cache_utils.get("testPrev", PSCacheUtils.getVelocityPrevCache());
-    assertTrue(cache_value == "I am testing prev from the put test method!");
-
-    // test putting cache object in public cache
-    cache_utils.put(
-        "testPub",
-        "I am testing pub from the put test method!",
-        PSCacheUtils.getVelocityPubCache());
-    cache_value = (String) cache_utils.get("testPub", PSCacheUtils.getVelocityPubCache());
-    assertTrue(cache_value == "I am testing pub from the put test method!");
+    String pubRegion = PSCacheUtils.getVelocityPubCache();
+    cacheUtils.put("testPub", "I am testing pub!", pubRegion);
+    verify(cacheAccess).save("testPub", "I am testing pub!", pubRegion);
   }
 
   @Test
-  public void testFlush() {
-
-    cache_utils.flush(PSCacheUtils.getVelocityPrevCache());
-    cache_utils.flush(PSCacheUtils.getVelocityPubCache());
-
-    cache_value = (String) cache_utils.get("testPrev", PSCacheUtils.getVelocityPrevCache());
-    assertNull(cache_value);
-
-    cache_value = (String) cache_utils.get("testPub", PSCacheUtils.getVelocityPubCache());
-    assertNull(cache_value);
+  public void testPutNonSerializableValueIsIgnored() {
+    cacheUtils.put("key", new Object(), PSCacheUtils.getVelocityPrevCache());
+    verify(cacheAccess, never()).save(any(), any(), anyString());
   }
 
   @Test
-  public void testFlushString() {
+  public void testFlushRegion() {
+    String prevRegion = PSCacheUtils.getVelocityPrevCache();
+    String pubRegion = PSCacheUtils.getVelocityPubCache();
 
-    // test with preview cache
-    cache_utils.put(
-        "testPrev",
-        "I am testing prev from the flushstring test method!",
-        PSCacheUtils.getVelocityPrevCache());
-    cache_value = (String) cache_utils.get("testPrev", PSCacheUtils.getVelocityPrevCache());
-    assertTrue(cache_value == "I am testing prev from the flushstring test method!");
+    cacheUtils.flush(prevRegion);
+    cacheUtils.flush(pubRegion);
 
-    cache_utils.flush("testPrev", PSCacheUtils.getVelocityPrevCache());
-    cache_value = (String) cache_utils.get("testPrev", PSCacheUtils.getVelocityPrevCache());
-    assertNull(cache_value);
-
-    // test with publish cache
-    cache_utils.put(
-        "testPub",
-        "I am testing pub from the flushstring test method!",
-        PSCacheUtils.getVelocityPubCache());
-    cache_value = (String) cache_utils.get("testPub", PSCacheUtils.getVelocityPubCache());
-    assertTrue(cache_value == "I am testing pub from the flushstring test method!");
-
-    cache_utils.flush("testPub", PSCacheUtils.getVelocityPubCache());
-    cache_value = (String) cache_utils.get("testPub", PSCacheUtils.getVelocityPubCache());
-    assertNull(cache_value);
+    verify(cacheAccess).clear(prevRegion);
+    verify(cacheAccess).clear(pubRegion);
   }
 
   @Test
-  public void testSetTimeToLive() {
-    // test with preview cache
-    cache_utils.put(
-        "testSetTimeToLivetestPrev",
-        "I am testing prev from the testSetTimeToLive test method!",
-        PSCacheUtils.getVelocityPrevCache());
-    cache_value =
-        (String) cache_utils.get("testSetTimeToLivetestPrev", PSCacheUtils.getVelocityPrevCache());
-    assertEquals("I am testing prev from the testSetTimeToLive test method!", cache_value);
+  public void testFlushKey() {
+    String prevRegion = PSCacheUtils.getVelocityPrevCache();
+    cacheUtils.flush("testPrev", prevRegion);
+    verify(cacheAccess).evict("testPrev", prevRegion);
 
-    cache_utils.setTimeToLive("testSetTimeToLivetestPrev", PSCacheUtils.getVelocityPrevCache(), 1);
-
-    try {
-      TimeUnit.SECONDS.sleep(5);
-    } catch (InterruptedException e) {
-      logger.error("Exception occured while sleep", e);
-    }
-
-    cache_value =
-        (String) cache_utils.get("testSetTimeToLivetestPrev", PSCacheUtils.getVelocityPrevCache());
-    assertNull(cache_value);
-
-    // test with preview cache
-    cache_utils.put(
-        "testSetTimeToLivetestPub",
-        "I am testing pub from the testSetTimeToLive test method!",
-        PSCacheUtils.getVelocityPubCache());
-    cache_value =
-        (String) cache_utils.get("testSetTimeToLivetestPub", PSCacheUtils.getVelocityPubCache());
-    assertEquals("I am testing pub from the testSetTimeToLive test method!", cache_value);
-
-    cache_utils.setTimeToLive("testSetTimeToLivetestPub", PSCacheUtils.getVelocityPubCache(), 1);
-
-    try {
-      TimeUnit.SECONDS.sleep(5);
-    } catch (InterruptedException e) {
-      logger.error("Exception occured while sleep", e);
-    }
-
-    cache_value =
-        (String) cache_utils.get("testSetTimeToLivetestPub", PSCacheUtils.getVelocityPubCache());
-    assertNull(cache_value);
+    String pubRegion = PSCacheUtils.getVelocityPubCache();
+    cacheUtils.flush("testPub", pubRegion);
+    verify(cacheAccess).evict("testPub", pubRegion);
   }
 
   @Test
-  public void testSetTimeToIdle() {
+  public void testSetTimeToLiveDelegates() {
+    String prevRegion = PSCacheUtils.getVelocityPrevCache();
+    cacheUtils.setTimeToLive("key", prevRegion, 30);
+    verify(cacheAccess).setTimeToLive("key", prevRegion, 30);
+  }
 
-    // test with preview cache
-    cache_utils.put(
-        "testSetTimeToIdletestPrev",
-        "I am testing prev from the testSetTimeToIdle test method!",
-        PSCacheUtils.getVelocityPrevCache());
-    cache_value =
-        (String) cache_utils.get("testSetTimeToIdletestPrev", PSCacheUtils.getVelocityPrevCache());
-    assertEquals("I am testing prev from the testSetTimeToIdle test method!", cache_value);
+  @Test
+  public void testSetTimeToIdleDelegates() {
+    String pubRegion = PSCacheUtils.getVelocityPubCache();
+    cacheUtils.setTimeToIdle("key", pubRegion, 15);
+    verify(cacheAccess).setTimeToIdle("key", pubRegion, 15);
+  }
 
-    cache_utils.setTimeToIdle("testSetTimeToIdletestPrev", PSCacheUtils.getVelocityPrevCache(), 1);
-
-    try {
-      TimeUnit.SECONDS.sleep(5);
-    } catch (InterruptedException e) {
-      logger.error("Exception occured while sleep", e);
-    }
-
-    cache_value =
-        (String) cache_utils.get("testSetTimeToIdletestPrev", PSCacheUtils.getVelocityPrevCache());
-    assertNull(cache_value);
-
-    // test with preview cache
-    cache_utils.put(
-        "testSetTimeToIdletestPub",
-        "I am testing pub from the testSetTimeToIdle test method!",
-        PSCacheUtils.getVelocityPubCache());
-    cache_value =
-        (String) cache_utils.get("testSetTimeToIdletestPub", PSCacheUtils.getVelocityPubCache());
-    assertEquals("I am testing pub from the testSetTimeToIdle test method!", cache_value);
-
-    cache_utils.setTimeToIdle("testSetTimeToIdletestPub", PSCacheUtils.getVelocityPubCache(), 1);
-
-    try {
-      TimeUnit.SECONDS.sleep(5);
-    } catch (InterruptedException e) {
-      logger.error("Exception occured while sleep", e);
-    }
-
-    cache_value =
-        (String) cache_utils.get("testSetTimeToIdletestPub", PSCacheUtils.getVelocityPubCache());
-    assertNull(cache_value);
+  @Test
+  public void testGetReturnsNullWhenCacheReturnsNull() {
+    // Defensive: a misbehaving cache accessor returning null must pass through unchanged.
+    String region = PSCacheUtils.getVelocityPrevCache();
+    when(cacheAccess.get("testPrev", region)).thenReturn(null);
+    assertNull(cacheUtils.get("testPrev", region));
   }
 }

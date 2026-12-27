@@ -32,7 +32,9 @@ import org.junit.jupiter.api.Test;
  *
  * @author dougrand
  */
-@Disabled("Temporarily disabled — failing in perc-system test run")
+@Disabled(
+    "External-only: exercises IPSContentMgr node-definition persistence against a live Rhythmyx"
+        + " content repository; cannot run hermetically in the perc-system suite")
 public class PSContentTypeMgrTest {
   private static IPSContentMgr ms_mgr = PSContentMgrLocator.getContentMgr();
 
