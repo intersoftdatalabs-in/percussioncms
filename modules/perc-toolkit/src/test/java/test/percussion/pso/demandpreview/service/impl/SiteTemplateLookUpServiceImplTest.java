@@ -26,12 +26,12 @@ import com.percussion.pso.demandpreview.service.SiteEditionHolder;
 import com.percussion.pso.demandpreview.service.SiteEditionLookUpService;
 import com.percussion.pso.demandpreview.service.impl.SiteEditionLookUpServiceImpl;
 import com.percussion.services.assembly.IPSAssemblyService;
-import com.percussion.services.assembly.IPSAssemblyTemplate;
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.error.PSNotFoundException;
 import com.percussion.services.guidmgr.IPSGuidManager;
 import com.percussion.services.publisher.IPSEdition;
 import com.percussion.services.publisher.IPSPublisherService;
+import com.percussion.services.sitemgr.IPSPublishingContext;
 import com.percussion.services.sitemgr.IPSSite;
 import com.percussion.services.sitemgr.IPSSiteManager;
 import com.percussion.utils.guid.IPSGuid;
@@ -40,7 +40,6 @@ import java.util.Map;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -68,8 +67,6 @@ public class SiteTemplateLookUpServiceImplTest {
   }
 
   @Test
-  @Disabled
-  // TODO: Fix testLookUpSiteEdition
   public void testLookUpSiteEdition() throws SiteLookUpException {
     Map<String, SiteEditionConfig> siteLookUpMap = new HashMap<>();
     SiteEditionConfig sConfig = new SiteEditionConfig();
@@ -86,7 +83,8 @@ public class SiteTemplateLookUpServiceImplTest {
     final IPSSite pSite = mock(IPSSite.class);
     final IPSEdition edition = mock(IPSEdition.class);
     final IPSGuid siteGuid = mock(IPSGuid.class);
-    final IPSAssemblyTemplate template = mock(IPSAssemblyTemplate.class);
+    final IPSGuid contextGuid = mock(IPSGuid.class);
+    final IPSPublishingContext context = mock(IPSPublishingContext.class);
     stHolder.setSite(pSite);
     stHolder.setEdition(edition);
 
@@ -95,11 +93,20 @@ public class SiteTemplateLookUpServiceImplTest {
     when(site.getName()).thenReturn("psoSite");
     when(publisherService.findEditionByName("psoEdition")).thenReturn(edition);
     when(siteManager.loadSite("psoSite")).thenReturn(pSite);
+    // Production also resolves the assembly context configured on the site config
+    // (makeGuid(1, CONTEXT) + loadContext); without these stubs it throws SiteLookUpException.
+    when(guidManager.makeGuid(1, PSTypeEnum.CONTEXT)).thenReturn(contextGuid);
+    when(siteManager.loadContext(contextGuid)).thenReturn(context);
 
     SiteEditionHolder holder = lookUp.LookUpSiteEdition(siteId);
     assertNotNull(holder);
     assertSame(holder.getClass(), stHolder.getClass());
+    assertSame(pSite, holder.getSite());
+    assertSame(edition, holder.getEdition());
+    assertSame(context, holder.getContext());
+    assertEquals("http://test/", holder.getContextURLRootVar());
     verify(guidManager).makeGuid(Integer.parseInt(siteId), PSTypeEnum.SITE);
+    verify(guidManager).makeGuid(1, PSTypeEnum.CONTEXT);
   }
 
   @Test

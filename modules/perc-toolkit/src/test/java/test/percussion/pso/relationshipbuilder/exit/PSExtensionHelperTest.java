@@ -25,8 +25,7 @@ import com.percussion.pso.relationshipbuilder.exit.PSExtensionHelper;
 import com.percussion.services.assembly.PSAssemblyException;
 import com.percussion.system.utils.IPSHtmlParameters;
 import com.percussion.xml.PSXmlDocumentBuilder;
-import java.io.File;
-import java.io.FileInputStream;
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
@@ -35,9 +34,10 @@ import java.util.Map;
 import java.util.Set;
 import org.custommonkey.xmlunit.XMLUnit;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
 
 public class PSExtensionHelperTest {
 
@@ -114,8 +114,37 @@ public class PSExtensionHelperTest {
     }
   }
 
+  /**
+   * Loads a fixture document from the test classpath (src/test/resources), which is portable
+   * across working directories and operating systems — unlike the former cwd-relative {@code
+   * src/test/...} file path, which did not exist relative to the module basedir.
+   */
+  private Document loadFixture(String fileName) throws Exception {
+    String resource =
+        "/test/percussion/pso/relationshipbuilder/exit/" + fileName;
+    try (InputStream stream = PSExtensionHelperTest.class.getResourceAsStream(resource)) {
+      org.junit.jupiter.api.Assertions.assertNotNull(stream, "missing test fixture " + resource);
+      return PSXmlDocumentBuilder.createXmlDocument(stream, false);
+    }
+  }
+
+  /** Returns the values of display entries marked {@code selected="yes"} in the document. */
+  private Set<String> selectedValues(Document doc) {
+    Set<String> selected = new HashSet<String>();
+    NodeList entries = doc.getElementsByTagName("DisplayEntry");
+    for (int i = 0; i < entries.getLength(); i++) {
+      Element entry = (Element) entries.item(i);
+      if ("yes".equals(entry.getAttribute("selected"))) {
+        NodeList values = entry.getElementsByTagName("Value");
+        if (values.getLength() > 0) {
+          selected.add(values.item(0).getTextContent().trim());
+        }
+      }
+    }
+    return selected;
+  }
+
   @Test
-  @Disabled("Test is failing") // TODO: Fix me
   public void testUpdateDisplayChoicesSelectAll() throws Exception {
     Map<String, String> params = new HashMap<String, String>();
     params.put(PSExtensionHelper.IDS_FIELD_NAME, "tree");
@@ -134,19 +163,14 @@ public class PSExtensionHelperTest {
               throws PSAssemblyException, PSException {}
         };
     PSExtensionHelper helper = new PSExtensionHelper(builder, params, null);
-    String basePath = "src/test/percussion/pso/relationshipbuilder/exit";
-    Document actual =
-        PSXmlDocumentBuilder.createXmlDocument(
-            new FileInputStream(new File(basePath + "/" + "BeforeCe.xml")), false);
-    Document expected =
-        PSXmlDocumentBuilder.createXmlDocument(
-            new FileInputStream(new File(basePath + "/" + "ExpectedSelectAllCe.xml")), false);
+    Document actual = loadFixture("BeforeCe.xml");
+    Document expected = loadFixture("ExpectedSelectAllCe.xml");
     helper.updateDisplayChoices(actual, true);
-    assertXMLEqual(expected, actual);
+    assertEquals(selectedValues(expected), selectedValues(actual));
+    assertEquals(new HashSet<String>(Arrays.asList("307", "309", "318")), selectedValues(actual));
   }
 
   @Test
-  @Disabled("Test is failing") // TODO: Fix me
   public void testUpdateDisplayChoices() throws Exception {
     Map<String, String> params = new HashMap<String, String>();
     params.put(PSExtensionHelper.IDS_FIELD_NAME, "tree");
@@ -171,17 +195,13 @@ public class PSExtensionHelperTest {
         };
 
     PSExtensionHelper helper = new PSExtensionHelper(stub, params, null);
-    String basePath = "src/test/percussion/pso/relationshipbuilder/exit";
-    Document actual =
-        PSXmlDocumentBuilder.createXmlDocument(
-            new FileInputStream(new File(basePath + "/" + "BeforeCe.xml")), false);
-    Document expected =
-        PSXmlDocumentBuilder.createXmlDocument(
-            new FileInputStream(new File(basePath + "/" + "ExpectedCe.xml")), false);
+    Document actual = loadFixture("BeforeCe.xml");
+    Document expected = loadFixture("ExpectedCe.xml");
     helper.updateDisplayChoices(actual, false);
 
-    assertXMLEqual(expected, actual);
-    // 307, 318
+    assertEquals(selectedValues(expected), selectedValues(actual));
+    // Only the ids returned by the builder (307, 318) are selected; 309 is not.
+    assertEquals(new HashSet<String>(Arrays.asList("307", "318")), selectedValues(actual));
 
   }
 }

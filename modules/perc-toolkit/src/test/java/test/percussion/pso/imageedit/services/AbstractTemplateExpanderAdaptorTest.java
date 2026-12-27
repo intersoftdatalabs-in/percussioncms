@@ -25,7 +25,6 @@ import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.contentmgr.IPSContentMgr;
 import com.percussion.services.contentmgr.IPSContentPropertyConstants;
 import com.percussion.services.contentmgr.IPSNode;
-import com.percussion.services.contentmgr.PSContentMgrConfig;
 import com.percussion.services.contentmgr.data.PSQueryResult;
 import com.percussion.services.contentmgr.data.PSRow;
 import com.percussion.services.contentmgr.data.PSRowComparator;
@@ -43,11 +42,10 @@ import javax.jcr.RepositoryException;
 import javax.jcr.query.QueryResult;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -58,13 +56,14 @@ import org.mockito.junit.jupiter.MockitoExtension;
  * @author DavidBenua
  */
 @ExtendWith(MockitoExtension.class)
-@Disabled
 public class AbstractTemplateExpanderAdaptorTest {
   private static final Logger log = LogManager.getLogger(AbstractTemplateExpanderAdaptorTest.class);
 
   @Mock IPSGuidManager gmgr;
   @Mock IPSContentMgr cmgr;
-  @InjectMocks TestableTemplateExpanderAdaptor cut;
+  // No @InjectMocks: TestableTemplateExpanderAdaptor is a non-static inner class
+  // (Mockito cannot instantiate it) and setUp() constructs it directly.
+  TestableTemplateExpanderAdaptor cut;
   List<IPSGuid> templateList;
 
   @BeforeEach
@@ -74,13 +73,16 @@ public class AbstractTemplateExpanderAdaptorTest {
     AbstractTemplateExpanderAdaptor.setCmgr(cmgr);
     var tguid1 = Mockito.mock(IPSGuid.class);
     var tguid2 = Mockito.mock(IPSGuid.class);
-    Mockito.when(tguid1.getType()).thenReturn(PSTypeEnum.TEMPLATE.getOrdinal());
-    Mockito.when(tguid1.getUUID()).thenReturn(1);
-    Mockito.when(tguid2.getType()).thenReturn(PSTypeEnum.TEMPLATE.getOrdinal());
-    Mockito.when(tguid2.getUUID()).thenReturn(2);
     templateList.add(tguid1);
     templateList.add(tguid2);
     cut = new TestableTemplateExpanderAdaptor();
+  }
+
+  @AfterEach
+  public void tearDown() {
+    // Restore the statics set in setUp so no mock leaks into other test classes.
+    AbstractTemplateExpanderAdaptor.setGmgr(null);
+    AbstractTemplateExpanderAdaptor.setCmgr(null);
   }
 
   @Test
@@ -108,15 +110,18 @@ public class AbstractTemplateExpanderAdaptorTest {
     var guid1 = Mockito.mock(IPSGuid.class);
     var node2 = Mockito.mock(IPSNode.class);
     var guid2 = Mockito.mock(IPSGuid.class);
+    // Production casts each returned node to IPSNode and calls
+    // findItemsByGUID(list, null) — plain Node mocks failed the cast, and
+    // any(PSContentMgrConfig.class) does not match the null config production passes.
     var nodelist = new ArrayList<Node>();
-    nodelist.add(Mockito.mock(Node.class));
-    nodelist.add(Mockito.mock(Node.class));
-    Mockito.when(cmgr.findItemsByGUID(Mockito.anyList(), Mockito.any(PSContentMgrConfig.class)))
-        .thenReturn(nodelist);
+    nodelist.add(node1);
+    nodelist.add(node2);
+    Mockito.when(cmgr.findItemsByGUID(Mockito.anyList(), Mockito.isNull())).thenReturn(nodelist);
     Mockito.when(node1.getGuid()).thenReturn(guid1);
     Mockito.when(node2.getGuid()).thenReturn(guid2);
     var nodeMap = cut.buildNodeMap(qr, summaryMap);
     assertNotNull(nodeMap);
+    Mockito.verify(cmgr).findItemsByGUID(Mockito.anyList(), Mockito.isNull());
     log.debug("nodeMap " + nodeMap);
     assertTrue(nodeMap.containsKey(guid1));
     assertTrue(nodeMap.containsKey(guid2));
@@ -125,8 +130,6 @@ public class AbstractTemplateExpanderAdaptorTest {
   private Map<Integer, PSComponentSummary> buildSummaryMapExpectations() {
     var sum302 = Mockito.mock(PSComponentSummary.class);
     var sum303 = Mockito.mock(PSComponentSummary.class);
-    Mockito.when(sum302.getContentId()).thenReturn(302);
-    Mockito.when(sum303.getContentId()).thenReturn(303);
     var summaryMap = new HashMap<Integer, PSComponentSummary>();
     summaryMap.put(302, sum302);
     summaryMap.put(303, sum303);
@@ -185,7 +188,9 @@ public class AbstractTemplateExpanderAdaptorTest {
     qr.addRow(row2);
     Mockito.when(gmgr.makeGuid(new PSLocator(302, 2))).thenReturn(guid302);
     Mockito.when(gmgr.makeGuid(new PSLocator(303, 4))).thenReturn(guid303);
-    Mockito.when(gmgr.makeGuid(new PSLocator(201, 0))).thenReturn(folderGuid);
+    // Lenient: expand() resolves the folder guid from RX_SYS_FOLDERID, but
+    // buildNodeMap() (the other consumer of this helper) does not.
+    Mockito.lenient().when(gmgr.makeGuid(new PSLocator(201, 0))).thenReturn(folderGuid);
     return qr;
   }
 
