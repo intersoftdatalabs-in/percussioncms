@@ -914,6 +914,21 @@ describe("configcatalog api", () => {
     ).toBe(1);
   });
 
+  it("audit export CSV record counting handles CR/CRLF, escaped quotes, and truncated fields (#9309)", () => {
+    // Empty body has no header row to subtract.
+    expect(countConfigurationCatalogAuditExportEntries("", "csv")).toBe(0);
+    // Lone CR and CRLF both terminate a record; a CRLF pair counts once.
+    expect(countConfigurationCatalogAuditExportEntries("h1\rh2\r", "csv")).toBe(1);
+    expect(countConfigurationCatalogAuditExportEntries("h1\r\n\r\n", "csv")).toBe(1);
+    // A doubled quote inside a quoted field is escaped and does not end the field.
+    expect(countConfigurationCatalogAuditExportEntries('h1\n"a""b"\n', "csv")).toBe(1);
+    // Final data row without a trailing terminator is still a record.
+    expect(countConfigurationCatalogAuditExportEntries("h1\na,b", "csv")).toBe(1);
+    // An unterminated quoted field is counted as a partial record; only the header (if any) counts.
+    expect(countConfigurationCatalogAuditExportEntries('h1\n"a', "csv")).toBe(1);
+    expect(countConfigurationCatalogAuditExportEntries('"unterminated', "csv")).toBe(0);
+  });
+
   it("audit export maps 403 to forbidden and 400 invalid action/format bounds to validation (#9269)", async () => {
     vi.stubGlobal(
       "fetch",
