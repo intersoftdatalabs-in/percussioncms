@@ -279,6 +279,48 @@ class ConfigurationCatalogReadOnlyDomainsTest {
   }
 
   @Test
+  void jdbcSiblingSanitizersMaskKeySigAndAmzSignatureParams() {
+    // Sibling audit for the sanitizeUrlPattern key/sig/X-Amz-Signature miss (Codex P2, #9267
+    // round 2): the JDBC credential-parameter pattern must classify the same bare names, with
+    // a non-letter boundary so monkey/keyboard/signal/keyStorePath stay unmasked.
+    assertEquals(
+        "key=********",
+        ReadOnlyConfigDomains.sanitizeConnectionValue("key=private-api-key"));
+    assertEquals(
+        "sig=********",
+        ReadOnlyConfigDomains.sanitizeConnectionValue("sig=sas-signature-value"));
+    assertEquals(
+        "X-Amz-Signature=********",
+        ReadOnlyConfigDomains.sanitizeConnectionValue("X-Amz-Signature=amz-signed-value"));
+    assertEquals(
+        "KEY=********",
+        ReadOnlyConfigDomains.sanitizeConnectionValue("KEY=private-api-key"));
+    assertEquals(
+        "key=********",
+        ReadOnlyConfigDomains.sanitizeConnectionValue("key=alpha;bravo"));
+    // Negative substring cases pass through the JDBC sibling verbatim.
+    assertEquals(
+        "monkey=keep-me", ReadOnlyConfigDomains.sanitizeConnectionValue("monkey=keep-me"));
+    assertEquals(
+        "keyboard=keep-me", ReadOnlyConfigDomains.sanitizeConnectionValue("keyboard=keep-me"));
+    assertEquals(
+        "signal=keep-me", ReadOnlyConfigDomains.sanitizeConnectionValue("signal=keep-me"));
+    assertEquals(
+        "keyStorePath=/opt/perc/keystore.p12",
+        ReadOnlyConfigDomains.sanitizeConnectionValue("keyStorePath=/opt/perc/keystore.p12"));
+    // JDBC summaries stay credential-free with credential-first key/sig ordering, and the
+    // SQL Server database extracted before redaction survives a key-bearing value.
+    assertEquals(
+        "jdbc:postgresql://pg.internal.example:5432/percpublish",
+        ReadOnlyConfigDomains.summarizeJdbcUrl(
+            "jdbc:postgresql://pg.internal.example:5432/percpublish?key=alpha;bravo&ssl=true&sig=charlie"));
+    assertEquals(
+        "jdbc:sqlserver://mssql.internal.example:1433/deliverydb",
+        ReadOnlyConfigDomains.summarizeJdbcUrl(
+            "jdbc:sqlserver://mssql.internal.example:1433;key=alpha;bravo;databaseName=deliverydb;user=sa"));
+  }
+
+  @Test
   void datasourcesXmlBeanValuesResolveAgainstProperties() throws Exception {
     // Shipped DTS shape: bean values are ${…} placeholders into perc-datasources.properties.
     String xml =

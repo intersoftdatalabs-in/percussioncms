@@ -174,15 +174,26 @@ final class ReadOnlyConfigDomains {
    */
   private static final Pattern CREDENTIAL_PARAM =
       Pattern.compile(
-          "(?i)(password|passwd|pwd|user|username|token|secret|access[-_]?key|api[-_]?key)"
+          "(?i)(password|passwd|pwd|user|username|token|secret|access[-_]?key|api[-_]?key"
+              // Bare key/sig/signature names (Codex P2, #9267 round 2): the lookbehind requires a
+              // non-letter boundary so substrings inside longer names (monkey, keyboard, signal,
+              // design, keyStorePath) never match, while ?key=, &_sig=, ;X-Amz-Signature= do.
+              + "|(?<![A-Za-z])x[-_]?amz[-_]?signature|(?<![A-Za-z])signature"
+              + "|(?<![A-Za-z])key|(?<![A-Za-z])sig)"
               + "\\s*[:=](?:\"[^\"]*\"|'[^']*'|\\{[^}]*\\}|[^&#\\s]*)");
 
   /** Secret parameter names only (used to disambiguate a parameter list from URL userinfo). */
   private static final Pattern SECRET_PARAM_NAME =
       Pattern.compile(
-          "(?i)(password|passwd|pwd|secret|token|access[-_]?key|api[-_]?key)\\s*[:=]");
+          "(?i)(password|passwd|pwd|secret|token|access[-_]?key|api[-_]?key"
+              + "|(?<![A-Za-z])x[-_]?amz[-_]?signature|(?<![A-Za-z])signature"
+              + "|(?<![A-Za-z])key|(?<![A-Za-z])sig)\\s*[:=]");
 
-  /** Authority userinfo ({@code scheme://user[:pass]@host}) — dropped from summaries/patterns. */
+  /**
+   * Authority userinfo ({@code scheme://user[:pass]@host}) — dropped from summaries/patterns.
+   * Positional and name-agnostic (any pre-{@code @} authority segment is stripped), so
+   * credential names such as {@code key}/{@code sig} need no special handling here.
+   */
   private static final Pattern AUTHORITY_USERINFO = Pattern.compile("(://)[^/@\\s]+@");
 
   /** {@code jdbc:<sub>://<host>[:<port>][/<db>...]} authority form (MySQL/MariaDB/PostgreSQL…). */
@@ -1611,10 +1622,72 @@ final class ReadOnlyConfigDomains {
   private static final Pattern URL_PARAM =
       Pattern.compile("([?;&])\\s*([^\\s?;&=]+)\\s*[:=]\\s*");
 
-  /** Decoded credential parameter names (case-insensitive) redacted by {@link #sanitizeUrlPattern}. */
+  /**
+   * Strong credential parameter names (case-insensitive) redacted by {@link #sanitizeUrlPattern}:
+   * a substring match is deliberate for these long, unambiguous words (so {@code _token}, {@code
+   * 1password}, and {@code credentials[password]} stay classified). The shorter {@code key}/
+   * {@code sig}/{@code X-Amz-Signature} names are NOT added here — substring matching them would
+   * over-match unrelated parameters ({@code monkey}, {@code keyboard}, {@code signal}); they are
+   * classified by exact token/compact-name matching in {@link #isCredentialParamName(String)}.
+   */
   private static final Pattern CREDENTIAL_PARAM_NAME =
       Pattern.compile(
           "(?i)(password|passwd|pwd|user|username|token|secret|access[-_]?key|api[-_]?key|authorization)");
+
+  /** Compact (alphanumeric-only, lowercased) exact credential names beyond the strong words. */
+  private static final Set<String> EXACT_CREDENTIAL_COMPACT_NAMES =
+      Set.of(
+          "key",
+          "sig",
+          "signature",
+          "apikey",
+          "accesskey",
+          "privatekey",
+          "signingkey",
+          "xamzsignature");
+
+  /**
+   * Classify a percent-decoded parameter name as credential-bearing. Strong names match as
+   * substrings (see {@link #CREDENTIAL_PARAM_NAME}); {@code key}/{@code sig}/{@code signature}
+   * match only as a whole token (split on non-alphanumeric separators, so {@code _key}, {@code
+   * api-key}, {@code key[]}, and {@code X-Amz-Signature} qualify but {@code monkey}, {@code
+   * keyboard}, {@code signal}, and {@code keyStore} do not) or as a whole compact name (so
+   * {@code apiKey}, {@code accessKey}, and {@code XAmzSignature} qualify). Leading digits are
+   * ignored ({@code 1key}), mirroring the digit-led handling for strong names. Case-insensitive;
+   * callers percent-decode first, so {@code %6bey}/{@code %73ig} qualify too.
+   */
+  private static boolean isCredentialParamName(String decodedName) {
+    if (CREDENTIAL_PARAM_NAME.matcher(decodedName).find()) {
+      return true;
+    }
+    String lower = decodedName.toLowerCase(Locale.ROOT);
+    StringBuilder compact = new StringBuilder(lower.length());
+    for (int i = 0; i < lower.length(); i++) {
+      char c = lower.charAt(i);
+      if (Character.isLetterOrDigit(c)) {
+        compact.append(c);
+      }
+    }
+    if (EXACT_CREDENTIAL_COMPACT_NAMES.contains(stripLeadingDigits(compact.toString()))) {
+      return true;
+    }
+    for (String token : lower.split("[^a-z0-9]+")) {
+      String stripped = stripLeadingDigits(token);
+      if (stripped.equals("key") || stripped.equals("sig") || stripped.equals("signature")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Drop leading digits so digit-led names ({@code 1password}, {@code 1key}) classify whole. */
+  private static String stripLeadingDigits(String value) {
+    int i = 0;
+    while (i < value.length() && Character.isDigit(value.charAt(i))) {
+      i++;
+    }
+    return value.substring(i);
+  }
 
   /**
    * Strip authority userinfo ({@code scheme://user[:pass]@host}) and redact credential
@@ -1630,7 +1703,11 @@ final class ReadOnlyConfigDomains {
    * credential value likewise consumes the following token, whose characters may themselves
    * contain {@code ;}. Non-credential values stop at {@code ;} (so a following {@code
    * ;password=…} is rescanned and redacted), at a nested {@code ?} (nested parameters are
-   * rescanned), and at {@code #}. All other text passes through unchanged.
+   * rescanned), and at {@code #}. All other text passes through unchanged. Bare {@code key}/
+   * {@code sig}/{@code X-Amz-Signature} parameters are credential names too (Codex P2, #9267
+   * round 6), classified by exact token/compact-name matching — see {@link
+   * #isCredentialParamName(String)} — so {@code monkey}/{@code keyboard}/{@code signal} pass
+   * through verbatim.
    */
   static String sanitizeUrlPattern(String raw) {
     if (raw == null) {
@@ -1642,7 +1719,7 @@ final class ReadOnlyConfigDomains {
     int copiedUntil = 0;
     while (params.find()) {
       String decodedName = percentDecode(params.group(2));
-      boolean credential = CREDENTIAL_PARAM_NAME.matcher(decodedName).find();
+      boolean credential = isCredentialParamName(decodedName);
       int valueStart = params.end();
       // A Bearer/Basic scheme prefix puts the actual credential after whitespace ("Bearer
       // <token>"); whitespace there must not terminate the redaction before the token.

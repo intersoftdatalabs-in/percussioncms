@@ -430,6 +430,78 @@ class ReadOnlyConfigDomainsTest {
   }
 
   @Test
+  void urlPatternSanitizationMasksKeySigAndAmzSignatureParams() {
+    // Codex P2 (#9267 round 2): bare key/sig/X-Amz-Signature values previously passed verbatim
+    // into secret=false catalog entries. They are credential names — exact token/compact match.
+    assertEquals(
+        "https://api.example.com/*?key=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?key=private-api-key&x=1"));
+    assertEquals(
+        "https://api.example.com/*?sig=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?sig=sas-signature-value&x=1"));
+    assertEquals(
+        "https://api.example.com/*?X-Amz-Signature=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?X-Amz-Signature=amz-signed-value&x=1"));
+    // Case-insensitive and separator/underscore/camel/compact variants.
+    assertEquals(
+        "https://api.example.com/*?KEY=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?KEY=private-api-key"));
+    assertEquals(
+        "https://api.example.com/*?Sig=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?Sig=sas-signature-value"));
+    assertEquals(
+        "https://api.example.com/*?x-amz-signature=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?x-amz-signature=amz-signed-value"));
+    assertEquals(
+        "https://api.example.com/*?x_amz_signature=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?x_amz_signature=amz-signed-value"));
+    assertEquals(
+        "https://api.example.com/*?XAmzSignature=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?XAmzSignature=amz-signed-value"));
+    assertEquals(
+        "https://api.example.com/*?_key=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?_key=private-api-key"));
+    assertEquals(
+        "https://api.example.com/*?apiKey=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?apiKey=private-api-key"));
+    // Percent-encoded names decode before classification (%6b = 'k', %73 = 's').
+    assertEquals(
+        "https://api.example.com/*?key=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?%6bey=private-api-key"));
+    assertEquals(
+        "https://api.example.com/*?sig=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?%73ig=sas-signature-value"));
+    // Semicolon-bearing values of the new names are consumed whole (round-1 ';' fix intact),
+    // as are Bearer-scheme values.
+    assertEquals(
+        "https://api.example.com/*?key=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?key=alpha;bravo&x=1"));
+    assertEquals(
+        "https://api.example.com/*?sig=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?sig=alpha;bravo&x=1"));
+    assertEquals(
+        "https://api.example.com/*?key=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?key=Bearer alpha;bravo&x=1"));
+    // Negative substring cases: longer names merely containing key/sig pass through verbatim.
+    assertEquals(
+        "https://api.example.com/*?monkey=keep-me&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?monkey=keep-me&x=1"));
+    assertEquals(
+        "https://api.example.com/*?keyboard=keep-me",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?keyboard=keep-me"));
+    assertEquals(
+        "https://api.example.com/*?signal=keep-me",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?signal=keep-me"));
+    assertEquals(
+        "https://api.example.com/*?design=keep-me",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?design=keep-me"));
+    assertEquals(
+        "https://api.example.com/*?keyStore=keep-me",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?keyStore=keep-me"));
+  }
+
+  @Test
   void missingFilesYieldEmptyOutboundDiscovery() {
     assertTrue(
         ReadOnlyConfigDomains.discover(null, null, null, null, null, null, null)
