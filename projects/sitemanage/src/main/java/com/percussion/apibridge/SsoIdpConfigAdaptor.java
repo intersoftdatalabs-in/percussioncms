@@ -569,6 +569,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   }
 
   private StoredIdp oidcCandidate(String key, SsoIdpConfig body, EffectiveSecrets secrets) {
+    String authMethod = cleanTokenEndpointAuthMethod(body.getTokenEndpointAuthMethod());
     return new StoredIdp(
         cleanDisplayName(body, key),
         body.getType(),
@@ -582,8 +583,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         secrets.encryptedClientSecret(),
         cleanUrl(body.getAuthorizationEndpoint(), "authorizationEndpoint"),
         cleanUrl(body.getTokenEndpoint(), "tokenEndpoint"),
-        cleanTokenEndpointAuthMethod(body.getTokenEndpointAuthMethod()),
-        isExplicitTokenEndpointAuthMethod(body.getTokenEndpointAuthMethod()),
+        authMethod,
+        resolveTokenEndpointAuthMethodExplicit(body.getTokenEndpointAuthMethodExplicit(), authMethod),
         cleanUrl(body.getJwksUri(), "jwksUri"),
         cleanUrl(body.getUserInfoEndpoint(), "userInfoEndpoint"),
         cleanUrl(body.getEndSessionEndpoint(), "endSessionEndpoint"),
@@ -1910,6 +1911,20 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   }
 
   /**
+   * Save-time provenance of the token-endpoint auth method (#9332). The wire DTO carries the
+   * stored provenance so an ordinary Admin UI round-trip of a discovery-derived value keeps
+   * {@code explicit=false} instead of freezing it as an administrator override. A client that
+   * omits the field keeps the legacy value-derived rule. An {@code auto} method is never
+   * explicit: Automatic carries no override to preserve.
+   */
+  private static boolean resolveTokenEndpointAuthMethodExplicit(
+      Boolean supplied, String cleanedTokenEndpointAuthMethod) {
+    boolean explicit =
+        supplied != null ? supplied : isExplicitTokenEndpointAuthMethod(cleanedTokenEndpointAuthMethod);
+    return explicit && !SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(cleanedTokenEndpointAuthMethod);
+  }
+
+  /**
    * Stored provenance of the token-endpoint auth method (#9273): {@code true} only when an
    * administrator explicitly saved {@code client_secret_basic}/{@code client_secret_post}.
    * Registries written before provenance was recorded have no field; a non-{@code auto} value
@@ -2137,6 +2152,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     out.setAuthorizationEndpoint(stored.authorizationEndpoint());
     out.setTokenEndpoint(stored.tokenEndpoint());
     out.setTokenEndpointAuthMethod(stored.tokenEndpointAuthMethod());
+    // Provenance is exposed on the wire (#9332) so an unrelated Admin UI save round-trips a
+    // discovery-derived value as explicit=false instead of freezing it as an override.
+    out.setTokenEndpointAuthMethodExplicit(
+        stored.tokenEndpointAuthMethod() == null ? null : stored.tokenEndpointAuthMethodExplicit());
     out.setJwksUri(stored.jwksUri());
     out.setUserInfoEndpoint(stored.userInfoEndpoint());
     out.setEndSessionEndpoint(stored.endSessionEndpoint());

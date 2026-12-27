@@ -104,6 +104,7 @@ function blankForm(type: SsoProviderType = "OIDC"): SsoIdpConfig {
     jitProvisioningEnabled: false,
     roleSyncMode: "ADDITIVE",
     tokenEndpointAuthMethod: "auto",
+    tokenEndpointAuthMethodExplicit: false,
     scopes: [],
     claimRoleMappings: [{ sourceClaim: "", externalValue: "", roleName: "" }],
   };
@@ -398,6 +399,12 @@ export const SsoIdpSection: React.FC = () => {
       tokenEndpoint: isOidc ? cleanOptional(form.tokenEndpoint) : undefined,
       tokenEndpointAuthMethod: isOidc
         ? (form.tokenEndpointAuthMethod ?? "auto")
+        : undefined,
+      // Provenance round-trip (#9332): an unchanged form echoes the stored flag so an ordinary
+      // save never freezes a discovery-derived method as an explicit administrator override.
+      // Operators changing the select set the flag in the change handler.
+      tokenEndpointAuthMethodExplicit: isOidc
+        ? form.tokenEndpointAuthMethodExplicit
         : undefined,
       jwksUri: isOidc ? cleanOptional(form.jwksUri) : undefined,
       userInfoEndpoint: isOidc ? cleanOptional(form.userInfoEndpoint) : undefined,
@@ -838,6 +845,12 @@ export const SsoIdpSection: React.FC = () => {
           tokenEndpointAuthMethod: preserveExplicitAuthChoice
             ? prev.tokenEndpointAuthMethod
             : updated.tokenEndpointAuthMethod ?? prev.tokenEndpointAuthMethod,
+          // Carry discovery provenance from the refreshed config (#9332): a discovery-selected
+          // method stays explicit=false so a later unrelated save does not freeze it.
+          tokenEndpointAuthMethodExplicit: preserveExplicitAuthChoice
+            ? prev.tokenEndpointAuthMethodExplicit
+            : updated.tokenEndpointAuthMethodExplicit ??
+              prev.tokenEndpointAuthMethodExplicit,
           jwksUri: updated.jwksUri,
           userInfoEndpoint: updated.userInfoEndpoint,
           endSessionEndpoint: updated.endSessionEndpoint,
@@ -903,6 +916,7 @@ export const SsoIdpSection: React.FC = () => {
             authorizationEndpoint: undefined,
             tokenEndpoint: undefined,
             tokenEndpointAuthMethod: undefined,
+            tokenEndpointAuthMethodExplicit: undefined,
             jwksUri: undefined,
             userInfoEndpoint: undefined,
             endSessionEndpoint: undefined,
@@ -1393,9 +1407,12 @@ export const SsoIdpSection: React.FC = () => {
                 value={form.tokenEndpointAuthMethod ?? "auto"}
                 onChange={(e) => {
                   authMethodDirtyRef.current = true;
+                  const nextMethod = e.target.value as SsoTokenEndpointAuthMethod;
                   setForm({
                     ...form,
-                    tokenEndpointAuthMethod: e.target.value as SsoTokenEndpointAuthMethod,
+                    tokenEndpointAuthMethod: nextMethod,
+                    // An operator-selected basic/post choice is an explicit override (#9332).
+                    tokenEndpointAuthMethodExplicit: nextMethod !== "auto",
                   });
                 }}
               >

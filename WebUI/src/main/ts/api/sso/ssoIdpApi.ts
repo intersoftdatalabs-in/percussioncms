@@ -203,6 +203,8 @@ function mapConfig(raw: unknown): SsoIdpConfig | null {
       rec.tokenEndpointAuthMethod === "client_secret_post"
         ? rec.tokenEndpointAuthMethod
         : "auto",
+    // Provenance round-trip (#9332): undefined when the server omits it (legacy response).
+    tokenEndpointAuthMethodExplicit: asBoolean(rec.tokenEndpointAuthMethodExplicit),
     jwksUri: asString(rec.jwksUri),
     userInfoEndpoint: asString(rec.userInfoEndpoint),
     endSessionEndpoint: asString(rec.endSessionEndpoint),

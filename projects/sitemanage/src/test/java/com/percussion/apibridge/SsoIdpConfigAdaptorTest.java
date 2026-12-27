@@ -2044,6 +2044,95 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void adminSaveRoundTripPreservesDiscoveryAuthMethodProvenance() throws Exception {
+    adaptor.saveConfig("okta", oidcBody());
+    AtomicReference<String> discovery = new AtomicReference<>(DISCOVERY_JSON);
+    SsoIdpConfigAdaptor fetching =
+        adaptorWithFetcher(
+            (url, accept) ->
+                new SsoLiveIdpProbe.FetchOutcome(
+                    200, discovery.get().getBytes(StandardCharsets.UTF_8)));
+
+    // Discovery selects client_secret_post and stores it as discovery-derived (explicit=false).
+    SsoOidcDiscoveryRefreshResult refreshed = fetching.refreshOidcDiscovery("okta");
+    assertEquals("client_secret_post", refreshed.getConfig().getTokenEndpointAuthMethod());
+    assertEquals(Boolean.FALSE, refreshed.getConfig().getTokenEndpointAuthMethodExplicit());
+
+    // Ordinary Admin UI save (#9332): the editor loads the wire DTO, changes only an unrelated
+    // field (display name), and saves the form back with the auth method untouched.
+    SsoIdpConfig wire = adaptor.getConfig("okta");
+    assertEquals("client_secret_post", wire.getTokenEndpointAuthMethod());
+    assertEquals(Boolean.FALSE, wire.getTokenEndpointAuthMethodExplicit());
+    wire.setDisplayName("Renamed Okta");
+    SsoIdpConfig saved = adaptor.saveConfig("okta", wire);
+    assertEquals("client_secret_post", saved.getTokenEndpointAuthMethod());
+    assertEquals(Boolean.FALSE, saved.getTokenEndpointAuthMethodExplicit());
+    String registry = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertTrue(
+        registry.contains("\"tokenEndpointAuthMethodExplicit\":false"), registry);
+    assertFalse(registry.contains("\"tokenEndpointAuthMethodExplicit\":true"), registry);
+
+    // The IdP later drops client_secret_post: refresh adapts instead of freezing post.
+    discovery.set(
+        DISCOVERY_JSON.replace(
+            "[\"client_secret_basic\", \"client_secret_post\"]", "[\"client_secret_basic\"]"));
+    SsoOidcDiscoveryRefreshResult adapted = fetching.refreshOidcDiscovery("okta");
+    assertEquals("client_secret_basic", adapted.getConfig().getTokenEndpointAuthMethod());
+    assertEquals(Boolean.FALSE, adapted.getConfig().getTokenEndpointAuthMethodExplicit());
+    assertFalse(
+        adapted.getMessages().stream()
+            .anyMatch(m -> m.contains("Explicit token endpoint auth method preserved")));
+  }
+
+  @Test
+  void explicitAuthMethodFlagOnWireRoundTripsAndLegacyClientsDefaultToExplicit() {
+    adaptor.saveConfig("okta", oidcBody());
+
+    // Operator selects an explicit basic override in the UI: explicit=true with basic.
+    SsoIdpConfig wire = adaptor.getConfig("okta");
+    wire.setTokenEndpointAuthMethod("client_secret_basic");
+    wire.setTokenEndpointAuthMethodExplicit(true);
+    SsoIdpConfig saved = adaptor.saveConfig("okta", wire);
+    assertEquals("client_secret_basic", saved.getTokenEndpointAuthMethod());
+    assertEquals(Boolean.TRUE, saved.getTokenEndpointAuthMethodExplicit());
+
+    // The explicit override survives a discovery refresh advertising post only.
+    String postOnly =
+        DISCOVERY_JSON.replace(
+            "[\"client_secret_basic\", \"client_secret_post\"]", "[\"client_secret_post\"]");
+    SsoOidcDiscoveryRefreshResult kept =
+        adaptorWithDiscoveryBody(postOnly, null, 200).refreshOidcDiscovery("okta");
+    assertEquals("client_secret_basic", kept.getConfig().getTokenEndpointAuthMethod());
+    assertTrue(
+        kept.getMessages().stream()
+            .anyMatch(
+                m -> m.contains("Explicit token endpoint auth method preserved: client_secret_basic")));
+
+    // Legacy client omitting the provenance flag: a non-auto value stays explicit.
+    SsoIdpConfig legacy = oidcBody();
+    legacy.setTokenEndpointAuthMethod("client_secret_post");
+    SsoIdpConfig legacySaved = adaptor.saveConfig("legacy", legacy);
+    assertEquals("client_secret_post", legacySaved.getTokenEndpointAuthMethod());
+    assertEquals(Boolean.TRUE, legacySaved.getTokenEndpointAuthMethodExplicit());
+
+    // Automatic is never explicit, even when a client sends explicit=true.
+    SsoIdpConfig autoFlag = oidcBody();
+    autoFlag.setTokenEndpointAuthMethod("auto");
+    autoFlag.setTokenEndpointAuthMethodExplicit(true);
+    SsoIdpConfig autoSaved = adaptor.saveConfig("auto-flag", autoFlag);
+    assertEquals("auto", autoSaved.getTokenEndpointAuthMethod());
+    assertEquals(Boolean.FALSE, autoSaved.getTokenEndpointAuthMethodExplicit());
+
+    // Switching an explicit override back to Automatic clears the provenance.
+    SsoIdpConfig demoted = adaptor.getConfig("okta");
+    demoted.setTokenEndpointAuthMethod("auto");
+    demoted.setTokenEndpointAuthMethodExplicit(false);
+    SsoIdpConfig demotedSaved = adaptor.saveConfig("okta", demoted);
+    assertEquals("auto", demotedSaved.getTokenEndpointAuthMethod());
+    assertEquals(Boolean.FALSE, demotedSaved.getTokenEndpointAuthMethodExplicit());
+  }
+
+  @Test
   void oidcDiscoveryRefreshRejectsStoredIssuerChangedDuringFetch() throws Exception {
     SsoIdpConfig initial = oidcBody();
     initial.setIssuer("https://idp.example.com/realms/Team");

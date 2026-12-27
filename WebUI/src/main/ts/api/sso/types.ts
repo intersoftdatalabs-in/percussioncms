@@ -62,6 +62,13 @@ export interface SsoIdpConfig {
   authorizationEndpoint?: string;
   tokenEndpoint?: string;
   tokenEndpointAuthMethod?: SsoTokenEndpointAuthMethod;
+  /**
+   * Provenance of `tokenEndpointAuthMethod` (#9332): true only when an administrator explicitly
+   * saved a basic/post override, false when the method is automatic or discovery-selected. Read
+   * responses carry it for OIDC providers; send it back unchanged on save so an unrelated edit
+   * does not freeze a discovery-derived value as an explicit override.
+   */
+  tokenEndpointAuthMethodExplicit?: boolean;
   jwksUri?: string;
   userInfoEndpoint?: string;
   endSessionEndpoint?: string;

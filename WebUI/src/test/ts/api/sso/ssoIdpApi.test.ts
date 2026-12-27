@@ -94,6 +94,27 @@ describe("fetchSsoIdpConfigs", () => {
     expect(out[0]?.clientSecret).toBeUndefined();
   });
 
+  it("maps auth-method provenance from reads and leaves it undefined when omitted (#9332)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      SsoIdpConfig: [
+        {
+          ...SAMPLE,
+          tokenEndpointAuthMethod: "client_secret_post",
+          tokenEndpointAuthMethodExplicit: false,
+        },
+      ],
+    });
+    const out = await fetchSsoIdpConfigs();
+    expect(out[0]?.tokenEndpointAuthMethod).toBe("client_secret_post");
+    expect(out[0]?.tokenEndpointAuthMethodExplicit).toBe(false);
+
+    vi.mocked(client.get).mockResolvedValue({
+      SsoIdpConfig: [{ ...SAMPLE, tokenEndpointAuthMethod: "client_secret_basic" }],
+    });
+    const legacyOut = await fetchSsoIdpConfigs();
+    expect(legacyOut[0]?.tokenEndpointAuthMethodExplicit).toBeUndefined();
+  });
+
   it("unwraps the production ArrayList envelope (Codex P1 round 2)", async () => {
     vi.mocked(client.get).mockResolvedValue({
       ArrayList: [SAMPLE],

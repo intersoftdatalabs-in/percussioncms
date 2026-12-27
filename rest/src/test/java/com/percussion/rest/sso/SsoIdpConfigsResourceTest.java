@@ -183,6 +183,30 @@ public class SsoIdpConfigsResourceTest {
   }
 
   /**
+   * Auth-method provenance wire contract (#9332): the flag round-trips on PUT and is serialized
+   * on reads so the Admin UI can preserve discovery-derived provenance across ordinary saves.
+   */
+  @Test
+  public void tokenEndpointAuthMethodExplicitRoundTripsOnWire() throws Exception {
+    ObjectMapper mapper = new JacksonContextResolver().getContext(SsoIdpConfig.class);
+
+    String putJson =
+        "{\"SsoIdpConfig\":{\"id\":\"okta\",\"type\":\"OIDC\","
+            + "\"tokenEndpointAuthMethod\":\"client_secret_post\","
+            + "\"tokenEndpointAuthMethodExplicit\":false}}";
+    SsoIdpConfig decoded = mapper.readValue(putJson, SsoIdpConfig.class);
+    assertEquals("client_secret_post", decoded.getTokenEndpointAuthMethod());
+    assertEquals(Boolean.FALSE, decoded.getTokenEndpointAuthMethodExplicit());
+
+    SsoIdpConfig readBack = config("okta");
+    readBack.setTokenEndpointAuthMethod("client_secret_post");
+    readBack.setTokenEndpointAuthMethodExplicit(false);
+    String readJson = mapper.writeValueAsString(readBack);
+    assertEquals(
+        true, readJson.contains("\"tokenEndpointAuthMethodExplicit\":false"), readJson);
+  }
+
+  /**
    * SP encryption keypair wire contract (#9272): the encryption private key is write-only (never
    * serialized), the public encryption certificate round-trips, and the clear instruction decodes
    * on PUT but is never persisted/echoed on reads.

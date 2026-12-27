@@ -278,6 +278,90 @@ test.describe("Admin SSO OIDC discovery auto-import / refresh (#9273)", () => {
     assertQuietConsole(consoleErrors);
   });
 
+  test("keeps discovery auth-method provenance across an ordinary admin save (#9332)", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+    await createLoopbackOidcProvider(page);
+    await openSsoTab(page);
+
+    const row = page.getByTestId(`sso-idp-row-${PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId(`sso-idp-edit-${PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+
+    // Deterministic discovery outcome: discovery selects client_secret_post as a
+    // discovery-derived value (explicit=false).
+    const discoveryRoute = "**/sso/idp-configs/*/discovery/refresh";
+    await page.route(discoveryRoute, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          id: PROVIDER_ID,
+          type: "OIDC",
+          issuer: "http://localhost:9",
+          changed: true,
+          changes: [
+            {
+              field: "tokenEndpointAuthMethod",
+              previousValue: "auto",
+              newValue: "client_secret_post",
+            },
+          ],
+          config: {
+            id: PROVIDER_ID,
+            displayName: "QA OIDC Discovery Provider",
+            type: "OIDC",
+            enabled: true,
+            policy: "HYBRID",
+            issuer: "http://localhost:9",
+            clientId: "percussion-qa",
+            clientSecretConfigured: true,
+            authorizationEndpoint: "http://localhost:9/oauth2/authorize",
+            tokenEndpoint: "http://localhost:9/oauth2/token",
+            jwksUri: "http://localhost:9/oauth2/jwks",
+            tokenEndpointAuthMethod: "client_secret_post",
+            tokenEndpointAuthMethodExplicit: false,
+          },
+          messages: [],
+        }),
+      });
+    });
+    await page.getByTestId("sso-idp-discovery-refresh").click();
+    await expect(page.getByTestId("sso-idp-discovery-result")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.unroute(discoveryRoute);
+
+    // Unrelated edit: rename only, leaving the auth-method control untouched, then save
+    // through the real server.
+    await page.getByTestId("sso-idp-display-name").fill("QA OIDC Discovery Renamed");
+    const saveRequest = page.waitForRequest(
+      (req) =>
+        req.method() === "PUT" &&
+        req.url().includes(`/sso/idp-configs/${PROVIDER_ID}`),
+    );
+    await page.getByTestId("sso-idp-save").click();
+    const savedBody = JSON.parse((await saveRequest).postData() || "{}");
+    const savedConfig = savedBody.SsoIdpConfig || {};
+    expect(savedConfig.tokenEndpointAuthMethod).toBe("client_secret_post");
+    expect(savedConfig.tokenEndpointAuthMethodExplicit).toBe(false);
+    await expect(page.getByTestId("sso-idp-form")).toHaveCount(0, {
+      timeout: 20_000,
+    });
+
+    // The server kept discovery provenance across the save: a read reports explicit=false.
+    const read = await apiViaPage(page, "GET", `/sso/idp-configs/${PROVIDER_ID}`);
+    expect(read.ok, `read provider -> HTTP ${read.status}`).toBe(true);
+    const readJson = JSON.parse(read.text);
+    const readConfig = readJson.SsoIdpConfig || readJson;
+    expect(readConfig.tokenEndpointAuthMethod).toBe("client_secret_post");
+    expect(readConfig.tokenEndpointAuthMethodExplicit).toBe(false);
+
+    assertQuietConsole(consoleErrors);
+  });
+
   test("surfaces a failed discovery fetch inline without leaking the secret", async ({
     page,
   }) => {

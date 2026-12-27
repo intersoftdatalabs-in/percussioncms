@@ -82,6 +82,17 @@ public class SsoIdpConfig {
   private String authorizationEndpoint;
   private String tokenEndpoint;
   private String tokenEndpointAuthMethod;
+
+  /**
+   * Provenance of {@link #tokenEndpointAuthMethod} (#9332): {@code true} only when an
+   * administrator explicitly saved a non-{@code auto} method; {@code false} when the method is
+   * automatic or was selected by an OIDC discovery refresh. Read responses always carry it for
+   * OIDC providers; echo it back unchanged on save so an unrelated edit preserves provenance.
+   * When omitted on save, a non-{@code auto} method is treated as an explicit override (legacy
+   * clients).
+   */
+  private Boolean tokenEndpointAuthMethodExplicit;
+
   private String jwksUri;
   private String userInfoEndpoint;
   private String endSessionEndpoint;
@@ -279,6 +290,20 @@ public class SsoIdpConfig {
 
   public void setTokenEndpointAuthMethod(String tokenEndpointAuthMethod) {
     this.tokenEndpointAuthMethod = tokenEndpointAuthMethod;
+  }
+
+  @Schema(
+      description =
+          "Provenance of tokenEndpointAuthMethod (#9332): true when an administrator explicitly"
+              + " saved a basic/post override, false when the value comes from Automatic or an"
+              + " OIDC discovery refresh. Echo back unchanged on save to preserve provenance;"
+              + " when omitted, a non-auto method is treated as an explicit override.")
+  public Boolean getTokenEndpointAuthMethodExplicit() {
+    return tokenEndpointAuthMethodExplicit;
+  }
+
+  public void setTokenEndpointAuthMethodExplicit(Boolean tokenEndpointAuthMethodExplicit) {
+    this.tokenEndpointAuthMethodExplicit = tokenEndpointAuthMethodExplicit;
   }
 
   @Schema(description = "Optional OIDC JWKS URI override")
