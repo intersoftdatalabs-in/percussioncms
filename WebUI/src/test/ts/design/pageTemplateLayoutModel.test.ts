@@ -35,6 +35,9 @@ import {
   canRemoveRegion,
   canReorderRegion,
   canSplitRegion,
+  clampRegionColumnSpan,
+  columnSpanForResizeDrag,
+  createDefaultRegion,
   createSplitRegion,
   flattenRegions,
   isLayoutDirty,
@@ -48,7 +51,9 @@ import {
   pushLayoutHistory,
   redoLayoutHistory,
   regionCanvasSelection,
+  regionColumnSpan,
   removeRegion,
+  resizeRegion,
   removeWidget,
   removeWidgetProperty,
   resolveCanvasSelection,
@@ -891,6 +896,140 @@ describe("pageTemplateLayoutModel drag-and-drop region mutations (#8964)", () =>
       "container",
     ]);
     expect(canRemoveRegion(onlyContainer, [1])).toBe(false);
+  });
+});
+
+describe("pageTemplateLayoutModel region column-span resize (#9245)", () => {
+  function regionAt(layout: ReturnType<typeof sample>, path: number[]) {
+    return flattenRegions(layout.rootRegion).find((row) =>
+      row.path.join(".") === path.join("."),
+    )?.region;
+  }
+
+  it("clamps spans to whole columns in [1, 12]", () => {
+    expect(clampRegionColumnSpan(0)).toBe(1);
+    expect(clampRegionColumnSpan(-5)).toBe(1);
+    expect(clampRegionColumnSpan(13)).toBe(12);
+    expect(clampRegionColumnSpan(100)).toBe(12);
+    expect(clampRegionColumnSpan(3.6)).toBe(4);
+    expect(clampRegionColumnSpan(3.2)).toBe(3);
+    expect(clampRegionColumnSpan(7)).toBe(7);
+    expect(clampRegionColumnSpan(Number.NaN)).toBe(12);
+    expect(clampRegionColumnSpan(Number.POSITIVE_INFINITY)).toBe(12);
+  });
+
+  it("reads valid hspan tokens and rejects absent or out-of-range ones", () => {
+    const base = createDefaultRegion("probe");
+    expect(regionColumnSpan(base)).toBe(12);
+    expect(
+      regionColumnSpan({
+        ...base,
+        startTag: '<div style="height:240px" class="perc-region perc-vertical hspan_8 vspan_4" id="x">',
+      }),
+    ).toBe(8);
+    expect(regionColumnSpan({ ...base, startTag: '<div id="x">' })).toBeNull();
+    expect(
+      regionColumnSpan({ ...base, startTag: '<div class="hspan_0" id="x">' }),
+    ).toBeNull();
+    expect(
+      regionColumnSpan({ ...base, startTag: '<div class="hspan_13" id="x">' }),
+    ).toBeNull();
+    expect(
+      regionColumnSpan({ ...base, startTag: '<div class="hspan_120" id="x">' }),
+    ).toBeNull();
+  });
+
+  it("rewrites only the hspan token, preserving sibling classes and attributes", () => {
+    const layout = sample();
+    // content starts as <div id="content"> (no token): inject keeps the id.
+    const resized = resizeRegion(layout, [1, 0], 4);
+    const content = regionAt(resized, [1, 0]);
+    expect(content?.startTag).toBe('<div class="hspan_4" id="content">');
+    expect(regionColumnSpan(content!)).toBe(4);
+    // Sibling region and the input layout are untouched (immutability).
+    expect(regionAt(resized, [1])?.startTag).toBe('<div id="container">');
+    expect(regionAt(layout, [1, 0])?.startTag).toBe('<div id="content">');
+
+    // Existing token: replaced in place; style/class siblings survive.
+    const rich = resizeRegion(resized, [1, 0], 99);
+    const richContent = regionAt(rich, [1, 0]);
+    expect(richContent?.startTag).toContain("hspan_12");
+    expect(richContent?.startTag).not.toContain("hspan_4");
+    expect(richContent?.cssClass).toBe("content-class");
+
+    const created = createDefaultRegion("leaf");
+    const shrunk = resizeRegion(
+      { ...layout, rootRegion: { ...layout.rootRegion, children: [{ kind: "region", region: created }] } },
+      [0],
+      2,
+    );
+    const leaf = shrunk.rootRegion.children[0];
+    expect(leaf?.kind === "region" ? leaf.region.startTag : "").toContain(
+      "perc-region-leaf perc-vertical hspan_2 ",
+    );
+    expect(leaf?.kind === "region" ? leaf.region.startTag : "").toContain(
+      '<div class=" perc-vertical ">',
+    );
+  });
+
+  it("clamps resize targets and no-ops root, unknown, equal, and div-less regions", () => {
+    const layout = sample();
+    expect(resizeRegion(layout, [], 3)).toBe(layout);
+    expect(resizeRegion(layout, [9, 9], 3)).toBe(layout);
+    expect(regionColumnSpan(regionAt(resizeRegion(layout, [1, 0], 0), [1, 0])!)).toBe(1);
+    expect(regionColumnSpan(regionAt(resizeRegion(layout, [1, 0], 42), [1, 0])!)).toBe(12);
+    const once = resizeRegion(layout, [1, 0], 6);
+    expect(resizeRegion(once, [1, 0], 6)).toBe(once);
+    // Region with an empty startTag has no div to carry the token.
+    const divless = {
+      ...layout,
+      rootRegion: {
+        ...layout.rootRegion,
+        children: [
+          { kind: "region" as const, region: { ...createDefaultRegion("bare"), startTag: "" } },
+        ],
+      },
+    };
+    expect(resizeRegion(divless, [0], 3)).toBe(divless);
+  });
+
+  it("integrates with layout history undo/redo", () => {
+    const layout = sample();
+    let history = createLayoutHistory(layout);
+    history = pushLayoutHistory(history, resizeRegion(layout, [1, 0], 5));
+    expect(regionColumnSpan(regionAt(history.present, [1, 0])!)).toBe(5);
+    expect(canUndoLayoutHistory(history)).toBe(true);
+    history = undoLayoutHistory(history);
+    expect(regionColumnSpan(regionAt(history.present, [1, 0])!)).toBeNull();
+    expect(canRedoLayoutHistory(history)).toBe(true);
+    history = redoLayoutHistory(history);
+    expect(regionColumnSpan(regionAt(history.present, [1, 0])!)).toBe(5);
+  });
+
+  it("round-trips the span through XML serialization without dropping siblings", () => {
+    const layout = resizeRegion(sample(), [1, 0], 4);
+    const reparsed = parsePageTemplateXml(serializePageTemplateXml(layout));
+    const content = regionAt(reparsed, [1, 0]);
+    expect(regionColumnSpan(content!)).toBe(4);
+    expect(content?.startTag).toContain('id="content"');
+    expect(content?.cssClass).toBe("content-class");
+    expect(regionAt(reparsed, [1])?.cssClass).toBe("container-class");
+    expect(widgetsForRegion(reparsed, "content").map((w) => w.name)).toEqual([
+      "Hero",
+      "Sidebar",
+    ]);
+    expect(reparsed.htmlHeader).toContain("keep");
+  });
+
+  it("maps drag deltas to spans with and without a measurable box width", () => {
+    expect(columnSpanForResizeDrag(12, -600, 1200)).toBe(6);
+    expect(columnSpanForResizeDrag(6, 100, 1200)).toBe(7);
+    expect(columnSpanForResizeDrag(6, 5000, 1200)).toBe(12);
+    expect(columnSpanForResizeDrag(6, -5000, 1200)).toBe(1);
+    // No layout width (jsdom): one column per 24px.
+    expect(columnSpanForResizeDrag(12, -24, 0)).toBe(11);
+    expect(columnSpanForResizeDrag(12, -11, 0)).toBe(12);
+    expect(columnSpanForResizeDrag(3, 48, Number.NaN)).toBe(5);
   });
 });
 

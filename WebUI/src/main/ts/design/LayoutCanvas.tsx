@@ -35,6 +35,11 @@ import { DESIGN_MSG } from "./messages";
 import {
   canRemoveRegion,
   canSplitRegion,
+  clampRegionColumnSpan,
+  columnSpanForResizeDrag,
+  MAX_REGION_COLUMN_SPAN,
+  MIN_REGION_COLUMN_SPAN,
+  regionColumnSpan,
   regionPathKey,
   widgetsForRegion,
   type RegionDropPosition,
@@ -71,6 +76,12 @@ export interface LayoutCanvasProps {
     direction: RegionSplitDirection,
   ) => void;
   onRemoveRegion: (path: readonly number[]) => void;
+  /**
+   * Resize the region at {@code path} to {@code span} columns (1–12,
+   * clamped by the model). Fired once per drag release and once per
+   * slider key press, so each resize is a single undo step.
+   */
+  onResizeRegion: (path: readonly number[], span: number) => void;
   /** Region id currently hovered (shared with the region tree), if any. */
   hoveredRegionId?: string;
   /** Widget id currently hovered (shared with the region tree), if any. */
@@ -103,6 +114,16 @@ const canvasButtonStyle: React.CSSProperties = {
   fontSize: "0.8rem",
 };
 
+/** In-flight resize-handle drag (#9245); committed once on pointer release. */
+interface ResizeDragState {
+  readonly pathKey: string;
+  readonly path: readonly number[];
+  readonly startX: number;
+  readonly startSpan: number;
+  readonly boxWidth: number;
+  span: number;
+}
+
 /**
  * Visual layout canvas for CM1 page templates (Spec 998 T007/T008, #8964).
  * Nested region boxes mirror the region tree; region drags reorder/nest/split
@@ -125,15 +146,36 @@ export function LayoutCanvas({
   onDropWidgetMove,
   onSplitRegion,
   onRemoveRegion,
+  onResizeRegion,
   hoveredRegionId = "",
   hoveredWidgetId = "",
   onHoverRegion,
   onHoverWidget,
 }: LayoutCanvasProps): React.ReactElement {
+  const [resizeDrag, setResizeDrag] =
+    React.useState<ResizeDragState | null>(null);
   const flatIndexByPath = new Map<string, number>();
   flatRegions.forEach((row, index) => {
     flatIndexByPath.set(regionPathKey(row.path), index);
   });
+
+  /**
+   * Commit a resize unless it would only restate the current span — or, for
+   * a region with no span token (full width), merely materialize the
+   * equivalent {@code hspan_12} token and dirty the layout for no visual
+   * change.
+   */
+  function commitResize(
+    region: LayoutRegion,
+    path: readonly number[],
+    span: number,
+  ): void {
+    const target = clampRegionColumnSpan(span);
+    const current = regionColumnSpan(region);
+    if (current === target) return;
+    if (current === null && target === MAX_REGION_COLUMN_SPAN) return;
+    onResizeRegion(path, target);
+  }
 
   function handleDrop(
     event: React.DragEvent<HTMLDivElement>,
@@ -208,6 +250,14 @@ export function LayoutCanvas({
     const hovered = hoveredRegionId === region.regionId;
     const canSplit = canSplitRegion(layout, path);
     const canRemove = canRemoveRegion(layout, path);
+    // Column-span (#9245): a missing token renders at full width (12). The
+    // box width below is the visual column indicator — it tracks an
+    // in-flight drag preview first, then the region's saved span.
+    const savedSpan = regionColumnSpan(region);
+    const inResizeDrag = resizeDrag?.pathKey === key;
+    const displaySpan = inResizeDrag
+      ? resizeDrag.span
+      : (savedSpan ?? MAX_REGION_COLUMN_SPAN);
 
     return (
       <div key={key} style={{ marginBottom: 8 }}>
@@ -247,11 +297,21 @@ export function LayoutCanvas({
             if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
           }}
           style={{
+            position: "relative",
+            boxSizing: "border-box",
+            // Visual column indicator: the box occupies displaySpan/12 of
+            // its parent while dragging or whenever the region carries an
+            // explicit span token; token-less regions keep block width.
+            width:
+              inResizeDrag || savedSpan !== null
+                ? `${(displaySpan / MAX_REGION_COLUMN_SPAN) * 100}%`
+                : undefined,
             border: `1px solid ${
               selected ? catalogColors.accent : catalogColors.softBorder
             }`,
             borderRadius: 6,
             padding: 8,
+            paddingRight: 20,
             background: selected ? "#f0f7ff" : "#fff",
             // Tree->canvas hover must be visible, not only data-hovered:
             // dashed accent outline mirrors the region tree convention.
@@ -289,6 +349,13 @@ export function LayoutCanvas({
             >
               {region.regionId}
             </button>
+            <span
+              aria-hidden="true"
+              data-testid={`design-layout-canvas-resize-value-${flatIndex}`}
+              style={{ color: catalogColors.muted, fontSize: "0.8rem" }}
+            >
+              {`${displaySpan}/${MAX_REGION_COLUMN_SPAN}`}
+            </span>
             <button
               type="button"
               draggable={!disabled}
@@ -485,6 +552,122 @@ export function LayoutCanvas({
                   )
                 : null,
             )}
+          </div>
+
+          {/* Resize handle (#9245): right-edge grip. Pointer drag previews
+              the span (box width + chip) and commits once on release;
+              keyboard use follows the ARIA slider pattern (arrows ±1,
+              Home/End). Region drags start on the box body, so the grip
+              stops propagation to keep the two gestures apart. */}
+          <div
+            role="slider"
+            tabIndex={disabled ? -1 : 0}
+            aria-label={DESIGN_MSG.LAYOUT_CANVAS_RESIZE_ARIA.replace(
+              "{0}",
+              region.regionId,
+            ).replace("{1}", String(displaySpan))}
+            aria-valuemin={MIN_REGION_COLUMN_SPAN}
+            aria-valuemax={MAX_REGION_COLUMN_SPAN}
+            aria-valuenow={displaySpan}
+            aria-valuetext={DESIGN_MSG.LAYOUT_REGION_COLUMN_SPAN_OPTION.replace(
+              "{0}",
+              String(displaySpan),
+            )}
+            aria-disabled={disabled || undefined}
+            data-testid={`design-layout-canvas-resize-${flatIndex}`}
+            onPointerDown={(event) => {
+              if (disabled) return;
+              event.preventDefault();
+              event.stopPropagation();
+              onSelectRegion(region.regionId);
+              const boxWidth =
+                event.currentTarget.parentElement?.getBoundingClientRect()
+                  .width ?? 0;
+              try {
+                event.currentTarget.setPointerCapture?.(event.pointerId);
+              } catch {
+                // Pointer capture is a progressive enhancement; the
+                // handle still receives moves while hovered without it.
+              }
+              setResizeDrag({
+                pathKey: key,
+                path: [...path],
+                startX: event.clientX,
+                startSpan: displaySpan,
+                boxWidth,
+                span: displaySpan,
+              });
+            }}
+            onPointerMove={(event) => {
+              if (!inResizeDrag) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setResizeDrag((prev) =>
+                prev && prev.pathKey === key
+                  ? {
+                      ...prev,
+                      span: columnSpanForResizeDrag(
+                        prev.startSpan,
+                        event.clientX - prev.startX,
+                        prev.boxWidth,
+                      ),
+                    }
+                  : prev,
+              );
+            }}
+            onPointerUp={(event) => {
+              if (!inResizeDrag) return;
+              event.stopPropagation();
+              const finalSpan = resizeDrag?.span;
+              setResizeDrag(null);
+              if (finalSpan !== undefined) {
+                commitResize(region, path, finalSpan);
+              }
+            }}
+            onPointerCancel={(event) => {
+              if (!inResizeDrag) return;
+              event.stopPropagation();
+              setResizeDrag(null);
+            }}
+            onKeyDown={(event) => {
+              if (disabled) return;
+              const baseSpan = savedSpan ?? MAX_REGION_COLUMN_SPAN;
+              let nextSpan: number | null = null;
+              if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+                nextSpan = baseSpan + 1;
+              } else if (
+                event.key === "ArrowLeft" ||
+                event.key === "ArrowDown"
+              ) {
+                nextSpan = baseSpan - 1;
+              } else if (event.key === "Home") {
+                nextSpan = MIN_REGION_COLUMN_SPAN;
+              } else if (event.key === "End") {
+                nextSpan = MAX_REGION_COLUMN_SPAN;
+              }
+              if (nextSpan === null) return;
+              event.preventDefault();
+              event.stopPropagation();
+              onSelectRegion(region.regionId);
+              commitResize(region, path, nextSpan);
+            }}
+            style={{
+              position: "absolute",
+              top: 0,
+              right: 0,
+              bottom: 0,
+              width: 14,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: disabled ? "not-allowed" : "ew-resize",
+              touchAction: "none",
+              color: catalogColors.muted,
+              fontSize: "0.7rem",
+              userSelect: "none",
+            }}
+          >
+            <span aria-hidden="true">{"↔"}</span>
           </div>
         </div>
         <div

@@ -218,12 +218,140 @@ export function nextRegionId(root: LayoutRegion): string {
   return `region${n}`;
 }
 
+/**
+ * Region column spans (#9245): a region's width in the legacy 12-column
+ * grid is carried by an {@code hspan_1}..{@code hspan_12} class token on the
+ * region's own opening div in its {@code startTag} (created regions start
+ * at {@code hspan_12}; parser-produced regions may carry no token at all,
+ * which renders full width). Resize helpers below rewrite only that token
+ * — every sibling class, style, and attribute on the tag survives — and
+ * clamp to {@code [1, 12]} so drag/keyboard input can never persist an
+ * invalid span. Resizes are ordinary immutable layout edits, so they flow
+ * through {@link LayoutHistory} undo/redo and the XML serializer unchanged.
+ */
+export const MIN_REGION_COLUMN_SPAN = 1;
+export const MAX_REGION_COLUMN_SPAN = 12;
+
+const REGION_COLUMN_SPAN_RE = /\bhspan_(\d+)\b/;
+const REGION_COLUMN_SPAN_TOKEN_RE = /\bhspan_\d+\b/;
+
+/** Clamp {@code span} to a whole column count in {@code [1, 12]}. */
+export function clampRegionColumnSpan(span: number): number {
+  if (!Number.isFinite(span)) return MAX_REGION_COLUMN_SPAN;
+  return Math.min(
+    MAX_REGION_COLUMN_SPAN,
+    Math.max(MIN_REGION_COLUMN_SPAN, Math.round(span)),
+  );
+}
+
+/**
+ * The region's current valid {@code hspan_N} column span, or {@code null}
+ * when its startTag carries no valid token (absent, or out of range such as
+ * {@code hspan_0}/{@code hspan_16} in legacy markup) — both render full
+ * width until a resize writes a token.
+ */
+export function regionColumnSpan(region: LayoutRegion): number | null {
+  const match = REGION_COLUMN_SPAN_RE.exec(region.startTag ?? "");
+  if (!match) return null;
+  const value = Number.parseInt(match[1] ?? "", 10);
+  if (
+    !Number.isInteger(value) ||
+    value < MIN_REGION_COLUMN_SPAN ||
+    value > MAX_REGION_COLUMN_SPAN
+  ) {
+    return null;
+  }
+  return value;
+}
+
+/**
+ * Return {@code region} with its column-span token set to the clamped
+ * {@code span}: the first existing {@code hspan_N} token in the startTag is
+ * replaced in place; otherwise the token is injected into the FIRST div's
+ * class attribute (the region's own tag — a created region's startTag also
+ * carries its inner docker div, which must stay span-free). Regions whose
+ * startTag contains no div are returned unchanged (same reference).
+ */
+export function withRegionColumnSpan(
+  region: LayoutRegion,
+  span: number,
+): LayoutRegion {
+  const token = `hspan_${clampRegionColumnSpan(span)}`;
+  const startTag = region.startTag ?? "";
+  if (REGION_COLUMN_SPAN_TOKEN_RE.test(startTag)) {
+    return {
+      ...region,
+      startTag: startTag.replace(REGION_COLUMN_SPAN_TOKEN_RE, token),
+    };
+  }
+  const divStart = startTag.search(/<div\b/i);
+  if (divStart < 0) return region;
+  const tagEnd = startTag.indexOf(">", divStart);
+  if (tagEnd < 0) return region;
+  const tag = startTag.slice(divStart, tagEnd + 1);
+  const classMatch = /\bclass="([^"]*)"/.exec(tag);
+  const orientedTag = classMatch
+    ? tag.replace(classMatch[0], () => {
+        const existing = classMatch[1].trimEnd();
+        return `class="${existing ? `${existing} ` : ""}${token}"`;
+      })
+    : tag.replace(/<div/i, `<div class="${token}"`);
+  return {
+    ...region,
+    startTag: startTag.slice(0, divStart) + orientedTag + startTag.slice(tagEnd + 1),
+  };
+}
+
+/**
+ * Resize the region at {@code path} to {@code span} columns (clamped to
+ * 1–12). The root region cannot be resized, and a resize to the region's
+ * current span is a no-op returning the same layout reference (so history
+ * records nothing), exactly like the other region mutators.
+ */
+export function resizeRegion(
+  layout: PageTemplateLayout,
+  path: readonly number[],
+  span: number,
+): PageTemplateLayout {
+  if (path.length === 0) return layout;
+  const target = clampRegionColumnSpan(span);
+  const rootRegion = replaceRegionAtPath(layout.rootRegion, path, (region) =>
+    regionColumnSpan(region) === target
+      ? region
+      : withRegionColumnSpan(region, target),
+  );
+  if (rootRegion === layout.rootRegion) return layout;
+  return { ...layout, rootRegion };
+}
+
+/**
+ * Column span for a resize-handle drag: {@code deltaPx} moved from a box
+ * {@code boxWidthPx} wide that started at {@code startSpan} columns. When
+ * no layout width is measurable (e.g. jsdom), fall back to one column per
+ * 24px so drags stay deterministic without a layout engine. Always clamped.
+ */
+export function columnSpanForResizeDrag(
+  startSpan: number,
+  deltaPx: number,
+  boxWidthPx: number,
+): number {
+  const base = clampRegionColumnSpan(startSpan);
+  const delta = Number.isFinite(deltaPx) ? deltaPx : 0;
+  if (!Number.isFinite(boxWidthPx) || boxWidthPx <= 0) {
+    return clampRegionColumnSpan(base + Math.round(delta / 24));
+  }
+  const startWidth = (base / MAX_REGION_COLUMN_SPAN) * boxWidthPx;
+  return clampRegionColumnSpan(
+    ((startWidth + delta) / boxWidthPx) * MAX_REGION_COLUMN_SPAN,
+  );
+}
+
 export function createDefaultRegion(regionId: string): LayoutRegion {
   const id = regionId.trim();
   return {
     kind: "region",
     regionId: id,
-    startTag: `<div class="perc-region perc-region-leaf perc-vertical hspan_12 " noAutoResize="false" id="${id}"> <div class=" perc-vertical "> `,
+    startTag: `<div class="perc-region perc-region-leaf perc-vertical hspan_${MAX_REGION_COLUMN_SPAN} " noAutoResize="false" id="${id}"> <div class=" perc-vertical "> `,
     endTag: " </div></div> ",
     cssClass: "",
     attributes: [],

@@ -388,6 +388,17 @@ const KEYS = {
     "perc.ui.design.modern@Split region {0} with a new sibling region",
   LAYOUT_REGION_KEYBOARD_HINT:
     "perc.ui.design.modern@Keyboard on a focused region: Alt+Arrow reorders or nests/outdents, S splits, Delete removes.",
+  LAYOUT_REGION_COLUMN_SPAN: "perc.ui.design.modern@Column span",
+  LAYOUT_REGION_COLUMN_SPAN_UNSPECIFIED:
+    "perc.ui.design.modern@Full width (no span)",
+  LAYOUT_REGION_COLUMN_SPAN_OPTION:
+    "perc.ui.design.modern@{0} of 12 columns",
+  LAYOUT_REGION_COLUMN_SPAN_ARIA:
+    "perc.ui.design.modern@Column span for region {0}",
+  LAYOUT_REGION_RESIZE_HINT:
+    "perc.ui.design.modern@Column spans: use a region's Column span select, Alt+[ / Alt+] on a focused region, or drag the canvas resize handle to set its width from 1 to 12 columns.",
+  LAYOUT_CANVAS_RESIZE_ARIA:
+    "perc.ui.design.modern@Resize region {0} width. Drag, or use arrow keys. Current span: {1} of 12 columns",
   LAYOUT_DRAWER_TITLE: "perc.ui.design.modern@Widget properties",
   LAYOUT_DRAWER_CLOSE: "perc.ui.design.modern@Close",
   LAYOUT_DRAWER_CLOSE_ARIA:

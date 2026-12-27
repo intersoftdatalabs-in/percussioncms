@@ -1115,4 +1115,87 @@ describe("PageTemplateLayoutEditor drag-and-drop, palette & drawer (#8964)", () 
     });
     expect(document.activeElement).toBe(opener);
   });
+
+  it("resizes a region column span via the tree select, undo, and save (#9245)", async () => {
+    await openEditor();
+    // content is flat region index 1 and carries no hspan token initially.
+    const spanSelect = screen.getByTestId(
+      "design-layout-region-span-1",
+    ) as HTMLSelectElement;
+    expect(spanSelect.value).toBe("");
+    fireEvent.change(spanSelect, { target: { value: "4" } });
+    await waitFor(() => {
+      expect(spanSelect.value).toBe("4");
+    });
+    expect(
+      (screen.getByTestId("design-layout-save") as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    // Undo restores the token-less layout; redo reapplies the span.
+    fireEvent.click(screen.getByTestId("design-layout-undo"));
+    await waitFor(() => {
+      expect(spanSelect.value).toBe("");
+    });
+    fireEvent.click(screen.getByTestId("design-layout-redo"));
+    await waitFor(() => {
+      expect(spanSelect.value).toBe("4");
+    });
+
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    const saved = savePageTemplateLayout.mock.calls[0]?.[0];
+    const container =
+      saved.rootRegion.children[1]?.kind === "region"
+        ? saved.rootRegion.children[1].region
+        : null;
+    const content =
+      container?.children.find((child) => child.kind === "region") ?? null;
+    expect(content?.region.startTag).toContain("hspan_4");
+    expect(content?.region.startTag).toContain('id="content"');
+    expect(content?.region.cssClass).toBe("content-class");
+  });
+
+  it("resizes via Alt+[ / Alt+] on the focused region treeitem (#9245)", async () => {
+    await openEditor();
+    const spanSelect = screen.getByTestId(
+      "design-layout-region-span-1",
+    ) as HTMLSelectElement;
+    const treeItem = screen.getByTestId("design-layout-region-1");
+    fireEvent.keyDown(treeItem, { key: "[", altKey: true });
+    await waitFor(() => {
+      expect(spanSelect.value).toBe("11");
+    });
+    fireEvent.keyDown(treeItem, { key: "]", altKey: true });
+    await waitFor(() => {
+      expect(spanSelect.value).toBe("12");
+    });
+    // Growing past 12 is a clamped no-op (value and history unchanged).
+    fireEvent.keyDown(treeItem, { key: "]", altKey: true });
+    expect(spanSelect.value).toBe("12");
+    fireEvent.keyDown(treeItem, { key: "Home", altKey: true });
+    expect(spanSelect.value).toBe("12");
+  });
+
+  it("resizes via the canvas slider keyboard controls (#9245)", async () => {
+    await openEditor();
+    const spanSelect = screen.getByTestId(
+      "design-layout-region-span-1",
+    ) as HTMLSelectElement;
+    // content is flat index 1 on the canvas too.
+    const slider = screen.getByTestId("design-layout-canvas-resize-1");
+    expect(slider.getAttribute("aria-valuenow")).toBe("12");
+    fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    await waitFor(() => {
+      expect(spanSelect.value).toBe("11");
+    });
+    fireEvent.keyDown(slider, { key: "Home" });
+    await waitFor(() => {
+      expect(spanSelect.value).toBe("1");
+    });
+    // Clamped at 1: another shrink keeps the value.
+    fireEvent.keyDown(slider, { key: "ArrowDown" });
+    expect(spanSelect.value).toBe("1");
+  });
 });
