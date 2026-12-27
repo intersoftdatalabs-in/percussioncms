@@ -4113,6 +4113,8 @@ export function AssemblyHost({
       return;
     }
     const itemId = String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
     const kind = resolveEditorPublishKind(fieldPayload?.contentType, {
       id: itemId,
     });
@@ -4126,9 +4128,28 @@ export function AssemblyHost({
         return;
       }
       const accepted = await approveIncremental(itemId, kind);
+      if (!isCurrentItem()) {
+        return;
+      }
       if (!accepted) {
         setIncrementalApproveError(
           message(EDITOR_MSG.APPROVE_INCREMENTAL_UNAVAILABLE),
+        );
+        return;
+      }
+      // Backend approve runs performApproveTransition, which can check in
+      // and advance the item (#9321 Codex P2): refresh workflow/checkout/
+      // revision and keep unsaved drafts before claiming success.
+      const refreshed = await refreshWorkflowAndCheckout(
+        itemId,
+        isCurrentItem,
+      );
+      if (!isCurrentItem()) {
+        return;
+      }
+      if (!refreshed) {
+        setIncrementalApproveError(
+          message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED),
         );
         return;
       }
@@ -4137,7 +4158,7 @@ export function AssemblyHost({
       setIncrementalUnapproved(false);
       setIncrementalRemoved(false);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (!isCurrentItem() || isSessionRedirectError(err)) {
         return;
       }
       setIncrementalApproveError(
@@ -4145,7 +4166,9 @@ export function AssemblyHost({
           message(EDITOR_MSG.APPROVE_INCREMENTAL_FAILED),
       );
     } finally {
-      setIncrementalApproveBusy(false);
+      if (isCurrentItem()) {
+        setIncrementalApproveBusy(false);
+      }
     }
   }
 
@@ -4177,6 +4200,8 @@ export function AssemblyHost({
       return;
     }
     const itemId = String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
     const kind = resolveEditorPublishKind(fieldPayload?.contentType, {
       id: itemId,
     });
@@ -4190,9 +4215,27 @@ export function AssemblyHost({
         return;
       }
       const accepted = await unapproveIncremental(itemId, kind);
+      if (!isCurrentItem()) {
+        return;
+      }
       if (!accepted) {
         setIncrementalUnapproveError(
           message(EDITOR_MSG.UNAPPROVE_INCREMENTAL_UNAVAILABLE),
+        );
+        return;
+      }
+      // Backend unapprove runs a Reject transition (#9321 Codex P2):
+      // refresh workflow/checkout/revision and keep unsaved drafts.
+      const refreshed = await refreshWorkflowAndCheckout(
+        itemId,
+        isCurrentItem,
+      );
+      if (!isCurrentItem()) {
+        return;
+      }
+      if (!refreshed) {
+        setIncrementalUnapproveError(
+          message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED),
         );
         return;
       }
@@ -4201,7 +4244,7 @@ export function AssemblyHost({
       setIncrementalUnapproved(true);
       setIncrementalRemoved(false);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (!isCurrentItem() || isSessionRedirectError(err)) {
         return;
       }
       setIncrementalUnapproveError(
@@ -4209,7 +4252,9 @@ export function AssemblyHost({
           message(EDITOR_MSG.UNAPPROVE_INCREMENTAL_FAILED),
       );
     } finally {
-      setIncrementalUnapproveBusy(false);
+      if (isCurrentItem()) {
+        setIncrementalUnapproveBusy(false);
+      }
     }
   }
 
@@ -4241,6 +4286,8 @@ export function AssemblyHost({
       return;
     }
     const itemId = String(contentId);
+    const isCurrentItem = (): boolean =>
+      activeContentIdRef.current === itemId;
     const kind = resolveEditorPublishKind(fieldPayload?.contentType, {
       id: itemId,
     });
@@ -4254,6 +4301,9 @@ export function AssemblyHost({
         return;
       }
       const accepted = await removeIncremental(itemId, kind);
+      if (!isCurrentItem()) {
+        return;
+      }
       if (!accepted) {
         setIncrementalRemoveError(
           message(EDITOR_MSG.REMOVE_INCREMENTAL_UNAVAILABLE),
@@ -4265,7 +4315,7 @@ export function AssemblyHost({
       setIncrementalUnapproved(false);
       setIncrementalRemoved(true);
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (!isCurrentItem() || isSessionRedirectError(err)) {
         return;
       }
       setIncrementalRemoveError(
@@ -4273,7 +4323,9 @@ export function AssemblyHost({
           message(EDITOR_MSG.REMOVE_INCREMENTAL_FAILED),
       );
     } finally {
-      setIncrementalRemoveBusy(false);
+      if (isCurrentItem()) {
+        setIncrementalRemoveBusy(false);
+      }
     }
   }
 

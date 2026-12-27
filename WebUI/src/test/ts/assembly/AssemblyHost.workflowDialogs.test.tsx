@@ -16,6 +16,7 @@
  */
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -23,7 +24,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import React from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AssemblyHost } from "../../../main/ts/assembly/AssemblyHost";
 import type { MenuAction } from "../../../main/ts/api/contentExplorer/types";
@@ -130,6 +131,19 @@ function renderHost(
         <Route path="/assembly" element={<AssemblyHost {...props} />} />
       </Routes>
     </MemoryRouter>,
+  );
+}
+
+function NavProbe(): React.ReactElement {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      data-testid="nav-probe"
+      onClick={() => navigate("/assembly?contentId=43&templateId=7")}
+    >
+      Navigate to another item
+    </button>
   );
 }
 
@@ -706,11 +720,19 @@ describe("AssemblyHost incremental queue dialogs (#9321)", () => {
     vi.restoreAllMocks();
   });
 
-  it("approves an open page only after the server accepts and keeps unsaved edits", async () => {
+  it("approves an open page only after the server accepts, refreshes checkout/revision, and keeps unsaved edits", async () => {
     const approveIncremental = vi.fn(async () => true);
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(pageFields)
+      .mockResolvedValue({
+        ...pageFields,
+        checkoutUser: "queueuser",
+        revision: 7,
+      });
     renderHost(
       "?contentId=42&templateId=7",
-      baseProps({ approveIncremental }),
+      baseProps({ approveIncremental, loadFields }),
     );
     await awaitTitleField();
     await dirtyMetadataTitle("Draft survives incremental");
@@ -748,6 +770,84 @@ describe("AssemblyHost incremental queue dialogs (#9321)", () => {
       (screen.getByTestId("assembly-metadata-field-page_title") as HTMLInputElement)
         .value,
     ).toBe("Draft survives incremental");
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-checkout-owner").textContent,
+      ).toContain("queueuser");
+    });
+    expect(
+      (loadFields as ReturnType<typeof vi.fn>).mock.calls.length,
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  it("drops a stale incremental approve response after navigating to another item", async () => {
+    let resolveApprove: ((value: boolean) => void) | null = null;
+    const approveIncremental = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveApprove = resolve;
+        }),
+    );
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields,
+      contentId: id,
+      name: id === "43" ? "About" : "Home",
+    }));
+    const loadTransitions = vi.fn(async (id: string) => ({
+      stateName: id === "43" ? "Review" : "Draft",
+      transitionTriggers: ["Submit", "Approve"],
+    }));
+    render(
+      <MemoryRouter initialEntries={["/assembly?contentId=42&templateId=7"]}>
+        <Routes>
+          <Route
+            path="/assembly"
+            element={
+              <>
+                <AssemblyHost
+                  {...baseProps({
+                    approveIncremental,
+                    loadFields,
+                    loadTransitions,
+                  })}
+                />
+                <NavProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await awaitTitleField();
+    await awaitEnabled("editor-incremental-approve");
+    fireEvent.click(screen.getByTestId("editor-incremental-approve"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-incremental-approve-dialog"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-incremental-approve-confirm"));
+    await waitFor(() => {
+      expect(approveIncremental).toHaveBeenCalledWith("42", "page");
+    });
+
+    fireEvent.click(screen.getByTestId("nav-probe"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-content-id").textContent).toContain(
+        "43",
+      );
+    });
+    expect(
+      screen.queryByTestId("editor-incremental-approve-dialog"),
+    ).toBeNull();
+    await act(async () => {
+      resolveApprove?.(true);
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("editor-incremental-approved")).toBeNull();
+    expect(
+      screen.queryByTestId("editor-incremental-approve-dialog"),
+    ).toBeNull();
   });
 
   it("does not approve an item that cannot join the incremental queue", async () => {
