@@ -461,6 +461,46 @@ public class ScimBulkResourceTest {
   }
 
   @Test
+  public void bareRefKeepsWholeBulkIdAndIgnoresQueryTokens() {
+    Map<String, Object> groupBareSlashRef = groupData("Reviewers");
+    groupBareSlashRef.put("members", List.of(Map.of("$ref", "bulkId:u/1")));
+    Map<String, Object> userQueryRef = userData("carol");
+    userQueryRef.put(
+        "groups",
+        List.of(Map.of("value", "Editors", "$ref", "/Groups/Editors?return=/Users/bulkId:missing")));
+
+    ScimBulkResponse response =
+        body(
+            callBulk(
+                "Bearer tok",
+                request(
+                    0,
+                    List.of(
+                        op("POST", "u", "/Users", userData("alice")),
+                        op("POST", "u/1", "/Users", userData("bob")),
+                        op("POST", null, "/Groups", groupBareSlashRef),
+                        op("POST", null, "/Users", userQueryRef)))));
+
+    // The bare token is the complete bulkId u/1 (bob), not its u prefix (alice).
+    ArgumentCaptor<ScimGroup> groupCaptor = ArgumentCaptor.forClass(ScimGroup.class);
+    verify(adaptor).createGroup(groupCaptor.capture());
+    ScimGroupRef memberRef = groupCaptor.getValue().getMembers().get(0);
+    assertEquals("bob", memberRef.getValue());
+    assertEquals("bob", memberRef.getRef());
+
+    // A bulkId token inside the query string is not a resource reference: pass through.
+    ArgumentCaptor<ScimUser> userCaptor = ArgumentCaptor.forClass(ScimUser.class);
+    verify(adaptor, times(3)).createUser(userCaptor.capture());
+    ScimGroupRef queryRef = userCaptor.getAllValues().get(2).getGroups().get(0);
+    assertEquals("Editors", queryRef.getValue());
+    assertEquals("/Groups/Editors?return=/Users/bulkId:missing", queryRef.getRef());
+
+    assertEquals(
+        List.of("201", "201", "201", "201"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+  }
+
+  @Test
   public void failOnErrorsAbsentDefaultsToAbortOnFirstError() {
     doThrow(ScimException.uniqueness("User already exists: alice"))
         .when(adaptor)

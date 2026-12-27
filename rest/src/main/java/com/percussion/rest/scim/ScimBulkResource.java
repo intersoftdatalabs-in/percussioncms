@@ -553,9 +553,11 @@ public class ScimBulkResource {
 
   /**
    * Resolves a {@code bulkId:*} token inside a {@code $ref} string (#9297): either the whole value
-   * ({@code bulkId:x}) or the final path segment of a resource URL ({@code ../Groups/bulkId:x},
-   * {@code https://host/scim/v2/Users/bulkId:x}). The token is replaced in place (percent-encoded
-   * in URL form, raw in bare form) so the surrounding URL shape survives. Returns {@code null}
+   * ({@code bulkId:x}, the complete remainder is the bulkId) or the final path segment of a
+   * resource URL ({@code ../Groups/bulkId:x}, {@code https://host/scim/v2/Users/bulkId:x}). Only
+   * the URL path is inspected; any query/fragment suffix passes through unchanged. The token is
+   * replaced in place (percent-encoded in URL form, raw in bare form) so the surrounding URL shape
+   * survives. Returns {@code null}
    * when the string carries no bulkId token; fails the operation with {@code 400 invalidValue}
    * when the token names no earlier created resource, or when a {@code Users}/{@code Groups}
    * collection segment disagrees with the expected type.
@@ -566,7 +568,10 @@ public class ScimBulkResource {
       return null;
     }
     String trimmed = ref.trim();
-    BulkIdToken token = bulkIdTokenIn(trimmed);
+    // Only the URL path carries a resource reference; query/fragment content is left untouched.
+    int pathEnd = urlPathEnd(trimmed);
+    String pathPart = trimmed.substring(0, pathEnd);
+    BulkIdToken token = bulkIdTokenIn(pathPart);
     if (token == null) {
       return null;
     }
@@ -584,9 +589,11 @@ public class ScimBulkResource {
     String bulkId = token.urlForm() ? percentDecodeLenient(token.bulkId()) : token.bulkId();
     String id = resolveBulkId(bulkId, expectedType, createdByBulkId);
     String replacement = token.urlForm() ? encodePathSegment(id) : id;
-    String resolved =
-        trimmed.substring(0, token.start()) + replacement + trimmed.substring(token.end());
-    return new ResolvedRefValue(resolved, id);
+    String resolvedPath =
+        pathPart.substring(0, token.start())
+            + replacement
+            + pathPart.substring(token.end());
+    return new ResolvedRefValue(resolvedPath + trimmed.substring(pathEnd), id);
   }
 
   /** A located {@code bulkId:*} token inside a {@code $ref} string. */
@@ -595,8 +602,9 @@ public class ScimBulkResource {
 
   /**
    * Finds the first {@code bulkId:*} token (colon literal or {@code %3A}) at the start of the
-   * string or immediately after a {@code /}. The token runs to the next {@code /}, {@code ?},
-   * {@code #}, or whitespace. {@code collectionType} is the {@code User}/{@code Group} named by
+   * string or immediately after a {@code /}. A bare token (at the start) runs to the end of the
+   * string; a URL-form token runs to the next {@code /} or whitespace. {@code collectionType} is
+   * the {@code User}/{@code Group} named by
    * the preceding path segment when it is {@code Users}/{@code Groups}, else {@code null}.
    */
   private static BulkIdToken bulkIdTokenIn(String ref) {
@@ -610,7 +618,9 @@ public class ScimBulkResource {
       }
       int tokenStart = i;
       int bulkIdStart = i + prefixLength;
-      int tokenEnd = bulkIdStart;
+      // A bare reference (token at the string start) names the whole remainder as the bulkId —
+      // it may itself contain '/'. URL-form tokens run to the next segment delimiter.
+      int tokenEnd = tokenStart == 0 ? ref.length() : bulkIdStart;
       while (tokenEnd < ref.length()) {
         char c = ref.charAt(tokenEnd);
         if (c == '/' || c == '?' || c == '#' || Character.isWhitespace(c)) {
@@ -653,6 +663,16 @@ public class ScimBulkResource {
       return "bulkId%3A".length();
     }
     return 0;
+  }
+
+  /** End index of the URL path part (first {@code ?} or {@code #}, else the string length). */
+  private static int urlPathEnd(String ref) {
+    int query = ref.indexOf('?');
+    int fragment = ref.indexOf('#');
+    if (query < 0) {
+      return fragment < 0 ? ref.length() : fragment;
+    }
+    return fragment < 0 ? query : Math.min(query, fragment);
   }
 
   /** The {@code User}/{@code Group} named by the path segment ending at {@code slashIndex}. */
