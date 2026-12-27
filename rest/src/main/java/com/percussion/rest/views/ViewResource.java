@@ -171,8 +171,10 @@ public class ViewResource {
           "Admin. Creates and persists a CX view via IPSUiDesignWs.createViews then saveViews"
               + " (held design lock, released on save). Name is required, unique"
               + " (case-insensitive), and must not contain whitespace or wildcards. Optional"
-              + " label, description, type (View default), and displayFormatId are applied"
-              + " before save. Type CustomView (or customView=true) requires url. Duplicate name"
+              + " label, description, type (View default), displayFormatId, and parentCategory"
+              + " (1 My Content default, 2 Community Content, 3 All Content, 4 Other Content) are"
+              + " applied before save; a non-zero parentCategory outside 1–4 is 400. Type"
+              + " CustomView (or customView=true) requires url. Duplicate name"
               + " is 409. Packaged Inbox-family names or sys_cxViews page URLs are 409."
               + " Blank/invalid url is 400. Searches are not created here (use"
               + " /services/searches). Execute is not invoked on write.",
@@ -217,8 +219,10 @@ public class ViewResource {
   @Operation(
       summary = "Update view",
       description =
-          "Admin. Updates label, description, type, displayFormatId, url, and/or field criteria"
-              + " by name or GUID. Name is the catalog key and is not renamed on PUT. Omitted"
+          "Admin. Updates label, description, type, displayFormatId, parentCategory, url, and/or"
+              + " field criteria by name or GUID. Name is the catalog key and is not renamed on"
+              + " PUT. Omitted parentCategory (0) leaves the stored category unchanged; a non-zero"
+              + " value outside 1–4 is 400. Omitted"
               + " fields leave existing criteria unchanged; an empty fields array clears them."
               + " Unknown field names are 400. User custom URL views may update url (blank url"
               + " is 400). Loads with a design lock (overrideLock=false) and releases on save."

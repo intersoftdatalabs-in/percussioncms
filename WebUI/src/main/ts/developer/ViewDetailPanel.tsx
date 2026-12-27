@@ -24,6 +24,8 @@ import { resolveViewObjectGuid } from "../api/displayFormatGuid";
 import {
   VIEW_DESIGN_GAPS,
   VIEW_NAME_MAX,
+  VIEW_PARENT_CATEGORY_DEFAULT,
+  VIEW_PARENT_CATEGORY_VALUES,
   VIEW_TYPE_CUSTOM,
   VIEW_TYPE_STANDARD,
   canonicalViewType,
@@ -40,9 +42,13 @@ import {
   isViewWriteReady,
   normalizeViewName,
   normalizeViewUrl,
+  parseViewParentCategory,
   saveView,
+  type ViewParentCategoryValue,
   type ViewWriteBody,
 } from "../api/developer/viewsApi";
+import { VIEW_CATEGORY_MSG } from "../contentExplorer/viewCatalog";
+import { message } from "../i18n/message";
 import type { ViewDef, ViewExecuteResult, ViewFieldSummary } from "../api/developer/types";
 import {
   addViewFieldCriterion,
@@ -132,6 +138,27 @@ const VW_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
   { id: "details", title: DEV_MSG.VW_WIZ_STEP_DETAILS },
 ];
 
+/** Map a 400 save response body/message to the view editor's inline message. */
+function saveBadRequestMessage(body: unknown, type: string, url: string): string {
+  const raw =
+    typeof body === "string"
+      ? body
+      : body && typeof body === "object" && "message" in body
+        ? String((body as { message?: unknown }).message ?? "")
+        : "";
+  if (/parentcategory/i.test(raw)) return DEV_MSG.VW_SAVE_ERROR;
+  if (!isCustomViewType(type)) return DEV_MSG.VW_INVALID_NAME;
+  if (
+    !isValidViewUrl(url) ||
+    /\burl is required\b/i.test(raw) ||
+    /custom url/i.test(raw) ||
+    /invalid url/i.test(raw)
+  ) {
+    return DEV_MSG.VW_INVALID_URL;
+  }
+  return DEV_MSG.VW_INVALID_NAME;
+}
+
 export function ViewDetailPanel({
   idOrName,
   catalogGuid,
@@ -166,6 +193,9 @@ export function ViewDetailPanel({
   const [type, setType] = useState(VIEW_TYPE_STANDARD);
   const [url, setUrl] = useState("");
   const [displayFormatId, setDisplayFormatId] = useState("");
+  const [parentCategory, setParentCategory] = useState<ViewParentCategoryValue>(
+    VIEW_PARENT_CATEGORY_DEFAULT,
+  );
   const [searchEngineType, setSearchEngineType] = useState("");
   const [searchMode, setSearchMode] = useState("");
   const [fullTextQuery, setFullTextQuery] = useState("");
@@ -237,6 +267,9 @@ export function ViewDetailPanel({
         setType(typeFromDetail(d, VIEW_TYPE_STANDARD));
         setUrl(d.url || "");
         setDisplayFormatId(d.displayFormatId == null ? "" : String(d.displayFormatId));
+        setParentCategory(
+          parseViewParentCategory(d.parentCategory) ?? VIEW_PARENT_CATEGORY_DEFAULT,
+        );
         setSearchEngineType(ftsText(d.searchEngineType));
         setSearchMode(ftsText(d.searchMode));
         setFullTextQuery(ftsText(d.fullTextQuery));
@@ -269,6 +302,8 @@ export function ViewDetailPanel({
   const loadedType = typeFromDetail(detail, VIEW_TYPE_STANDARD);
   const loadedUrl = detail?.url || "";
   const loadedDf = detail?.displayFormatId == null ? "" : String(detail.displayFormatId);
+  const loadedParentCategory =
+    parseViewParentCategory(detail?.parentCategory) ?? VIEW_PARENT_CATEGORY_DEFAULT;
   const loadedEngine = ftsText(detail?.searchEngineType);
   const loadedMode = ftsText(detail?.searchMode);
   const loadedFullText = ftsText(detail?.fullTextQuery);
@@ -300,6 +335,7 @@ export function ViewDetailPanel({
     canonicalViewType(type) !== canonicalViewType(loadedType) ||
     normalizeViewUrl(url) !== normalizeViewUrl(loadedUrl) ||
     displayFormatId !== loadedDf ||
+    parentCategory !== loadedParentCategory ||
     optionsDirty;
   const objectGuid = resolveViewObjectGuid(detail, catalogGuid);
   const writeKey = objectGuid || idOrName || createdKey || normalizeViewName(name);
@@ -335,6 +371,7 @@ export function ViewDetailPanel({
       label: label == null ? "" : String(label),
       description: description == null ? "" : String(description),
       type: canonicalViewType(type),
+      parentCategory,
     };
     if (df.trim()) {
       body.displayFormatId = df.trim();
@@ -362,23 +399,7 @@ export function ViewDetailPanel({
     if (isApiError(err) && err.status === 409 && isNew) return DEV_MSG.VW_DUPLICATE;
     if (isApiError(err) && err.status === 409) return DEV_MSG.VW_PROTECTED;
     if (isApiError(err) && err.status === 400) {
-      if (isCustomViewType(type)) {
-        const raw =
-          typeof err.body === "string"
-            ? err.body
-            : err.body && typeof err.body === "object" && "message" in err.body
-              ? String((err.body as { message?: unknown }).message ?? "")
-              : "";
-        if (
-          !isValidViewUrl(url) ||
-          /\burl is required\b/i.test(raw) ||
-          /custom url/i.test(raw) ||
-          /invalid url/i.test(raw)
-        ) {
-          return DEV_MSG.VW_INVALID_URL;
-        }
-      }
-      return DEV_MSG.VW_INVALID_NAME;
+      return saveBadRequestMessage(err.body, type, url);
     }
     if (isApiError(err) && err.status === 403) return DEV_MSG.VW_FORBIDDEN;
     if (isApiError(err) && err.status === 404) return DEV_MSG.VW_NOT_FOUND;
@@ -467,6 +488,9 @@ export function ViewDetailPanel({
     setType(typeFromDetail(saved, VIEW_TYPE_STANDARD));
     setUrl(saved.url || "");
     setDisplayFormatId(saved.displayFormatId == null ? "" : String(saved.displayFormatId));
+    setParentCategory(
+      parseViewParentCategory(saved.parentCategory) ?? VIEW_PARENT_CATEGORY_DEFAULT,
+    );
     setSearchEngineType(ftsText(saved.searchEngineType));
     setSearchMode(ftsText(saved.searchMode));
     setFullTextQuery(ftsText(saved.fullTextQuery));
@@ -766,6 +790,27 @@ export function ViewDetailPanel({
           onChange={(e) => setDisplayFormatId(e.target.value)}
           autoComplete="off"
         />
+      </div>
+      <div style={fieldStyle}>
+        <label htmlFor="vw-parent-category">{DEV_MSG.VW_FORM_PARENT_CATEGORY}</label>
+        <select
+          id="vw-parent-category"
+          data-testid="developer-vw-parent-category"
+          style={inputStyle}
+          value={parentCategory}
+          disabled={fieldDisabled}
+          onChange={(e) =>
+            setParentCategory(
+              parseViewParentCategory(e.target.value) ?? VIEW_PARENT_CATEGORY_DEFAULT,
+            )
+          }
+        >
+          {VIEW_PARENT_CATEGORY_VALUES.map((category) => (
+            <option key={category} value={category}>
+              {message(VIEW_CATEGORY_MSG[category])}
+            </option>
+          ))}
+        </select>
       </div>
 
       <fieldset

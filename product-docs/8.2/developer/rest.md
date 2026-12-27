@@ -2493,7 +2493,7 @@ and read `guid.stringValue` or synthesize from `id` when the Guid is omitted.
 Admin **write** persists through `IPSUiDesignWs` (`createViews` / `loadViews` / `saveViews` /
 `deleteViews`) — the same design web service SOAP uses. There is no new SOAP surface.
 **Developer → Views** chrome creates and deletes standard views, saves label /
-description / type / display format, edits **field criteria** on
+description / type / display format / parent category, edits **field criteria** on
 user/standard views, and creates/updates **user** custom URL views (`url` +
 `customView`) from the same SPA editor — see
 [Developer Views](id:admin-developer-views). Admin REST persists the same
@@ -2516,7 +2516,7 @@ created name (durable persist; a second POST of that name is **409**).
 | `GET` | `/services/views` | List view definitions (name, category, standard vs custom URL; includes `guid`) |
 | `GET` | `/services/views/{idOrName}` | Load one view by name, numeric id, or GUID string (includes `guid` for Object ACL) |
 | `POST` | `/services/views` | **Admin.** Create a standard (field-criteria) view or a **user** custom URL view (`createViews` then `saveViews`) |
-| `PUT` | `/services/views/{idOrName}` | **Admin.** Update label, description, type, display format, `url` (user custom URL views), and/or `fields` (omit to leave criteria unchanged; empty array clears; unknown field is 400) |
+| `PUT` | `/services/views/{idOrName}` | **Admin.** Update label, description, type, display format, `parentCategory` (1–4; omitted/0 keeps stored category), `url` (user custom URL views), and/or `fields` (omit to leave criteria unchanged; empty array clears; unknown field is 400) |
 | `POST` | `/services/views/{idOrName}/rename` | **Admin.** Rename a custom view (`ViewRename` body; packaged/system is **403**) |
 | `POST` | `/services/views/{idOrName}/copy` | **Admin.** Copy a view to the new `name` in the `ViewCopy` body (type, label, description, display format, custom URL, FTS/folder-scope options, field criteria; packaged standard sources allowed; protected Inbox-family views **409**; source not locked or modified) |
 | `DELETE` | `/services/views/{idOrName}` | **Admin.** Delete a user/standard view (`deleteViews`, `ignoreDependencies=false`) |
@@ -2600,8 +2600,11 @@ display format, max results, and case sensitivity stored on the view design.
 
 Create (`POST /services/views`) persists immediately (Workbench Finish, not an unsaved
 stub). JSON body requires `name` (unique across views **and** searches, case-insensitive;
-**no whitespace** or wildcards). Optional `label`, `description`, `type`, and
-`displayFormatId` are applied before save. Default `type` is `View`. Accepted types:
+**no whitespace** or wildcards). Optional `label`, `description`, `type`,
+`displayFormatId`, and `parentCategory` are applied before save. `parentCategory`
+is the Content Explorer Views tree placement (`1` My Content default, `2`
+Community Content, `3` All Content, `4` Other Content); `0` / omitted keeps the
+default, and any other value is **400**. Default `type` is `View`. Accepted types:
 `View` (`standard`, `standardView`) and **user** custom URL views (`custom`,
 `CustomView`). Search types (`StandardSearch`, `Search`) are **400** — searches stay
 on `/services/searches`. A user custom URL view requires `url` (relative classic
@@ -2618,7 +2621,8 @@ and releases it on save. `{idOrName}` may be the view **name** or GUID
 catalog XML lags the JDBC insert, the server still loads by SEARCHID uuid (not
 the packed GUID long) and, when the path GUID misses, by the body `name`.
 Name is not renamed on PUT. Omitted label / description / type /
-display format / `url` leave stored values unchanged. A user custom URL view may update
+display format / `parentCategory` (or `0`) / `url` leave stored values unchanged;
+a non-zero `parentCategory` outside 1–4 is **400**. A user custom URL view may update
 `url`; an explicit blank `url` is **400**. Unknown id/name is **404**. Inbox-family and
 packaged `sys_cxViews` catalog keys (`Inbox`, `Outbox`, `Recent`, `Session`,
 `Checked_Out_By_Me`, `DuplicateFolderPaths`) are **409** (not mutated; the lock is
@@ -2653,7 +2657,8 @@ Example create body (standard view):
     "label": "My View",
     "description": "Created via REST",
     "type": "View",
-    "displayFormatId": "1"
+    "displayFormatId": "1",
+    "parentCategory": 1
   }
 }
 ```

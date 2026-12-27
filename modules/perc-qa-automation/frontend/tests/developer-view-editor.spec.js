@@ -28,6 +28,7 @@
  * </pre>
  */
 
+const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { confirmDeveloperCatalogDelete } = require("./helpers/developer-catalog-confirm");
@@ -137,6 +138,103 @@ test.describe("Developer view editor (#4085 / UI-07)", () => {
     await expect(createdRow).toHaveCount(1, { timeout: 20_000 });
 
     await createdRow.click();
+    await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
+    await page.locator('[data-testid="developer-vw-delete"]').click();
+    await confirmDeveloperCatalogDelete(page);
+    await expect(page.locator('[data-testid="developer-vw-panel"]')).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.locator(`[data-vw-name="${viewName}"]`)).toHaveCount(0, {
+      timeout: 20_000,
+    });
+
+    assertConsoleClean(pageErrors, consoleErrors);
+  });
+
+  test("Admin can set view parent category and it persists and places the view in Explorer (#9304 / UI-07)", async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+    await loginAsAdmin(page);
+    await openViewsCatalog(page);
+
+    const viewName = uniqueViewName();
+    const viewLabel = `${viewName} parent category`;
+
+    await page.locator('[data-testid="developer-vw-new"]').click();
+    await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
+    await page.locator('[data-testid="developer-vw-name"]').fill(viewName);
+    await page.locator('[data-testid="developer-vw-label"]').fill(viewLabel);
+    await page.locator('[data-testid="developer-vw-create-wizard-next"]').click();
+
+    const parentSelect = page.locator('[data-testid="developer-vw-parent-category"]');
+    await expect(parentSelect).toHaveValue("1");
+    expect(await parentSelect.locator("option").allTextContents()).toEqual([
+      "My Content",
+      "Community Content",
+      "All Content",
+      "Other Content",
+    ]);
+    await parentSelect.selectOption("3");
+    await page.locator('[data-testid="developer-vw-save"]').click();
+
+    const notice = page.locator('[data-testid="developer-vw-editor-notice"]');
+    const saveError = page.locator('[data-testid="developer-vw-detail-error"]');
+    await expect(notice.or(saveError).first()).toBeVisible({ timeout: 20_000 });
+    if (await saveError.isVisible()) {
+      throw new Error(`Create failed: ${(await saveError.innerText()).trim()}`);
+    }
+    await expect(parentSelect).toHaveValue("3");
+    await expect(page.locator('[data-testid="developer-vw-name"]')).toBeDisabled();
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9304-view-parent-category.png",
+      ),
+    });
+
+    // Reopen from the catalog to prove GET persistence of the saved category.
+    await page.locator('[data-testid="developer-vw-back"]').click();
+    await expect(page.locator('[data-testid="developer-vw-panel"]')).toBeVisible({
+      timeout: 20_000,
+    });
+    const createdRow = page.locator(`[data-vw-name="${viewName}"]`);
+    await expect(createdRow).toHaveCount(1, { timeout: 20_000 });
+    await createdRow.click();
+    await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
+    await expect(page.locator('[data-testid="developer-vw-parent-category"]')).toHaveValue("3");
+
+    // Content Explorer Views tree places the view under All Content (group 3).
+    await page.goto(
+      `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=explorer&_=${Date.now()}`,
+      { waitUntil: "networkidle" },
+    );
+    await expect(page.locator('[data-testid="content-explorer-shell"]')).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.locator('[data-testid="explorer-views-tree"]')).toBeVisible({
+      timeout: 20_000,
+    });
+    const group3 = page.locator('[data-testid="explorer-views-group-3"]');
+    await expect(group3).toBeVisible();
+    await page.locator('[data-testid="explorer-views-group-3-row"]').click();
+    const leaf = group3.locator(`[data-testid="explorer-views-leaf-${viewName}"]`);
+    await expect(leaf).toBeVisible({ timeout: 20_000 });
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9304-explorer-all-content.png",
+      ),
+    });
+
+    // Cleanup: delete the created view through the catalog chrome.
+    await openViewsCatalog(page);
+    await page.locator(`[data-vw-name="${viewName}"]`).click();
     await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
     await page.locator('[data-testid="developer-vw-delete"]').click();
     await confirmDeveloperCatalogDelete(page);

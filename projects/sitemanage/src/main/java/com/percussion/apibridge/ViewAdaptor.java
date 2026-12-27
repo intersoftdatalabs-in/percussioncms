@@ -102,6 +102,16 @@ public class ViewAdaptor implements IViewAdaptor {
   static final int DEFAULT_PAGE_SIZE = 25;
 
   /**
+   * DCE {@code sys_category} / {@code PSSearch.ParentCategory} range (UI-07 / §8.6): 1 My Content,
+   * 2 Community Content, 3 All Content, 4 Other Content.
+   */
+  static final int MIN_PARENT_CATEGORY = 1;
+
+  static final int MAX_PARENT_CATEGORY = 4;
+
+  static final String PARENT_CATEGORY_INVALID = "parentCategory must be between 1 and 4";
+
+  /**
    * Classic CX Inbox-family pages. These remain executable without Admin (Explorer). Other
    * custom URLs use the same path-safe resolver and require Admin.
    */
@@ -244,6 +254,7 @@ public class ViewAdaptor implements IViewAdaptor {
       requireValidCustomViewUrl(body.getUrl());
     }
     resolveViewType(body.getType(), true);
+    requireValidParentCategory(body);
     String session = currentSession();
     String user = currentUser();
     try {
@@ -285,6 +296,7 @@ public class ViewAdaptor implements IViewAdaptor {
       return null;
     }
     rejectProtectedViewWrite(existing);
+    requireValidParentCategory(body);
     if (isPackagedCxViewUrl(body.getUrl())) {
       throw new WebApplicationException(PROTECTED_VIEW_WRITE, 409);
     }
@@ -1325,10 +1337,11 @@ public class ViewAdaptor implements IViewAdaptor {
   }
 
   /**
-   * Apply GET-exposed writable fields: label, description, type, displayFormatId, and field
-   * criteria when {@code fields} is non-null. Execute is never invoked from write. Custom URL is
-   * not persisted on this slice. {@code null} fields leave the existing criterion list unchanged
-   * (label-only PUT); an empty list clears criteria.
+   * Apply GET-exposed writable fields: label, description, type, displayFormatId, parentCategory,
+   * and field criteria when {@code fields} is non-null. Execute is never invoked from write.
+   * Custom URL is not persisted on this slice. A {@code 0} parentCategory means omitted (leave the
+   * stored/default category unchanged); a non-zero value outside 1–4 is 400. {@code null} fields
+   * leave the existing criterion list unchanged (label-only PUT); an empty list clears criteria.
    */
   static void applyWritableFields(PSSearch domain, ViewDef body) {
     if (domain == null || body == null) {
@@ -1347,6 +1360,7 @@ public class ViewAdaptor implements IViewAdaptor {
     if (StringUtils.isNotBlank(body.getDisplayFormatId())) {
       domain.setDisplayFormatId(body.getDisplayFormatId().trim());
     }
+    applyParentCategory(domain, body);
     applyViewOptions(domain, body);
     boolean custom = domain.isCustomView() || isCustomUrlWrite(body);
     if (custom) {
@@ -1358,6 +1372,37 @@ public class ViewAdaptor implements IViewAdaptor {
     }
     if (body.getFields() != null) {
       applyFields(domain, body.getFields());
+    }
+  }
+
+  /**
+   * Apply the Content Explorer {@code parentCategory} placement (UI-07 / §8.6). Omitted ({@code
+   * 0}) leaves the stored/default category unchanged. Valid values are 1–4; any other non-zero
+   * value is rejected with 400 rather than silently coerced by {@link
+   * PSSearch#setParentCategory(int)}.
+   */
+  static void applyParentCategory(PSSearch domain, ViewDef body) {
+    if (domain == null || body == null) {
+      return;
+    }
+    requireValidParentCategory(body);
+    int requested = body.getParentCategory();
+    if (requested != 0) {
+      domain.setParentCategory(requested);
+    }
+  }
+
+  /** Reject a non-zero {@code parentCategory} outside 1–4 before any design write starts. */
+  static void requireValidParentCategory(ViewDef body) {
+    if (body == null) {
+      return;
+    }
+    int requested = body.getParentCategory();
+    if (requested == 0) {
+      return;
+    }
+    if (requested < MIN_PARENT_CATEGORY || requested > MAX_PARENT_CATEGORY) {
+      throw new IllegalArgumentException(PARENT_CATEGORY_INVALID);
     }
   }
 

@@ -739,6 +739,62 @@ describe("ViewDetailPanel", () => {
     );
   });
 
+  it("loads, lock-gates, and saves the parent category (UI-07 / §8.6)", async () => {
+    getViewDetail.mockResolvedValue({ ...sampleDetail, parentCategory: 2 });
+    saveView.mockResolvedValue({ ...sampleDetail, parentCategory: 3 });
+    render(<ViewDetailPanel idOrName="My View" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-parent-category")).toBeTruthy();
+    });
+    const select = screen.getByTestId("developer-vw-parent-category") as HTMLSelectElement;
+    expect(select.value).toBe("2");
+    expect(Array.from(select.options).map((o) => o.value)).toEqual(["1", "2", "3", "4"]);
+    expect(select.disabled).toBe(true);
+
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
+    expect(select.disabled).toBe(false);
+    fireEvent.change(select, { target: { value: "3" } });
+    fireEvent.click(screen.getByTestId("developer-vw-lock-save"));
+    await waitFor(() => {
+      expect(saveView).toHaveBeenCalled();
+    });
+    expect(saveView).toHaveBeenCalledWith(
+      "0-27-3",
+      expect.objectContaining({ name: "My View", parentCategory: 3 }),
+    );
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-vw-parent-category") as HTMLSelectElement).value).toBe(
+        "3",
+      );
+    });
+  });
+
+  it("defaults the create-wizard parent category to My Content and sends the chosen value", async () => {
+    createView.mockResolvedValue({
+      name: "MyView",
+      label: "My View",
+      type: "View",
+      parentCategory: 3,
+      fields: [],
+    });
+    render(<ViewDetailPanel idOrName={null} onBack={() => undefined} />);
+    fireEvent.change(screen.getByTestId("developer-vw-name"), {
+      target: { value: "MyView" },
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
+    const select = screen.getByTestId("developer-vw-parent-category") as HTMLSelectElement;
+    expect(select.value).toBe("1");
+    expect(select.disabled).toBe(false);
+    fireEvent.change(select, { target: { value: "3" } });
+    fireEvent.click(screen.getByTestId("developer-vw-save"));
+    await waitFor(() => {
+      expect(createView).toHaveBeenCalled();
+    });
+    expect(createView).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "MyView", parentCategory: 3 }),
+    );
+  });
+
   it("saves label changes on an existing view", async () => {
     getViewDetail.mockResolvedValue(sampleDetail);
     saveView.mockResolvedValue({
