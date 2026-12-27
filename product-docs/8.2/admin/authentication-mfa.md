@@ -745,7 +745,9 @@ groups), the dotted `name.formatted` and `emails.value` forms, and value-filter 
 and `members` merges with existing values instead of replacing them; a filtered `replace`/`add`
 updates the first matching entry (collapsing later matches) or appends when nothing matches;
 `remove` with a path but no `value` clears every value at that path, while `remove` with values
-deletes only those values. A malformed PATCH path or value filter returns `400` with
+deletes only those values. A filtered whole-entry `replace` swaps the matching entries for the
+complete payload collection (multi-reference payloads are preserved, never truncated), and a
+multi-value payload sent to a scalar `.value` target is rejected with `400`. A malformed PATCH path or value filter returns `400` with
 `scimType: "invalidPath"`. Because the CMS stores one primary email address per user, email
 operations resolve through the primary (`type=work`) entry.
 

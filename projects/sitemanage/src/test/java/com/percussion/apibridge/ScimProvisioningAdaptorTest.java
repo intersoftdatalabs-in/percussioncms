@@ -1135,6 +1135,79 @@ class ScimProvisioningAdaptorTest {
   }
 
   @Test
+  void filteredWholeEntryReplacePreservesAllReferences() {
+    seedUser("charlie", "charlie@example.com", List.of());
+
+    // Codex round 3: a filtered whole-entry replace carrying several references must not
+    // silently truncate to the first one.
+    ScimGroup patchedGroup =
+        adaptor.patchGroup(
+            "Editors",
+            List.of(
+                patchOp(
+                    "replace",
+                    "members[value pr]",
+                    List.of(Map.of("value", "alice"), Map.of("value", "charlie")))),
+            null);
+    assertEquals(2, patchedGroup.getMembers().size());
+    assertTrue(patchedGroup.getMembers().stream().anyMatch(m -> m.getValue().equals("alice")));
+    assertTrue(patchedGroup.getMembers().stream().anyMatch(m -> m.getValue().equals("charlie")));
+
+    // A multi-reference payload for a scalar `.value` target is rejected, not truncated.
+    ScimException scalarError =
+        assertThrows(
+            ScimException.class,
+            () ->
+                adaptor.patchGroup(
+                    "Editors",
+                    List.of(
+                        patchOp(
+                            "replace",
+                            "members[value eq \"alice\"].value",
+                            List.of(Map.of("value", "bob"), Map.of("value", "charlie")))),
+                    null));
+    assertEquals("invalidValue", scalarError.getScimType());
+
+    roles.add("Reviewers");
+    ScimUser patchedUser =
+        adaptor.patchUser(
+            "alice",
+            List.of(
+                patchOp(
+                    "replace",
+                    "groups[value pr]",
+                    List.of(Map.of("value", "Editors"), Map.of("value", "Reviewers")))));
+    assertEquals(2, patchedUser.getGroups().size());
+    assertTrue(patchedUser.getGroups().stream().anyMatch(g -> g.getValue().equals("Editors")));
+    assertTrue(patchedUser.getGroups().stream().anyMatch(g -> g.getValue().equals("Reviewers")));
+
+    // The second payload email (promoted primary) must win, proving it was not truncated away.
+    ScimUser patchedEmail =
+        adaptor.patchUser(
+            "alice",
+            List.of(
+                patchOp(
+                    "replace",
+                    "emails[type eq \"work\"]",
+                    List.of(
+                        Map.of(
+                            "value",
+                            "alice.secondary@example.com",
+                            "type",
+                            "home",
+                            "primary",
+                            false),
+                        Map.of(
+                            "value",
+                            "alice.promoted@example.com",
+                            "type",
+                            "work",
+                            "primary",
+                            true)))));
+    assertEquals("alice.promoted@example.com", patchedEmail.getEmails().get(0).getValue());
+  }
+
+  @Test
   void emailsFilteredRemoveDeletesMatchingEntry() {
     ScimPatchOp removeOther =
         patchOp(

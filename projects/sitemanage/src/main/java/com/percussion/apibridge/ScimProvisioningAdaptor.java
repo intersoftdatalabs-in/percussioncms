@@ -1012,11 +1012,48 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       working.setEmails(filterOutMatchingEmails(current, target));
       return;
     }
-    boolean valueTarget = target.subAttribute() != null;
-    String newValue = valueTarget ? requireEmailsValue(value) : null;
-    ScimEmail newEmail = valueTarget ? null : requireParsedEmail(value);
-    working.setEmails(
-        replaceMatchingEmails(current, target, valueTarget, newValue, newEmail));
+    if (target.subAttribute() != null) {
+      // Scalar `.value` target: update the first match (or append), preserving its type/flags.
+      String newValue = requireEmailsValue(value);
+      working.setEmails(replaceMatchingEmails(current, target, true, newValue, null));
+      return;
+    }
+    // Whole-entry target: preserve the complete payload collection (codex round 3) instead of
+    // silently truncating to its first entry. `replace` swaps matching entries for the payload;
+    // `add` merges the payload into the current entries.
+    List<ScimEmail> parsed = requireParsedEmails(value);
+    if (kind.equals("add")) {
+      working.setEmails(mergeEmails(current, parsed));
+    } else {
+      working.setEmails(replaceMatchingEmails(current, target, parsed));
+    }
+  }
+
+  private static List<ScimEmail> replaceMatchingEmails(
+      List<ScimEmail> current, PatchTarget target, List<ScimEmail> replacements) {
+    List<ScimEmail> updated = new ArrayList<>();
+    for (ScimEmail email : current) {
+      if (!target.valueFilter().matches(emailEntryMap(email))) {
+        updated.add(email);
+      }
+      // Matching entries are replaced wholesale by the payload below (deterministic).
+    }
+    updated.addAll(replacements);
+    ScimEmail lastPrimary = lastPrimaryOf(replacements);
+    if (lastPrimary != null) {
+      demoteOtherPrimaries(updated, lastPrimary);
+    }
+    return updated;
+  }
+
+  private static ScimEmail lastPrimaryOf(List<ScimEmail> emails) {
+    ScimEmail last = null;
+    for (ScimEmail email : emails) {
+      if (Boolean.TRUE.equals(email.getPrimary())) {
+        last = email;
+      }
+    }
+    return last;
   }
 
   private static List<ScimEmail> filterOutMatchingEmails(
@@ -1034,12 +1071,12 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     return newValue;
   }
 
-  private ScimEmail requireParsedEmail(Object value) {
+  private List<ScimEmail> requireParsedEmails(Object value) {
     List<ScimEmail> parsed = parseEmails(value, false);
     if (parsed.isEmpty()) {
       throw ScimException.invalidValue("emails value is required for filtered PATCH path");
     }
-    return parsed.get(0);
+    return parsed;
   }
 
   private static List<ScimEmail> replaceMatchingEmails(
@@ -1281,8 +1318,32 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
           current.stream().filter(r -> !target.valueFilter().matches(refEntryMap(r))).toList());
       return;
     }
-    String newValue = filteredRefValue(kind, target, value, "groups");
-    working.setGroups(replaceMatchingGroupRefs(current, target, newValue));
+    if (target.subAttribute() != null) {
+      String newValue = filteredRefValue(kind, target, value, "groups");
+      working.setGroups(replaceMatchingGroupRefs(current, target, newValue));
+      return;
+    }
+    // Whole-entry target: preserve the complete payload collection (codex round 3).
+    List<String> replacements = filteredRefValues(kind, target, value, "groups");
+    working.setGroups(applyWholeEntryGroupRefs(current, target, kind, replacements));
+  }
+
+  private static List<ScimGroupRef> applyWholeEntryGroupRefs(
+      List<ScimGroupRef> current, PatchTarget target, String kind, List<String> replacements) {
+    List<ScimGroupRef> updated = new ArrayList<>();
+    for (ScimGroupRef ref : current) {
+      boolean matches = target.valueFilter().matches(refEntryMap(ref));
+      if (!matches || kind.equals("add")) {
+        updated.add(ref);
+      }
+      // `replace` drops matching entries wholesale; the payload below re-adds the desired set.
+    }
+    for (String replacement : replacements) {
+      if (updated.stream().noneMatch(r -> r.getValue().equalsIgnoreCase(replacement))) {
+        updated.add(new ScimGroupRef(replacement));
+      }
+    }
+    return updated;
   }
 
   private static List<ScimGroupRef> replaceMatchingGroupRefs(
@@ -1356,8 +1417,27 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     if (kind.equals("remove")) {
       return filterOutMatchingMembers(current, target);
     }
-    String newValue = filteredRefValue(kind, target, value, "members");
-    return replaceMatchingMembers(current, target, newValue);
+    if (target.subAttribute() != null) {
+      String newValue = filteredRefValue(kind, target, value, "members");
+      return replaceMatchingMembers(current, target, newValue);
+    }
+    // Whole-entry target: preserve the complete payload collection (codex round 3).
+    List<String> replacements = filteredRefValues(kind, target, value, "members");
+    return applyWholeEntryMembers(current, target, kind, replacements);
+  }
+
+  private static Set<String> applyWholeEntryMembers(
+      Set<String> current, PatchTarget target, String kind, List<String> replacements) {
+    Set<String> updated = new LinkedHashSet<>();
+    for (String member : current) {
+      boolean matches = target.valueFilter().matches(memberEntryMap(member));
+      if (!matches || kind.equals("add")) {
+        updated.add(member);
+      }
+      // `replace` drops matching entries wholesale; the payload below re-adds the desired set.
+    }
+    updated.addAll(replacements);
+    return updated;
   }
 
   private static void requireFilteredValueTarget(PatchTarget target, String resourceLabel) {
@@ -1367,10 +1447,18 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     }
   }
 
-  /** Replacement for a filtered ref path: op value, or the filter's own {@code value eq}. */
+  /**
+   * Scalar replacement for a filtered {@code .value} ref path. A multi-reference payload for a
+   * scalar target is rejected instead of silently truncated to its first entry (codex round 3).
+   */
   private static String filteredRefValue(
       String kind, PatchTarget target, Object value, String attribute) {
-    String newValue = refSingleValue(value);
+    List<String> values = refValues(value);
+    if (values.size() > 1) {
+      throw ScimException.invalidValue(
+          attribute + " value must be a single value for a .value PATCH path");
+    }
+    String newValue = values.isEmpty() ? null : values.get(0);
     if (newValue == null && kind.equals("add")) {
       newValue = extractedEqValue(target.valueFilterText(), "value");
     }
@@ -1378,6 +1466,22 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       throw ScimException.invalidValue(attribute + " value is required for filtered PATCH path");
     }
     return newValue;
+  }
+
+  /** Whole-entry replacements for a filtered ref path: the complete payload collection. */
+  private static List<String> filteredRefValues(
+      String kind, PatchTarget target, Object value, String attribute) {
+    List<String> values = refValues(value);
+    if (values.isEmpty() && kind.equals("add")) {
+      String extracted = extractedEqValue(target.valueFilterText(), "value");
+      if (extracted != null) {
+        values = List.of(extracted);
+      }
+    }
+    if (values.isEmpty()) {
+      throw ScimException.invalidValue(attribute + " value is required for filtered PATCH path");
+    }
+    return values;
   }
 
   private static Map<String, Object> memberEntryMap(String member) {
