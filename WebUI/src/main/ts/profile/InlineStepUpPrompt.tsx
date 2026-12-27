@@ -155,7 +155,11 @@ export function InlineStepUpPrompt({
           className={styles.input}
           inputMode={useRecovery ? "text" : "numeric"}
           autoComplete={useRecovery ? "off" : "one-time-code"}
-          placeholder={useRecovery ? "XXXXX-XXXXX" : "000000"}
+          placeholder={message(
+            useRecovery
+              ? PROFILE_MSG.STEP_UP_RECOVERY_PLACEHOLDER
+              : PROFILE_MSG.STEP_UP_CODE_PLACEHOLDER,
+          )}
           value={code}
           disabled={busy}
           onChange={(e) => {

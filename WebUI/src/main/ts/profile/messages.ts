@@ -237,6 +237,10 @@ export const PROFILE_MSG = {
   STEP_UP_SUBTITLE_RECOVERY:
     "perc.ui.profile.modern@Enter one of your single-use recovery codes before completing this security change.",
   STEP_UP_CODE_REQUIRED: "perc.ui.profile.modern@Enter a verification code.",
+  /** Step-up code input placeholders (#9278); language-neutral tokens. The
+   *  TOTP token shares the {@code @000000} TU with {@link MFA_CODE_PLACEHOLDER}. */
+  STEP_UP_CODE_PLACEHOLDER: "perc.ui.profile.modern@000000",
+  STEP_UP_RECOVERY_PLACEHOLDER: "perc.ui.profile.modern@XXXXX-XXXXX",
   STEP_UP_SUBMIT: "perc.ui.profile.modern@Confirm",
   STEP_UP_USE_RECOVERY: "perc.ui.profile.modern@Use a recovery code",
   STEP_UP_USE_TOTP: "perc.ui.profile.modern@Use an authenticator code",
