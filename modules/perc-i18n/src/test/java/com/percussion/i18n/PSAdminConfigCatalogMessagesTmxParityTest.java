@@ -70,7 +70,8 @@ import org.xml.sax.InputSource;
  * and {@code zh-tw} derived from {@code zh-cn} via OpenCC {@code s2tw} (generic strings reuse
  * their existing accepted zh-tw cache entries). {@code lou} is the pre-existing mirror pattern
  * (identical to {@code en-us}) and is not required to carry a cache entry. Issue #9234 added the
- * 31 missing keys (76 -&gt; 107) with the same pipeline and cache-in-lockstep contract.
+ * 31 missing keys (76 -&gt; 107) with the same pipeline and cache-in-lockstep contract. Issue
+ * #9269 added 5 audit action/export keys (107 -&gt; 112) in the same lockstep.
  */
 public class PSAdminConfigCatalogMessagesTmxParityTest {
 
@@ -85,9 +86,9 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
 
   /**
    * Total {@code perc.ui.admin.configcatalog@*} translation units in {@code CmsUi.tmx}: 76 from
-   * #9119 plus 31 backfilled by #9234.
+   * #9119 plus 31 backfilled by #9234 plus 5 audit action/export keys added by #9269.
    */
-  private static final int EXPECTED_TOTAL_COUNT = 107;
+  private static final int EXPECTED_TOTAL_COUNT = 112;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");

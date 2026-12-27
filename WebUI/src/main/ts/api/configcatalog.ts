@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { extractRestErrorMessage, get, isApiError, post, put } from "./client";
+import { extractRestErrorMessage, get, getBinary, isApiError, post, put } from "./client";
 import { PATHS } from "./paths";
 
 /** Wire DTO for one configuration catalog entry (#9029 Slice 1). Secret values are masked. */
@@ -151,11 +151,13 @@ export type ConfigurationCatalogAuditPage = {
   limit: number;
 };
 
-/** Filters/pagination accepted by the audit history endpoint (#9190). */
+/** Filters/pagination accepted by the audit history endpoint (#9190, action #9269). */
 export type ConfigurationCatalogAuditFilters = {
   key?: string;
   actor?: string;
   sourceFile?: string;
+  /** Action filter: {@code UPDATE}, {@code IMPORT}, or {@code ROLLBACK} (#9269). */
+  action?: string;
   since?: string;
   until?: string;
   offset?: number;
@@ -749,10 +751,11 @@ export function asConfigurationCatalogAuditPage(
 
 /**
  * Durable configuration change audit history (#9190):
- * {@code GET /services/configcatalog/audit?key=&actor=&sourceFile=&since=&until=&offset=&limit=}.
+ * {@code GET /services/configcatalog/audit?key=&actor=&sourceFile=&action=&since=&until=&offset=&limit=}.
  * Admin required server-side (403 → {@link ConfigurationCatalogForbiddenError}); malformed
- * since/until instants are 400 (→ {@link ConfigurationCatalogValidationError}). Entries are
- * newest first with masked old/new values; the page carries total/offset/limit for pagination.
+ * since/until instants and unknown action values are 400 (→
+ * {@link ConfigurationCatalogValidationError}). Entries are newest first with masked old/new
+ * values; the page carries total/offset/limit for pagination.
  */
 export async function listConfigurationCatalogAudit(
   filters: ConfigurationCatalogAuditFilters = {},
@@ -769,6 +772,10 @@ export async function listConfigurationCatalogAudit(
   const sourceFile = filters.sourceFile?.trim();
   if (sourceFile) {
     params.set("sourceFile", sourceFile);
+  }
+  const action = filters.action?.trim();
+  if (action) {
+    params.set("action", action);
   }
   const since = filters.since?.trim();
   if (since) {
@@ -792,6 +799,189 @@ export async function listConfigurationCatalogAudit(
   } catch (err) {
     rethrowMapped(err);
   }
+}
+
+/** Download format for {@code GET /services/configcatalog/audit/export} (#9269). */
+export type ConfigurationCatalogAuditExportFormat = "csv" | "json";
+
+/** Suggested download filename for the CSV audit-history export (#9269). */
+export const CONFIG_CATALOG_AUDIT_EXPORT_FILENAME_CSV = "configuration-catalog-audit-export.csv";
+
+/** Suggested download filename for the JSON audit-history export (#9269). */
+export const CONFIG_CATALOG_AUDIT_EXPORT_FILENAME_JSON = "configuration-catalog-audit-export.json";
+
+/** Result of an audit-history export download (#9269): decoded text plus its entry count. */
+export type ConfigurationCatalogAuditExportDownload = {
+  filename: string;
+  format: ConfigurationCatalogAuditExportFormat;
+  /** Decoded export body (CSV text or JSON array text) exactly as downloaded. */
+  text: string;
+  /** Number of audit records in the export body (JSON array length / CSV data rows). */
+  entryCount: number;
+  contentType: string;
+  contentDisposition: string;
+};
+
+/** Count records in a decoded audit export body (never throws on junk). */
+export function countConfigurationCatalogAuditExportEntries(
+  text: string,
+  format: ConfigurationCatalogAuditExportFormat,
+): number {
+  if (format === "json") {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      return Array.isArray(parsed) ? parsed.length : 0;
+    } catch {
+      return 0;
+    }
+  }
+  // Quote-aware record counting (#9269 review): first record is the header row.
+  return Math.max(0, countCsvRecords(text) - 1);
+}
+
+/**
+ * Count RFC 4180 records in a CSV body (#9269 review): an audited value can legitimately
+ * contain a newline (e.g. a multiline config.xml value restored by rollback), which the server
+ * emits as a quoted multiline field — physical lines would overcount. Tracks quoting
+ * ({@code ""} is an escaped quote inside a quoted field) and counts separators outside quotes.
+ */
+function countCsvRecords(text: string): number {
+  let records = 0;
+  let hasPartialRecord = false;
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charAt(i);
+    if (inQuotes) {
+      if (ch === '"' && text.charAt(i + 1) === '"') {
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+      hasPartialRecord = true;
+    } else if (ch === "\n" || (ch === "\r" && text.charAt(i + 1) !== "\n")) {
+      records += 1;
+      hasPartialRecord = false;
+    } else if (ch !== "\r") {
+      hasPartialRecord = true;
+    }
+  }
+  return hasPartialRecord ? records + 1 : records;
+}
+
+/** Filename from a {@code Content-Disposition} header, falling back to the format default. */
+export function parseConfigurationCatalogAuditExportFilename(
+  header: string | null | undefined,
+  format: ConfigurationCatalogAuditExportFormat,
+): string {
+  const fallback =
+    format === "csv"
+      ? CONFIG_CATALOG_AUDIT_EXPORT_FILENAME_CSV
+      : CONFIG_CATALOG_AUDIT_EXPORT_FILENAME_JSON;
+  const raw = header == null ? "" : String(header);
+  if (!raw.trim()) {
+    return fallback;
+  }
+  const quoted = /filename\s*=\s*"([^"]+)"/i.exec(raw);
+  if (quoted?.[1]?.trim()) {
+    return quoted[1].trim();
+  }
+  const unquoted = /filename\s*=\s*([^;]+)/i.exec(raw);
+  const candidate = unquoted?.[1]?.trim().replace(/^"+|"+$/g, "");
+  return candidate ? candidate : fallback;
+}
+
+/**
+ * Trigger a browser download of an audit export text body through an object URL (peer pattern:
+ * {@link downloadConfigurationCatalogExportJson}). Throws when the download APIs are unavailable
+ * so callers surface a clean error instead of a silent no-op.
+ */
+export function downloadConfigurationCatalogAuditExport(
+  text: string,
+  format: ConfigurationCatalogAuditExportFormat,
+  filename: string,
+): void {
+  if (
+    typeof document === "undefined" ||
+    typeof URL === "undefined" ||
+    typeof URL.createObjectURL !== "function" ||
+    typeof Blob !== "function"
+  ) {
+    throw new Error("Configuration audit history download is unavailable");
+  }
+  const blob = new Blob([text], {
+    type: format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8",
+  });
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = filename;
+    anchor.rel = "noopener";
+    anchor.style.display = "none";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } finally {
+    if (objectUrl && typeof URL.revokeObjectURL === "function") {
+      const toRevoke = objectUrl;
+      globalThis.setTimeout(() => {
+        URL.revokeObjectURL(toRevoke);
+      }, 1000);
+    }
+  }
+}
+
+/**
+ * Fetch the redacted audit-history export for the given active filters and trigger a download
+ * (#9269): {@code GET /services/configcatalog/audit/export?key=&actor=&sourceFile=&action=&
+ * since=&until=&format=csv|json}. Paging is intentionally excluded — the server exports the full
+ * filtered set. Admin required server-side (403 →
+ * {@link ConfigurationCatalogForbiddenError}); unknown actions/formats and malformed instants are
+ * 400 (→ {@link ConfigurationCatalogValidationError}). Old/new values are secret-masked
+ * server-side; returned CSV is formula-injection neutralized by the server.
+ */
+export async function exportConfigurationCatalogAudit(
+  filters: ConfigurationCatalogAuditFilters = {},
+  format: ConfigurationCatalogAuditExportFormat = "json",
+): Promise<ConfigurationCatalogAuditExportDownload> {
+  const params = new URLSearchParams();
+  const put = (name: string, value: string | undefined): void => {
+    const trimmed = value?.trim();
+    if (trimmed) {
+      params.set(name, trimmed);
+    }
+  };
+  put("key", filters.key);
+  put("actor", filters.actor);
+  put("sourceFile", filters.sourceFile);
+  put("action", filters.action);
+  put("since", filters.since);
+  put("until", filters.until);
+  params.set("format", format);
+  let result: Awaited<ReturnType<typeof getBinary>>;
+  try {
+    result = await getBinary(`${PATHS.CONFIG_CATALOG}/audit/export?${params.toString()}`);
+  } catch (err) {
+    rethrowMapped(err);
+  }
+  const text = new TextDecoder().decode(result.bytes);
+  const filename = parseConfigurationCatalogAuditExportFilename(
+    result.contentDisposition,
+    format,
+  );
+  downloadConfigurationCatalogAuditExport(text, format, filename);
+  return {
+    filename,
+    format,
+    text,
+    entryCount: countConfigurationCatalogAuditExportEntries(text, format),
+    contentType: result.contentType,
+    contentDisposition: result.contentDisposition,
+  };
 }
 
 /** Coerce one wire history snapshot (never throws on junk; secrets re-masked defense-in-depth). */

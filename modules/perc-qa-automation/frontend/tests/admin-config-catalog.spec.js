@@ -1930,6 +1930,206 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     }
   });
 
+  test("Admin filters audit history by action and exports redacted CSV/JSON (#9269)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Make a real live-reload change so the durable audit trail has a fresh UPDATE to export,
+    // then restore it in the finally block (same pattern as the #9190 live audit test).
+    const change = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const baseHeaders = { Accept: "application/json" };
+      if (token) {
+        baseHeaders[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const unwrap = (body) => body.ConfigurationCatalogEntry || body;
+      const getResponse = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay`,
+        { headers: baseHeaders },
+      );
+      const initial = String(unwrap(JSON.parse(await getResponse.text())).currentValue);
+      const next = ["20", "25", "30", "35", "40"].find((v) => v !== initial) || "25";
+      const putResponse = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay`,
+        {
+          method: "PUT",
+          headers: { ...baseHeaders, "Content-Type": "application/json" },
+          body: JSON.stringify({ ConfigurationValueUpdate: { value: next } }),
+        },
+      );
+      return { initial, edited: next, putStatus: putResponse.status };
+    }, BASE_URL);
+    expect(change.putStatus).toBe(200);
+
+    try {
+      await page.getByTestId("config-audit-button").click();
+      await expect(page.getByTestId("config-audit-panel")).toBeVisible({
+        timeout: 20_000,
+      });
+
+      // Action filter: UPDATE shows the fresh change; the applied snapshot drives the export.
+      await page.getByTestId("config-audit-filter-action").selectOption("UPDATE");
+      await page.getByTestId("config-audit-apply").click();
+      await expect(
+        page.getByTestId("config-audit-row-responseCloseDelay-0"),
+      ).toBeVisible({ timeout: 20_000 });
+      await expect(
+        page.getByTestId("config-audit-row-responseCloseDelay-0"),
+      ).toContainText("UPDATE");
+
+      // API contract: action filter + 400 on unknown action/format, attachment downloads.
+      const rollbackOnly = await page.request.get(
+        `${BASE_URL}/Rhythmyx/services/configcatalog/audit?key=responseCloseDelay&action=ROLLBACK`,
+      );
+      expect(rollbackOnly.ok()).toBeTruthy();
+      const rollbackBody = await rollbackOnly.json();
+      const rollbackPage = rollbackBody.ConfigurationCatalogAuditPage || rollbackBody;
+      // The shared cell may carry earlier rollbacks of this key; the filter contract is that
+      // every returned row is a ROLLBACK (never the fresh UPDATE).
+      expect(Array.isArray(rollbackPage.entries)).toBe(true);
+      for (const row of rollbackPage.entries) {
+        expect(row.action).toBe("ROLLBACK");
+      }
+
+      const badAction = await page.request.get(
+        `${BASE_URL}/Rhythmyx/services/configcatalog/audit?key=responseCloseDelay&action=DELETE`,
+      );
+      expect(badAction.status()).toBe(400);
+
+      const badFormat = await page.request.get(
+        `${BASE_URL}/Rhythmyx/services/configcatalog/audit/export?format=xml&key=responseCloseDelay`,
+      );
+      expect(badFormat.status()).toBe(400);
+
+      const csvResponse = await page.request.get(
+        `${BASE_URL}/Rhythmyx/services/configcatalog/audit/export?format=csv&key=responseCloseDelay&action=UPDATE`,
+      );
+      expect(csvResponse.ok()).toBeTruthy();
+      expect(csvResponse.headers()["content-disposition"]).toContain(
+        "configuration-catalog-audit-export.csv",
+      );
+      expect(csvResponse.headers()["cache-control"]).toContain("no-store");
+      const csvText = await csvResponse.text();
+      expect(csvText.startsWith("timestamp,key,action,actor,sourceFile,")).toBe(true);
+      expect(csvText).toContain("responseCloseDelay");
+      expect(csvText).toContain("UPDATE");
+
+      const jsonResponse = await page.request.get(
+        `${BASE_URL}/Rhythmyx/services/configcatalog/audit/export?format=json&key=responseCloseDelay&action=UPDATE`,
+      );
+      expect(jsonResponse.ok()).toBeTruthy();
+      expect(jsonResponse.headers()["content-type"]).toContain("application/json");
+      const jsonRows = await jsonResponse.json();
+      expect(Array.isArray(jsonRows)).toBe(true);
+      expect(jsonRows.length).toBeGreaterThan(0);
+      for (const row of jsonRows) {
+        expect(row.key).toBe("responseCloseDelay");
+        expect(row.action).toBe("UPDATE");
+      }
+
+      // UI path: Export JSON downloads the applied-filter (UPDATE) set as a JSON array.
+      const jsonDownloadPromise = page.waitForEvent("download", { timeout: 30_000 });
+      await page.getByTestId("config-audit-export-json").click();
+      const jsonDownload = await jsonDownloadPromise;
+      expect(jsonDownload.suggestedFilename()).toBe(
+        "configuration-catalog-audit-export.json",
+      );
+      const jsonPath = await jsonDownload.path();
+      expect(jsonPath).toBeTruthy();
+      const downloadedRows = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
+      expect(Array.isArray(downloadedRows)).toBe(true);
+      expect(downloadedRows.length).toBeGreaterThan(0);
+      for (const row of downloadedRows) {
+        expect(row.action).toBe("UPDATE");
+      }
+      await expect(page.getByTestId("config-audit-export-success")).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId("config-audit-export-success")).toContainText("entries");
+      await expect(page.getByTestId("config-audit-export-error")).toHaveCount(0);
+
+      // UI path: Export CSV downloads the same applied-filter set with the CSV header row.
+      const csvDownloadPromise = page.waitForEvent("download", { timeout: 30_000 });
+      await page.getByTestId("config-audit-export-csv").click();
+      const csvDownload = await csvDownloadPromise;
+      expect(csvDownload.suggestedFilename()).toBe(
+        "configuration-catalog-audit-export.csv",
+      );
+      const csvPath = await csvDownload.path();
+      expect(csvPath).toBeTruthy();
+      const downloadedCsv = fs.readFileSync(csvPath, "utf8");
+      expect(downloadedCsv.startsWith("timestamp,key,action,actor,sourceFile,")).toBe(true);
+      expect(downloadedCsv).toContain("responseCloseDelay");
+
+      await page.screenshot({
+        path: path.join(
+          __dirname,
+          "..",
+          "test-results",
+          "live-proof-9269-config-audit-export.png",
+        ),
+      });
+      assertQuietConsole(consoleErrors);
+    } finally {
+      // Best-effort restore so a failure never leaves responseCloseDelay changed on the cell.
+      try {
+        await page.evaluate(
+          async ({ baseUrl, initial }) => {
+            const meta = (name) =>
+              document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+            const token =
+              (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+            const headers = { Accept: "application/json", "Content-Type": "application/json" };
+            if (token) {
+              headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+            }
+            await fetch(`${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay`, {
+              method: "PUT",
+              headers,
+              body: JSON.stringify({ ConfigurationValueUpdate: { value: initial } }),
+            });
+          },
+          { baseUrl: BASE_URL, initial: change.initial },
+        );
+      } catch {
+        // Restore failures must not mask the original test outcome.
+      }
+    }
+  });
+
+  test("audit export failure surfaces inline with no success line (#9269)", async ({ page }) => {
+    await page.route("**/configcatalog/audit/export**", async (route) => {
+      return route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ message: "Audit export exploded on the server" }),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+    await page.getByTestId("config-audit-button").click();
+    await expect(page.getByTestId("config-audit-panel")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-audit-export-csv").click();
+    await expect(page.getByTestId("config-audit-export-error")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-audit-export-error")).toContainText(
+      "Audit export exploded on the server",
+    );
+    await expect(page.getByTestId("config-audit-export-success")).toHaveCount(0);
+    await expect(page.getByTestId("config-audit-export-csv")).toBeEnabled();
+    await expect(page.getByTestId("config-catalog-table")).toBeVisible();
+  });
+
   test("audit history paginates and renders masked before/after values (#9190)", async ({
     page,
   }) => {

@@ -186,12 +186,21 @@ Choose **Audit history** in the catalog toolbar to review every accepted configu
   was unset), and there is no way to read a raw secret through audit history, the audit store file,
   or the API. Non-secret keys show their before/after values.
 - **Filters and paging.** Filter by **Key** (exact), **Actor** (case-insensitive), **Source file**,
-  and inclusive **Since** / **Until** ISO-8601 instants, then choose **Apply filters**. Results are
+  **Action** (`UPDATE`, `IMPORT`, or `ROLLBACK`; *All actions* shows every record), and inclusive
+  **Since** / **Until** ISO-8601 instants, then choose **Apply filters**. Results are
   newest first; **Previous** / **Next** page through the matches (25 per page in the screen) with a
-  *Showing X–Y of N* summary. Invalid date bounds are rejected with HTTP 400.
+  *Showing X–Y of N* summary. Invalid date bounds and unknown action values are rejected with
+  HTTP 400 (programmatic callers can pass `?action=` on the audit API described below).
 - **Admin only.** Audit history requires the **Admin** role (HTTP 403 for Designer and non-Admin
   callers, checked before any history is read). Audit failures surface inline and never blank the
   browsable catalog.
+- **Export the audit trail (#9269).** Choose **Export CSV** or **Export JSON** in the audit panel to
+  download every record matching the filters you applied (the export uses the applied filter set,
+  not unapplied edits) for compliance or incident review. CSV downloads are spreadsheet-safe
+  (formula-injection neutralized) and JSON downloads are an array of the same masked records shown
+  on screen — secret values are always `********` or `<unset>`, never raw credentials or tokens.
+  Exports are Admin-only (HTTP 403 for non-Admin callers) and never trigger on failure; errors are
+  shown inline in the audit panel.
 
 ## Exporting a redacted snapshot (#9068)
 
@@ -578,17 +587,25 @@ REST (secrets masked in every response):
   instead (#9121); the pre-rollback file is backed up first and the restore is audited with
   masked values. Malformed backupIds (path traversal, separators, unrelated file
   names) return 400 with nothing restored; well-formed unknown backupIds return 404.
-- `GET /services/configcatalog/audit?key=<key>&actor=<actor>&sourceFile=<file>&since=<iso>&until=<iso>&offset=<n>&limit=<n>`
+- `GET /services/configcatalog/audit?key=<key>&actor=<actor>&sourceFile=<file>&action=<UPDATE|IMPORT|ROLLBACK>&since=<iso>&until=<iso>&offset=<n>&limit=<n>`
   — **Admin only** (#9190; HTTP 403 fail-closed before any read or date parsing). Returns a paged
   audit history `{ "entries": [...], "total": N, "offset": O, "limit": L }`, newest first. Each
   entry carries `key`, `action` (`UPDATE`, `IMPORT` for applied import rows only, or `ROLLBACK`),
   `actor`, ISO-8601 `timestamp`, `sourceFile`, secret-masked `oldValueMasked` /
   `newValueMasked` (`********` or `<unset>` for secrets, never raw), `restartRequired`, and
-  `backupFileName`. Optional filters: exact `key`, case-insensitive `actor` and `sourceFile`,
+  `backupFileName`. Optional filters: exact `key`, case-insensitive `actor`, `sourceFile`, and
+  `action` (unknown action values return 400, #9269),
   and inclusive ISO-8601 instants `since`/`until` (invalid instants return 400). `offset` is
   clamped to `>= 0`; a non-positive `limit` defaults to 50 and values above 200 are clamped to
   200. Unknown keys simply match no rows (empty page, never 404). Durable records live in
   `rxconfig/Server/configuration-catalog-audit.jsonl` (newest 2,000 retained).
+- `GET /services/configcatalog/audit/export?format=csv|json&key=<key>&actor=<actor>&sourceFile=<file>&action=<UPDATE|IMPORT|ROLLBACK>&since=<iso>&until=<iso>`
+  — **Admin only** (#9269; HTTP 403 fail-closed before any validation or read). Downloads every
+  record matching the same filters as the audit list (no paging), newest first, with
+  `Content-Disposition: attachment` and `Cache-Control: no-store`. `format=csv` (the default is
+  `json`) produces RFC 4180 CSV with spreadsheet formula-injection neutralization;
+  secret values are re-masked server-side (`********` or `<unset>`), so raw credentials or tokens
+  are never exported. Unknown formats, actions, or instants return 400.
 - `POST /services/configcatalog/import` with
   `{ "schemaVersion": "1", "dryRun": true, "entries": [ { "key": "bindPort", "currentValue": "8080" } ] }`
   — **Admin only** (HTTP 403 before parsing for non-Admins; #9120). `entries` uses the redacted

@@ -332,7 +332,7 @@ public class ConfigurationCatalogResourceTest {
     when(adaptor.auditEntries(
             "auth.mail.password",
             "adminUser",
-            "server.properties",
+            "server.properties", "UPDATE",
             "2026-01-01T00:00:00Z",
             "2026-01-02T00:00:00Z",
             1,
@@ -343,7 +343,7 @@ public class ConfigurationCatalogResourceTest {
         resource.getAudit(
             "auth.mail.password",
             "adminUser",
-            "server.properties",
+            "server.properties", "UPDATE",
             "2026-01-01T00:00:00Z",
             "2026-01-02T00:00:00Z",
             1,
@@ -361,7 +361,7 @@ public class ConfigurationCatalogResourceTest {
         .auditEntries(
             "auth.mail.password",
             "adminUser",
-            "server.properties",
+            "server.properties", "UPDATE",
             "2026-01-01T00:00:00Z",
             "2026-01-02T00:00:00Z",
             1,
@@ -370,8 +370,8 @@ public class ConfigurationCatalogResourceTest {
 
   @Test
   public void auditNullPageFromAdaptorBecomesEmptyPage() {
-    when(adaptor.auditEntries(null, null, null, null, null, 0, 50)).thenReturn(null);
-    ConfigurationCatalogAuditPage out = resource.getAudit(null, null, null, null, null, 0, 50);
+    when(adaptor.auditEntries(null, null, null, null, null, null, 0, 50)).thenReturn(null);
+    ConfigurationCatalogAuditPage out = resource.getAudit(null, null, null, null, null, null, 0, 50);
     assertTrue(out.getEntries().isEmpty());
     assertEquals(0, out.getTotal());
     assertEquals(0, out.getOffset());
@@ -382,8 +382,9 @@ public class ConfigurationCatalogResourceTest {
   public void auditNullEntriesBecomeEmptyList() {
     ConfigurationCatalogAuditPage expected =
         new ConfigurationCatalogAuditPage(null, 0, -5, 0);
-    when(adaptor.auditEntries(null, null, null, null, null, -5, 0)).thenReturn(expected);
-    ConfigurationCatalogAuditPage out = resource.getAudit(null, null, null, null, null, -5, 0);
+    // The resource clamps offset/limit before delegating (#9269): the adaptor sees (0, 50).
+    when(adaptor.auditEntries(null, null, null, null, null, null, 0, 50)).thenReturn(expected);
+    ConfigurationCatalogAuditPage out = resource.getAudit(null, null, null, null, null, null, -5, 0);
     assertTrue(out.getEntries().isEmpty());
     assertEquals(0, out.getOffset());
     assertEquals(50, out.getLimit());
@@ -391,36 +392,173 @@ public class ConfigurationCatalogResourceTest {
 
   @Test
   public void auditInvalidInstantIs400() {
-    when(adaptor.auditEntries(null, null, null, "not-a-date", null, 0, 50))
+    when(adaptor.auditEntries(null, null, null, null, "not-a-date", null, 0, 50))
         .thenThrow(new IllegalArgumentException("Invalid since timestamp"));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.getAudit(null, null, null, "not-a-date", null, 0, 50));
+            () -> resource.getAudit(null, null, null, null, "not-a-date", null, 0, 50));
     assertEquals(400, ex.getResponse().getStatus());
   }
 
   @Test
   public void auditForbiddenPassesThrough403() {
     // Admin-only audit history: the adaptor rejects non-Admins before any read.
-    when(adaptor.auditEntries(null, null, null, null, null, 0, 50))
+    when(adaptor.auditEntries(null, null, null, null, null, null, 0, 50))
         .thenThrow(new WebApplicationException("Admin role required", 403));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.getAudit(null, null, null, null, null, 0, 50));
+            () -> resource.getAudit(null, null, null, null, null, null, 0, 50));
     assertEquals(403, ex.getResponse().getStatus());
   }
 
   @Test
   public void auditUnexpectedFailureIs500() {
-    when(adaptor.auditEntries(null, null, null, null, null, 0, 50))
+    when(adaptor.auditEntries(null, null, null, null, null, null, 0, 50))
         .thenThrow(new IllegalStateException("boom"));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.getAudit(null, null, null, null, null, 0, 50));
+            () -> resource.getAudit(null, null, null, null, null, null, 0, 50));
     assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void auditPassesSafeOffsetAndLimitToAdaptor() {
+    // #9269 regression: the raw offset/limit must never reach the adaptor — negative offsets
+    // clamp to 0 and non-positive limits to the default (50) before delegation.
+    ConfigurationCatalogAuditPage expected =
+        new ConfigurationCatalogAuditPage(List.of(), 0, 0, 50);
+    when(adaptor.auditEntries(null, null, null, "rollback", null, null, 0, 50))
+        .thenReturn(expected);
+    ConfigurationCatalogAuditPage out =
+        resource.getAudit(null, null, null, "rollback", null, null, -5, 0);
+    assertEquals(0, out.getOffset());
+    assertEquals(50, out.getLimit());
+    verify(adaptor).auditEntries(null, null, null, "rollback", null, null, 0, 50);
+  }
+
+  @Test
+  public void auditUnknownActionIs400() {
+    when(adaptor.auditEntries(null, null, null, "DELETE", null, null, 0, 50))
+        .thenThrow(new IllegalArgumentException("Invalid action 'DELETE'"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.getAudit(null, null, null, "DELETE", null, null, 0, 50));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  private static ConfigurationCatalogAuditEntry auditEntryForExport() {
+    ConfigurationCatalogAuditEntry entry = new ConfigurationCatalogAuditEntry();
+    entry.setKey("auth.mail.password");
+    entry.setAction("UPDATE");
+    entry.setActor("=cmd|' /C calc'!A0");
+    entry.setTimestamp("2026-01-01T00:00:00Z");
+    entry.setSourceFile("server.properties");
+    entry.setOldValueMasked("********");
+    entry.setNewValueMasked("********");
+    entry.setRestartRequired(true);
+    entry.setBackupFileName("server.properties.bak.20260101000000000");
+    return entry;
+  }
+
+  @Test
+  public void auditExportCsvDelegatesFiltersFormulaSafelyAndSetsDownloadHeaders() {
+    when(adaptor.exportAuditEntries(
+            "auth.mail.password", "adminUser", "server.properties", "UPDATE", null, null))
+        .thenReturn(List.of(auditEntryForExport()));
+    Response response =
+        resource.exportAudit(
+            "auth.mail.password", "adminUser", "server.properties", "UPDATE", null, null, "csv");
+    assertEquals(200, response.getStatus());
+    assertEquals("text/csv", response.getMediaType().toString());
+    assertEquals(
+        "attachment; filename=\"configuration-catalog-audit-export.csv\"",
+        response.getHeaderString("Content-Disposition"));
+    assertEquals("no-store", response.getHeaderString("Cache-Control"));
+    String body = (String) response.getEntity();
+    assertTrue(body.startsWith("timestamp,key,action,actor,sourceFile,"));
+    // Formula-injection neutralization: the hostile actor is prefixed with a text marker.
+    assertTrue(body.contains("'=cmd|"), body);
+    assertTrue(body.contains("********"));
+    verify(adaptor)
+        .exportAuditEntries(
+            "auth.mail.password", "adminUser", "server.properties", "UPDATE", null, null);
+  }
+
+  @Test
+  public void auditExportJsonIsDefaultAndRendersEntries() {
+    ConfigurationCatalogAuditEntry entry = auditEntryForExport();
+    entry.setActor("adminUser");
+    when(adaptor.exportAuditEntries(null, null, null, null, null, null)).thenReturn(List.of(entry));
+    Response response = resource.exportAudit(null, null, null, null, null, null, null);
+    assertEquals(200, response.getStatus());
+    assertEquals("application/json", response.getMediaType().toString());
+    assertEquals(
+        "attachment; filename=\"configuration-catalog-audit-export.json\"",
+        response.getHeaderString("Content-Disposition"));
+    assertEquals("no-store", response.getHeaderString("Cache-Control"));
+    String body = (String) response.getEntity();
+    assertTrue(body.startsWith("["));
+    assertTrue(body.contains("\"key\":\"auth.mail.password\""), body);
+    assertTrue(body.contains("\"action\":\"UPDATE\""), body);
+    assertTrue(body.contains("\"restartRequired\":true"), body);
+    assertTrue(body.contains("\"oldValueMasked\":\"********\""), body);
+  }
+
+  @Test
+  public void auditExportUnknownFormatIs400() {
+    when(adaptor.exportAuditEntries(null, null, null, null, null, null)).thenReturn(List.of());
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.exportAudit(null, null, null, null, null, null, "xml"));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void auditExportUnknownActionIs400() {
+    when(adaptor.exportAuditEntries(null, null, null, "DELETE", null, null))
+        .thenThrow(new IllegalArgumentException("Invalid action 'DELETE'"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.exportAudit(null, null, null, "DELETE", null, null, "csv"));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void auditExportForbiddenPassesThrough403() {
+    // Admin-only export: the adaptor rejects non-Admins before any formatting.
+    when(adaptor.exportAuditEntries(null, null, null, null, null, null))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.exportAudit(null, null, null, null, null, null, "csv"));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void auditExportNullFromAdaptorBecomesHeaderOnlyCsv() {
+    when(adaptor.exportAuditEntries(null, null, null, null, null, null)).thenReturn(null);
+    Response response = resource.exportAudit(null, null, null, null, null, null, "csv");
+    assertEquals(200, response.getStatus());
+    String body = (String) response.getEntity();
+    assertTrue(body.startsWith("timestamp,key,action,actor,sourceFile,"));
+    assertTrue(body.endsWith("\r\n"), body);
+  }
+
+  @Test
+  public void auditExportWithoutAdaptorIs503() {
+    ConfigurationCatalogResource unconfigured = new ConfigurationCatalogResource();
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> unconfigured.exportAudit(null, null, null, null, null, null, "json"));
+    assertEquals(503, ex.getResponse().getStatus());
   }
 
   @Test
@@ -605,7 +743,7 @@ public class ConfigurationCatalogResourceTest {
     WebApplicationException auditEx =
         assertThrows(
             WebApplicationException.class,
-            () -> unconfigured.getAudit(null, null, null, null, null, 0, 50));
+            () -> unconfigured.getAudit(null, null, null, null, null, null, 0, 50));
     assertEquals(503, auditEx.getResponse().getStatus());
   }
 }

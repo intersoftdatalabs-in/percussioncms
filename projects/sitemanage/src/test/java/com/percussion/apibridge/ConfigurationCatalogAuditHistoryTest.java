@@ -192,7 +192,7 @@ class ConfigurationCatalogAuditHistoryTest {
     assertTrue(persisted.contains("\"restartRequired\":true"));
     assertTrue(persisted.contains("server.properties.bak."));
 
-    var page = adaptor.auditEntries("bindPort", null, null, null, null, 0, 50);
+    var page = adaptor.auditEntries("bindPort", null, null, null, null, null, 0, 50);
     assertEquals(1, page.getTotal());
     assertEquals(0, page.getOffset());
     assertEquals(50, page.getLimit());
@@ -222,7 +222,7 @@ class ConfigurationCatalogAuditHistoryTest {
     assertTrue(persisted.contains("\"oldValueMasked\":\"********\""));
     assertTrue(persisted.contains("\"newValueMasked\":\"********\""));
 
-    var page = adaptor.auditEntries("auth.mail.password", null, null, null, null, 0, 50);
+    var page = adaptor.auditEntries("auth.mail.password", null, null, null, null, null, 0, 50);
     assertEquals(1, page.getTotal());
     var entry = page.getEntries().get(0);
     assertEquals("********", entry.getOldValueMasked());
@@ -243,7 +243,7 @@ class ConfigurationCatalogAuditHistoryTest {
     assertFalse(
         Files.exists(auditPath), "dry-run import must not persist audit records");
     assertEquals(
-        0, adaptor.auditEntries(null, null, null, null, null, 0, 50).getTotal());
+        0, adaptor.auditEntries(null, null, null, null, null, null, 0, 50).getTotal());
 
     clock.advanceSeconds(30);
     var applied =
@@ -252,7 +252,7 @@ class ConfigurationCatalogAuditHistoryTest {
                 ConfigurationCatalogExport.SCHEMA_VERSION, null, Boolean.FALSE, entries));
     assertEquals(2, applied.getAppliedCount());
 
-    var byKey = adaptor.auditEntries("bindPort", null, null, null, null, 0, 50);
+    var byKey = adaptor.auditEntries("bindPort", null, null, null, null, null, 0, 50);
     assertEquals(1, byKey.getTotal());
     var bindPortAudit = byKey.getEntries().get(0);
     assertEquals("IMPORT", bindPortAudit.getAction());
@@ -262,7 +262,7 @@ class ConfigurationCatalogAuditHistoryTest {
     assertEquals("2026-02-01T00:00:30Z", bindPortAudit.getTimestamp());
     assertNotNull(bindPortAudit.getBackupFileName());
 
-    var all = adaptor.auditEntries(null, null, null, null, null, 0, 50);
+    var all = adaptor.auditEntries(null, null, null, null, null, null, 0, 50);
     assertEquals(2, all.getTotal());
     assertEquals(2, all.getEntries().size());
     assertTrue(all.getEntries().stream().allMatch(e -> "IMPORT".equals(e.getAction())));
@@ -275,7 +275,7 @@ class ConfigurationCatalogAuditHistoryTest {
     clock.advanceSeconds(5);
     adaptor.rollback("bindPort");
 
-    var page = adaptor.auditEntries("bindPort", null, null, null, null, 0, 50);
+    var page = adaptor.auditEntries("bindPort", null, null, null, null, null, 0, 50);
     assertEquals(2, page.getTotal());
     var newest = page.getEntries().get(0);
     assertEquals("ROLLBACK", newest.getAction());
@@ -300,7 +300,7 @@ class ConfigurationCatalogAuditHistoryTest {
     clock.advanceSeconds(10);
     bob.rollback("bindPort"); // T4 bob bindPort ROLLBACK
 
-    var all = adaptor.auditEntries(null, null, null, null, null, 0, 50);
+    var all = adaptor.auditEntries(null, null, null, null, null, null, 0, 50);
     assertEquals(4, all.getTotal());
     assertEquals(4, all.getEntries().size());
     assertEquals("ROLLBACK", all.getEntries().get(0).getAction());
@@ -308,73 +308,73 @@ class ConfigurationCatalogAuditHistoryTest {
     assertEquals("responseCloseDelay", all.getEntries().get(2).getKey());
     assertEquals("bindPort", all.getEntries().get(3).getKey());
 
-    var byKey = adaptor.auditEntries("bindPort", null, null, null, null, 0, 50);
+    var byKey = adaptor.auditEntries("bindPort", null, null, null, null, null, 0, 50);
     assertEquals(2, byKey.getTotal());
     assertEquals("ROLLBACK", byKey.getEntries().get(0).getAction());
     assertEquals("UPDATE", byKey.getEntries().get(1).getAction());
 
-    var byActor = adaptor.auditEntries(null, "ALICE", null, null, null, 0, 50);
+    var byActor = adaptor.auditEntries(null, "ALICE", null, null, null, null, 0, 50);
     assertEquals(2, byActor.getTotal());
     assertTrue(byActor.getEntries().stream().allMatch(e -> "alice".equals(e.getActor())));
 
-    var bySource = adaptor.auditEntries(null, null, "SERVER.PROPERTIES", null, null, 0, 50);
+    var bySource = adaptor.auditEntries(null, null, "SERVER.PROPERTIES", null, null, null, 0, 50);
     assertEquals(4, bySource.getTotal());
 
     var window =
         adaptor.auditEntries(
-            null, null, null, "2026-02-01T00:00:10Z", "2026-02-01T00:00:20Z", 0, 50);
+            null, null, null, null, "2026-02-01T00:00:10Z", "2026-02-01T00:00:20Z", 0, 50);
     assertEquals(2, window.getTotal());
     assertEquals("requireHTTPS", window.getEntries().get(0).getKey());
     assertEquals("responseCloseDelay", window.getEntries().get(1).getKey());
 
     var sinceOnly =
-        adaptor.auditEntries(null, null, null, "2026-02-01T00:00:20Z", null, 0, 50);
+        adaptor.auditEntries(null, null, null, null, "2026-02-01T00:00:20Z", null, 0, 50);
     assertEquals(2, sinceOnly.getTotal());
 
     var untilOnly =
-        adaptor.auditEntries(null, null, null, null, "2026-02-01T00:00:10Z", 0, 50);
+        adaptor.auditEntries(null, null, null, null, null, "2026-02-01T00:00:10Z", 0, 50);
     assertEquals(2, untilOnly.getTotal());
 
-    var firstPage = adaptor.auditEntries(null, null, null, null, null, 0, 2);
+    var firstPage = adaptor.auditEntries(null, null, null, null, null, null, 0, 2);
     assertEquals(4, firstPage.getTotal());
     assertEquals(0, firstPage.getOffset());
     assertEquals(2, firstPage.getLimit());
     assertEquals(2, firstPage.getEntries().size());
     assertEquals("ROLLBACK", firstPage.getEntries().get(0).getAction());
 
-    var secondPage = adaptor.auditEntries(null, null, null, null, null, 2, 2);
+    var secondPage = adaptor.auditEntries(null, null, null, null, null, null, 2, 2);
     assertEquals(4, secondPage.getTotal());
     assertEquals(2, secondPage.getOffset());
     assertEquals(2, secondPage.getEntries().size());
     assertEquals("responseCloseDelay", secondPage.getEntries().get(0).getKey());
 
-    var partial = adaptor.auditEntries(null, null, null, null, null, 3, 2);
+    var partial = adaptor.auditEntries(null, null, null, null, null, null, 3, 2);
     assertEquals(4, partial.getTotal());
     assertEquals(1, partial.getEntries().size());
 
-    var beyond = adaptor.auditEntries(null, null, null, null, null, 10, 2);
+    var beyond = adaptor.auditEntries(null, null, null, null, null, null, 10, 2);
     assertEquals(4, beyond.getTotal());
     assertEquals(0, beyond.getEntries().size());
 
-    var clampedOffset = adaptor.auditEntries(null, null, null, null, null, -5, 0);
+    var clampedOffset = adaptor.auditEntries(null, null, null, null, null, null, -5, 0);
     assertEquals(0, clampedOffset.getOffset());
     assertEquals(50, clampedOffset.getLimit());
     assertEquals(4, clampedOffset.getEntries().size());
 
-    var clampedLimit = adaptor.auditEntries(null, null, null, null, null, 0, 999);
+    var clampedLimit = adaptor.auditEntries(null, null, null, null, null, null, 0, 999);
     assertEquals(200, clampedLimit.getLimit());
     assertEquals(4, clampedLimit.getEntries().size());
 
-    var unknownKey = adaptor.auditEntries("no.such.key", null, null, null, null, 0, 50);
+    var unknownKey = adaptor.auditEntries("no.such.key", null, null, null, null, null, 0, 50);
     assertEquals(0, unknownKey.getTotal());
     assertTrue(unknownKey.getEntries().isEmpty());
 
     assertThrows(
         IllegalArgumentException.class,
-        () -> adaptor.auditEntries(null, null, null, "not-a-date", null, 0, 50));
+        () -> adaptor.auditEntries(null, null, null, null, "not-a-date", null, 0, 50));
     assertThrows(
         IllegalArgumentException.class,
-        () -> adaptor.auditEntries(null, null, null, null, "not-a-date", 0, 50));
+        () -> adaptor.auditEntries(null, null, null, null, null, "not-a-date", 0, 50));
   }
 
   @Test
@@ -384,7 +384,7 @@ class ConfigurationCatalogAuditHistoryTest {
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> denied.auditEntries("bindPort", null, null, "not-a-date", null, 0, 50));
+            () -> denied.auditEntries("bindPort", null, null, null, "not-a-date", null, 0, 50));
     assertEquals(403, ex.getResponse().getStatus());
     assertFalse(Files.exists(auditPath));
   }
@@ -434,7 +434,146 @@ class ConfigurationCatalogAuditHistoryTest {
     ConfigurationCatalogEntry saved = defaultSink.updateValue("bindPort", "8081");
     assertEquals("8081", saved.getCurrentValue());
     assertEquals("8081", new PSProperties(propsPath.toString()).getProperty("bindPort"));
-    assertEquals(0, defaultSink.auditEntries(null, null, null, null, null, 0, 50).getTotal());
+    assertEquals(0, defaultSink.auditEntries(null, null, null, null, null, null, 0, 50).getTotal());
+  }
+
+  @Test
+  void auditActionFilterMatchesCaseInsensitivelyAndRejectsUnknownValues() {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    adaptor.updateValue("bindPort", "8080"); // UPDATE
+    clock.advanceSeconds(10);
+    adaptor.rollback("bindPort"); // ROLLBACK
+
+    var updates = adaptor.auditEntries(null, null, null, "UPDATE", null, null, 0, 50);
+    assertEquals(1, updates.getTotal());
+    assertTrue(updates.getEntries().stream().allMatch(e -> "UPDATE".equals(e.getAction())));
+
+    var rollbacks = adaptor.auditEntries(null, null, null, "rollback", null, null, 0, 50);
+    assertEquals(1, rollbacks.getTotal());
+    assertEquals("ROLLBACK", rollbacks.getEntries().get(0).getAction());
+
+    var imports = adaptor.auditEntries(null, null, null, " Import ", null, null, 0, 50);
+    assertEquals(0, imports.getTotal());
+
+    var allActions = adaptor.auditEntries(null, null, null, "  ", null, null, 0, 50);
+    assertEquals(2, allActions.getTotal());
+
+    // Combined filters: action composes with key/actor instead of replacing them.
+    var combined = adaptor.auditEntries("bindPort", "ADMINUSER", null, "update", null, null, 0, 50);
+    assertEquals(1, combined.getTotal());
+    var wrongActor = adaptor.auditEntries(null, "bob", null, "UPDATE", null, null, 0, 50);
+    assertEquals(0, wrongActor.getTotal());
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.auditEntries(null, null, null, "DELETE", null, null, 0, 50));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.auditEntries(null, null, null, "UPDAT", null, null, 0, 50));
+  }
+
+  @Test
+  void exportReturnsAllMatchingMaskedEntriesNewestFirst() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true, "alice", null);
+    adaptor.updateValue("bindPort", "8080"); // UPDATE alice
+    clock.advanceSeconds(10);
+    adaptor.updateValue("auth.mail.password", NEW_SECRET); // UPDATE alice, secret
+    clock.advanceSeconds(10);
+    ConfigurationCatalogAdaptor bob = adaptor(() -> true, "bob", null);
+    bob.rollback("bindPort"); // ROLLBACK bob
+
+    var all = adaptor.exportAuditEntries(null, null, null, null, null, null);
+    assertEquals(3, all.size());
+    assertEquals("ROLLBACK", all.get(0).getAction());
+    assertEquals("********", all.get(1).getOldValueMasked());
+    assertEquals("********", all.get(1).getNewValueMasked());
+    assertEquals("9992", all.get(2).getOldValueMasked());
+    assertEquals("8080", all.get(2).getNewValueMasked());
+
+    var updates = adaptor.exportAuditEntries(null, null, null, "update", null, null);
+    assertEquals(2, updates.size());
+    assertTrue(updates.stream().allMatch(e -> "UPDATE".equals(e.getAction())));
+    for (var exported : updates) {
+      assertFalse(exported.getOldValueMasked().contains(NEW_SECRET));
+      assertFalse(exported.getNewValueMasked().contains(NEW_SECRET));
+      assertFalse(exported.getOldValueMasked().contains(OLD_SECRET));
+    }
+
+    var bobsRollbacks = adaptor.exportAuditEntries(null, "BOB", null, "ROLLBACK", null, null);
+    assertEquals(1, bobsRollbacks.size());
+    assertEquals("bob", bobsRollbacks.get(0).getActor());
+
+    var window =
+        adaptor.exportAuditEntries(
+            null, null, null, null, "2026-02-01T00:00:10Z", "2026-02-01T00:00:10Z");
+    assertEquals(1, window.size());
+    assertEquals("auth.mail.password", window.get(0).getKey());
+
+    var none = adaptor.exportAuditEntries("no.such.key", null, null, null, null, null);
+    assertTrue(none.isEmpty());
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.exportAuditEntries(null, null, null, "DELETE", null, null));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.exportAuditEntries(null, null, null, null, "not-a-date", null));
+  }
+
+  @Test
+  void exportReMasksRawSecretValuesFromTamperedStoreLines() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    adaptor.updateValue("auth.mail.password", NEW_SECRET);
+    // A store line written by a buggy/older build (or tampered with) carrying raw credentials
+    // must never reach an export: secret catalog keys and credential-looking unknown keys are
+    // re-masked, while non-secret values pass through.
+    // Append order (not timestamp) defines newest-first order, so the secret line is last.
+    String tampered =
+        "{\"key\":\"some.apiKey\",\"action\":\"UPDATE\",\"actor\":\"mallory\","
+            + "\"timestamp\":\"2026-02-01T00:30:00Z\",\"sourceFile\":\"server.properties\","
+            + "\"oldValueMasked\":\"raw-api-key\",\"newValueMasked\":\"raw-api-key-2\","
+            + "\"restartRequired\":false}\n"
+            + "{\"key\":\"auth.mail.password\",\"action\":\"UPDATE\",\"actor\":\"mallory\","
+            + "\"timestamp\":\"2026-02-01T01:00:00Z\",\"sourceFile\":\"server.properties\","
+            + "\"oldValueMasked\":\"raw-old-cred\",\"newValueMasked\":\"raw-new-cred\","
+            + "\"restartRequired\":true,\"backupFileName\":\"server.properties.bak.x\"}\n";
+    Files.writeString(
+        auditPath,
+        tampered,
+        StandardCharsets.UTF_8,
+        java.nio.file.StandardOpenOption.APPEND);
+
+    var exported = adaptor.exportAuditEntries(null, null, null, null, null, null);
+    assertEquals(3, exported.size());
+    // Newest first: the tampered secret line leads, fully re-masked.
+    assertEquals("auth.mail.password", exported.get(0).getKey());
+    assertEquals("********", exported.get(0).getOldValueMasked());
+    assertEquals("********", exported.get(0).getNewValueMasked());
+    // Credential-looking unknown key: heuristic re-mask applies too.
+    assertEquals("some.apiKey", exported.get(1).getKey());
+    assertEquals("********", exported.get(1).getOldValueMasked());
+    assertEquals("********", exported.get(1).getNewValueMasked());
+    for (var entry : exported) {
+      assertFalse(entry.getOldValueMasked().contains("raw-"));
+      assertFalse(entry.getNewValueMasked().contains("raw-"));
+    }
+  }
+
+  @Test
+  void exportAndActionFilterAreAdminOnlyBeforeValidation() {
+    ConfigurationCatalogAdaptor denied = adaptor(() -> false);
+    // RBAC precedes action/date validation on both paths: bad values still yield 403, never 400.
+    WebApplicationException exportEx =
+        assertThrows(
+            WebApplicationException.class,
+            () -> denied.exportAuditEntries(null, null, null, "DELETE", "not-a-date", null));
+    assertEquals(403, exportEx.getResponse().getStatus());
+    WebApplicationException listEx =
+        assertThrows(
+            WebApplicationException.class,
+            () -> denied.auditEntries(null, null, null, "DELETE", "not-a-date", null, 0, 50));
+    assertEquals(403, listEx.getResponse().getStatus());
+    assertFalse(Files.exists(auditPath));
   }
 
   /** Controllable UTC clock so audit timestamps and date-range filters are deterministic. */

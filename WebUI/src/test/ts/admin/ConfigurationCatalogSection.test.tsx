@@ -37,6 +37,7 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     rollbackConfigurationCatalogEntry: vi.fn(),
     listConfigurationCatalogHistory: vi.fn(),
     listConfigurationCatalogAudit: vi.fn(),
+    exportConfigurationCatalogAudit: vi.fn(),
     exportRedactedConfigurationCatalog: vi.fn(),
     importConfigurationCatalog: vi.fn(),
   };
@@ -48,6 +49,7 @@ const mockedUpdate = vi.mocked(configApi.updateConfigurationCatalogEntry);
 const mockedRollback = vi.mocked(configApi.rollbackConfigurationCatalogEntry);
 const mockedHistory = vi.mocked(configApi.listConfigurationCatalogHistory);
 const mockedAudit = vi.mocked(configApi.listConfigurationCatalogAudit);
+const mockedAuditExport = vi.mocked(configApi.exportConfigurationCatalogAudit);
 const mockedExport = vi.mocked(configApi.exportRedactedConfigurationCatalog);
 const mockedImport = vi.mocked(configApi.importConfigurationCatalog);
 
@@ -1788,6 +1790,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       key: "",
       actor: "",
       sourceFile: "",
+      action: "",
       since: "",
       until: "",
       offset: 0,
@@ -1824,6 +1827,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       key: "",
       actor: "",
       sourceFile: "",
+      action: "",
       since: "",
       until: "",
       offset: 25,
@@ -1838,6 +1842,9 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     });
     fireEvent.change(screen.getByTestId("config-audit-filter-source"), {
       target: { value: "config.xml" },
+    });
+    fireEvent.change(screen.getByTestId("config-audit-filter-action"), {
+      target: { value: "UPDATE" },
     });
     fireEvent.change(screen.getByTestId("config-audit-filter-since"), {
       target: { value: "2026-02-01T00:00:00Z" },
@@ -1857,6 +1864,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
         key: "auth.mail.password",
         actor: "adminUser",
         sourceFile: "config.xml",
+        action: "UPDATE",
         since: "2026-02-01T00:00:00Z",
         until: "2026-02-02T00:00:00Z",
         offset: 0,
@@ -1913,6 +1921,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
         key: "",
         actor: "",
         sourceFile: "",
+        action: "",
         since: "",
         until: "",
         offset: 25,
@@ -1940,6 +1949,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
         key: "",
         actor: "",
         sourceFile: "",
+        action: "",
         since: "",
         until: "",
         offset: 0,
@@ -1963,6 +1973,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
         key: "auth.mail.password",
         actor: "",
         sourceFile: "",
+        action: "",
         since: "",
         until: "",
         offset: 0,
@@ -2006,6 +2017,69 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       ),
     );
     // Audit failures never blank the browsable catalog.
+    expect(screen.getByTestId("config-catalog-table")).toBeDefined();
+  });
+
+  it("audit export buttons download the applied-filter export and surface inline errors (#9269)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedAudit.mockResolvedValue({
+      entries: [
+        {
+          key: "bindPort",
+          action: "UPDATE",
+          actor: "adminUser",
+          timestamp: "2026-02-01T00:00:00Z",
+          sourceFile: "server.properties",
+          oldValueMasked: "9992",
+          newValueMasked: "8080",
+          restartRequired: true,
+        },
+      ],
+      total: 1,
+      offset: 0,
+      limit: 25,
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-audit-button"));
+    await screen.findByTestId("config-audit-table");
+
+    // Draft action edit that is NOT applied: export must use the applied snapshot (action ""),
+    // exactly like pagination (#9215 semantics, #9269).
+    fireEvent.change(screen.getByTestId("config-audit-filter-action"), {
+      target: { value: "ROLLBACK" },
+    });
+    mockedAuditExport.mockResolvedValueOnce({
+      filename: "configuration-catalog-audit-export.csv",
+      format: "csv",
+      text: "timestamp,key,action\r\n2026-02-01T00:00:00Z,bindPort,UPDATE\r\n",
+      entryCount: 1,
+      contentType: "text/csv",
+      contentDisposition: 'attachment; filename="configuration-catalog-audit-export.csv"',
+    } as Awaited<ReturnType<typeof configApi.exportConfigurationCatalogAudit>>);
+    fireEvent.click(screen.getByTestId("config-audit-export-csv"));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("config-audit-export-success").textContent,
+      ).toContain("1 entries"),
+    );
+    expect(mockedAuditExport).toHaveBeenLastCalledWith(
+      { key: "", actor: "", sourceFile: "", action: "", since: "", until: "" },
+      "csv",
+    );
+    expect((screen.getByTestId("config-audit-export-csv") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+
+    // A failed export surfaces inline, clears the success line, and keeps the panel/catalog.
+    mockedAuditExport.mockRejectedValueOnce(new ConfigurationCatalogForbiddenError());
+    fireEvent.click(screen.getByTestId("config-audit-export-json"));
+    const exportError = await screen.findByTestId("config-audit-export-error");
+    expect(exportError.textContent).toMatch(/Admin role is required/);
+    expect(screen.queryByTestId("config-audit-export-success")).toBeNull();
+    expect(mockedAuditExport).toHaveBeenLastCalledWith(
+      { key: "", actor: "", sourceFile: "", action: "", since: "", until: "" },
+      "json",
+    );
     expect(screen.getByTestId("config-catalog-table")).toBeDefined();
   });
 });
