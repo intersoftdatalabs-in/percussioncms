@@ -340,3 +340,33 @@ extensions:
           "path-injection",
           "manual",
         ]
+      # PSFileSystemService contained-file access (CodeQL alert 2133, PR #9355).
+      # Runtime: getFile runs validatePath (segment + canonical containment
+      # under the configured root) then PSPathInjectionGuard.requireUnderBase
+      # before returning the File; PSFileSystemService is the sole
+      # IPSFileSystemService implementation, so both the interface (call-site
+      # type in PSFileSystemPathItemService) and impl are modeled. CodeQL
+      # could not model the private validatePath barrier, flagging
+      # getFile(...).isFile() at PSFileSystemPathItemService.
+      - [
+          "com.percussion.designmanagement.service",
+          "IPSFileSystemService",
+          false,
+          "getFile",
+          "(String)",
+          "",
+          "ReturnValue",
+          "path-injection",
+          "manual",
+        ]
+      - [
+          "com.percussion.designmanagement.service.impl",
+          "PSFileSystemService",
+          false,
+          "getFile",
+          "(String)",
+          "",
+          "ReturnValue",
+          "path-injection",
+          "manual",
+        ]

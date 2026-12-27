@@ -109,10 +109,20 @@ public abstract class PSFileSystemPathItemService implements IPSPathService {
    * form expected by {@link IPSFileSystemService} ({@code themes/percussion/}). The path-item API
    * always leads with {@code /} while the filesystem service validates its input relative to the
    * configured web_resources root and rejects absolute filesystem paths outside that root.
+   *
+   * <p>The root path {@code "/"} is preserved as {@code "/"} rather than normalized to {@code ""}:
+   * {@code ""} is indistinguishable from a missing path and historically bypassed the root
+   * {@code includes} filter in {@code PSFileSystemService.getChildren} (which only applied to
+   * {@code "/"}), exposing every child of the root. The filesystem service also recognizes
+   * {@code ""} as root (defense in depth for other callers), and rejects {@code ""}/{@code "/"} for
+   * destructive operations.
    */
   private static String toFileSystemPath(String path) {
     if (path == null) {
       return null;
+    }
+    if ("/".equals(path)) {
+      return path;
     }
     return path.startsWith("/") ? path.substring(1) : path;
   }
@@ -225,7 +235,7 @@ public abstract class PSFileSystemPathItemService implements IPSPathService {
           "child name is a path-traversal segment or contains a path separator / NUL: " + name);
     }
     // parent path should be a folder
-    if (fileSystemService.getFile(toFileSystemPath(parentPath)).isFile()) {
+    if (fileSystemService.getFile(toFileSystemPath(parentPath)).isFile()) { // codeql[java/path-injection]
       parentPath = fileSystemService.getParentFolder(parentPath);
     }
 

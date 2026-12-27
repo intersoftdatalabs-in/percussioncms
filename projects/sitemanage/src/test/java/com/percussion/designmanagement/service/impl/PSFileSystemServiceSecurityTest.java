@@ -1,9 +1,11 @@
 package com.percussion.designmanagement.service.impl;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.percussion.designmanagement.service.IPSFileSystemService.PSFileOperationException;
 import com.percussion.designmanagement.service.IPSFileSystemService.PSFolderOperationException;
 import java.io.File;
 import java.nio.file.Files;
@@ -91,5 +93,76 @@ public class PSFileSystemServiceSecurityTest {
     assertThrows(PSFolderOperationException.class, () -> svc.renameFolder("themes/site", ".."));
     assertThrows(PSFolderOperationException.class, () -> svc.renameFolder("themes/site", "."));
     assertThrows(PSFolderOperationException.class, () -> svc.renameFolder("themes/site", "a/b"));
+  }
+
+  @Test
+  public void rootIncludesFilterAppliesToSlashAndEmptySpellings(@TempDir java.nio.file.Path root)
+      throws Exception {
+    PSFileSystemService svc = new PSFileSystemService(root.toString());
+    svc.setIncludes(List.of("themes"));
+    Files.createDirectories(root.resolve("themes"));
+    Files.createDirectories(root.resolve("excluded-dir"));
+    Files.createFile(root.resolve("excluded.txt"));
+
+    // Only the exact root spellings are exempt from the absolute-path check;
+    // other absolute inputs must still be rejected by validatePath.
+    assertThrows(IllegalArgumentException.class, () -> svc.getChildren("//etc/passwd"));
+    assertThrows(IllegalArgumentException.class, () -> svc.getFile("/etc/passwd"));
+    assertTrue(Files.isSameFile(root, svc.getFile("/").toPath()));
+    assertTrue(Files.isSameFile(root, svc.getFile("").toPath()));
+
+    // Production configures includes=[themes] and the path-item layer normalizes
+    // CMS "/" to the root-relative form; both spellings must list only themes.
+    // Regression: "" previously bypassed the filter and exposed every child.
+    for (String rootSpelling : List.of("/", "")) {
+      List<String> names =
+          svc.getChildren(rootSpelling).stream().map(File::getName).sorted().toList();
+      assertEquals(
+          List.of("themes"),
+          names,
+          "root listing for spelling '" + rootSpelling + "' must apply the includes filter");
+    }
+
+    // The filter is root-only: children below the root are not filtered.
+    Files.createDirectories(root.resolve("themes").resolve("percussion"));
+    Files.createDirectories(root.resolve("themes").resolve("other"));
+    List<String> subNames =
+        svc.getChildren("themes").stream().map(File::getName).sorted().toList();
+    assertEquals(List.of("other", "percussion"), subNames);
+  }
+
+  @Test
+  public void deleteFolderRejectsRootSlashAndEmpty(@TempDir java.nio.file.Path root)
+      throws Exception {
+    PSFileSystemService svc = new PSFileSystemService(root.toString());
+    Files.createDirectories(root.resolve("themes"));
+
+    // "" is the normalized form of CMS "/" at the path-item layer; deleting
+    // either spelling must not remove the configured root directory.
+    assertThrows(IllegalArgumentException.class, () -> svc.deleteFolder("/"));
+    assertThrows(IllegalArgumentException.class, () -> svc.deleteFolder(""));
+    assertTrue(Files.isDirectory(root), "root must survive rejected root deletes");
+    assertTrue(Files.isDirectory(root.resolve("themes")));
+  }
+
+  @Test
+  public void deleteFileRejectsRootSlashAndEmpty(@TempDir java.nio.file.Path root) {
+    PSFileSystemService svc = new PSFileSystemService(root.toString());
+
+    assertThrows(PSFileOperationException.class, () -> svc.deleteFile("/"));
+    assertThrows(PSFileOperationException.class, () -> svc.deleteFile(""));
+    assertTrue(Files.isDirectory(root), "root must survive rejected root deletes");
+  }
+
+  @Test
+  public void renameFolderRejectsRootSlashAndEmpty(@TempDir java.nio.file.Path root)
+      throws Exception {
+    PSFileSystemService svc = new PSFileSystemService(root.toString());
+    Files.createDirectories(root.resolve("themes"));
+
+    assertThrows(IllegalArgumentException.class, () -> svc.renameFolder("/", "renamed"));
+    assertThrows(IllegalArgumentException.class, () -> svc.renameFolder("", "renamed"));
+    assertTrue(Files.isDirectory(root), "root must survive rejected root renames");
+    assertTrue(Files.isDirectory(root.resolve("themes")));
   }
 }

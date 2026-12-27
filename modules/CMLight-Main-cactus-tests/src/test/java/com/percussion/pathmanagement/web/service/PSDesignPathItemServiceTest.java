@@ -24,6 +24,7 @@ import static org.mockito.Mockito.*;
 
 import com.percussion.cms.objectstore.server.PSItemDefManager;
 import com.percussion.designmanagement.service.impl.PSFileSystemService;
+import com.percussion.pathmanagement.data.PSDeleteFolderCriteria;
 import com.percussion.pathmanagement.data.PSPathItem;
 import com.percussion.pathmanagement.service.impl.PSFileSystemPathItemService;
 import com.percussion.pathmanagement.service.impl.PSWebResourcesPathItemService;
@@ -92,6 +93,50 @@ class PSDesignPathItemServiceTest {
         "/themes/",
         "//Design/web_resources/themes",
         "//Design/web_resources");
+  }
+
+  /**
+   * Regression for the Erlang/Codex [P2] on PR #9355: production configures {@code
+   * includes=[themes]} (sitemanage-beans.xml), but normalizing CMS {@code "/"} to {@code ""} bypassed
+   * the root includes filter, exposing every web_resources child. With includes set and an excluded
+   * root child present, the root listing must still contain only {@code themes}; listings below the
+   * root remain unfiltered.
+   */
+  @Test
+  void testFindChildren_RootAppliesIncludesFilter() throws Exception {
+    fileSystemService.setIncludes(List.of("themes"));
+    createThemeDir("percussion");
+    createThemeDir("other-theme");
+    Files.createDirectories(webResourcesRoot.toPath().resolve("excluded-dir"));
+    Files.writeString(webResourcesRoot.toPath().resolve("excluded.txt"), "x", StandardCharsets.UTF_8);
+
+    List<PSPathItem> items = pathService.findChildren("/");
+
+    assertEquals(1, items.size());
+    validateFolderItem(
+        items.get(0),
+        "themes",
+        "/themes/",
+        "//Design/web_resources/themes",
+        "//Design/web_resources");
+
+    // Below the root there is no includes filtering.
+    List<PSPathItem> themesItems = pathService.findChildren("/themes/");
+    assertEquals(2, themesItems.size());
+  }
+
+  @Test
+  void testDeleteFolder_RootIsRejectedAndRootSurvives() throws Exception {
+    createThemeDir("percussion");
+
+    var criteria = new PSDeleteFolderCriteria();
+    criteria.setPath("/");
+
+    // "/" normalizes to the filesystem root at the service layer; deleting it
+    // must be rejected instead of resolving to (and removing) web_resources.
+    assertThrows(IllegalArgumentException.class, () -> pathService.deleteFolder(criteria));
+    assertTrue(Files.isDirectory(webResourcesRoot.toPath()));
+    assertTrue(Files.isDirectory(themesDir.toPath()));
   }
 
   /** Restored from the previously disabled ThemesChildren test. */
