@@ -1583,6 +1583,78 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
   });
 
+  it("offers the Assembly, Import, and Licensing categories so all static keys are reachable (#9268)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    const categoryOptions = Array.from(
+      (screen.getByTestId("config-category-filter") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    // Every static catalog category (#9268) plus the read-only domain categories are offered.
+    for (const category of [
+      "Assembly",
+      "Import",
+      "Licensing",
+      "Server",
+      "Threading",
+      "Logging",
+      "Security",
+      "Publishing",
+      "Session",
+      "Search",
+      "Cache",
+      "Diagnostics",
+      "Datasources",
+      "HTTP/TLS",
+      "JVM",
+      "Shutdown",
+    ]) {
+      expect(categoryOptions).toContain(category);
+    }
+
+    for (const category of ["Assembly", "Import", "Licensing"]) {
+      fireEvent.change(screen.getByTestId("config-category-filter"), {
+        target: { value: category },
+      });
+      fireEvent.click(screen.getByTestId("config-refresh"));
+      await waitFor(() =>
+        expect(mockedList).toHaveBeenLastCalledWith(
+          expect.objectContaining({ category }),
+        ),
+      );
+    }
+  });
+
+  it("externalizes the audit ISO-8601 placeholder examples through ADMIN_MSG (#9268)", async () => {
+    const translations: Record<string, string> = {
+      "perc.ui.admin.configcatalog@2026-01-01T00:00:00Z": "2027-02-01T00:00:00Z",
+      "perc.ui.admin.configcatalog@2026-12-31T23:59:59Z": "2027-12-31T23:59:59Z",
+    };
+    (window as unknown as { I18N?: { message: (k: string) => string } }).I18N = {
+      message: (key: string) => translations[key] ?? key.slice(key.indexOf("@") + 1),
+    };
+    try {
+      mockedList.mockResolvedValue([PORT]);
+      mockedAudit.mockResolvedValue({ entries: [], total: 0, offset: 0, limit: 25 });
+      render(<ConfigurationCatalogSection />);
+      await screen.findByTestId("config-row-bindPort");
+
+      fireEvent.click(screen.getByTestId("config-audit-button"));
+      await screen.findByTestId("config-audit-panel");
+
+      // A localized TMX segment renders in the placeholder: the TSX literal was externalized.
+      expect(
+        (screen.getByTestId("config-audit-filter-since") as HTMLInputElement).placeholder,
+      ).toBe("2027-02-01T00:00:00Z");
+      expect(
+        (screen.getByTestId("config-audit-filter-until") as HTMLInputElement).placeholder,
+      ).toBe("2027-12-31T23:59:59Z");
+    } finally {
+      delete (window as unknown as { I18N?: unknown }).I18N;
+    }
+  });
+
   it("disables edit controls for a CMS Jetty TLS secret entry (#9236)", async () => {
     mockedList.mockResolvedValue([TLS_SECRET_ENTRY]);
     mockedGet.mockResolvedValue(TLS_SECRET_ENTRY);

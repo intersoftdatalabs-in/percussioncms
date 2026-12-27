@@ -201,14 +201,14 @@ final class ConfigurationCatalog {
               "Security", SOURCE_SERVER_PROPERTIES, "integer", "12", false, false, VISIBILITY_ADMIN),
           // --- server.properties: CORS / proxy / cookie (#9067 live keys) ---
           def("allowedOrigins", "Allowed CORS origins",
-              "Comma-separated origins allowed for cross-origin requests (CORS); * allows any origin.",
+              "Comma-separated origins allowed for cross-origin requests (CORS); * allows any origin. Must not include * when allowCredentials is true.",
               "Security", SOURCE_SERVER_PROPERTIES, "list", "*", false, true, VISIBILITY_ADMIN),
           def("allowedMethods", "Allowed CORS methods",
               "Comma-separated HTTP methods allowed for cross-origin requests (CORS).",
               "Security", SOURCE_SERVER_PROPERTIES, "list", "GET,POST,OPTIONS,HEAD,PUT,DELETE,PATCH",
               false, true, VISIBILITY_ADMIN),
           def("allowCredentials", "Allow CORS credentials",
-              "True allows credentialed cross-origin requests; must be false when allowedOrigins is *.",
+              "True allows credentialed cross-origin requests; must be false when allowedOrigins is *. Accepts true or false only.",
               "Security", SOURCE_SERVER_PROPERTIES, "boolean", "false", false, true, VISIBILITY_ADMIN),
           def("sameSiteCookieMode", "SameSite cookie mode",
               "SameSite mode for the session cookie: None, Strict, or Lax (None requires HTTPS).",
@@ -488,7 +488,7 @@ final class ConfigurationCatalog {
               "Logging", SOURCE_SERVER_PROPERTIES, "string", "perc-auditlog.properties", false, true,
               VISIBILITY_ADMIN),
           def("systemAuditLogRetentionDays", "System audit log retention (days)",
-              "Days to keep system audit log rows; 0 or negative disables automatic deletion, values above 3650 are capped by the retention job.",
+              "Days to keep system audit log rows; must be 0 or greater. 0 keeps rows indefinitely (disables automatic deletion); values above 3650 are capped at 3650 by the retention job.",
               "Logging", SOURCE_SERVER_PROPERTIES, "integer", "365", false, true, VISIBILITY_ADMIN),
           def("systemAuditLogSeedIfEmpty", "Seed system audit log if empty",
               "True seeds clearly labeled demo audit rows when the system audit log table is empty at startup (QA aid; set false in production).",
@@ -806,8 +806,9 @@ final class ConfigurationCatalog {
       }
       case "userThreadMin", "userThreadMax", "userThreadTimeout", "userSessionTimeout",
           "importTimeOut", "clientSessionWarning", "maxUsersAllowed", "secureKeyRotationTime",
-          "auth.mfa.totpAllowedDriftSteps", "auth.mfa.lockoutMinutes",
-          "auth.mfa.stepUpWindowMinutes", "stricttransportsecuritymaxage" -> {
+          "systemAuditLogRetentionDays", "auth.mfa.totpAllowedDriftSteps",
+          "auth.mfa.lockoutMinutes", "auth.mfa.stepUpWindowMinutes",
+          "stricttransportsecuritymaxage" -> {
         if (parsed < 0) {
           throw invalid(key, "must be 0 or greater");
         }
@@ -898,6 +899,85 @@ final class ConfigurationCatalog {
     }
   }
 
+  /** CORS keys whose documented cross-key rule is enforced on writes and imports (#9268). */
+  static final String ALLOWED_ORIGINS_KEY = "allowedOrigins";
+
+  static final String ALLOW_CREDENTIALS_KEY = "allowCredentials";
+
+  static boolean isCorsCredentialsKey(String key) {
+    return ALLOWED_ORIGINS_KEY.equals(key) || ALLOW_CREDENTIALS_KEY.equals(key);
+  }
+
+  /**
+   * True when an {@code allowedOrigins} value allows any origin: the whole value is {@code *} or
+   * any comma-separated entry is {@code *} (entries are trimmed first). PSServer defaults the
+   * property to {@code *} and the CORS filter treats the wildcard as any origin; an origin pattern
+   * such as {@code https://*.example.com} is not the wildcard.
+   */
+  static boolean isWildcardAllowedOrigins(String rawValue) {
+    if (rawValue == null) {
+      return false;
+    }
+    for (String entry : rawValue.split(",", -1)) {
+      if ("*".equals(entry.trim())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Boolean catalog vocabularies spell "enabled" as true or yes (matched case-insensitively). */
+  static boolean isEnabledBoolean(String rawValue) {
+    if (rawValue == null) {
+      return false;
+    }
+    String trimmed = rawValue.trim();
+    return "true".equalsIgnoreCase(trimmed) || "yes".equalsIgnoreCase(trimmed);
+  }
+
+  /** Clear per-key validation message for the rejected CORS credential/wildcard pair (#9268). */
+  static String corsCredentialsPairMessage(String key) {
+    return ALLOW_CREDENTIALS_KEY.equals(key)
+        ? "must be false when allowedOrigins is *"
+        : "must not be * when allowCredentials is true";
+  }
+
+  /**
+   * Cross-key guard for CORS credentials (#9268): {@code allowCredentials=true} paired with an
+   * {@code allowedOrigins} wildcard ({@code *}) is rejected before any file is touched — the rule
+   * documented on both catalog definitions. {@code currentServerProperties} mirrors {@link
+   * #validateCacheStoragePair}: an absent key falls back to its catalog default
+   * ({@code allowedOrigins=*}, {@code allowCredentials=false}), matching PSServer's default.
+   */
+  static void validateCorsCredentialsPair(
+      String key, String normalizedValue, Map<String, String> currentServerProperties) {
+    if (!isCorsCredentialsKey(key)) {
+      return;
+    }
+    String origins =
+        effectiveCorsValue(
+            ALLOWED_ORIGINS_KEY, key, normalizedValue, currentServerProperties);
+    String credentials =
+        effectiveCorsValue(
+            ALLOW_CREDENTIALS_KEY, key, normalizedValue, currentServerProperties);
+    if (isEnabledBoolean(credentials) && isWildcardAllowedOrigins(origins)) {
+      throw invalid(key, corsCredentialsPairMessage(key));
+    }
+  }
+
+  private static String effectiveCorsValue(
+      String targetKey, String updatedKey, String normalizedValue, Map<String, String> current) {
+    if (targetKey.equals(updatedKey)) {
+      return normalizedValue;
+    }
+    String currentValue = current == null ? null : current.get(targetKey);
+    if (currentValue != null) {
+      return currentValue;
+    }
+    Definition definition = findByKey(targetKey);
+    return definition == null ? null : definition.defaultValue();
+  }
+
   /**
    * Keys (#9175) whose consumers enable the feature only for the literal value {@code true}
    * ({@code equalsIgnoreCase("true")}, {@code Boolean.parseBoolean}/{@code getBoolean}, or
@@ -933,6 +1013,9 @@ final class ConfigurationCatalog {
 
   private static final Set<String> TRUE_FALSE_ONLY_KEYS =
       Set.of(
+          // #9268: PSCorsFilter reads allowCredentials with Boolean.parseBoolean, so yes/no would
+          // persist a value the CORS filter reads as false.
+          "allowCredentials",
           "publishNonPageMetadata",
           "optimizePublishWithChecksum",
           "AUTO_MANAGE_LOCAL_PATHS",

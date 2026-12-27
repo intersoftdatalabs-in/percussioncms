@@ -1367,6 +1367,116 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     }
   });
 
+  test("category filters cover Assembly/Import/Licensing, externalized ISO placeholders, and live CORS/retention bounds reject (#9268)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Every static catalog category is offered in the category filter (#9268).
+    for (const category of ["Assembly", "Import", "Licensing"]) {
+      await expect(
+        page.locator(`#perc-config-category option[value="${category}"]`),
+      ).toHaveCount(1);
+    }
+
+    // Filtering the live catalog by Import lists the three Import-category keys.
+    await page.getByTestId("config-category-filter").selectOption("Import");
+    await page.getByTestId("config-refresh").click();
+    for (const key of ["catalogPageMax", "importPageMax", "importTimeOut"]) {
+      await expect(page.getByTestId(`config-row-${key}`)).toBeVisible({
+        timeout: 20_000,
+      });
+    }
+
+    // Audit history date inputs render the externalized ISO-8601 placeholder examples.
+    await page.getByTestId("config-audit-button").click();
+    await expect(page.getByTestId("config-audit-panel")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-audit-filter-since")).toHaveAttribute(
+      "placeholder",
+      "2026-01-01T00:00:00Z",
+    );
+    await expect(page.getByTestId("config-audit-filter-until")).toHaveAttribute(
+      "placeholder",
+      "2026-12-31T23:59:59Z",
+    );
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9268-config-catalog-filters.png",
+      ),
+    });
+
+    // Live validation bounds against the cell's shipped allowedOrigins=* / retention=365.
+    const validation = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const baseHeaders = { Accept: "application/json" };
+      if (token) {
+        baseHeaders[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const read = async (key) => {
+        const res = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/${encodeURIComponent(key)}`,
+          { headers: baseHeaders },
+        );
+        const body = JSON.parse(await res.text());
+        return String((body.ConfigurationCatalogEntry || body).currentValue);
+      };
+      const put = (key, value) =>
+        fetch(`${baseUrl}/Rhythmyx/services/configcatalog/${encodeURIComponent(key)}`, {
+          method: "PUT",
+          headers: { ...baseHeaders, "Content-Type": "application/json" },
+          body: JSON.stringify({ ConfigurationValueUpdate: { value } }),
+        });
+      const origins = await read("allowedOrigins");
+      const credentials = await read("allowCredentials");
+      const retention = await read("systemAuditLogRetentionDays");
+
+      const credentialsConflict = await put("allowCredentials", "true");
+      const credentialsConflictBody = await credentialsConflict.text();
+      if (credentialsConflict.status === 200) {
+        // Defensive restore only if the bound regressed and the write went through.
+        await put("allowCredentials", credentials);
+      }
+      const retentionConflict = await put("systemAuditLogRetentionDays", "-5");
+      const retentionConflictBody = await retentionConflict.text();
+      if (retentionConflict.status === 200) {
+        await put("systemAuditLogRetentionDays", retention);
+      }
+      return {
+        origins,
+        credentialsConflictStatus: credentialsConflict.status,
+        credentialsConflictBody,
+        retentionConflictStatus: retentionConflict.status,
+        retentionConflictBody,
+      };
+    }, BASE_URL);
+
+    const originsHasWildcard =
+      validation.origins != null &&
+      validation.origins.split(",").some((origin) => origin.trim() === "*");
+    test.skip(
+      !originsHasWildcard,
+      "cell allowedOrigins has no * wildcard; live CORS conflict not exercised",
+    );
+    expect(validation.credentialsConflictStatus).toBe(400);
+    expect(validation.credentialsConflictBody).toContain("allowCredentials");
+    expect(validation.credentialsConflictBody).toContain("allowedOrigins");
+    expect(validation.retentionConflictStatus).toBe(400);
+    expect(validation.retentionConflictBody).toContain("systemAuditLogRetentionDays");
+    expect(validation.retentionConflictBody).toContain("must be 0 or greater");
+    assertQuietConsole(consoleErrors);
+  });
+
   test("Admin sees the new auth/security catalog keys live (#9119)", async ({
     page,
   }) => {

@@ -554,7 +554,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       }
       plans.add(planImportRow(key, entry.getCurrentValue(), xmlValues, allDefinitions, discovery.rawValues()));
     }
-    return applyCacheStoragePairRule(plans, xmlValues);
+    return applyCorsCredentialsPairRule(applyCacheStoragePairRule(plans, xmlValues));
   }
 
   /**
@@ -608,6 +608,51 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
                 "Invalid value for '"
                     + plan.definition().key()
                     + "': maxMemory and maxDiskSpace cannot both be 0");
+        adjusted.add(new ImportPlan(plan.definition(), plan.row(), null, plan.oldRaw()));
+      } else {
+        adjusted.add(plan);
+      }
+    }
+    return adjusted;
+  }
+
+  /**
+   * Cross-key import guard for CORS credentials (#9268): when the combined effective values
+   * (current server.properties values/defaults plus proposed normalized rows) pair
+   * {@code allowCredentials=true} with an {@code allowedOrigins} wildcard ({@code *}), mark the
+   * changed pair row(s) INVALID so a dry-run reports them and an apply blocks before any write.
+   */
+  private List<ImportPlan> applyCorsCredentialsPairRule(List<ImportPlan> plans) {
+    Map<String, String> effective = currentCorsValues();
+    boolean changesCorsPair = false;
+    for (ImportPlan plan : plans) {
+      if (plan.definition() != null
+          && ConfigurationCatalog.isCorsCredentialsKey(plan.definition().key())
+          && plan.normalizedValue() != null) {
+        effective.put(plan.definition().key(), plan.normalizedValue());
+        changesCorsPair = true;
+      }
+    }
+    if (!changesCorsPair
+        || !ConfigurationCatalog.isEnabledBoolean(
+            effective.get(ConfigurationCatalog.ALLOW_CREDENTIALS_KEY))
+        || !ConfigurationCatalog.isWildcardAllowedOrigins(
+            effective.get(ConfigurationCatalog.ALLOWED_ORIGINS_KEY))) {
+      return plans;
+    }
+    List<ImportPlan> adjusted = new ArrayList<>(plans.size());
+    for (ImportPlan plan : plans) {
+      if (plan.definition() != null
+          && ConfigurationCatalog.isCorsCredentialsKey(plan.definition().key())
+          && plan.normalizedValue() != null) {
+        String key = plan.definition().key();
+        plan.row().setStatus(ConfigurationCatalogImportRow.STATUS_INVALID);
+        plan.row()
+            .setValidationError(
+                "Invalid value for '"
+                    + key
+                    + "': "
+                    + ConfigurationCatalog.corsCredentialsPairMessage(key));
         adjusted.add(new ImportPlan(plan.definition(), plan.row(), null, plan.oldRaw()));
       } else {
         adjusted.add(plan);
@@ -926,6 +971,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     // Validation is pure and runs before any file is touched (400 at the resource).
     String normalized = ConfigurationCatalog.validateAndNormalize(definition, newValue);
     ConfigurationCatalog.validateCacheStoragePair(key, normalized, xmlValues);
+    ConfigurationCatalog.validateCorsCredentialsPair(key, normalized, currentCorsValues());
 
     Path target = targetPathFor(definition);
     Path backup;
@@ -1791,6 +1837,35 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       // PSServer.getProperty requires initialized server props; a missing
       // singleton in a unit/embedded context must not fail the whole catalog.
       log.debug("Unable to read server property {}: {}", definition.key(), e.getMessage());
+      return null;
+    }
+  }
+
+  /** Live values for the CORS credential pair; absent keys fall back to catalog defaults. */
+  private Map<String, String> currentCorsValues() {
+    Map<String, String> values = new HashMap<>();
+    for (String key :
+        List.of(
+            ConfigurationCatalog.ALLOWED_ORIGINS_KEY,
+            ConfigurationCatalog.ALLOW_CREDENTIALS_KEY)) {
+      String value = currentPropertyValue(key);
+      if (value == null) {
+        ConfigurationCatalog.Definition definition = ConfigurationCatalog.findByKey(key);
+        value = definition == null ? null : definition.defaultValue();
+      }
+      if (value != null) {
+        values.put(key, value);
+      }
+    }
+    return values;
+  }
+
+  /** Read one server.properties value without leaking lookup failures into validation. */
+  private String currentPropertyValue(String key) {
+    try {
+      return propertyLookup.apply(key);
+    } catch (RuntimeException e) {
+      log.debug("Unable to read server property {}: {}", key, e.getMessage());
       return null;
     }
   }

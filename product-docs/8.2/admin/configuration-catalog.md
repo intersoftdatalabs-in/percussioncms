@@ -79,8 +79,11 @@ detail panel repeats it, so you can see at a glance who can see a key.
   file. **Category**, **Source file**, and **Visibility** (All / Admin /
   Developer) filters narrow the list further; the visibility filter works
   over the rows the server returned for your role (Designer callers never
-  receive Admin rows to filter). **Modified from default only** shows only
-  keys whose live value differs from the shipped default.
+  receive Admin rows to filter). The **Category** filter offers every catalog
+  category — including **Assembly**, **Import**, and **Licensing** (#9268) —
+  so all 152 static Server/JVM keys are reachable by category as well as
+  search. **Modified from default only** shows only keys whose live value
+  differs from the shipped default.
 - Select a key to inspect its detail: current and default values, data
   type, visibility, restart behavior, and secret state, and to edit it.
 - The **Restart** column flags each key as *Restart required* or *No
@@ -96,6 +99,17 @@ In the detail panel, set **New value** and choose **Save**:
   for keys that use that vocabulary), strings, lists, and paths. An invalid
   value is rejected by the server (HTTP 400) **before any file is written**,
   and the validation message is shown inline in the editor.
+- **Cross-key CORS validation (#9268):** `allowCredentials` accepts only
+  `true`/`false` (the CORS filter reads it with `Boolean.parseBoolean`) and
+  cannot be `true` while `allowedOrigins` is or contains the `*` wildcard;
+  the server rejects that pair with a validation message (HTTP 400) before
+  any file is written. Set an explicit `allowedOrigins` list first, then
+  enable `allowCredentials`. An absent `allowedOrigins` uses the shipped `*`
+  default, so credentials cannot be enabled without an explicit list.
+- **Audit retention bound (#9268):** `systemAuditLogRetentionDays` must be
+  `0` or greater — negative values are rejected with HTTP 400. `0` keeps rows
+  indefinitely (disables automatic deletion); values above `3650` are capped
+  at `3650` by the retention job.
 - **Secrets are write-only.** A secret field starts blank: leaving it blank
   keeps the stored secret unchanged and writes nothing. Type a new value to
   rotate it; the secret is never displayed back.
@@ -187,7 +201,9 @@ Choose **Audit history** in the catalog toolbar to review every accepted configu
   or the API. Non-secret keys show their before/after values.
 - **Filters and paging.** Filter by **Key** (exact), **Actor** (case-insensitive), **Source file**,
   **Action** (`UPDATE`, `IMPORT`, or `ROLLBACK`; *All actions* shows every record), and inclusive
-  **Since** / **Until** ISO-8601 instants, then choose **Apply filters**. Results are
+  **Since** / **Until** ISO-8601 instants, then choose **Apply filters**. The date
+  inputs show localized ISO-8601 placeholder examples (`2026-01-01T00:00:00Z` and
+  `2026-12-31T23:59:59Z`; #9268). Results are
   newest first; **Previous** / **Next** page through the matches (25 per page in the screen) with a
   *Showing X–Y of N* summary. Invalid date bounds and unknown action values are rejected with
   HTTP 400 (programmatic callers can pass `?action=` on the audit API described below).
@@ -237,7 +253,10 @@ Choose **Import JSON**, paste a redacted export (or pick the downloaded `.json` 
   every diff row, API response, and audit record — a raw secret is never echoed back.
 - **Apply requires an explicit confirmation.** Review the diff, choose **Apply changes**, then
   **Confirm apply**. Any `INVALID` or `UNKNOWN_KEY` row blocks the whole apply (HTTP 400, nothing
-  written). When all rows are valid, the server backs up each touched source file
+  written). Cross-key validation applies to imports too (#9268): a batch proposing
+  `allowCredentials=true` together with (or against the current) wildcard `allowedOrigins=*`, or a
+  negative `systemAuditLogRetentionDays`, marks the offending changed row(s) `INVALID` in the
+  dry-run preview and blocks the apply. When all rows are valid, the server backs up each touched source file
   (`<file>.bak.<timestamp>`), writes the changes atomically (restoring backups if a write fails),
   audit-logs each change with masked old/new values, and reloads the catalog with the new live
   values.
@@ -433,7 +452,8 @@ so **every key in the shipped `server.properties` file is cataloged**:
   (comma-separated names, `*`, or blank), summary cache size (`-1`/`0` =
   unlimited), thumbnail width, and the `Cache-Control` header toggle/value.
 - **Audit & key rotation** — audit-logging switch and configuration file,
-  system audit-log retention days (`0` or negative keeps rows indefinitely),
+  system audit-log retention days (`0` keeps rows indefinitely; negative values
+  are rejected; values above `3650` are capped at `3650`),
   the startup seed-rows switch (a QA aid — leave off in production), secure
   key rotation period in days, the screenshot command line template, and the
   external avatar fetch switch.

@@ -52,7 +52,12 @@ import org.xml.sax.InputSource;
  * the Admin Configuration Catalog screen) shipped absent from {@code CmsUi.tmx} at the #9119
  * baseline. Issue #9234 backfilled the remaining 31 distinct keys added by #9189 (pending-restart
  * detail), #9121 (backup history), and #9190 (audit history), bringing the namespace to 107 TUs
- * (123 {@code CONFIG_*} constants). This test pins the #9119/#9234 backfill: every TU in scope
+ * (123 {@code CONFIG_*} constants). Issue #9269 added 5 audit action/export keys, bringing the
+ * namespace to 112 TUs (128 {@code CONFIG_*} constants). Issue #9268 externalized the last two
+ * hardcoded ISO-8601 audit-filter placeholder examples (2026-01-01T00:00:00Z /
+ * 2026-12-31T23:59:59Z), bringing the namespace to 114 TUs (130 {@code CONFIG_*} constants) —
+ * the literals stay byte-identical in every locale. This test pins the #9119/#9234/#9269/#9268
+ * backfill: every TU in scope
  * must ship a non-blank segment
  * for {@code en-us} and for each of the 21 ship-matrix non-en locales (same {@code
  * REQUIRED_NON_EN_LOCALES} contract as the sibling admin parity guards), with message
@@ -71,7 +76,8 @@ import org.xml.sax.InputSource;
  * their existing accepted zh-tw cache entries). {@code lou} is the pre-existing mirror pattern
  * (identical to {@code en-us}) and is not required to carry a cache entry. Issue #9234 added the
  * 31 missing keys (76 -&gt; 107) with the same pipeline and cache-in-lockstep contract. Issue
- * #9269 added 5 audit action/export keys (107 -&gt; 112) in the same lockstep.
+ * #9269 added 5 audit action/export keys (107 -&gt; 112) in the same lockstep. Issue #9268 added
+ * 2 ISO-8601 placeholder keys (112 -&gt; 114) in the same lockstep.
  */
 public class PSAdminConfigCatalogMessagesTmxParityTest {
 
@@ -86,9 +92,10 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
 
   /**
    * Total {@code perc.ui.admin.configcatalog@*} translation units in {@code CmsUi.tmx}: 76 from
-   * #9119 plus 31 backfilled by #9234 plus 5 audit action/export keys added by #9269.
+   * #9119 plus 31 backfilled by #9234 plus 5 audit action/export keys added by #9269 plus
+   * 2 ISO-8601 placeholder examples externalized by #9268.
    */
-  private static final int EXPECTED_TOTAL_COUNT = 112;
+  private static final int EXPECTED_TOTAL_COUNT = 114;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");
