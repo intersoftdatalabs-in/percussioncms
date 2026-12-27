@@ -166,6 +166,8 @@ export const SsoIdpSection: React.FC = () => {
   // True when the admin edited the token-endpoint auth method in this editor session; an
   // unsaved explicit choice must win over the discovery result on merge (#9273 Codex P2).
   const authMethodDirtyRef = useRef<boolean>(false);
+  // Latest auth-method selection (including edits made while discovery is in flight).
+  const authMethodValueRef = useRef<string>("auto");
   // Monotonic editor-session sequence (cf. jwksRequestSeq below): bumping it on every
   // openCreate/openEdit/Cancel/save-close invalidates a metadata import/refresh that is
   // still in flight, so its late completion cannot reopen a cancelled editor or
@@ -221,6 +223,10 @@ export const SsoIdpSection: React.FC = () => {
     issuerValueRef.current = form.issuer ?? "";
   }, [form.issuer]);
 
+  useEffect(() => {
+    authMethodValueRef.current = form.tokenEndpointAuthMethod ?? "auto";
+  }, [form.tokenEndpointAuthMethod]);
+
   const openCreate = (): void => {
     editorSeq.current += 1;
     setEditingId(null);
@@ -238,6 +244,11 @@ export const SsoIdpSection: React.FC = () => {
   };
 
   const openEdit = (config: SsoIdpConfig): void => {
+    // Reopening the provider that is currently refreshing discovery would load stale endpoints
+    // that a later save could restore over the persisted refresh (#9273 Codex P2).
+    if (discoveryBusy && config.id === editingId) {
+      return;
+    }
     editorSeq.current += 1;
     authMethodDirtyRef.current = false;
     setEditingId(config.id);
@@ -811,15 +822,17 @@ export const SsoIdpSection: React.FC = () => {
       }
       const updated = result.config;
       if (updated) {
-        const applyDiscoveredAuthMethod = !authMethodDirtyRef.current;
+        // Preserve only an unsaved EXPLICIT basic/post choice; a selected Automatic must take
+        // the method discovery persisted (#9273 Codex P2).
+        const preserveExplicitAuthChoice =
+          authMethodDirtyRef.current && authMethodValueRef.current !== "auto";
         setForm((prev) => ({
           ...prev,
           authorizationEndpoint: updated.authorizationEndpoint,
           tokenEndpoint: updated.tokenEndpoint,
-          // An explicit auth-method choice edited in this session is preserved on merge.
-          tokenEndpointAuthMethod: applyDiscoveredAuthMethod
-            ? updated.tokenEndpointAuthMethod ?? prev.tokenEndpointAuthMethod
-            : prev.tokenEndpointAuthMethod,
+          tokenEndpointAuthMethod: preserveExplicitAuthChoice
+            ? prev.tokenEndpointAuthMethod
+            : updated.tokenEndpointAuthMethod ?? prev.tokenEndpointAuthMethod,
           jwksUri: updated.jwksUri,
           userInfoEndpoint: updated.userInfoEndpoint,
           endSessionEndpoint: updated.endSessionEndpoint,
@@ -975,6 +988,7 @@ export const SsoIdpSection: React.FC = () => {
                   <button
                     type="button"
                     data-testid={`sso-idp-edit-${config.id}`}
+                    disabled={discoveryBusy && editingId === config.id}
                     onClick={() => openEdit(config)}
                   >
                     {message(ADMIN_MSG.SSO_EDIT)}
