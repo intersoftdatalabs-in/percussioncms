@@ -484,12 +484,18 @@ Choose **Edit layout** to open the editor:
   press `Alt+[` / `Alt+]` on a focused region tree item to shrink or grow it
   by one column. Resizing also removes any legacy inline `width:` on the
   region, which would otherwise override the span class when the page
-  renders. **Full width (no span)** in the select means the region
-  carries no `hspan_N` class at all, which legacy templates render at full
-  width; choosing a number writes the class. Spans always clamp to the
-  1–12 range, resizing touches only the span class (the region's other
-  classes, styles, and attributes are preserved), and a resize is a normal
-  undoable edit that is saved with the template.
+  renders — including when you resize to the span the region already
+  reports, so re-choosing the current span still cleans up a legacy inline
+  width. **Full width (no span)** in the select means the region carries
+  no `hspan_N` class at all; the editor writes an inline `width:100%`
+  instead of a legacy inline width so the region stays full width even
+  inside a horizontal split, where regions float and an auto-width region
+  would otherwise shrink to fit its contents. Choosing a number writes
+  the class and removes that inline width. Spans always clamp to the
+  1–12 range, resizing touches only the span class and the inline width
+  described above (the region's other classes, styles, and attributes are
+  preserved), and a resize is a normal undoable edit that is saved with
+  the template.
 - **Widgets** — each region lists its widgets in order. Choose a widget
   definition from the widget catalog and choose **Add widget** to append one;
   use **Move up** / **Move down** to reorder within the region, choose a

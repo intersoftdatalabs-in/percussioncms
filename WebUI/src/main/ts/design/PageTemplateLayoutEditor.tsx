@@ -61,6 +61,8 @@ import {
   cloneLayout,
   createLayoutHistory,
   flattenRegions,
+  hasFullInlineWidth,
+  hasInlineWidth,
   isLayoutDirty,
   issuesForRegionPath,
   issuesForWidget,
@@ -785,7 +787,11 @@ export function PageTemplateLayoutEditor({
    * Alt+[ / Alt+] column-span shrink/grow (#9245), the keyboard equivalent
    * of the canvas resize handle and the tree Column span select. A
    * token-less region spans the full 12 columns, so growing it is a no-op
-   * (no token materializes) while shrinking writes the first token.
+   * (no token materializes) while shrinking writes the first token — unless
+   * an inline width overrides the reported span (#9290): a same-span
+   * grow/shrink (or a token-less grow to 12) with an inline width still
+   * commits so the model strips that override (or, when the inline
+   * width is not already width:100%, enforces the full width).
    * Returns true when the key was an Alt+bracket chord.
    */
   function handleColumnSpanKey(
@@ -798,8 +804,15 @@ export function PageTemplateLayoutEditor({
     const currentSpan = regionColumnSpan(row.region);
     const baseSpan = currentSpan ?? MAX_REGION_COLUMN_SPAN;
     const nextSpan = clampRegionColumnSpan(baseSpan + (key === "]" ? 1 : -1));
-    if (currentSpan === nextSpan) return true;
-    if (currentSpan === null && nextSpan === MAX_REGION_COLUMN_SPAN) {
+    // #9290: a same-span chord still commits when an inline width overrides
+    // the reported span, so resizeRegion strips that override (or enforces
+    // width:100% for a token-less region).
+    if (currentSpan === nextSpan && !hasInlineWidth(row.region)) return true;
+    if (
+      currentSpan === null &&
+      nextSpan === MAX_REGION_COLUMN_SPAN &&
+      (!hasInlineWidth(row.region) || hasFullInlineWidth(row.region))
+    ) {
       return true;
     }
     applyKeyMutation(row, (current) =>
@@ -1418,8 +1431,10 @@ export function PageTemplateLayoutEditor({
                       disabled={disabled}
                       onChange={(e) => {
                         // Empty value = Full width (no span): remove the
-                        // token through the same undoable patch path, so
-                        // users can always return to the token-less state.
+                        // token and enforce width:100% through the same
+                        // undoable patch path (#9290), so users can always
+                        // return to the token-less state and a floated
+                        // region in a horizontal split stays full width.
                         if (!e.target.value) {
                           patchLayout((current) =>
                             removeRegionColumnSpan(current, row.path),

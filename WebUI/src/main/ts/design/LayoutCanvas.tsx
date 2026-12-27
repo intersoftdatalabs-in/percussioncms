@@ -37,6 +37,8 @@ import {
   canSplitRegion,
   clampRegionColumnSpan,
   columnSpanForResizeDrag,
+  hasFullInlineWidth,
+  hasInlineWidth,
   MAX_REGION_COLUMN_SPAN,
   MIN_REGION_COLUMN_SPAN,
   regionColumnSpan,
@@ -164,10 +166,15 @@ export function LayoutCanvas({
   });
 
   /**
-   * Commit a resize unless it would only restate the current span — or, for
-   * a region with no span token (full width), merely materialize the
-   * equivalent {@code hspan_12} token and dirty the layout for no visual
-   * change.
+   * Commit a resize unless it would only restate the current effective
+   * width (#9290): the span token must match AND no inline {@code width:}
+   * override may pin the rendered page narrower — a same-span resize with
+   * an inline width still commits so the model can strip that override.
+   * For a token-less region (reported full width), a 12-column resize
+   * likewise commits only when an inline width is present and does not
+   * already enforce {@code width:100%}; with no inline width it would
+   * merely materialize the equivalent {@code hspan_12} token and dirty the
+   * layout for no visual change.
    */
   function commitResize(
     region: LayoutRegion,
@@ -176,8 +183,14 @@ export function LayoutCanvas({
   ): void {
     const target = clampRegionColumnSpan(span);
     const current = regionColumnSpan(region);
-    if (current === target) return;
-    if (current === null && target === MAX_REGION_COLUMN_SPAN) return;
+    if (current === target && !hasInlineWidth(region)) return;
+    if (
+      current === null &&
+      target === MAX_REGION_COLUMN_SPAN &&
+      (!hasInlineWidth(region) || hasFullInlineWidth(region))
+    ) {
+      return;
+    }
     onResizeRegion(path, target);
   }
 
@@ -254,7 +267,9 @@ export function LayoutCanvas({
     const hovered = hoveredRegionId === region.regionId;
     const canSplit = canSplitRegion(layout, path);
     const canRemove = canRemoveRegion(layout, path);
-    // Column-span (#9245): a missing token renders at full width (12). The
+    // Column-span (#9245/#9290): a missing token reports full width (12);
+    // the explicit "Full width (no span)" choice enforces it in saved
+    // markup with inline width:100% so floated regions do not shrink. The
     // box width below is the visual column indicator — it tracks an
     // in-flight drag preview first, then the region's saved span.
     const savedSpan = regionColumnSpan(region);

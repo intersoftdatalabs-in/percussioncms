@@ -40,6 +40,8 @@ import {
   createDefaultRegion,
   createSplitRegion,
   flattenRegions,
+  hasFullInlineWidth,
+  hasInlineWidth,
   isLayoutDirty,
   layoutsEqual,
   locateWidget,
@@ -1265,16 +1267,121 @@ describe("pageTemplateLayoutModel region column-span resize (#9245)", () => {
     );
   });
 
+  it("detects inline width overrides and enforced full width (#9290)", () => {
+    const base = createDefaultRegion("probe");
+    const withTag = (startTag: string) => ({ ...base, startTag });
+    expect(hasInlineWidth(withTag('<div id="x">'))).toBe(false);
+    expect(
+      hasInlineWidth(withTag('<div style="min-width:10px" id="x">')),
+    ).toBe(false);
+    expect(hasInlineWidth(withTag('<div style="width:80px" id="x">'))).toBe(
+      true,
+    );
+    expect(
+      hasInlineWidth(withTag('<div style="height:1px; width: 80px;" id="x">')),
+    ).toBe(true);
+    // Only the region's own first div counts (docker div style ignored).
+    expect(
+      hasInlineWidth(
+        withTag('<div id="x"> <div style="width:80px">'),
+      ),
+    ).toBe(false);
+    expect(hasFullInlineWidth(withTag('<div style="width:100%" id="x">'))).toBe(
+      true,
+    );
+    expect(
+      hasFullInlineWidth(
+        withTag('<div style="height:1px;width:100%;" id="x">'),
+      ),
+    ).toBe(true);
+    expect(
+      hasFullInlineWidth(withTag('<div style="width:80px" id="x">')),
+    ).toBe(false);
+    expect(
+      hasFullInlineWidth(
+        withTag('<div style="width:100%;width:80px" id="x">'),
+      ),
+    ).toBe(false);
+    expect(hasFullInlineWidth(withTag('<div id="x">'))).toBe(false);
+  });
+
+  it("same-span resize strips an inline width override instead of no-oping (#9290)", () => {
+    const layout = sample();
+    const base = createDefaultRegion("probe");
+    // The Codex #9245 round-6 case: hspan_12 + width:80px, resize to 12.
+    const legacy = {
+      ...base,
+      startTag:
+        '<div class="perc-region hspan_12" style="width:80px;height:240px;" id="x">',
+    };
+    const legacyLayout = {
+      ...layout,
+      rootRegion: {
+        ...layout.rootRegion,
+        children: [{ kind: "region" as const, region: legacy }],
+      },
+    };
+    const resized = resizeRegion(legacyLayout, [0], 12);
+    expect(resized).not.toBe(legacyLayout);
+    const child = resized.rootRegion.children[0];
+    expect(child?.kind === "region" ? child.region.startTag : "").toBe(
+      '<div class="perc-region hspan_12" style="height:240px;" id="x">',
+    );
+    // A second same-span resize is now a true no-op (same reference).
+    expect(resizeRegion(resized, [0], 12)).toBe(resized);
+    // Same-span at a narrower token with an inline width also strips it.
+    const narrow = {
+      ...base,
+      startTag: '<div style="width:80px" class="perc-region hspan_4" id="y">',
+    };
+    const narrowLayout = {
+      ...layout,
+      rootRegion: {
+        ...layout.rootRegion,
+        children: [{ kind: "region" as const, region: narrow }],
+      },
+    };
+    const narrowResized = resizeRegion(narrowLayout, [0], 4);
+    const narrowChild = narrowResized.rootRegion.children[0];
+    expect(
+      narrowChild?.kind === "region" ? narrowChild.region.startTag : "",
+    ).toBe('<div style="" class="perc-region hspan_4" id="y">');
+    expect(resizeRegion(narrowResized, [0], 4)).toBe(narrowResized);
+    // Token-less + resize to 12 with an inline width: token materializes
+    // and the inline override is stripped (direct model call semantics).
+    const tokenless = {
+      ...base,
+      startTag: '<div style="width:80px" class="perc-region" id="z">',
+    };
+    const tokenlessLayout = {
+      ...layout,
+      rootRegion: {
+        ...layout.rootRegion,
+        children: [{ kind: "region" as const, region: tokenless }],
+      },
+    };
+    const tokenlessResized = resizeRegion(tokenlessLayout, [0], 12);
+    const tokenlessChild = tokenlessResized.rootRegion.children[0];
+    expect(
+      tokenlessChild?.kind === "region" ? tokenlessChild.region.startTag : "",
+    ).toBe('<div style="" class="perc-region hspan_12" id="z">');
+  });
+
   it("removes the span token back to the token-less full-width state", () => {
     const layout = sample();
     const spanned = resizeRegion(layout, [1, 0], 4);
     const cleared = removeRegionColumnSpan(spanned, [1, 0]);
     const content = regionAt(cleared, [1, 0]);
     expect(regionColumnSpan(content!)).toBeNull();
-    expect(content?.startTag).toBe('<div class="" id="content">');
+    // #9290: token-less full width is enforced with inline width:100% so a
+    // floated region in a horizontal split does not shrink-to-fit.
+    expect(content?.startTag).toBe(
+      '<div class="" id="content" style="width:100%">',
+    );
+    expect(hasFullInlineWidth(content!)).toBe(true);
     expect(content?.cssClass).toBe("content-class");
-    // Clearing also drops a legacy inline width, so "full width" is not
-    // reported while the saved page stays pinned at the inline width.
+    // Clearing also replaces a legacy inline width with width:100%, so
+    // "full width" is not reported while the saved page stays pinned.
     const legacy = {
       ...createDefaultRegion("probe"),
       startTag:
@@ -1292,9 +1399,53 @@ describe("pageTemplateLayoutModel region column-span resize (#9245)", () => {
     );
     const legacyChild = legacyCleared.rootRegion.children[0];
     expect(legacyChild?.kind === "region" ? legacyChild.region.startTag : "").toBe(
-      '<div style="height:240px;" class="perc-region" id="x">',
+      '<div style="height:240px;width:100%;" class="perc-region" id="x">',
     );
-    // Already token-less and root are same-reference no-ops.
+    // A style without any width gains width:100% (other declarations kept),
+    // and duplicate width declarations collapse to the single enforced one.
+    const styled = {
+      ...createDefaultRegion("probe"),
+      startTag:
+        '<div style="height:240px" class="perc-region hspan_8" id="s">',
+    };
+    const duped = {
+      ...createDefaultRegion("probe"),
+      startTag:
+        '<div style="width:80px;width:640px" class="perc-region" id="d">',
+    };
+    const styledCleared = removeRegionColumnSpan(
+      {
+        ...layout,
+        rootRegion: {
+          ...layout.rootRegion,
+          children: [{ kind: "region" as const, region: styled }],
+        },
+      },
+      [0],
+    );
+    const styledChild = styledCleared.rootRegion.children[0];
+    expect(
+      styledChild?.kind === "region" ? styledChild.region.startTag : "",
+    ).toBe('<div style="height:240px;width:100%" class="perc-region" id="s">');
+    const dupedCleared = removeRegionColumnSpan(
+      {
+        ...layout,
+        rootRegion: {
+          ...layout.rootRegion,
+          children: [{ kind: "region" as const, region: duped }],
+        },
+      },
+      [0],
+    );
+    const dupedChild = dupedCleared.rootRegion.children[0];
+    expect(
+      dupedChild?.kind === "region" ? dupedChild.region.startTag : "",
+    ).toBe('<div style="width:100%" class="perc-region" id="d">');
+    // A 12-column resize of an already-enforced token-less region is a
+    // same-reference no-op, and clearing again is too.
+    expect(resizeRegion(dupedCleared, [0], 12)).toBe(dupedCleared);
+    expect(removeRegionColumnSpan(dupedCleared, [0])).toBe(dupedCleared);
+    // Already token-less (enforced) and root are same-reference no-ops.
     expect(removeRegionColumnSpan(cleared, [1, 0])).toBe(cleared);
     expect(removeRegionColumnSpan(spanned, [])).toBe(spanned);
     // Clearing a created region keeps its docker div untouched.
