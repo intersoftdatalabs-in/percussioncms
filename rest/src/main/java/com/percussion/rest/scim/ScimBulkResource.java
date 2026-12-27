@@ -568,11 +568,24 @@ public class ScimBulkResource {
       return null;
     }
     String trimmed = ref.trim();
+    // A bare reference is a JSON literal: the complete remainder is the bulkId (it may contain
+    // '/', '?', or '#'), so recognize it before any URL path/query splitting.
+    String bareBulkId = bulkIdOf(trimmed);
+    if (bareBulkId != null) {
+      String id = resolveBulkId(bareBulkId, expectedType, createdByBulkId);
+      return new ResolvedRefValue(id, id);
+    }
     // Only the URL path carries a resource reference; query/fragment content is left untouched.
     int pathEnd = urlPathEnd(trimmed);
     String pathPart = trimmed.substring(0, pathEnd);
     BulkIdToken token = bulkIdTokenIn(pathPart);
     if (token == null) {
+      return null;
+    }
+    // Only a token occupying the final path segment references the resource itself; an
+    // intermediate segment (for example /Groups/bulkId:g1/members) is not a membership
+    // reference to the created resource and passes through untouched.
+    if (token.urlForm() && token.end() != pathPart.length()) {
       return null;
     }
     if (token.collectionType() != null && !token.collectionType().equals(expectedType)) {

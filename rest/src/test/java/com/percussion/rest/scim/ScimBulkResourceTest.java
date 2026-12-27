@@ -501,6 +501,53 @@ public class ScimBulkResourceTest {
   }
 
   @Test
+  public void bareRefWithQueryCharsAndNonFinalRefSegment() {
+    Map<String, Object> groupBareQueryRef = groupData("Reviewers");
+    groupBareQueryRef.put("members", List.of(Map.of("$ref", "bulkId:u?1")));
+    Map<String, Object> userNonFinalRef = userData("carol");
+    userNonFinalRef.put(
+        "groups", List.of(Map.of("value", "Editors", "$ref", "/Groups/bulkId:g1/members")));
+    Map<String, Object> userNonFinalRefOnly = userData("dave");
+    userNonFinalRefOnly.put("groups", List.of(Map.of("$ref", "/Groups/bulkId:g1/members")));
+
+    ScimBulkResponse response =
+        body(
+            callBulk(
+                "Bearer tok",
+                request(
+                    0,
+                    List.of(
+                        op("POST", "u", "/Users", userData("alice")),
+                        op("POST", "u?1", "/Users", userData("bob")),
+                        op("POST", "g1", "/Groups", groupData("Editors")),
+                        op("POST", null, "/Groups", groupBareQueryRef),
+                        op("POST", null, "/Users", userNonFinalRef),
+                        op("POST", null, "/Users", userNonFinalRefOnly)))));
+
+    // The bare token is the complete bulkId u?1 (bob), not its u prefix (alice).
+    ArgumentCaptor<ScimGroup> groupCaptor = ArgumentCaptor.forClass(ScimGroup.class);
+    verify(adaptor, times(2)).createGroup(groupCaptor.capture());
+    ScimGroupRef memberRef = groupCaptor.getAllValues().get(1).getMembers().get(0);
+    assertEquals("bob", memberRef.getValue());
+    assertEquals("bob", memberRef.getRef());
+
+    // A non-final-segment token is no membership reference: value and $ref pass through,
+    // and a $ref-only entry gains no inferred value.
+    ArgumentCaptor<ScimUser> userCaptor = ArgumentCaptor.forClass(ScimUser.class);
+    verify(adaptor, times(4)).createUser(userCaptor.capture());
+    ScimGroupRef carolRef = userCaptor.getAllValues().get(2).getGroups().get(0);
+    assertEquals("Editors", carolRef.getValue());
+    assertEquals("/Groups/bulkId:g1/members", carolRef.getRef());
+    ScimGroupRef daveRef = userCaptor.getAllValues().get(3).getGroups().get(0);
+    assertNull(daveRef.getValue());
+    assertEquals("/Groups/bulkId:g1/members", daveRef.getRef());
+
+    assertEquals(
+        List.of("201", "201", "201", "201", "201", "201"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+  }
+
+  @Test
   public void failOnErrorsAbsentDefaultsToAbortOnFirstError() {
     doThrow(ScimException.uniqueness("User already exists: alice"))
         .when(adaptor)
