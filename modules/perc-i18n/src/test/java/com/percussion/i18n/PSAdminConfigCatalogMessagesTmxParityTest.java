@@ -94,7 +94,7 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
 
   /** Technical/product literals that must survive translation verbatim. */
   private static final List<String> EMBEDDED_LITERALS =
-      List.of("JSON", "server.properties", "config.xml", "********");
+      List.of("JSON", "server.properties", "config.xml", "********", "ISO-8601");
 
   /**
    * Reviewed product-sense pins (source en-us -> locale -> expected segment) for the #9119
@@ -132,7 +132,19 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
                   Map.entry("he", "סגור ביקורת"),
                   Map.entry("ja-jp", "監査を閉じる"),
                   Map.entry("nb", "Lukk revisjon"),
-                  Map.entry("sv", "Stäng revision"))));
+                  Map.entry("sv", "Stäng revision"))),
+          // #9234 review repair: the audit date filters need the temporal "since/until" sense
+          // (not "because") and the ISO-8601 literal untransliterated.
+          Map.entry(
+              "Since (ISO-8601)",
+              Map.ofEntries(
+                  Map.entry("bn", "থেকে (ISO-8601)"),
+                  Map.entry("hi", "से (ISO-8601)"),
+                  Map.entry("ru", "Начиная с (ISO-8601)"),
+                  Map.entry("uk", "Починаючи з (ISO-8601)"))),
+          Map.entry(
+              "Until (ISO-8601)",
+              Map.ofEntries(Map.entry("hi", "जब तक (ISO-8601)"))));
 
   @Test
   public void adminConfigCatalogKeys_haveExpectedCount() throws Exception {
