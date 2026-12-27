@@ -37,7 +37,10 @@ import org.junit.jupiter.api.Test;
  *
  * @author dougrand
  */
-@Disabled("Temporarily disabled — failing in perc-system test run")
+@Disabled(
+    "External-only: requires a live Rhythmyx service context and repository database backing the"
+        + " assembly, filter and publisher catalogs; cannot run hermetically in the perc-system"
+        + " suite")
 public class PSCatalogBasicUnitTest {
   public static IPSAssemblyService asm = PSAssemblyServiceLocator.getAssemblyService();
 

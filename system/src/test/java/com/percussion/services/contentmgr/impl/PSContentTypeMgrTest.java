@@ -40,7 +40,10 @@ import org.junit.jupiter.api.Test;
  */
 // TODO:  Duplicate Test?
 
-@Disabled("Temporarily disabled — failing in perc-system test run")
+@Disabled(
+    "External-only: requires a live Rhythmyx content repository seeded with the fast-forward"
+        + " content types and templates (e.g. rffGeneric id 311, templates 501-543); cannot run"
+        + " hermetically in the perc-system suite")
 public class PSContentTypeMgrTest implements IPSCustomJunitTest {
   static IPSContentMgr mgr = PSContentMgrLocator.getContentMgr();
 

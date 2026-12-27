@@ -16,94 +16,248 @@
  */
 package com.percussion.services.contentchange;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import com.percussion.cms.PSEditorChangeEvent;
 import com.percussion.services.contentchange.data.PSContentChangeEvent;
+import com.percussion.services.contentchange.data.PSContentChangePK;
 import com.percussion.services.contentchange.data.PSContentChangeType;
+import com.percussion.services.contentchange.impl.PSContentChangeService;
 import com.percussion.share.service.exception.PSDataServiceException;
-import java.util.HashSet;
+import jakarta.persistence.EntityManager;
+import java.lang.reflect.Field;
 import java.util.List;
-import java.util.Set;
-import org.junit.jupiter.api.Disabled;
+import org.hibernate.HibernateException;
+import org.hibernate.Session;
+import org.hibernate.query.MutationQuery;
+import org.hibernate.query.Query;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * @author JaySeletz
+ * Hermetic unit tests for {@link PSContentChangeService}. The Hibernate session is mocked so the
+ * service's persistence interactions, result processing and handler management can be verified
+ * without a live repository.
  */
-@Disabled("Temporarily disabled — failing in perc-system test run")
 public class PSContentChangeServiceTest {
 
+  private EntityManager entityManager;
+  private Session session;
+  private PSContentChangeService service;
+
+  @BeforeEach
+  public void setUp() throws Exception {
+    entityManager = mock(EntityManager.class);
+    session = mock(Session.class);
+    when(entityManager.unwrap(Session.class)).thenReturn(session);
+
+    service = new PSContentChangeService();
+    Field field = PSContentChangeService.class.getDeclaredField("entityManager");
+    field.setAccessible(true);
+    field.set(service, entityManager);
+  }
+
+  private static PSContentChangeEvent event(
+      int contentId, long siteId, PSContentChangeType changeType) {
+    PSContentChangeEvent event = new PSContentChangeEvent();
+    event.setContentId(contentId);
+    event.setSiteId(siteId);
+    event.setChangeType(changeType);
+    return event;
+  }
+
   @Test
-  public void test() throws PSDataServiceException {
-    IPSContentChangeService changeSvc = PSContentChangeServiceLocator.getContentChangeService();
-    assertNotNull(changeSvc);
+  public void contentChangedSavesNewEvent() throws Exception {
+    PSContentChangeEvent event = event(1110, 1L, PSContentChangeType.PENDING_LIVE);
+    when(session.get(eq(PSContentChangeEvent.class), any(PSContentChangePK.class)))
+        .thenReturn(null);
 
-    List<Integer> changedItems;
-    Set<Integer> site1Ids = new HashSet<>();
+    service.contentChanged(event);
 
-    try {
-      PSContentChangeEvent changeEvent = new PSContentChangeEvent();
-      int contentId1 = 1110;
-      changeEvent.setContentId(contentId1);
-      changeEvent.setChangeType(PSContentChangeType.PENDING_LIVE);
-      changeEvent.setSiteId(1);
-      changeSvc.contentChanged(changeEvent);
-      site1Ids.add(contentId1);
+    verify(session).merge(event);
+  }
 
-      int contentId2 = 1112;
-      changeEvent.setContentId(contentId2);
-      changeEvent.setChangeType(PSContentChangeType.PENDING_LIVE);
-      changeEvent.setSiteId(1);
-      changeSvc.contentChanged(changeEvent);
-      site1Ids.add(contentId2);
+  @Test
+  public void contentChangedSkipsExistingEvent() throws Exception {
+    PSContentChangeEvent event = event(1110, 1L, PSContentChangeType.PENDING_LIVE);
+    when(session.get(eq(PSContentChangeEvent.class), any(PSContentChangePK.class)))
+        .thenReturn(event);
 
-      int contentId3 = 1113;
-      changeEvent.setContentId(contentId3);
-      changeEvent.setChangeType(PSContentChangeType.PENDING_STAGED);
-      changeEvent.setSiteId(2);
-      changeSvc.contentChanged(changeEvent);
+    service.contentChanged(event);
 
-      // do again, ensure one event saved
-      changeSvc.contentChanged(changeEvent);
+    verify(session, never()).merge(any(PSContentChangeEvent.class));
+  }
 
-      changedItems = changeSvc.getChangedContent(1, PSContentChangeType.PENDING_LIVE);
-      assertNotNull(changedItems);
-      assertEquals(site1Ids.size(), changedItems.size());
+  @Test
+  public void contentChangedWrapsHibernateFailure() {
+    PSContentChangeEvent event = event(1110, 1L, PSContentChangeType.PENDING_LIVE);
+    when(session.get(eq(PSContentChangeEvent.class), any(PSContentChangePK.class)))
+        .thenThrow(new HibernateException("db down"));
 
-      for (Integer contentId : changedItems) {
-        assertTrue(site1Ids.remove(contentId));
-      }
+    PSDataServiceException ex =
+        assertThrows(PSDataServiceException.class, () -> service.contentChanged(event));
+    assertTrue(ex.getMessage().contains("Database error"));
+  }
 
-      assertTrue(site1Ids.isEmpty());
+  @Test
+  public void contentChangedRejectsNullEvent() {
+    assertThrows(
+        NullPointerException.class,
+        () -> service.contentChanged((PSContentChangeEvent) null));
+  }
 
-      changedItems = changeSvc.getChangedContent(1, PSContentChangeType.PENDING_STAGED);
-      assertNotNull(changedItems);
-      assertEquals(0, changedItems.size());
+  @Test
+  @SuppressWarnings("unchecked")
+  public void getChangedContentReturnsDistinctIds() {
+    Query<Integer> query = mock(Query.class);
+    when(session.createQuery(anyString(), eq(Integer.class))).thenReturn(query);
+    when(query.setParameter(anyString(), any())).thenReturn(query);
+    when(query.getResultList()).thenReturn(List.of(1110, 1110, 1112));
 
-      changedItems = changeSvc.getChangedContent(2, PSContentChangeType.PENDING_STAGED);
-      assertNotNull(changedItems);
-      assertEquals(1, changedItems.size());
-      assertEquals(contentId3, changedItems.get(0).intValue());
+    List<Integer> result = service.getChangedContent(1L, PSContentChangeType.PENDING_LIVE);
 
-      changeSvc.deleteChangeEvents(-1, contentId1, PSContentChangeType.PENDING_LIVE);
-      changedItems = changeSvc.getChangedContent(1, PSContentChangeType.PENDING_LIVE);
-      assertNotNull(changedItems);
-      assertEquals(1, changedItems.size());
-      assertEquals(contentId2, changedItems.get(0).intValue());
+    assertEquals(List.of(1110, 1112), result);
+    verify(session)
+        .createQuery(
+            "SELECT ce.contentId FROM PSContentChangeEvent ce "
+                + "WHERE ce.changeType = :changeType AND ce.siteId = :siteId",
+            Integer.class);
+    verify(query).setParameter("changeType", "PENDING_LIVE");
+    verify(query).setParameter("siteId", 1L);
+  }
 
-      changeSvc.deleteChangeEvents(1, contentId2, PSContentChangeType.PENDING_LIVE);
-      changedItems = changeSvc.getChangedContent(1, PSContentChangeType.PENDING_LIVE);
-      assertNotNull(changedItems);
-      assertEquals(0, changedItems.size());
+  @Test
+  public void getChangedContentReturnsEmptyOnHibernateFailure() {
+    when(session.createQuery(anyString(), eq(Integer.class)))
+        .thenThrow(new HibernateException("query failed"));
 
-      changeSvc.deleteChangeEventsForSite(2);
-      changedItems = changeSvc.getChangedContent(1, PSContentChangeType.PENDING_LIVE);
-      assertNotNull(changedItems);
-      assertEquals(0, changedItems.size());
+    assertTrue(service.getChangedContent(1L, PSContentChangeType.PENDING_LIVE).isEmpty());
+  }
 
-    } finally {
-      changeSvc.deleteChangeEventsForSite(1);
-      changeSvc.deleteChangeEventsForSite(2);
-    }
+  @Test
+  public void getChangedContentRejectsNullType() {
+    assertThrows(NullPointerException.class, () -> service.getChangedContent(1L, null));
+  }
+
+  @Test
+  public void deleteChangeEventsUsesScopedHql() {
+    MutationQuery mutation = mock(MutationQuery.class);
+    when(session.createMutationQuery(anyString())).thenReturn(mutation);
+    when(mutation.setParameter(anyString(), any())).thenReturn(mutation);
+    when(mutation.executeUpdate()).thenReturn(1);
+
+    service.deleteChangeEvents(1L, 1110, PSContentChangeType.PENDING_LIVE);
+
+    verify(session)
+        .createMutationQuery(
+            PSContentChangeService.DELETE_CHANGE_EVENTS_HQL + " AND siteId = :siteId");
+    verify(mutation).setParameter("contentId", 1110);
+    verify(mutation).setParameter("changeType", "PENDING_LIVE");
+    verify(mutation).setParameter("siteId", 1L);
+    verify(mutation).executeUpdate();
+  }
+
+  @Test
+  public void deleteChangeEventsWithoutSiteOmitsSiteParameter() {
+    MutationQuery mutation = mock(MutationQuery.class);
+    when(session.createMutationQuery(anyString())).thenReturn(mutation);
+    when(mutation.setParameter(anyString(), any())).thenReturn(mutation);
+    when(mutation.executeUpdate()).thenReturn(1);
+
+    service.deleteChangeEvents(-1L, 1110, PSContentChangeType.PENDING_STAGED);
+
+    verify(session).createMutationQuery(PSContentChangeService.DELETE_CHANGE_EVENTS_HQL);
+    verify(mutation).setParameter("contentId", 1110);
+    verify(mutation).setParameter("changeType", "PENDING_STAGED");
+    verify(mutation, never()).setParameter(eq("siteId"), any());
+  }
+
+  @Test
+  public void deleteChangeEventsRejectsNullType() {
+    assertThrows(
+        NullPointerException.class, () -> service.deleteChangeEvents(1L, 1110, null));
+  }
+
+  @Test
+  public void deleteChangeEventsForSiteUsesSiteHql() {
+    MutationQuery mutation = mock(MutationQuery.class);
+    when(session.createMutationQuery(anyString())).thenReturn(mutation);
+    when(mutation.setParameter(anyString(), any())).thenReturn(mutation);
+    when(mutation.executeUpdate()).thenReturn(2);
+
+    service.deleteChangeEventsForSite(2L);
+
+    verify(session).createMutationQuery(PSContentChangeService.DELETE_CHANGE_EVENTS_FOR_SITE_HQL);
+    verify(mutation).setParameter("siteId", 2L);
+    verify(mutation).executeUpdate();
+  }
+
+  @Test
+  public void deleteChangeEventsForSiteAndTypeUsesScopedHql() {
+    MutationQuery mutation = mock(MutationQuery.class);
+    when(session.createMutationQuery(anyString())).thenReturn(mutation);
+    when(mutation.setParameter(anyString(), any())).thenReturn(mutation);
+    when(mutation.executeUpdate()).thenReturn(1);
+
+    service.deleteChangeEventsForSite(2L, PSContentChangeType.PENDING_LIVE);
+
+    verify(session)
+        .createMutationQuery(PSContentChangeService.DELETE_CHANGE_EVENTS_FOR_SITE_TYPE_HQL);
+    verify(mutation).setParameter("siteId", 2L);
+    verify(mutation).setParameter("changeType", "PENDING_LIVE");
+    verify(mutation).executeUpdate();
+  }
+
+  @Test
+  public void deleteChangeEventsForSiteRejectsNullType() {
+    assertThrows(
+        NullPointerException.class, () -> service.deleteChangeEventsForSite(2L, null));
+  }
+
+  @Test
+  public void handlerRegistrationIsDeduplicated() {
+    IPSContentChangeHandler handler = mock(IPSContentChangeHandler.class);
+
+    service.addContentChangeHandler(handler);
+    service.addContentChangeHandler(handler);
+
+    assertEquals(1, service.getContentChangeHandlers().size());
+    assertTrue(service.getContentChangeHandlers().contains(handler));
+
+    assertTrue(service.removeContentChangeHandler(handler));
+    assertFalse(service.removeContentChangeHandler(handler));
+    assertTrue(service.getContentChangeHandlers().isEmpty());
+
+    assertThrows(NullPointerException.class, () -> service.addContentChangeHandler(null));
+    assertThrows(NullPointerException.class, () -> service.removeContentChangeHandler(null));
+  }
+
+  @Test
+  public void editorChangedInvokesHandlersAndIsolatesFailures() throws Exception {
+    IPSContentChangeHandler failing = mock(IPSContentChangeHandler.class);
+    IPSContentChangeHandler healthy = mock(IPSContentChangeHandler.class);
+    doThrow(new RuntimeException("handler failed"))
+        .when(failing)
+        .handleEvent(any(PSEditorChangeEvent.class));
+    service.addContentChangeHandler(failing);
+    service.addContentChangeHandler(healthy);
+
+    PSEditorChangeEvent event = mock(PSEditorChangeEvent.class);
+    service.editorChanged(event);
+
+    verify(failing).handleEvent(event);
+    verify(healthy).handleEvent(event);
+    assertThrows(NullPointerException.class, () -> service.editorChanged(null));
   }
 }

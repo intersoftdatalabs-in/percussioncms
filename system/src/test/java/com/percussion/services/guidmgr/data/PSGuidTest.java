@@ -20,7 +20,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.utils.guid.IPSGuid;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -28,7 +27,6 @@ import org.junit.jupiter.api.Test;
  *
  * @author dougrand
  */
-@Disabled("Temporarily disabled — failing in perc-system test run")
 public class PSGuidTest {
   static IPSGuid NG = new PSGuid(PSTypeEnum.NODEDEF, 0x0000010200000003L);
 
@@ -66,19 +64,15 @@ public class PSGuidTest {
     IPSGuid guid_7 = new PSGuid(PSTypeEnum.ITEM_FILTER, "-2878460938313269246");
     assertTrue(guid_7 != null);
 
-    try {
-      new PSGuid(type, guid_4.toString());
-      fail("Should have thrown exception");
-    } catch (Exception e) {
-      // OK, should throw exception
-    }
+    // Matching type is accepted by both constructors (Javadoc: type must match, not be absent)
+    assertEquals(guid_4, new PSGuid(type, guid_4.toString()));
+    assertEquals(guid_4, new PSGuid(type, guid_4.longValue()));
 
-    try {
-      new PSGuid(type, guid_4.longValue());
-      fail("Should have thrown exception");
-    } catch (Exception e) {
-      // OK, should throw exception
-    }
+    // A mismatched type is rejected by both constructors
+    assertThrows(IllegalArgumentException.class, () -> new PSGuid(PSTypeEnum.TEMPLATE, guid_4.toString()));
+    assertThrows(IllegalArgumentException.class, () -> new PSGuid(PSTypeEnum.TEMPLATE, guid.longValue()));
+    // Host-qualified direct value with matching type round-trips
+    assertEquals(guid, new PSGuid(type, guid.longValue()));
 
     try {
       new PSGuid(PSTypeEnum.INVALID, 0x0000010200000003L);

@@ -63,7 +63,10 @@ import org.w3c.dom.Element;
  * @author dougrand
  */
 @TestMethodOrder(MethodName.class)
-@Disabled("Temporarily disabled — failing in perc-system test run")
+@Disabled(
+    "External-only: requires a live Rhythmyx repository seeded with the fast-forward content data"
+        + " (content ids 318-375, content types 301-316, locales and workflows); cannot run"
+        + " hermetically in the perc-system suite")
 public class PSCmsObjectMgrTest {
   /** As self documented */
   private static final int MAX_TEST_CONTENTID = 375;

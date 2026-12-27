@@ -18,7 +18,6 @@ package com.percussion.services.assembly.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -44,8 +43,6 @@ public class PSDivTagCleanupTest {
 
   /** Test cleanup */
   @Test
-  // TODO: Fix me.  This test currently errors out if run with main build.  Passes locally.
-  @Disabled
   public void testNSCleanup() {
     PSDivTagCleanup cleanup = new PSDivTagCleanup();
     String result = (String) cleanup.translate(ms_input);

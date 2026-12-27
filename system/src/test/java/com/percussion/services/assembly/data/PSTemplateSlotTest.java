@@ -16,7 +16,13 @@
  */
 package com.percussion.services.assembly.data;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.services.assembly.IPSAssemblyService;
 import com.percussion.services.assembly.IPSTemplateSlot;
@@ -28,17 +34,21 @@ import com.percussion.utils.types.PSPair;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
- * Test basic CRUD on a template slot
+ * Unit tests for the template slot data object.
+ *
+ * <p>XML serialization, finder argument and slot association behavior are verified hermetically.
+ * Tests that require a live Rhythmyx assembly repository are documented as external-only.
  *
  * @author dougrand
  */
-@Disabled("Temporarily disabled — failing in perc-system test run")
 public class PSTemplateSlotTest {
+
   /** Test slot name */
   private static final String USER_SLOT_1 = "user_slot_1";
 
@@ -102,9 +112,31 @@ public class PSTemplateSlotTest {
     slot.setSlotAssociations(slotAssociations);
   }
 
+  private static PSPair<IPSGuid, IPSGuid> association(long contentTypeId, long templateId) {
+    return new PSPair<>(
+        new PSGuid(PSTypeEnum.NODEDEF, contentTypeId), new PSGuid(PSTypeEnum.TEMPLATE, templateId));
+  }
+
+  private static void assertAssociations(
+      Collection<PSPair<IPSGuid, IPSGuid>> actual,
+      IPSGuid expectedContentType,
+      IPSGuid expectedTemplate) {
+    assertEquals(1, actual.size());
+    PSPair<IPSGuid, IPSGuid> pair = actual.iterator().next();
+    assertEquals(expectedContentType, pair.getFirst());
+    assertEquals(expectedTemplate, pair.getSecond());
+  }
+
   /**
+   * Persisted CRUD (cached vs non-cached instance identity) needs a live assembly repository.
+   *
    * @throws Exception
    */
+  @Test
+  @Disabled(
+      "External-only: requires a live Rhythmyx assembly repository/service context for"
+          + " persisted slot CRUD and cache-identity assertions; cannot run hermetically in the"
+          + " perc-system suite")
   public void testCRUD() throws Exception {
     IPSAssemblyService assembly = PSAssemblyServiceLocator.getAssemblyService();
     IPSTemplateSlot slot = assembly.createSlot();
@@ -147,9 +179,14 @@ public class PSTemplateSlotTest {
   }
 
   /**
+   * Loading an existing seeded slot requires a live repository.
+   *
    * @throws Exception
    */
   @Test
+  @Disabled(
+      "External-only: requires a live Rhythmyx assembly repository containing the seeded"
+          + " 'rffAutoIndex' slot; cannot run hermetically in the perc-system suite")
   public void testLoadExisting() throws Exception {
     IPSAssemblyService assembly = PSAssemblyServiceLocator.getAssemblyService();
     IPSTemplateSlot slot = assembly.findSlotByName("rffAutoIndex");
@@ -160,130 +197,89 @@ public class PSTemplateSlotTest {
   }
 
   /**
-   * @throws Exception
+   * Finder argument mutation is tested directly on the data object without service persistence.
    */
   @Test
-  public void testFindArgumentChanges() throws Exception {
-    IPSAssemblyService assembly = PSAssemblyServiceLocator.getAssemblyService();
-    IPSTemplateSlot slot = assembly.createSlot();
+  public void testFindArgumentChanges() {
+    PSTemplateSlot slot = new PSTemplateSlot();
     setupSlot(slot);
     assertEquals(2, slot.getFinderArguments().size());
-    assembly.saveSlot(slot);
+    assertEquals("one", slot.getFinderArguments().get("a"));
+    assertEquals("two", slot.getFinderArguments().get("b"));
 
     // add a new finder argument
     slot.addFinderArgument("f1", "f1_value");
-    assembly.saveSlot(slot);
-    // verify the added one
-    slot = assembly.loadSlotModifiable(slot.getGUID());
-    assertEquals(3, slot.getFinderArguments().size());
+    Map<String, String> args = slot.getFinderArguments();
+    assertEquals(3, args.size());
+    assertEquals("f1_value", args.get("f1"));
 
     // remove the added finder argument
     slot.removeFinderArgument("f1");
-    assembly.saveSlot(slot);
-    // verify the removed finder argument
-    slot = assembly.loadSlotModifiable(slot.getGUID());
     assertEquals(2, slot.getFinderArguments().size());
+    assertFalse(slot.getFinderArguments().containsKey("f1"));
 
     // replace the finder arguments
     slot.removeFinderArgument("a");
     slot.removeFinderArgument("b");
     slot.addFinderArgument("a", "a new value");
     slot.addFinderArgument("b", "b new value");
-    assembly.saveSlot(slot);
-    // verify the replaced finder argument
-    slot = assembly.loadSlotModifiable(slot.getGUID());
     assertEquals(2, slot.getFinderArguments().size());
+    assertEquals("a new value", slot.getFinderArguments().get("a"));
+    assertEquals("b new value", slot.getFinderArguments().get("b"));
 
-    // empty the finder argument
+    // empty the finder arguments
     slot.removeFinderArgument("a");
     slot.removeFinderArgument("b");
     assertEquals(0, slot.getFinderArguments().size());
-    assembly.saveSlot(slot);
-    // verify the empty finder argument
-    slot = assembly.loadSlotModifiable(slot.getGUID());
-    assertEquals(0, slot.getFinderArguments().size());
 
-    // \/\/\/\/\/\/\/\/\/\/\/\/
-    // test setFinderArgument
-    // \/\/\/\/\/\/\/\/\/\/\/\/
-
-    // add 2 finder arguments
-    Map<String, String> args = new HashMap<String, String>();
-    args.put("a", "a_value");
-    args.put("b", "b_value");
-    slot.setFinderArguments(args);
-    assembly.saveSlot(slot);
-    // verify the empty finder argument
-    slot = assembly.loadSlotModifiable(slot.getGUID());
+    // setFinderArguments replaces the complete map, null clears it
+    Map<String, String> replacement = new HashMap<>();
+    replacement.put("a", "a_value");
+    replacement.put("b", "b_value");
+    slot.setFinderArguments(replacement);
     assertEquals(2, slot.getFinderArguments().size());
+    assertEquals("a_value", slot.getFinderArguments().get("a"));
+    assertEquals("b_value", slot.getFinderArguments().get("b"));
 
-    // add 1 more finder argument
-    args = slot.getFinderArguments();
-    args.put("c", "c_value");
-    slot.setFinderArguments(args);
-    assembly.saveSlot(slot);
-    // verify the empty finder argument
-    slot = assembly.loadSlotModifiable(slot.getGUID());
-    assertEquals(3, slot.getFinderArguments().size());
-
-    // empty the arguments
     slot.setFinderArguments(null);
-    assembly.saveSlot(slot);
-    // verify the empty finder argument
-    slot = assembly.loadSlot(slot.getGUID());
     assertEquals(0, slot.getFinderArguments().size());
 
-    // cleanup test data
-    assembly.deleteSlot(slot.getGUID());
+    // validation: blank names rejected, blank values ignored
+    assertThrows(IllegalArgumentException.class, () -> slot.addFinderArgument(" ", "value"));
+    assertThrows(IllegalArgumentException.class, () -> slot.removeFinderArgument(null));
+    slot.addFinderArgument("blankValue", " ");
+    assertFalse(slot.getFinderArguments().containsKey("blankValue"));
   }
 
   /**
-   * @throws Exception
+   * Slot association mutation is tested directly on the data object without service persistence.
    */
   @Test
-  public void testAssociationChanges() throws Exception {
-    IPSAssemblyService assembly = PSAssemblyServiceLocator.getAssemblyService();
-    IPSTemplateSlot slot = assembly.createSlot();
-    setupSlot(slot);
-    assembly.saveSlot(slot);
+  public void testAssociationChanges() {
+    PSTemplateSlot slot = new PSTemplateSlot();
+    slot.setGUID(new PSGuid(PSTypeEnum.SLOT, 123));
 
-    // Reload, and readd the existing, then save
-    slot = assembly.loadSlotModifiable(slot.getGUID());
-    Collection<PSPair<IPSGuid, IPSGuid>> slotAssociations =
-        new ArrayList<PSPair<IPSGuid, IPSGuid>>();
-    slotAssociations.add(
-        new PSPair(new PSGuid(PSTypeEnum.NODEDEF, 1000), new PSGuid(PSTypeEnum.TEMPLATE, 1001)));
-    slotAssociations.add(
-        new PSPair(new PSGuid(PSTypeEnum.NODEDEF, 1002), new PSGuid(PSTypeEnum.TEMPLATE, 1003)));
+    // Read the existing associations and re-add them
+    Collection<PSPair<IPSGuid, IPSGuid>> slotAssociations = new ArrayList<>();
+    slotAssociations.add(association(1000, 1001));
+    slotAssociations.add(association(1002, 1003));
     slot.setSlotAssociations(slotAssociations);
-    assembly.saveSlot(slot);
-
-    slot = assembly.loadSlot(slot.getGUID());
     assertEquals(2, slot.getSlotAssociations().size());
+    assertTrue(slot.getSlotAssociations().contains(association(1000, 1001)));
+    assertTrue(slot.getSlotAssociations().contains(association(1002, 1003)));
 
     // Now do the same with a disjoint set
-    slot = assembly.loadSlotModifiable(slot.getGUID());
-    slotAssociations = new ArrayList<PSPair<IPSGuid, IPSGuid>>();
-    slotAssociations.add(
-        new PSPair(new PSGuid(PSTypeEnum.NODEDEF, 1002), new PSGuid(PSTypeEnum.TEMPLATE, 1003)));
-    slot.setSlotAssociations(slotAssociations);
-    // Verify count
-    assertEquals(1, slot.getSlotAssociations().size());
-    // Verify content
-    PSPair<IPSGuid, IPSGuid> a1 = slot.getSlotAssociations().iterator().next();
-    assertEquals(1002, a1.getFirst().longValue());
-    assertEquals(1003, a1.getSecond().longValue());
-    assembly.saveSlot(slot);
+    slot.setSlotAssociations(List.of(association(1002, 1003)));
+    assertAssociations(
+        slot.getSlotAssociations(),
+        new PSGuid(PSTypeEnum.NODEDEF, 1002),
+        new PSGuid(PSTypeEnum.TEMPLATE, 1003));
 
-    slot = assembly.loadSlotModifiable(slot.getGUID());
-    assertEquals(1, slot.getSlotAssociations().size());
-
-    // Empty set, verify size
-    slot.setSlotAssociations(new ArrayList());
+    // Empty set clears all associations
+    slot.setSlotAssociations(new ArrayList<>());
     assertEquals(0, slot.getSlotAssociations().size());
-    assembly.saveSlot(slot);
 
-    slot = assembly.loadSlot(slot.getGUID());
-    assertEquals(0, slot.getSlotAssociations().size());
+    // Null associations are rejected
+    assertThrows(NullPointerException.class, () -> slot.setSlotAssociations(null));
   }
 }
