@@ -16,54 +16,156 @@
  */
 package com.percussion.dashboardmanagement.web.service;
 
-import static com.percussion.test.TestAssertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.dashboardmanagement.data.PSGadget;
+import com.percussion.dashboardmanagement.service.impl.PSGadgetService;
 import com.percussion.share.test.PSDataServiceRestClient;
-import com.percussion.share.test.PSRestTestCase;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
-import org.junit.jupiter.api.Disabled;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-@Disabled("SUT are not used")
-public class PSGadgetServiceTest extends PSRestTestCase<PSGadgetServiceTest.GadgetRestClient> {
+/**
+ * Adjudication (#9281): the class-level disabled integration test required a live CMS and the
+ * production dashboard gadget service is a stub. Restored as hermetic tests of the production
+ * service contract plus loopback REST-client path/XML coverage replacing the live endpoint calls.
+ */
+public class PSGadgetServiceTest {
 
-  protected GadgetRestClient restClient;
+  private record RecordedRequest(String method, String uri) {}
 
-  @Test
-  public void testSave() throws Exception {
-    //        PSGadget gadget = new PSGadget();
-    //        gadget.setName("Gadget ABC");
-    //        PSGadget actual = restClient.save(gadget);
-    //    	System.out.println("PSGadgetServiceTest.testSave().actual = " + actual.getName());
-    //        assertNotNull(actual);
-    //        assertEquals(gadget.getName(), actual.getName());
+  private HttpServer server;
+  private String baseUrl;
+  private final List<RecordedRequest> requests = new CopyOnWriteArrayList<>();
+  private final AtomicReference<String> responseBody = new AtomicReference<>("");
+
+  @BeforeEach
+  void startServer() throws IOException {
+    server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/",
+        exchange -> {
+          exchange.getRequestBody().readAllBytes();
+          requests.add(
+              new RecordedRequest(exchange.getRequestMethod(), exchange.getRequestURI().toString()));
+          byte[] payload = responseBody.get().getBytes(StandardCharsets.UTF_8);
+          exchange.sendResponseHeaders(200, payload.length == 0 ? -1 : payload.length);
+          if (payload.length > 0) {
+            try (OutputStream out = exchange.getResponseBody()) {
+              out.write(payload);
+            }
+          } else {
+            exchange.close();
+          }
+        });
+    server.start();
+    baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+  }
+
+  @AfterEach
+  void stopServer() {
+    server.stop(0);
   }
 
   @Test
-  public void testFind() throws Exception {
+  public void findAll_returnsConfiguredSampleGadgets() {
+    var service = new PSGadgetService();
+
+    List<PSGadget> gadgets = service.findAll();
+
+    assertEquals(6, gadgets.size());
+    assertTrue(gadgets.stream().anyMatch(g -> g.getUrl().contains("horoscope.xml")));
+    assertTrue(gadgets.stream().allMatch(g -> g.getUrl() != null));
+  }
+
+  @Test
+  public void loadFindAndSave_returnGadgetInstances() {
+    var service = new PSGadgetService();
+    var input = new PSGadget();
+
+    assertNotNull(service.load("horoscope"));
+    assertNotNull(service.find("horoscope"));
+    PSGadget saved = service.save(input);
+    assertNotNull(saved);
+    assertNotSame(input, saved);
+  }
+
+  @Test
+  public void deleteAndValidate_areNotSupported() {
+    var service = new PSGadgetService();
+
+    assertThrows(UnsupportedOperationException.class, () -> service.delete("horoscope"));
+    assertThrows(UnsupportedOperationException.class, () -> service.validate(new PSGadget()));
+  }
+
+  @Test
+  public void testFind_requestsGadgetPathAndParsesXml() {
+    responseBody.set(
+        "<gadget><instanceId>7</instanceId><url>horoscope</url><col>0</col><row>1</row></gadget>");
+    var restClient = new GadgetRestClient(baseUrl);
+
     PSGadget gadget = restClient.find("horoscope");
+
     assertNotNull(gadget);
-    //    assertEquals(gadget.getName(), "horoscope");
+    assertEquals(7, gadget.getInstanceId());
+    assertEquals("horoscope", gadget.getUrl());
+    assertEquals(0, gadget.getCol());
+    assertEquals(1, gadget.getRow());
+    assertEquals(1, requests.size());
+    assertEquals("GET", requests.get(0).method());
+    assertEquals(
+        "/Rhythmyx/services/dashboardmanagement/gadget/horoscope", requests.get(0).uri());
   }
 
   @Test
-  public void testFindAll() throws Exception {
+  public void testFindAll_requestsGadgetCollectionPathAndParsesChildren() {
+    responseBody.set(
+        "<gadgets>"
+            + "<gadget><url>horoscope</url></gadget>"
+            + "<gadget><url>todo</url></gadget>"
+            + "</gadgets>");
+    var restClient = new GadgetRestClient(baseUrl);
+
     List<PSGadget> gadgets = restClient.findAll();
-    assertNotNull(gadgets);
+
+    assertEquals(2, gadgets.size());
+    assertEquals("horoscope", gadgets.get(0).getUrl());
+    assertEquals("todo", gadgets.get(1).getUrl());
+    assertEquals("/Rhythmyx/services/dashboardmanagement/gadget/", requests.get(0).uri());
   }
 
   @Test
-  public void testDelete() throws Exception {
-    PSGadget gadget2 = new PSGadget();
-    assertNotNull(gadget2);
-    //        restClient.delete("horoscope");
+  public void testDelete_requestsGadgetDeletePath() {
+    var restClient = new GadgetRestClient(baseUrl);
+
+    restClient.delete("horoscope");
+
+    assertEquals(1, requests.size());
+    assertEquals("DELETE", requests.get(0).method());
+    assertEquals("/Rhythmyx/services/dashboardmanagement/gadget/horoscope", requests.get(0).uri());
   }
 
-  @Override
-  protected GadgetRestClient getRestClient(String baseUrl) {
-    restClient = new GadgetRestClient(baseUrl);
-    return restClient;
+  @Test
+  public void testGetDefaultProfile_requestsDefaultPathAndParsesXml() {
+    responseBody.set("<gadget><url>default</url></gadget>");
+    var restClient = new GadgetRestClient(baseUrl);
+
+    PSGadget gadget = restClient.getDefaultProfile();
+
+    assertEquals("default", gadget.getUrl());
+    assertEquals("/Rhythmyx/services/dashboardmanagement/gadget/default", requests.get(0).uri());
   }
 
   public static class GadgetRestClient extends PSDataServiceRestClient<PSGadget> {

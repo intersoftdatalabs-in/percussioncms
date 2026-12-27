@@ -152,6 +152,6 @@ public class PSUserServiceRestClient extends PSObjectRestClient implements IPSUs
 
   @Override
   public void clearHomepageOverride(final String userName) throws PSDataServiceException {
-    delete(concatPath(getPath(), "homepage", userName));
+    super.delete(concatPath(getPath(), "homepage", userName));
   }
 }

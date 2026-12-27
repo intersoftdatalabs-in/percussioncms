@@ -49,8 +49,19 @@ public class PSJerseyRestClient {
   private static final Logger log = LogManager.getLogger(PSJerseyRestClient.class);
   private static String baseUrl;
 
-  private static final Client client = ClientBuilder.newClient();
+  private static Client client;
   private static WebTarget webTarget;
+
+  /**
+   * Lazily creates the JAX-RS client so class loading (for example to use {@link #concatPath} or
+   * the auth filter in unit tests) does not require a JAX-RS provider on the classpath.
+   */
+  private static synchronized Client getClient() {
+    if (client == null) {
+      client = ClientBuilder.newClient();
+    }
+    return client;
+  }
 
   static {
     if (baseUrl == null) {
@@ -66,7 +77,7 @@ public class PSJerseyRestClient {
   }
 
   public PSCategory getData(String path) {
-    webTarget = client.target(path);
+    webTarget = getClient().target(path);
     var response =
         webTarget
             .request(MediaType.APPLICATION_JSON_TYPE)
@@ -80,7 +91,7 @@ public class PSJerseyRestClient {
   }
 
   public PSCategory postData(String path, PSCategory data) {
-    webTarget = client.target(path);
+    webTarget = getClient().target(path);
     var response =
         webTarget
             .request(MediaType.APPLICATION_JSON_TYPE)
@@ -105,7 +116,7 @@ public class PSJerseyRestClient {
 
   public void login(String userName, String password) {
     var authFilter = new HTTPBasicAuthFilter(userName, password);
-    client.register(authFilter);
+    getClient().register(authFilter);
   }
 
   public static class HTTPBasicAuthFilter implements ClientRequestFilter {
