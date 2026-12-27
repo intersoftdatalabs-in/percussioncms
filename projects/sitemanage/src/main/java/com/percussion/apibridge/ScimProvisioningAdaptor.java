@@ -1049,21 +1049,27 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       String newValue,
       ScimEmail newEmail) {
     List<ScimEmail> updated = new ArrayList<>();
-    boolean applied = false;
+    ScimEmail introduced = null;
     for (ScimEmail email : current) {
       if (!target.valueFilter().matches(emailEntryMap(email))) {
         updated.add(email);
-      } else if (!applied) {
-        applied = true;
-        updated.add(emailReplacement(email, valueTarget, newValue, newEmail));
+      } else if (introduced == null) {
+        introduced = emailReplacement(email, valueTarget, newValue, newEmail);
+        updated.add(introduced);
       }
       // Later matches collapse into the first updated entry (deterministic).
     }
-    if (!applied) {
-      updated.add(
+    if (introduced == null) {
+      introduced =
           valueTarget
               ? new ScimEmail(newValue, derivedEmailType(target.valueFilterText()), Boolean.FALSE)
-              : newEmail);
+              : newEmail;
+      updated.add(introduced);
+    }
+    // A filtered replacement/append carrying primary:true must demote the previous primary,
+    // or primaryEmail() keeps selecting the old address and the promotion is lost (codex #2).
+    if (Boolean.TRUE.equals(introduced.getPrimary())) {
+      demoteOtherPrimaries(updated, introduced);
     }
     return updated;
   }

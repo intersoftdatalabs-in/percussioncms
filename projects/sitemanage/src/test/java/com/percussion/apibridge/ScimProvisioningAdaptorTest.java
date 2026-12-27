@@ -1104,6 +1104,37 @@ class ScimProvisioningAdaptorTest {
   }
 
   @Test
+  void filteredEmailPromotionDemotesPreviousPrimary() {
+    // Add a secondary (non-primary) home address first; the work primary still wins.
+    adaptor.patchUser(
+        "alice",
+        List.of(
+            patchOp(
+                "add",
+                "emails",
+                List.of(
+                    Map.of(
+                        "value", "alice.secondary@example.com", "type", "home", "primary", false)))));
+    assertEquals("alice@example.com", adaptor.getUser("alice").getEmails().get(0).getValue());
+
+    // Promoting that filtered entry with primary:true must demote the old primary, or the
+    // CMS single-primary mapping silently keeps discarding the requested address.
+    ScimUser patched =
+        adaptor.patchUser(
+            "alice",
+            List.of(
+                patchOp(
+                    "replace",
+                    "emails[type eq \"home\"]",
+                    Map.of(
+                        "value", "alice.secondary@example.com", "type", "home", "primary", true))));
+
+    assertEquals("alice.secondary@example.com", patched.getEmails().get(0).getValue());
+    assertEquals(
+        "alice.secondary@example.com", adaptor.getUser("alice").getEmails().get(0).getValue());
+  }
+
+  @Test
   void emailsFilteredRemoveDeletesMatchingEntry() {
     ScimPatchOp removeOther =
         patchOp(
