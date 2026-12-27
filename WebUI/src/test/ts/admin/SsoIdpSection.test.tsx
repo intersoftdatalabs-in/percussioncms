@@ -1471,6 +1471,41 @@ describe("SsoIdpSection", () => {
     expect(api.refreshSsoOidcDiscovery).not.toHaveBeenCalled();
   });
 
+  it("preserves an unsaved explicit token auth method choice on discovery merge (#9273 Codex P2)", async () => {
+    vi.mocked(api.refreshSsoOidcDiscovery).mockResolvedValue({
+      id: "okta",
+      type: "OIDC",
+      issuer: "https://idp.example.com",
+      changed: true,
+      changes: [
+        {
+          field: "tokenEndpointAuthMethod",
+          previousValue: "auto",
+          newValue: "client_secret_post",
+        },
+      ],
+      config: {
+        ...sampleConfig(),
+        authorizationEndpoint: "https://idp.example.com/oauth2/authorize",
+        tokenEndpointAuthMethod: "client_secret_post",
+      },
+      messages: [],
+    });
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    // The admin picks an explicit Basic choice before/while discovery runs.
+    fireEvent.change(screen.getByTestId("sso-idp-token-auth-method"), {
+      target: { value: "client_secret_basic" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+    await screen.findByTestId("sso-idp-discovery-result");
+
+    expect(
+      (screen.getByTestId("sso-idp-token-auth-method") as HTMLSelectElement).value,
+    ).toBe("client_secret_basic");
+  });
+
   it("does not merge discovery endpoints when the issuer changes mid-request (#9273 Codex P2)", async () => {
     let resolveDiscovery!: (
       value: Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>,
