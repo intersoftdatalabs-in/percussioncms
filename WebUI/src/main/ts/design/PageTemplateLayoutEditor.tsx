@@ -737,58 +737,86 @@ export function PageTemplateLayoutEditor({
     patchLayout(() => next);
   }
 
+  /** Alt+ArrowRight: nest the focused region into its previous sibling. */
+  function applyNestIntoPreviousSibling(row: FlatRegionRow): void {
+    if (!layout) return;
+    const previous = previousSiblingRegionPath(layout, row.path);
+    if (!previous) return;
+    applyKeyMutation(row, (current) =>
+      nestRegion(current, row.path, previous),
+    );
+  }
+
+  /**
+   * Alt+Arrow reorder / nest / outdent shortcuts. Returns true when the
+   * key was an Alt+Arrow chord (and so already preventDefaulted), even
+   * when the mutation itself is a no-op.
+   */
+  function handleAltArrowKey(
+    event: React.KeyboardEvent<HTMLDivElement>,
+    row: FlatRegionRow,
+  ): boolean {
+    if (!event.altKey) return false;
+    const { key } = event;
+    if (key === "ArrowUp") {
+      event.preventDefault();
+      applyKeyMutation(row, (current) => reorderRegion(current, row.path, -1));
+      return true;
+    }
+    if (key === "ArrowDown") {
+      event.preventDefault();
+      applyKeyMutation(row, (current) => reorderRegion(current, row.path, 1));
+      return true;
+    }
+    if (key === "ArrowRight") {
+      event.preventDefault();
+      applyNestIntoPreviousSibling(row);
+      return true;
+    }
+    if (key === "ArrowLeft") {
+      event.preventDefault();
+      applyKeyMutation(row, (current) => outdentRegion(current, row.path));
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Alt+[ / Alt+] column-span shrink/grow (#9245), the keyboard equivalent
+   * of the canvas resize handle and the tree Column span select. A
+   * token-less region spans the full 12 columns, so growing it is a no-op
+   * (no token materializes) while shrinking writes the first token.
+   * Returns true when the key was an Alt+bracket chord.
+   */
+  function handleColumnSpanKey(
+    event: React.KeyboardEvent<HTMLDivElement>,
+    row: FlatRegionRow,
+  ): boolean {
+    const { key, altKey } = event;
+    if (!altKey || (key !== "[" && key !== "]")) return false;
+    event.preventDefault();
+    const currentSpan = regionColumnSpan(row.region);
+    const baseSpan = currentSpan ?? MAX_REGION_COLUMN_SPAN;
+    const nextSpan = clampRegionColumnSpan(baseSpan + (key === "]" ? 1 : -1));
+    if (currentSpan === nextSpan) return true;
+    if (currentSpan === null && nextSpan === MAX_REGION_COLUMN_SPAN) {
+      return true;
+    }
+    applyKeyMutation(row, (current) =>
+      resizeRegion(current, row.path, nextSpan),
+    );
+    return true;
+  }
+
   function handleRegionKeyDown(
     event: React.KeyboardEvent<HTMLDivElement>,
     row: FlatRegionRow,
   ): void {
     if (disabled) return;
     if (event.target !== event.currentTarget) return;
+    if (handleAltArrowKey(event, row)) return;
+    if (handleColumnSpanKey(event, row)) return;
     const { key, altKey, ctrlKey, metaKey } = event;
-    if (altKey && key === "ArrowUp") {
-      event.preventDefault();
-      applyKeyMutation(row, (current) => reorderRegion(current, row.path, -1));
-      return;
-    }
-    if (altKey && key === "ArrowDown") {
-      event.preventDefault();
-      applyKeyMutation(row, (current) => reorderRegion(current, row.path, 1));
-      return;
-    }
-    if (altKey && key === "ArrowRight") {
-      event.preventDefault();
-      if (!layout) return;
-      const previous = previousSiblingRegionPath(layout, row.path);
-      if (!previous) return;
-      applyKeyMutation(row, (current) =>
-        nestRegion(current, row.path, previous),
-      );
-      return;
-    }
-    if (altKey && key === "ArrowLeft") {
-      event.preventDefault();
-      applyKeyMutation(row, (current) => outdentRegion(current, row.path));
-      return;
-    }
-    if (altKey && (key === "[" || key === "]")) {
-      // Column-span shrink/grow (#9245), the keyboard equivalent of the
-      // canvas resize handle and the tree Column span select. A token-less
-      // region spans the full 12 columns, so growing it is a no-op (no
-      // token materializes) while shrinking writes the first token.
-      event.preventDefault();
-      const currentSpan = regionColumnSpan(row.region);
-      const baseSpan = currentSpan ?? MAX_REGION_COLUMN_SPAN;
-      const nextSpan = clampRegionColumnSpan(
-        baseSpan + (key === "]" ? 1 : -1),
-      );
-      if (currentSpan === nextSpan) return;
-      if (currentSpan === null && nextSpan === MAX_REGION_COLUMN_SPAN) {
-        return;
-      }
-      applyKeyMutation(row, (current) =>
-        resizeRegion(current, row.path, nextSpan),
-      );
-      return;
-    }
     if (!altKey && !ctrlKey && !metaKey && (key === "s" || key === "S")) {
       event.preventDefault();
       applyKeyMutation(row, (current) =>

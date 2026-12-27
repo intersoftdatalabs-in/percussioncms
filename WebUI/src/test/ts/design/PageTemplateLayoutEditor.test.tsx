@@ -1210,6 +1210,69 @@ describe("PageTemplateLayoutEditor drag-and-drop, palette & drawer (#8964)", () 
     expect(spanSelect.value).toBe("12");
   });
 
+  it("reorders via Alt+ArrowDown and ignores modified split chords (#9308)", async () => {
+    await openEditor();
+    const content = () => screen.getByTestId("design-layout-region-1");
+    // Ctrl+S / Alt+S are not the plain split shortcut: no region appears.
+    fireEvent.keyDown(content(), { key: "s", ctrlKey: true });
+    fireEvent.keyDown(content(), { key: "s", altKey: true });
+    expect(screen.queryByTestId("design-layout-region-2")).toBeNull();
+
+    // Plain s splits, then Alt+ArrowDown moves the new sibling back below.
+    fireEvent.keyDown(content(), { key: "s" });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+        "region1",
+      );
+    });
+    fireEvent.keyDown(screen.getByTestId("design-layout-region-2"), {
+      key: "ArrowUp",
+      altKey: true,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "region1",
+      );
+    });
+    // Alt+ArrowDown on region1 (now flat row 1) moves it back below
+    // content, mirroring the down-button flow in the row-action test.
+    fireEvent.keyDown(screen.getByTestId("design-layout-region-1"), {
+      key: "ArrowDown",
+      altKey: true,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+        "region1",
+      );
+    });
+  });
+
+  it("keeps a token-less region token-less when Alt+] grows it (#9308)", async () => {
+    await openEditor();
+    const treeItem = screen.getByTestId("design-layout-region-1");
+    fireEvent.keyDown(treeItem, { key: "]", altKey: true });
+    // A grow on the token-less region is a no-op (still the full 12
+    // columns, no token written). Make the layout dirty via a shrink on
+    // the container so Save is enabled, then prove via the saved layout
+    // that content gained no hspan_12 token from the grow.
+    fireEvent.keyDown(screen.getByTestId("design-layout-region-0"), {
+      key: "[",
+      altKey: true,
+    });
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    const saved = savePageTemplateLayout.mock.calls[0]?.[0];
+    const container =
+      saved.rootRegion.children[1]?.kind === "region"
+        ? saved.rootRegion.children[1].region
+        : null;
+    const content =
+      container?.children.find((child) => child.kind === "region") ?? null;
+    expect(content?.region.startTag).toBe('<div id="content">');
+  });
+
   it("resizes via the canvas slider keyboard controls (#9245)", async () => {
     await openEditor();
     const spanSelect = screen.getByTestId(
