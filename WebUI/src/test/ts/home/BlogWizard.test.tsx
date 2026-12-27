@@ -99,8 +99,51 @@ describe("BlogWizard (#9278)", () => {
     expect(screen.getByTestId("blog-wizard-empty").textContent).toContain(
       "No blogs are configured.",
     );
+    expect(screen.queryByTestId("blog-wizard-error")).toBeNull();
+    expect(screen.queryByTestId("blog-wizard-retry")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the fetch error with a retry when loading blogs fails (#9288)", async () => {
+    vi.mocked(homeApi.formatApiError).mockImplementation(
+      (e: unknown, fallback: string) =>
+        e instanceof Error && e.message ? e.message : fallback,
+    );
+    vi.mocked(homeApi.fetchAllBlogs)
+      .mockRejectedValueOnce(new Error("Could not load blogs (500)"))
+      .mockResolvedValueOnce([]);
+    render(<BlogWizard onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("blog-wizard-error").textContent).toBe(
+        "Could not load blogs (500)",
+      );
+    });
+    expect(screen.getByTestId("blog-wizard-empty").textContent).not.toContain(
+      "No blogs are configured.",
+    );
+    expect(screen.getByTestId("blog-wizard-retry")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("blog-wizard-retry"));
+    await waitFor(() => {
+      expect(screen.getByTestId("blog-wizard-empty").textContent).toContain(
+        "No blogs are configured.",
+      );
+    });
+    expect(screen.queryByTestId("blog-wizard-error")).toBeNull();
+    expect(homeApi.fetchAllBlogs).toHaveBeenCalledTimes(2);
+  });
+
+  it("stays silent (no inline error or retry) on a session-redirect fetch failure (#9288)", async () => {
+    vi.mocked(homeApi.fetchAllBlogs).mockRejectedValueOnce(
+      new SessionRedirectError(),
+    );
+    render(<BlogWizard onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("blog-wizard-empty")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("blog-wizard-error")).toBeNull();
+    expect(screen.queryByTestId("blog-wizard-retry")).toBeNull();
   });
 
   it("auto-selects the only blog, disables the picker, and autofills the file name from the title", async () => {
