@@ -355,7 +355,7 @@ public class ScimBulkResource {
       return new ParsedPath(isUser, null);
     }
     if (parts.length == 2 && !parts[1].isBlank()) {
-      return new ParsedPath(isUser, parts[1].trim());
+      return new ParsedPath(isUser, percentDecode(parts[1].trim()));
     }
     throw ScimException.invalidPath("Unsupported bulk path: " + rawPath);
   }
@@ -553,15 +553,73 @@ public class ScimBulkResource {
 
   private String locationFor(String resourceType, String id) {
     String relative = ("/Users".equals(resourceType) || "User".equals(resourceType) ? USERS : GROUPS)
-        + (id == null ? "" : "/" + id);
+        + (id == null ? "" : "/" + encodePathSegment(id));
     if (uriInfo == null) {
       return relative;
     }
     try {
-      String segment = "scim/v2" + relative;
-      return uriInfo.getBaseUri().resolve(segment.substring(1)).toString();
+      return uriInfo.getBaseUri().resolve("scim/v2" + relative).toString();
     } catch (RuntimeException e) {
       return relative;
+    }
+  }
+
+  /** Percent-encodes one path segment for a location URI (space as {@code %20}, never {@code +}). */
+  private static String encodePathSegment(String segment) {
+    StringBuilder out = new StringBuilder(segment.length());
+    for (byte b : segment.getBytes(StandardCharsets.UTF_8)) {
+      int c = b & 0xFF;
+      boolean unreserved =
+          (c >= 'A' && c <= 'Z')
+              || (c >= 'a' && c <= 'z')
+              || (c >= '0' && c <= '9')
+              || c == '-'
+              || c == '.'
+              || c == '_'
+              || c == '~';
+      if (unreserved) {
+        out.append((char) c);
+      } else {
+        out.append('%').append(String.format("%02X", c));
+      }
+    }
+    return out.toString();
+  }
+
+  /**
+   * Percent-decodes one bulk path id segment (a JSON body path, not a request URI, so JAX-RS has
+   * not decoded it). {@code +} stays a literal plus, unlike form decoding; malformed escapes or
+   * invalid UTF-8 fail the operation with {@code 400 invalidPath}.
+   */
+  private static String percentDecode(String segment) {
+    java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(segment.length());
+    for (int i = 0; i < segment.length(); i++) {
+      char c = segment.charAt(i);
+      if (c == '%') {
+        if (i + 2 >= segment.length()) {
+          throw ScimException.invalidPath("Malformed percent-encoding in bulk path: " + segment);
+        }
+        int hi = Character.digit(segment.charAt(i + 1), 16);
+        int lo = Character.digit(segment.charAt(i + 2), 16);
+        if (hi < 0 || lo < 0) {
+          throw ScimException.invalidPath("Malformed percent-encoding in bulk path: " + segment);
+        }
+        bytes.write((hi << 4) + lo);
+        i += 2;
+      } else {
+        byte[] encoded = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+        bytes.write(encoded, 0, encoded.length);
+      }
+    }
+    try {
+      return StandardCharsets.UTF_8
+          .newDecoder()
+          .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+          .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+          .decode(java.nio.ByteBuffer.wrap(bytes.toByteArray()))
+          .toString();
+    } catch (java.nio.charset.CharacterCodingException e) {
+      throw ScimException.invalidPath("Malformed percent-encoding in bulk path: " + segment);
     }
   }
 

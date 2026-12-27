@@ -389,6 +389,50 @@ public class ScimBulkResourceTest {
   }
 
   @Test
+  public void percentEncodedPathIdsAreDecodedBeforeAdaptorLookup() {
+    ScimBulkResponse response =
+        body(
+            resource.bulk(
+                "Bearer tok",
+                request(
+                    0,
+                    List.of(
+                        op("DELETE", null, "/Groups/Content%20Editors", null),
+                        op("DELETE", null, "/Users/alice+bob", null),
+                        op("DELETE", null, "/Users/%ZZ", null)))));
+
+    assertEquals(List.of("204", "204", "400"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+    verify(adaptor).deleteGroup("Content Editors", null);
+    // A literal '+' in a path segment is a plus, not a form-encoded space.
+    verify(adaptor).deleteUser("alice+bob", null);
+  }
+
+  @Test
+  public void locationsResolveAgainstRequestBaseUriWhenUriInfoPresent() throws Exception {
+    jakarta.ws.rs.core.UriInfo uriInfo = mock(jakarta.ws.rs.core.UriInfo.class);
+    when(uriInfo.getBaseUri())
+        .thenReturn(java.net.URI.create("http://localhost/Rhythmyx/services/"));
+    java.lang.reflect.Field field = ScimBulkResource.class.getDeclaredField("uriInfo");
+    field.setAccessible(true);
+    field.set(resource, uriInfo);
+
+    ScimBulkResponse response =
+        body(
+            resource.bulk(
+                "Bearer tok",
+                request(0, List.of(op("POST", "u1", "/Users", userData("alice"))))));
+
+    assertEquals(
+        "http://localhost/Rhythmyx/services/scim/v2/Users/alice",
+        response.getOperations().get(0).getLocation());
+    ScimUser created = (ScimUser) response.getOperations().get(0).getResponse();
+    assertEquals(
+        "http://localhost/Rhythmyx/services/scim/v2/Users/alice",
+        created.getMeta().getLocation());
+  }
+
+  @Test
   public void missingAdaptorReturns503ScimError() {
     Response response =
         new ScimBulkResource()
