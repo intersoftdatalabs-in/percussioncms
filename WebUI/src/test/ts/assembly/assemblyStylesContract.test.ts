@@ -41,4 +41,15 @@ describe("Active Assembly style layering contract", () => {
       zIndexFor(css, "dialog"),
     );
   });
+
+  it("gives every fieldEdit control a dark fill behind its light label (#9218)", () => {
+    const css = readFileSync(
+      resolve(__dirname, "../../../main/ts/assembly/AssemblyHost.module.css"),
+      "utf8",
+    );
+    const declarations = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const block = declarations.match(/\.fieldEdit\s*\{([^}]*)\}/);
+    expect(block, ".fieldEdit rule").not.toBeNull();
+    expect((block as RegExpMatchArray)[1]).toMatch(/background:\s*#0f172a/i);
+  });
 });
