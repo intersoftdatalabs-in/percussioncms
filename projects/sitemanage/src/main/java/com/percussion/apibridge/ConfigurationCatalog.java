@@ -32,8 +32,10 @@ import org.apache.commons.lang3.StringUtils;
  * Static typed catalog for the Server/JVM configuration domain (#9029 Slice 1): keys sourced from
  * {@code rxconfig/Server/server.properties} and {@code rxconfig/Server/config.xml}. Discovered
  * read-only domains (#9122 — {@code log4j2.xml} logger/appender entries and {@code
- * perc-datasources} definitions) are appended at read time by {@code ReadOnlyConfigDomains}
- * with {@code readOnly=true}; they are never written through this catalog.
+ * perc-datasources} definitions; #9237 — outbound {@code allowedUrls}/{@code blockedUrls}
+ * patterns, {@code proxy-config.xml}, and {@code delivery-servers.xml}) are appended at read
+ * time by {@code ReadOnlyConfigDomains} with {@code readOnly=true}; they are never written
+ * through this catalog.
  *
  * <p>Pure and server-singleton-free so masking/search behavior is unit-testable: callers inject
  * the live-value lookup. Secret classification is defense-in-depth — an entry is secret when the

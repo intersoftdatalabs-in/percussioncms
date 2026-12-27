@@ -233,6 +233,50 @@ const SHUTDOWN_KEY_ENTRY = {
   readOnly: true,
 };
 
+// Outbound security & publishing samples (#9237): SSRF URL globs, proxy, delivery servers.
+const BLOCKED_URL_ENTRY = {
+  key: "outbound.blockedUrls.pattern.0",
+  displayName: "Blocked outbound URL pattern 1",
+  category: "Outbound",
+  sourceFile: "blockedUrls.properties",
+  dataType: "string",
+  currentValue: "http://169.254.169.254/*",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const PROXY_PASSWORD_ENTRY = {
+  key: "proxy.config.0.password",
+  displayName: "Proxy configuration 1 password",
+  category: "Outbound",
+  sourceFile: "proxy-config.xml",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const DELIVERY_URL_ENTRY = {
+  key: "delivery.server.0.connectionUrl",
+  displayName: "Delivery server (production) connection URL",
+  category: "Publishing",
+  sourceFile: "delivery-servers.xml",
+  dataType: "string",
+  currentValue: "http://dts.internal.example.com:9980",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
 test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   test("Admin can search the live catalog and inspect the restart flag", async ({
     page,
@@ -1169,6 +1213,157 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       }
       expect(source.putStatus).toBe(405);
       expect(source.rollbackStatus).toBe(405);
+    }
+  });
+
+  test("outbound read-only entries render badges, masked secrets, and disabled editors (#9237)", async ({
+    page,
+  }) => {
+    // Deterministic intercept mirroring #9122: outbound SSRF/proxy/delivery entries must show
+    // the Read-only badge, the masked proxy secret, Outbound category + outbound source-file
+    // filter options, and a disabled editor naming the source file.
+    const consoleErrors = watchConsole(page);
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const url = route.request().url();
+      const payload = url.includes("/configcatalog/delivery.server.0.connectionUrl")
+        ? DELIVERY_URL_ENTRY
+        : [PORT_ENTRY, BLOCKED_URL_ENTRY, PROXY_PASSWORD_ENTRY, DELIVERY_URL_ENTRY];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    await expect(
+      page.getByTestId("config-readonly-outbound.blockedUrls.pattern.0"),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-readonly-proxy.config.0.password")).toBeVisible();
+    await expect(page.getByTestId("config-readonly-delivery.server.0.connectionUrl")).toBeVisible();
+    await expect(page.getByTestId("config-current-proxy.config.0.password")).toContainText(
+      "********",
+    );
+    await expect(page.getByTestId("config-current-outbound.blockedUrls.pattern.0")).toContainText(
+      "169.254.169.254",
+    );
+
+    await expect(
+      page.locator('#perc-config-category option[value="Outbound"]'),
+    ).toHaveCount(1);
+    await expect(
+      page.locator('#perc-config-category option[value="Publishing"]'),
+    ).toHaveCount(1);
+    await expect(
+      page.locator('#perc-config-source option[value="blockedUrls.properties"]'),
+    ).toHaveCount(1);
+    await expect(
+      page.locator('#perc-config-source option[value="proxy-config.xml"]'),
+    ).toHaveCount(1);
+    await expect(
+      page.locator('#perc-config-source option[value="delivery-servers.xml"]'),
+    ).toHaveCount(1);
+
+    await page.getByTestId("config-inspect-delivery.server.0.connectionUrl").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-detail-readonly")).toContainText("Yes");
+    await expect(page.getByTestId("config-readonly-hint")).toContainText("delivery-servers.xml");
+    await expect(page.getByTestId("config-edit-input")).toBeDisabled();
+    await expect(page.getByTestId("config-save-button")).toBeDisabled();
+    await expect(page.getByTestId("config-rollback-button")).toBeDisabled();
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9237-outbound-readonly.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live outbound entries are read-only ADMIN, masked, and reject writes (#9237)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
+      timeout: 30_000,
+    });
+
+    const result = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const listBySource = async (sourceFile) => {
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${sourceFile}`,
+          { headers },
+        );
+        const body = JSON.parse(await response.text());
+        return Array.isArray(body)
+          ? body
+          : body.ConfigurationCatalogEntry || body.entries || [];
+      };
+      const blocked = await listBySource("blockedUrls.properties");
+      const delivery = await listBySource("delivery-servers.xml");
+      let putStatus = null;
+      if (blocked[0]?.key) {
+        const putResponse = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/${encodeURIComponent(blocked[0].key)}`,
+          {
+            method: "PUT",
+            headers,
+            body: JSON.stringify({
+              ConfigurationValueUpdate: { value: "http://evil.example/*" },
+            }),
+          },
+        );
+        putStatus = putResponse.status;
+      }
+      return { blocked, delivery, putStatus };
+    }, BASE_URL);
+
+    // The install seeds blockedUrls.properties with active default denies, so entries are
+    // expected; when a stripped cell layout has none, the live assertions are skipped
+    // (unit tests pin discovery + 405 + masking deterministically).
+    test.skip(
+      result.blocked.length === 0,
+      "no blockedUrls.properties entries discovered on this cell layout",
+    );
+    expect(result.blocked.length).toBeGreaterThan(0);
+    for (const entry of result.blocked) {
+      expect(entry.readOnly).toBe(true);
+      expect(entry.visibility).toBe("ADMIN");
+      expect(entry.sourceFile).toBe("blockedUrls.properties");
+      expect(entry.currentValue).not.toContain("@");
+    }
+    expect(result.putStatus).toBe(405);
+
+    for (const entry of result.delivery) {
+      expect(entry.readOnly).toBe(true);
+      expect(entry.visibility).toBe("ADMIN");
+      if (entry.key.endsWith(".password") || entry.key.endsWith(".user")) {
+        expect(entry.secret).toBe(true);
+        expect(entry.currentValue).toBe("********");
+      }
+      if (entry.key.endsWith(".connectionUrl") || entry.key.endsWith("adminConnectionUrl")) {
+        expect(entry.currentValue).not.toContain("@");
+      }
     }
   });
 

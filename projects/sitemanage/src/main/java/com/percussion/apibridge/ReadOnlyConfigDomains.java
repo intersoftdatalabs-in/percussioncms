@@ -20,6 +20,7 @@ package com.percussion.apibridge;
 import com.percussion.security.xml.PSSecureXMLUtils;
 import com.percussion.security.xml.PSXmlSecurityOptions;
 import com.percussion.server.PSServer;
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -54,6 +55,15 @@ import org.w3c.dom.NodeList;
  * and {@code start.d/shutdown.ini}) into catalog {@link ConfigurationCatalog.Definition} rows
  * flagged {@code readOnly=true}, plus their internal raw values.
  *
+ * <p>The outbound security &amp; publishing domains (#9237, Slice of #9029) extend the same
+ * discovery to {@code allowedUrls.properties} / {@code blockedUrls.properties} (SSRF URL glob
+ * lists under {@code rxconfig/Server}), {@code proxy-config.xml} (outbound proxy routing under
+ * {@code rxconfig/Proxy}), and {@code delivery-servers.xml} (publishing delivery targets under
+ * {@code rxconfig/DeliveryServer}). Proxy/delivery usernames and passwords are carried
+ * internally only as secret raw values and masked by {@link ConfigurationCatalog#toEntry};
+ * URL patterns and delivery connection URLs have any authority userinfo stripped before they
+ * become catalog values.
+ *
  * <p>Security contract:
  *
  * <ul>
@@ -83,6 +93,10 @@ final class ReadOnlyConfigDomains {
   static final String SOURCE_LOG4J2 = "log4j2.xml";
   static final String SOURCE_DATASOURCES_PROPERTIES = "perc-datasources.properties";
   static final String SOURCE_DATASOURCES_XML = "perc-datasources.xml";
+  static final String SOURCE_ALLOWED_URLS = "allowedUrls.properties";
+  static final String SOURCE_BLOCKED_URLS = "blockedUrls.properties";
+  static final String SOURCE_PROXY_CONFIG = "proxy-config.xml";
+  static final String SOURCE_DELIVERY_SERVERS = "delivery-servers.xml";
   static final String SOURCE_PERC_DS_PROPERTIES = "perc-ds.properties";
   static final String SOURCE_PERC_DS_XML = "perc-ds.xml";
   static final String SOURCE_INSTALLATION_PROPERTIES = "installation.properties";
@@ -96,6 +110,8 @@ final class ReadOnlyConfigDomains {
   static final String CATEGORY_HTTP_TLS = "HTTP/TLS";
   static final String CATEGORY_JVM = "JVM";
   static final String CATEGORY_SHUTDOWN = "Shutdown";
+  static final String CATEGORY_OUTBOUND = "Outbound";
+  static final String CATEGORY_PUBLISHING = "Publishing";
 
   /** CMS Jetty {@code perc.ds.<index>.<field>} datasource property name. */
   private static final Pattern PERC_DS_KEY = Pattern.compile("^perc\\.ds\\.(\\d+)\\.(.+)$");
@@ -158,6 +174,9 @@ final class ReadOnlyConfigDomains {
   private static final Pattern SECRET_PARAM_NAME =
       Pattern.compile(
           "(?i)(password|passwd|pwd|secret|token|access[-_]?key|api[-_]?key)\\s*[:=]");
+
+  /** Authority userinfo ({@code scheme://user[:pass]@host}) — dropped from summaries/patterns. */
+  private static final Pattern AUTHORITY_USERINFO = Pattern.compile("(://)[^/@\\s]+@");
 
   /** {@code jdbc:<sub>://<host>[:<port>][/<db>...]} authority form (MySQL/MariaDB/PostgreSQL…). */
   private static final Pattern JDBC_AUTHORITY_URL =
@@ -293,26 +312,68 @@ final class ReadOnlyConfigDomains {
         firstExistingFile(log4j2Candidates()),
         firstExistingFile(datasourcePropertiesCandidates()),
         firstExistingFile(datasourceXmlCandidates()),
-        jettyConfigFiles());
+        jettyConfigFiles(),
+        firstExistingFile(outboundCandidates("Server", SOURCE_ALLOWED_URLS)),
+        firstExistingFile(outboundCandidates("Server", SOURCE_BLOCKED_URLS)),
+        firstExistingFile(outboundCandidates("Proxy", SOURCE_PROXY_CONFIG)),
+        firstExistingFile(outboundCandidates("DeliveryServer", SOURCE_DELIVERY_SERVERS)));
   }
 
   /**
    * Parse the given DTS files (any may be {@code null}/absent). Properties win over the XML bean
-   * file for duplicate datasource keys; no CMS Jetty files are inspected.
+   * file for duplicate datasource keys; no CMS Jetty or outbound files are inspected.
    */
   static Discovery discover(Path log4j2Path, Path datasourcesPropertiesPath, Path datasourcesXmlPath) {
-    return discover(log4j2Path, datasourcesPropertiesPath, datasourcesXmlPath, JettyConfigFiles.none());
+    return discover(
+        log4j2Path, datasourcesPropertiesPath, datasourcesXmlPath, JettyConfigFiles.none(), null,
+        null, null, null);
   }
 
   /**
-   * Parse the given files (any may be {@code null}/absent). Properties win over the XML files
-   * for duplicate keys; absent files contribute no entries.
+   * Parse the given files (any may be {@code null}/absent), including the CMS Jetty files
+   * (#9236). Properties win over the XML files for duplicate keys; absent files contribute no
+   * entries.
    */
   static Discovery discover(
       Path log4j2Path,
       Path datasourcesPropertiesPath,
       Path datasourcesXmlPath,
       JettyConfigFiles jetty) {
+    return discover(log4j2Path, datasourcesPropertiesPath, datasourcesXmlPath, jetty, null, null, null,
+        null);
+  }
+
+  /**
+   * Parse the given files (any may be {@code null}/absent), including the outbound security
+   * &amp; publishing files (#9237). Missing files contribute no entries.
+   */
+  static Discovery discover(
+      Path log4j2Path,
+      Path datasourcesPropertiesPath,
+      Path datasourcesXmlPath,
+      Path allowedUrlsPath,
+      Path blockedUrlsPath,
+      Path proxyConfigPath,
+      Path deliveryServersPath) {
+    return discover(
+        log4j2Path, datasourcesPropertiesPath, datasourcesXmlPath, JettyConfigFiles.none(),
+        allowedUrlsPath, blockedUrlsPath, proxyConfigPath, deliveryServersPath);
+  }
+
+  /**
+   * Canonical parse: logging/datasources plus whichever CMS Jetty (#9236) and outbound (#9237)
+   * files are supplied. Properties win over the XML files for duplicate keys; absent files
+   * contribute no entries.
+   */
+  static Discovery discover(
+      Path log4j2Path,
+      Path datasourcesPropertiesPath,
+      Path datasourcesXmlPath,
+      JettyConfigFiles jetty,
+      Path allowedUrlsPath,
+      Path blockedUrlsPath,
+      Path proxyConfigPath,
+      Path deliveryServersPath) {
     Accumulator acc = new Accumulator();
     if (log4j2Path != null && Files.isRegularFile(log4j2Path)) {
       parseLog4j2(log4j2Path, acc);
@@ -328,6 +389,18 @@ final class ReadOnlyConfigDomains {
     }
     if (jetty != null) {
       discoverCmsJetty(jetty, acc);
+    }
+    if (allowedUrlsPath != null && Files.isRegularFile(allowedUrlsPath)) {
+      addUrlListPatterns(allowedUrlsPath, SOURCE_ALLOWED_URLS, "allowedUrls", acc);
+    }
+    if (blockedUrlsPath != null && Files.isRegularFile(blockedUrlsPath)) {
+      addUrlListPatterns(blockedUrlsPath, SOURCE_BLOCKED_URLS, "blockedUrls", acc);
+    }
+    if (proxyConfigPath != null && Files.isRegularFile(proxyConfigPath)) {
+      parseProxyConfig(proxyConfigPath, acc);
+    }
+    if (deliveryServersPath != null && Files.isRegularFile(deliveryServersPath)) {
+      parseDeliveryServers(deliveryServersPath, acc);
     }
     return acc.toDiscovery();
   }
@@ -1466,6 +1539,392 @@ final class ReadOnlyConfigDomains {
   }
 
   // ---------------------------------------------------------------------------------------------
+  // Outbound security & publishing domains (#9237): allowed/blocked URL globs, proxy, delivery
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Discover active patterns from one SSRF URL list file, mirroring {@code URLListFileLoader}
+   * semantics: blank lines, {@code #} comments, and a lone {@code *} are ignored. Each active
+   * pattern becomes one indexed read-only entry with any authority userinfo stripped.
+   */
+  private static void addUrlListPatterns(
+      Path path, String sourceFile, String keyPrefix, Accumulator acc) {
+    List<String> patterns = new ArrayList<>();
+    try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+      String line;
+      while ((line = reader.readLine()) != null) {
+        String trimmed = line.trim();
+        if (trimmed.isEmpty() || trimmed.startsWith("#") || "*".equals(trimmed)) {
+          continue;
+        }
+        patterns.add(sanitizeUrlPattern(trimmed));
+      }
+    } catch (IOException e) {
+      log.debug("Unable to parse {} for catalog values: {}", sourceFile, e.getMessage());
+      return;
+    }
+    String kind = "allowedUrls".equals(keyPrefix) ? "allowed" : "blocked";
+    for (int i = 0; i < patterns.size(); i++) {
+      acc.add(
+          readOnlyDef(
+              "outbound." + keyPrefix + ".pattern." + i,
+              (kind.equals("allowed") ? "Allowed" : "Blocked")
+                  + " outbound URL pattern "
+                  + (i + 1),
+              "Outbound URL glob #"
+                  + (i + 1)
+                  + " in "
+                  + sourceFile
+                  + " ("
+                  + kind
+                  + " outbound URLs are matched against this pattern; read-only — edit "
+                  + sourceFile
+                  + " and restart the server to change).",
+              CATEGORY_OUTBOUND,
+              sourceFile,
+              "string",
+              false,
+              true,
+              ConfigurationCatalog.VISIBILITY_ADMIN),
+          patterns.get(i));
+    }
+  }
+
+  /**
+   * One parameter occurrence at a query boundary ({@code ?}, {@code &}, or {@code ;}):
+   * boundary + complete parameter name (any run without whitespace/query separators or {@code
+   * =}, so bracketed names such as {@code credentials[password]} and {@code token[]} are
+   * captured whole) + separator. The value is scanned separately (see {@link
+   * #sanitizeUrlPattern}) because credential values must be consumed whole while
+   * non-credential values must stop at a nested {@code ?} so nested parameters are rescanned.
+   */
+  private static final Pattern URL_PARAM =
+      Pattern.compile("([?;&])\\s*([^\\s?;&=]+)\\s*[:=]\\s*");
+
+  /** Decoded credential parameter names (case-insensitive) redacted by {@link #sanitizeUrlPattern}. */
+  private static final Pattern CREDENTIAL_PARAM_NAME =
+      Pattern.compile("(?i)(password|passwd|pwd|user|username|token|secret|access[-_]?key|api[-_]?key)");
+
+  /**
+   * Strip authority userinfo ({@code scheme://user[:pass]@host}) and redact credential
+   * parameters from an outbound URL pattern or delivery connection URL, so a pattern can never
+   * carry raw credentials into the catalog. Parameter names are percent-decoded before
+   * classification, so encoded ({@code %74oken}), underscore/digit-led ({@code _token}), and
+   * bracketed ({@code credentials[password]}) names cannot smuggle a value through ({@code
+   * #9237} Codex P2 rounds 1–4). Credential values are consumed whole (glob/query characters
+   * included); non-credential values stop at a nested {@code ?} so nested parameters are
+   * rescanned in the same pass. All other text passes through unchanged.
+   */
+  static String sanitizeUrlPattern(String raw) {
+    if (raw == null) {
+      return null;
+    }
+    String value = AUTHORITY_USERINFO.matcher(raw.trim()).replaceAll("$1");
+    Matcher params = URL_PARAM.matcher(value);
+    StringBuilder out = new StringBuilder();
+    int copiedUntil = 0;
+    while (params.find()) {
+      String decodedName = percentDecode(params.group(2));
+      boolean credential = CREDENTIAL_PARAM_NAME.matcher(decodedName).find();
+      int valueStart = params.end();
+      int valueEnd = valueStart;
+      while (valueEnd < value.length()) {
+        char c = value.charAt(valueEnd);
+        if (c == '&' || c == ';' || Character.isWhitespace(c)) {
+          break;
+        }
+        if (c == '?' && !credential) {
+          break; // Nested query: stop so the nested parameter is rescanned next iteration.
+        }
+        valueEnd++;
+      }
+      out.append(value, copiedUntil, params.start());
+      if (credential) {
+        out.append(params.group(1)).append(decodedName).append('=').append("********");
+      } else {
+        // Non-credential parameters (and their original separator/spacing) pass through verbatim.
+        out.append(value, params.start(), valueEnd);
+      }
+      copiedUntil = valueEnd;
+      // Resume after the consumed value; a nested '?' that stopped a non-credential value
+      // remains available as the next parameter boundary.
+      params.region(Math.max(valueEnd, params.end()), value.length());
+    }
+    out.append(value.substring(copiedUntil));
+    return out.toString();
+  }
+
+  /** Decode {@code %XX} escapes in a parameter name (invalid escapes are left as-is). */
+  private static String percentDecode(String name) {
+    StringBuilder out = new StringBuilder(name.length());
+    for (int i = 0; i < name.length(); i++) {
+      char c = name.charAt(i);
+      if (c == '%' && i + 2 < name.length()) {
+        int hi = Character.digit(name.charAt(i + 1), 16);
+        int lo = Character.digit(name.charAt(i + 2), 16);
+        if (hi >= 0 && lo >= 0) {
+          out.append((char) ((hi << 4) + lo));
+          i += 2;
+          continue;
+        }
+      }
+      out.append(c);
+    }
+    return out.toString();
+  }
+
+  private static void parseProxyConfig(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_PROXY_CONFIG);
+    if (doc == null) {
+      return;
+    }
+    NodeList configs = doc.getElementsByTagName("ProxyConfig");
+    for (int i = 0; i < configs.getLength(); i++) {
+      if (!(configs.item(i) instanceof Element config)) {
+        continue;
+      }
+      String prefix = "proxy.config." + i;
+      String label = "Proxy configuration " + (i + 1);
+      addOutboundField(
+          acc,
+          prefix + ".host",
+          label + " host",
+          "Outbound proxy host in proxy-config.xml (read-only — edit proxy-config.xml and"
+              + " restart the server to change).",
+          SOURCE_PROXY_CONFIG,
+          "string",
+          false,
+          childText(config, "host"));
+      String port = childText(config, "port");
+      addOutboundField(
+          acc,
+          prefix + ".port",
+          label + " port",
+          "Outbound proxy port in proxy-config.xml (read-only).",
+          SOURCE_PROXY_CONFIG,
+          port != null && port.matches("[0-9]+") ? "integer" : "string",
+          false,
+          port);
+      addOutboundField(
+          acc,
+          prefix + ".user",
+          label + " user",
+          "Username for the outbound proxy in proxy-config.xml. Always masked; never returned"
+              + " raw (read-only).",
+          SOURCE_PROXY_CONFIG,
+          "string",
+          true,
+          childText(config, "user"));
+      addOutboundField(
+          acc,
+          prefix + ".password",
+          label + " password",
+          "Password for the outbound proxy in proxy-config.xml. Always masked; never returned"
+              + " raw (read-only).",
+          SOURCE_PROXY_CONFIG,
+          "string",
+          true,
+          childText(config, "password"));
+      List<String> protocols = descendantTextList(config, "protocol");
+      if (!protocols.isEmpty()) {
+        addOutboundField(
+            acc,
+            prefix + ".protocols",
+            label + " protocols",
+            "Schemes routed through this outbound proxy in proxy-config.xml (read-only).",
+            SOURCE_PROXY_CONFIG,
+            "string",
+            false,
+            String.join(", ", protocols));
+      }
+    }
+  }
+
+  private static void parseDeliveryServers(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_DELIVERY_SERVERS);
+    if (doc == null) {
+      return;
+    }
+    NodeList servers = doc.getElementsByTagName("DeliveryServer");
+    for (int i = 0; i < servers.getLength(); i++) {
+      if (!(servers.item(i) instanceof Element server)) {
+        continue;
+      }
+      String type = childText(server, "server-type");
+      String prefix = "delivery.server." + i;
+      String label =
+          type != null ? "Delivery server (" + type + ")" : "Delivery server " + (i + 1);
+      addOutboundField(
+          acc,
+          prefix + ".serverType",
+          label + " type",
+          "Type of this delivery server in delivery-servers.xml (production, staging, "
+              + "license, …; read-only).",
+          SOURCE_DELIVERY_SERVERS,
+          "string",
+          false,
+          type,
+          CATEGORY_PUBLISHING);
+      String connectionUrl = childText(server, "connection-url");
+      addOutboundField(
+          acc,
+          prefix + ".connectionUrl",
+          label + " connection URL",
+          "Connection URL for this delivery server in delivery-servers.xml (any authority "
+              + "userinfo is stripped; read-only).",
+          SOURCE_DELIVERY_SERVERS,
+          "string",
+          false,
+          connectionUrl,
+          CATEGORY_PUBLISHING,
+          true);
+      String adminUrl = childText(server, "admin-connection-url");
+      addOutboundField(
+          acc,
+          prefix + ".adminConnectionUrl",
+          label + " admin connection URL",
+          "Admin connection URL for this delivery server in delivery-servers.xml (any authority "
+              + "userinfo is stripped; read-only).",
+          SOURCE_DELIVERY_SERVERS,
+          "string",
+          false,
+          adminUrl,
+          CATEGORY_PUBLISHING,
+          true);
+      addOutboundField(
+          acc,
+          prefix + ".user",
+          label + " user",
+          "Username for this delivery server in delivery-servers.xml. Always masked; never"
+              + " returned raw (read-only).",
+          SOURCE_DELIVERY_SERVERS,
+          "string",
+          true,
+          childText(server, "user"),
+          CATEGORY_PUBLISHING);
+      addOutboundField(
+          acc,
+          prefix + ".password",
+          label + " password",
+          "Password for this delivery server in delivery-servers.xml. Always masked; never"
+              + " returned raw (read-only).",
+          SOURCE_DELIVERY_SERVERS,
+          "string",
+          true,
+          childText(server, "password"),
+          CATEGORY_PUBLISHING);
+      String selfSigned = childText(server, "allow-self-signed-certificate");
+      addOutboundField(
+          acc,
+          prefix + ".allowSelfSignedCertificate",
+          label + " allow self-signed certificate",
+          "Whether delivery to this server may use a self-signed TLS certificate"
+              + " (delivery-servers.xml; read-only).",
+          SOURCE_DELIVERY_SERVERS,
+          "boolean",
+          false,
+          selfSigned,
+          CATEGORY_PUBLISHING);
+      List<String> services = descendantTextList(server, "service");
+      if (!services.isEmpty()) {
+        addOutboundField(
+            acc,
+            prefix + ".availableServices",
+            label + " available services",
+            "Services available on this delivery server in delivery-servers.xml (read-only).",
+            SOURCE_DELIVERY_SERVERS,
+            "string",
+            false,
+            String.join(", ", services),
+            CATEGORY_PUBLISHING);
+      }
+    }
+  }
+
+  private static void addOutboundField(
+      Accumulator acc,
+      String key,
+      String displayName,
+      String description,
+      String sourceFile,
+      String dataType,
+      boolean secret,
+      String value) {
+    addOutboundField(
+        acc, key, displayName, description, sourceFile, dataType, secret, value,
+        CATEGORY_OUTBOUND, false);
+  }
+
+  private static void addOutboundField(
+      Accumulator acc,
+      String key,
+      String displayName,
+      String description,
+      String sourceFile,
+      String dataType,
+      boolean secret,
+      String value,
+      String category) {
+    addOutboundField(
+        acc, key, displayName, description, sourceFile, dataType, secret, value, category, false);
+  }
+
+  private static void addOutboundField(
+      Accumulator acc,
+      String key,
+      String displayName,
+      String description,
+      String sourceFile,
+      String dataType,
+      boolean secret,
+      String value,
+      String category,
+      boolean sanitizeUrl) {
+    String trimmed = StringUtils.trimToNull(value);
+    if (trimmed == null) {
+      return;
+    }
+    acc.add(
+        readOnlyDef(
+            key,
+            displayName,
+            description,
+            category,
+            sourceFile,
+            dataType,
+            secret,
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN),
+        sanitizeUrl ? sanitizeUrlPattern(trimmed) : trimmed);
+  }
+
+  /** Text of the first direct child element with the given tag, or {@code null} when absent. */
+  private static String childText(Element parent, String tag) {
+    NodeList children = parent.getChildNodes();
+    for (int i = 0; i < children.getLength(); i++) {
+      Node child = children.item(i);
+      if (child instanceof Element element && tag.equals(child.getNodeName())) {
+        return StringUtils.trimToNull(element.getTextContent());
+      }
+    }
+    return null;
+  }
+
+  /** Trimmed texts of every descendant element with the given tag (document order). */
+  private static List<String> descendantTextList(Element parent, String tag) {
+    List<String> values = new ArrayList<>();
+    NodeList nodes = parent.getElementsByTagName(tag);
+    for (int i = 0; i < nodes.getLength(); i++) {
+      String text = StringUtils.trimToNull(nodes.item(i).getTextContent());
+      if (text != null) {
+        values.add(text);
+      }
+    }
+    return values;
+  }
+
+
+  // ---------------------------------------------------------------------------------------------
   // Production path resolution (portable Path joins only)
   // ---------------------------------------------------------------------------------------------
 
@@ -1559,6 +2018,47 @@ final class ReadOnlyConfigDomains {
     }
     return bases;
   }
+
+  /**
+   * Candidates for one outbound config file under {@code rxconfig/<subdir>/} at the install
+   * root: the {@code rxdeploydir} property root (the same resolution {@code URLListFileLoader}
+   * uses for the Server URL lists), the {@link PSServer} rx dir, and the Jetty base. Each
+   * segment is resolved separately so no OS-specific separator is hardcoded.
+   */
+  private static List<Path> outboundCandidates(String subdir, String fileName) {
+    List<Path> candidates = new ArrayList<>();
+    for (Path root : installRoots()) {
+      candidates.add(root.resolve("rxconfig").resolve(subdir).resolve(fileName));
+    }
+    return candidates;
+  }
+
+  private static List<Path> installRoots() {
+    List<Path> roots = new ArrayList<>();
+    try {
+      String rxDeployDir = System.getProperty("rxdeploydir");
+      if (StringUtils.isNotBlank(rxDeployDir)) {
+        roots.add(Path.of(rxDeployDir.trim()));
+      }
+    } catch (RuntimeException ignored) {
+      // Property access unavailable; the PSServer rx-dir candidate below still applies.
+    }
+    try {
+      Path rxDir = PSServer.getRxDir().toPath();
+      if (!roots.contains(rxDir)) {
+        roots.add(rxDir);
+      }
+    } catch (RuntimeException e) {
+      log.debug("Unable to resolve rx deploy dir for read-only config discovery: {}", e.getMessage());
+    }
+    for (Path base : baseCandidates()) {
+      if (!roots.contains(base)) {
+        roots.add(base);
+      }
+    }
+    return roots;
+  }
+
 
   /**
    * Append the deployed-layout candidates for one file: under the Jetty {@code jetty.base}, the
