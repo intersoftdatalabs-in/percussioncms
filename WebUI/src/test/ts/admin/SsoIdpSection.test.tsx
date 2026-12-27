@@ -1339,9 +1339,8 @@ describe("SsoIdpSection", () => {
     expect(
       screen.getByTestId("sso-idp-discovery-change-authorizationEndpoint").textContent,
     ).toContain("https://idp.example.com/oauth2/authorize");
-    expect(screen.getByTestId("sso-idp-discovery-messages").textContent).toContain(
-      "OIDC discovery document fetched",
-    );
+    // Status is rendered through localized TMX strings only, never raw server messages.
+    expect(screen.queryByTestId("sso-idp-discovery-messages")).toBeNull();
     // Refreshed values populate the form state (auth method select reflects discovery).
     expect(
       (screen.getByTestId("sso-idp-token-auth-method") as HTMLSelectElement).value,
@@ -1512,5 +1511,73 @@ describe("SsoIdpSection", () => {
     expect(
       (screen.getByTestId("sso-idp-token-auth-method") as HTMLSelectElement).value,
     ).toBe("auto");
+  });
+
+  it("disables Save while a discovery refresh is in flight (#9273 Codex P2)", async () => {
+    let resolveDiscovery!: (
+      value: Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>,
+    ) => void;
+    const pending = new Promise<
+      Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>
+    >((resolve) => {
+      resolveDiscovery = resolve;
+    });
+    vi.mocked(api.refreshSsoOidcDiscovery).mockImplementation(() => pending);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    const save = screen.getByTestId("sso-idp-save") as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+    await waitFor(() =>
+      expect(api.refreshSsoOidcDiscovery).toHaveBeenCalledWith("okta"),
+    );
+    expect(save.disabled).toBe(true);
+    expect(
+      (screen.getByTestId("sso-idp-discovery-refresh") as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    resolveDiscovery({
+      id: "okta",
+      type: "OIDC",
+      issuer: "https://idp.example.com",
+      changed: false,
+      changes: [],
+      config: sampleConfig(),
+      messages: [],
+    });
+    await waitFor(() => expect(save.disabled).toBe(false));
+  });
+
+  it("does not show a late discovery failure in a newer editor session (#9273 Codex P2)", async () => {
+    const azure: SsoIdpConfig = {
+      ...sampleConfig(),
+      id: "azure",
+      displayName: "Azure OIDC",
+    };
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleConfig(), azure]);
+    let rejectDiscovery!: (reason: unknown) => void;
+    const pending = new Promise<
+      Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>
+    >((_resolve, reject) => {
+      rejectDiscovery = reject;
+    });
+    vi.mocked(api.refreshSsoOidcDiscovery).mockImplementation(() => pending);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+    await waitFor(() =>
+      expect(api.refreshSsoOidcDiscovery).toHaveBeenCalledWith("okta"),
+    );
+
+    fireEvent.click(screen.getByTestId("sso-idp-edit-azure"));
+    rejectDiscovery(new Error("OIDC discovery fetch failed for okta"));
+    await act(async () => {
+      /* flush the guarded rejection */
+    });
+
+    expect(screen.queryByTestId("sso-idp-discovery-error")).toBeNull();
+    expect(screen.queryByTestId("sso-idp-discovery-result")).toBeNull();
+    expect(screen.getByTestId("sso-idp-form")).toBeDefined();
   });
 });

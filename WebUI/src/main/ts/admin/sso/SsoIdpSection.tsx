@@ -322,6 +322,11 @@ export const SsoIdpSection: React.FC = () => {
 
   const onSave = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
+    // Serialize the editor writes: a save while discovery is refreshing could overwrite the
+    // endpoints the refresh just persisted (#9273 Codex P2).
+    if (discoveryBusy) {
+      return;
+    }
     const errors = validate();
     setFormErrors(errors);
     if (errors.length > 0) {
@@ -801,6 +806,10 @@ export const SsoIdpSection: React.FC = () => {
       }
       setDiscoveryResult(result);
     } catch (err) {
+      // A failure from a superseded editor session must not surface in the current editor.
+      if (editorSeq.current !== seq) {
+        return;
+      }
       if (isSessionRedirectError(err)) {
         return;
       }
@@ -1268,7 +1277,7 @@ export const SsoIdpSection: React.FC = () => {
                   <button
                     type="button"
                     data-testid="sso-idp-discovery-refresh"
-                    disabled={discoveryBusy || !cleanOptional(form.issuer)}
+                    disabled={discoveryBusy || saving || !cleanOptional(form.issuer)}
                     onClick={() => void onRefreshDiscovery()}
                   >
                     {discoveryBusy
@@ -1304,13 +1313,6 @@ export const SsoIdpSection: React.FC = () => {
                                 change.newValue ?? "-",
                               ])}
                             </li>
-                          ))}
-                        </ul>
-                      )}
-                      {(discoveryResult.messages ?? []).length > 0 && (
-                        <ul data-testid="sso-idp-discovery-messages">
-                          {(discoveryResult.messages ?? []).map((msg, i) => (
-                            <li key={i}>{msg}</li>
                           ))}
                         </ul>
                       )}
@@ -1745,7 +1747,11 @@ export const SsoIdpSection: React.FC = () => {
             </div>
           )}
 
-          <button type="submit" data-testid="sso-idp-save" disabled={saving}>
+          <button
+            type="submit"
+            data-testid="sso-idp-save"
+            disabled={saving || discoveryBusy}
+          >
             {message(ADMIN_MSG.SAVE)}
           </button>{" "}
           <button

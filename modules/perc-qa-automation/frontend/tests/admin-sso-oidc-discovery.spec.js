@@ -229,9 +229,8 @@ test.describe("Admin SSO OIDC discovery auto-import / refresh (#9273)", () => {
     await expect(
       page.getByTestId("sso-idp-discovery-change-tokenEndpointAuthMethod"),
     ).toContainText("client_secret_post");
-    await expect(page.getByTestId("sso-idp-discovery-messages")).toContainText(
-      "OIDC discovery document fetched",
-    );
+    // Status is localized TMX text only (raw server messages are not rendered in the UI).
+    await expect(page.getByTestId("sso-idp-discovery-messages")).toHaveCount(0);
     // Refreshed auth method is reflected in the editor select; the button now offers a
     // refresh because discovered endpoints are present.
     await expect(page.getByTestId("sso-idp-token-auth-method")).toHaveValue(
