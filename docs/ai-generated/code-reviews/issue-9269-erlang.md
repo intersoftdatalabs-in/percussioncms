@@ -1,13 +1,13 @@
 ## Summary
 
-Machine analysis found **1** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode)
+Machine analysis found **2** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode)
 
 ## Scope
 
 - Base: origin/main
 - Head: HEAD
-- Files: 19 analyzed
-- In-diff: 0 finding(s); preexisting: 1
+- Files: 20 analyzed
+- In-diff: 1 finding(s); preexisting: 1
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -23,6 +23,15 @@ approve
 ## Issues
 
 ### Issue 1 -- Severity: suggestion
+
+- File: WebUI/src/main/ts/api/configcatalog.ts:848 (in-diff)
+- Rule: `complexity.cognitive`
+- Tool: `arborist-metrics`
+- Description: Function `countCsvRecords` cognitive=26 (max 20), cyclomatic=12 (max 20)
+- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
+- Status: open
+
+### Issue 2 -- Severity: suggestion
 
 - File: projects/sitemanage/src/main/java/com/percussion/apibridge/ConfigurationCatalogAdaptor.java:1176 (preexisting)
 - Rule: `complexity.cognitive`
