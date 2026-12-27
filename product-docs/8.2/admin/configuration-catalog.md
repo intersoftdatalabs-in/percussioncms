@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), and BrowserUISettings (#9314)
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -48,10 +48,17 @@ security, Catalina, logging, and Tomcat 11 domains** (#9271) under the
 co-located `Deployment/Server` (or `Staging/Deployment/Server`) directory:
 `conf/perc/perc-catalina.properties`, `conf/perc/perc-security.properties`,
 the seven `conf/perc/*-log4j2.xml` service files, `conf/catalina.properties`,
-`conf/context.xml`, `conf/server.xml`, and `log4j2/conf/log4j2-tomcat.xml`.
+`conf/context.xml`, `conf/server.xml`, and `log4j2/conf/log4j2-tomcat.xml`;
+and the **read-only repository/startup domains** (#9314):
+`Default/rxrepository.properties` (the legacy repository datasource: driver,
+backend, schema, and a credential-free `DB_SERVER` summary, with `UID`/`PWD`
+masked), `startupProcessManager.properties` (startup fix/process
+enable-disable flags), plus the `BrowserUISettings` attributes
+(`ContentActions/@uiType`, `SearchSettings/@useCurrentCommunity`) of
+`config.xml`.
 Each entry carries typed metadata: key, display name, description, category
 (for example Server, Threading, Logging, Security, Datasources, HTTP/TLS, JVM,
-Shutdown, Outbound, Publishing, Audit, ObjectStore, Auth, Tomcat), source
+Shutdown, Outbound, Publishing, Audit, ObjectStore, Auth, Tomcat, Diagnostics), source
 file, data type, shipped default value, live configured value, secret flag,
 restart-required flag, primary visibility (Admin or Developer), a
 modified-from-default indicator, and a read-only flag for the discovered
@@ -519,6 +526,43 @@ return 405 without touching disk, and import restating a discovered value is
 `UNCHANGED` while a differing value is `INVALID`; masked secrets are
 `SKIPPED_SECRET`.
 
+## Repository, startup processes, and BrowserUISettings (#9314)
+
+The catalog also discovers the legacy repository datasource file, the startup
+process manager flags, and the browser UI settings section. Every entry is
+**read-only** and **Admin-only**, writes/rollbacks return HTTP 405, and absent
+optional files are omitted with no error:
+
+- **Repository (`rxrepository.properties`, category `Datasources`)** — one
+  entry per setting prefixed `rxrepository.` (for example
+  `rxrepository.DB_BACKEND`, `rxrepository.DB_SCHEMA`,
+  `rxrepository.DB_DRIVER_CLASS_NAME`, `rxrepository.DB_NAME`).
+  `rxrepository.PWD` and the `rxrepository.UID` login id are **always masked**.
+  `rxrepository.DB_SERVER` is shown only as a credential-free summary
+  (subprotocol, host, and database; authority userinfo, credential parameters,
+  and connection properties are stripped), never as the raw connection string.
+  The file resolves from the deployed `Default/` layout
+  (`rxconfig/Server/Default/rxrepository.properties`, mirroring
+  `system/config/Default/rxrepository.properties` in the source tree), falling
+  back to the installer-generated `rxconfig/Installer/rxrepository.properties`.
+- **Startup processes (`startupProcessManager.properties`, category
+  `Diagnostics`)** — one entry per flag prefixed `startupProcessManager.`
+  (for example `startupProcessManager.DISABLED`, `.RXFIX`,
+  `.PSTouchFiles`, `.PSRemovePostEditionTasks`, `.PSImportCustCertificates`,
+  `.PSRotateSecureKey`), resolved from the deployed
+  `rxconfig/Server/startupProcessManager.properties` like the other
+  operational files.
+- **Browser UI settings (`config.xml`, category `Server`)** — one read-only
+  entry per `BrowserUISettings` attribute:
+  `browserUiSettings.ContentActions.uiType` and
+  `browserUiSettings.SearchSettings.useCurrentCommunity`.
+
+The secret-name classifier shared by the catalog and the read-only domains
+now also matches `pwd`, `credential`, `token`, `authorization`, `loginPw`,
+and `signingKey` spellings, while policy/lifetime exemptions stay readable —
+notably the `allowCredentials` CORS toggle and the `auth.token.*TtlMinutes`
+lifetime knobs are **not** masked.
+
 ## Authentication, mail, and security-header keys (#9119)
 
 The catalog now also maps the remaining high-value authentication and HTTP
@@ -682,6 +726,9 @@ response showing a raw password as a defect and report it.
 | Audit logging (`audit-log.properties`/`perc-auditlog.conf`, read-only #9270) | `auditLog.<key>` / `percAuditlog.<key>` (`generateLog`, `filePath`, `fileName`, `filePattern`, `extension`, `initiator_type_uri`, `target_type_uri`, `observer_type_uri`, action mappings) |
 | Object store (`objectstore.properties`, read-only #9270) | `objectStore.driverType`, `serverName`, `databaseName`, `objectDirectory`, `loginId`/`loginPw` (masked) |
 | Auth types (`authtypes.properties`, read-only #9270) | `authTypes.authtype.<N>` |
+| Repository (`rxrepository.properties`, read-only #9314) | `rxrepository.DB_SERVER` (credential-free summary), `DB_BACKEND`, `DB_SCHEMA`, `DB_DRIVER_NAME`, `DB_DRIVER_CLASS_NAME`, `DB_NAME`, `DSCONFIG_NAME`, `UID`/`PWD` (masked) |
+| Startup processes (`startupProcessManager.properties`, read-only #9314) | `startupProcessManager.DISABLED`, `RXFIX`, `PSTouchFiles`, `PSRemovePostEditionTasks`, `PSImportCustCertificates`, `PSRotateSecureKey` |
+| Browser UI settings (`config.xml` `BrowserUISettings`, read-only #9314) | `browserUiSettings.ContentActions.uiType`, `browserUiSettings.SearchSettings.useCurrentCommunity` |
 | Datasources (`perc-datasources`, read-only #9122) | `datasources.jdbcDriver`, `datasources.jdbcUrl` (host summary), `datasources.username`/`password` (masked), `maximumPoolSize`, datasource/JNDI name |
 | CMS Jetty datasources (`perc-ds.properties`/`perc-ds.xml`, read-only #9236) | `perc.ds.<n>.name`, `.driver.name`, `.driver.class`, `.connectiontest`, `.server` (credential-free summary), `.uid`/`.pwd` (masked), `.pwd.encrypted`, `.connections.min`/`.max`, `.idle.ms` |
 | CMS Jetty HTTP/TLS (`installation.properties`/`perc-ssl.xml`, read-only #9236) | `jetty.http.port`, `jetty.ssl.port`, `jetty.sslContext.keyStorePath`/`trustStorePath`, keystore/truststore/key-manager passwords (masked), `perc.ssl.protocols`, `perc-ssl.includeProtocols`/`includeCipherSuites`, `jetty.sslContext.keystoreType` |
@@ -704,7 +751,7 @@ hand-editing the files: writes are validated, backed up, and audited.
 
 REST (secrets masked in every response):
 
-- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml>`
+- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml>|rxrepository.properties|startupProcessManager.properties>`
   — Admin or Designer role required. Designer-only callers receive only
   `DEVELOPER`-visibility entries; Admins receive both visibilities. Discovered
   read-only domain entries (#9122, categories `Logging`/`Datasources`), the
@@ -713,14 +760,17 @@ REST (secrets masked in every response):
   operational domains (#9270, categories `Audit`/`Logging`/`ObjectStore`/`Auth`
   plus the remaining `config.xml` `Security`/`Datasources`/`Search` entries),
   and the DTS security/Catalina/logging and Tomcat 11 domains (#9271, categories
-  `Security`/`HTTP/TLS`/`Shutdown`/`Logging`/`Tomcat`)
+  `Security`/`HTTP/TLS`/`Shutdown`/`Logging`/`Tomcat`), and the
+  repository/startup domains (#9314, categories `Datasources`/
+  `Diagnostics` plus the `config.xml` `BrowserUISettings` `Server` entries)
   carry `readOnly: true` and `ADMIN` visibility; datasource, proxy, and
-  delivery-server usernames/passwords, object store login id/password, TLS
+  delivery-server usernames/passwords, object store login id/password,
+  repository `UID`/`PWD`, TLS
   keystore/truststore/key-manager and Tomcat `keystorePass` passphrases, the
   Jetty and Tomcat shutdown secrets, password-named XML keys/attributes, and
   credential-bearing values are masked, and JDBC and connection URLs are
   credential-free host summaries.
-- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml>`
+- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml|rxrepository.properties|startupProcessManager.properties>`
   — **redacted JSON download** of the filtered catalog as
   `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>", "entries": [...] }`
   for auditing/environment diffing (#9068). Same Admin-or-Designer RBAC, visibility filtering,
@@ -735,7 +785,7 @@ REST (secrets masked in every response):
   **Admin only**. Invalid values return 400 with nothing written; unknown
   keys return 404; **read-only keys (`log4j2.xml`/`perc-datasources`, #9122;
   `perc-ds.*`/`installation.properties`/`perc-ssl.xml`/`start.d` ini keys,
-  #9236; outbound files, #9237; `audit-log.properties`/`perc-auditlog.conf`/`rxlogger.properties`/`objectstore.properties`/`authtypes.properties` and read-only `config.xml` section keys, #9270; DTS `perc-catalina.properties`/`perc-security.properties`/`*-log4j2.xml`/`catalina.properties`/`context.xml`/`server.xml`/`log4j2-tomcat.xml` keys, #9271) return 405** with nothing written. For secret keys, `""` or `"********"`
+  #9236; outbound files, #9237; `audit-log.properties`/`perc-auditlog.conf`/`rxlogger.properties`/`objectstore.properties`/`authtypes.properties` and read-only `config.xml` section keys, #9270; DTS `perc-catalina.properties`/`perc-security.properties`/`*-log4j2.xml`/`catalina.properties`/`context.xml`/`server.xml`/`log4j2-tomcat.xml` keys, #9271; `rxrepository.properties`/`startupProcessManager.properties` and `BrowserUISettings` keys, #9314) return 405** with nothing written. For secret keys, `""` or `"********"`
   keeps the stored secret. The response entry carries `pendingRestart: true`
   for restart-required keys, plus durable `changedBy`, `changedAt`, and
   `restartRequiredSince` metadata (#9189) that survives restarts until the edited node

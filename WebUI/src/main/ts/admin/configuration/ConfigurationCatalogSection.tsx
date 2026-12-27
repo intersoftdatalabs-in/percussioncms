@@ -138,7 +138,8 @@ function visibilityLabel(visibility: string | undefined): string {
  * #9270: audit-log.properties, perc-auditlog.conf, rxlogger.properties,
  * objectstore.properties and authtypes.properties; #9271: DTS perc-catalina,
  * perc-security, per-service *-log4j2, and Tomcat 11 catalina.properties,
- * context.xml, server.xml, and log4j2-tomcat.xml).
+ * context.xml, server.xml, and log4j2-tomcat.xml; #9314: rxrepository.properties and
+ * startupProcessManager.properties).
  */
 const SOURCE_FILES = [
   "server.properties",
@@ -175,6 +176,8 @@ const SOURCE_FILES = [
   "context.xml",
   "server.xml",
   "log4j2-tomcat.xml",
+  "rxrepository.properties",
+  "startupProcessManager.properties",
 ] as const;
 
 const inputStyle: React.CSSProperties = {

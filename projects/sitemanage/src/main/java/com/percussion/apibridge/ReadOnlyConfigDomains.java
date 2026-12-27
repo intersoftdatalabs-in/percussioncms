@@ -102,6 +102,13 @@ import org.w3c.dom.NodeList;
  * degrade gracefully (no DTS entries, no errors). All path resolution uses {@link Path} joins
  * (Windows/Linux/macOS safe).
  *
+ * <p>The repository/startup domains (#9314, Slice of #9029) extend the same discovery to {@code
+ * Default/rxrepository.properties} (category {@code Datasources}: {@code PWD}/{@code UID} masked,
+ * {@code DB_SERVER} stored only as its credential-free {@link #sanitizeConnectionValue(String)}
+ * summary), {@code startupProcessManager.properties} (category {@code Diagnostics}), and the
+ * {@code config.xml} {@code <BrowserUISettings>} attributes ({@code ContentActions/@uiType},
+ * {@code SearchSettings/@useCurrentCommunity}).
+ *
  * <p>Missing files yield an empty discovery (the static Server/JVM catalog is unaffected), so
  * unit/embedded contexts without a deployed logging/datasource layout simply show no read-only
  * domain entries. All path resolution uses {@link Path} joins (Windows/Linux/macOS safe).
@@ -147,6 +154,10 @@ final class ReadOnlyConfigDomains {
           "metadata-log4j2.xml",
           "polls-log4j2.xml");
 
+  static final String SOURCE_RXREPOSITORY_PROPERTIES = "rxrepository.properties";
+  static final String SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES =
+      "startupProcessManager.properties";
+
   static final String CATEGORY_LOGGING = "Logging";
   static final String CATEGORY_DATASOURCES = "Datasources";
   static final String CATEGORY_HTTP_TLS = "HTTP/TLS";
@@ -160,6 +171,7 @@ final class ReadOnlyConfigDomains {
   static final String CATEGORY_SECURITY = "Security";
   static final String CATEGORY_SEARCH = "Search";
   static final String CATEGORY_TOMCAT = "Tomcat";
+  static final String CATEGORY_DIAGNOSTICS = "Diagnostics";
 
   /** Object store keys whose values are credentials even though their names lack a marker. */
   private static final Set<String> OBJECTSTORE_SECRET_KEYS = Set.of("loginId", "loginPw");
@@ -1718,7 +1730,16 @@ final class ReadOnlyConfigDomains {
           Map.entry("databaseName", "Object store database name"),
           Map.entry("loginId", "Object store login id"),
           Map.entry("loginPw", "Object store login password"),
-          Map.entry("objectDirectory", "Object store directory"));
+          Map.entry("objectDirectory", "Object store directory"),
+          Map.entry("UID", "Repository login id"),
+          Map.entry("PWD", "Repository password"),
+          Map.entry("DB_SERVER", "Repository database server"),
+          Map.entry("DB_SCHEMA", "Repository database schema"),
+          Map.entry("DB_BACKEND", "Repository database backend"),
+          Map.entry("DSCONFIG_NAME", "Repository datasource config name"),
+          Map.entry("DB_DRIVER_NAME", "Repository driver name"),
+          Map.entry("DB_DRIVER_CLASS_NAME", "Repository JDBC driver class"),
+          Map.entry("DB_NAME", "Repository database name"));
 
   /**
    * Resolved {@code system/config} operational files plus {@code config.xml} (any component may
@@ -1730,7 +1751,9 @@ final class ReadOnlyConfigDomains {
       Path rxloggerProperties,
       Path objectstoreProperties,
       Path authtypesProperties,
-      Path configXml) {
+      Path configXml,
+      Path rxrepositoryProperties,
+      Path startupProcessManagerProperties) {
 
     static SystemConfigFiles of(
         Path auditLogProperties,
@@ -1739,20 +1762,46 @@ final class ReadOnlyConfigDomains {
         Path objectstoreProperties,
         Path authtypesProperties,
         Path configXml) {
+      return of(
+          auditLogProperties,
+          percAuditlogConf,
+          rxloggerProperties,
+          objectstoreProperties,
+          authtypesProperties,
+          configXml,
+          null,
+          null);
+    }
+
+    static SystemConfigFiles of(
+        Path auditLogProperties,
+        Path percAuditlogConf,
+        Path rxloggerProperties,
+        Path objectstoreProperties,
+        Path authtypesProperties,
+        Path configXml,
+        Path rxrepositoryProperties,
+        Path startupProcessManagerProperties) {
       return new SystemConfigFiles(
           auditLogProperties,
           percAuditlogConf,
           rxloggerProperties,
           objectstoreProperties,
           authtypesProperties,
-          configXml);
+          configXml,
+          rxrepositoryProperties,
+          startupProcessManagerProperties);
     }
 
     static SystemConfigFiles none() {
-      return of(null, null, null, null, null, null);
+      return of(null, null, null, null, null, null, null, null);
     }
 
-    /** Resolve the six files under one {@code rxconfig/Server} directory (portable Path joins). */
+    /**
+     * Resolve the files under one {@code rxconfig/Server} directory (portable Path joins);
+     * {@code rxrepository.properties} resolves under the {@code Default} subdirectory ({@code
+     * system/config/Default/rxrepository.properties} in the source layout, #9314).
+     */
     static SystemConfigFiles under(Path rxConfigDir) {
       return of(
           rxConfigDir.resolve(SOURCE_AUDIT_LOG_PROPERTIES),
@@ -1760,7 +1809,9 @@ final class ReadOnlyConfigDomains {
           rxConfigDir.resolve(SOURCE_RXLOGGER_PROPERTIES),
           rxConfigDir.resolve(SOURCE_OBJECTSTORE_PROPERTIES),
           rxConfigDir.resolve(SOURCE_AUTHTYPES_PROPERTIES),
-          rxConfigDir.resolve(ConfigurationCatalog.SOURCE_CONFIG_XML));
+          rxConfigDir.resolve(ConfigurationCatalog.SOURCE_CONFIG_XML),
+          rxConfigDir.resolve("Default").resolve(SOURCE_RXREPOSITORY_PROPERTIES),
+          rxConfigDir.resolve(SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES));
     }
   }
 
@@ -1846,6 +1897,19 @@ final class ReadOnlyConfigDomains {
     if (isRegular(files.configXml())) {
       parseSystemConfigXml(files.configXml(), acc);
     }
+    if (isRegular(files.rxrepositoryProperties())) {
+      addRxRepositoryProperties(files.rxrepositoryProperties(), acc);
+    }
+    if (isRegular(files.startupProcessManagerProperties())) {
+      addSystemPropertiesFile(
+          files.startupProcessManagerProperties(),
+          SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES,
+          CATEGORY_DIAGNOSTICS,
+          "startupProcessManager",
+          "Startup process",
+          null,
+          acc);
+    }
   }
 
   /** Production {@code system/config} resolution: deployed config dir, then layout candidates. */
@@ -1856,7 +1920,44 @@ final class ReadOnlyConfigDomains {
         firstExistingFile(systemConfigCandidates(SOURCE_RXLOGGER_PROPERTIES)),
         firstExistingFile(objectStoreCandidates()),
         firstExistingFile(systemConfigCandidates(SOURCE_AUTHTYPES_PROPERTIES)),
-        firstExistingFile(systemConfigCandidates(ConfigurationCatalog.SOURCE_CONFIG_XML)));
+        firstExistingFile(systemConfigCandidates(ConfigurationCatalog.SOURCE_CONFIG_XML)),
+        firstExistingFile(rxRepositoryCandidates()),
+        firstExistingFile(
+            systemConfigCandidates(SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES)));
+  }
+
+  /**
+   * Candidates for {@code rxrepository.properties} (#9314): the {@code Default} layout named by
+   * the issue ({@code rxconfig/Server/Default/} deployed, {@code system/config/Default/} in the
+   * source tree), then the live installer-generated {@code rxconfig/Installer/rxrepository.properties}
+   * that upgrade/doctor tooling reads. Each segment is resolved separately (portable Path joins).
+   */
+  private static List<Path> rxRepositoryCandidates() {
+    List<Path> candidates = new ArrayList<>();
+    try {
+      candidates.add(
+          Path.of(PSServer.getRxConfigDir())
+              .resolve("Default")
+              .resolve(SOURCE_RXREPOSITORY_PROPERTIES));
+    } catch (RuntimeException e) {
+      log.debug(
+          "Unable to resolve rxconfig dir for rxrepository discovery: {}", e.getMessage());
+    }
+    for (Path base : baseCandidates()) {
+      candidates.add(
+          base.resolve("rxconfig")
+              .resolve("Server")
+              .resolve("Default")
+              .resolve(SOURCE_RXREPOSITORY_PROPERTIES));
+      candidates.add(
+          base.resolve("system")
+              .resolve("config")
+              .resolve("Default")
+              .resolve(SOURCE_RXREPOSITORY_PROPERTIES));
+      candidates.add(
+          base.resolve("rxconfig").resolve("Installer").resolve(SOURCE_RXREPOSITORY_PROPERTIES));
+    }
+    return candidates;
   }
 
   /**
@@ -1987,6 +2088,53 @@ final class ReadOnlyConfigDomains {
         value);
   }
 
+  /**
+   * Map {@code Default/rxrepository.properties} ({@code UID}/{@code PWD}/{@code DB_SERVER}/…)
+   * onto read-only Admin entries in the {@code Datasources} category (#9314). {@code PWD} (and
+   * the {@code UID} login id) are always secret/masked; {@code DB_SERVER} is stored only as its
+   * credential-free {@link #sanitizeConnectionValue(String)} summary (JDBC URLs go through
+   * {@link #summarizeJdbcUrl(String)}, connection properties and userinfo never survive), so it
+   * stays visible in sanitized form like the CMS Jetty {@code server} field. Every other value
+   * is stored raw, so a credential-bearing value masks the entry.
+   */
+  private static void addRxRepositoryProperties(Path path, Accumulator acc) {
+    Map<String, String> values = parseOrderedProperties(path);
+    for (Map.Entry<String, String> entry : values.entrySet()) {
+      String rawKey = entry.getKey();
+      String rawValue = entry.getValue() == null ? "" : entry.getValue();
+      boolean serverField = "DB_SERVER".equalsIgnoreCase(rawKey);
+      String value = serverField ? sanitizeConnectionValue(rawValue) : rawValue;
+      // Fail closed for DB_SERVER: if the sanitized summary still looks credential-bearing
+      // (e.g. a userinfo password that trips the shared sanitizer's parameter-list guard), the
+      // entry masks entirely instead of showing a partially redacted connection string.
+      boolean secret =
+          "PWD".equalsIgnoreCase(rawKey)
+              || "UID".equalsIgnoreCase(rawKey)
+              || (!serverField && looksSecretKey("rxrepository." + rawKey))
+              || (serverField
+                  ? valueLooksCredentialBearing(value)
+                  : valueLooksCredentialBearing(rawValue));
+      acc.add(
+          readOnlyDef(
+              "rxrepository." + rawKey,
+              SYSTEM_DISPLAY_NAMES.getOrDefault(rawKey, "Repository " + rawKey),
+              "Setting '"
+                  + rawKey
+                  + "' from "
+                  + SOURCE_RXREPOSITORY_PROPERTIES
+                  + " (read-only; edit "
+                  + SOURCE_RXREPOSITORY_PROPERTIES
+                  + " and restart to change).",
+              CATEGORY_DATASOURCES,
+              SOURCE_RXREPOSITORY_PROPERTIES,
+              dataTypeFor(value),
+              secret,
+              true,
+              ConfigurationCatalog.VISIBILITY_ADMIN),
+          value);
+    }
+  }
+
   private static String systemDisplayName(String keyPrefix, String rawKey, String label) {
     if ("rxlogger".equals(keyPrefix)) {
       return rxloggerDisplayName(rawKey);
@@ -2039,6 +2187,7 @@ final class ReadOnlyConfigDomains {
     addConfigXmlJdbcDriverConfigs(doc, acc);
     addConfigXmlSecurityProviders(doc, acc);
     addConfigXmlSearchResultExits(doc, acc);
+    addConfigXmlBrowserUiSettings(doc, acc);
   }
 
   private static void addConfigXmlAclEntries(Document doc, Accumulator acc) {
@@ -2236,6 +2385,35 @@ final class ReadOnlyConfigDomains {
           "Search result processing exit " + position + " (set " + setToken + ")",
           name,
           CATEGORY_SEARCH);
+    }
+  }
+
+  /**
+   * Surface the {@code <BrowserUISettings>} attributes (#9314: {@code ContentActions/@uiType},
+   * {@code SearchSettings/@useCurrentCommunity}) as read-only Admin {@code Server} entries.
+   * Child elements without attributes contribute no rows; credential-looking attribute names or
+   * values mask through {@link #addConfigXmlReadOnlyValue} like every other config.xml section.
+   */
+  private static void addConfigXmlBrowserUiSettings(Document doc, Accumulator acc) {
+    NodeList settings = doc.getElementsByTagName("BrowserUISettings");
+    for (int i = 0; i < settings.getLength(); i++) {
+      if (!(settings.item(i) instanceof Element browserUi)) {
+        continue;
+      }
+      for (Node node = browserUi.getFirstChild(); node != null; node = node.getNextSibling()) {
+        if (!(node instanceof Element child)) {
+          continue;
+        }
+        String tag = child.getTagName();
+        for (String attribute : sortedAttributeNames(child)) {
+          addConfigXmlReadOnlyValue(
+              acc,
+              "browserUiSettings." + keyToken(tag, tag) + "." + keyToken(attribute, attribute),
+              "Browser UI setting " + tag + " " + attribute,
+              child.getAttribute(attribute),
+              "Server");
+        }
+      }
     }
   }
 
