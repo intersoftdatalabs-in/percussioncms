@@ -496,35 +496,41 @@ public class ScimBulkResource {
       return resolved;
     }
     if (value instanceof Map<?, ?> map) {
-      Map<Object, Object> copy = new LinkedHashMap<>(map);
-      Object refValue = copy.get("value");
-      if (refValue instanceof String text) {
-        String resolved = resolvedIdOf(text, expectedType, createdByBulkId);
-        if (resolved != null) {
-          copy.put("value", resolved);
-        }
-      }
-      Object display = copy.get("display");
-      if (display instanceof String text) {
-        String displayBulkId = bulkIdOf(text);
-        if (displayBulkId != null) {
-          copy.put("display", resolveBulkId(displayBulkId, expectedType, createdByBulkId));
-        }
-      }
-      Object refEntry = copy.get("$ref");
-      if (refEntry instanceof String text) {
-        ResolvedRefValue resolvedRef = resolveRefString(text, expectedType, createdByBulkId);
-        if (resolvedRef != null) {
-          copy.put("$ref", resolvedRef.value());
-          Object currentValue = copy.get("value");
-          if (!(currentValue instanceof String current) || current.isBlank()) {
-            copy.put("value", resolvedRef.id());
-          }
-        }
-      }
-      return copy;
+      return resolveRefMapValue(map, expectedType, createdByBulkId);
     }
     return value;
+  }
+
+  /** Resolves the {@code value}/{@code display}/{@code $ref} entries of one PATCH ref map. */
+  private static Map<Object, Object> resolveRefMapValue(
+      Map<?, ?> map, String expectedType, Map<String, CreatedRef> createdByBulkId) {
+    Map<Object, Object> copy = new LinkedHashMap<>(map);
+    Object refValue = copy.get("value");
+    if (refValue instanceof String text) {
+      String resolved = resolvedIdOf(text, expectedType, createdByBulkId);
+      if (resolved != null) {
+        copy.put("value", resolved);
+      }
+    }
+    Object display = copy.get("display");
+    if (display instanceof String text) {
+      String displayBulkId = bulkIdOf(text);
+      if (displayBulkId != null) {
+        copy.put("display", resolveBulkId(displayBulkId, expectedType, createdByBulkId));
+      }
+    }
+    Object refEntry = copy.get("$ref");
+    if (refEntry instanceof String text) {
+      ResolvedRefValue resolvedRef = resolveRefString(text, expectedType, createdByBulkId);
+      if (resolvedRef != null) {
+        copy.put("$ref", resolvedRef.value());
+        Object currentValue = copy.get("value");
+        if (!(currentValue instanceof String current) || current.isBlank()) {
+          copy.put("value", resolvedRef.id());
+        }
+      }
+    }
+    return copy;
   }
 
   /**
