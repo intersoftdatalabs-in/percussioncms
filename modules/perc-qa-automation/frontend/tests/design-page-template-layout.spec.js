@@ -1195,12 +1195,15 @@ test.describe("Design page template layout editor (#8395)", () => {
         path: `/pagemanagement/template/${templateId}`,
       });
       ensureOk(fullWidthRes, "load template after full-width save");
+      // The template endpoint answers JSON with escaped quotes (or XML
+      // entities on other paths); normalize both before matching markup.
       const decodedXml = fullWidthRes.text
         .replace(/&lt;/g, "<")
         .replace(/&gt;/g, ">")
         .replace(/&quot;/g, '"')
         .replace(/&apos;/g, "'")
-        .replace(/&amp;/g, "&");
+        .replace(/&amp;/g, "&")
+        .replace(/\\"/g, '"');
       expect(decodedXml).toMatch(/<div[^>]*style="[^"]*width:\s*100%/);
       await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
       await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
