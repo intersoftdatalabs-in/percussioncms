@@ -175,7 +175,12 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
               "Backup time",
               Map.ofEntries(
                   Map.entry("tr", "Yedekleme zamanı"),
-                  Map.entry("uk", "Час резервного копіювання"))));
+                  Map.entry("uk", "Час резервного копіювання"))),
+          // #9261: "Configured (masked)" labels a masked secret value, so hi must use the
+          // shipped data-concealment vocabulary (छिपा हुआ), not the face-covering-person sense.
+          Map.entry(
+              "Configured (masked)",
+              Map.ofEntries(Map.entry("hi", "विन्यस्त (छिपा हुआ)"))));
 
   @Test
   public void adminConfigCatalogKeys_haveExpectedCount() throws Exception {
