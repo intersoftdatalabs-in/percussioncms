@@ -124,6 +124,103 @@ export function movePageRegionWidget(
 }
 
 /**
+ * Move one widget to an absolute position inside its region (#9323).
+ * Drag-and-drop reorder drops the dragged widget on a target row, so
+ * {@code toIndex} is the final index the widget occupies. Locked regions,
+ * locked source/target widgets, unknown regions, same-index moves, and
+ * out-of-range/non-integer indices return the input array unchanged (same
+ * reference), mirroring {@link movePageRegionWidget}.
+ */
+export function reorderPageRegionWidget(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  fromIndex: number,
+  toIndex: number,
+): PageRegionWire[] {
+  const region = regions.find((row) => row.name === regionName);
+  if (region == null || isPageRegionLocked(region)) {
+    return regions as PageRegionWire[];
+  }
+  if (
+    !Number.isInteger(fromIndex) ||
+    !Number.isInteger(toIndex) ||
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= region.widgets.length ||
+    toIndex >= region.widgets.length
+  ) {
+    return regions as PageRegionWire[];
+  }
+  const widget = region.widgets[fromIndex];
+  const target = region.widgets[toIndex];
+  if (
+    widget == null ||
+    target == null ||
+    isPageWidgetLocked(region, widget) ||
+    isPageWidgetLocked(region, target)
+  ) {
+    return regions as PageRegionWire[];
+  }
+  const widgets = region.widgets.slice();
+  widgets.splice(fromIndex, 1);
+  widgets.splice(toIndex, 0, widget);
+  return withRegionWidgets(regions, regionName, widgets);
+}
+
+/** MIME type carrying the JSON page-region widget reorder drag payload (#9323). */
+export const PAGE_REGION_WIDGET_DRAG_MIME =
+  "application/x-perc-page-region-widget";
+
+/** Drag payload for reordering a widget row inside a page region (#9323). */
+export interface PageRegionWidgetDragPayload {
+  regionName: string;
+  widgetIndex: number;
+}
+
+/** Serializes a widget reorder drag payload for {@code DataTransfer.setData}. */
+export function serializePageRegionWidgetDrag(
+  payload: PageRegionWidgetDragPayload,
+): string {
+  return JSON.stringify(payload);
+}
+
+/**
+ * Parses a dropped widget reorder payload fail-closed: malformed JSON, a
+ * non-object shape, a blank region name, or an invalid index yields
+ * {@code null} so a foreign drag can never reorder a region.
+ */
+export function parsePageRegionWidgetDrag(
+  text: string | null | undefined,
+): PageRegionWidgetDragPayload | null {
+  if (!text || !String(text).trim()) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(String(text));
+  } catch {
+    return null;
+  }
+  if (parsed == null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+  const record = parsed as Record<string, unknown>;
+  const regionName =
+    typeof record.regionName === "string" ? record.regionName.trim() : "";
+  const widgetIndex = record.widgetIndex;
+  if (
+    !regionName ||
+    typeof widgetIndex !== "number" ||
+    !Number.isInteger(widgetIndex) ||
+    widgetIndex < 0
+  ) {
+    return null;
+  }
+  return { regionName, widgetIndex };
+}
+
+/**
  * Remove one widget from an unlocked region. Locked input (region,
  * widget, unknown region, bad index) returns the input unchanged.
  */

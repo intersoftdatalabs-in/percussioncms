@@ -266,6 +266,26 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  border-radius: 4px;
+}
+
+.overrideWidgetRow[draggable="true"] {
+  cursor: grab;
+}
+
+.overrideDragHandle {
+  color: #94a3b8;
+  cursor: grab;
+  user-select: none;
+}
+
+.overrideWidgetRow[data-dragging="true"] {
+  opacity: 0.55;
+}
+
+.overrideWidgetRow[data-drop-target="true"] {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
 }
 
 .assetUsageDrawer {

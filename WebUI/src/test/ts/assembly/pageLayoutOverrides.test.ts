@@ -30,7 +30,10 @@ import {
   pageRegionsForStylePreview,
   pageStyleDirty,
   placeSharedAssetWidget,
+  reorderPageRegionWidget,
+  parsePageRegionWidgetDrag,
   removePageRegionWidget,
+  serializePageRegionWidgetDrag,
   uniquePageWidgetName,
   widgetAssetScope,
 } from "../../../main/ts/assembly/pageLayoutOverrides";
@@ -92,6 +95,79 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
     expect(movePageRegionWidget(base, "Main", 0, "up")).toBe(base);
     expect(movePageRegionWidget(base, "Main", 2, "down")).toBe(base);
     expect(movePageRegionWidget(base, "Missing", 0, "down")).toBe(base);
+  });
+
+  it("reorders widgets by drag target index in unlocked regions and no-ops at bounds (#9323)", () => {
+    const base = regions();
+    // Drop index 0 on index 1: Hero takes final index 1.
+    const down = reorderPageRegionWidget(base, "Main", 0, 1);
+    expect(down[1]!.widgets.map((w) => w.name)).toEqual([
+      "Text",
+      "Hero",
+      "Promo",
+    ]);
+    // Drop index 0 on index 2 in an all-editable region: Hero takes final index 2.
+    const editable = regions();
+    editable[1]!.widgets[2] = { ...editable[1]!.widgets[2]!, editable: true };
+    const end = reorderPageRegionWidget(editable, "Main", 0, 2);
+    expect(end[1]!.widgets.map((w) => w.name)).toEqual([
+      "Text",
+      "Promo",
+      "Hero",
+    ]);
+    // Drop index 1 on index 0: Text moves to the top.
+    const up = reorderPageRegionWidget(base, "Main", 1, 0);
+    expect(up[1]!.widgets.map((w) => w.name)).toEqual([
+      "Text",
+      "Hero",
+      "Promo",
+    ]);
+    // Original untouched (immutable update) and locked region shares identity.
+    expect(base[1]!.widgets.map((w) => w.name)).toEqual([
+      "Hero",
+      "Text",
+      "Promo",
+    ]);
+    expect(down[0]).toBe(base[0]);
+    // Same index, out-of-range, non-integer, unknown region no-op by reference.
+    expect(reorderPageRegionWidget(base, "Main", 0, 0)).toBe(base);
+    expect(reorderPageRegionWidget(base, "Main", 0, 3)).toBe(base);
+    expect(reorderPageRegionWidget(base, "Main", -1, 1)).toBe(base);
+    expect(reorderPageRegionWidget(base, "Main", 0.5, 1)).toBe(base);
+    expect(reorderPageRegionWidget(base, "Main", 0, 1.5)).toBe(base);
+    expect(reorderPageRegionWidget(base, "Missing", 0, 1)).toBe(base);
+  });
+
+  it("refuses drag reorder in locked regions and for locked source/target widgets (#9323)", () => {
+    const base = regions();
+    expect(reorderPageRegionWidget(base, "Header", 0, 0)).toBe(base);
+    expect(reorderPageRegionWidget(base, "Header", 0, 1)).toBe(base);
+    expect(reorderPageRegionWidget(base, "Main", 2, 0)).toBe(base);
+    expect(reorderPageRegionWidget(base, "Main", 0, 2)).toBe(base);
+    expect(reorderPageRegionWidget(base, "Main", 1, 2)).toBe(base);
+  });
+
+  it("serializes/parses widget reorder drag payloads fail-closed (#9323)", () => {
+    const payload = { regionName: "Main", widgetIndex: 2 };
+    expect(
+      parsePageRegionWidgetDrag(serializePageRegionWidgetDrag(payload)),
+    ).toEqual(payload);
+    expect(parsePageRegionWidgetDrag("")).toBeNull();
+    expect(parsePageRegionWidgetDrag(null)).toBeNull();
+    expect(parsePageRegionWidgetDrag("not-json{")).toBeNull();
+    expect(parsePageRegionWidgetDrag("[]")).toBeNull();
+    expect(
+      parsePageRegionWidgetDrag(JSON.stringify({ regionName: " ", widgetIndex: 0 })),
+    ).toBeNull();
+    expect(
+      parsePageRegionWidgetDrag(JSON.stringify({ regionName: "Main", widgetIndex: -1 })),
+    ).toBeNull();
+    expect(
+      parsePageRegionWidgetDrag(JSON.stringify({ regionName: "Main", widgetIndex: 1.5 })),
+    ).toBeNull();
+    expect(
+      parsePageRegionWidgetDrag(JSON.stringify({ regionName: "Main", widgetIndex: "1" })),
+    ).toBeNull();
   });
 
   it("refuses move/remove/add in locked regions and for locked widgets", () => {

@@ -61,6 +61,10 @@
  * Approve/Reject bar and comment confirm, and the incremental-queue
  * approve/unapprove/remove dialogs, all preserving unsaved edits.</p>
  *
+ * <p>#9323 adds accessible drag-and-drop widget reorder in Layout mode
+ * (drop indicator, layout undo/redo history, shared-asset drop
+ * coexistence, and locked-region guards).</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -1600,6 +1604,227 @@ test.describe("assembly host editor modes and unified session", () => {
         fullPage: true,
       });
 
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "Layout mode drag-reorders widgets within unlocked regions into undo history, keeps shared-asset drops, and rejects locked reorder (#9323)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      const { pagePuts } = await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-overlay-field-displaytitle"]'),
+      ).toBeVisible({ timeout: 15_000 });
+
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-page-regions"]'),
+      ).toBeVisible();
+
+      // Accessible affordances: editable rows are draggable drop targets with
+      // a hint; locked rows stay inert; keyboard move buttons keep names.
+      const heroRow = page.locator('[data-testid="assembly-region-widget-Main-0"]');
+      const textRow = page.locator('[data-testid="assembly-region-widget-Main-1"]');
+      const lockedRow = page.locator(
+        '[data-testid="assembly-region-widget-Header-0"]',
+      );
+      await expect(heroRow).toHaveAttribute("data-draggable", "true");
+      await expect(heroRow).toHaveAttribute("draggable", "true");
+      await expect(
+        page.locator('[data-testid="assembly-region-drag-hint-Main"]'),
+      ).toHaveText("Drag to reorder");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-drag-handle-Main-0"]'),
+      ).toBeVisible();
+      await expect(lockedRow).not.toHaveAttribute("data-draggable", "true");
+      await expect(
+        page.locator('[data-testid="assembly-region-drag-hint-Header"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: "Move up Hero" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Move down Text" }),
+      ).toBeVisible();
+
+      // Drag Hero onto Text: visible drop indicator, reordered working copy,
+      // and no server write until Save.
+      await page.evaluate(() => {
+        const source = document.querySelector(
+          '[data-testid="assembly-region-widget-Main-0"]',
+        );
+        const target = document.querySelector(
+          '[data-testid="assembly-region-widget-Main-1"]',
+        );
+        const transfer = new DataTransfer();
+        window.__perc9323Transfer = transfer;
+        source.dispatchEvent(
+          new DragEvent("dragstart", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+        target.dispatchEvent(
+          new DragEvent("dragover", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+      });
+      await expect(heroRow).toHaveAttribute("data-dragging", "true");
+      await expect(textRow).toHaveAttribute("data-drop-target", "true");
+      await page.evaluate(() => {
+        const target = document.querySelector(
+          '[data-testid="assembly-region-widget-Main-1"]',
+        );
+        target.dispatchEvent(
+          new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: window.__perc9323Transfer,
+          }),
+        );
+        delete window.__perc9323Transfer;
+      });
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Text");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-1"]'),
+      ).toContainText("Hero");
+      await expect(textRow).not.toHaveAttribute("data-drop-target", "true");
+      await expect(heroRow).not.toHaveAttribute("data-dragging", "true");
+      expect(pagePuts).toHaveLength(0);
+
+      // Drag reorder joins the bounded layout history: Undo restores the
+      // previous order, Redo reapplies the dropped order.
+      const undo = page.locator('[data-testid="assembly-layout-override-undo"]');
+      const redo = page.locator('[data-testid="assembly-layout-override-redo"]');
+      await expect(undo).toBeEnabled();
+      await expect(redo).toBeDisabled();
+      await undo.click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Hero");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-1"]'),
+      ).toContainText("Text");
+      await expect(redo).toBeEnabled();
+      await redo.click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Text");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-1"]'),
+      ).toContainText("Hero");
+
+      // Locked regions reject drag reorder: dropping onto the locked Header
+      // row leaves both regions unchanged.
+      await page.evaluate(() => {
+        const source = document.querySelector(
+          '[data-testid="assembly-region-widget-Main-0"]',
+        );
+        const target = document.querySelector(
+          '[data-testid="assembly-region-widget-Header-0"]',
+        );
+        const transfer = new DataTransfer();
+        source.dispatchEvent(
+          new DragEvent("dragstart", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+        target.dispatchEvent(
+          new DragEvent("dragover", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+        target.dispatchEvent(
+          new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+        source.dispatchEvent(
+          new DragEvent("dragend", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+      });
+      await expect(lockedRow).not.toHaveAttribute("data-drop-target", "true");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Text");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Header-0"]'),
+      ).toContainText("Nav");
+
+      // Shared-asset drops onto the unlocked region still work alongside
+      // widget drag reorder (no MIME/handler conflict).
+      await page.evaluate(() => {
+        const region = document.querySelector(
+          '[data-testid="assembly-region-Main"]',
+        );
+        const payload = JSON.stringify({
+          assetId: "99-101-5",
+          assetPath: "Assets/SiteA/hero.jpg",
+          name: "hero.jpg",
+          type: "percImageAsset",
+        });
+        const transfer = new DataTransfer();
+        transfer.setData("application/x-perc-shared-asset", payload);
+        region.dispatchEvent(
+          new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+      });
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-2"]'),
+      ).toContainText("hero.jpg", { timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-asset-scope-Main-2"]'),
+      ).toContainText(/Shared asset/i);
+
+      // Saving persists the drag-reordered order plus the placed shared asset.
+      await page.locator('[data-testid="assembly-layout-override-save"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText(/saved/i, { timeout: 10_000 });
+      const saved = unwrapOverridesPut(pagePuts[pagePuts.length - 1]);
+      const mainRegion = saved.body.find((r) => r.name === "Main");
+      expect(mainRegion.widgets.map((w) => w.name)).toEqual([
+        "Text",
+        "Hero",
+        "hero.jpg",
+      ]);
+
+      // C5 Live Proof (#9323): committed copy under
+      // docs/ai-generated/proofs/issue-9323-widget-drag-reorder.png
+      await page.screenshot({
+        path: "test-results/live-proof-9323-widget-drag-reorder.png",
+        fullPage: true,
+      });
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
       assertQuietConsole(consoleErrors);
     },
   );

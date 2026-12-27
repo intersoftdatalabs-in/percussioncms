@@ -28,7 +28,7 @@
  * the author saves — the parent Page Template is never touched.</p>
  */
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import type { LayoutWidgetOption } from "../api/design/types";
 import type {
   PageRegionWire,
@@ -47,6 +47,9 @@ import { ASSEMBLY_MSG } from "./messages";
 import {
   isPageRegionLocked,
   isPageWidgetLocked,
+  PAGE_REGION_WIDGET_DRAG_MIME,
+  parsePageRegionWidgetDrag,
+  serializePageRegionWidgetDrag,
   widgetAssetScope,
 } from "./pageLayoutOverrides";
 import { WidgetAssetBinaryControl } from "./WidgetAssetBinaryControl";
@@ -66,6 +69,14 @@ export interface PageRegionOverridesPanelProps {
   notice: string | null;
   noticeRole: "status" | "alert";
   onMove: (regionName: string, widgetIndex: number, direction: "up" | "down") => void;
+  /**
+   * Drag-and-drop widget reorder inside an unlocked region (#9323).
+   * Optional so panel-only callers/tests render no draggable rows;
+   * AssemblyHost wires it to {@code reorderPageRegionWidget} so drops join
+   * the bounded Layout override undo/redo history. Keyboard Up/Down move
+   * buttons remain the accessible keyboard equivalent either way.
+   */
+  onReorder?: (regionName: string, fromIndex: number, toIndex: number) => void;
   onRemove: (regionName: string, widgetIndex: number) => void;
   onAdd: (regionName: string, option: LayoutWidgetOption) => void;
   onSave: () => void;
@@ -149,6 +160,11 @@ function widgetAssetName(widget: PageWidgetWire): string {
 
 type UsageDrawerState = WidgetAssetUsageWire | "loading" | "error";
 
+interface WidgetDragPosition {
+  regionName: string;
+  index: number;
+}
+
 export function PageRegionOverridesPanel({
   regions,
   widgetOptions,
@@ -157,6 +173,7 @@ export function PageRegionOverridesPanel({
   notice,
   noticeRole,
   onMove,
+  onReorder,
   onRemove,
   onAdd,
   onSave,
@@ -184,6 +201,66 @@ export function PageRegionOverridesPanel({
   const [promoteName, setPromoteName] = useState("");
   const [promoteFolder, setPromoteFolder] = useState("");
   const [usageByKey, setUsageByKey] = useState<Record<string, UsageDrawerState>>({});
+  /** Widget drag reorder state (#9323): source + hovered drop target. */
+  const [draggingWidget, setDraggingWidget] = useState<WidgetDragPosition | null>(null);
+  const [dropTargetWidget, setDropTargetWidget] = useState<WidgetDragPosition | null>(null);
+  const draggingWidgetRef = useRef<WidgetDragPosition | null>(null);
+
+  const clearWidgetDrag = (): void => {
+    draggingWidgetRef.current = null;
+    setDraggingWidget(null);
+    setDropTargetWidget(null);
+  };
+
+  /**
+   * Resolve the dragged widget row for a drag event, fail-closed: shared
+   * asset drags are never interpreted as widget reorders, malformed or
+   * foreign payloads return null, and during dragover (where browsers hide
+   * getData()) the in-component drag source ref is the fallback.
+   */
+  const widgetDragSource = (event: React.DragEvent): WidgetDragPosition | null => {
+    const types = Array.from(event.dataTransfer?.types ?? []).map(String);
+    if (types.includes(SHARED_ASSET_DRAG_MIME)) {
+      return null;
+    }
+    let raw = "";
+    try {
+      raw = event.dataTransfer?.getData(PAGE_REGION_WIDGET_DRAG_MIME) ?? "";
+    } catch {
+      raw = "";
+    }
+    const parsed = parsePageRegionWidgetDrag(raw);
+    if (parsed != null) {
+      return { regionName: parsed.regionName, index: parsed.widgetIndex };
+    }
+    if (types.length > 0 && !types.includes(PAGE_REGION_WIDGET_DRAG_MIME)) {
+      return null;
+    }
+    return draggingWidgetRef.current;
+  };
+
+  const beginWidgetDrag = (
+    event: React.DragEvent<HTMLLIElement>,
+    regionName: string,
+    index: number,
+  ): void => {
+    const source: WidgetDragPosition = { regionName, index };
+    draggingWidgetRef.current = source;
+    setDraggingWidget(source);
+    setDropTargetWidget(null);
+    try {
+      event.dataTransfer.setData(
+        PAGE_REGION_WIDGET_DRAG_MIME,
+        serializePageRegionWidgetDrag({
+          regionName,
+          widgetIndex: index,
+        }),
+      );
+      event.dataTransfer.effectAllowed = "move";
+    } catch {
+      // DataTransfer is absent in some test/browser gestures; the ref keeps the source.
+    }
+  };
 
   // Accessible names are composed from the translated visible label so
   // they always contain it (WCAG 2.5.3 label-in-name, #9259): the TMX
@@ -233,6 +310,11 @@ export function PageRegionOverridesPanel({
             const selectedOption = widgetOptions.find(
               (option) => option.id === selectedOptionId,
             );
+            const dragHintId = `assembly-region-drag-hint-${region.name}`;
+            const hasDraggableWidget =
+              !locked &&
+              onReorder != null &&
+              region.widgets.some((widget) => !isPageWidgetLocked(region, widget));
             return (
               <div
                 key={region.name}
@@ -256,6 +338,15 @@ export function PageRegionOverridesPanel({
                 onDrop={
                   !locked && onDropSharedAsset
                     ? (event) => {
+                        const types = Array.from(
+                          event.dataTransfer.types ?? [],
+                        ).map(String);
+                        // Only shared-asset drags are handled here; widget
+                        // row reorders stop propagation on the row itself
+                        // (#9323), so a widget drag never places an asset.
+                        if (!types.includes(SHARED_ASSET_DRAG_MIME)) {
+                          return;
+                        }
                         event.preventDefault();
                         const payload = parseSharedAssetDrag(
                           event.dataTransfer.getData(SHARED_ASSET_DRAG_MIME),
@@ -296,12 +387,29 @@ export function PageRegionOverridesPanel({
                       {message(ASSEMBLY_MSG.ASSET_DROP_HINT)}
                     </span>
                   ) : null}
+                  {hasDraggableWidget ? (
+                    <span
+                      id={dragHintId}
+                      className={styles.srOnly}
+                      data-testid={`assembly-region-drag-hint-${region.name}`}
+                    >
+                      {message(ASSEMBLY_MSG.SLOT_DRAG_HINT)}
+                    </span>
+                  ) : null}
                 </div>
                 {region.widgets.length > 0 ? (
                   <ul className={styles.overrideWidgetList}>
                     {region.widgets.map((widget, index) => {
                       const label = widgetLabel(widget);
                       const editableWidget = !isPageWidgetLocked(region, widget);
+                      const canReorderRow =
+                        editableWidget && onReorder != null && !saving;
+                      const isDraggingRow =
+                        draggingWidget?.regionName === region.name &&
+                        draggingWidget.index === index;
+                      const isDropTargetRow =
+                        dropTargetWidget?.regionName === region.name &&
+                        dropTargetWidget.index === index;
                       const assetScope = widgetAssetScope(widget);
                       const assetKey = `${region.name}:${index}`;
                       const assetBusy = assetActionBusyKey === assetKey;
@@ -322,7 +430,91 @@ export function PageRegionOverridesPanel({
                           key={`${region.name}-${index}-${widget.id ?? widget.name ?? widget.type ?? ""}`}
                           className={styles.overrideWidgetRow}
                           data-testid={`assembly-region-widget-${region.name}-${index}`}
+                          data-draggable={canReorderRow ? "true" : undefined}
+                          data-dragging={isDraggingRow ? "true" : undefined}
+                          data-drop-target={isDropTargetRow ? "true" : undefined}
+                          draggable={canReorderRow ? true : undefined}
+                          title={
+                            canReorderRow
+                              ? message(ASSEMBLY_MSG.SLOT_DRAG_HINT)
+                              : undefined
+                          }
+                          aria-describedby={canReorderRow ? dragHintId : undefined}
+                          onDragStart={
+                            canReorderRow
+                              ? (event) =>
+                                  beginWidgetDrag(event, region.name, index)
+                              : undefined
+                          }
+                          onDragOver={
+                            canReorderRow
+                              ? (event) => {
+                                  const source = widgetDragSource(event);
+                                  if (
+                                    source == null ||
+                                    source.regionName !== region.name ||
+                                    source.index === index
+                                  ) {
+                                    return;
+                                  }
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  try {
+                                    event.dataTransfer.dropEffect = "move";
+                                  } catch {
+                                    // Drop effect is best-effort feedback only.
+                                  }
+                                  setDropTargetWidget({
+                                    regionName: region.name,
+                                    index,
+                                  });
+                                }
+                              : undefined
+                          }
+                          onDragLeave={
+                            canReorderRow
+                              ? () =>
+                                  setDropTargetWidget((current) =>
+                                    current?.regionName === region.name &&
+                                    current.index === index
+                                      ? null
+                                      : current,
+                                  )
+                              : undefined
+                          }
+                          onDrop={
+                            canReorderRow
+                              ? (event) => {
+                                  const source = widgetDragSource(event);
+                                  // Foreign drags (notably shared-asset drops)
+                                  // bubble to the region drop handler.
+                                  if (
+                                    source == null ||
+                                    source.regionName !== region.name
+                                  ) {
+                                    return;
+                                  }
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  const fromIndex = source.index;
+                                  clearWidgetDrag();
+                                  if (fromIndex !== index && fromIndex >= 0) {
+                                    onReorder?.(region.name, fromIndex, index);
+                                  }
+                                }
+                              : undefined
+                          }
+                          onDragEnd={canReorderRow ? clearWidgetDrag : undefined}
                         >
+                          {canReorderRow ? (
+                            <span
+                              className={styles.overrideDragHandle}
+                              data-testid={`assembly-region-widget-drag-handle-${region.name}-${index}`}
+                              aria-hidden="true"
+                            >
+                              ⠿
+                            </span>
+                          ) : null}
                           <span>{label}</span>
                           {assetScope != null ? (
                             <span
