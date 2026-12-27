@@ -62,10 +62,13 @@ import tools.jackson.databind.json.JsonMapper;
  * operations are not attempted.
  *
  * <p>A {@code POST} may carry a {@code bulkId}; later operations may reference the created
- * resource as {@code bulkId:{bulkId}} in the operation path ({@code /Users/bulkId:x}) or in a
- * {@code groups}/{@code members} value. References must match the created resource type and must
- * name an earlier successful {@code POST}; anything else fails that operation with {@code 400
- * invalidValue}. An operation {@code version} is passed through as the {@code If-Match}
+ * resource as {@code bulkId:{bulkId}} in the operation path ({@code /Users/bulkId:x}) or in any
+ * id-carrying data position of a {@code groups}/{@code members} reference: {@code value},
+ * {@code display}, or {@code $ref} (bare {@code bulkId:x} or the final segment of a resource URL
+ * such as {@code ../Groups/bulkId:x}); a reference carried only by {@code $ref} also populates
+ * {@code value} with the created id (#9297). References must match the created resource type and
+ * must name an earlier successful {@code POST}; anything else fails that operation with {@code
+ * 400 invalidValue}. An operation {@code version} is passed through as the {@code If-Match}
  * precondition for {@code PUT}/{@code PATCH}/{@code DELETE}.
  */
 @PSSiteManageBean(value = "restScimBulkResource")
@@ -432,9 +435,7 @@ public class ScimBulkResource {
       return;
     }
     for (ScimGroupRef ref : user.getGroups()) {
-      if (ref != null && bulkIdOf(ref.getValue()) != null) {
-        ref.setValue(resolveBulkId(bulkIdOf(ref.getValue()), "Group", createdByBulkId));
-      }
+      resolveGroupRef(ref, "Group", createdByBulkId);
     }
   }
 
@@ -443,21 +444,49 @@ public class ScimBulkResource {
       return;
     }
     for (ScimGroupRef ref : group.getMembers()) {
-      if (ref != null && bulkIdOf(ref.getValue()) != null) {
-        ref.setValue(resolveBulkId(bulkIdOf(ref.getValue()), "User", createdByBulkId));
+      resolveGroupRef(ref, "User", createdByBulkId);
+    }
+  }
+
+  /**
+   * Resolves {@code bulkId:*} references in every id-carrying position of one group/member
+   * reference (#9297): {@code value}, {@code $ref}, and the {@code display} mirror. A reference
+   * carried only by {@code $ref} also populates {@code value} with the created id, because the
+   * provisioning adaptor reads membership ids from {@code value} alone.
+   */
+  private static void resolveGroupRef(
+      ScimGroupRef ref, String expectedType, Map<String, CreatedRef> createdByBulkId) {
+    if (ref == null) {
+      return;
+    }
+    String resolvedValue = resolvedIdOf(ref.getValue(), expectedType, createdByBulkId);
+    if (resolvedValue != null) {
+      ref.setValue(resolvedValue);
+    }
+    ResolvedRefValue resolvedRef = resolveRefString(ref.getRef(), expectedType, createdByBulkId);
+    if (resolvedRef != null) {
+      ref.setRef(resolvedRef.value());
+      if (ref.getValue() == null || ref.getValue().isBlank()) {
+        ref.setValue(resolvedRef.id());
       }
+    }
+    String displayBulkId = bulkIdOf(ref.getDisplay());
+    if (displayBulkId != null) {
+      ref.setDisplay(resolveBulkId(displayBulkId, expectedType, createdByBulkId));
     }
   }
 
   /**
    * Replaces {@code bulkId:*} references in a PATCH {@code groups}/{@code members} value (a scalar,
-   * a list, or a list of {@code {"value": ...}} maps) with the created resource ids.
+   * a list, or a list of {@code {"value": ...}} maps) with the created resource ids. Map entries
+   * also resolve {@code $ref} and {@code display} positions (#9297), and a map carried only by
+   * {@code $ref} gains a {@code value} with the created id (the adaptor reads {@code value} alone).
    */
   private static Object resolveRefValue(
       Object value, String expectedType, Map<String, CreatedRef> createdByBulkId) {
     if (value instanceof String text) {
-      String bulkId = bulkIdOf(text);
-      return bulkId == null ? value : resolveBulkId(bulkId, expectedType, createdByBulkId);
+      String resolved = resolvedIdOf(text, expectedType, createdByBulkId);
+      return resolved == null ? value : resolved;
     }
     if (value instanceof List<?> list) {
       List<Object> resolved = new ArrayList<>(list.size());
@@ -469,12 +498,150 @@ public class ScimBulkResource {
     if (value instanceof Map<?, ?> map) {
       Map<Object, Object> copy = new LinkedHashMap<>(map);
       Object refValue = copy.get("value");
-      if (refValue instanceof String text && bulkIdOf(text) != null) {
-        copy.put("value", resolveBulkId(bulkIdOf(text), expectedType, createdByBulkId));
+      if (refValue instanceof String text) {
+        String resolved = resolvedIdOf(text, expectedType, createdByBulkId);
+        if (resolved != null) {
+          copy.put("value", resolved);
+        }
+      }
+      Object display = copy.get("display");
+      if (display instanceof String text) {
+        String displayBulkId = bulkIdOf(text);
+        if (displayBulkId != null) {
+          copy.put("display", resolveBulkId(displayBulkId, expectedType, createdByBulkId));
+        }
+      }
+      Object refEntry = copy.get("$ref");
+      if (refEntry instanceof String text) {
+        ResolvedRefValue resolvedRef = resolveRefString(text, expectedType, createdByBulkId);
+        if (resolvedRef != null) {
+          copy.put("$ref", resolvedRef.value());
+          Object currentValue = copy.get("value");
+          if (!(currentValue instanceof String current) || current.isBlank()) {
+            copy.put("value", resolvedRef.id());
+          }
+        }
       }
       return copy;
     }
     return value;
+  }
+
+  /**
+   * The created id named by an id value carrying a {@code bulkId:*} reference — bare ({@code
+   * bulkId:x}) or as the final segment of a resource URL ({@code ../Groups/bulkId:x}) — or {@code
+   * null} when the value carries no bulkId token.
+   */
+  private static String resolvedIdOf(
+      String raw, String expectedType, Map<String, CreatedRef> createdByBulkId) {
+    String bulkId = bulkIdOf(raw);
+    if (bulkId != null) {
+      return resolveBulkId(bulkId, expectedType, createdByBulkId);
+    }
+    ResolvedRefValue resolved = resolveRefString(raw, expectedType, createdByBulkId);
+    return resolved == null ? null : resolved.id();
+  }
+
+  /** A {@code $ref} string with its {@code bulkId:*} token replaced, plus the created id. */
+  private record ResolvedRefValue(String value, String id) {}
+
+  /**
+   * Resolves a {@code bulkId:*} token inside a {@code $ref} string (#9297): either the whole value
+   * ({@code bulkId:x}) or the final path segment of a resource URL ({@code ../Groups/bulkId:x},
+   * {@code https://host/scim/v2/Users/bulkId:x}). The token is replaced in place (percent-encoded
+   * in URL form, raw in bare form) so the surrounding URL shape survives. Returns {@code null}
+   * when the string carries no bulkId token; fails the operation with {@code 400 invalidValue}
+   * when the token names no earlier created resource, or when a {@code Users}/{@code Groups}
+   * collection segment disagrees with the expected type.
+   */
+  private static ResolvedRefValue resolveRefString(
+      String ref, String expectedType, Map<String, CreatedRef> createdByBulkId) {
+    if (ref == null) {
+      return null;
+    }
+    String trimmed = ref.trim();
+    BulkIdToken token = bulkIdTokenIn(trimmed);
+    if (token == null) {
+      return null;
+    }
+    if (token.collectionType() != null && !token.collectionType().equals(expectedType)) {
+      throw ScimException.invalidValue(
+          "bulkId reference "
+              + trimmed
+              + " references a "
+              + token.collectionType()
+              + ", not a "
+              + expectedType);
+    }
+    String id = resolveBulkId(token.bulkId(), expectedType, createdByBulkId);
+    String replacement = token.urlForm() ? encodePathSegment(id) : id;
+    String resolved =
+        trimmed.substring(0, token.start()) + replacement + trimmed.substring(token.end());
+    return new ResolvedRefValue(resolved, id);
+  }
+
+  /** A located {@code bulkId:*} token inside a {@code $ref} string. */
+  private record BulkIdToken(
+      int start, int end, String bulkId, String collectionType, boolean urlForm) {}
+
+  /**
+   * Finds the first {@code bulkId:*} token (colon literal or {@code %3A}) at the start of the
+   * string or immediately after a {@code /}. The token runs to the next {@code /}, {@code ?},
+   * {@code #}, or whitespace. {@code collectionType} is the {@code User}/{@code Group} named by
+   * the preceding path segment when it is {@code Users}/{@code Groups}, else {@code null}.
+   */
+  private static BulkIdToken bulkIdTokenIn(String ref) {
+    for (int i = 0; i < ref.length(); i++) {
+      if (i > 0 && ref.charAt(i - 1) != '/') {
+        continue;
+      }
+      int prefixLength = bulkIdPrefixLengthAt(ref, i);
+      if (prefixLength == 0) {
+        continue;
+      }
+      int tokenStart = i;
+      int bulkIdStart = i + prefixLength;
+      int tokenEnd = bulkIdStart;
+      while (tokenEnd < ref.length()) {
+        char c = ref.charAt(tokenEnd);
+        if (c == '/' || c == '?' || c == '#' || Character.isWhitespace(c)) {
+          break;
+        }
+        tokenEnd++;
+      }
+      String bulkId = ref.substring(bulkIdStart, tokenEnd).trim();
+      if (bulkId.isEmpty()) {
+        return null;
+      }
+      boolean urlForm = tokenStart > 0;
+      String collectionType = urlForm ? collectionTypeBefore(ref, tokenStart - 1) : null;
+      return new BulkIdToken(tokenStart, tokenEnd, bulkId, collectionType, urlForm);
+    }
+    return null;
+  }
+
+  /** Length of the {@code bulkId:} / {@code bulkId%3A} prefix at {@code index}, else {@code 0}. */
+  private static int bulkIdPrefixLengthAt(String ref, int index) {
+    if (ref.regionMatches(true, index, BULK_ID_PREFIX, 0, BULK_ID_PREFIX.length())) {
+      return BULK_ID_PREFIX.length();
+    }
+    if (ref.regionMatches(true, index, "bulkId%3A", 0, "bulkId%3A".length())) {
+      return "bulkId%3A".length();
+    }
+    return 0;
+  }
+
+  /** The {@code User}/{@code Group} named by the path segment ending at {@code slashIndex}. */
+  private static String collectionTypeBefore(String ref, int slashIndex) {
+    int segmentStart = ref.lastIndexOf('/', slashIndex - 1) + 1;
+    String segment = ref.substring(segmentStart, slashIndex);
+    if (segment.equalsIgnoreCase("Users")) {
+      return "User";
+    }
+    if (segment.equalsIgnoreCase("Groups")) {
+      return "Group";
+    }
+    return null;
   }
 
   // ---------------------------------------------------------------------------------------------

@@ -43,9 +43,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * SCIM 2.0 bulk operations (#9242, RFC 7644 section 3.7): bearer auth, bounded operations/payload
- * ({@code 413} before any execution), {@code bulkId} definition/reference resolution in paths and
- * membership values, {@code failOnErrors} abort thresholds, per-operation RFC status entries, and
- * {@code version} → {@code If-Match} delegation.
+ * ({@code 413} before any execution), {@code bulkId} definition/reference resolution in paths,
+ * membership values, and {@code $ref}/{@code display} positions (#9297), {@code failOnErrors}
+ * abort thresholds, per-operation RFC status entries, and {@code version} → {@code If-Match}
+ * delegation.
  */
 @Tag("UnitTest")
 public class ScimBulkResourceTest {
@@ -255,6 +256,164 @@ public class ScimBulkResourceTest {
     assertEquals("invalidValue", mismatch.getScimType());
     verify(adaptor, never()).deleteGroup(any(), any());
     verify(adaptor, times(1)).deleteUser("alice", null);
+  }
+
+  @Test
+  public void bulkIdReferencesResolveInRefAndDisplayPositions() {
+    Map<String, Object> userRefOnly = userData("alice");
+    userRefOnly.put("groups", List.of(Map.of("$ref", "bulkId:g1")));
+    Map<String, Object> groupUrlRefOnly = groupData("Reviewers");
+    groupUrlRefOnly.put("members", List.of(Map.of("$ref", "/Users/bulkId:u1")));
+    Map<String, Object> userAllPositions = userData("alice");
+    userAllPositions.put(
+        "groups",
+        List.of(
+            Map.of(
+                "value",
+                "bulkId:g1",
+                "display",
+                "bulkId:g1",
+                "$ref",
+                "https://idp.example.com/scim/v2/Groups/bulkId:g1")));
+    when(adaptor.replaceUser(eq("alice"), any(ScimUser.class), eq(null)))
+        .thenReturn(user("alice"));
+
+    ScimBulkResponse response =
+        body(
+            callBulk(
+                "Bearer tok",
+                request(
+                    null,
+                    List.of(
+                        op("POST", "g1", "/Groups", groupData("Editors")),
+                        op("POST", "u1", "/Users", userRefOnly),
+                        op("POST", "g2", "/Groups", groupUrlRefOnly),
+                        op("PUT", null, "/Users/alice", userAllPositions)))));
+
+    // The $ref-only user create saw the resolved value and $ref (the adaptor reads value alone).
+    ArgumentCaptor<ScimUser> userCaptor = ArgumentCaptor.forClass(ScimUser.class);
+    verify(adaptor).createUser(userCaptor.capture());
+    ScimGroupRef createdGroupRef = userCaptor.getValue().getGroups().get(0);
+    assertEquals("Editors", createdGroupRef.getValue());
+    assertEquals("Editors", createdGroupRef.getRef());
+
+    // The URL-form member $ref resolved in place and populated the member value.
+    ArgumentCaptor<ScimGroup> groupCaptor = ArgumentCaptor.forClass(ScimGroup.class);
+    verify(adaptor, times(2)).createGroup(groupCaptor.capture());
+    ScimGroupRef createdMemberRef = groupCaptor.getAllValues().get(1).getMembers().get(0);
+    assertEquals("alice", createdMemberRef.getValue());
+    assertEquals("/Users/alice", createdMemberRef.getRef());
+
+    // The replace resolved value, display, and the absolute-URL $ref token.
+    ArgumentCaptor<ScimUser> replaceCaptor = ArgumentCaptor.forClass(ScimUser.class);
+    verify(adaptor).replaceUser(eq("alice"), replaceCaptor.capture(), eq(null));
+    ScimGroupRef replacedRef = replaceCaptor.getValue().getGroups().get(0);
+    assertEquals("Editors", replacedRef.getValue());
+    assertEquals("Editors", replacedRef.getDisplay());
+    assertEquals("https://idp.example.com/scim/v2/Groups/Editors", replacedRef.getRef());
+
+    assertEquals(
+        List.of("201", "201", "201", "200"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+  }
+
+  @Test
+  public void bulkIdRefOnlyPatchValuesResolveAndPopulateValue() {
+    when(adaptor.patchGroup(eq("Editors"), any(), eq(null))).thenReturn(group("Editors"));
+    when(adaptor.patchUser(eq("alice"), any(), eq(null))).thenReturn(user("alice"));
+
+    Map<String, Object> groupPatch = new LinkedHashMap<>();
+    groupPatch.put(
+        "Operations",
+        List.of(
+            Map.of(
+                "op", "add", "path", "members", "value", List.of(Map.of("$ref", "/Users/bulkId:u1")))));
+    Map<String, Object> userPatch = new LinkedHashMap<>();
+    userPatch.put(
+        "Operations",
+        List.of(
+            Map.of(
+                "op",
+                "add",
+                "path",
+                "groups",
+                "value",
+                List.of(Map.of("$ref", "bulkId:g1", "display", "bulkId:g1")))));
+
+    ScimBulkResponse response =
+        body(
+            callBulk(
+                "Bearer tok",
+                request(
+                    0,
+                    List.of(
+                        op("POST", "u1", "/Users", userData("alice")),
+                        op("POST", "g1", "/Groups", groupData("Editors")),
+                        op("PATCH", null, "/Groups/bulkId:g1", groupPatch),
+                        op("PATCH", null, "/Users/bulkId:u1", userPatch)))));
+
+    ArgumentCaptor<List<ScimPatchOp>> groupPatchCaptor = ArgumentCaptor.forClass(List.class);
+    verify(adaptor).patchGroup(eq("Editors"), groupPatchCaptor.capture(), eq(null));
+    Map<?, ?> memberEntry =
+        (Map<?, ?>) ((List<?>) groupPatchCaptor.getValue().get(0).getValue()).get(0);
+    assertEquals("alice", memberEntry.get("value"));
+    assertEquals("/Users/alice", memberEntry.get("$ref"));
+
+    ArgumentCaptor<List<ScimPatchOp>> userPatchCaptor = ArgumentCaptor.forClass(List.class);
+    verify(adaptor).patchUser(eq("alice"), userPatchCaptor.capture(), eq(null));
+    Map<?, ?> groupEntry =
+        (Map<?, ?>) ((List<?>) userPatchCaptor.getValue().get(0).getValue()).get(0);
+    assertEquals("Editors", groupEntry.get("value"));
+    assertEquals("Editors", groupEntry.get("$ref"));
+    assertEquals("Editors", groupEntry.get("display"));
+
+    assertEquals(
+        List.of("201", "201", "200", "200"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+  }
+
+  @Test
+  public void unresolvedAndMismatchedBulkIdRefsFailOnlyThatOperation() {
+    Map<String, Object> missingRefGroup = groupData("Reviewers");
+    missingRefGroup.put("members", List.of(Map.of("$ref", "/Users/bulkId:missing")));
+    Map<String, Object> wrongCollectionGroup = groupData("Approvers");
+    wrongCollectionGroup.put("members", List.of(Map.of("$ref", "/Groups/bulkId:u1")));
+    Map<String, Object> userRefToUser = userData("bob");
+    userRefToUser.put("groups", List.of(Map.of("$ref", "bulkId:u1")));
+    Map<String, Object> plainRefUser = userData("carol");
+    plainRefUser.put(
+        "groups", List.of(Map.of("value", "Admins", "$ref", "/Groups/Admins")));
+
+    ScimBulkResponse response =
+        body(
+            callBulk(
+                "Bearer tok",
+                request(
+                    0,
+                    List.of(
+                        op("POST", "u1", "/Users", userData("alice")),
+                        op("POST", null, "/Groups", missingRefGroup),
+                        op("POST", null, "/Groups", wrongCollectionGroup),
+                        op("POST", null, "/Users", userRefToUser),
+                        op("POST", null, "/Users", plainRefUser)))));
+
+    assertEquals(
+        List.of("201", "400", "400", "400", "201"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+    for (int i = 1; i <= 3; i++) {
+      assertEquals(
+          "invalidValue",
+          ((ScimError) response.getOperations().get(i).getResponse()).getScimType());
+    }
+    verify(adaptor, never()).createGroup(any(ScimGroup.class));
+    verify(adaptor, times(2)).createUser(any(ScimUser.class));
+
+    // A non-bulkId $ref passes through unchanged alongside its plain value.
+    ArgumentCaptor<ScimUser> userCaptor = ArgumentCaptor.forClass(ScimUser.class);
+    verify(adaptor, times(2)).createUser(userCaptor.capture());
+    ScimGroupRef plainRef = userCaptor.getAllValues().get(1).getGroups().get(0);
+    assertEquals("Admins", plainRef.getValue());
+    assertEquals("/Groups/Admins", plainRef.getRef());
   }
 
   @Test
