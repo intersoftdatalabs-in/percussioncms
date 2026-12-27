@@ -66,6 +66,14 @@ public enum ScimAuditErrorCodes implements SystemErrorCode {
       "SCIM bearer token revoked by {}",
       "SCIM token revoked actor={} target={} detail={}"),
 
+  PREVIOUS_TOKEN_REVOKED(
+      3005,
+      true,
+      AuditEventType.CONFIG_CHANGE,
+      AuditOutcome.SUCCESS,
+      "SCIM previous bearer token revoked by {}",
+      "SCIM previous token revoked actor={} target={} detail={}"),
+
   USER_CREATED(
       3101,
       true,

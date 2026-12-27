@@ -198,6 +198,8 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   public synchronized void revokePreviousToken() {
     requireAdmin();
     ScimConfigStore.Config current = store.load();
+    boolean previousTokenPresent =
+        current.previousTokenHashHex() != null && !current.previousTokenHashHex().isBlank();
     store.save(
         new ScimConfigStore.Config(
             current.enabled(),
@@ -208,6 +210,13 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
             null));
     // Never log token material; the previous token simply stops authenticating from now on.
     log.info("Previous SCIM bearer token revoked by Admin");
+    // Structured audit (#9285): distinct from full TOKEN_REVOKED (SCIM-3004) — the current
+    // token stays valid. Detail carries only whether a previous token was present, mirroring
+    // revokeToken()'s tokenPresent; never the token or its hash.
+    auditScim(
+        ScimAuditErrorCodes.PREVIOUS_TOKEN_REVOKED,
+        "scim",
+        "previousTokenPresent=" + previousTokenPresent);
   }
 
   private ScimAdminConfig toWire(ScimConfigStore.Config config) {
