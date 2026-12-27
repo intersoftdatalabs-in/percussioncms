@@ -23,14 +23,18 @@ import com.percussion.server.PSServer;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.xml.parsers.DocumentBuilder;
@@ -39,13 +43,16 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
+import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
 /**
  * Read-only masked config-domain discovery (#9122, Slice of #9029): parses the live {@code
- * log4j2.xml} (Jetty perc-logging) and {@code perc-datasources} (.properties/.xml) files into
- * catalog {@link ConfigurationCatalog.Definition} rows flagged {@code readOnly=true}, plus their
- * internal raw values.
+ * log4j2.xml} (Jetty perc-logging) and {@code perc-datasources} (.properties/.xml) files plus the
+ * CMS Jetty runtime files (#9236: {@code perc-ds.properties}/{@code perc-ds.xml}, {@code
+ * installation.properties}, {@code perc-ssl.xml}, {@code start.d/jvm.ini}, {@code start.d/perc.ini}
+ * and {@code start.d/shutdown.ini}) into catalog {@link ConfigurationCatalog.Definition} rows
+ * flagged {@code readOnly=true}, plus their internal raw values.
  *
  * <p>Security contract:
  *
@@ -53,13 +60,16 @@ import org.w3c.dom.NodeList;
  *   <li>XML is parsed only through {@link PSSecureXMLUtils}' secured factory (XXE-hardened) via
  *       {@link Path} input streams. A malformed or entity-bearing file yields <em>no</em>
  *       entries for that file (logged at debug) — never an exception into the catalog read and
- *       never expanded entities.
- *   <li>Datasource passwords and usernames are carried internally only as secret raw values;
- *       {@link ConfigurationCatalog#toEntry} masks them (their keys are also password-like, so
- *       the defense-in-depth heuristic masks them even if the flag were lost).
- *   <li>JDBC URLs are never carried raw: only a credential-free summary (subprotocol + host +
- *       port + database) is stored, with userinfo, credential parameters, and connection
- *       properties stripped. See {@link #summarizeJdbcUrl(String)}.
+ *       never expanded entities. The CMS Jetty XMLs tolerate the shipped Jetty {@code
+ *       <!DOCTYPE>} declaration while still never fetching an external DTD or resolving
+ *       entities.
+ *   <li>Datasource usernames/passwords, TLS keystore/truststore/key-manager passwords, the
+ *       Jetty shutdown key, and credential-bearing JVM system properties are carried internally
+ *       only as secret raw values; {@link ConfigurationCatalog#toEntry} masks them (their keys
+ *       are also credential-like where possible, so defense-in-depth covers a lost flag).
+ *   <li>JDBC URLs (and data-source server strings that embed credentials) are never carried
+ *       raw: only a credential-free summary is stored, with userinfo, credential parameters,
+ *       and connection properties stripped. See {@link #summarizeJdbcUrl(String)}.
  * </ul>
  *
  * <p>Missing files yield an empty discovery (the static Server/JVM catalog is unaffected), so
@@ -73,20 +83,81 @@ final class ReadOnlyConfigDomains {
   static final String SOURCE_LOG4J2 = "log4j2.xml";
   static final String SOURCE_DATASOURCES_PROPERTIES = "perc-datasources.properties";
   static final String SOURCE_DATASOURCES_XML = "perc-datasources.xml";
+  static final String SOURCE_PERC_DS_PROPERTIES = "perc-ds.properties";
+  static final String SOURCE_PERC_DS_XML = "perc-ds.xml";
+  static final String SOURCE_INSTALLATION_PROPERTIES = "installation.properties";
+  static final String SOURCE_PERC_SSL_XML = "perc-ssl.xml";
+  static final String SOURCE_JVM_INI = "jvm.ini";
+  static final String SOURCE_PERC_INI = "perc.ini";
+  static final String SOURCE_SHUTDOWN_INI = "shutdown.ini";
 
   static final String CATEGORY_LOGGING = "Logging";
   static final String CATEGORY_DATASOURCES = "Datasources";
+  static final String CATEGORY_HTTP_TLS = "HTTP/TLS";
+  static final String CATEGORY_JVM = "JVM";
+  static final String CATEGORY_SHUTDOWN = "Shutdown";
+
+  /** CMS Jetty {@code perc.ds.<index>.<field>} datasource property name. */
+  private static final Pattern PERC_DS_KEY = Pattern.compile("^perc\\.ds\\.(\\d+)\\.(.+)$");
+
+  /**
+   * Credential-bearing key names (case-insensitive) for generic Jetty/TLS/JVM/ini properties:
+   * passwords/secrets/tokens, api/access/private/signing key spellings (including camelCase), or
+   * a bare {@code .key} suffix (shutdown key). Paths such as {@code keyStorePath} are not masked.
+   */
+  private static final Pattern SECRET_KEY_NAME =
+      Pattern.compile(
+          "(?i)(password|passwd|pwd|secret|credential|token|passphrase"
+              + "|api[-_]?key|access[-_]?key|private[-_]?key|signing[-_]?key)");
+
+  /**
+   * DTD-tolerant but XXE-safe parser options: allows the shipped Jetty {@code <!DOCTYPE>}
+   * declarations (perc-ssl.xml / legacy perc-ds.xml) while never fetching the external DTD and
+   * hard-disabling entities (PSSecureXMLUtils always disables external entities).
+   */
+  private static final PSXmlSecurityOptions DTD_SAFE_OPTIONS =
+      new PSXmlSecurityOptions(false, true, false, true, false, false);
+
+  /** Human display names for known CMS Jetty / TLS / JVM / shutdown keys. */
+  private static final Map<String, String> JETTY_DISPLAY_NAMES =
+      Map.ofEntries(
+          Map.entry("jetty.ssl.port", "Jetty HTTPS port"),
+          Map.entry("jetty.http.port", "Jetty HTTP port"),
+          Map.entry("jetty.http.host", "Jetty HTTP host"),
+          Map.entry("jetty.ssl.host", "Jetty HTTPS host"),
+          Map.entry("jetty.sslContext.keyStorePath", "TLS keystore path"),
+          Map.entry("jetty.sslContext.keyStorePassword", "TLS keystore password"),
+          Map.entry("jetty.sslContext.trustStorePath", "TLS truststore path"),
+          Map.entry("jetty.sslContext.trustStorePassword", "TLS truststore password"),
+          Map.entry("jetty.sslContext.keyManagerPassword", "TLS key manager password"),
+          Map.entry("jetty.sslContext.keystoreType", "TLS keystore type"),
+          Map.entry("perc.ssl.protocols", "TLS protocols"),
+          Map.entry("perc.ssl.includeCiphers", "TLS include cipher suites"),
+          Map.entry("perc-ssl.includeCipherSuites", "TLS include cipher suites"),
+          Map.entry("perc-ssl.includeProtocols", "TLS include protocols"),
+          Map.entry("jetty.httpConfig.sendServerVersion", "Send server version header"),
+          Map.entry("jetty.shutdown.host", "Jetty shutdown host"),
+          Map.entry("jetty.shutdown.port", "Jetty shutdown port"),
+          Map.entry("jetty.shutdown.key", "Jetty shutdown key"),
+          Map.entry("jetty.shutdown.exit", "Jetty shutdown stops JVM"),
+          Map.entry("jvm.xms", "JVM initial heap (-Xms)"),
+          Map.entry("jvm.xmx", "JVM maximum heap (-Xmx)"));
 
   private static final String[] LOGGER_TAGS = {"Logger", "AsyncLogger", "Root", "AsyncRoot"};
 
-  /** Credential-bearing query/property parameters in a JDBC URL (case-insensitive). */
+  /**
+   * Credential-bearing query/property parameters in a JDBC URL (case-insensitive), including
+   * quoted, braced (delimited with internal {@code ;}), and simple unquoted values.
+   */
   private static final Pattern CREDENTIAL_PARAM =
       Pattern.compile(
           "(?i)(password|passwd|pwd|user|username|token|secret|access[-_]?key|api[-_]?key)"
-              + "\\s*[:=][^;&\\s]*");
+              + "\\s*[:=](?:\"[^\"]*\"|'[^']*'|\\{[^}]*\\}|[^;&\\s]*)");
 
-  /** Authority userinfo ({@code scheme://user[:pass]@host}) — dropped from summaries. */
-  private static final Pattern AUTHORITY_USERINFO = Pattern.compile("(://)[^/@\\s]+@");
+  /** Secret parameter names only (used to disambiguate a parameter list from URL userinfo). */
+  private static final Pattern SECRET_PARAM_NAME =
+      Pattern.compile(
+          "(?i)(password|passwd|pwd|secret|token|access[-_]?key|api[-_]?key)\\s*[:=]");
 
   /** {@code jdbc:<sub>://<host>[:<port>][/<db>...]} authority form (MySQL/MariaDB/PostgreSQL…). */
   private static final Pattern JDBC_AUTHORITY_URL =
@@ -97,12 +168,12 @@ final class ReadOnlyConfigDomains {
   /** Oracle thin forms: {@code jdbc:oracle:thin:@host:port:sid} / {@code @//host:port/service}. */
   private static final Pattern ORACLE_THIN_URL =
       Pattern.compile(
-          "^(jdbc:oracle:thin:@(?://)?[^:\\s/;]+(?::\\d+)?)(?:[:/]([^\\s/;]+))?.*",
+          "^(jdbc:oracle:thin:@(?://)?[^:\\s/;?]+(?::\\d+)?)(?:[:/]([^\\s/;?]+))?.*",
           Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
   /** SQL Server {@code ;databaseName=<db>} property (credential properties are dropped). */
   private static final Pattern SQLSERVER_DATABASE =
-      Pattern.compile("(?i);\\s*databaseName=([^;\\s]+)");
+      Pattern.compile("(?i);\\s*databaseName=([^;?\\s]+)");
 
   /** Spring-style {@code ${key}} property placeholders in perc-datasources.xml bean values. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}]+)}");
@@ -118,6 +189,84 @@ final class ReadOnlyConfigDomains {
 
     static Discovery empty() {
       return new Discovery(List.of(), Map.of());
+    }
+  }
+
+  /**
+   * Resolved CMS Jetty configuration files (any component may be {@code null}/absent). The
+   * {@code start.d} ini files are lists because Jetty merges the shipped {@code jetty/defaults}
+   * files with {@code jetty/base} overrides; base entries win over defaults. Tests supply single
+   * fixture paths through {@link #of}.
+   */
+  record JettyConfigFiles(
+      Path percDsProperties,
+      Path percDsXml,
+      Path installationProperties,
+      Path percSslXml,
+      List<Path> jvmIniSources,
+      List<Path> percIniSources,
+      List<Path> shutdownIniSources) {
+
+    JettyConfigFiles {
+      jvmIniSources = jvmIniSources == null ? List.of() : List.copyOf(jvmIniSources);
+      percIniSources = percIniSources == null ? List.of() : List.copyOf(percIniSources);
+      shutdownIniSources = shutdownIniSources == null ? List.of() : List.copyOf(shutdownIniSources);
+    }
+
+    static JettyConfigFiles of(
+        Path percDsProperties,
+        Path percDsXml,
+        Path installationProperties,
+        Path percSslXml,
+        Path jvmIni,
+        Path percIni,
+        Path shutdownIni) {
+      return new JettyConfigFiles(
+          percDsProperties,
+          percDsXml,
+          installationProperties,
+          percSslXml,
+          pathList(jvmIni),
+          pathList(percIni),
+          pathList(shutdownIni));
+    }
+
+    private static List<Path> pathList(Path path) {
+      return path == null ? List.of() : List.of(path);
+    }
+
+    Path jvmIni() {
+      return firstOrNull(jvmIniSources);
+    }
+
+    Path percIni() {
+      return firstOrNull(percIniSources);
+    }
+
+    Path shutdownIni() {
+      return firstOrNull(shutdownIniSources);
+    }
+
+    private static Path firstOrNull(List<Path> paths) {
+      return paths.isEmpty() ? null : paths.get(0);
+    }
+
+    static JettyConfigFiles none() {
+      return of(null, null, null, null, null, null, null);
+    }
+
+    /** Resolve the seven CMS Jetty files under one Jetty base directory (portable Path joins). */
+    static JettyConfigFiles under(Path jettyBase) {
+      Path etc = jettyBase.resolve("etc");
+      Path startD = jettyBase.resolve("start.d");
+      return of(
+          etc.resolve(SOURCE_PERC_DS_PROPERTIES),
+          etc.resolve(SOURCE_PERC_DS_XML),
+          etc.resolve(SOURCE_INSTALLATION_PROPERTIES),
+          etc.resolve(SOURCE_PERC_SSL_XML),
+          startD.resolve(SOURCE_JVM_INI),
+          startD.resolve(SOURCE_PERC_INI),
+          startD.resolve(SOURCE_SHUTDOWN_INI));
     }
   }
 
@@ -143,14 +292,27 @@ final class ReadOnlyConfigDomains {
     return discover(
         firstExistingFile(log4j2Candidates()),
         firstExistingFile(datasourcePropertiesCandidates()),
-        firstExistingFile(datasourceXmlCandidates()));
+        firstExistingFile(datasourceXmlCandidates()),
+        jettyConfigFiles());
   }
 
   /**
-   * Parse the given files (any may be {@code null}/absent). Properties win over the XML bean
-   * file for duplicate datasource keys; neither file existing yields an empty discovery.
+   * Parse the given DTS files (any may be {@code null}/absent). Properties win over the XML bean
+   * file for duplicate datasource keys; no CMS Jetty files are inspected.
    */
   static Discovery discover(Path log4j2Path, Path datasourcesPropertiesPath, Path datasourcesXmlPath) {
+    return discover(log4j2Path, datasourcesPropertiesPath, datasourcesXmlPath, JettyConfigFiles.none());
+  }
+
+  /**
+   * Parse the given files (any may be {@code null}/absent). Properties win over the XML files
+   * for duplicate keys; absent files contribute no entries.
+   */
+  static Discovery discover(
+      Path log4j2Path,
+      Path datasourcesPropertiesPath,
+      Path datasourcesXmlPath,
+      JettyConfigFiles jetty) {
     Accumulator acc = new Accumulator();
     if (log4j2Path != null && Files.isRegularFile(log4j2Path)) {
       parseLog4j2(log4j2Path, acc);
@@ -164,7 +326,83 @@ final class ReadOnlyConfigDomains {
       Map<String, String> beanValues = parseDatasourcesXml(datasourcesXmlPath, datasourceProps);
       addDatasourceValues(beanValues, SOURCE_DATASOURCES_XML, acc);
     }
+    if (jetty != null) {
+      discoverCmsJetty(jetty, acc);
+    }
     return acc.toDiscovery();
+  }
+
+  /**
+   * Production CMS Jetty file resolution: first existing candidate for single-file configs and
+   * all existing {@code start.d} ini candidates (defaults + base, lowest precedence first so base
+   * overrides win when merged).
+   */
+  static JettyConfigFiles jettyConfigFiles() {
+    return new JettyConfigFiles(
+        firstExistingFile(jettyCandidates(SOURCE_PERC_DS_PROPERTIES, "etc")),
+        firstExistingFile(jettyCandidates(SOURCE_PERC_DS_XML, "etc")),
+        firstExistingFile(jettyCandidates(SOURCE_INSTALLATION_PROPERTIES, "etc")),
+        firstExistingFile(jettyCandidates(SOURCE_PERC_SSL_XML, "etc")),
+        existingIniCandidates(SOURCE_JVM_INI, "start.d"),
+        existingIniCandidates(SOURCE_PERC_INI, "start.d"),
+        existingIniCandidates(SOURCE_SHUTDOWN_INI, "start.d"));
+  }
+
+  /**
+   * All existing ini candidates in low-to-high precedence order (defaults before base) so a
+   * partial {@code jetty/base/start.d} override inherits the {@code jetty/defaults} settings it
+   * does not restate.
+   */
+  private static List<Path> existingIniCandidates(String fileName, String dir) {
+    List<Path> bases = new ArrayList<>(jettyBaseCandidates());
+    Collections.reverse(bases);
+    Set<Path> seen = new LinkedHashSet<>();
+    List<Path> existing = new ArrayList<>();
+    for (Path base : bases) {
+      Path candidate = base.resolve(dir).resolve(fileName);
+      if (seen.add(candidate) && Files.isRegularFile(candidate)) {
+        existing.add(candidate);
+      }
+    }
+    return existing;
+  }
+
+  /**
+   * Parse whichever CMS Jetty files exist; absent files are silently skipped. Explicit
+   * properties/ini files are processed before XML fallback defaults ({@code perc-ds.xml},
+   * {@code perc-ssl.xml}) so an operator override wins over a shipped default.
+   */
+  private static void discoverCmsJetty(JettyConfigFiles jetty, Accumulator acc) {
+    if (isRegular(jetty.percDsProperties())) {
+      addPercDsValues(
+          parseOrderedProperties(jetty.percDsProperties()), SOURCE_PERC_DS_PROPERTIES, acc);
+    }
+    if (isRegular(jetty.installationProperties())) {
+      addFlatProperties(
+          parseOrderedProperties(jetty.installationProperties()),
+          SOURCE_INSTALLATION_PROPERTIES,
+          CATEGORY_HTTP_TLS,
+          acc);
+    }
+    if (!jetty.percIniSources().isEmpty()) {
+      addIniFile(jetty.percIniSources(), SOURCE_PERC_INI, CATEGORY_HTTP_TLS, acc);
+    }
+    if (!jetty.shutdownIniSources().isEmpty()) {
+      addIniFile(jetty.shutdownIniSources(), SOURCE_SHUTDOWN_INI, CATEGORY_SHUTDOWN, acc);
+    }
+    if (isRegular(jetty.percDsXml())) {
+      addPercDsXml(jetty.percDsXml(), acc);
+    }
+    if (isRegular(jetty.percSslXml())) {
+      addPercSslXml(jetty.percSslXml(), acc);
+    }
+    if (!jetty.jvmIniSources().isEmpty()) {
+      addJvmIni(jetty.jvmIniSources(), acc);
+    }
+  }
+
+  private static boolean isRegular(Path path) {
+    return path != null && Files.isRegularFile(path);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -450,9 +688,10 @@ final class ReadOnlyConfigDomains {
     if (value.isEmpty()) {
       return value;
     }
-    // Userinfo first: the credential-parameter pattern must never see (and swallow) the
-    // authority — `user:pass@host` is removed whole, then `user=…&password=…` params redact.
-    String redacted = AUTHORITY_USERINFO.matcher(value).replaceAll("$1");
+    // Userinfo first: quoted/delimited credentials must be removed whole before the
+    // credential-parameter pattern runs, then `user=…&password=…` params redact.
+    String redacted = sanitizeOracleJdbcCredentials(value);
+    redacted = stripJdbcAuthorityUserInfo(redacted);
     redacted = CREDENTIAL_PARAM.matcher(redacted).replaceAll("$1=********");
 
     Matcher authority = JDBC_AUTHORITY_URL.matcher(redacted);
@@ -502,6 +741,731 @@ final class ReadOnlyConfigDomains {
   }
 
   // ---------------------------------------------------------------------------------------------
+  // CMS Jetty datasources (etc/perc-ds.properties + etc/perc-ds.xml, #9236)
+  // ---------------------------------------------------------------------------------------------
+
+  /** Load a properties file into a deterministic (key-sorted) ordered map. */
+  private static Map<String, String> parseOrderedProperties(Path path) {
+    Properties properties = new Properties();
+    try (InputStream in = Files.newInputStream(path)) {
+      properties.load(in);
+    } catch (IOException | RuntimeException e) {
+      log.debug("Unable to parse {} for catalog values: {}", path.getFileName(), e.getMessage());
+      return Map.of();
+    }
+    List<String> names = new ArrayList<>(properties.stringPropertyNames());
+    Collections.sort(names);
+    Map<String, String> values = new LinkedHashMap<>();
+    for (String name : names) {
+      values.put(name, properties.getProperty(name));
+    }
+    return values;
+  }
+
+  /**
+   * Map CMS Jetty {@code perc.ds.<index>.<field>} datasource properties onto read-only Admin
+   * entries. Usernames and passwords are secret (masked); the server/URL value is reduced to a
+   * credential-free summary.
+   */
+  private static void addPercDsValues(
+      Map<String, String> values, String sourceFile, Accumulator acc) {
+    List<String> keys = new ArrayList<>(values.keySet());
+    Collections.sort(keys, ReadOnlyConfigDomains::comparePercDsKeys);
+    for (String key : keys) {
+      Matcher matcher = PERC_DS_KEY.matcher(key);
+      if (!matcher.matches()) {
+        continue;
+      }
+      String index = matcher.group(1);
+      String field = matcher.group(2);
+      String rawValue = values.get(key);
+      boolean secret = isPercDsSecretField(field);
+      String value = "server".equals(field) ? sanitizeConnectionValue(rawValue) : rawValue;
+      acc.add(
+          readOnlyDef(
+              key,
+              percDsDisplayName(index, field),
+              "CMS Jetty datasource setting '"
+                  + key
+                  + "' from "
+                  + sourceFile
+                  + " (read-only; edit "
+                  + sourceFile
+                  + " and restart to change).",
+              CATEGORY_DATASOURCES,
+              sourceFile,
+              dataTypeFor(rawValue),
+              secret,
+              true,
+              ConfigurationCatalog.VISIBILITY_ADMIN),
+          value);
+    }
+  }
+
+  /** Deterministic order: datasource index numerically, then a stable field rank. */
+  private static int comparePercDsKeys(String left, String right) {
+    Matcher l = PERC_DS_KEY.matcher(left);
+    Matcher r = PERC_DS_KEY.matcher(right);
+    if (!l.matches() || !r.matches()) {
+      return left.compareTo(right);
+    }
+    int byIndex = Integer.compare(Integer.parseInt(l.group(1)), Integer.parseInt(r.group(1)));
+    if (byIndex != 0) {
+      return byIndex;
+    }
+    int byRank = Integer.compare(percDsFieldRank(l.group(2)), percDsFieldRank(r.group(2)));
+    return byRank != 0 ? byRank : l.group(2).compareTo(r.group(2));
+  }
+
+  private static int percDsFieldRank(String field) {
+    return switch (field) {
+      case "name" -> 0;
+      case "driver.name" -> 1;
+      case "driver.class" -> 2;
+      case "connectiontest" -> 3;
+      case "server" -> 4;
+      case "uid" -> 5;
+      case "pwd" -> 6;
+      case "pwd.encrypted" -> 7;
+      case "connections.min" -> 8;
+      case "connections.max" -> 9;
+      case "idle.ms" -> 10;
+      default -> 50;
+    };
+  }
+
+  private static String percDsDisplayName(String index, String field) {
+    return switch (field) {
+      case "name" -> "Datasource " + index + " name";
+      case "driver.name" -> "Datasource " + index + " driver name";
+      case "driver.class" -> "Datasource " + index + " driver class";
+      case "connectiontest" -> "Datasource " + index + " connection test query";
+      case "server" -> "Datasource " + index + " server";
+      case "uid" -> "Datasource " + index + " username";
+      case "pwd" -> "Datasource " + index + " password";
+      case "pwd.encrypted" -> "Datasource " + index + " password encrypted flag";
+      case "connections.min" -> "Datasource " + index + " minimum connections";
+      case "connections.max" -> "Datasource " + index + " maximum connections";
+      case "idle.ms" -> "Datasource " + index + " idle timeout (ms)";
+      default -> "Datasource " + index + " " + field;
+    };
+  }
+
+  /** DB username/password (and any credential-bearing field) are secret; the encrypted flag is not. */
+  private static boolean isPercDsSecretField(String field) {
+    String normalized = field.toLowerCase(Locale.ROOT);
+    if (normalized.equals("uid") || normalized.equals("pwd")) {
+      return true;
+    }
+    if (normalized.equals("pwd.encrypted") || normalized.endsWith(".encrypted")) {
+      return false;
+    }
+    return SECRET_KEY_NAME.matcher(normalized).find();
+  }
+
+  /**
+   * Reduce a CMS Jetty datasource server/JDBC value to a credential-free form: JDBC URLs get the
+   * full credential-free summary (see {@link #summarizeJdbcUrl(String)}); other server strings
+   * have authority/credential userinfo removed (including Oracle {@code user/password@host}
+   * fragments, quoted credentials resolved by the last {@code @}), credential parameters masked,
+   * and connection properties (from the first {@code ;} or {@code ?}) stripped.
+   */
+  static String sanitizeConnectionValue(String rawValue) {
+    if (rawValue == null) {
+      return null;
+    }
+    String value = rawValue.trim();
+    if (value.isEmpty()) {
+      return value;
+    }
+    if (value.toLowerCase(Locale.ROOT).startsWith("jdbc:")) {
+      return summarizeJdbcUrl(value);
+    }
+    int propertyCut = firstPropertyDelimiter(value);
+    String authorityPart = value.substring(0, propertyCut);
+    String suffix = value.substring(propertyCut);
+    String redacted = stripServerUserInfo(authorityPart) + suffix;
+    redacted = CREDENTIAL_PARAM.matcher(redacted).replaceAll("$1=********");
+    String summary = cutConnectionProperties(redacted);
+    return summary.length() > 200 ? summary.substring(0, 200) : summary;
+  }
+
+  /** Remove inline credentials from an Oracle thin JDBC URL using the last {@code @} delimiter. */
+  private static String sanitizeOracleJdbcCredentials(String value) {
+    String prefix = "jdbc:oracle:thin:";
+    if (!value.regionMatches(true, 0, prefix, 0, prefix.length())) {
+      return value;
+    }
+    String rest = value.substring(prefix.length());
+    int at = rest.substring(0, firstPropertyDelimiter(rest)).lastIndexOf('@');
+    if (at < 0) {
+      return value;
+    }
+    return value.substring(0, prefix.length()) + "@" + rest.substring(at + 1);
+  }
+
+  /** Index of the first {@code ;} or {@code ?} property delimiter (or length when absent). */
+  private static int firstPropertyDelimiter(String value) {
+    return firstUnquotedDelimiter(value, 0, ";?");
+  }
+
+  /**
+   * First delimiter character outside single/double quotes and brace-delimited values (so a
+   * quoted credential containing {@code ;}/{@code ?}/{@code @} is not split early).
+   */
+  private static int firstUnquotedDelimiter(String value, int from, String delimiters) {
+    char quote = 0;
+    int braceDepth = 0;
+    for (int i = from; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (quote != 0) {
+        if (c == quote) {
+          quote = 0;
+        }
+        continue;
+      }
+      if (c == '"' || c == '\'') {
+        quote = c;
+      } else if (c == '{') {
+        braceDepth++;
+      } else if (c == '}') {
+        if (braceDepth > 0) {
+          braceDepth--;
+        }
+      } else if (braceDepth == 0 && delimiters.indexOf(c) >= 0) {
+        return i;
+      }
+    }
+    return value.length();
+  }
+
+  /**
+   * Drop authority userinfo from a {@code scheme://user[:pass]@host} URL. The {@code @} boundary
+   * is resolved before connection-property delimiters so an unquoted {@code ;} or quoted
+   * delimiters inside userinfo cannot split it early; a semicolon-delimited parameter list
+   * containing a secret parameter is never mistaken for userinfo.
+   */
+  private static String stripJdbcAuthorityUserInfo(String value) {
+    int scheme = value.indexOf("://");
+    if (scheme < 0) {
+      return value;
+    }
+    int authStart = scheme + 3;
+    int pathEnd = value.length();
+    int slash = firstUnquotedDelimiter(value, authStart, "/");
+    if (slash < pathEnd) {
+      pathEnd = slash;
+    }
+    int query = firstUnquotedDelimiter(value, authStart, "?");
+    if (query < pathEnd) {
+      pathEnd = query;
+    }
+    int at = value.lastIndexOf('@', pathEnd - 1);
+    if (at < authStart) {
+      return value;
+    }
+    String candidate = value.substring(authStart, at);
+    if (SECRET_PARAM_NAME.matcher(candidate).find()) {
+      return value;
+    }
+    return value.substring(0, authStart) + value.substring(at + 1);
+  }
+
+  /**
+   * Drop leading credential userinfo from a non-JDBC datasource server fragment. Handles {@code
+   * //user:pass@host}, {@code thin:user/password@host}, {@code user/password@host}, and quoted
+   * credentials containing {@code @} (the final {@code @} delimits the host).
+   */
+  private static String stripServerUserInfo(String value) {
+    if (value.startsWith("//")) {
+      int at = value.lastIndexOf('@');
+      return at >= 0 ? "//" + value.substring(at + 1) : value;
+    }
+    if (value.regionMatches(true, 0, "thin:", 0, 5)) {
+      int at = value.lastIndexOf('@');
+      return at >= 0 ? "thin:@" + value.substring(at + 1) : value;
+    }
+    if (!value.startsWith("@")) {
+      int at = value.lastIndexOf('@');
+      if (at >= 0) {
+        return value.substring(at + 1);
+      }
+    }
+    return value;
+  }
+
+  /** Strip connection properties/query parameters from the first {@code ;} or {@code ?}. */
+  private static String cutConnectionProperties(String value) {
+    return value.substring(0, firstPropertyDelimiter(value)).trim();
+  }
+
+  /**
+   * Parse Spring/Jetty XML {@code <Property name="perc.ds.<n>.<field>" default="…"/>} elements
+   * from {@code perc-ds.xml} as discovery fallback when {@code perc-ds.properties} lacks a key
+   * (properties entries are added first and win).
+   */
+  private static void addPercDsXml(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_PERC_DS_XML, DTD_SAFE_OPTIONS);
+    if (doc == null) {
+      return;
+    }
+    Map<String, String> values = new LinkedHashMap<>();
+    NodeList properties = doc.getElementsByTagName("Property");
+    for (int i = 0; i < properties.getLength(); i++) {
+      if (!(properties.item(i) instanceof Element property)) {
+        continue;
+      }
+      String name = StringUtils.trimToNull(property.getAttribute("name"));
+      if (name == null || !PERC_DS_KEY.matcher(name).matches()) {
+        continue;
+      }
+      if (!property.hasAttribute("default") && !property.hasAttribute("value")) {
+        continue;
+      }
+      String raw =
+          property.hasAttribute("default")
+              ? property.getAttribute("default")
+              : property.getAttribute("value");
+      values.putIfAbsent(name, raw == null ? "" : raw);
+    }
+    addPercDsValues(values, SOURCE_PERC_DS_XML, acc);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // CMS Jetty HTTP/TLS (etc/installation.properties + etc/perc-ssl.xml, #9236)
+  // ---------------------------------------------------------------------------------------------
+
+  /** Add one read-only Admin CMS Jetty setting entry (shared description/visibility contract). */
+  private static void addJettySetting(
+      Accumulator acc,
+      String key,
+      String displayName,
+      String category,
+      String sourceFile,
+      String dataType,
+      boolean secret,
+      String rawValue) {
+    acc.add(
+        readOnlyDef(
+            key,
+            displayName,
+            "CMS Jetty setting '"
+                + key
+                + "' from "
+                + sourceFile
+                + " (read-only; edit "
+                + sourceFile
+                + " and restart to change).",
+            category,
+            sourceFile,
+            dataType,
+            secret || valueLooksCredentialBearing(rawValue),
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN),
+        rawValue);
+  }
+
+  /** Map a flat key=value properties file onto read-only Admin entries (raw Jetty keys). */
+  private static void addFlatProperties(
+      Map<String, String> values, String sourceFile, String category, Accumulator acc) {
+    for (Map.Entry<String, String> entry : values.entrySet()) {
+      String key = StringUtils.trimToNull(entry.getKey());
+      if (key == null) {
+        continue;
+      }
+      String rawValue = entry.getValue() == null ? "" : entry.getValue();
+      addJettySetting(
+          acc,
+          key,
+          JETTY_DISPLAY_NAMES.getOrDefault(key, key),
+          category,
+          sourceFile,
+          dataTypeFor(rawValue),
+          looksSecretKey(key),
+          rawValue);
+    }
+  }
+
+  /**
+   * Credential-bearing Jetty/JVM/ini key heuristic: password/passwd/pwd/secret/credential/token/
+   * passphrase anywhere in the name, or a bare {@code .key} suffix (shutdown key). Paths such as
+   * {@code keyStorePath} are not masked.
+   */
+  private static boolean looksSecretKey(String key) {
+    if (key == null) {
+      return false;
+    }
+    String trimmed = key.trim();
+    if (trimmed.isEmpty()) {
+      return false;
+    }
+    String lower = trimmed.toLowerCase(Locale.ROOT);
+    return SECRET_KEY_NAME.matcher(trimmed).find()
+        || lower.equals("key")
+        || lower.endsWith(".key");
+  }
+
+  /**
+   * True when a value itself embeds credentials (credential parameter such as {@code password=…},
+   * URL authority userinfo {@code scheme://user@host}, or Oracle thin inline credentials) so
+   * the whole entry must be masked even when its key name looks benign.
+   */
+  private static boolean valueLooksCredentialBearing(String value) {
+    if (StringUtils.isBlank(value)) {
+      return false;
+    }
+    if (CREDENTIAL_PARAM.matcher(value).find()) {
+      return true;
+    }
+    if (URL_USERINFO.matcher(value).find()) {
+      return true;
+    }
+    String prefix = "jdbc:oracle:thin:";
+    if (value.regionMatches(true, 0, prefix, 0, prefix.length())) {
+      String rest = value.substring(prefix.length());
+      return !rest.startsWith("@") && rest.contains("@");
+    }
+    return false;
+  }
+
+  /** Scheme URL with authority userinfo ({@code scheme://user[:pass]@host}). */
+  private static final Pattern URL_USERINFO =
+      Pattern.compile("(?i)[a-z][a-z0-9+.-]*://[^/\\s@]+@");
+
+  /**
+   * Extract TLS protocol/cipher lists and Jetty properties from {@code perc-ssl.xml}: {@code
+   * <Set name="IncludeCipherSuites"><Array><Item>…}} becomes {@code perc-ssl.includeCipherSuites}
+   * (comma-joined list), direct-text {@code <Set>} values become {@code perc-ssl.<setName>}, and
+   * nested {@code <Property name=… default=…/>} values keep their Jetty property name.
+   */
+  private static void addPercSslXml(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_PERC_SSL_XML, DTD_SAFE_OPTIONS);
+    if (doc == null) {
+      return;
+    }
+    NodeList sets = doc.getElementsByTagName("Set");
+    for (int i = 0; i < sets.getLength(); i++) {
+      if (sets.item(i) instanceof Element set) {
+        addPercSslSet(set, acc);
+      }
+    }
+    NodeList properties = doc.getElementsByTagName("Property");
+    for (int i = 0; i < properties.getLength(); i++) {
+      if (properties.item(i) instanceof Element property) {
+        addPercSslProperty(property, acc);
+      }
+    }
+  }
+
+  private static void addPercSslSet(Element set, Accumulator acc) {
+    String name = StringUtils.trimToNull(set.getAttribute("name"));
+    if (name == null) {
+      return;
+    }
+    List<String> items = arrayItems(set);
+    if (!items.isEmpty()) {
+      String key = "perc-ssl." + lowerFirst(name);
+      addJettySetting(
+          acc,
+          key,
+          JETTY_DISPLAY_NAMES.getOrDefault(key, name),
+          CATEGORY_HTTP_TLS,
+          SOURCE_PERC_SSL_XML,
+          "list",
+          looksSecretKey(name),
+          String.join(",", items));
+      return;
+    }
+    if (hasElementChild(set)) {
+      return; // Nested <Property> values are handled by addPercSslProperty.
+    }
+    String text = StringUtils.trimToNull(set.getTextContent());
+    if (text != null) {
+      String key = "perc-ssl." + lowerFirst(name);
+      addJettySetting(
+          acc,
+          key,
+          JETTY_DISPLAY_NAMES.getOrDefault(key, name),
+          CATEGORY_HTTP_TLS,
+          SOURCE_PERC_SSL_XML,
+          dataTypeFor(text),
+          looksSecretKey(name),
+          text);
+    }
+  }
+
+  private static void addPercSslProperty(Element property, Accumulator acc) {
+    String name = StringUtils.trimToNull(property.getAttribute("name"));
+    if (name == null) {
+      return;
+    }
+    String value;
+    if (property.hasAttribute("default")) {
+      value = property.getAttribute("default");
+    } else if (property.hasAttribute("value")) {
+      value = property.getAttribute("value");
+    } else {
+      value = StringUtils.trimToNull(property.getTextContent());
+    }
+    if (value == null) {
+      return;
+    }
+    addJettySetting(
+        acc,
+        name,
+        JETTY_DISPLAY_NAMES.getOrDefault(name, name),
+        CATEGORY_HTTP_TLS,
+        SOURCE_PERC_SSL_XML,
+        dataTypeFor(value),
+        looksSecretKey(name),
+        value);
+  }
+
+  private static List<String> arrayItems(Element set) {
+    List<String> items = new ArrayList<>();
+    for (Node node = set.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (!(node instanceof Element child) || !"Array".equals(child.getTagName())) {
+        continue;
+      }
+      NodeList itemNodes = child.getElementsByTagName("Item");
+      for (int i = 0; i < itemNodes.getLength(); i++) {
+        String text = StringUtils.trimToNull(itemNodes.item(i).getTextContent());
+        if (text != null) {
+          items.add(text);
+        }
+      }
+    }
+    return items;
+  }
+
+  private static boolean hasElementChild(Element element) {
+    for (Node node = element.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (node instanceof Element) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String lowerFirst(String value) {
+    if (value == null || value.isEmpty()) {
+      return value;
+    }
+    return Character.toLowerCase(value.charAt(0)) + value.substring(1);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // CMS Jetty start.d ini files (jvm.ini / perc.ini / shutdown.ini, #9236)
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Parse {@code start.d/jvm.ini}: {@code -Xms}/{@code -Xmx} heap sizes, {@code -Dname=value}
+   * system properties ({@code jvm.system.<name>}; credential-looking names masked), and other
+   * JVM flags ({@code jvm.flag.<n>} in file order). {@code --module}/{@code --exec} directives
+   * and comments are ignored.
+   */
+  private static void addJvmIni(List<Path> paths, Accumulator acc) {
+    Map<String, ConfigurationCatalog.Definition> defs = new LinkedHashMap<>();
+    Map<String, String> values = new LinkedHashMap<>();
+    int flagIndex = 0;
+    for (Path path : paths) {
+      if (!isRegular(path)) {
+        continue;
+      }
+      for (String line : readIniLines(path)) {
+        if (line.startsWith("-Xms") && line.length() > 4) {
+          putJvmEntry(defs, values, "jvm.xms", line.substring(4).trim(), "string", false);
+        } else if (line.startsWith("-Xmx") && line.length() > 4) {
+          putJvmEntry(defs, values, "jvm.xmx", line.substring(4).trim(), "string", false);
+        } else if (line.startsWith("-D")) {
+          addJvmSystemProperty(defs, values, line);
+        } else if (line.startsWith("-")) {
+          flagIndex++;
+          addJvmFlag(defs, values, flagIndex, line);
+        }
+      }
+    }
+    for (Map.Entry<String, ConfigurationCatalog.Definition> entry : defs.entrySet()) {
+      acc.add(entry.getValue(), values.get(entry.getKey()));
+    }
+  }
+
+  private static void putJvmEntry(
+      Map<String, ConfigurationCatalog.Definition> defs,
+      Map<String, String> values,
+      String key,
+      String value,
+      String dataType,
+      boolean secret) {
+    String display = JETTY_DISPLAY_NAMES.getOrDefault(key, "JVM setting '" + key + "'");
+    defs.put(
+        key,
+        readOnlyDef(
+            key,
+            display,
+            "JVM setting '"
+                + key
+                + "' from "
+                + SOURCE_JVM_INI
+                + " (read-only; edit "
+                + SOURCE_JVM_INI
+                + " and restart to change).",
+            CATEGORY_JVM,
+            SOURCE_JVM_INI,
+            dataType,
+            secret,
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN));
+    values.put(key, value);
+  }
+
+  private static void addJvmSystemProperty(
+      Map<String, ConfigurationCatalog.Definition> defs,
+      Map<String, String> values,
+      String line) {
+    String rest = line.substring(2);
+    int eq = rest.indexOf('=');
+    String propName = (eq >= 0 ? rest.substring(0, eq) : rest).trim();
+    if (propName.isEmpty()) {
+      return;
+    }
+    String propValue = eq >= 0 ? rest.substring(eq + 1).trim() : "";
+    String key = "jvm.system." + propName;
+    defs.put(
+        key,
+        readOnlyDef(
+            key,
+            JETTY_DISPLAY_NAMES.getOrDefault(key, "JVM system property: " + propName),
+            "JVM system property '"
+                + propName
+                + "' from "
+                + SOURCE_JVM_INI
+                + " (read-only; edit "
+                + SOURCE_JVM_INI
+                + " and restart to change).",
+            CATEGORY_JVM,
+            SOURCE_JVM_INI,
+            dataTypeFor(propValue),
+            looksSecretKey(propName) || valueLooksCredentialBearing(propValue),
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN));
+    values.put(key, propValue);
+  }
+
+  private static void addJvmFlag(
+      Map<String, ConfigurationCatalog.Definition> defs,
+      Map<String, String> values,
+      int flagIndex,
+      String line) {
+    String key = "jvm.flag." + flagIndex;
+    String token = flagToken(line);
+    defs.put(
+        key,
+        readOnlyDef(
+            key,
+            "JVM option " + flagIndex + " (" + token + ")",
+            "JVM option '"
+                + token
+                + "' from "
+                + SOURCE_JVM_INI
+                + " (read-only; edit "
+                + SOURCE_JVM_INI
+                + " and restart to change).",
+            CATEGORY_JVM,
+            SOURCE_JVM_INI,
+            "string",
+            SECRET_KEY_NAME.matcher(line).find() || valueLooksCredentialBearing(line),
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN));
+    values.put(key, line);
+  }
+
+  /** Best-effort flag token for a display label (text before any '=' or ':'). */
+  private static String flagToken(String flag) {
+    String token = flag;
+    int eq = token.indexOf('=');
+    if (eq > 0) {
+      token = token.substring(0, eq);
+    }
+    return token.length() > 60 ? token.substring(0, 60) : token;
+  }
+
+  /**
+   * Parse a simple {@code start.d/*.ini} key=value file (perc.ini, shutdown.ini): comments and
+   * {@code --} directives are ignored, duplicate keys within the file use Jetty's last-value
+   * precedence, and each property becomes a read-only Admin entry with its Jetty property name as
+   * the catalog key.
+   */
+  private static void addIniFile(
+      List<Path> paths, String sourceFile, String category, Accumulator acc) {
+    Map<String, String> values = new LinkedHashMap<>();
+    for (Path path : paths) {
+      if (!isRegular(path)) {
+        continue;
+      }
+      for (String line : readIniLines(path)) {
+        int eq = line.indexOf('=');
+        if (eq <= 0) {
+          continue;
+        }
+        String key = line.substring(0, eq).trim();
+        if (!key.isEmpty()) {
+          values.put(key, line.substring(eq + 1).trim());
+        }
+      }
+    }
+    for (Map.Entry<String, String> entry : values.entrySet()) {
+      String key = entry.getKey();
+      String value = entry.getValue();
+      addJettySetting(
+          acc,
+          key,
+          JETTY_DISPLAY_NAMES.getOrDefault(key, key),
+          category,
+          sourceFile,
+          dataTypeFor(value),
+          looksSecretKey(key),
+          value);
+    }
+  }
+
+  /**
+   * Read a start.d ini file: skip blank lines, {@code #} comment lines, and {@code --} module
+   * directives. Hash characters inside a value (URLs/fragments, paths) are preserved verbatim.
+   */
+  private static List<String> readIniLines(Path path) {
+    try {
+      List<String> lines = new ArrayList<>();
+      for (String raw : Files.readAllLines(path, StandardCharsets.UTF_8)) {
+        String line = raw.trim();
+        if (line.isEmpty() || line.startsWith("#") || line.startsWith("--")) {
+          continue;
+        }
+        lines.add(line);
+      }
+      return lines;
+    } catch (IOException | RuntimeException e) {
+      log.debug("Unable to read {} for read-only catalog discovery: {}", path.getFileName(), e.getMessage());
+      return List.of();
+    }
+  }
+
+  /** Infer a catalog data type from a raw value (boolean/integer/string). */
+  private static String dataTypeFor(String rawValue) {
+    if (rawValue == null) {
+      return "string";
+    }
+    String value = rawValue.trim();
+    if (value.matches("-?\\d+")) {
+      return "integer";
+    }
+    if (value.equalsIgnoreCase("true") || value.equalsIgnoreCase("false")) {
+      return "boolean";
+    }
+    return "string";
+  }
+
+  // ---------------------------------------------------------------------------------------------
   // Production path resolution (portable Path joins only)
   // ---------------------------------------------------------------------------------------------
 
@@ -543,6 +1507,57 @@ final class ReadOnlyConfigDomains {
     List<Path> candidates = new ArrayList<>();
     addLayoutCandidates(candidates, SOURCE_DATASOURCES_XML, false);
     return candidates;
+  }
+
+  /**
+   * Append the deployed-layout candidates for one CMS Jetty file: {@code <jettyBase>/<dir>/<file>}
+   * under the Jetty base candidates. Each segment is resolved separately so no OS-specific
+   * separator is hardcoded.
+   */
+  private static List<Path> jettyCandidates(String fileName, String dir) {
+    List<Path> candidates = new ArrayList<>();
+    for (Path base : jettyBaseCandidates()) {
+      candidates.add(base.resolve(dir).resolve(fileName));
+    }
+    return candidates;
+  }
+
+  /**
+   * Candidate CMS Jetty base/defaults directories in override-precedence order: the {@code
+   * jetty.base} system property, {@code <rxDir>/jetty/base}, the {@code jetty_perc_defaults}
+   * system property (StartJetty includes the defaults dir), {@code <rxDir>/jetty/defaults}, and
+   * as a last-resort layout {@code <rxDir>} itself. Base overrides win over shipped defaults.
+   */
+  private static List<Path> jettyBaseCandidates() {
+    List<Path> bases = new ArrayList<>();
+    try {
+      String jettyBase = System.getProperty("jetty.base");
+      if (StringUtils.isNotBlank(jettyBase)) {
+        bases.add(Path.of(jettyBase));
+      }
+    } catch (RuntimeException ignored) {
+      // Property access unavailable; the rx-dir candidates below still apply.
+    }
+    Path rxDir = null;
+    try {
+      rxDir = PSServer.getRxDir().toPath();
+      bases.add(rxDir.resolve("jetty").resolve("base"));
+    } catch (RuntimeException e) {
+      log.debug("Unable to resolve rx deploy dir for CMS Jetty config discovery: {}", e.getMessage());
+    }
+    try {
+      String jettyDefaults = System.getProperty("jetty_perc_defaults");
+      if (StringUtils.isNotBlank(jettyDefaults)) {
+        bases.add(Path.of(jettyDefaults));
+      }
+    } catch (RuntimeException ignored) {
+      // Property access unavailable; the rx-dir defaults candidate below still applies.
+    }
+    if (rxDir != null) {
+      bases.add(rxDir.resolve("jetty").resolve("defaults"));
+      bases.add(rxDir);
+    }
+    return bases;
   }
 
   /**
@@ -604,9 +1619,18 @@ final class ReadOnlyConfigDomains {
    * expansion, so XXE payloads are refused rather than resolved.
    */
   private static Document parseXmlQuietly(Path path, String sourceLabel) {
+    return parseXmlQuietly(path, sourceLabel, PSXmlSecurityOptions.secure());
+  }
+
+  /**
+   * Parse one XML file with the secured builder using the given options. Returns {@code null}
+   * (and logs at debug) when the file is malformed or the secured factory rejects it.
+   */
+  private static Document parseXmlQuietly(
+      Path path, String sourceLabel, PSXmlSecurityOptions options) {
     try {
       DocumentBuilder builder =
-          PSSecureXMLUtils.getSecuredDocumentBuilderFactory(PSXmlSecurityOptions.secure())
+          PSSecureXMLUtils.getSecuredDocumentBuilderFactory(options)
               .newDocumentBuilder();
       try (InputStream in = Files.newInputStream(path)) {
         return builder.parse(in);

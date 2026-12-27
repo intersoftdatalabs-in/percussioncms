@@ -173,6 +173,66 @@ const DS_PASSWORD_ENTRY = {
   readOnly: true,
 };
 
+// Read-only CMS Jetty domain samples (#9236): perc-ds datasource, TLS/HTTP, JVM and shutdown.
+const PERC_DS_PWD_ENTRY = {
+  key: "perc.ds.1.pwd",
+  displayName: "Datasource 1 password",
+  category: "Datasources",
+  sourceFile: "perc-ds.properties",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const TLS_SECRET_ENTRY = {
+  key: "jetty.sslContext.keyStorePassword",
+  displayName: "TLS keystore password",
+  category: "HTTP/TLS",
+  sourceFile: "installation.properties",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const JVM_ENTRY = {
+  key: "jvm.xmx",
+  displayName: "JVM maximum heap (-Xmx)",
+  category: "JVM",
+  sourceFile: "jvm.ini",
+  dataType: "string",
+  currentValue: "4096m",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const SHUTDOWN_KEY_ENTRY = {
+  key: "jetty.shutdown.key",
+  displayName: "Jetty shutdown key",
+  category: "Shutdown",
+  sourceFile: "shutdown.ini",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
 test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   test("Admin can search the live catalog and inspect the restart flag", async ({
     page,
@@ -946,6 +1006,170 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     }
     expect(result.putStatus).toBe(405);
     expect(result.rollbackStatus).toBe(405);
+  });
+
+  test("CMS Jetty read-only domains render masked badges and filters (#9236)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: CMS Jetty perc-ds/TLS/JVM/shutdown entries must show the
+    // Read-only badge with secrets masked, and the filters must offer the new categories and
+    // source files. Inspection of the TLS keystore password keeps edit controls disabled.
+    const consoleErrors = watchConsole(page);
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const url = route.request().url();
+      const payload = url.includes(
+        "/configcatalog/jetty.sslContext.keyStorePassword",
+      )
+        ? TLS_SECRET_ENTRY
+        : [PERC_DS_PWD_ENTRY, TLS_SECRET_ENTRY, JVM_ENTRY, SHUTDOWN_KEY_ENTRY];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    for (const entry of [PERC_DS_PWD_ENTRY, TLS_SECRET_ENTRY, JVM_ENTRY, SHUTDOWN_KEY_ENTRY]) {
+      await expect(page.getByTestId(`config-readonly-${entry.key}`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId(`config-visibility-${entry.key}`)).toContainText(
+        "Admin",
+      );
+    }
+    await expect(
+      page.getByTestId("config-current-jetty.sslContext.keyStorePassword"),
+    ).toContainText("********");
+    await expect(page.getByTestId("config-current-jetty.shutdown.key")).toContainText(
+      "********",
+    );
+    await expect(page.getByTestId("config-current-jvm.xmx")).toContainText("4096m");
+
+    for (const category of ["HTTP/TLS", "JVM", "Shutdown"]) {
+      await expect(
+        page.locator(`#perc-config-category option[value="${category}"]`),
+      ).toHaveCount(1);
+    }
+    for (const source of [
+      "perc-ds.properties",
+      "perc-ds.xml",
+      "installation.properties",
+      "perc-ssl.xml",
+      "jvm.ini",
+      "perc.ini",
+      "shutdown.ini",
+    ]) {
+      await expect(
+        page.locator(`#perc-config-source option[value="${source}"]`),
+      ).toHaveCount(1);
+    }
+
+    await page
+      .getByTestId("config-inspect-jetty.sslContext.keyStorePassword")
+      .click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-detail-readonly")).toContainText("Yes");
+    await expect(page.getByTestId("config-readonly-hint")).toContainText(
+      "installation.properties",
+    );
+    await expect(page.getByTestId("config-edit-input")).toBeDisabled();
+    await expect(page.getByTestId("config-save-button")).toBeDisabled();
+    await expect(page.getByTestId("config-rollback-button")).toBeDisabled();
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9236-config-jetty-readonly.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live CMS Jetty read-only entries reject PUT and rollback with 405 (#9236)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
+      timeout: 30_000,
+    });
+
+    const result = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const outcomes = [];
+      for (const sourceFile of ["installation.properties", "perc-ds.properties", "jvm.ini"]) {
+        const listResponse = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers },
+        );
+        const listBody = JSON.parse(await listResponse.text());
+        const entries = Array.isArray(listBody)
+          ? listBody
+          : listBody.ConfigurationCatalogEntry || listBody.entries || [];
+        const first = entries[0];
+        if (!first?.key) {
+          outcomes.push({ sourceFile, entries: [] });
+          continue;
+        }
+        const encoded = encodeURIComponent(first.key);
+        const putResponse = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/${encoded}`,
+          {
+            method: "PUT",
+            headers,
+            body: JSON.stringify({
+              ConfigurationValueUpdate: { value: "tampered" },
+            }),
+          },
+        );
+        const rollbackResponse = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/${encoded}/rollback`,
+          { method: "POST", headers },
+        );
+        outcomes.push({
+          sourceFile,
+          entries,
+          putStatus: putResponse.status,
+          rollbackStatus: rollbackResponse.status,
+        });
+      }
+      return outcomes;
+    }, BASE_URL);
+
+    // Discovery depends on the deployed layout; when a file is not discoverable on this cell the
+    // source is skipped (unit tests pin discovery + 405 deterministically).
+    const discovered = result.filter((r) => r.entries.length > 0);
+    test.skip(
+      discovered.length === 0,
+      "no CMS Jetty config files discovered on this cell layout",
+    );
+    for (const source of discovered) {
+      for (const entry of source.entries) {
+        expect(entry.readOnly).toBe(true);
+        expect(entry.visibility).toBe("ADMIN");
+        expect(entry.sourceFile).toBe(source.sourceFile);
+      }
+      expect(source.putStatus).toBe(405);
+      expect(source.rollbackStatus).toBe(405);
+    }
   });
 
   test("Admin sees the new auth/security catalog keys live (#9119)", async ({
