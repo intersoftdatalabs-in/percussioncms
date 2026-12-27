@@ -53,7 +53,9 @@ import { ADMIN_MSG } from "../messages";
  * Cache added with the config.xml operational sections #9235; Datasources is the read-only
  * perc-datasources domain, #9122; HTTP/TLS, JVM and Shutdown are the read-only CMS Jetty
  * domains, #9236; Outbound is the read-only outbound security domain, #9237 — delivery
- * servers remain under the existing Publishing category).
+ * servers remain under the existing Publishing category; Assembly, Import and Licensing are
+ * the #9268 remaining static categories, so every catalog category and all 152 static keys
+ * are reachable from the filter).
  */
 const CATEGORIES = [
   "Server",
@@ -61,6 +63,9 @@ const CATEGORIES = [
   "Logging",
   "Security",
   "Publishing",
+  "Assembly",
+  "Import",
+  "Licensing",
   "Session",
   "Search",
   "Cache",
@@ -1416,7 +1421,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
                 style={inputStyle}
                 value={auditSinceFilter}
                 onChange={(e) => setAuditSinceFilter(e.target.value)}
-                placeholder="2026-01-01T00:00:00Z"
+                placeholder={message(ADMIN_MSG.CONFIG_AUDIT_SINCE_PLACEHOLDER)}
                 autoComplete="off"
                 disabled={auditLoading}
               />
@@ -1431,7 +1436,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
                 style={inputStyle}
                 value={auditUntilFilter}
                 onChange={(e) => setAuditUntilFilter(e.target.value)}
-                placeholder="2026-12-31T23:59:59Z"
+                placeholder={message(ADMIN_MSG.CONFIG_AUDIT_UNTIL_PLACEHOLDER)}
                 autoComplete="off"
                 disabled={auditLoading}
               />

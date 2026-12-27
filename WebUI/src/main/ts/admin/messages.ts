@@ -747,6 +747,8 @@ export const ADMIN_MSG = {
   CONFIG_AUDIT_SOURCE_LABEL: "perc.ui.admin.configcatalog@Source file",
   CONFIG_AUDIT_SINCE_LABEL: "perc.ui.admin.configcatalog@Since (ISO-8601)",
   CONFIG_AUDIT_UNTIL_LABEL: "perc.ui.admin.configcatalog@Until (ISO-8601)",
+  CONFIG_AUDIT_SINCE_PLACEHOLDER: "perc.ui.admin.configcatalog@2026-01-01T00:00:00Z",
+  CONFIG_AUDIT_UNTIL_PLACEHOLDER: "perc.ui.admin.configcatalog@2026-12-31T23:59:59Z",
   CONFIG_AUDIT_APPLY: "perc.ui.admin.configcatalog@Apply filters",
   CONFIG_AUDIT_CLOSE: "perc.ui.admin.configcatalog@Close audit",
   CONFIG_AUDIT_LOADING: "perc.ui.admin.configcatalog@Loading audit history...",

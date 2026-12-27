@@ -99,9 +99,12 @@ public class PSAdminMessagesTmxParityTest {
    * ({@code perc.ui.admin.auditlog@Quick filters}, {@code @SSO events}, and {@code @SCIM events}
    * audit-log viewer presets, full 21-locale parity), plus 5 added by #9269
    * ({@code perc.ui.admin.configcatalog@*} audit action/export keys, full 21-locale parity pinned
-   * by PSAdminConfigCatalogMessagesTmxParityTest).
+   * by PSAdminConfigCatalogMessagesTmxParityTest), plus 2 added by #9268
+   * ({@code perc.ui.admin.configcatalog@2026-01-01T00:00:00Z} and
+   * {@code @2026-12-31T23:59:59Z} ISO-8601 audit-filter placeholder examples, full 21-locale
+   * parity pinned by PSAdminConfigCatalogMessagesTmxParityTest).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 472;
+  private static final int EXPECTED_TOTAL_COUNT = 474;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
