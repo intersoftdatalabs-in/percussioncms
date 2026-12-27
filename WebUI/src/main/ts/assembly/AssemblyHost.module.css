@@ -578,6 +578,17 @@ input.fieldEdit {
   font-size: 12px;
 }
 
+/* Companion item panels (#9277): delegation, workflow history, related
+ * content, and site impact share the scheduled-transitions light panel
+ * chrome so the shared EditorHost panels read the same in-canvas. */
+.companionPanel {
+  padding: 8px 12px;
+  border-bottom: 1px solid #334155;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 12px;
+}
+
 .metadataPanel {
   display: flex;
   flex-direction: column;

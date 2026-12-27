@@ -65,18 +65,23 @@ import {
   type PreviewLocation,
 } from "../api/contentExplorer/assemblyApi";
 import { fetchAssemblyRevisionCompare } from "../api/contentExplorer/assemblyCompareApi";
-import { formatApiError, isSessionRedirectError } from "../api/client";
+import { formatApiError, isApiError, isSessionRedirectError } from "../api/client";
 import {
   checkInItem,
   checkOutItem,
+  delegateItemAssignees,
+  getItemAssignees,
   getItemWorkflowTransitions,
   transitionItem,
+  type ItemAssignees,
   type ItemStateTransition,
 } from "../api/contentExplorer/itemWorkflowApi";
 import {
   fetchItemRevisions,
+  type ItemAuditComment,
   type ItemRevisionsSummary,
 } from "../api/contentExplorer/itemRevisionsApi";
+import type { PSLocalDependencySummary } from "../api/contentExplorer/relationship";
 import {
   addSlotRelationship,
   changeSlotTemplateSlot,
@@ -88,7 +93,11 @@ import {
   type SlotCanvas,
   type SlotRelationship,
 } from "../api/contentExplorer/slotRelationshipApi";
-import type { MenuAction, SelectionResult } from "../api/contentExplorer/types";
+import type {
+  MenuAction,
+  PSPathItem,
+  SelectionResult,
+} from "../api/contentExplorer/types";
 import { getContentTypeDetail } from "../api/developer/contentTypesApi";
 import { listKeywords } from "../api/developer/keywordsApi";
 import type { ContentTypeFieldSummary, KeywordSummary } from "../api/developer/types";
@@ -126,20 +135,34 @@ import {
 } from "../editor/itemFieldsApi";
 import { openEditorHost } from "../editor/openEditorHost";
 import {
+  normalizeAdhocAssignees,
   resolveCommentRequiredTriggers,
   triggerRequiresComment,
   uniqueTransitionTriggers,
   workflowCommentContainsNul,
 } from "../editor/editorWorkflow";
+import {
+  canSaveDelegation,
+  editorDelegationHttpFailure,
+} from "../editor/editorDelegation";
+import {
+  canViewWorkflowHistoryFromEditor,
+  workflowHistoryEntries,
+} from "../editor/editorWorkflowHistory";
 import { classifyEditorControl, type EditorFieldRow } from "../editor/controlKinds";
 import { EditorClearScheduleDialog } from "../editor/EditorClearScheduleDialog";
+import { EditorDelegationPanel } from "../editor/EditorDelegationPanel";
 import { EditorPageMetadataPanel } from "../editor/EditorPageMetadataPanel";
+import { EditorRelatedContentPanel } from "../editor/EditorRelatedContentPanel";
+import { EditorSiteImpactPanel } from "../editor/EditorSiteImpactPanel";
+import { EditorWorkflowHistoryPanel } from "../editor/EditorWorkflowHistoryPanel";
 import { EditorPublishNowDialog } from "../editor/EditorPublishNowDialog";
 import { EditorScheduledTransitionsPanel } from "../editor/EditorScheduledTransitionsPanel";
 import { EditorWorkflowPanel } from "../editor/EditorWorkflowPanel";
 import {
   defaultPageMetadataOpenGroups,
   pageMetadataGroupsWithErrors,
+  type PageSiteImpact,
 } from "../editor/editorPageMetadata";
 import {
   canPublishFromEditor,
@@ -464,6 +487,31 @@ export interface AssemblyHostProps {
   loadScheduleDates?: (itemId: string) => Promise<ItemScheduleDates>;
   /** Schedule/Clear dialog save seam (spec 998 scheduling parity, #9196). */
   saveScheduleDates?: (dates: ItemScheduleDates) => Promise<void>;
+  /**
+   * Delegation seams (#9277, mirrors EditorHost #7811): current ad-hoc
+   * assignees ({@code GET …/workflow/assignees/{id}}) and their replacement
+   * ({@code POST …/workflow/assignees/{id}}).
+   */
+  loadAssignees?: (itemId: string) => Promise<ItemAssignees>;
+  delegateAssignees?: (
+    itemId: string,
+    assignees: readonly string[],
+  ) => Promise<ItemAssignees>;
+  /**
+   * Related-content panel loaders (#9277, mirrors EditorHost): slot canvas
+   * and local-dependency reads for the shared related panel. Undefined
+   * resolves the host slot canvas loader / {@code fetchLocal} default
+   * inside the panel.
+   */
+  loadRelatedCanvas?: (ownerId: number) => Promise<SlotCanvas>;
+  loadRelatedLocal?: (itemId: string) => Promise<PSLocalDependencySummary>;
+  /** Related panel folder pathname seam (#9277); undefined resolves the panel folder-children default. */
+  loadRelatedFolder?: (path: string) => Promise<PSPathItem[]>;
+  /**
+   * Page site-impact loader (#9277): reverse-link pages/templates for a
+   * page item. Undefined resolves {@code fetchPageSiteImpact} in the panel.
+   */
+  loadSiteImpact?: (itemId: string) => Promise<PageSiteImpact>;
 }
 
 /** Loaded override payload plus template theme context for Layout/Style modes. */
@@ -961,6 +1009,12 @@ export function AssemblyHost({
   loadRevisions = defaultLoadRevisions,
   loadScheduleDates = loadEditorScheduleDates,
   saveScheduleDates = saveEditorScheduleDates,
+  loadAssignees = getItemAssignees,
+  delegateAssignees = delegateItemAssignees,
+  loadRelatedCanvas,
+  loadRelatedLocal,
+  loadRelatedFolder,
+  loadSiteImpact,
 }: AssemblyHostProps = {}): React.ReactElement {
   const [params] = useSearchParams();
   const contentId = parsePositiveInt(params.get("contentId"));
@@ -1254,6 +1308,78 @@ export function AssemblyHost({
     useState<string | null>(null);
   const [scheduledTransitionsLoadErrorDetail, setScheduledTransitionsLoadErrorDetail] =
     useState("");
+  /**
+   * Companion item panels (#9277, mirrors EditorHost): delegation
+   * (assignee change, #7811), workflow history (#5829), related content,
+   * and page site impact. Each is collapsed behind a workflow-bar toggle
+   * and loads only when opened, so opening the visual editor never fires
+   * their reads and unsaved Content/Layout/Style drafts stay untouched.
+   * Delegation/history carry item+generation guards (below) so a late
+   * response for a previous item cannot contaminate the open one.
+   */
+  const [delegationOpen, setDelegationOpen] = useState(false);
+  const [delegationCurrent, setDelegationCurrent] = useState<string[]>([]);
+  const [delegationDraft, setDelegationDraft] = useState<string[]>([]);
+  const [delegationInput, setDelegationInput] = useState("");
+  const [delegationBusy, setDelegationBusy] = useState(false);
+  const [delegationSaved, setDelegationSaved] = useState(false);
+  const [delegationErrorKey, setDelegationErrorKey] = useState<string | null>(
+    null,
+  );
+  const [delegationErrorDetail, setDelegationErrorDetail] = useState("");
+  const [delegationLoadFailed, setDelegationLoadFailed] = useState(false);
+  const [delegationLoading, setDelegationLoading] = useState(false);
+  const delegationItemRef = useRef<string | null>(null);
+  const delegationGenRef = useRef(0);
+  /**
+   * Reset delegation whenever a different item opens (#7811 peer): the
+   * host does not remount across items, so without this an open panel
+   * would keep showing the previous item's names — and a staged draft
+   * saved afterwards would target the new item.
+   */
+  useEffect(() => {
+    delegationItemRef.current = contentId == null ? null : String(contentId);
+    delegationGenRef.current += 1;
+    setDelegationOpen(false);
+    setDelegationCurrent([]);
+    setDelegationDraft([]);
+    setDelegationInput("");
+    setDelegationSaved(false);
+    setDelegationErrorKey(null);
+    setDelegationErrorDetail("");
+    setDelegationLoadFailed(false);
+    setDelegationLoading(false);
+  }, [contentId]);
+  const [workflowHistoryOpen, setWorkflowHistoryOpen] = useState(false);
+  const [workflowHistoryBusy, setWorkflowHistoryBusy] = useState(false);
+  const [workflowHistoryComments, setWorkflowHistoryComments] = useState<
+    ItemAuditComment[]
+  >([]);
+  const [workflowHistoryLoadErrorKey, setWorkflowHistoryLoadErrorKey] =
+    useState<string | null>(null);
+  const [workflowHistoryLoadErrorDetail, setWorkflowHistoryLoadErrorDetail] =
+    useState("");
+  const workflowHistoryGenRef = useRef(0);
+  /** Reset workflow history on item change so the previous item's audit rows never show for the new item (#9277 epoch guard). */
+  useEffect(() => {
+    workflowHistoryGenRef.current += 1;
+    setWorkflowHistoryOpen(false);
+    setWorkflowHistoryBusy(false);
+    setWorkflowHistoryComments([]);
+    setWorkflowHistoryLoadErrorKey(null);
+    setWorkflowHistoryLoadErrorDetail("");
+  }, [contentId]);
+  /** Related content + site impact sections (#9277); each panel loads only when its section opens. */
+  const [relatedContentOpen, setRelatedContentOpen] = useState(false);
+  /**
+   * Host slot-canvas version (#9277 Codex P2): bumped by host-originated
+   * {@code refreshCanvas} calls so the related panel remounts (and
+   * reloads) after host slot mutations instead of acting on stale
+   * relationship rows. Related-originated writes refresh quietly (see
+   * {@code applyCanvasRefresh}) so in-flight panel dialogs survive.
+   */
+  const [slotCanvasVersion, setSlotCanvasVersion] = useState(0);
+  const [siteImpactOpen, setSiteImpactOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [scheduleSaving, setScheduleSaving] = useState(false);
@@ -1902,6 +2028,18 @@ export function AssemblyHost({
   const showScheduledTransitions =
     contentId != null && canViewScheduledTransitionsFromEditor("edit");
   const canSetScheduledTransitions = showPublishNow;
+  /**
+   * Companion panel visibility (#9277) mirrors EditorHost gates mapped to
+   * the assembly edit session: delegation is edit-only (hidden in
+   * Preview only), workflow history is viewable in edit and view, site
+   * impact is page-only, and related content lists in every mode while
+   * its mutations follow Preview only (read-only there).
+   */
+  const showDelegation = contentId != null && !previewOnly;
+  const showWorkflowHistory =
+    contentId != null && canViewWorkflowHistoryFromEditor("edit");
+  const showSiteImpact = contentId != null && isPageMetadata;
+  const showRelatedContent = contentId != null && fieldPayload != null;
 
   /** Expand metadata groups holding a refused field error (classic parity). */
   useEffect(() => {
@@ -2222,22 +2360,65 @@ export function AssemblyHost({
     previewPaintedRef.current = false;
   }, [previewHref]);
 
-  const refreshCanvas = useCallback(async () => {
-    if (contentId == null) {
-      setCanvas(null);
-      return;
-    }
-    try {
-      const next = await loadCanvas(contentId, templateId);
-      setCanvas(next);
-    } catch {
-      setCanvas({ ownerId: contentId, templateId, slots: [] });
-    }
-  }, [contentId, templateId, loadCanvas]);
+  /**
+   * Host canvas reload (#9277): host-originated refreshes bump
+   * {@code slotCanvasVersion} so an open related panel remounts and
+   * reloads instead of showing stale rows. Related-originated writes
+   * pass {@code syncRelatedPanel=false} — the panel reloads itself
+   * after its own mutations, and remounting it mid-operation would
+   * destroy in-flight dialogs (e.g. the bulk-attach report).
+   */
+  const applyCanvasRefresh = useCallback(
+    async (syncRelatedPanel: boolean) => {
+      if (contentId == null) {
+        setCanvas(null);
+        return;
+      }
+      try {
+        const next = await loadCanvas(contentId, templateId);
+        setCanvas(next);
+      } catch {
+        setCanvas({ ownerId: contentId, templateId, slots: [] });
+      }
+      if (syncRelatedPanel) {
+        setSlotCanvasVersion((version) => version + 1);
+      }
+    },
+    [contentId, templateId, loadCanvas],
+  );
+
+  const refreshCanvas = useCallback(
+    () => applyCanvasRefresh(true),
+    [applyCanvasRefresh],
+  );
 
   useEffect(() => {
     void refreshCanvas();
   }, [refreshCanvas]);
+
+  /**
+   * Stable related-canvas adapter (#9277 Codex P2): the related panel
+   * lists {@code loadCanvas} in its loading-effect deps, so an inline
+   * adapter would refetch both relationship reads on every host render
+   * (e.g. each keystroke in a field) and flash-clear its insert form.
+   */
+  const relatedCanvasLoader = useCallback(
+    (ownerId: number) => loadCanvas(ownerId, templateId),
+    [loadCanvas, templateId],
+  );
+
+  /**
+   * Preview-only write guard for related mutations (#9277 Codex P2):
+   * the shared panel renders its mutation dialogs independent of
+   * {@code readOnly}, so the host must refuse the write itself (the
+   * panel surfaces the generic failure and sends nothing) even if a
+   * dialog was opened before switching to Preview only.
+   */
+  function assertRelatedWritable(): void {
+    if (previewOnlyRef.current) {
+      throw new Error("Related content is read-only in Preview only.");
+    }
+  }
 
   /**
    * Load the full {@code Page} document for Layout/Style overrides
@@ -2924,6 +3105,12 @@ export function AssemblyHost({
       if (!(await refreshPageState())) {
         return;
       }
+      // A transition may itself change ad-hoc assignees, so an open
+      // delegation section reloads best-effort (#9277 peer EditorHost);
+      // a closed section stays unloaded until opened.
+      if (delegationOpen) {
+        await loadDelegation(String(contentId), true);
+      }
       setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_DONE));
     } catch {
       setWorkflowNoticeRole("alert");
@@ -3047,6 +3234,208 @@ export function AssemblyHost({
       return;
     }
     await loadScheduledTransitionsDates();
+  }
+
+  /**
+   * Companion panels wiring (#9277): delegation and workflow-history
+   * loaders/save mirror EditorHost (#7811 / #5829) including the
+   * item+generation epoch guards, adapted to the assembly session —
+   * none of these paths reload fields, so unsaved visual edits survive.
+   */
+  async function loadDelegation(
+    itemId: string,
+    /**
+     * Best-effort refresh after a successful write: the persisted POST
+     * names are already shown, so a reload failure keeps them instead of
+     * raising the load notice (peer EditorHost quiet reload).
+     */
+    quietReload = false,
+  ): Promise<void> {
+    const gen = delegationGenRef.current + 1;
+    delegationGenRef.current = gen;
+    const currentGen = (): boolean =>
+      gen === delegationGenRef.current && delegationItemRef.current === itemId;
+    setDelegationLoading(true);
+    try {
+      const current = await loadAssignees(itemId);
+      if (!currentGen()) {
+        return;
+      }
+      setDelegationCurrent([...current.assignees]);
+      setDelegationDraft([...current.assignees]);
+      setDelegationLoadFailed(false);
+    } catch {
+      if (!currentGen()) {
+        return;
+      }
+      if (!quietReload) {
+        setDelegationLoadFailed(true);
+      }
+    } finally {
+      if (currentGen()) {
+        setDelegationLoading(false);
+      }
+    }
+  }
+
+  async function handleRetryDelegationLoad(): Promise<void> {
+    if (contentId == null) {
+      return;
+    }
+    await loadDelegation(String(contentId));
+  }
+
+  async function handleDelegationOpen(): Promise<void> {
+    if (contentId == null || previewOnlyRef.current) {
+      return;
+    }
+    setDelegationOpen((prev) => !prev);
+    if (delegationOpen) {
+      return;
+    }
+    await loadDelegation(String(contentId));
+  }
+
+  function delegationErrorForGate(reason: string): string | null {
+    if (reason === "nul") {
+      return EDITOR_MSG.DELEGATION_NUL;
+    }
+    return null;
+  }
+
+  function delegationHttpErrorKey(status: number | undefined): string {
+    const failure = editorDelegationHttpFailure(status);
+    if (failure === "badRequest") {
+      return EDITOR_MSG.DELEGATION_BAD_REQUEST;
+    }
+    if (failure === "forbidden") {
+      return EDITOR_MSG.DELEGATION_FORBIDDEN;
+    }
+    if (failure === "conflict") {
+      return EDITOR_MSG.DELEGATION_CONFLICT;
+    }
+    return EDITOR_MSG.DELEGATION_FAILED;
+  }
+
+  function addDelegation(): void {
+    const next = normalizeAdhocAssignees([...delegationDraft, delegationInput]);
+    setDelegationDraft(next);
+    setDelegationInput("");
+    setDelegationSaved(false);
+  }
+
+  function removeDelegation(name: string): void {
+    setDelegationDraft((current) => current.filter((entry) => entry !== name));
+    setDelegationSaved(false);
+  }
+
+  function cancelDelegation(): void {
+    setDelegationDraft([...delegationCurrent]);
+    setDelegationInput("");
+    setDelegationErrorKey(null);
+    setDelegationErrorDetail("");
+    setDelegationSaved(false);
+  }
+
+  async function handleSaveDelegation(): Promise<void> {
+    if (
+      contentId == null ||
+      previewOnlyRef.current ||
+      delegationBusy ||
+      delegationLoading
+    ) {
+      return;
+    }
+    const gate = canSaveDelegation({
+      mode: "edit",
+      draft: delegationDraft,
+      current: delegationCurrent,
+    });
+    if (!gate.ok) {
+      setDelegationSaved(false);
+      setDelegationErrorDetail("");
+      setDelegationErrorKey(delegationErrorForGate(gate.reason));
+      return;
+    }
+    setDelegationBusy(true);
+    setDelegationSaved(false);
+    setDelegationErrorKey(null);
+    setDelegationErrorDetail("");
+    const itemId = String(contentId);
+    try {
+      const saved = await delegateAssignees(itemId, delegationDraft);
+      if (delegationItemRef.current !== itemId) {
+        return;
+      }
+      setDelegationCurrent([...saved.assignees]);
+      setDelegationDraft([...saved.assignees]);
+      setDelegationInput("");
+      setDelegationLoadFailed(false);
+      setDelegationSaved(true);
+      await loadDelegation(itemId, true);
+    } catch (err) {
+      if (delegationItemRef.current !== itemId) {
+        return;
+      }
+      if (!isSessionRedirectError(err)) {
+        const status = isApiError(err) ? err.status : undefined;
+        setDelegationErrorDetail(
+          formatApiError(err, message(EDITOR_MSG.DELEGATION_FAILED)),
+        );
+        setDelegationErrorKey(delegationHttpErrorKey(status));
+      }
+    } finally {
+      setDelegationBusy(false);
+    }
+  }
+
+  async function loadWorkflowHistory(): Promise<void> {
+    if (contentId == null || !canViewWorkflowHistoryFromEditor("edit")) {
+      return;
+    }
+    const itemId = String(contentId);
+    const gen = workflowHistoryGenRef.current + 1;
+    workflowHistoryGenRef.current = gen;
+    const isCurrent = (): boolean =>
+      gen === workflowHistoryGenRef.current &&
+      activeContentIdRef.current === itemId;
+    setWorkflowHistoryLoadErrorKey(null);
+    setWorkflowHistoryLoadErrorDetail("");
+    setWorkflowHistoryBusy(true);
+    try {
+      const summary = await loadRevisions(Number(itemId));
+      if (!isCurrent()) {
+        return;
+      }
+      setWorkflowHistoryComments(workflowHistoryEntries(summary));
+    } catch (err) {
+      if (isSessionRedirectError(err) || !isCurrent()) {
+        return;
+      }
+      setWorkflowHistoryComments([]);
+      setWorkflowHistoryLoadErrorKey(EDITOR_MSG.WORKFLOW_HISTORY_LOAD_FAILED);
+      setWorkflowHistoryLoadErrorDetail(
+        formatApiError(
+          err,
+          message(EDITOR_MSG.WORKFLOW_HISTORY_LOAD_FAILED),
+        ),
+      );
+    } finally {
+      if (isCurrent()) {
+        setWorkflowHistoryBusy(false);
+      }
+    }
+  }
+
+  async function handleWorkflowHistoryOpen(): Promise<void> {
+    if (contentId == null || !canViewWorkflowHistoryFromEditor("edit")) {
+      return;
+    }
+    setWorkflowHistoryOpen((prev) => !prev);
+    if (workflowHistoryOpen) {
+      return;
+    }
+    await loadWorkflowHistory();
   }
 
   async function handleRetryScheduleRefresh(): Promise<void> {
@@ -4379,6 +4768,72 @@ export function AssemblyHost({
             )}
           </button>
         ) : null}
+        {showDelegation ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-delegation-toggle"
+            aria-expanded={delegationOpen}
+            aria-controls="editor-workflow-delegation-panel"
+            disabled={
+              delegationBusy || delegationLoading || loading || fieldPayload == null
+            }
+            onClick={() => void handleDelegationOpen()}
+          >
+            {message(
+              delegationOpen
+                ? EDITOR_MSG.DELEGATION_HIDE
+                : EDITOR_MSG.DELEGATION_OPEN,
+            )}
+          </button>
+        ) : null}
+        {showWorkflowHistory ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-workflow-history-toggle"
+            aria-expanded={workflowHistoryOpen}
+            aria-controls="editor-workflow-history-panel"
+            disabled={workflowHistoryBusy || loading || fieldPayload == null}
+            onClick={() => void handleWorkflowHistoryOpen()}
+          >
+            {message(
+              workflowHistoryOpen
+                ? EDITOR_MSG.WORKFLOW_HISTORY_HIDE
+                : EDITOR_MSG.WORKFLOW_HISTORY_OPEN,
+            )}
+          </button>
+        ) : null}
+        {showRelatedContent ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-related-toggle"
+            aria-expanded={relatedContentOpen}
+            aria-controls="assembly-related-panel"
+            disabled={loading || fieldPayload == null}
+            onClick={() => setRelatedContentOpen((open) => !open)}
+          >
+            {message(EDITOR_MSG.RELATED_TITLE)}
+          </button>
+        ) : null}
+        {showSiteImpact ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-site-impact-toggle"
+            aria-expanded={siteImpactOpen}
+            aria-controls="editor-site-impact-panel"
+            disabled={loading || fieldPayload == null}
+            onClick={() => setSiteImpactOpen((open) => !open)}
+          >
+            {message(
+              siteImpactOpen
+                ? EDITOR_MSG.SITE_IMPACT_HIDE
+                : EDITOR_MSG.SITE_IMPACT_SHOW,
+            )}
+          </button>
+        ) : null}
         <div className={styles.workflowPanel}>
           <EditorWorkflowPanel
             stateName={workflowState?.stateName}
@@ -4466,6 +4921,112 @@ export function AssemblyHost({
             }
             onSetSchedule={() => void handleOpenSchedule()}
             onClearSchedule={() => void handleOpenClearSchedule()}
+          />
+        </section>
+      ) : null}
+      {showDelegation && delegationOpen ? (
+        <section
+          className={styles.companionPanel}
+          data-testid="assembly-delegation-section"
+        >
+          <EditorDelegationPanel
+            current={delegationCurrent}
+            draft={delegationDraft}
+            input={delegationInput}
+            onInputChange={setDelegationInput}
+            onAdd={() => addDelegation()}
+            onRemove={(name) => removeDelegation(name)}
+            onSave={() => void handleSaveDelegation()}
+            onCancel={() => cancelDelegation()}
+            busy={
+              delegationBusy ||
+              delegationLoading ||
+              workflowRunning ||
+              savingFields
+            }
+            saved={delegationSaved}
+            errorKey={delegationErrorKey}
+            errorDetail={delegationErrorDetail}
+            loadFailed={delegationLoadFailed}
+            onRetryLoad={() => void handleRetryDelegationLoad()}
+          />
+        </section>
+      ) : null}
+      {showWorkflowHistory && workflowHistoryOpen ? (
+        <section
+          className={styles.companionPanel}
+          data-testid="assembly-workflow-history-section"
+        >
+          <EditorWorkflowHistoryPanel
+            comments={workflowHistoryComments}
+            loading={workflowHistoryBusy}
+            loadErrorKey={workflowHistoryLoadErrorKey}
+            loadErrorDetail={workflowHistoryLoadErrorDetail}
+            onRetryLoad={() => void loadWorkflowHistory()}
+          />
+        </section>
+      ) : null}
+      {showRelatedContent && relatedContentOpen ? (
+        <section
+          className={styles.companionPanel}
+          id="assembly-related-panel"
+          data-testid="assembly-related-section"
+        >
+          {/* Keyed by item + mode + host canvas version (#9277 Codex
+              P2s): navigating items, switching Preview only, or any
+              host slot mutation remounts the panel so its dialogs and
+              drafts can never act on stale rows or in read-only mode. */}
+          <EditorRelatedContentPanel
+            key={`${String(contentId)}|${previewOnly ? "view" : "edit"}|${slotCanvasVersion}`}
+            itemId={String(contentId)}
+            readOnly={previewOnly}
+            hostMode={previewOnly ? "view" : "edit"}
+            loadCanvas={loadRelatedCanvas ?? relatedCanvasLoader}
+            loadLocal={loadRelatedLocal}
+            insertRelationship={async (request) => {
+              assertRelatedWritable();
+              const created = await addToSlot(request);
+              await applyCanvasRefresh(false);
+              return created;
+            }}
+            removeRelationship={async (relationshipId) => {
+              assertRelatedWritable();
+              await removeSlotRel(relationshipId);
+              await applyCanvasRefresh(false);
+            }}
+            moveRelationship={async (relationshipId, direction) => {
+              assertRelatedWritable();
+              await moveSlotRel(relationshipId, direction);
+              await applyCanvasRefresh(false);
+            }}
+            changeSnippetTemplate={async (
+              relationshipId,
+              slotId,
+              nextTemplateId,
+            ) => {
+              assertRelatedWritable();
+              const changed = await changeSlotTemplate(
+                relationshipId,
+                slotId,
+                nextTemplateId,
+              );
+              await applyCanvasRefresh(false);
+              return changed;
+            }}
+            loadAllowedTemplates={loadAllowedTemplates}
+            listFolder={loadRelatedFolder}
+            createRelatedItem={createItem}
+          />
+        </section>
+      ) : null}
+      {showSiteImpact && siteImpactOpen ? (
+        <section
+          className={styles.companionPanel}
+          data-testid="assembly-site-impact-section"
+        >
+          <EditorSiteImpactPanel
+            itemId={String(contentId)}
+            loadSiteImpact={loadSiteImpact}
           />
         </section>
       ) : null}

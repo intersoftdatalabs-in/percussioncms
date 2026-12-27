@@ -371,6 +371,46 @@ default and loads the item's dates (`GET
   Content, Layout, and Style edits — and the close-tab / **Check In** dirty
   guards — are preserved across a schedule save.
 
+## Delegation, workflow history, related content, and site impact
+
+The workflow bar also carries the same collapse toggles the
+[Content Editor](id:admin-content-editor) header uses for an open item, so
+authors in the visual editor no longer have to leave the canvas to inspect
+them. Each panel is collapsed by default, loads only when opened, and
+never reloads your field edits — unsaved Content, Layout, and Style edits
+survive opening, using, and closing every panel below.
+
+- **Show delegation** (pencil/edit sessions only; hidden while **Preview
+  only** is on) opens the assignee panel: the **Currently assigned** list
+  loads from `GET /services/itemmanagement/workflow/assignees/{id}` when the
+  panel opens. Add a name with **Add assignee**, remove one from the draft,
+  and **Save assignees** replaces the list (`POST` to the same endpoint)
+  and reloads the persisted names — the saved notice only appears after
+  the server confirms. A name containing a character that cannot be saved
+  is refused before anything is sent, an unchanged draft sends nothing,
+  and HTTP **400**, **403**, and **409** keep the draft with the reason. A
+  load failure shows an error with **Retry** instead of a misleading
+  "nobody assigned". Switching to another item closes and clears the
+  panel, so a staged draft can never be saved against the wrong item.
+- **Show workflow history** lists the recorded transition comments for the
+  item (date, user, transition, and comment) from the same revisions read
+  the compare panel uses. An item with no recorded comments shows **No
+  workflow comments are recorded for this item**; a load failure shows an
+  error with **Retry** and is never treated as an empty history. The panel
+  is read-only — it never runs a transition or restores a revision.
+- **Related content** opens the same related-content panel the Content
+  Editor shows: the item's slot and local relationships, with insert,
+  remove, reorder, quick-add, bulk attach, and template/slot moves in edit
+  sessions. **Preview only** switches it to the read-only list. Related
+  changes refresh the host slot list through the same slot-relationship
+  services; the assembled preview keeps your unsaved inline edits and
+  re-renders from the server on the next save or reload.
+- **Show site impact** (pages only) lists the pages and templates that
+  reference this page — **Page Name**, **Site**, and **Status** for pages —
+  from `GET /services/itemmanagement/item/siteimpact/page/{id}`. Nothing
+  else linking to the page shows **Nothing else links to this page**; a
+  load failure shows an error with **Retry**.
+
 ## Compare revisions and Publish Now
 
 The session strip carries **Compare revisions** and **Publish Now** next

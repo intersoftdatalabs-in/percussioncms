@@ -51,6 +51,11 @@
  * and asserts the Layout-mode widget move buttons keep their visible
  * "Move up"/"Move down" text in the accessible name (WCAG 2.5.3).</p>
  *
+ * <p>#9277 adds the companion item panels from the visual editor chrome:
+ * delegation (assignee change), workflow history, related content, and
+ * page site impact toggles mount the same shared panels the Content
+ * Editor shows, loading only when opened and preserving unsaved edits.</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -132,6 +137,9 @@ async function installAssemblyRoutes(page) {
     endDate: "09/19/2026 10:00 am",
     comments: "",
   };
+  // #9277 companion panels: stateful delegation assignees.
+  const assigneePosts = [];
+  let assignees = ["editor1"];
   // Spec 998 Phase 4 (#8969): stateful widget asset scopes so promote /
   // detach reloads in the host observe the flipped badge.
   const promoteBodies = [];
@@ -602,10 +610,72 @@ async function installAssemblyRoutes(page) {
             status: "Draft",
           },
         ],
-        comments: [],
+        comments: [
+          {
+            comment: "Ready for review",
+            commenter: "Admin",
+            commentType: "Submit",
+            commentDate: "2026-12-01",
+          },
+        ],
       }),
     });
   });
+  // #9277 companion panels: delegation assignees, site impact, related local.
+  await page.route(
+    "**/itemmanagement/workflow/assignees/**",
+    async (route) => {
+      if (route.request().method() === "POST") {
+        const raw = route.request().postData() || "";
+        assigneePosts.push(raw);
+        const parsed = JSON.parse(raw || "{}");
+        const next = parsed.ItemAssignees || parsed;
+        if (Array.isArray(next.assignees)) {
+          assignees = next.assignees;
+        }
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ItemAssignees: { itemId: "42", assignees: [...assignees] },
+        }),
+      });
+    },
+  );
+  await page.route(
+    "**/itemmanagement/item/siteimpact/page/**",
+    async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          pages: [
+            {
+              id: "7",
+              name: "Landing",
+              path: "/Sites/SiteA/Landing",
+              status: "Live",
+              type: "percPage",
+            },
+          ],
+          templates: [{ name: "Generic", site: "SiteA" }],
+        }),
+      });
+    },
+  );
+  await page.route(
+    "**/content-explorer/relationships/**/local",
+    async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          PSLocalDependencySummary: { count: 0, links: [] },
+        }),
+      });
+    },
+  );
   await page.route("**/assembly/revision-compare**", async (route) => {
     await route.fulfill({
       status: 200,
@@ -639,6 +709,7 @@ async function installAssemblyRoutes(page) {
     publishes,
     dateGets,
     datePosts,
+    assigneePosts,
     promoteBodies,
     detachUrls,
     assetState,
@@ -1071,6 +1142,109 @@ test.describe("assembly host editor modes and unified session", () => {
       // docs/ai-generated/proofs/issue-9196-assembly-scheduled-transitions.png
       await page.screenshot({
         path: "test-results/live-proof-9196-assembly-scheduled-transitions.png",
+        fullPage: true,
+      });
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "visual editor chrome opens delegation, workflow history, related content, and site impact panels (#9277)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      const { assigneePosts } = await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const title = page.locator(
+        '[data-testid="assembly-overlay-field-displaytitle"]',
+      );
+      await expect(title).toBeVisible({ timeout: 15_000 });
+
+      // All four companion toggles start collapsed with no panel mounted.
+      for (const testId of [
+        "assembly-delegation-toggle",
+        "assembly-workflow-history-toggle",
+        "assembly-related-toggle",
+        "assembly-site-impact-toggle",
+      ]) {
+        await expect(page.locator(`[data-testid="${testId}"]`)).toBeEnabled();
+        await expect(page.locator(`[data-testid="${testId}"]`)).toHaveAttribute(
+          "aria-expanded",
+          "false",
+        );
+      }
+      await expect(
+        page.locator('[data-testid="editor-workflow-delegation"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="editor-workflow-history"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="editor-related-panel"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="editor-site-impact-panel"]'),
+      ).toHaveCount(0);
+
+      // Dirty-state hook: unsaved visual edits survive every panel.
+      await title.fill("Edited before companion panels");
+      await expect(page.locator('[data-testid="assembly-session-dirty"]')).toBeVisible({
+        timeout: 10_000,
+      });
+
+      // Delegation: loads current assignees on open, saves through POST.
+      await page.locator('[data-testid="assembly-delegation-toggle"]').click();
+      await expect(
+        page.locator('[data-testid="editor-workflow-delegation-current"]'),
+      ).toContainText("editor1", { timeout: 10_000 });
+      await page
+        .locator('[data-testid="editor-workflow-delegation-input"]')
+        .fill("reviewer2");
+      await page.locator('[data-testid="editor-workflow-delegation-add"]').click();
+      await page.locator('[data-testid="editor-workflow-delegation-save"]').click();
+      await expect(
+        page.locator('[data-testid="editor-workflow-delegation-saved"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      expect(assigneePosts).toHaveLength(1);
+      expect(assigneePosts[0]).toContain("reviewer2");
+      await expect(title).toHaveValue("Edited before companion panels");
+
+      // Workflow history: recorded transition comments from revisions.
+      await page
+        .locator('[data-testid="assembly-workflow-history-toggle"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="editor-workflow-history-comment-0"]'),
+      ).toContainText("Ready for review", { timeout: 10_000 });
+
+      // Related content: shared panel mounts with its empty state here.
+      await page.locator('[data-testid="assembly-related-toggle"]').click();
+      await expect(
+        page.locator('[data-testid="editor-related-panel"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="editor-related-empty"]'),
+      ).toBeVisible({ timeout: 10_000 });
+
+      // Site impact: referencing page from the mocked reverse-link read.
+      await page.locator('[data-testid="assembly-site-impact-toggle"]').click();
+      await expect(
+        page.locator('[data-testid="editor-site-impact-pages"]'),
+      ).toContainText("Landing", { timeout: 10_000 });
+
+      await expect(page.locator('[data-testid="assembly-session-dirty"]')).toBeVisible();
+      await expect(title).toHaveValue("Edited before companion panels");
+
+      // C5 Live Proof (#9277): committed copy under
+      // docs/ai-generated/proofs/issue-9277-assembly-companion-panels.png
+      await page.screenshot({
+        path: "test-results/live-proof-9277-assembly-companion-panels.png",
         fullPage: true,
       });
       await expectNoSeriousA11yViolations(page, {
