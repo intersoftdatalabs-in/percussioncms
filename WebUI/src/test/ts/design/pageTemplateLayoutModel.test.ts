@@ -1086,6 +1086,75 @@ describe("pageTemplateLayoutModel region column-span resize (#9245)", () => {
         startTag: '<div title=" class=hspan_9 " class="perc-region hspan_5">',
       }),
     ).toBe(5);
+    // A > inside a quoted attribute value does not truncate the tag.
+    const gtTitle = {
+      ...base,
+      startTag: '<div title="a > b" class="perc-region hspan_8">',
+    };
+    expect(regionColumnSpan(gtTitle)).toBe(8);
+    const gtResized = resizeRegion(
+      {
+        ...layout,
+        rootRegion: {
+          ...layout.rootRegion,
+          children: [{ kind: "region" as const, region: gtTitle }],
+        },
+      },
+      [0],
+      3,
+    );
+    const gtChild = gtResized.rootRegion.children[0];
+    expect(
+      gtChild?.kind === "region" ? gtChild.region.startTag : "",
+    ).toBe('<div title="a > b" class="perc-region hspan_3">');
+    // Unquoted class values are quoted when a token is appended, so the
+    // span stays inside the attribute; replacing a sole token keeps the
+    // still-valid unquoted form.
+    const unquoted = {
+      ...base,
+      startTag: '<div class=perc-region id="x">',
+    };
+    expect(regionColumnSpan(unquoted)).toBeNull();
+    const unquotedResized = resizeRegion(
+      {
+        ...layout,
+        rootRegion: {
+          ...layout.rootRegion,
+          children: [{ kind: "region" as const, region: unquoted }],
+        },
+      },
+      [0],
+      4,
+    );
+    const unquotedChild = unquotedResized.rootRegion.children[0];
+    const unquotedTag =
+      unquotedChild?.kind === "region" ? unquotedChild.region.startTag : "";
+    expect(unquotedTag).toBe('<div class="perc-region hspan_4" id="x">');
+    expect(
+      regionColumnSpan({
+        ...base,
+        startTag: unquotedTag,
+      }),
+    ).toBe(4);
+    const soleToken = {
+      ...base,
+      startTag: '<div class=hspan_8 id="x">',
+    };
+    const soleResized = resizeRegion(
+      {
+        ...layout,
+        rootRegion: {
+          ...layout.rootRegion,
+          children: [{ kind: "region" as const, region: soleToken }],
+        },
+      },
+      [0],
+      2,
+    );
+    const soleChild = soleResized.rootRegion.children[0];
+    expect(soleChild?.kind === "region" ? soleChild.region.startTag : "").toBe(
+      '<div class=hspan_2 id="x">',
+    );
     // Hyphenated custom classes containing hspan_N are not span tokens.
     expect(
       regionColumnSpan({

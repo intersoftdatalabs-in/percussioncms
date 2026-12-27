@@ -244,15 +244,28 @@ export function clampRegionColumnSpan(span: number): number {
   );
 }
 
-/** The first {@code <div ...>} tag slice of a startTag, or {@code null}. */
+/**
+ * The first {@code <div ...>} tag slice of a startTag, or {@code null}. The
+ * closing {@code >} is located outside quoted attribute values, so a
+ * {@code >} inside e.g. {@code title="a > b"} does not truncate the tag.
+ */
 function firstDivTag(
   startTag: string,
 ): { readonly start: number; readonly end: number; readonly tag: string } | null {
   const start = startTag.search(/<div\b/i);
   if (start < 0) return null;
-  const end = startTag.indexOf(">", start);
-  if (end < 0) return null;
-  return { start, end, tag: startTag.slice(start, end + 1) };
+  let quote: string | null = null;
+  for (let i = start + 4; i < startTag.length; i += 1) {
+    const ch = startTag[i];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return { start, end: i, tag: startTag.slice(start, i + 1) };
+    }
+  }
+  return null;
 }
 
 /**
@@ -269,6 +282,7 @@ function classAttribute(
   readonly value: string;
   readonly valueStart: number;
   readonly valueEnd: number;
+  readonly quoted: boolean;
 } | null {
   let i = tag.search(/\s/);
   if (i < 0) return null;
@@ -285,11 +299,13 @@ function classAttribute(
     while (i < tag.length && /\s/.test(tag[i])) i += 1;
     let valueStart = -1;
     let valueEnd = -1;
+    let quoted = false;
     if (tag[i] === "=") {
       i += 1;
       while (i < tag.length && /\s/.test(tag[i])) i += 1;
       const quote = tag[i];
       if (quote === '"' || quote === "'") {
+        quoted = true;
         i += 1;
         valueStart = i;
         while (i < tag.length && tag[i] !== quote) i += 1;
@@ -306,10 +322,32 @@ function classAttribute(
         value: tag.slice(valueStart, valueEnd),
         valueStart,
         valueEnd,
+        quoted,
       };
     }
   }
   return null;
+}
+
+/**
+ * Rewrite a tag's class value in place. An originally unquoted value is
+ * wrapped in double quotes when the new value needs it (whitespace between
+ * tokens, or empty), so an appended span token stays INSIDE the class
+ * attribute instead of becoming a separate attribute.
+ */
+function withClassValue(
+  tag: string,
+  cls: {
+    readonly valueStart: number;
+    readonly valueEnd: number;
+    readonly quoted: boolean;
+  },
+  nextValue: string,
+): string {
+  const needsQuotes =
+    !cls.quoted && (nextValue === "" || /\s/.test(nextValue));
+  const replacement = needsQuotes ? `"${nextValue}"` : nextValue;
+  return tag.slice(0, cls.valueStart) + replacement + tag.slice(cls.valueEnd);
 }
 
 /**
@@ -377,10 +415,7 @@ export function withRegionColumnSpan(
     : cls.value.trimEnd()
       ? `${cls.value.trimEnd()} ${token}`
       : token;
-  const orientedTag =
-    div.tag.slice(0, cls.valueStart) +
-    nextValue +
-    div.tag.slice(cls.valueEnd);
+  const orientedTag = withClassValue(div.tag, cls, nextValue);
   return {
     ...region,
     startTag:
@@ -405,10 +440,7 @@ export function withoutRegionColumnSpan(region: LayoutRegion): LayoutRegion {
     (token) => !REGION_COLUMN_SPAN_TOKEN_RE.test(token),
   );
   if (kept.length === tokens.length) return region;
-  const orientedTag =
-    div.tag.slice(0, cls.valueStart) +
-    kept.join(" ") +
-    div.tag.slice(cls.valueEnd);
+  const orientedTag = withClassValue(div.tag, cls, kept.join(" "));
   return {
     ...region,
     startTag:
