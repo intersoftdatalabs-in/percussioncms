@@ -1170,6 +1170,51 @@ describe("pageTemplateLayoutModel region column-span resize (#9245)", () => {
     ).toBeNull();
   });
 
+  it("drops inline width declarations so the span class governs rendering", () => {
+    const layout = sample();
+    const base = createDefaultRegion("probe");
+    const legacy = {
+      ...base,
+      startTag:
+        '<div style="height:240px;width:80px;" class="perc-region hspan_2" id="x">',
+    };
+    const legacyLayout = {
+      ...layout,
+      rootRegion: {
+        ...layout.rootRegion,
+        children: [{ kind: "region" as const, region: legacy }],
+      },
+    };
+    const resized = resizeRegion(legacyLayout, [0], 8);
+    const child = resized.rootRegion.children[0];
+    expect(child?.kind === "region" ? child.region.startTag : "").toBe(
+      '<div style="height:240px;" class="perc-region hspan_8" id="x">',
+    );
+    // min-width/max-width are not the width override and survive.
+    const bounded = {
+      ...base,
+      startTag:
+        '<div class="perc-region" style="width:80px;min-width:10px;max-width:90px" id="y">',
+    };
+    const boundedResized = resizeRegion(
+      {
+        ...layout,
+        rootRegion: {
+          ...layout.rootRegion,
+          children: [{ kind: "region" as const, region: bounded }],
+        },
+      },
+      [0],
+      6,
+    );
+    const boundedChild = boundedResized.rootRegion.children[0];
+    expect(
+      boundedChild?.kind === "region" ? boundedChild.region.startTag : "",
+    ).toBe(
+      '<div class="perc-region hspan_6" style="min-width:10px;max-width:90px" id="y">',
+    );
+  });
+
   it("removes the span token back to the token-less full-width state", () => {
     const layout = sample();
     const spanned = resizeRegion(layout, [1, 0], 4);

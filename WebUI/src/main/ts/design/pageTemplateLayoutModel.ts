@@ -269,15 +269,17 @@ function firstDivTag(
 }
 
 /**
- * The {@code class} attribute value span within one tag, found by scanning
+ * The named attribute's value span within one tag, found by scanning
  * complete attribute names outside quoted values — so a {@code data-class}
- * attribute, or a {@code class=}-looking string inside another attribute's
- * quoted value, never matches. {@code valueStart}/{@code valueEnd} delimit
- * the raw value inside its quotes, letting callers rewrite just the value
- * while preserving the tag's other attributes byte-for-byte.
+ * attribute (for {@code class}), or a {@code class=}-looking string inside
+ * another attribute's quoted value, never matches. {@code valueStart}/
+ * {@code valueEnd} delimit the raw value inside its quotes, letting callers
+ * rewrite just the value while preserving the tag's other attributes
+ * byte-for-byte.
  */
-function classAttribute(
+function attributeValue(
   tag: string,
+  attributeName: string,
 ): {
   readonly value: string;
   readonly valueStart: number;
@@ -317,7 +319,7 @@ function classAttribute(
         valueEnd = i;
       }
     }
-    if (name === "class" && valueStart >= 0) {
+    if (name === attributeName && valueStart >= 0) {
       return {
         value: tag.slice(valueStart, valueEnd),
         valueStart,
@@ -329,15 +331,20 @@ function classAttribute(
   return null;
 }
 
+/** The tag's {@code class} attribute value span, or {@code null}. */
+function classAttribute(tag: string) {
+  return attributeValue(tag, "class");
+}
+
 /**
- * Rewrite a tag's class value in place. An originally unquoted value is
+ * Rewrite an attribute value in place. An originally unquoted value is
  * wrapped in double quotes when the new value needs it (whitespace between
  * tokens, or empty), so an appended span token stays INSIDE the class
  * attribute instead of becoming a separate attribute.
  */
-function withClassValue(
+function withAttributeValue(
   tag: string,
-  cls: {
+  attr: {
     readonly valueStart: number;
     readonly valueEnd: number;
     readonly quoted: boolean;
@@ -345,9 +352,34 @@ function withClassValue(
   nextValue: string,
 ): string {
   const needsQuotes =
-    !cls.quoted && (nextValue === "" || /\s/.test(nextValue));
+    !attr.quoted && (nextValue === "" || /\s/.test(nextValue));
   const replacement = needsQuotes ? `"${nextValue}"` : nextValue;
-  return tag.slice(0, cls.valueStart) + replacement + tag.slice(cls.valueEnd);
+  return tag.slice(0, attr.valueStart) + replacement + tag.slice(attr.valueEnd);
+}
+
+/**
+ * Remove any inline {@code width:} declaration from a tag's {@code style}
+ * attribute, preserving every other declaration (including
+ * {@code min-width}/{@code max-width}). Legacy regions persisted by the old
+ * editor carry px widths inline, which would override the theme's
+ * {@code hspan_N} width and silently defeat a span resize; dropping the
+ * declaration lets the span class govern, as the user just requested.
+ */
+function withoutInlineWidth(tag: string): string {
+  const style = attributeValue(tag, "style");
+  if (!style) return tag;
+  const declarations = style.value.split(";");
+  const kept = declarations.filter((decl) => !/^\s*width\s*:/i.test(decl));
+  if (kept.length === declarations.length) return tag;
+  let nextValue = kept.join(";");
+  if (
+    nextValue !== "" &&
+    style.value.trimEnd().endsWith(";") &&
+    !nextValue.endsWith(";")
+  ) {
+    nextValue += ";";
+  }
+  return withAttributeValue(tag, style, nextValue);
 }
 
 /**
@@ -387,8 +419,10 @@ export function regionColumnSpan(region: LayoutRegion): number | null {
  * token is appended to that class attribute, or injected as a new
  * {@code class} attribute when the tag has none (the region's own tag — a
  * created region's startTag also carries its inner docker div, which must
- * stay span-free). Other attributes are never rewritten. Regions whose
- * startTag contains no div are returned unchanged (same reference).
+ * stay span-free). Any inline {@code width:} declaration is removed (see
+ * {@link withoutInlineWidth}); all other attributes are never rewritten.
+ * Regions whose startTag contains no div are returned unchanged (same
+ * reference).
  */
 export function withRegionColumnSpan(
   region: LayoutRegion,
@@ -400,7 +434,9 @@ export function withRegionColumnSpan(
   if (!div) return region;
   const cls = classAttribute(div.tag);
   if (!cls) {
-    const orientedTag = div.tag.replace(/<div/i, `<div class="${token}"`);
+    const orientedTag = withoutInlineWidth(
+      div.tag.replace(/<div/i, `<div class="${token}"`),
+    );
     return {
       ...region,
       startTag:
@@ -415,7 +451,9 @@ export function withRegionColumnSpan(
     : cls.value.trimEnd()
       ? `${cls.value.trimEnd()} ${token}`
       : token;
-  const orientedTag = withClassValue(div.tag, cls, nextValue);
+  const orientedTag = withoutInlineWidth(
+    withAttributeValue(div.tag, cls, nextValue),
+  );
   return {
     ...region,
     startTag:
@@ -440,7 +478,7 @@ export function withoutRegionColumnSpan(region: LayoutRegion): LayoutRegion {
     (token) => !REGION_COLUMN_SPAN_TOKEN_RE.test(token),
   );
   if (kept.length === tokens.length) return region;
-  const orientedTag = withClassValue(div.tag, cls, kept.join(" "));
+  const orientedTag = withAttributeValue(div.tag, cls, kept.join(" "));
   return {
     ...region,
     startTag:

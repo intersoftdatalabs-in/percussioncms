@@ -456,9 +456,10 @@ Choose **Edit layout** to open the editor:
   also removes its widgets; the last remaining region cannot be removed. Each
   region box also has a **resize handle** on its right edge (see **Region
   column spans** below): drag it, or focus it and use the arrow keys,
-  `Home`, and `End`, to change the region's width. The box narrows or widens
-  with the span and shows the current value (for example `8/12`) next to the
-  region id while you resize.
+  `Home`, and `End`, to change the region's width. The top-level box narrows
+  or widens with the span (nested boxes keep their layout width, since theme
+  span widths are absolute) and every box shows its current value (for
+  example `8/12`) next to the region id.
 - **Widget properties drawer** — click a widget on the canvas to open a
   contextual drawer with its definition, name, description, widget id, type,
   region and position, the list of editable property bindings, and the
@@ -481,7 +482,9 @@ Choose **Edit layout** to open the editor:
   use the arrow keys — one column at a time — `Home` for 1 column, and `End`
   for 12); use the region's **Column span** select in the region tree; or
   press `Alt+[` / `Alt+]` on a focused region tree item to shrink or grow it
-  by one column. **Full width (no span)** in the select means the region
+  by one column. Resizing also removes any legacy inline `width:` on the
+  region, which would otherwise override the span class when the page
+  renders. **Full width (no span)** in the select means the region
   carries no `hspan_N` class at all, which legacy templates render at full
   width; choosing a number writes the class. Spans always clamp to the
   1–12 range, resizing touches only the span class (the region's other

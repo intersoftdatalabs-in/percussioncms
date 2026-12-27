@@ -179,6 +179,72 @@ describe("LayoutCanvas region resize (#9245)", () => {
     ).toBe(`${(8 / 12) * 100}%`);
   });
 
+  it("does not compound span width percentages into nested regions", () => {
+    // Theme hspan widths are absolute (80px/column): an hspan_8 child of an
+    // hspan_8 parent renders at the same 640px, not 2/3 of the parent. The
+    // width fraction therefore applies only at the top level (plus drag
+    // previews); nested boxes keep block width and show the span chip.
+    const inner: LayoutRegion = {
+      kind: "region",
+      regionId: "inner",
+      startTag: '<div class="perc-region hspan_8" id="inner">',
+      endTag: "</div>",
+      cssClass: "",
+      attributes: [],
+      children: [],
+    };
+    const outer: LayoutRegion = {
+      kind: "region",
+      regionId: "outer",
+      startTag: '<div class="perc-region hspan_8" id="outer">',
+      endTag: "</div>",
+      cssClass: "",
+      attributes: [],
+      children: [{ kind: "region", region: inner }],
+    };
+    const layout: PageTemplateLayout = {
+      ...makeLayout(),
+      rootRegion: {
+        kind: "region",
+        regionId: "percRoot",
+        startTag: "",
+        endTag: "",
+        cssClass: "",
+        attributes: [],
+        children: [{ kind: "region", region: outer }],
+      },
+      regionWidgets: [],
+    };
+    render(
+      <LayoutCanvas
+        layout={layout}
+        flatRegions={flattenRegions(layout.rootRegion)}
+        widgetOptions={[]}
+        selectedRegionId="outer"
+        selectedWidgetId=""
+        disabled={false}
+        onSelectRegion={vi.fn()}
+        onSelectWidget={vi.fn()}
+        onDropRegion={vi.fn()}
+        onDropNewRegion={vi.fn()}
+        onDropWidgetDefinition={vi.fn()}
+        onDropWidgetMove={vi.fn()}
+        onSplitRegion={vi.fn()}
+        onRemoveRegion={vi.fn()}
+        onResizeRegion={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByTestId("design-layout-canvas-region-0").style.width,
+    ).toBe(`${(8 / 12) * 100}%`);
+    expect(
+      screen.getByTestId("design-layout-canvas-region-1").style.width,
+    ).toBe("");
+    expect(
+      screen.getByTestId("design-layout-canvas-resize-value-1").textContent,
+    ).toBe("8/12");
+  });
+
   it("defaults a token-less region slider to the full 12 columns", () => {
     renderCanvas("");
     expect(

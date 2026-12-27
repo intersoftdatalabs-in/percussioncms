@@ -299,11 +299,15 @@ export function LayoutCanvas({
           style={{
             position: "relative",
             boxSizing: "border-box",
-            // Visual column indicator: the box occupies displaySpan/12 of
-            // its parent while dragging or whenever the region carries an
-            // explicit span token; token-less regions keep block width.
+            // Visual column indicator: the TOP-LEVEL box occupies
+            // displaySpan/12 of the canvas, and any box shows that fraction
+            // of its parent while its own drag is in flight. Nested boxes
+            // keep block width at rest — theme hspan widths are absolute
+            // (80px/column), so compounding percentages down the tree would
+            // misrepresent both settled and published nested widths; the
+            // span chip carries the nested value instead.
             width:
-              inResizeDrag || savedSpan !== null
+              inResizeDrag || (path.length === 1 && savedSpan !== null)
                 ? `${(displaySpan / MAX_REGION_COLUMN_SPAN) * 100}%`
                 : undefined,
             border: `1px solid ${
