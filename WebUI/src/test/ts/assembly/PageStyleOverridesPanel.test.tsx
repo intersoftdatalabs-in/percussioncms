@@ -128,6 +128,29 @@ describe("PageStyleOverridesPanel (#9198 direct tests)", () => {
     ).toBe(true);
   });
 
+  it("keeps the preview card readable on its light fill and its scroll region keyboard-reachable (#9218)", () => {
+    renderPanel();
+
+    const preview = screen.getByTestId("assembly-style-preview") as HTMLElement;
+    // Light card declares its own dark text color instead of inheriting the
+    // dark editor's light text (rgb(226, 232, 240)).
+    expect(preview.style.color).toBe("rgb(45, 55, 72)");
+
+    const scrollRegion = screen.getByTestId(
+      "assembly-style-preview-scroll-region",
+    );
+    expect(scrollRegion.getAttribute("tabindex")).toBe("0");
+    expect(scrollRegion.getAttribute("role")).toBe("region");
+    expect(scrollRegion.getAttribute("aria-label")).toBe(
+      "Style and theme preview",
+    );
+    expect(
+      scrollRegion.contains(
+        screen.getByTestId("assembly-style-preview-iframe"),
+      ),
+    ).toBe(true);
+  });
+
   it("renders the notice with the caller's live-region role and omits it when null", () => {
     renderPanel({ notice: "Saved", noticeRole: "status" });
     const status = screen.getByTestId("assembly-style-notice");

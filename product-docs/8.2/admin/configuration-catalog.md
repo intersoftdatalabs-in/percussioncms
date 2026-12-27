@@ -29,7 +29,8 @@ default?", and "will changing this require a restart?".
 
 The catalog covers the **Server/JVM domain** — keys sourced from
 `rxconfig/Server/server.properties` and the `config.xml` server
-configuration (`PSXServerConfiguration`) — plus two **read-only discovered domains**
+configuration (`PSXServerConfiguration`, including its `PSXLogger`, `PSXServerCacheSettings`,
+`PSXSearchConfig`, auth, sandbox, ACL, and applet operational sections) — plus two **read-only discovered domains**
 (#9122): `log4j2.xml` logger levels and appender file paths, and
 `perc-datasources` datasource definitions (driver, credential-free JDBC URL
 host summary, username/password masked, pool size, datasource/JNDI name).
@@ -351,6 +352,46 @@ consumer recognizes only the literal values `true`/`false` reject `yes`/`no`
 in the catalog editor, so a saved value can never be read back as the opposite
 setting. None of the 32 keys is a secret, so none is masked.
 
+## `config.xml` operational sections (#9235)
+
+The catalog now also maps the operational sections of `config.xml` (all sourced from the shared
+server configuration `PSXServerConfiguration`, not the per-application files). Edits write the bound
+XML attribute or element in place — creating the section or `<Property>` when absent — and leave
+every unrelated element, attribute, and comment untouched; the usual backup, atomic replace,
+audit, and rollback rules apply.
+
+- **Logging (`<PSXLogger>`)** — `psxLogger.logErrors`, `psxLogger.logAppStartStop`,
+  `psxLogger.logAppStatistics`, `psxLogger.logBasicUserActivity`, and
+  `psxLogger.logDetailedUserActivity` (category **Logging**, Admin-visible). These are `yes`/`no`
+  flags; the editor offers only that vocabulary because the server treats any other value as
+  *not* enabled.
+- **Server cache (`<PSXServerCacheSettings>`)** — `psxServerCacheSettings.enabled` (category
+  **Cache**, Admin-visible) plus `psxServerCacheSettings.maxMemory` and `maxDiskSpace` (bytes,
+  `-1` unlimited, 64-bit values up to the consumer's long range), `maxPageSize` (bytes, `-1` or
+  positive), and `agingTime` (minutes, `-1` or positive) (category **Cache**, Developer-visible
+  tuning). `0` is rejected for page size and aging time, and `maxMemory`/`maxDiskSpace` cannot both
+  be `0` — that pair is rejected before any write on single edits and marked `INVALID` on import,
+  because the server's cache-settings parser refuses it.
+- **Search (`<PSXSearchConfig>`)** — `psxSearchConfig.adminMaster`, `psxSearchConfig.indexRootDir`,
+  and `psxSearchConfig.index_on_startup` (Admin-visible), plus `psxSearchConfig.traceEnabled` and
+  `psxSearchConfig.synonym_expansion` (Developer-visible). The index root directory, synonym
+  expansion, and index-on-startup settings are `<Properties>/<Property name="…">` entries (index
+  root directory is a path; synonyms and startup indexing are `yes`/`no` booleans).
+  Index-on-startup is reset to `no` by the server after it indexes once.
+- **Security and legacy flags** — `allowDetailedAuthErrorMsgs` (Admin-visible; returns details from
+  all attempted security providers when `yes`), `disableSandboxSecurity` (Admin-visible; uses the
+  legacy **`y`/`n`** vocabulary, so the editor offers only `y`/`n`), and
+  `psxAcl.multiMembershipBehavior` (Admin-visible; exact values `useMaximumAccess`,
+  `useMinimumAccess`, `mergeMaximumAccess`, or `mergeMinimumAccess`). The legacy Content Explorer
+  applet flag `cxAppletOptions.selectiveViewRefresh` is Developer-visible (`yes`/`no`) under the
+  **Server** category.
+
+All of these `config.xml` keys are flagged **Restart required**: the CMS loads `config.xml` into
+its in-memory server configuration at startup and the catalog's live-refresh path intentionally
+skips `config.xml` keys, so a saved edit shows the pending-restart banner until the CMS restarts.
+None is a secret, and the redacted export/import round-trip includes them with the same typed
+validation and masked-secret handling as every other entry.
+
 ## Who can edit
 
 Saving, importing, rolling back, viewing backup history, and viewing audit history require the
@@ -385,7 +426,7 @@ response showing a raw password as a defect and report it.
 | Folder & workflow security (#9067) | `disableFolderItemSecurity`, `folderSecurityOverridesWorkflowSecurity`, `allowItemValidationOnPublicItems`, `loginAutoComplete` |
 | Search (#9067) | `maxIndexWriterRamBeforeFlush`, full-text search settings |
 | Diagnostics (#9067) | `enableDebugTools`, `enableEstimateStatistics`, `enablePagination`, `domain` |
-| Server XML (`config.xml`) | Request root, default application, session timeout, full-text search |
+| Server XML (`config.xml`) | Request root, default application, session timeout, full-text search, `PSXLogger` flags, server cache, `PSXSearchConfig` operational settings, auth/sandbox/ACL/applet flags (#9235) |
 | Logging XML (`log4j2.xml`, read-only #9122) | `log4j2.logger.<name>.level`, root level, appender `fileName`/`filePattern` |
 | Datasources (`perc-datasources`, read-only #9122) | `datasources.jdbcDriver`, `datasources.jdbcUrl` (host summary), `datasources.username`/`password` (masked), `maximumPoolSize`, datasource/JNDI name |
 

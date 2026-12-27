@@ -1085,12 +1085,18 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       ).toBeTruthy();
 
       // Session auth as the Designer user: basic auth is not honored for non-Admin
-      // users by the REST auth filter (verified live: HTML 404), so log in via the
-      // UI helper and reuse the session cookies through page.request.
+      // users by the REST auth filter, so log in via the UI helper and reuse the
+      // session cookies through page.request. Designer *session* catalog reads are
+      // admitted by PSRestApiAuthFilter (#9214) and RBAC/visibility-filtered by the
+      // adaptor; before that exemption this GET returned the HTML 404 error page.
       await login(page, designerName, designerPassword);
       const list = await page.request.get(catalogUrl);
-      expect(list.ok()).toBeTruthy();
-      const body = await list.json();
+      const listText = await list.text();
+      expect(
+        list.ok(),
+        `designer catalog list failed: ${list.status()} ${listText.slice(0, 200)}`,
+      ).toBeTruthy();
+      const body = JSON.parse(listText);
       const entries = Array.isArray(body)
         ? body
         : (Object.values(body).find((v) => Array.isArray(v)) ?? []);
@@ -1112,6 +1118,13 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
         expect(probe.status(), `probe ${adminKey}`).toBe(404);
       }
     } finally {
+      // End the Designer session before deleting its user: deleting a user whose
+      // session is still live makes follow-up session lookups log
+      // "ERROR [Security] User not found" in server.log, which qa-health rejects.
+      await page
+        .goto(`${BASE_URL}/logout`, { timeout: 10_000 })
+        .catch(() => undefined);
+      await page.context().clearCookies();
       await request.delete(deleteUrl, { headers: adminBasicAuthHeaders() });
     }
   });
@@ -1657,6 +1670,87 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
         "live-proof-9189-config-pending-restart.png",
       ),
     });
+  });
+
+  test("Admin sees the config.xml operational sections (logger, cache, search, security flags) live (#9235)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Category filter offers the new Cache category alongside Logging/Search/Security.
+    await expect(page.locator('#perc-config-category option[value="Cache"]')).toHaveCount(1);
+    await expect(page.locator('#perc-config-category option[value="Logging"]')).toHaveCount(1);
+    await expect(page.locator('#perc-config-category option[value="Search"]')).toHaveCount(1);
+
+    // PSXLogger flag.
+    await page.getByTestId("config-search-input").fill("psxLogger.logErrors");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-psxLogger.logErrors")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-current-psxLogger.logErrors")).toContainText("yes");
+    await expect(page.getByTestId("config-visibility-psxLogger.logErrors")).toContainText("Admin");
+
+    // PSXServerCacheSettings (Developer-visible tuning).
+    await page.getByTestId("config-search-input").fill("psxServerCacheSettings.maxMemory");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-psxServerCacheSettings.maxMemory")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      page.getByTestId("config-current-psxServerCacheSettings.maxMemory"),
+    ).toContainText("104857600");
+    await expect(
+      page.getByTestId("config-visibility-psxServerCacheSettings.maxMemory"),
+    ).toContainText("Developer");
+
+    // PSXSearchConfig property entry.
+    await page.getByTestId("config-search-input").fill("psxSearchConfig.indexRootDir");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-psxSearchConfig.indexRootDir")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      page.getByTestId("config-current-psxSearchConfig.indexRootDir"),
+    ).toContainText("sys_search/lucene");
+
+    // Security flags: ACL multi-membership behavior and the y/n sandbox editor vocabulary.
+    await page.getByTestId("config-search-input").fill("psxAcl.multiMembershipBehavior");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-psxAcl.multiMembershipBehavior")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      page.getByTestId("config-current-psxAcl.multiMembershipBehavior"),
+    ).toContainText("mergeMaximumAccess");
+    await expect(
+      page.getByTestId("config-restart-psxAcl.multiMembershipBehavior"),
+    ).toContainText(/Restart required/);
+
+    await page.getByTestId("config-search-input").fill("disableSandboxSecurity");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-disableSandboxSecurity")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-inspect-disableSandboxSecurity").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    const options = await page
+      .getByTestId("config-edit-input")
+      .evaluate((el) => Array.from(el.options || []).map((o) => o.value));
+    expect(options).toEqual(["y", "n"]);
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9235-config-xml-sections.png",
+      ),
+    });
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    assertQuietConsole(consoleErrors);
   });
 
   test("non-Admin never mounts the configuration tab", async ({ page }) => {

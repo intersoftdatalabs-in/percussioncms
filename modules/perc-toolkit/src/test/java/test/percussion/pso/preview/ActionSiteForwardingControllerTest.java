@@ -22,23 +22,33 @@
  */
 package test.percussion.pso.preview;
 
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.percussion.pso.preview.AbstractMenuController;
 import com.percussion.pso.preview.ActionSiteForwardingController;
+import com.percussion.pso.preview.PreviewLocation;
 import com.percussion.pso.preview.SiteFolderFinder;
+import com.percussion.pso.preview.SiteFolderLocation;
 import com.percussion.services.assembly.IPSAssemblyService;
+import com.percussion.services.sitemgr.IPSSite;
+import com.percussion.system.utils.IPSHtmlParameters;
 import com.percussion.webservices.security.IPSSecurityWs;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.servlet.ModelAndView;
+import org.springframework.web.servlet.view.RedirectView;
 
 /**
  * @author DavidBenua
@@ -70,38 +80,103 @@ public class ActionSiteForwardingControllerTest {
     resp = new MockHttpServletResponse();
     cut.setViewName("myView");
     cut.setBaseUrl("myBaseUrl");
+    // Spring's AbstractController defaults to GET only; the servlet bean definitions
+    // declare supportedMethods GET,POST, which these POST fixtures require.
+    cut.setSupportedMethods(new String[] {"GET", "POST"});
+  }
+
+  @AfterEach
+  public void tearDown() {
+    AbstractMenuController.setAsm(null);
+    AbstractMenuController.setSecws(null);
+  }
+
+  private SiteFolderLocation locationFor(IPSSite site) {
+    SiteFolderLocation location = new SiteFolderLocation();
+    location.setSite(site);
+    location.setFolderid(2);
+    return location;
   }
 
   /**
-   * Test method for {@link
-   * ActionSiteForwardingController#handleRequestInternal(jakarta.servlet.http.HttpServletRequest,
-   * jakarta.servlet.http.HttpServletResponse)}.
+   * When the request already carries a site id, the controller redirects straight to the base
+   * url without resolving any site folders.
    */
   @Test
-  @Disabled("Test is failing") // TODO: Fix me
-  public final void testHandleRequestWithSiteId() {
-    // disabled - requires rework
+  public final void testHandleRequestWithSiteId() throws Exception {
+    req.addParameter(IPSHtmlParameters.SYS_CONTENTID, "1");
+    req.addParameter(IPSHtmlParameters.SYS_FOLDERID, "2");
+    req.addParameter(IPSHtmlParameters.SYS_SITEID, "99");
+
+    ModelAndView mav = cut.handleRequest(req, resp);
+
+    assertNotNull(mav);
+    assertInstanceOf(RedirectView.class, mav.getView());
+    assertEquals("myBaseUrl", ((RedirectView) mav.getView()).getUrl());
+    assertEquals("99", mav.getModel().get(IPSHtmlParameters.SYS_SITEID));
+    verifyNoInteractions(finder);
   }
 
   /**
-   * Test method for {@link
-   * ActionSiteForwardingController#handleRequestInternal(jakarta.servlet.http.HttpServletRequest,
-   * jakarta.servlet.http.HttpServletResponse)}.
+   * When the item is found on exactly one site, the controller redirects to the base url with that
+   * site id added to the parameters.
    */
   @Test
-  @Disabled("Test is failing") // TODO: Fix me
-  public final void testHandleRequestOneSite() {
-    // disabled - conversion pending
+  public final void testHandleRequestOneSite() throws Exception {
+    req.addParameter(IPSHtmlParameters.SYS_CONTENTID, "1");
+    req.addParameter(IPSHtmlParameters.SYS_FOLDERID, "2");
+
+    IPSSite site = mock(IPSSite.class);
+    when(site.getSiteId()).thenReturn(11L);
+    when(site.getName()).thenReturn("onlySite");
+    when(finder.findSiteFolderLocations("1", "2", "")).thenReturn(List.of(locationFor(site)));
+
+    ModelAndView mav = cut.handleRequest(req, resp);
+
+    assertNotNull(mav);
+    assertInstanceOf(RedirectView.class, mav.getView());
+    assertEquals("myBaseUrl", ((RedirectView) mav.getView()).getUrl());
+    assertEquals("11", mav.getModel().get(IPSHtmlParameters.SYS_SITEID));
+    verify(finder).findSiteFolderLocations("1", "2", "");
   }
 
   /**
-   * Test method for {@link
-   * ActionSiteForwardingController#handleRequestInternal(jakarta.servlet.http.HttpServletRequest,
-   * jakarta.servlet.http.HttpServletResponse)}.
+   * When the item is found on multiple sites, the controller renders the configured view with one
+   * preview location per site instead of redirecting.
    */
   @Test
-  @Disabled("Test is failing") // TODO: Fix me
-  public final void testHandleRequestInternalTwoSites() {
-    // disabled - conversion pending
+  public final void testHandleRequestInternalTwoSites() throws Exception {
+    req.addParameter(IPSHtmlParameters.SYS_CONTENTID, "1");
+    req.addParameter(IPSHtmlParameters.SYS_FOLDERID, "2");
+
+    IPSSite siteA = mock(IPSSite.class);
+    when(siteA.getSiteId()).thenReturn(11L);
+    when(siteA.getName()).thenReturn("aSite");
+    IPSSite siteB = mock(IPSSite.class);
+    when(siteB.getSiteId()).thenReturn(22L);
+    when(siteB.getName()).thenReturn("bSite");
+    when(finder.findSiteFolderLocations("1", "2", ""))
+        .thenReturn(List.of(locationFor(siteA), locationFor(siteB)));
+
+    ModelAndView mav = cut.handleRequest(req, resp);
+
+    assertNotNull(mav);
+    assertEquals("myView", mav.getViewName());
+    @SuppressWarnings("unchecked")
+    List<PreviewLocation> previews = (List<PreviewLocation>) mav.getModel().get("previews");
+    assertNotNull(previews);
+    assertEquals(2, previews.size());
+
+    Set<String> siteNames = new HashSet<>();
+    Set<String> urls = new HashSet<>();
+    for (PreviewLocation preview : previews) {
+      siteNames.add(preview.getSiteName());
+      urls.add(preview.getUrl());
+      assertTrue(preview.getUrl().startsWith("myBaseUrl"), preview.getUrl());
+      assertTrue(preview.getUrl().contains(IPSHtmlParameters.SYS_SITEID + "="), preview.getUrl());
+    }
+    assertEquals(Set.of("aSite", "bSite"), siteNames);
+    assertTrue(urls.stream().anyMatch(url -> url.contains("sys_siteid=11")), urls.toString());
+    assertTrue(urls.stream().anyMatch(url -> url.contains("sys_siteid=22")), urls.toString());
   }
 }

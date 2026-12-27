@@ -303,6 +303,9 @@ export function PageTemplateStylePreviewPanel({
         padding: "12px",
         marginTop: "12px",
         background: "#fff",
+        // The card is light; never inherit a dark editor's light text color
+        // (WCAG AA contrast, #9218 full-root axe scan).
+        color: catalogColors.text,
       }}
     >
       <h3 style={{ fontSize: "1rem", margin: "0 0 4px" }}>
@@ -432,7 +435,13 @@ export function PageTemplateStylePreviewPanel({
         {/* Horizontal scroll (not clipping) when the preset is wider
             than the panel: the iframe keeps the exact preset width so
             @media queries inside the preview evaluate truthfully. */}
-        <div style={{ overflowX: "auto" }}>
+        <div
+          style={{ overflowX: "auto" }}
+          tabIndex={0}
+          role="region"
+          aria-label={DESIGN_MSG.LAYOUT_STYLE_PREVIEW_TITLE}
+          data-testid={`${testIdPrefix}-scroll-region`}
+        >
           {/* No sandbox attribute: the srcDoc is fully generated here
               (escaped text, sanitized CSS, no script elements), and a
               sandbox repeatedly logged blocked-script console errors

@@ -18,8 +18,9 @@
 package com.percussion.utils.security;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.security.IPSDecryptor;
 import com.percussion.security.IPSEncryptor;
@@ -28,24 +29,13 @@ import com.percussion.security.IPSSecretKey;
 import com.percussion.security.PSEncryptionException;
 import com.percussion.security.PSEncryptionKeyFactory;
 import java.nio.charset.StandardCharsets;
-import java.util.Base64;
+import java.util.Arrays;
 import javax.crypto.SecretKey;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
-// @todo: Fix it...
-@Disabled
 public class PSAESGCMTests {
 
   public PSAESGCMTests() {}
-
-  @BeforeEach
-  public void setup() {}
-
-  @AfterEach
-  public void teardown() {}
 
   @Test
   public void testEncryptDecryptBasic() throws PSEncryptionException {
@@ -58,7 +48,9 @@ public class PSAESGCMTests {
     byte[] data = encryptor.encrypt("This is a test");
 
     assertNotNull(data);
-    assertNotEquals(data, "This is a test".getBytes(StandardCharsets.UTF_8));
+    assertFalse(
+        Arrays.equals(data, "This is a test".getBytes(StandardCharsets.UTF_8)),
+        "ciphertext must not equal the plaintext bytes");
     IPSDecryptor decryptor = key.getDecryptor();
 
     String decrypted = decryptor.decrypt(data);
@@ -73,9 +65,8 @@ public class PSAESGCMTests {
             .generateKey();
 
     assertNotNull(key);
-
-    System.out.println("Algorithm: " + key.getAlgorithm());
-    System.out.println("Format:" + key.getFormat());
-    System.out.println("Key:" + Base64.getEncoder().encodeToString(key.getEncoded()));
+    assertEquals("AES", key.getAlgorithm());
+    assertNotNull(key.getEncoded());
+    assertTrue(key.getEncoded().length >= 16, "AES key must be at least 128 bits");
   }
 }

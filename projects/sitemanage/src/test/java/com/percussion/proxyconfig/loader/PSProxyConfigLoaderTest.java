@@ -16,6 +16,7 @@
 package com.percussion.proxyconfig.loader;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -126,6 +127,51 @@ class PSProxyConfigLoaderTest {
     assertEquals(1, configs.size());
     assertEquals("decrypted-secret", configs.get(0).getPassword().orElseThrow());
     assertEquals("alice", configs.get(0).getUser());
+  }
+
+  /**
+   * Issue #9222: on the old-key fallback, the loader must persist an encryption of the decrypted
+   * plain value (so the rewritten file decrypts back to the plain value under the current key),
+   * not an encryption of the original cipher text.
+   */
+  @Test
+  void fallbackReencryptsDecryptedValueNotCipherText() throws Exception {
+    Path config =
+        writeConfig(
+            """
+            <ProxyConfigurations>
+              <ProxyConfig>
+                <host>proxy.example.com</host>
+                <port>3128</port>
+                <user>alice</user>
+                <password encrypted="true">old-cipher-value</password>
+                <protocols><protocol>HTTP</protocol></protocols>
+              </ProxyConfig>
+            </ProxyConfigurations>
+            """);
+
+    List<PSProxyConfig> configs;
+    try (MockedStatic<PSEncryptor> encryptor = mockStatic(PSEncryptor.class)) {
+      stubLegacyKeyLookup(encryptor);
+      encryptor
+          .when(() -> PSEncryptor.decryptProperty(anyString(), anyString(), any(), anyString()))
+          .thenThrow(new PSEncryptionException("current key cannot decrypt"));
+      encryptor
+          .when(() -> PSEncryptor.decryptWithOldKey(anyString(), anyString()))
+          .thenReturn("plain-value");
+      encryptor
+          .when(() -> PSEncryptor.encryptProperty(anyString(), anyString(), any(), anyString()))
+          .thenAnswer(invocation -> "ENC(" + invocation.getArgument(3) + ")");
+
+      configs = new PSProxyConfigLoader(config.toFile()).getProxyConfigurations();
+    }
+
+    assertEquals(1, configs.size());
+    assertEquals("plain-value", configs.get(0).getPassword().orElseThrow());
+    String rewritten = Files.readString(config);
+    assertTrue(rewritten.contains("ENC(plain-value)"), rewritten);
+    assertFalse(rewritten.contains("ENC(old-cipher-value)"), rewritten);
+    assertFalse(rewritten.contains("old-cipher-value"), rewritten);
   }
 
   @Test

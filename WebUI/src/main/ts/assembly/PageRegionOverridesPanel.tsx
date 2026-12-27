@@ -347,27 +347,23 @@ export function PageRegionOverridesPanel({
                                 type="button"
                                 className={styles.slotBtn}
                                 data-testid={`assembly-region-widget-move-up-${region.name}-${index}`}
-                                aria-label={message(
-                                  ASSEMBLY_MSG.REGION_WIDGET_MOVE_UP_LABEL,
-                                  [label],
-                                )}
                                 disabled={saving || index === 0}
                                 onClick={() => onMove(region.name, index, "up")}
                               >
                                 {message(ASSEMBLY_MSG.SLOT_MOVE_UP)}
+                                {" "}
+                                <span className={styles.srOnly}>{label}</span>
                               </button>
                               <button
                                 type="button"
                                 className={styles.slotBtn}
                                 data-testid={`assembly-region-widget-move-down-${region.name}-${index}`}
-                                aria-label={message(
-                                  ASSEMBLY_MSG.REGION_WIDGET_MOVE_DOWN_LABEL,
-                                  [label],
-                                )}
                                 disabled={saving || index >= region.widgets.length - 1}
                                 onClick={() => onMove(region.name, index, "down")}
                               >
                                 {message(ASSEMBLY_MSG.SLOT_MOVE_DOWN)}
+                                {" "}
+                                <span className={styles.srOnly}>{label}</span>
                               </button>
                               <button
                                 type="button"

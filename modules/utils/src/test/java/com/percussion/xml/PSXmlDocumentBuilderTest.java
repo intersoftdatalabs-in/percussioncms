@@ -28,9 +28,9 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Objects;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Attr;
 import org.w3c.dom.Document;
@@ -44,13 +44,11 @@ public class PSXmlDocumentBuilderTest {
   public PSXmlDocumentBuilderTest() {}
 
   @Test
-  @Disabled
   public void testCreateBooksWithDtd() throws IOException, org.xml.sax.SAXException {
     internalTestBooks(true);
   }
 
   @Test
-  @Disabled
   public void testCreateBooksWithoutDtd() throws IOException, org.xml.sax.SAXException {
     internalTestBooks(false);
   }
@@ -119,7 +117,6 @@ public class PSXmlDocumentBuilderTest {
   }
 
   @Test
-  @Disabled
   public void testCopyTree() throws Exception {
     StringReader r = new StringReader("<document><a><b/></a></document>");
     Document d = PSXmlDocumentBuilder.createXmlDocument();
@@ -155,9 +152,51 @@ public class PSXmlDocumentBuilderTest {
     assertEquals(0, root.getChildNodes().getLength());
   }
 
-  // recursive document comparison
+  // recursive document comparison (DOM nodes do not implement value equality on their own)
   public void assertDocEquals(Document a, Document b) {
-    assertEquals(a.getDocumentElement(), b.getDocumentElement());
+    assertNotNull(a);
+    assertNotNull(b);
+    assertNotNull(a.getDocumentElement());
+    assertNotNull(b.getDocumentElement());
+    assertDocNodeEquals(a.getDocumentElement(), b.getDocumentElement());
+  }
+
+  /**
+   * Compares two DOM nodes structurally, ignoring whitespace-only text nodes so formatting
+   * indentation differences introduced by a serialize/parse round trip do not fail the comparison.
+   */
+  private void assertDocNodeEquals(Node expected, Node actual) {
+    assertEquals(expected.getNodeType(), actual.getNodeType());
+    assertEquals(expected.getNodeName(), actual.getNodeName());
+    if (expected.getNodeType() == Node.ELEMENT_NODE) {
+      assertAttrs(expected.getAttributes(), actual.getAttributes());
+      List<Node> expectedChildren = significantChildren(expected);
+      List<Node> actualChildren = significantChildren(actual);
+      assertEquals(
+          expectedChildren.size(),
+          actualChildren.size(),
+          "child count differs for element " + expected.getNodeName());
+      for (int i = 0; i < expectedChildren.size(); i++) {
+        assertDocNodeEquals(expectedChildren.get(i), actualChildren.get(i));
+      }
+    } else if (expected.getNodeType() == Node.TEXT_NODE
+        || expected.getNodeType() == Node.CDATA_SECTION_NODE
+        || expected.getNodeType() == Node.COMMENT_NODE) {
+      assertEquals(expected.getNodeValue(), actual.getNodeValue());
+    }
+  }
+
+  private static List<Node> significantChildren(Node parent) {
+    List<Node> children = new ArrayList<Node>();
+    NodeList nodes = parent.getChildNodes();
+    for (int i = 0; i < nodes.getLength(); i++) {
+      Node child = nodes.item(i);
+      if (child.getNodeType() == Node.TEXT_NODE && child.getNodeValue().trim().isEmpty()) {
+        continue;
+      }
+      children.add(child);
+    }
+    return children;
   }
 
   // attributes comparison

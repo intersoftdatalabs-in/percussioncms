@@ -40,8 +40,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import org.apache.logging.log4j.LogManager;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -67,8 +67,13 @@ public class ActionActiveAssemblyControllerTest {
     cut.setTestCommunityVisibility(false);
   }
 
+  @AfterEach
+  public void tearDown() {
+    AbstractMenuController.setAsm(null);
+    AbstractMenuController.setObjectFinder(null);
+  }
+
   @Test
-  @Disabled("Test is failing") // TODO: Fix me
   public void testFindVisibleTemplates() {
     IPSSite site = Mockito.mock(IPSSite.class);
     IPSAssemblyTemplate t1 = Mockito.mock(IPSAssemblyTemplate.class);
@@ -84,16 +89,17 @@ public class ActionActiveAssemblyControllerTest {
       Mockito.when(summ.getContentTypeGUID()).thenReturn(ctype);
       Mockito.when(site.getAssociatedTemplates()).thenReturn(Collections.singleton(t2));
       Mockito.when(site.getName()).thenReturn("mySite");
-      Mockito.when(t1.getName()).thenReturn("t1");
-      Mockito.when(t1.getOutputFormat()).thenReturn(IPSAssemblyTemplate.OutputFormat.Page);
+      // t1 is filtered out by the site-association check in the superclass before any
+      // name/output-format access, and showSnippets defaults to true, so those former
+      // stubs were unused (UnnecessaryStubbing). Only t2's name/type are exercised.
       Mockito.when(t2.getName()).thenReturn("t2");
-      Mockito.when(t2.getOutputFormat()).thenReturn(IPSAssemblyTemplate.OutputFormat.Page);
       Mockito.when(t2.getActiveAssemblyType()).thenReturn(IPSAssemblyTemplate.AAType.Normal);
 
       List<IPSAssemblyTemplate> results =
           cut.findVisibleTemplates("2", Collections.singleton(site));
       assertNotNull(results);
       assertEquals(1, results.size());
+      assertSame(t2, results.get(0));
     } catch (Exception ex) {
       log.error("Unexpected Exception " + ex, ex);
       fail("Exception");

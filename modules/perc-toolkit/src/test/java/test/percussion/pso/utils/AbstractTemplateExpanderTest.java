@@ -27,7 +27,6 @@ import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.contentmgr.IPSContentMgr;
 import com.percussion.services.contentmgr.IPSContentPropertyConstants;
 import com.percussion.services.contentmgr.IPSNode;
-import com.percussion.services.contentmgr.PSContentMgrConfig;
 import com.percussion.services.contentmgr.data.PSQueryResult;
 import com.percussion.services.contentmgr.data.PSRow;
 import com.percussion.services.contentmgr.data.PSRowComparator;
@@ -44,8 +43,8 @@ import javax.jcr.RepositoryException;
 import javax.jcr.query.QueryResult;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -107,6 +106,13 @@ public class AbstractTemplateExpanderTest {
     templateList.add(tguid2);
   }
 
+  @AfterEach
+  void tearDown() {
+    // Restore the statics set in setUp so no mock leaks into other test classes.
+    AbstractTemplateExpander.setGmgr(null);
+    AbstractTemplateExpander.setCmgr(null);
+  }
+
   @Test
   @DisplayName("Test template expansion")
   void testExpand() {
@@ -136,7 +142,6 @@ public class AbstractTemplateExpanderTest {
   }
 
   @Test
-  @Disabled("TODO: Fix Me")
   @DisplayName("Test build node map")
   void testBuildNodeMap() throws RepositoryException {
     var qr = buildQueryResultExpectations();
@@ -150,8 +155,10 @@ public class AbstractTemplateExpanderTest {
 
     List<Node> nodelist = List.of(node1, node2);
 
-    // Configure mocks
-    when(cmgr.findItemsByGUID(anyList(), any(PSContentMgrConfig.class))).thenReturn(nodelist);
+    // Configure mocks. Production calls findItemsByGUID(list, null) — the null
+    // config must be matched with isNull(); any(PSContentMgrConfig.class) does
+    // not match null (Mockito 2+), which left the stub unmatched and nodes null.
+    when(cmgr.findItemsByGUID(anyList(), isNull())).thenReturn(nodelist);
     when(node1.getGuid()).thenReturn(guid1);
     when(node2.getGuid()).thenReturn(guid2);
 
@@ -161,7 +168,7 @@ public class AbstractTemplateExpanderTest {
     assertTrue(nodeMap.containsKey(guid1));
     assertTrue(nodeMap.containsKey(guid2));
 
-    verify(cmgr).findItemsByGUID(anyList(), any(PSContentMgrConfig.class));
+    verify(cmgr).findItemsByGUID(anyList(), isNull());
     verify(node1).getGuid();
     verify(node2).getGuid();
   }

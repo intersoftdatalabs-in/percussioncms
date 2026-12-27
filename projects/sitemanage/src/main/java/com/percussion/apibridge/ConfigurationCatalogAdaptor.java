@@ -73,7 +73,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
-import org.w3c.dom.NodeList;
 
 /**
  * Configuration catalog adaptor (#9029 Slice 1 read, Slice 2 typed writes). Live {@code
@@ -554,7 +553,66 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       }
       plans.add(planImportRow(key, entry.getCurrentValue(), xmlValues, allDefinitions, discovery.rawValues()));
     }
-    return plans;
+    return applyCacheStoragePairRule(plans, xmlValues);
+  }
+
+  /**
+   * Cross-key import guard for the cache byte limits: when the combined current+proposed values
+   * would set both {@code maxMemory} and {@code maxDiskSpace} to {@code 0} (rejected by
+   * {@code PSServerCacheSettings.fromXml}), mark the changed cache row(s) INVALID so a dry-run
+   * reports it and an apply blocks without touching disk.
+   */
+  private static List<ImportPlan> applyCacheStoragePairRule(
+      List<ImportPlan> plans, Map<String, String> xmlValues) {
+    Map<String, String> effective = new HashMap<>();
+    if (xmlValues != null) {
+      effective.putAll(xmlValues);
+    }
+    for (String cacheKey :
+        List.of(
+            ConfigurationCatalog.CACHE_MAX_MEMORY_KEY,
+            ConfigurationCatalog.CACHE_MAX_DISK_KEY)) {
+      if (!effective.containsKey(cacheKey)) {
+        ConfigurationCatalog.Definition cacheDef = ConfigurationCatalog.findByKey(cacheKey);
+        if (cacheDef != null && cacheDef.defaultValue() != null) {
+          effective.put(cacheKey, cacheDef.defaultValue());
+        }
+      }
+    }
+    boolean changesCacheLimit = false;
+    for (ImportPlan plan : plans) {
+      if (plan.definition() != null
+          && ConfigurationCatalog.isCacheStorageLimitKey(plan.definition().key())
+          && plan.normalizedValue() != null) {
+        effective.put(plan.definition().key(), plan.normalizedValue());
+        changesCacheLimit = true;
+      }
+    }
+    if (!changesCacheLimit
+        || !ConfigurationCatalog.isZeroCacheLimit(
+            effective.get(ConfigurationCatalog.CACHE_MAX_MEMORY_KEY))
+        || !ConfigurationCatalog.isZeroCacheLimit(
+            effective.get(ConfigurationCatalog.CACHE_MAX_DISK_KEY))) {
+      return plans;
+    }
+    List<ImportPlan> adjusted = new ArrayList<>(plans.size());
+    for (ImportPlan plan : plans) {
+      if (plan.definition() != null
+          && ConfigurationCatalog.isCacheStorageLimitKey(plan.definition().key())
+          && plan.normalizedValue() != null) {
+        plan.row()
+            .setStatus(ConfigurationCatalogImportRow.STATUS_INVALID);
+        plan.row()
+            .setValidationError(
+                "Invalid value for '"
+                    + plan.definition().key()
+                    + "': maxMemory and maxDiskSpace cannot both be 0");
+        adjusted.add(new ImportPlan(plan.definition(), plan.row(), null, plan.oldRaw()));
+      } else {
+        adjusted.add(plan);
+      }
+    }
+    return adjusted;
   }
 
   /** Tally planned rows by status and partition CHANGED rows from apply-blocking rows. */
@@ -852,7 +910,8 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       throw readOnlyRejection(definition);
     }
     boolean secret = ConfigurationCatalog.isSecret(definition);
-    String oldRaw = rawValue(definition, configXmlLookup.get(), discovery.rawValues());
+    Map<String, String> xmlValues = configXmlLookup.get();
+    String oldRaw = rawValue(definition, xmlValues, discovery.rawValues());
 
     // Secret rotate guardrail: blank / masked input keeps the stored secret — no file
     // write, no backup, no audit row (nothing changed), and the mask is never persisted.
@@ -865,6 +924,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
 
     // Validation is pure and runs before any file is touched (400 at the resource).
     String normalized = ConfigurationCatalog.validateAndNormalize(definition, newValue);
+    ConfigurationCatalog.validateCacheStoragePair(key, normalized, xmlValues);
 
     Path target = targetPathFor(definition);
     Path backup;
@@ -1178,68 +1238,15 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   }
 
   private String extractFromXml(Document doc, ConfigurationCatalog.Definition definition) {
-    String key = definition.key();
-    switch (key) {
-      case "requestRoot", "defaultAppName", "userSessionTimeout", "userSessionEnabled" -> {
-        NodeList nodes = doc.getElementsByTagName(key);
-        if (nodes.getLength() > 0) {
-          String text = nodes.item(0).getTextContent();
-          return text != null && !text.isBlank() ? text.trim() : null;
-        }
-        return null;
-      }
-      case "serverType", "installType" -> {
-        Element root = doc.getDocumentElement();
-        return root != null && root.hasAttribute(key) ? root.getAttribute(key).trim() : null;
-      }
-      case "fullTextSearchEnabled", "maxSearchResult" -> {
-        NodeList configs = doc.getElementsByTagName("PSXSearchConfig");
-        if (configs.getLength() > 0 && configs.item(0) instanceof Element search) {
-          return search.hasAttribute(key) ? search.getAttribute(key).trim() : null;
-        }
-        return null;
-      }
-      default -> {
-        return null;
-      }
-    }
+    return ConfigurationCatalogXmlBinding.extract(doc, definition.key());
   }
 
   private void applyToXml(Document doc, ConfigurationCatalog.Definition definition, String value) {
-    String key = definition.key();
-    switch (key) {
-      case "requestRoot", "defaultAppName", "userSessionTimeout", "userSessionEnabled" ->
-          setElementText(doc, key, value);
-      case "serverType", "installType" -> doc.getDocumentElement().setAttribute(key, value);
-      case "fullTextSearchEnabled", "maxSearchResult" ->
-          searchConfigElement(doc).setAttribute(key, value);
-      default ->
-          throw new WebApplicationException(
-              "Configuration key '" + key + "' is not writable in config.xml",
-              Response.Status.INTERNAL_SERVER_ERROR);
+    if (!ConfigurationCatalogXmlBinding.apply(doc, definition.key(), value)) {
+      throw new WebApplicationException(
+          "Configuration key '" + definition.key() + "' is not writable in config.xml",
+          Response.Status.INTERNAL_SERVER_ERROR);
     }
-  }
-
-  private static void setElementText(Document doc, String tag, String value) {
-    NodeList nodes = doc.getElementsByTagName(tag);
-    Element element;
-    if (nodes.getLength() > 0) {
-      element = (Element) nodes.item(0);
-    } else {
-      element = doc.createElement(tag);
-      doc.getDocumentElement().appendChild(element);
-    }
-    element.setTextContent(value);
-  }
-
-  private static Element searchConfigElement(Document doc) {
-    NodeList configs = doc.getElementsByTagName("PSXSearchConfig");
-    if (configs.getLength() > 0) {
-      return (Element) configs.item(0);
-    }
-    Element element = doc.createElement("PSXSearchConfig");
-    doc.getDocumentElement().appendChild(element);
-    return element;
   }
 
   private static Document parseXml(Path path) throws IOException {
@@ -1695,21 +1702,21 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   }
 
   /**
-   * Parse the handful of catalogued {@code config.xml} values. Returns an empty map when the
-   * file is absent/unreadable (catalog entries then report no live value, falling back to their
-   * documented defaults for modified-from-default). Portable {@link Path} resolution only.
+   * Parse every catalogued {@code config.xml} value through the binding table ({@link
+   * ConfigurationCatalogXmlBinding}). Returns an empty map when the file is absent/unreadable
+   * (catalog entries then report no live value, falling back to their documented defaults for
+   * modified-from-default). Portable {@link Path} resolution only.
    */
   static Map<String, String> loadConfigXmlValues() {
-    Map<String, String> values = new HashMap<>();
     Path configPath;
     try {
       configPath = Path.of(PSServer.getRxConfigDir()).resolve("config.xml");
     } catch (RuntimeException e) {
       log.debug("Unable to resolve rxconfig dir for config.xml catalog values: {}", e.getMessage());
-      return values;
+      return Map.of();
     }
     if (!Files.isRegularFile(configPath)) {
-      return values;
+      return Map.of();
     }
     try {
       DocumentBuilder builder =
@@ -1719,45 +1726,10 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       try (var in = Files.newInputStream(configPath)) {
         doc = builder.parse(in);
       }
-      Element root = doc.getDocumentElement();
-      if (root == null) {
-        return values;
-      }
-      putText(values, doc, "requestRoot", "requestRoot");
-      putText(values, doc, "defaultAppName", "defaultAppName");
-      putAttribute(values, root, "serverType", "serverType");
-      putAttribute(values, root, "installType", "installType");
-      putText(values, doc, "userSessionTimeout", "userSessionTimeout");
-      putText(values, doc, "userSessionEnabled", "userSessionEnabled");
-      NodeList searchConfigs = doc.getElementsByTagName("PSXSearchConfig");
-      if (searchConfigs.getLength() > 0 && searchConfigs.item(0) instanceof Element search) {
-        putAttribute(values, search, "fullTextSearchEnabled", "fullTextSearchEnabled");
-        putAttribute(values, search, "maxSearchResult", "maxSearchResult");
-      }
-      return values;
+      return ConfigurationCatalogXmlBinding.readAll(doc);
     } catch (Exception e) {
       log.debug("Unable to parse config.xml for catalog values: {}", e.getMessage());
       return Map.of();
-    }
-  }
-
-  private static void putText(Map<String, String> values, Document doc, String key, String tag) {
-    NodeList nodes = doc.getElementsByTagName(tag);
-    if (nodes.getLength() > 0) {
-      String text = nodes.item(0).getTextContent();
-      if (text != null && !text.isBlank()) {
-        values.put(key, text.trim());
-      }
-    }
-  }
-
-  private static void putAttribute(
-      Map<String, String> values, Element element, String key, String attribute) {
-    if (element.hasAttribute(attribute)) {
-      String value = element.getAttribute(attribute);
-      if (value != null && !value.isBlank()) {
-        values.put(key, value.trim());
-      }
     }
   }
 

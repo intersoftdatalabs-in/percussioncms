@@ -47,6 +47,10 @@
  * (Desktop/Tablet/Mobile/Custom widths on the real preview iframe) and
  * bounded Layout/Style override undo/redo buttons + Ctrl/Cmd shortcuts.</p>
  *
+ * <p>#9218 keeps the axe scans scoped to the full {@code assembly-host} root
+ * and asserts the Layout-mode widget move buttons keep their visible
+ * "Move up"/"Move down" text in the accessible name (WCAG 2.5.3).</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -740,7 +744,7 @@ test.describe("assembly host editor modes and unified session", () => {
       expect(puts, "discard must not write").toEqual([]);
 
       await expectNoSeriousA11yViolations(page, {
-        scope: '[data-testid="assembly-mode-tabs"]',
+        scope: '[data-testid="assembly-host"]',
       });
       assertQuietConsole(consoleErrors);
     },
@@ -881,7 +885,7 @@ test.describe("assembly host editor modes and unified session", () => {
       });
 
       await expectNoSeriousA11yViolations(page, {
-        scope: '[data-testid="assembly-mode-tabs"]',
+        scope: '[data-testid="assembly-host"]',
       });
       assertQuietConsole(consoleErrors);
     },
@@ -967,7 +971,7 @@ test.describe("assembly host editor modes and unified session", () => {
       });
 
       await expectNoSeriousA11yViolations(page, {
-        scope: '[data-testid="assembly-session-bar"]',
+        scope: '[data-testid="assembly-host"]',
       });
       assertQuietConsole(consoleErrors);
     },
@@ -1070,7 +1074,7 @@ test.describe("assembly host editor modes and unified session", () => {
         fullPage: true,
       });
       await expectNoSeriousA11yViolations(page, {
-        scope: '[data-testid="assembly-scheduled-transitions-section"]',
+        scope: '[data-testid="assembly-host"]',
       });
       assertQuietConsole(consoleErrors);
     },
@@ -1284,7 +1288,7 @@ test.describe("assembly host author layout/style overrides (non-admin)", () => {
       });
 
       await expectNoSeriousA11yViolations(page, {
-        scope: '[data-testid="assembly-mode-tabs"]',
+        scope: '[data-testid="assembly-host"]',
       });
       assertQuietConsole(consoleErrors);
     },
@@ -1433,6 +1437,18 @@ test.describe("assembly host author layout/style overrides (non-admin)", () => {
         page.locator('[data-testid="assembly-region-widget-asset-scope-Main-1"]'),
       ).toContainText(/Local asset/i, { timeout: 10_000 });
       expect(binaryRequests).toHaveLength(3);
+
+      // Layout panel is still visible here: the full AssemblyHost root
+      // axe scan covers the widget move buttons (#9218).
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+      // C5 Live Proof (#9218): committed copy under
+      // docs/ai-generated/proofs/issue-9218-widget-move-buttons.png
+      await page.screenshot({
+        path: "test-results/live-proof-9218-widget-move-buttons.png",
+        fullPage: true,
+      });
 
       // The unsaved Content edit survived every upload and error untouched.
       await page.locator('[data-testid="assembly-mode-tab-content"]').click();

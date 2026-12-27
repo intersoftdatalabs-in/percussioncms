@@ -18,23 +18,29 @@ package test.percussion.pso.jexl;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.percussion.cms.objectstore.PSFolder;
-import com.percussion.design.objectstore.PSLocator;
 import com.percussion.pso.jexl.PSOFolderTools;
+import com.percussion.pso.utils.PSOItemFolderUtilities;
 import com.percussion.services.assembly.IPSAssemblyItem;
 import com.percussion.services.guidmgr.IPSGuidManager;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.webservices.content.IPSContentWs;
-import java.util.Arrays;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+/**
+ * The former JMock expectations stubbed {@code IPSContentWs.findFolderPaths} / {@code
+ * loadFolders}, but production now delegates both {@code getParentFolderPath} paths to the static
+ * {@link PSOItemFolderUtilities} seam (backed by the {@code PSServerFolderProcessor} singleton).
+ * These tests therefore mock that static seam hermetically and keep the original assertions (first
+ * path / resolved folder path).
+ */
 @ExtendWith(MockitoExtension.class)
 public class PSOFolderToolsTest {
 
@@ -52,20 +58,23 @@ public class PSOFolderToolsTest {
   }
 
   @Test
-  @Disabled("JMock test, needs logic update")
   public void shouldGetFirstParentFolderPathFromGuid() throws Exception {
-    Mockito.when(contentWs.findFolderPaths(guid)).thenReturn(new String[] {"a", "b", "c"});
-    assertEquals("a", tools.getParentFolderPath(guid));
+    try (MockedStatic<PSOItemFolderUtilities> mocked = Mockito.mockStatic(PSOItemFolderUtilities.class)) {
+      mocked
+          .when(() -> PSOItemFolderUtilities.getFolderPathsForItem(guid))
+          .thenReturn(List.of("a", "b", "c"));
+      assertEquals("a", tools.getParentFolderPath(guid));
+      mocked.verify(() -> PSOItemFolderUtilities.getFolderPathsForItem(guid));
+    }
   }
 
   @Test
-  @Disabled("JMock test, needs logic update")
   public void shouldGetParentFolderPathFromAssemblyItem() throws Exception {
-    final PSFolder folder = new PSFolder("test", 1, 1, 1, "description");
-    folder.setFolderPath("testPath");
     Mockito.when(assemblyItem.getFolderId()).thenReturn(1);
-    Mockito.when(guidManager.makeGuid(Mockito.any(PSLocator.class))).thenReturn(guid);
-    Mockito.when(contentWs.loadFolders(Arrays.asList(guid))).thenReturn(Arrays.asList(folder));
-    assertEquals("testPath", tools.getParentFolderPath(assemblyItem));
+    try (MockedStatic<PSOItemFolderUtilities> mocked = Mockito.mockStatic(PSOItemFolderUtilities.class)) {
+      mocked.when(() -> PSOItemFolderUtilities.getFolderPath(1)).thenReturn("testPath");
+      assertEquals("testPath", tools.getParentFolderPath(assemblyItem));
+      mocked.verify(() -> PSOItemFolderUtilities.getFolderPath(1));
+    }
   }
 }

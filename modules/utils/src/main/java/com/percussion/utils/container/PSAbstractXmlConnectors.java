@@ -164,7 +164,11 @@ public abstract class PSAbstractXmlConnectors extends PSAbstractConnectors imple
               .setConnectorFileContext(getConnectorFileContext())
               .setCopyFrom(connector)
               .build();
-      newServiceEl.appendChild(newconnector.toXml(properties));
+      // toXml(properties) returns a Document owned by a different document; import its root
+      // element into newDoc before appending (appending a foreign Document/Element throws
+      // DOMException WRONG_DOCUMENT_ERR).
+      Document connectorDoc = newconnector.toXml(properties);
+      PSXmlDocumentBuilder.copyTree(newDoc, newServiceEl, connectorDoc.getDocumentElement(), true);
     }
 
     // walk the old doc, append non-http connectors and other elements

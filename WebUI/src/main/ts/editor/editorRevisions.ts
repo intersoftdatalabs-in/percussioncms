@@ -25,7 +25,10 @@
  */
 
 import { isApiError } from "../api/client";
-import type { ItemRevision } from "../api/contentExplorer/itemRevisionsApi";
+import type {
+  ItemRevision,
+  ItemRevisionsSummary,
+} from "../api/contentExplorer/itemRevisionsApi";
 import type { EditorHostMode } from "./editorHostUrl";
 
 export type EditorRevisionErrorReason = "forbidden" | "not_found" | "failed";
@@ -107,6 +110,53 @@ export function parseRevisionId(value: unknown): number | null {
 export type RevisionCompareBlock =
   | { ok: true; left: number; right: number }
   | { ok: false; reason: "need_two" | "same" };
+
+/**
+ * Initial restore/compare selection for a freshly loaded revision summary
+ * (#9233, extracted behavior-preservingly from the editor host).
+ *
+ * <p>The restore list, its restorable flag, and the preselected revision
+ * (the first listed revision) pass through from the summary. The compare
+ * pair defaults to the lowest and highest finite revision ids, sorted
+ * ascending; with fewer than two finite ids both sides take the single
+ * finite id, and with none both sides are empty. An empty summary clears
+ * every selection to the empty sentinel instead of passing its flag
+ * through.</p>
+ */
+export interface RestoreOpenSelection {
+  revisions: ItemRevision[];
+  restorable: boolean;
+  selected: number | "";
+  compareLeft: number | "";
+  compareRight: number | "";
+}
+
+export function restoreOpenSelection(
+  summary: ItemRevisionsSummary,
+): RestoreOpenSelection {
+  if (summary.revisions.length === 0) {
+    return {
+      revisions: [],
+      restorable: false,
+      selected: "",
+      compareLeft: "",
+      compareRight: "",
+    };
+  }
+  const ids = summary.revisions
+    .map((rev) => rev.revId)
+    .filter((id) => Number.isFinite(id))
+    .sort((a, b) => a - b);
+  const first = ids[0] ?? "";
+  const last = ids[ids.length - 1] ?? "";
+  return {
+    revisions: summary.revisions,
+    restorable: summary.restorable,
+    selected: summary.revisions[0].revId,
+    compareLeft: first,
+    compareRight: ids.length >= 2 ? last : first,
+  };
+}
 
 /**
  * Two distinct positive revision ids are required before a compare request.

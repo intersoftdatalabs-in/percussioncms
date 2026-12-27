@@ -1347,6 +1347,68 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
   });
 
+  it("offers the Cache category and preserves y/n boolean vocabulary for config.xml legacy flags (#9235)", async () => {
+    const SANDBOX = {
+      key: "disableSandboxSecurity",
+      displayName: "Disable extension sandbox",
+      description: "DisableSandboxSecurity element in config.xml",
+      category: "Security",
+      sourceFile: "config.xml",
+      dataType: "boolean",
+      defaultValue: "y",
+      currentValue: "y",
+      secret: false,
+      restartRequired: true,
+      visibility: "ADMIN",
+      modifiedFromDefault: false,
+    };
+    const CACHE = {
+      key: "psxServerCacheSettings.maxMemory",
+      displayName: "Max cache memory (bytes)",
+      category: "Cache",
+      sourceFile: "config.xml",
+      dataType: "long",
+      defaultValue: "104857600",
+      currentValue: "104857600",
+      secret: false,
+      restartRequired: true,
+      visibility: "DEVELOPER",
+      modifiedFromDefault: false,
+    };
+    mockedList.mockResolvedValue([SANDBOX, CACHE]);
+    mockedGet.mockResolvedValue(SANDBOX);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-disableSandboxSecurity");
+
+    const categoryOptions = Array.from(
+      (screen.getByTestId("config-category-filter") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(categoryOptions).toContain("Cache");
+    expect(screen.getByTestId("config-visibility-disableSandboxSecurity").textContent).toContain(
+      "Admin",
+    );
+    expect(screen.getByTestId("config-restart-disableSandboxSecurity").textContent).toMatch(
+      /Restart required/,
+    );
+
+    fireEvent.click(screen.getByTestId("config-inspect-disableSandboxSecurity"));
+    await screen.findByTestId("config-detail");
+    const editor = screen.getByTestId("config-edit-input") as HTMLSelectElement;
+    expect(editor.tagName).toBe("SELECT");
+    expect(Array.from(editor.options).map((o) => o.value)).toEqual(["y", "n"]);
+    expect(editor.value).toBe("y");
+
+    fireEvent.change(screen.getByTestId("config-category-filter"), {
+      target: { value: "Cache" },
+    });
+    fireEvent.click(screen.getByTestId("config-refresh"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ category: "Cache" }),
+      ),
+    );
+  });
+
   it("offers Logging/Datasources categories and read-only source files in the filters (#9122)", async () => {
     mockedList.mockResolvedValue([LOGGER_ENTRY]);
     render(<ConfigurationCatalogSection />);

@@ -20,49 +20,71 @@ package com.percussion.utils.security;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.security.PSEncryptionException;
 import com.percussion.security.PSEncryptor;
 import java.io.File;
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** Test class for PSEncryptor */
-// @todo: Fix it...
-@Disabled
+/** Test class for PSEncryptor. */
 public class PSEncryptorTests {
 
   @TempDir public Path temporaryFolder;
   private String rxdeploydir;
+  private String secureDirPath;
 
   @BeforeEach
-  public void setup() {
+  public void setup() throws IOException {
     rxdeploydir = System.getProperty("rxdeploydir");
-    System.setProperty(
-        "rxdeploydir",
-        temporaryFolder.toAbsolutePath().toString() + File.separator + "test-secure");
+    System.setProperty("rxdeploydir", temporaryFolder.toAbsolutePath().toString());
+    Path secureDir = temporaryFolder.resolve("rxconfig").resolve("secure");
+    Files.createDirectories(secureDir);
+    // PSEncryptor appends the key file name directly to the supplied location.
+    secureDirPath = secureDir.toAbsolutePath().toString() + File.separator;
+    resetEncryptorSingleton();
   }
 
   @AfterEach
   public void teardown() {
-    // Reset the deploy dir property if it was set prior to test
-    if (rxdeploydir != null) System.setProperty("rxdeploydir", rxdeploydir);
+    resetEncryptorSingleton();
+    // Restore the deploy dir property if it was set prior to test
+    if (rxdeploydir != null) {
+      System.setProperty("rxdeploydir", rxdeploydir);
+    } else {
+      System.clearProperty("rxdeploydir");
+    }
+  }
+
+  /**
+   * PSEncryptor keeps a process-wide singleton keyed to the first key location it was constructed
+   * with. Reset it between tests so each test uses its own temporary secure directory instead of a
+   * key location leaked from another test in the same JVM.
+   */
+  private static void resetEncryptorSingleton() {
+    try {
+      Field instance = PSEncryptor.class.getDeclaredField("instance");
+      instance.setAccessible(true);
+      instance.set(null, null);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException("Unable to reset PSEncryptor singleton for test isolation", e);
+    }
   }
 
   public PSEncryptorTests() {}
 
   @Test
   public void testKeyStorage() throws PSEncryptionException {
-
-    assertTrue(
-        PSEncryptor.decryptString(
-                rxdeploydir, PSEncryptor.encryptString(rxdeploydir, "Gnomes rule!!!"))
-            .equals("Gnomes rule!!!"));
+    String encrypted = PSEncryptor.encryptString(secureDirPath, "Gnomes rule!!!");
+    assertNotNull(encrypted);
+    assertNotEquals("Gnomes rule!!!", encrypted);
+    assertEquals("Gnomes rule!!!", PSEncryptor.decryptString(secureDirPath, encrypted));
   }
 
   @Test
@@ -77,40 +99,28 @@ public class PSEncryptorTests {
   @Test
   public void testCredentials() throws PSEncryptionException {
     String enc =
-        PSEncryptor.getInstance("AES", rxdeploydir + PSEncryptor.SECURE_DIR)
-            .encryptCredentials("user1", "user1$:Pass");
-
-    System.out.println("--------------------------");
-    System.out.println("Encoded Credentials:" + enc);
-    System.out.println("--------------------------");
+        PSEncryptor.getInstance("AES", secureDirPath).encryptCredentials("user1", "user1$:Pass");
 
     assertNotNull(enc);
     assertNotEquals("user1:user1$:Pass", enc);
 
-    enc =
-        PSEncryptor.getInstance("AES", rxdeploydir + PSEncryptor.SECURE_DIR)
-            .decryptCredentials(enc, "user1$:Pass");
+    enc = PSEncryptor.getInstance("AES", secureDirPath).decryptCredentials(enc, "user1$:Pass");
 
     assertNotNull(enc);
     assertEquals("user1:user1$:Pass", enc);
-    System.out.println("--------------------------");
-    System.out.println("Decoded Credentials:" + enc);
-    System.out.println("--------------------------");
   }
 
   @Test
   public void testClientStyleOfGetInstance() throws PSEncryptionException {
+    // Simulate a client using an explicit user-home style secure directory (hermetic temp home).
+    Path fakeHome = temporaryFolder.resolve("home");
+    String clientSecureDir =
+        fakeHome.resolve(".perc-secure").toAbsolutePath().toString() + File.separator;
+    resetEncryptorSingleton();
 
-    teardown();
-
-    String pw =
-        PSEncryptor.encryptString(
-            System.getProperty("user.home") + File.separator + ".perc-secure" + File.separator,
-            "Cocaine is a hell of a drug.");
+    String pw = PSEncryptor.encryptString(clientSecureDir, "Cocaine is a hell of a drug.");
     assertNotEquals(pw, "Cocaine is a hell of a drug.");
-    String dpw =
-        PSEncryptor.decryptString(
-            System.getProperty("user.home") + File.separator + ".perc-secure" + File.separator, pw);
+    String dpw = PSEncryptor.decryptString(clientSecureDir, pw);
     assertEquals("Cocaine is a hell of a drug.", dpw);
   }
 }

@@ -153,6 +153,26 @@ describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
     );
   });
 
+  it("move buttons keep the visible Move up/Move down text in their accessible name (#9218)", () => {
+    renderPanel();
+
+    const up = button("assembly-region-widget-move-up-Main-1");
+    const down = button("assembly-region-widget-move-down-Main-0");
+
+    // Visible text stays first in the button; no aria-label overrides it.
+    expect(up.textContent?.startsWith("Move up ")).toBe(true);
+    expect(down.textContent?.startsWith("Move down ")).toBe(true);
+    expect(up.hasAttribute("aria-label")).toBe(false);
+    expect(down.hasAttribute("aria-label")).toBe(false);
+
+    // The widget name is appended (hidden) so the accessible name contains
+    // the visible label verbatim (axe label-content-name-mismatch).
+    expect(screen.getByRole("button", { name: "Move up Text" })).toBe(up);
+    expect(screen.getByRole("button", { name: "Move down Hero" })).toBe(down);
+    expect(up.querySelector("span")?.textContent).toBe("Text");
+    expect(down.querySelector("span")?.textContent).toBe("Hero");
+  });
+
   it("the last widget's move-down is disabled even in an otherwise editable region", () => {
     const single: PageRegionWire = {
       name: "Only",
