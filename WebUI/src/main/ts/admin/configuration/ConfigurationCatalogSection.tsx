@@ -45,7 +45,8 @@ import { ADMIN_MSG } from "../messages";
 
 /**
  * Catalog categories shipped in the Server/JVM domain (#9029 Slice 1; Diagnostics added #9067;
- * Datasources is the read-only perc-datasources domain, #9122).
+ * Cache added with the config.xml operational sections #9235; Datasources is the read-only
+ * perc-datasources domain, #9122).
  */
 const CATEGORIES = [
   "Server",
@@ -55,6 +56,7 @@ const CATEGORIES = [
   "Publishing",
   "Session",
   "Search",
+  "Cache",
   "Diagnostics",
   "Datasources",
 ] as const;
@@ -168,9 +170,16 @@ function pendingRestartDetail(entry: ConfigurationCatalogEntry): string | null {
   return when ?? by ?? null;
 }
 
-/** Boolean vocab for an entry: yes/no keys keep yes/no so server semantics are preserved. */
+/**
+ * Boolean vocab for an entry: yes/no keys keep yes/no and legacy y/n keys keep y/n (#9235) so
+ * server semantics are preserved (an editor offering true/false for a yes/no or y/n consumer
+ * would persist a value the server reads as the opposite setting).
+ */
 function booleanOptions(entry: ConfigurationCatalogEntry): string[] {
   const basis = (entry.currentValue ?? entry.defaultValue ?? "").toLowerCase();
+  if (basis === "y" || basis === "n") {
+    return ["y", "n"];
+  }
   return basis === "yes" || basis === "no" ? ["yes", "no"] : ["true", "false"];
 }
 
@@ -1730,7 +1739,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
                   data-testid="config-edit-input"
                   style={{ ...inputStyle, minWidth: 260 }}
                   type={selected.secret ? "password" : "text"}
-                  inputMode={selected.dataType === "integer" ? "numeric" : undefined}
+                  inputMode={selected.dataType === "integer" || selected.dataType === "long" ? "numeric" : undefined}
                   value={editValue}
                   onChange={(e) => setEditValue(e.target.value)}
                   placeholder={
