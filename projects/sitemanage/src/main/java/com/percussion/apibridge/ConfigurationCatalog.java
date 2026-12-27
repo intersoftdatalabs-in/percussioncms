@@ -530,7 +530,68 @@ final class ConfigurationCatalog {
               "Search", SOURCE_CONFIG_XML, "boolean", "yes", false, true, VISIBILITY_DEVELOPER),
           def("maxSearchResult", "Max search results",
               "maxSearchResult attribute of PSXSearchConfig in config.xml; -1 is unlimited.",
-              "Search", SOURCE_CONFIG_XML, "integer", "-1", false, false, VISIBILITY_DEVELOPER));
+              "Search", SOURCE_CONFIG_XML, "integer", "-1", false, false, VISIBILITY_DEVELOPER),
+          // --- config.xml: PSXLogger operational logging flags (#9235) ---
+          def("psxLogger.logErrors", "Log errors",
+              "logErrors attribute of PSXLogger in config.xml; yes logs server errors.",
+              "Logging", SOURCE_CONFIG_XML, "boolean", "yes", false, true, VISIBILITY_ADMIN),
+          def("psxLogger.logAppStartStop", "Log application start/stop",
+              "logAppStartStop attribute of PSXLogger in config.xml; yes logs application startup and shutdown.",
+              "Logging", SOURCE_CONFIG_XML, "boolean", "no", false, true, VISIBILITY_ADMIN),
+          def("psxLogger.logAppStatistics", "Log application statistics",
+              "logAppStatistics attribute of PSXLogger in config.xml; yes logs application statistics at shutdown.",
+              "Logging", SOURCE_CONFIG_XML, "boolean", "no", false, true, VISIBILITY_ADMIN),
+          def("psxLogger.logBasicUserActivity", "Log basic user activity",
+              "logBasicUserActivity attribute of PSXLogger in config.xml; yes logs basic user activity.",
+              "Logging", SOURCE_CONFIG_XML, "boolean", "no", false, true, VISIBILITY_ADMIN),
+          def("psxLogger.logDetailedUserActivity", "Log detailed user activity",
+              "logDetailedUserActivity attribute of PSXLogger in config.xml; yes logs detailed user activity.",
+              "Logging", SOURCE_CONFIG_XML, "boolean", "no", false, true, VISIBILITY_ADMIN),
+          // --- config.xml: PSXServerCacheSettings (#9235) ---
+          def("psxServerCacheSettings.enabled", "Server cache enabled",
+              "enabled attribute of PSXServerCacheSettings in config.xml; yes enables server caching.",
+              "Cache", SOURCE_CONFIG_XML, "boolean", "yes", false, true, VISIBILITY_ADMIN),
+          def("psxServerCacheSettings.maxMemory", "Max cache memory (bytes)",
+              "maxMemory attribute of PSXServerCacheSettings in config.xml, in bytes; -1 is unlimited. Cannot be 0 when maxDiskSpace is also 0.",
+              "Cache", SOURCE_CONFIG_XML, "long", "104857600", false, true, VISIBILITY_DEVELOPER),
+          def("psxServerCacheSettings.maxDiskSpace", "Max cache disk space (bytes)",
+              "maxDiskSpace attribute of PSXServerCacheSettings in config.xml, in bytes; -1 is unlimited. Cannot be 0 when maxMemory is also 0.",
+              "Cache", SOURCE_CONFIG_XML, "long", "1073741824", false, true, VISIBILITY_DEVELOPER),
+          def("psxServerCacheSettings.maxPageSize", "Max cache page size (bytes)",
+              "maxPageSize attribute of PSXServerCacheSettings in config.xml, in bytes; -1 is unlimited and 0 is not allowed.",
+              "Cache", SOURCE_CONFIG_XML, "long", "256000", false, true, VISIBILITY_DEVELOPER),
+          def("psxServerCacheSettings.agingTime", "Cache aging time (minutes)",
+              "agingTime attribute of PSXServerCacheSettings in config.xml, in minutes; -1 keeps items indefinitely and 0 is not allowed.",
+              "Cache", SOURCE_CONFIG_XML, "long", "-1", false, true, VISIBILITY_DEVELOPER),
+          // --- config.xml: PSXSearchConfig operational settings (#9235) ---
+          def("psxSearchConfig.adminMaster", "Search admin master",
+              "adminMaster attribute of PSXSearchConfig in config.xml; yes makes this server the search master administrator.",
+              "Search", SOURCE_CONFIG_XML, "boolean", "yes", false, true, VISIBILITY_ADMIN),
+          def("psxSearchConfig.traceEnabled", "Search trace enabled",
+              "traceEnabled attribute of PSXSearchConfig in config.xml; yes enables search engine trace logging.",
+              "Search", SOURCE_CONFIG_XML, "boolean", "no", false, true, VISIBILITY_DEVELOPER),
+          def("psxSearchConfig.indexRootDir", "Search index root directory",
+              "indexRootDir Property of PSXSearchConfig in config.xml; directory holding the Lucene indexes (relative to the Rhythmyx root or absolute).",
+              "Search", SOURCE_CONFIG_XML, "path", "sys_search/lucene", false, true, VISIBILITY_ADMIN),
+          def("psxSearchConfig.synonym_expansion", "Search synonym expansion",
+              "synonym_expansion Property of PSXSearchConfig in config.xml; yes expands queries with synonyms before searching.",
+              "Search", SOURCE_CONFIG_XML, "boolean", "no", false, true, VISIBILITY_DEVELOPER),
+          def("psxSearchConfig.index_on_startup", "Index on startup",
+              "index_on_startup Property of PSXSearchConfig in config.xml; yes indexes content at server startup (the server resets it to no once run).",
+              "Search", SOURCE_CONFIG_XML, "boolean", "yes", false, true, VISIBILITY_ADMIN),
+          // --- config.xml: auth, sandbox, ACL and applet flags (#9235) ---
+          def("allowDetailedAuthErrorMsgs", "Allow detailed auth error messages",
+              "AllowDetailedAuthErrorMsgs element in config.xml; yes returns details from all attempted security providers instead of a generic failure.",
+              "Security", SOURCE_CONFIG_XML, "boolean", "yes", false, true, VISIBILITY_ADMIN),
+          def("disableSandboxSecurity", "Disable extension sandbox",
+              "DisableSandboxSecurity element in config.xml; y disables the extension sandbox SecurityManager (n keeps it enabled).",
+              "Security", SOURCE_CONFIG_XML, "boolean", "y", false, true, VISIBILITY_ADMIN),
+          def("psxAcl.multiMembershipBehavior", "ACL multi-membership behavior",
+              "multiMembershipBehavior in the PSXAcl element of config.xml: how access is granted when a user matches multiple ACL entries (useMaximumAccess, useMinimumAccess, mergeMaximumAccess, or mergeMinimumAccess).",
+              "Security", SOURCE_CONFIG_XML, "string", "mergeMaximumAccess", false, true, VISIBILITY_ADMIN),
+          def("cxAppletOptions.selectiveViewRefresh", "Content Explorer selective view refresh",
+              "selectiveViewRefresh attribute of CxAppletOptions in config.xml; yes refreshes only the affected view in the legacy Content Explorer applet.",
+              "Server", SOURCE_CONFIG_XML, "boolean", "yes", false, true, VISIBILITY_DEVELOPER));
 
   static boolean isSecret(Definition definition) {
     if (definition.secret()) {
@@ -649,6 +710,8 @@ final class ConfigurationCatalog {
     switch (type) {
       case "integer":
         return validateInteger(definition.key(), value);
+      case "long":
+        return validateLong(definition.key(), value);
       case "boolean":
         return validateBoolean(definition.key(), value);
       case "list":
@@ -744,6 +807,82 @@ final class ConfigurationCatalog {
     return Long.toString(parsed);
   }
 
+  private static String validateLong(String key, String value) {
+    if (value.isEmpty()) {
+      throw invalid(key, "must be an integer value");
+    }
+    final long parsed;
+    try {
+      parsed = Long.parseLong(value);
+    } catch (NumberFormatException e) {
+      throw invalid(key, "must be an integer value");
+    }
+    switch (key) {
+      case "psxServerCacheSettings.maxMemory", "psxServerCacheSettings.maxDiskSpace" -> {
+        if (parsed < -1) {
+          throw invalid(key, "must be -1 (unlimited) or greater");
+        }
+      }
+      case "psxServerCacheSettings.maxPageSize", "psxServerCacheSettings.agingTime" -> {
+        if (parsed == 0 || parsed < -1) {
+          throw invalid(key, "must be -1 (unlimited) or a positive number");
+        }
+      }
+      default -> {
+        // Generic long keys: any in-range long is accepted.
+      }
+    }
+    return Long.toString(parsed);
+  }
+
+  /** Cache byte-limit keys that share the "cannot both be 0" constraint in PSServerCacheSettings. */
+  static final String CACHE_MAX_MEMORY_KEY = "psxServerCacheSettings.maxMemory";
+
+  static final String CACHE_MAX_DISK_KEY = "psxServerCacheSettings.maxDiskSpace";
+
+  static boolean isCacheStorageLimitKey(String key) {
+    return CACHE_MAX_MEMORY_KEY.equals(key) || CACHE_MAX_DISK_KEY.equals(key);
+  }
+
+  /**
+   * Cross-key guard for the two cache byte limits: {@code PSServerCacheSettings.fromXml} rejects a
+   * configuration where both {@code maxMemory} and {@code maxDiskSpace} are {@code 0}, so a
+   * single-key write that would produce that pair must be rejected before any file is touched.
+   * {@code currentXmlValues} is the live config.xml value map; an absent value falls back to the
+   * catalog default.
+   */
+  static void validateCacheStoragePair(
+      String key, String normalizedValue, Map<String, String> currentXmlValues) {
+    if (!isCacheStorageLimitKey(key) || !"0".equals(normalizedValue)) {
+      return;
+    }
+    String otherKey =
+        CACHE_MAX_MEMORY_KEY.equals(key) ? CACHE_MAX_DISK_KEY : CACHE_MAX_MEMORY_KEY;
+    String other = currentXmlValues == null ? null : currentXmlValues.get(otherKey);
+    if (other == null) {
+      Definition otherDef = findByKey(otherKey);
+      other = otherDef == null ? null : otherDef.defaultValue();
+    }
+    if (isZeroCacheLimit(other)) {
+      throw invalid(key, "maxMemory and maxDiskSpace cannot both be 0");
+    }
+  }
+
+  /**
+   * Parse a cache limit numerically so alternate zero spellings in an existing config.xml
+   * ({@code 00}, {@code +0}, {@code -0}) are recognized exactly as PSServerCacheSettings does.
+   */
+  static boolean isZeroCacheLimit(String rawValue) {
+    if (rawValue == null) {
+      return false;
+    }
+    try {
+      return Long.parseLong(rawValue.trim()) == 0L;
+    } catch (NumberFormatException e) {
+      return false;
+    }
+  }
+
   /**
    * Keys (#9175) whose consumers enable the feature only for the literal value {@code true}
    * ({@code equalsIgnoreCase("true")}, {@code Boolean.parseBoolean}/{@code getBoolean}, or
@@ -752,6 +891,31 @@ final class ConfigurationCatalog {
    * consumer reads as the opposite setting, so only true/false are accepted — same treatment as
    * the break-glass override below.
    */
+  /**
+   * Keys (#9235) whose config.xml consumer treats only the literal {@code yes} as true
+   * ({@code equalsIgnoreCase("yes")}, or an exact {@code equals("yes")} for
+   * {@code AllowDetailedAuthErrorMsgs}); accepting true/false would persist a value read as
+   * false, so only yes/no are accepted.
+   */
+  private static final Set<String> YES_NO_ONLY_KEYS =
+      Set.of(
+          "psxLogger.logErrors",
+          "psxLogger.logAppStartStop",
+          "psxLogger.logAppStatistics",
+          "psxLogger.logBasicUserActivity",
+          "psxLogger.logDetailedUserActivity",
+          "psxServerCacheSettings.enabled",
+          "psxSearchConfig.adminMaster",
+          "psxSearchConfig.traceEnabled",
+          "allowDetailedAuthErrorMsgs");
+
+  /**
+   * Keys (#9235) whose config.xml consumer recognizes only {@code y}/{@code n} (legacy
+   * {@code DisableSandboxSecurity}: {@code equalsIgnoreCase("y")} disables the sandbox; any
+   * other value including {@code yes} keeps it enabled).
+   */
+  private static final Set<String> Y_N_ONLY_KEYS = Set.of("disableSandboxSecurity");
+
   private static final Set<String> TRUE_FALSE_ONLY_KEYS =
       Set.of(
           "publishNonPageMetadata",
@@ -766,8 +930,20 @@ final class ConfigurationCatalog {
           "allowExternalAvatarFetch");
 
   private static String validateBoolean(String key, String value) {
+    String lower = value.toLowerCase(Locale.ROOT);
+    if (Y_N_ONLY_KEYS.contains(key)) {
+      if (lower.equals("y") || lower.equals("n")) {
+        return lower;
+      }
+      throw invalid(key, "must be y or n");
+    }
+    if (YES_NO_ONLY_KEYS.contains(key)) {
+      if (lower.equals("yes") || lower.equals("no")) {
+        return lower;
+      }
+      throw invalid(key, "must be yes or no");
+    }
     if (TRUE_FALSE_ONLY_KEYS.contains(key)) {
-      String lower = value.toLowerCase(Locale.ROOT);
       if (lower.equals("true") || lower.equals("false")) {
         return lower;
       }
@@ -778,7 +954,6 @@ final class ConfigurationCatalog {
     // and only true/false are honored by SsoLoginPolicyService.parseOverride (yes/no
     // would silently parse as unset), so they are rejected for this key only.
     if ("auth.sso.breakGlassLocalAdminEnabled".equals(key)) {
-      String lower = value.toLowerCase(Locale.ROOT);
       if (lower.isEmpty()) {
         return "";
       }
@@ -787,7 +962,6 @@ final class ConfigurationCatalog {
       }
       throw invalid(key, "must be true, false, or empty to defer to the provider flags");
     }
-    String lower = value.toLowerCase(Locale.ROOT);
     if (lower.equals("true") || lower.equals("false") || lower.equals("yes") || lower.equals("no")) {
       return lower;
     }
@@ -870,7 +1044,32 @@ final class ConfigurationCatalog {
                   false,
                   false)));
 
+  /**
+   * Exact-case enum domains whose consumers compare the persisted value with
+   * {@code String.equals} (e.g. {@code PSAcl.fromXml} matches the four literal constants), so
+   * case-insensitive matching would accept a value the consumer silently ignores.
+   */
+  private static final Map<String, EnumRule> EXACT_ENUM_RULES =
+      Map.of(
+          "psxAcl.multiMembershipBehavior",
+          new EnumRule(
+              Set.of(
+                  "useMaximumAccess",
+                  "useMinimumAccess",
+                  "mergeMaximumAccess",
+                  "mergeMinimumAccess"),
+              "must be useMaximumAccess, useMinimumAccess, mergeMaximumAccess, or mergeMinimumAccess",
+              false,
+              false));
+
   private static void validateEnum(String key, String value) {
+    EnumRule exact = EXACT_ENUM_RULES.get(key);
+    if (exact != null) {
+      if (!exact.allowedValues().contains(value)) {
+        throw invalid(key, exact.message());
+      }
+      return;
+    }
     EnumRule rule = ENUM_RULES.get(key);
     if (rule == null) {
       // Free-form string keys: no enum constraint beyond line-break rejection.
