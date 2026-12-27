@@ -19,6 +19,7 @@ import {
   AuthReadinessForbiddenError,
   fetchAdminUserFactors,
   fetchAuthReadinessReport,
+  getMyMfaStatus,
   initiateAdminRecovery,
   isStepUpRequiredError,
   resetAdminUserTotp,
@@ -106,8 +107,36 @@ export const AuthReadinessPanel: React.FC = () => {
   const [confirmResetTotp, setConfirmResetTotp] = useState<boolean>(false);
   const [factorBusy, setFactorBusy] = useState<string | null>(null);
   const [factorStepUpAction, setFactorStepUpAction] = useState<
-    { type: "revoke"; passkeyId: string } | { type: "resetTotp" } | null
+    | { type: "revoke"; userName: string; passkeyId: string }
+    | { type: "resetTotp"; userName: string }
+    | null
   >(null);
+  const [adminPasskeyAvailable, setAdminPasskeyAvailable] = useState<boolean>(false);
+
+  // The acting administrator's own step-up prompt needs passkey availability so
+  // passkey-only admins (no TOTP) can verify inline instead of hunting for a
+  // recovery code (#9240 review). Fetched lazily when a prompt opens.
+  useEffect(() => {
+    if (!recoveryStepUpOpen && !factorStepUpAction) {
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const status = await getMyMfaStatus();
+        if (!cancelled) {
+          setAdminPasskeyAvailable((status?.passkeyCount ?? 0) > 0);
+        }
+      } catch {
+        if (!cancelled) {
+          setAdminPasskeyAvailable(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [recoveryStepUpOpen, factorStepUpAction]);
 
   const loadReport = useCallback(async () => {
     setLoading(true);
@@ -246,8 +275,11 @@ export const AuthReadinessPanel: React.FC = () => {
     await loadReport();
   }, [factors, factorTarget, inspectUserFactors, loadReport]);
 
-  const executeRevokePasskey = async (passkeyId: string): Promise<void> => {
-    const target = factors?.userName ?? factorTarget.trim();
+  const executeRevokePasskey = async (
+    targetUserName: string,
+    passkeyId: string,
+  ): Promise<void> => {
+    const target = targetUserName.trim();
     if (!target) {
       return;
     }
@@ -264,7 +296,9 @@ export const AuthReadinessPanel: React.FC = () => {
         return;
       }
       if (err instanceof StepUpRequiredError || isStepUpRequiredError(err)) {
-        setFactorStepUpAction({ type: "revoke", passkeyId });
+        // Bind the retry to the user confirmed at click time: the admin may
+        // inspect someone else while this request is in flight (#9240 review).
+        setFactorStepUpAction({ type: "revoke", userName: target, passkeyId });
       } else {
         setFactorError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
       }
@@ -273,8 +307,8 @@ export const AuthReadinessPanel: React.FC = () => {
     }
   };
 
-  const executeResetTotp = async (): Promise<void> => {
-    const target = factors?.userName ?? factorTarget.trim();
+  const executeResetTotp = async (targetUserName: string): Promise<void> => {
+    const target = targetUserName.trim();
     if (!target) {
       return;
     }
@@ -291,7 +325,7 @@ export const AuthReadinessPanel: React.FC = () => {
         return;
       }
       if (err instanceof StepUpRequiredError || isStepUpRequiredError(err)) {
-        setFactorStepUpAction({ type: "resetTotp" });
+        setFactorStepUpAction({ type: "resetTotp", userName: target });
       } else {
         setFactorError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
       }
@@ -304,9 +338,9 @@ export const AuthReadinessPanel: React.FC = () => {
     const action = factorStepUpAction;
     setFactorStepUpAction(null);
     if (action?.type === "revoke") {
-      await executeRevokePasskey(action.passkeyId);
+      await executeRevokePasskey(action.userName, action.passkeyId);
     } else if (action?.type === "resetTotp") {
-      await executeResetTotp();
+      await executeResetTotp(action.userName);
     }
   };
 
@@ -698,6 +732,7 @@ export const AuthReadinessPanel: React.FC = () => {
             {factorStepUpAction && (
               <InlineStepUpPrompt
                 testIdPrefix="auth-factor-stepup"
+                passkeyAvailable={adminPasskeyAvailable}
                 onVerified={() => void onFactorStepUpVerified()}
                 onCancel={() => setFactorStepUpAction(null)}
               />
@@ -765,7 +800,9 @@ export const AuthReadinessPanel: React.FC = () => {
                                 <button
                                   type="button"
                                   disabled={busy}
-                                  onClick={() => void executeRevokePasskey(pk.passkeyId)}
+                                  onClick={() =>
+                                    void executeRevokePasskey(factors.userName, pk.passkeyId)
+                                  }
                                   data-testid={`auth-factor-passkey-revoke-confirm-${pk.passkeyId}`}
                                   style={dangerButtonStyle}
                                 >
@@ -830,7 +867,7 @@ export const AuthReadinessPanel: React.FC = () => {
                         <button
                           type="button"
                           disabled={factorBusy === "reset-totp"}
-                          onClick={() => void executeResetTotp()}
+                          onClick={() => void executeResetTotp(factors.userName)}
                           data-testid="auth-factor-totp-reset-confirm"
                           style={dangerButtonStyle}
                         >
@@ -975,6 +1012,7 @@ export const AuthReadinessPanel: React.FC = () => {
             {recoveryStepUpOpen && (
               <InlineStepUpPrompt
                 testIdPrefix="auth-admin-recovery-stepup"
+                passkeyAvailable={adminPasskeyAvailable}
                 onVerified={onRecoveryStepUpVerified}
                 onCancel={() => setRecoveryStepUpOpen(false)}
               />

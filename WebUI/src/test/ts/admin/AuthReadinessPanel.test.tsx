@@ -48,6 +48,7 @@ vi.mock("../../../main/ts/api/auth/authMfaApi", async () => {
   return {
     ...actual,
     verifyMfaStepUp: vi.fn(),
+    getMyMfaStatus: vi.fn(),
   };
 });
 
@@ -388,5 +389,105 @@ describe("AuthReadinessPanel", () => {
     // No TOTP enrolled: no reset affordance is offered.
     expect(screen.queryByTestId("auth-factor-totp-reset")).toBeNull();
     expect(api.resetAdminUserTotp).not.toHaveBeenCalled();
+  });
+
+  it("step-up retry stays bound to the confirmed user after a target switch (#9240 review)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const aliceFactors = {
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "ENROLLED",
+      passkeys: [],
+      totpFactors: [
+        {
+          totpId: "totp-1",
+          label: "Phone authenticator",
+          algorithm: "SHA1",
+          digits: 6,
+          periodSeconds: 30,
+          status: "ACTIVE",
+          createdAt: "2026-01-01T00:00:00Z",
+          verifiedAt: "2026-01-01T00:05:00Z",
+          lastUsedAt: null,
+        },
+      ],
+      recoveryCodesRemaining: 8,
+    };
+    const bobFactors = { ...aliceFactors, userName: "bob" };
+    vi.mocked(api.fetchAdminUserFactors)
+      .mockResolvedValueOnce(aliceFactors)
+      .mockResolvedValueOnce(bobFactors)
+      .mockResolvedValueOnce(bobFactors)
+      .mockResolvedValueOnce(aliceFactors);
+    let rejectFirstReset: (err: unknown) => void = () => undefined;
+    vi.mocked(api.resetAdminUserTotp)
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFirstReset = reject;
+          }) as never,
+      )
+      .mockResolvedValueOnce({
+        success: true,
+        message: "TOTP factors reset for user alice.",
+      });
+    vi.mocked(mfaApi.getMyMfaStatus).mockResolvedValue({
+      userName: "admin1",
+      mfaMode: "optional",
+      mfaRequired: true,
+      totpEnabled: false,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 0,
+      canDisableTotp: false,
+      stepUpActive: false,
+      stepUpExpiresAt: null,
+    } as never);
+    vi.mocked(mfaApi.verifyMfaStepUp).mockResolvedValue({
+      verified: true,
+      expiresAtEpochMs: 1795065000000,
+      message: "Step-up verification succeeded.",
+    });
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-totp-row-totp-1")).toBeDefined();
+    });
+
+    // Confirm Alice's reset; the DELETE is still in flight...
+    fireEvent.click(screen.getByTestId("auth-factor-totp-reset"));
+    fireEvent.click(screen.getByTestId("auth-factor-totp-reset-confirm"));
+    expect(api.resetAdminUserTotp).toHaveBeenCalledWith("alice");
+
+    // ...while the admin switches to inspecting Bob, then Alice's 428 lands.
+    fireEvent.change(screen.getByTestId("auth-factor-target-input"), {
+      target: { value: "bob" },
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-inspect-submit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-inspector-result")).toBeDefined();
+    });
+    rejectFirstReset(new StepUpRequiredError());
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-stepup-input")).toBeDefined();
+    });
+
+    // Completing step-up retries against Alice (bound at confirm time), never Bob.
+    fireEvent.change(screen.getByTestId("auth-factor-stepup-input"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-stepup-submit"));
+
+    await waitFor(() => {
+      expect(api.resetAdminUserTotp).toHaveBeenCalledTimes(2);
+    });
+    expect(api.resetAdminUserTotp).toHaveBeenLastCalledWith("alice");
+    expect(api.resetAdminUserTotp).not.toHaveBeenCalledWith("bob");
+    expect(mfaApi.getMyMfaStatus).toHaveBeenCalled();
   });
 });
