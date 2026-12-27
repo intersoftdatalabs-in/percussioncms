@@ -163,12 +163,19 @@ final class ReadOnlyConfigDomains {
 
   /**
    * Credential-bearing query/property parameters in a JDBC URL (case-insensitive), including
-   * quoted, braced (delimited with internal {@code ;}), and simple unquoted values.
+   * quoted, braced (delimited with internal {@code ;}), and simple unquoted values. An unquoted
+   * value is consumed until a real delimiter ({@code &}, {@code #}, whitespace, or end) — a
+   * literal {@code ;} inside a query-style credential value (e.g.
+   * {@code ?password=alpha;bravo&x=1}) must not terminate the redaction and leak the suffix.
+   * SQL Server property lists use {@code ;} as a separator, so the {@code databaseName} property
+   * is extracted before redaction (see {@link #summarizeJdbcUrl(String)}); consuming a
+   * credential through following {@code ;} properties over-redacts the intermediate string,
+   * never the summary.
    */
   private static final Pattern CREDENTIAL_PARAM =
       Pattern.compile(
           "(?i)(password|passwd|pwd|user|username|token|secret|access[-_]?key|api[-_]?key)"
-              + "\\s*[:=](?:\"[^\"]*\"|'[^']*'|\\{[^}]*\\}|[^;&\\s]*)");
+              + "\\s*[:=](?:\"[^\"]*\"|'[^']*'|\\{[^}]*\\}|[^&#\\s]*)");
 
   /** Secret parameter names only (used to disambiguate a parameter list from URL userinfo). */
   private static final Pattern SECRET_PARAM_NAME =
@@ -761,10 +768,16 @@ final class ReadOnlyConfigDomains {
     if (value.isEmpty()) {
       return value;
     }
-    // Userinfo first: quoted/delimited credentials must be removed whole before the
-    // credential-parameter pattern runs, then `user=…&password=…` params redact.
+    // Userinfo first: quoted/delimited/oracle credentials must be removed whole before the
+    // credential-parameter pattern runs (the pattern must never see — and swallow — the
+    // authority), then `user=…&password=…` params redact.
     String redacted = sanitizeOracleJdbcCredentials(value);
     redacted = stripJdbcAuthorityUserInfo(redacted);
+    // Extract the SQL Server database before credential redaction: an unquoted credential
+    // value is consumed through any following ';' properties (fail-closed, round-1 ';' fix),
+    // which would otherwise swallow a trailing `;databaseName=…`.
+    Matcher sqlServerDatabase = SQLSERVER_DATABASE.matcher(redacted);
+    String sqlServerDatabaseName = sqlServerDatabase.find() ? sqlServerDatabase.group(1) : null;
     redacted = CREDENTIAL_PARAM.matcher(redacted).replaceAll("$1=********");
 
     Matcher authority = JDBC_AUTHORITY_URL.matcher(redacted);
@@ -779,11 +792,8 @@ final class ReadOnlyConfigDomains {
           summary.append("/").append(db);
         }
       }
-      if ("sqlserver".equals(subprotocol)) {
-        Matcher dbMatcher = SQLSERVER_DATABASE.matcher(redacted);
-        if (dbMatcher.find()) {
-          summary.append("/").append(dbMatcher.group(1));
-        }
+      if ("sqlserver".equals(subprotocol) && StringUtils.isNotBlank(sqlServerDatabaseName)) {
+        summary.append("/").append(sqlServerDatabaseName);
       }
       return summary.toString();
     }
@@ -1603,7 +1613,8 @@ final class ReadOnlyConfigDomains {
 
   /** Decoded credential parameter names (case-insensitive) redacted by {@link #sanitizeUrlPattern}. */
   private static final Pattern CREDENTIAL_PARAM_NAME =
-      Pattern.compile("(?i)(password|passwd|pwd|user|username|token|secret|access[-_]?key|api[-_]?key)");
+      Pattern.compile(
+          "(?i)(password|passwd|pwd|user|username|token|secret|access[-_]?key|api[-_]?key|authorization)");
 
   /**
    * Strip authority userinfo ({@code scheme://user[:pass]@host}) and redact credential
@@ -1612,8 +1623,14 @@ final class ReadOnlyConfigDomains {
    * classification, so encoded ({@code %74oken}), underscore/digit-led ({@code _token}), and
    * bracketed ({@code credentials[password]}) names cannot smuggle a value through ({@code
    * #9237} Codex P2 rounds 1–4). Credential values are consumed whole (glob/query characters
-   * included); non-credential values stop at a nested {@code ?} so nested parameters are
-   * rescanned in the same pass. All other text passes through unchanged.
+   * included) until a real delimiter — {@code &}, {@code #} (fragment start), whitespace, or
+   * end — never at a literal {@code ;} or {@code ?} inside the value, so {@code
+   * ?password=alpha;bravo&x=1} redacts to {@code ?password=********&x=1} instead of leaking
+   * {@code ;bravo} (Codex P2, round 5). A {@code Bearer}/{@code Basic} scheme prefix on a
+   * credential value likewise consumes the following token, whose characters may themselves
+   * contain {@code ;}. Non-credential values stop at {@code ;} (so a following {@code
+   * ;password=…} is rescanned and redacted), at a nested {@code ?} (nested parameters are
+   * rescanned), and at {@code #}. All other text passes through unchanged.
    */
   static String sanitizeUrlPattern(String raw) {
     if (raw == null) {
@@ -1627,10 +1644,21 @@ final class ReadOnlyConfigDomains {
       String decodedName = percentDecode(params.group(2));
       boolean credential = CREDENTIAL_PARAM_NAME.matcher(decodedName).find();
       int valueStart = params.end();
-      int valueEnd = valueStart;
+      // A Bearer/Basic scheme prefix puts the actual credential after whitespace ("Bearer
+      // <token>"); whitespace there must not terminate the redaction before the token.
+      int valueEnd = credential ? skipAuthScheme(value, valueStart) : valueStart;
       while (valueEnd < value.length()) {
         char c = value.charAt(valueEnd);
-        if (c == '&' || c == ';' || Character.isWhitespace(c)) {
+        // Real delimiters for every value: '&' starts the next parameter and '#' starts the
+        // fragment (preserved verbatim after the redacted/passed-through value).
+        if (c == '&' || c == '#' || Character.isWhitespace(c)) {
+          break;
+        }
+        // ';' is a parameter separator only between parameters: a non-credential value stops
+        // there so `;password=…` is rescanned, but inside a credential value a literal ';'
+        // (valid in a query value) must be consumed whole — stopping there leaked the
+        // credential suffix (`?password=alpha;bravo&x=1` -> `?password=********;bravo&x=1`).
+        if (c == ';' && !credential) {
           break;
         }
         if (c == '?' && !credential) {
@@ -1652,6 +1680,30 @@ final class ReadOnlyConfigDomains {
     }
     out.append(value.substring(copiedUntil));
     return out.toString();
+  }
+
+  /**
+   * If a credential value starts with a {@code Bearer}/{@code Basic} auth scheme followed by
+   * whitespace, return the index of the token after the scheme; otherwise return {@code start}
+   * unchanged. The scheme word itself is part of the consumed credential value, so callers
+   * replace from {@code start} regardless — this only extends consumption past the scheme's
+   * separating whitespace.
+   */
+  private static int skipAuthScheme(String value, int start) {
+    for (String scheme : new String[] {"Bearer", "Basic"}) {
+      if (value.regionMatches(true, start, scheme, 0, scheme.length())) {
+        int afterScheme = start + scheme.length();
+        if (afterScheme < value.length() && Character.isWhitespace(value.charAt(afterScheme))) {
+          int tokenStart = afterScheme;
+          while (tokenStart < value.length()
+              && Character.isWhitespace(value.charAt(tokenStart))) {
+            tokenStart++;
+          }
+          return tokenStart;
+        }
+      }
+    }
+    return start;
   }
 
   /** Decode {@code %XX} escapes in a parameter name (invalid escapes are left as-is). */

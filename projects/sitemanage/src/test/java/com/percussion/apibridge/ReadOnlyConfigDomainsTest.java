@@ -376,6 +376,60 @@ class ReadOnlyConfigDomainsTest {
   }
 
   @Test
+  void urlPatternSanitizationMasksSemicolonBearingCredentialsWhole() {
+    // Erlang BLOCK (Codex P2 round 5): a literal ';' inside a credential query value must not
+    // terminate the redaction — `?password=alpha;bravo&x=1` previously leaked `;bravo`.
+    assertEquals(
+        "https://conf.example.com/*?password=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://conf.example.com/*?password=alpha;bravo&x=1"));
+    assertEquals(
+        "https://api.example.com/*?token=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?token=alpha;bravo;charlie&x=1"));
+    // No following '&': the semicolon-bearing value is consumed to end-of-string.
+    assertEquals(
+        "https://api.example.com/*?password=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?password=alpha;bravo"));
+    // Fail-closed: a ';'-separated lookalike parameter inside a credential value is consumed
+    // as part of that value rather than rescanned and leaked.
+    assertEquals(
+        "https://api.example.com/*?password=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?password=alpha;token=bravo&x=1"));
+    // Fragment termination: '#' ends the credential value and the fragment is preserved.
+    assertEquals(
+        "https://api.example.com/*?password=********#section",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?password=alpha;bravo#section"));
+    assertEquals(
+        "https://api.example.com/*?token=********#frag",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?token=alpha#frag"));
+    // Whitespace still terminates a plain credential value.
+    assertEquals(
+        "https://api.example.com/*?password=******** tail",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?password=alpha;bravo tail"));
+    // Bearer/Basic scheme prefixes: the token after the scheme (including any ';') is masked.
+    assertEquals(
+        "https://api.example.com/*?token=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?token=Bearer alpha;bravo&x=1"));
+    assertEquals(
+        "https://api.example.com/*?authorization=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?authorization=Basic alpha;bravo&x=1"));
+    assertEquals(
+        "https://api.example.com/*?Authorization=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?Authorization: Bearer alpha;bravo&x=1"));
+    // A ';' after a NON-credential value still separates parameters, so the credential
+    // parameter that follows it is rescanned and redacted (consuming its own ';' suffix).
+    assertEquals(
+        "https://api.example.com/*?q=keep;password=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?q=keep;password=alpha;bravo&x=1"));
+  }
+
+  @Test
   void missingFilesYieldEmptyOutboundDiscovery() {
     assertTrue(
         ReadOnlyConfigDomains.discover(null, null, null, null, null, null, null)

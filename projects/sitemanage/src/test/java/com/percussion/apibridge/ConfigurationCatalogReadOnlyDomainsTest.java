@@ -260,6 +260,25 @@ class ConfigurationCatalogReadOnlyDomainsTest {
   }
 
   @Test
+  void jdbcUrlSummaryMasksSemicolonBearingQueryCredentials() {
+    // Sibling-sanitizer audit for the sanitizeUrlPattern ';' leak (Erlang BLOCK, #9267):
+    // a literal ';' inside a query-style JDBC credential value must not leak its suffix into
+    // the summary, and SQL Server databaseName extraction must survive credential-first order.
+    assertEquals(
+        "jdbc:postgresql://pg.internal.example:5432/percpublish",
+        ReadOnlyConfigDomains.summarizeJdbcUrl(
+            "jdbc:postgresql://pg.internal.example:5432/percpublish?user=svc&password=alpha;bravo&ssl=true"));
+    assertEquals(
+        "jdbc:sqlserver://mssql.internal.example:1433/deliverydb",
+        ReadOnlyConfigDomains.summarizeJdbcUrl(
+            "jdbc:sqlserver://mssql.internal.example:1433;password=alpha;bravo;databaseName=deliverydb;user=sa"));
+    assertEquals(
+        "jdbc:h2:mem:perccomments",
+        ReadOnlyConfigDomains.summarizeJdbcUrl(
+            "jdbc:h2:mem:perccomments;USER=sa;PASSWORD=alpha;bravo"));
+  }
+
+  @Test
   void datasourcesXmlBeanValuesResolveAgainstProperties() throws Exception {
     // Shipped DTS shape: bean values are ${…} placeholders into perc-datasources.properties.
     String xml =
