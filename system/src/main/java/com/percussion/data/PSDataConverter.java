@@ -28,7 +28,9 @@ import java.math.BigDecimal;
 import java.text.DecimalFormat;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.commons.lang3.time.FastDateFormat;
@@ -249,151 +251,33 @@ public final class PSDataConverter {
       return DATATYPE_TEXT;
     }
 
-    switch (leftType) {
-      case DATATYPE_NUMERICSET:
-      case DATATYPE_NUMERIC:
-        switch (rightType) {
-          case DATATYPE_NUMERIC:
-          case DATATYPE_NUMERICSET:
-          case DATATYPE_DATE:
-          case DATATYPE_DATESET:
-          case DATATYPE_TEXT:
-          case DATATYPE_TEXTSET:
-          case DATATYPE_DOUBLE:
-          case DATATYPE_LONG:
-          case DATATYPE_INT:
-            return DATATYPE_NUMERIC;
-          default:
-            break;
-        }
-        break;
-
-      case DATATYPE_LONG:
-        switch (rightType) {
-          case DATATYPE_NUMERIC:
-          case DATATYPE_DOUBLE:
-          case DATATYPE_NUMERICSET:
-          case DATATYPE_DATE:
-          case DATATYPE_DATESET:
-            return DATATYPE_NUMERIC;
-          case DATATYPE_INT:
-          case DATATYPE_LONG:
-          case DATATYPE_TEXT:
-          case DATATYPE_TEXTSET:
-            return DATATYPE_LONG;
-          default:
-            break;
-        }
-        break;
-
-      case DATATYPE_INT:
-        switch (rightType) {
-          case DATATYPE_NUMERIC:
-          case DATATYPE_NUMERICSET:
-          case DATATYPE_DATE:
-          case DATATYPE_DATESET:
-            return DATATYPE_NUMERIC;
-          case DATATYPE_INT:
-            return DATATYPE_INT;
-          case DATATYPE_TEXT:
-          case DATATYPE_TEXTSET:
-          case DATATYPE_DOUBLE:
-            return DATATYPE_DOUBLE;
-          case DATATYPE_LONG:
-            return DATATYPE_LONG;
-          default:
-            break;
-        }
-        break;
-
-      case DATATYPE_DOUBLE:
-        switch (rightType) {
-          case DATATYPE_LONG:
-          case DATATYPE_NUMERIC:
-          case DATATYPE_NUMERICSET:
-          case DATATYPE_DATE:
-          case DATATYPE_DATESET:
-            return DATATYPE_NUMERIC;
-          case DATATYPE_INT:
-          case DATATYPE_TEXT:
-          case DATATYPE_TEXTSET:
-          case DATATYPE_DOUBLE:
-            return DATATYPE_DOUBLE;
-          default:
-            break;
-        }
-        break;
-
-      case DATATYPE_DATESET:
-      case DATATYPE_DATE:
-        switch (rightType) {
-          case DATATYPE_INT:
-          case DATATYPE_LONG:
-          case DATATYPE_DOUBLE:
-          case DATATYPE_NUMERIC:
-          case DATATYPE_NUMERICSET:
-          case DATATYPE_DATE:
-          case DATATYPE_DATESET:
-            return DATATYPE_NUMERIC;
-          case DATATYPE_TEXT:
-          case DATATYPE_TEXTSET:
-            return DATATYPE_DATE;
-          default:
-            break;
-        }
-        break;
-
-      case DATATYPE_TEXTSET:
-      case DATATYPE_TEXT:
-        switch (rightType) {
-          case DATATYPE_NUMERIC:
-          case DATATYPE_NUMERICSET:
-            return DATATYPE_NUMERIC;
-          case DATATYPE_LONG:
-            return DATATYPE_LONG;
-          case DATATYPE_INT:
-          case DATATYPE_DOUBLE:
-            return DATATYPE_DOUBLE;
-          case DATATYPE_DATE:
-          case DATATYPE_DATESET:
-            return DATATYPE_DATE;
-          case DATATYPE_TEXT:
-          case DATATYPE_TEXTSET:
-            return DATATYPE_TEXT;
-          default:
-            break;
-        }
-        break;
-
-      case DATATYPE_NULL:
-        if (rightType == DATATYPE_FILE) return DATATYPE_NULL;
-        return rightType & ~DATATYPE_SET_FLAG;
-
-      case DATATYPE_FILE:
-        switch (rightType) {
-          case DATATYPE_NULL:
-          case DATATYPE_NULLTEXT:
-            return rightType;
-          default:
-            break;
-        }
-        break;
-
-      case DATATYPE_UNKNOWN:
-        switch (rightType) {
-          case DATATYPE_TEXT:
-          case DATATYPE_TEXTSET:
-            return DATATYPE_TEXT;
-          default:
-            break;
-        }
-        break;
-
-      default:
-        break;
+    if (leftType == DATATYPE_NULL) {
+      if (rightType == DATATYPE_FILE) return DATATYPE_NULL;
+      return rightType & ~DATATYPE_SET_FLAG;
     }
 
-    return DATATYPE_UNKNOWN;
+    if (leftType == DATATYPE_FILE) {
+      if ((rightType == DATATYPE_NULL) || (rightType == DATATYPE_NULLTEXT)) return rightType;
+      return DATATYPE_UNKNOWN;
+    }
+
+    Map<Integer, Integer> rightMap = BEST_COMPARISON_TYPES.get(leftType);
+    if (rightMap == null) return DATATYPE_UNKNOWN;
+    return rightMap.getOrDefault(rightType, DATATYPE_UNKNOWN);
+  }
+
+  /**
+   * Registers a mapping of right-hand comparison types to the best common comparison type for the
+   * supplied left-hand types.
+   */
+  private static void registerComparison(int result, int[] leftTypes, int[] rightTypes) {
+    for (int left : leftTypes) {
+      Map<Integer, Integer> rightMap =
+          BEST_COMPARISON_TYPES.computeIfAbsent(left, key -> new HashMap<>());
+      for (int right : rightTypes) {
+        rightMap.put(right, result);
+      }
+    }
   }
 
   // Private helper methods for conversion
@@ -752,6 +636,89 @@ public final class PSDataConverter {
   public static final int DATATYPE_NUMERICSET = DATATYPE_NUMERIC | DATATYPE_SET_FLAG;
   public static final int DATATYPE_DATESET = DATATYPE_DATE | DATATYPE_SET_FLAG;
   public static final int DATATYPE_TEXTSET = DATATYPE_TEXT | DATATYPE_SET_FLAG;
+
+  /** Lookup table of best common comparison types keyed by left type then right type. */
+  private static final Map<Integer, Map<Integer, Integer>> BEST_COMPARISON_TYPES = new HashMap<>();
+
+  static {
+    registerComparison(
+        DATATYPE_NUMERIC,
+        new int[] {DATATYPE_NUMERIC, DATATYPE_NUMERICSET},
+        new int[] {
+          DATATYPE_NUMERIC,
+          DATATYPE_NUMERICSET,
+          DATATYPE_DATE,
+          DATATYPE_DATESET,
+          DATATYPE_TEXT,
+          DATATYPE_TEXTSET,
+          DATATYPE_DOUBLE,
+          DATATYPE_LONG,
+          DATATYPE_INT
+        });
+    registerComparison(
+        DATATYPE_NUMERIC,
+        new int[] {DATATYPE_LONG},
+        new int[] {DATATYPE_NUMERIC, DATATYPE_DOUBLE, DATATYPE_NUMERICSET, DATATYPE_DATE, DATATYPE_DATESET});
+    registerComparison(
+        DATATYPE_LONG,
+        new int[] {DATATYPE_LONG},
+        new int[] {DATATYPE_INT, DATATYPE_LONG, DATATYPE_TEXT, DATATYPE_TEXTSET});
+    registerComparison(
+        DATATYPE_NUMERIC,
+        new int[] {DATATYPE_INT},
+        new int[] {DATATYPE_NUMERIC, DATATYPE_NUMERICSET, DATATYPE_DATE, DATATYPE_DATESET});
+    registerComparison(DATATYPE_INT, new int[] {DATATYPE_INT}, new int[] {DATATYPE_INT});
+    registerComparison(
+        DATATYPE_DOUBLE,
+        new int[] {DATATYPE_INT},
+        new int[] {DATATYPE_TEXT, DATATYPE_TEXTSET, DATATYPE_DOUBLE});
+    registerComparison(DATATYPE_LONG, new int[] {DATATYPE_INT}, new int[] {DATATYPE_LONG});
+    registerComparison(
+        DATATYPE_NUMERIC,
+        new int[] {DATATYPE_DOUBLE},
+        new int[] {DATATYPE_LONG, DATATYPE_NUMERIC, DATATYPE_NUMERICSET, DATATYPE_DATE, DATATYPE_DATESET});
+    registerComparison(
+        DATATYPE_DOUBLE,
+        new int[] {DATATYPE_DOUBLE},
+        new int[] {DATATYPE_INT, DATATYPE_TEXT, DATATYPE_TEXTSET, DATATYPE_DOUBLE});
+    registerComparison(
+        DATATYPE_NUMERIC,
+        new int[] {DATATYPE_DATESET, DATATYPE_DATE},
+        new int[] {
+          DATATYPE_INT,
+          DATATYPE_LONG,
+          DATATYPE_DOUBLE,
+          DATATYPE_NUMERIC,
+          DATATYPE_NUMERICSET,
+          DATATYPE_DATE,
+          DATATYPE_DATESET
+        });
+    registerComparison(
+        DATATYPE_DATE,
+        new int[] {DATATYPE_DATESET, DATATYPE_DATE},
+        new int[] {DATATYPE_TEXT, DATATYPE_TEXTSET});
+    registerComparison(
+        DATATYPE_NUMERIC,
+        new int[] {DATATYPE_TEXTSET, DATATYPE_TEXT},
+        new int[] {DATATYPE_NUMERIC, DATATYPE_NUMERICSET});
+    registerComparison(DATATYPE_LONG, new int[] {DATATYPE_TEXTSET, DATATYPE_TEXT}, new int[] {DATATYPE_LONG});
+    registerComparison(
+        DATATYPE_DOUBLE,
+        new int[] {DATATYPE_TEXTSET, DATATYPE_TEXT},
+        new int[] {DATATYPE_INT, DATATYPE_DOUBLE});
+    registerComparison(
+        DATATYPE_DATE,
+        new int[] {DATATYPE_TEXTSET, DATATYPE_TEXT},
+        new int[] {DATATYPE_DATE, DATATYPE_DATESET});
+    registerComparison(
+        DATATYPE_TEXT,
+        new int[] {DATATYPE_TEXTSET, DATATYPE_TEXT},
+        new int[] {DATATYPE_TEXT, DATATYPE_TEXTSET});
+    registerComparison(
+        DATATYPE_TEXT,
+        new int[] {DATATYPE_UNKNOWN},
+        new int[] {DATATYPE_TEXT, DATATYPE_TEXTSET});
+  }
 
   // Private constructor to prevent instantiation
   private PSDataConverter() {
