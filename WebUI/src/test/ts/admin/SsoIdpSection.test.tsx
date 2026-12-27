@@ -1318,6 +1318,8 @@ describe("SsoIdpSection", () => {
     expect(screen.queryByTestId("sso-idp-email-claim")).toBeNull();
     expect(screen.queryByTestId("sso-idp-groups-claim")).toBeNull();
     expect(screen.queryByTestId("sso-idp-claim-preview-panel")).toBeNull();
+  });
+
   // --------------------------------------- OIDC discovery refresh (#9273)
 
   it("fetches OIDC discovery for a saved provider and shows the inline diff (#9273)", async () => {

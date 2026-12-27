@@ -179,6 +179,7 @@ public interface ISsoIdpConfigAdaptor {
     return null;
   }
 
+  /**
    * Auto-import / refresh one stored OIDC provider's endpoints from its issuer's discovery
    * document ({@code <issuer>/.well-known/openid-configuration}, #9273, Admin). The server fetches
    * only the stored provider's validated issuer SSRF-safely ({@code SsoLiveIdpProbe} allowlist:

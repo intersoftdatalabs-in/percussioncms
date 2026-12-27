@@ -1673,6 +1673,8 @@ class SsoIdpConfigAdaptorTest {
             WebApplicationException.class,
             () -> denied.previewClaimMapping("okta", previewRequest(java.util.Map.of())));
     assertEquals(403, forbidden.getResponse().getStatus());
+  }
+
   // ------------------------------- OIDC discovery auto-import / refresh (#9273)
 
   private static final String DISCOVERY_JSON =
