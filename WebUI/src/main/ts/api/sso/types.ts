@@ -105,8 +105,11 @@ export interface SsoIdpConfigTestResult {
 
 /** Sample-claims input for the OIDC claim-mapping dry-run preview (#9241). */
 export interface SsoClaimMappingPreviewRequest {
-  /** Sample IdP claims as a JSON object; values keep their JSON types. */
-  claims: Record<string, unknown>;
+  /**
+   * Sample IdP claims as a raw JSON-object string. A string (not a bound map) because the
+   * production CXF provider does not bind Map fields reliably (#9241 live verification).
+   */
+  claimsJson: string;
   /**
    * Per-preview claim-name overrides. Absent (`undefined`) uses the stored provider value;
    * an explicitly supplied value — including `""`, which restores the default — is used for

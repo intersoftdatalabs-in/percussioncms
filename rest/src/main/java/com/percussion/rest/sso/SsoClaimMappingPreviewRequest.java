@@ -21,15 +21,20 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Sample-claims input for the OIDC claim-mapping dry-run preview (#9241, parent #8977).
  *
- * <p>The preview is strictly read-only: it evaluates {@code claims} against claim-role mappings
- * and the username/email claim resolution and mutates no user, role, or configuration state.
+ * <p>The preview is strictly read-only: it evaluates the sample claims against claim-role
+ * mappings and the username/email claim resolution and mutates no user, role, or configuration
+ * state.
+ *
+ * <p>Sample claims travel as a raw JSON-object <em>string</em> ({@code claimsJson}) rather than
+ * a bound map: the production CXF JSON provider does not bind {@code Map} fields reliably
+ * (verified live, #9241 — scalar fields bound but the claims map arrived empty), while plain
+ * string fields bind under every provider (the SAML metadata-import precedent). The sitemanage
+ * adaptor parses and bounds-checks the JSON server-side.
  *
  * <p>The optional override fields are three-state: {@code null} (absent) falls back to the stored
  * provider configuration, while an explicitly supplied value — including a blank string, which
@@ -43,7 +48,7 @@ import java.util.Map;
 @Schema(description = "Sample OIDC claims for a claim-mapping dry-run preview")
 public class SsoClaimMappingPreviewRequest {
 
-  private Map<String, Object> claims;
+  private String claimsJson;
   private String usernameClaim;
   private String emailClaim;
   private String groupsClaim;
@@ -53,14 +58,14 @@ public class SsoClaimMappingPreviewRequest {
 
   @Schema(
       description =
-          "Sample IdP claims as a JSON object (string/boolean/array values are evaluated;"
-              + " nested objects are ignored by role matching, mirroring sign-in)")
-  public Map<String, Object> getClaims() {
-    return claims;
+          "Sample IdP claims as a JSON object string (string/boolean/array values are"
+              + " evaluated; nested objects are ignored by role matching, mirroring sign-in)")
+  public String getClaimsJson() {
+    return claimsJson;
   }
 
-  public void setClaims(Map<String, Object> claims) {
-    this.claims = claims != null ? new LinkedHashMap<>(claims) : null;
+  public void setClaimsJson(String claimsJson) {
+    this.claimsJson = claimsJson;
   }
 
   @Schema(

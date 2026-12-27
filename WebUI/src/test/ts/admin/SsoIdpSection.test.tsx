@@ -1103,7 +1103,9 @@ describe("SsoIdpSection", () => {
     );
     const [previewId, request] = vi.mocked(api.previewSsoClaimMapping).mock.calls[0];
     expect(previewId).toBe("okta");
-    expect(request.claims).toEqual({
+    // Claims travel as raw JSON text (the production CXF provider drops bound Map fields).
+    expect(typeof request.claimsJson).toBe("string");
+    expect(JSON.parse(request.claimsJson)).toEqual({
       upn: "preview.user",
       email_verified: true,
       groups: ["cms-editors"],

@@ -1438,7 +1438,10 @@ class SsoIdpConfigAdaptorTest {
 
   private static SsoClaimMappingPreviewRequest previewRequest(java.util.Map<String, Object> claims) {
     SsoClaimMappingPreviewRequest request = new SsoClaimMappingPreviewRequest();
-    request.setClaims(claims);
+    request.setClaimsJson(
+        claims == null
+            ? null
+            : tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(claims));
     return request;
   }
 

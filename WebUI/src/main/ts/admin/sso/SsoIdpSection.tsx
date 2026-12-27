@@ -653,7 +653,9 @@ export const SsoIdpSection: React.FC = () => {
         }))
         .filter((m) => m.sourceClaim && m.roleName);
       const result = await previewSsoClaimMapping(targetId, {
-        claims: parsed as Record<string, unknown>,
+        // Raw text (already validated above): the server parses it — a bound Map field
+        // does not survive the production CXF provider (#9241).
+        claimsJson: previewClaimsText,
         usernameClaim: form.usernameClaim?.trim() ?? "",
         emailClaim: form.emailClaim?.trim() ?? "",
         groupsClaim: form.groupsClaim?.trim() ?? "",

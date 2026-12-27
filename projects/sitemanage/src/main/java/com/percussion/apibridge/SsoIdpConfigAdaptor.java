@@ -758,7 +758,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     if (request == null) {
       throw new IllegalArgumentException("body is required");
     }
-    Map<String, Object> claims = validateSampleClaims(request.getClaims());
+    Map<String, Object> claims = parseSampleClaims(request.getClaimsJson());
     String usernameClaim =
         request.getUsernameClaim() != null
             ? cleanClaimName(request.getUsernameClaim(), "usernameClaim")
@@ -817,6 +817,58 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     messages.add("Dry-run preview only: no users, roles, or configuration were changed.");
     result.setMessages(messages);
     return result;
+  }
+
+  /**
+   * Parses the raw sample-claims JSON text (#9241) into a bounded claims map. Claims travel as
+   * a JSON string because the production CXF provider does not bind {@code Map} fields reliably
+   * (verified live: the map arrived empty while scalar fields bound). Malformed JSON and
+   * non-object documents are a 400 with no evaluation.
+   */
+  private static Map<String, Object> parseSampleClaims(String claimsJson) {
+    if (claimsJson == null || claimsJson.isBlank()) {
+      throw new IllegalArgumentException(
+          "claimsJson is required: supply a JSON object of sample IdP claims");
+    }
+    JsonNode node;
+    try {
+      node = MAPPER.readTree(claimsJson);
+    } catch (RuntimeException e) {
+      throw new IllegalArgumentException("claimsJson must be a valid JSON object");
+    }
+    if (node == null || !node.isObject()) {
+      throw new IllegalArgumentException("claimsJson must be a JSON object of sample IdP claims");
+    }
+    Map<String, Object> claims = new java.util.LinkedHashMap<>();
+    node.properties().forEach(entry -> claims.put(entry.getKey(), jsonValueToObject(entry.getValue())));
+    return validateSampleClaims(claims);
+  }
+
+  /** Converts one parsed JSON node to plain Java values (strings/booleans/lists/maps/numbers). */
+  private static Object jsonValueToObject(JsonNode node) {
+    if (node == null || node.isNull()) {
+      return null;
+    }
+    if (node.isString()) {
+      return node.stringValue();
+    }
+    if (node.isBoolean()) {
+      return node.booleanValue();
+    }
+    if (node.isNumber()) {
+      return node.numberValue();
+    }
+    if (node.isArray()) {
+      List<Object> values = new ArrayList<>();
+      node.forEach(item -> values.add(jsonValueToObject(item)));
+      return values;
+    }
+    if (node.isObject()) {
+      Map<String, Object> nested = new java.util.LinkedHashMap<>();
+      node.properties().forEach(entry -> nested.put(entry.getKey(), jsonValueToObject(entry.getValue())));
+      return nested;
+    }
+    return null;
   }
 
   /**

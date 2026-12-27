@@ -112,17 +112,30 @@ function asBoolean(value: unknown): boolean | undefined {
 }
 
 function asStringArray(value: unknown): string[] {
+  // The production CXF writer collapses single-element lists to a scalar (verified live,
+  // #9241: one matched role arrived as a bare string), so accept scalar-or-array everywhere.
+  if (typeof value === "string") {
+    return value.trim() ? [value] : [];
+  }
   return Array.isArray(value)
     ? value.filter((v): v is string => typeof v === "string")
     : [];
 }
 
-function mapMapping(value: unknown): SsoIdpConfig["claimRoleMappings"] {
-  if (!Array.isArray(value)) {
-    return [];
+/** Normalize a possibly-collapsed list: scalar object → one-element array (#9241). */
+function asArray(value: unknown): unknown[] {
+  if (Array.isArray(value)) {
+    return value;
   }
+  const rec = asRecord(value);
+  return rec ? [rec] : [];
+}
+
+function mapMapping(value: unknown): SsoIdpConfig["claimRoleMappings"] {
+  // Single-element lists collapse to a bare object on the production writer (#9241).
+  const items = asArray(value);
   const out: NonNullable<SsoIdpConfig["claimRoleMappings"]> = [];
-  for (const item of value) {
+  for (const item of items) {
     const rec = asRecord(item) ?? asRecord(asRecord(item)?.ClaimRoleMapping);
     if (!rec) {
       continue;
@@ -142,11 +155,8 @@ function mapMapping(value: unknown): SsoIdpConfig["claimRoleMappings"] {
 }
 
 function mapCertificates(value: unknown): SsoIdpCertificate[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
   const out: SsoIdpCertificate[] = [];
-  for (const item of value) {
+  for (const item of asArray(value)) {
     const rec = asRecord(item) ?? asRecord(asRecord(item)?.SsoIdpCertificate);
     if (!rec) {
       continue;
@@ -244,11 +254,9 @@ function mapClaimMappingPreviewResult(
   raw: unknown,
 ): SsoClaimMappingPreviewResult {
   const rec = unwrapOne(raw) ?? {};
-  const mappings = Array.isArray(rec.mappings)
-    ? rec.mappings
-        .map(mapClaimMappingOutcome)
-        .filter((m): m is SsoClaimMappingOutcome => m != null)
-    : [];
+  const mappings = asArray(rec.mappings)
+    .map(mapClaimMappingOutcome)
+    .filter((m): m is SsoClaimMappingOutcome => m != null);
   return {
     id: typeof rec.id === "string" ? rec.id : "",
     type: rec.type === "SAML" ? "SAML" : rec.type === "OIDC" ? "OIDC" : undefined,

@@ -320,11 +320,9 @@ public class SsoIdpConfigsResourceTest {
 
   private static SsoClaimMappingPreviewRequest previewRequest() {
     SsoClaimMappingPreviewRequest request = new SsoClaimMappingPreviewRequest();
-    request.setClaims(
-        java.util.Map.of(
-            "preferred_username", "preview.user",
-            "email_verified", Boolean.TRUE,
-            "groups", java.util.List.of("cms-editors")));
+    request.setClaimsJson(
+        "{\"preferred_username\":\"preview.user\",\"email_verified\":true,"
+            + "\"groups\":[\"cms-editors\"]}");
     return request;
   }
 
@@ -384,17 +382,17 @@ public class SsoIdpConfigsResourceTest {
     assertEquals("mail", decoded.getEmailClaim());
     assertEquals("memberOf", decoded.getGroupsClaim());
 
+    // Claims travel as a raw JSON string: the production CXF provider does not bind Map
+    // fields reliably (verified live #9241), while string fields bind under every provider.
     String requestJson =
-        "{\"SsoClaimMappingPreviewRequest\":{\"claims\":{"
-            + "\"preferred_username\":\"preview.user\","
-            + "\"email_verified\":true,"
-            + "\"groups\":[\"cms-editors\"]},"
+        "{\"SsoClaimMappingPreviewRequest\":{"
+            + "\"claimsJson\":\"{\\\"preferred_username\\\":\\\"preview.user\\\","
+            + "\\\"email_verified\\\":true,\\\"groups\\\":[\\\"cms-editors\\\"]}\","
             + "\"usernameClaim\":\"\"}}";
     SsoClaimMappingPreviewRequest request =
         mapper.readValue(requestJson, SsoClaimMappingPreviewRequest.class);
-    assertEquals("preview.user", request.getClaims().get("preferred_username"));
-    assertEquals(Boolean.TRUE, request.getClaims().get("email_verified"));
-    assertEquals(java.util.List.of("cms-editors"), request.getClaims().get("groups"));
+    assertEquals(true, request.getClaimsJson().contains("preview.user"), request.getClaimsJson());
+    assertEquals(true, request.getClaimsJson().contains("cms-editors"), request.getClaimsJson());
     // Explicit blank is preserved (three-state override semantics), unlike an absent field.
     assertEquals("", request.getUsernameClaim());
     assertNull(request.getEmailClaim());
