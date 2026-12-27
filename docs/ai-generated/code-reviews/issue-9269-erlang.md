@@ -32,3 +32,9 @@ approve
 - Status: open
 
 > Tip: To suppress false positives, add `// mkd-code-review[<rule_id>] <reason>` (e.g. `// mkd-code-review[paths.hardcoded_sep] web url join`) or `// codeql[<rule_id>] <reason>` on or above the line, or add an entry in `.mkd-code-review.toml`.
+
+### Codex review
+
+Round 1 reported one [P2] (CSV entry counting split quoted multiline fields); fixed quote-aware in a follow-up commit with a regression test. Round 2 output:
+
+No actionable regressions were identified in the audit filtering, export formatting, authorization, or UI changes. The patch includes corresponding tests and product documentation; tests were not run during this review.

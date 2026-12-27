@@ -835,45 +835,41 @@ export function countConfigurationCatalogAuditExportEntries(
       return 0;
     }
   }
-  // Quote-aware record counting (#9269 review): an audited value can legitimately contain a
-  // newline (e.g. a multiline config.xml value restored by rollback), which the server emits
-  // as a quoted multiline CSV field — physical lines would overcount records. Walk the text
-  // tracking RFC 4180 quoting ("" is an escaped quote inside a quoted field) and count record
-  // separators outside quotes; the first record is the header row.
+  // Quote-aware record counting (#9269 review): first record is the header row.
+  return Math.max(0, countCsvRecords(text) - 1);
+}
+
+/**
+ * Count RFC 4180 records in a CSV body (#9269 review): an audited value can legitimately
+ * contain a newline (e.g. a multiline config.xml value restored by rollback), which the server
+ * emits as a quoted multiline field — physical lines would overcount. Tracks quoting
+ * ({@code ""} is an escaped quote inside a quoted field) and counts separators outside quotes.
+ */
+function countCsvRecords(text: string): number {
   let records = 0;
   let hasPartialRecord = false;
   let inQuotes = false;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text.charAt(i);
     if (inQuotes) {
-      if (ch === '"') {
-        if (text.charAt(i + 1) === '"') {
-          i += 1;
-        } else {
-          inQuotes = false;
-        }
+      if (ch === '"' && text.charAt(i + 1) === '"') {
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
       }
       continue;
     }
     if (ch === '"') {
       inQuotes = true;
       hasPartialRecord = true;
-    } else if (ch === "\n") {
+    } else if (ch === "\n" || (ch === "\r" && text.charAt(i + 1) !== "\n")) {
       records += 1;
       hasPartialRecord = false;
-    } else if (ch === "\r") {
-      if (text.charAt(i + 1) !== "\n") {
-        records += 1;
-        hasPartialRecord = false;
-      }
-    } else {
+    } else if (ch !== "\r") {
       hasPartialRecord = true;
     }
   }
-  if (hasPartialRecord) {
-    records += 1;
-  }
-  return Math.max(0, records - 1);
+  return hasPartialRecord ? records + 1 : records;
 }
 
 /** Filename from a {@code Content-Disposition} header, falling back to the format default. */
