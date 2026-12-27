@@ -268,6 +268,66 @@ function firstDivTag(
   return null;
 }
 
+/** Raw value span scanned for one attribute, plus where the scan resumes. */
+interface ScannedAttributeValue {
+  readonly valueStart: number;
+  readonly valueEnd: number;
+  readonly quoted: boolean;
+  readonly nextIndex: number;
+}
+
+/** Advance {@code i} past any whitespace in {@code tag}. */
+function skipTagWhitespace(tag: string, i: number): number {
+  let next = i;
+  while (next < tag.length && /\s/.test(tag[next])) next += 1;
+  return next;
+}
+
+/** Scan a quoted attribute value whose opening quote sits before {@code valueStart}. */
+function scanQuotedAttributeValue(
+  tag: string,
+  quote: string,
+  valueStart: number,
+): Pick<ScannedAttributeValue, "valueEnd" | "nextIndex"> {
+  let valueEnd = valueStart;
+  while (valueEnd < tag.length && tag[valueEnd] !== quote) valueEnd += 1;
+  return { valueEnd, nextIndex: valueEnd + 1 };
+}
+
+/** Scan an unquoted attribute value starting at {@code valueStart}. */
+function scanUnquotedAttributeValue(
+  tag: string,
+  valueStart: number,
+): Pick<ScannedAttributeValue, "valueEnd" | "nextIndex"> {
+  let valueEnd = valueStart;
+  while (valueEnd < tag.length && !/[\s>]/.test(tag[valueEnd])) valueEnd += 1;
+  return { valueEnd, nextIndex: valueEnd };
+}
+
+/**
+ * Scan the {@code =value} tail of one attribute starting just after its
+ * name (whitespace already skipped). A valueless attribute (no {@code =})
+ * reports {@code valueStart: -1} and resumes at {@code afterName} so the
+ * caller's loop re-reads the next attribute name from there.
+ */
+function readAttributeValue(
+  tag: string,
+  afterName: number,
+): ScannedAttributeValue {
+  if (tag[afterName] !== "=") {
+    return { valueStart: -1, valueEnd: -1, quoted: false, nextIndex: afterName };
+  }
+  const valueIndex = skipTagWhitespace(tag, afterName + 1);
+  const quote = tag[valueIndex];
+  if (quote === '"' || quote === "'") {
+    const valueStart = valueIndex + 1;
+    const scanned = scanQuotedAttributeValue(tag, quote, valueStart);
+    return { valueStart, ...scanned, quoted: true };
+  }
+  const scanned = scanUnquotedAttributeValue(tag, valueIndex);
+  return { valueStart: valueIndex, ...scanned, quoted: false };
+}
+
 /**
  * The named attribute's value span within one tag, found by scanning
  * complete attribute names outside quoted values — so a {@code data-class}
@@ -289,7 +349,7 @@ function attributeValue(
   let i = tag.search(/\s/);
   if (i < 0) return null;
   while (i < tag.length) {
-    while (i < tag.length && /\s/.test(tag[i])) i += 1;
+    i = skipTagWhitespace(tag, i);
     if (i >= tag.length || tag[i] === ">") return null;
     if (tag[i] === "/") {
       i += 1;
@@ -298,33 +358,14 @@ function attributeValue(
     const nameStart = i;
     while (i < tag.length && !/[\s=/>]/.test(tag[i])) i += 1;
     const name = tag.slice(nameStart, i).toLowerCase();
-    while (i < tag.length && /\s/.test(tag[i])) i += 1;
-    let valueStart = -1;
-    let valueEnd = -1;
-    let quoted = false;
-    if (tag[i] === "=") {
-      i += 1;
-      while (i < tag.length && /\s/.test(tag[i])) i += 1;
-      const quote = tag[i];
-      if (quote === '"' || quote === "'") {
-        quoted = true;
-        i += 1;
-        valueStart = i;
-        while (i < tag.length && tag[i] !== quote) i += 1;
-        valueEnd = i;
-        i += 1;
-      } else {
-        valueStart = i;
-        while (i < tag.length && !/[\s>]/.test(tag[i])) i += 1;
-        valueEnd = i;
-      }
-    }
-    if (name === attributeName && valueStart >= 0) {
+    const scanned = readAttributeValue(tag, skipTagWhitespace(tag, i));
+    i = scanned.nextIndex;
+    if (name === attributeName && scanned.valueStart >= 0) {
       return {
-        value: tag.slice(valueStart, valueEnd),
-        valueStart,
-        valueEnd,
-        quoted,
+        value: tag.slice(scanned.valueStart, scanned.valueEnd),
+        valueStart: scanned.valueStart,
+        valueEnd: scanned.valueEnd,
+        quoted: scanned.quoted,
       };
     }
   }

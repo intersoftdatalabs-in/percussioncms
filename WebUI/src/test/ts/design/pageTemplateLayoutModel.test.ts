@@ -1170,6 +1170,56 @@ describe("pageTemplateLayoutModel region column-span resize (#9245)", () => {
     ).toBeNull();
   });
 
+  it("scans valueless, spaced, and single-quoted attributes (#9308)", () => {
+    const layout = sample();
+    const base = createDefaultRegion("probe");
+    const layoutWith = (startTag: string) => ({
+      ...layout,
+      rootRegion: {
+        ...layout.rootRegion,
+        children: [
+          { kind: "region" as const, region: { ...base, startTag } },
+        ],
+      },
+    });
+    const startTagOf = (candidate: ReturnType<typeof layoutWith>) => {
+      const child = candidate.rootRegion.children[0];
+      return child?.kind === "region" ? child.region.startTag : "";
+    };
+    // A valueless attribute before class does not hide the class, and a
+    // resize leaves it byte-for-byte intact.
+    const valuelessRegion = {
+      ...base,
+      startTag: '<div hidden class="perc-region hspan_6">',
+    };
+    expect(regionColumnSpan(valuelessRegion)).toBe(6);
+    expect(startTagOf(resizeRegion(layoutWith(valuelessRegion.startTag), [0], 2))).toBe(
+      '<div hidden class="perc-region hspan_2">',
+    );
+    // Whitespace around "=" and single quotes are preserved on rewrite.
+    const spacedRegion = {
+      ...base,
+      startTag: `<div class = 'perc-region hspan_7' id="x">`,
+    };
+    expect(regionColumnSpan(spacedRegion)).toBe(7);
+    expect(startTagOf(resizeRegion(layoutWith(spacedRegion.startTag), [0], 3))).toBe(
+      `<div class = 'perc-region hspan_3' id="x">`,
+    );
+    // A self-closing slash after the last attribute ends the scan (the
+    // style lookup during resize finds no style attribute).
+    const selfClosing = layoutWith('<div class="perc-region hspan_2" />');
+    expect(startTagOf(resizeRegion(selfClosing, [0], 6))).toBe(
+      '<div class="perc-region hspan_6" />',
+    );
+    // Single-quoted style values are scanned too: only width: drops.
+    const styled = layoutWith(
+      `<div style='width:80px;color:red' class="perc-region hspan_2">`,
+    );
+    expect(startTagOf(resizeRegion(styled, [0], 5))).toBe(
+      `<div style='color:red' class="perc-region hspan_5">`,
+    );
+  });
+
   it("drops inline width declarations so the span class governs rendering", () => {
     const layout = sample();
     const base = createDefaultRegion("probe");
