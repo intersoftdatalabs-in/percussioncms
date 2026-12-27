@@ -33,7 +33,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -43,13 +42,13 @@ import org.junit.jupiter.api.io.TempDir;
  *
  * @author dougrand
  */
-@Disabled
 public class PSTablefactoryLoadTest {
 
   private static final Logger log = LogManager.getLogger(PSTablefactoryLoadTest.class);
 
   @TempDir public Path temporaryFolder;
   private String rxdeploydir;
+  private String derbySystemHome;
   protected String baseDir;
   private NetworkServerControl server;
 
@@ -60,6 +59,12 @@ public class PSTablefactoryLoadTest {
 
     rxdeploydir = System.getProperty("rxdeploydir");
     System.setProperty("rxdeploydir", temporaryFolder.toAbsolutePath().toString());
+
+    // Keep the Derby network server's database files inside the temp dir
+    // (hermetic, cross-platform) instead of the surefire working directory.
+    derbySystemHome = System.getProperty("derby.system.home");
+    System.setProperty(
+        "derby.system.home", temporaryFolder.resolve("derby-home").toAbsolutePath().toString());
 
     baseDir = temporaryFolder.toAbsolutePath().toString();
 
@@ -119,6 +124,8 @@ public class PSTablefactoryLoadTest {
     try {
       // Reset the deploy dir property if it was set prior to test
       if (rxdeploydir != null) System.setProperty("rxdeploydir", rxdeploydir);
+      if (derbySystemHome != null) System.setProperty("derby.system.home", derbySystemHome);
+      else System.clearProperty("derby.system.home");
 
       // Shut down the Derby network server
       if (server != null) {
@@ -144,10 +151,10 @@ public class PSTablefactoryLoadTest {
   public void testAOCase() throws Exception {
     String args[] =
         new String[] {
-          baseDir + "/db.properties",
+          Path.of(baseDir, "db.properties").toString(),
           "dummy.xml",
-          baseDir + "/ao_def.xml",
-          baseDir + "/ao_data.xml",
+          Path.of(baseDir, "ao_def.xml").toString(),
+          Path.of(baseDir, "ao_data.xml").toString(),
           "-mld"
         };
 
@@ -159,10 +166,10 @@ public class PSTablefactoryLoadTest {
     try {
       String args[] =
           new String[] {
-            baseDir + "/derby-networked_rxrepository.properties",
+            Path.of(baseDir, "derby-networked_rxrepository.properties").toString(),
             "dummy.xml",
-            baseDir + "/ao_def.xml",
-            baseDir + "/ao_data.xml",
+            Path.of(baseDir, "ao_def.xml").toString(),
+            Path.of(baseDir, "ao_data.xml").toString(),
             "-mld"
           };
 
@@ -177,7 +184,7 @@ public class PSTablefactoryLoadTest {
   public void testMultiChildCase() throws Exception {
     String args[] =
         new String[] {
-          baseDir + "/db.properties", "dummy.xml", baseDir + "/multichild.xml", "-mldp"
+          Path.of(baseDir, "db.properties").toString(), "dummy.xml", Path.of(baseDir, "multichild.xml").toString(), "-mldp"
         };
 
     PSJdbcTableFactory.main(args);

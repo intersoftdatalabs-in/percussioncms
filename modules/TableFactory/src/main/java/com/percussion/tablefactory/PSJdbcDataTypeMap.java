@@ -191,10 +191,11 @@ public class PSJdbcDataTypeMap {
    */
   private void setCreateForeignKeyIndexes(Element map) {
     String sTempIndex = map.getAttribute(CREATEFOREIGNKEYINDEXES);
-    if (sTempIndex.trim().length() == 0 || !sTempIndex.equalsIgnoreCase("yes"))
-      m_createforeignkeyindexes = false;
-
-    m_createforeignkeyindexes = true;
+    // Only an explicit "yes" enables FK index creation (see PSJdbcDataTypeMaps.xml,
+    // MYSQL only). The previous code set the flag to true unconditionally after
+    // the check, so every backend behaved as if the attribute were "yes".
+    m_createforeignkeyindexes =
+        sTempIndex.trim().length() != 0 && sTempIndex.equalsIgnoreCase("yes");
   }
 
   /**

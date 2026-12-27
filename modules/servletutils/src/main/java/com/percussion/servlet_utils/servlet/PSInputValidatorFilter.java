@@ -102,7 +102,13 @@ public class PSInputValidatorFilter implements Filter {
     NOLTGT(Pattern.compile("[^<>]*")), // Do not allow less than(<) or greater than (>)
     NOQUOTES(Pattern.compile("[^\"']*")), // Do not allow quotes or apostrophes
     // Only allow a numeric, i.e. 10 or 4.5
-    NUMERIC(Pattern.compile("\\d+.\\d+"));
+    NUMERIC(Pattern.compile("\\d+.\\d+")),
+    // Percussion GUID string forms (PSGuid.toString): host-type-uuid, host-uuid,
+    // a bare numeric id (e.g. sys_folderid=334), or a bare negative long. The
+    // shipped PSInputValidatorFilter.properties maps sys_contentid, sys_folderid,
+    // id, percpageid, etc. to GUID; without this type those parameters were
+    // silently never validated ("Expression not properly enclosed in quotes").
+    GUID(Pattern.compile("-?\\d+(-\\d+){0,2}"));
 
     /** Compiled regular expression associated with this restriction type. */
     private Pattern pattern;
@@ -168,7 +174,7 @@ public class PSInputValidatorFilter implements Filter {
    *
    * @author adamgent
    */
-  private static class ParamError {
+  static class ParamError {
     private final String parameterName;
 
     private final String parameterValue;
@@ -387,7 +393,7 @@ public class PSInputValidatorFilter implements Filter {
         new Pattern[] {
           RestrictType.NOLTGT.getPattern(),
           RestrictType.NOQUOTES.getPattern(),
-          RestrictType.NOQUOTES.getPattern()
+          RestrictType.NOCONTROLCODE.getPattern()
         };
     for (Pattern p : pats) {
       Matcher m = p.matcher(name);

@@ -17,6 +17,7 @@
 package com.percussion.tablefactory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -259,17 +260,24 @@ public class PSJdbcDataTypeMapTest {
    */
   @Test
   public void testSetIndexesForForeignKey() throws Exception {
+    // Documented contract (setter/field javadoc): the flag is true only
+    // when the shipped PSJdbcDataTypeMaps.xml entry carries
+    // createForeignkeyIndexes="yes" - currently MYSQL only. This test
+    // previously asserted true for every backend, pinning a bug in
+    // setCreateForeignKeyIndexes(Element) that set the flag to true
+    // unconditionally after the "yes" check. Fixed in #9249; the MSSQL /
+    // ORACLE / DB2 entries have no such attribute, so they are false.
     var map = new PSJdbcDataTypeMap("MYSQL", "mysql", null);
     assertTrue(map.isCreateForeignKeyIndexes());
 
     var map_mssql = new PSJdbcDataTypeMap("MSSQL", "inetdae7", null);
-    assertTrue(map_mssql.isCreateForeignKeyIndexes());
+    assertFalse(map_mssql.isCreateForeignKeyIndexes());
 
     var map_oracle = new PSJdbcDataTypeMap("ORACLE", "oracle:thin", null);
-    assertTrue(map_oracle.isCreateForeignKeyIndexes());
+    assertFalse(map_oracle.isCreateForeignKeyIndexes());
 
     var map_db2 = new PSJdbcDataTypeMap("DB2", "db2", null);
-    assertTrue(map_db2.isCreateForeignKeyIndexes());
+    assertFalse(map_db2.isCreateForeignKeyIndexes());
   }
 
   /** H2 map for #548 default embedded replacement. Assumes values in PSJdbcDataTypeMaps.xml. */
