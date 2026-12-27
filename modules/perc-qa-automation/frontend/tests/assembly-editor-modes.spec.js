@@ -43,6 +43,10 @@
  * and server-error inline feedback, and the shared-asset warning before
  * mutating a shared asset with the detach link.</p>
  *
+ * <p>Spec 998 (#9244) adds the live-preview responsive viewport switcher
+ * (Desktop/Tablet/Mobile/Custom widths on the real preview iframe) and
+ * bounded Layout/Style override undo/redo buttons + Ctrl/Cmd shortcuts.</p>
+ *
  * <p>#9218 keeps the axe scans scoped to the full {@code assembly-host} root
  * and asserts the Layout-mode widget move buttons keep their visible
  * "Move up"/"Move down" text in the accessible name (WCAG 2.5.3).</p>
@@ -1450,6 +1454,118 @@ test.describe("assembly host author layout/style overrides (non-admin)", () => {
       await page.locator('[data-testid="assembly-mode-tab-content"]').click();
       await expect(title).toHaveValue("Keep me after upload");
       await expect(page.locator('[data-testid="assembly-session-dirty"]')).toBeVisible();
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "live preview viewport switcher and Layout/Style undo/redo work end to end (#9244)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      test.setTimeout(120_000);
+      const consoleErrors = watchConsole(page);
+      await installAssemblyRoutes(page);
+      await loginAsEditor(page);
+      await page.evaluate(() => localStorage.clear());
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+
+      // Live preview viewport: desktop default, then tablet/mobile presets
+      // resize the real preview iframe to the cataloged widths.
+      const frame = page.locator('[data-testid="assembly-preview-frame"]');
+      await expect(frame).toBeVisible({ timeout: 15_000 });
+      await expect(frame).toHaveAttribute("data-viewport", "desktop");
+      await expect(frame).toHaveAttribute("data-viewport-width", "1280");
+      await page.locator('[data-testid="assembly-preview-viewport-tablet"]').click();
+      await expect(frame).toHaveAttribute("data-viewport-width", "768");
+      await page.locator('[data-testid="assembly-preview-viewport-mobile"]').click();
+      await expect(frame).toHaveAttribute("data-viewport-width", "375");
+      const mobileBox = await frame.boundingBox();
+      expect(Math.round(mobileBox.width)).toBe(375);
+
+      // Custom width: valid resizes, invalid keeps the last valid width.
+      await page.locator('[data-testid="assembly-preview-viewport-custom"]').click();
+      const customWidth = page.locator(
+        '[data-testid="assembly-preview-viewport-custom-width"]',
+      );
+      await customWidth.fill("900");
+      await expect(frame).toHaveAttribute("data-viewport-width", "900");
+      await customWidth.fill("100");
+      await expect(
+        page.locator('[data-testid="assembly-preview-viewport-invalid"]'),
+      ).toBeVisible();
+      await expect(frame).toHaveAttribute("data-viewport-width", "900");
+      await customWidth.fill("1024");
+      await expect(
+        page.locator('[data-testid="assembly-preview-viewport-invalid"]'),
+      ).toBeHidden();
+
+      // Layout undo/redo: buttons carry proper disabled states, and the
+      // Ctrl/Cmd shortcuts act on the active (Layout) history.
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Hero");
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-undo"]'),
+      ).toBeDisabled();
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-redo"]'),
+      ).toBeDisabled();
+      await page
+        .locator('[data-testid="assembly-region-widget-move-up-Main-1"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Text");
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-undo"]'),
+      ).toBeEnabled();
+      await page.locator('[data-testid="assembly-layout-override-undo"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Hero");
+      await page.locator('[data-testid="assembly-layout-override-redo"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Text");
+
+      // Shortcut round-trip from non-editing chrome (the viewport bar).
+      await page.locator('[data-testid="assembly-preview-viewport-desktop"]').click();
+      await expect(frame).toHaveAttribute("data-viewport-width", "1280");
+      await page.keyboard.press("ControlOrMeta+z");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Hero");
+      await page.keyboard.press("ControlOrMeta+Shift+z");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Text");
+
+      // C5 Live Proof (#9244): committed copy under
+      // docs/ai-generated/proofs/issue-9244-viewport-undo.png
+      await page.screenshot({
+        path: "test-results/live-proof-9244-viewport-undo.png",
+        fullPage: true,
+      });
+
+      // Style undo/redo buttons walk the separate CSS history.
+      await page.locator('[data-testid="assembly-mode-tab-style"]').click();
+      const css = page.locator('[data-testid="assembly-style-css"]');
+      await expect(css).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('[data-testid="assembly-style-undo"]')).toBeDisabled();
+      await css.fill(".hero { color: red; }");
+      await expect(page.locator('[data-testid="assembly-style-undo"]')).toBeEnabled();
+      await page.locator('[data-testid="assembly-style-undo"]').click();
+      await expect(css).toHaveValue("");
+      await page.locator('[data-testid="assembly-style-redo"]').click();
+      await expect(css).toHaveValue(".hero { color: red; }");
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-preview-viewport-bar"]',
+      });
       assertQuietConsole(consoleErrors);
     },
   );

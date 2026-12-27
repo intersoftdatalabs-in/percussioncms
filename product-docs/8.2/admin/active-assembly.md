@@ -199,6 +199,57 @@ server, an override save is refused while Content edits are unsaved —
 save or discard the field edits first; after a successful override save
 the host refreshes the check-out state so the workflow bar stays honest.
 
+### Responsive preview viewport
+
+Directly above the assembled preview, the **Preview viewport** switcher
+sizes the live preview frame — the rendered page you are editing, not
+just the Style sketch — exactly as a visitor's browser would:
+
+- **Desktop** (1280px), **Tablet** (768px), and **Mobile** (375px) are
+  fixed widths. Choosing one resizes the preview frame cleanly (wider
+  presets scroll horizontally inside the preview area) so responsive
+  `@media` rules in the assembled page evaluate at the chosen width,
+  and the host tells the preview which viewport is active.
+- **Custom** accepts a whole-number width in pixels between **320 and
+  3840**. A valid width resizes the frame immediately. An out-of-range
+  or non-numeric width shows **Custom width must be a whole number
+  between 320 and 3840** and leaves the frame at its last valid width
+  until you enter a valid one; clearing the box falls back to 1024px.
+
+Changing the viewport never changes content: it is a viewing size only,
+applies in every mode (Content, Layout, and Style), and nothing is
+saved by switching. The Style panel keeps its own independent viewport
+switcher for the theme/CSS sketch.
+
+### Undo and redo for Layout/Style overrides
+
+Layout region edits (add, move, remove, or drop a widget) and Style CSS
+edits are recorded on bounded undo histories (up to 100 steps each;
+Layout and Style histories are separate, so undoing in one mode never
+rewrites the other mode's work):
+
+- The **Undo** and **Redo** buttons in the Layout and Style panels walk
+  the active panel's history. They are disabled when there is nothing
+  to undo or redo, and while a save is in flight. A new edit clears the
+  redo future. Typing CSS in quick succession counts as one editing
+  burst — one **Undo** returns to the text before the burst, not one
+  character at a time.
+- **Ctrl+Z** / **Cmd+Z** undoes and **Ctrl+Shift+Z** / **Cmd+Shift+Z**
+  (or **Ctrl+Y**) redoes the active mode's last override edit.
+  Shortcuts never take over a focused text field: inside the CSS box,
+  a Content field, or any other input, the browser's own text undo
+  wins, so you can always undo typing there first. Move focus to a
+  button or a non-editing part of the host chrome to use the override
+  shortcuts.
+- Undo/redo only ever change the unsaved working copy — nothing is
+  written to the server until **Save layout overrides** / **Save style
+  overrides**. Undoing all the way back to the saved state makes the
+  panel clean again. **Cancel** (discard) returns to the saved baseline
+  and starts a fresh history, and so does every successful save and
+  every asset promote/detach reload, so undo can never resurrect a
+  superseded saved version. Content field edits are not part of these
+  histories; they keep their usual **Save fields** / **Cancel** flow.
+
 ## Page metadata and SEO
 
 For a Page (`percPage`), the chrome carries a **Metadata** toggle that

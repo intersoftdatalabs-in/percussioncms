@@ -568,4 +568,75 @@ describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
     });
     expect(onDropSharedAsset).not.toHaveBeenCalled();
   });
+
+  it("renders no undo/redo buttons until the host wires history handlers (#9244)", () => {
+    renderPanel();
+
+    expect(screen.queryByTestId("assembly-layout-override-undo")).toBeNull();
+    expect(screen.queryByTestId("assembly-layout-override-redo")).toBeNull();
+  });
+
+  it("renders Undo/Redo with disabled states and fires each handler once (#9244)", () => {
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+    renderPanel({ canUndo: true, canRedo: false, onUndo, onRedo });
+
+    const undo = button("assembly-layout-override-undo");
+    const redo = button("assembly-layout-override-redo");
+    expect(undo.disabled).toBe(false);
+    expect(redo.disabled).toBe(true);
+    expect(undo.getAttribute("aria-label")).toMatch(/^Undo/);
+    expect(redo.getAttribute("aria-label")).toMatch(/^Redo/);
+
+    fireEvent.click(undo);
+    fireEvent.click(redo);
+    expect(onUndo).toHaveBeenCalledTimes(1);
+    expect(onRedo).not.toHaveBeenCalled();
+  });
+
+  it("starts localized accessible names with the visible label even when the TMX aria sentence does not (de, #9259)", () => {
+    // Real de TMX segments: visible Redo is `Wiederholen`, while the
+    // override-redo aria sentence is `Seitenüberschreibungsänderung
+    // wiederherstellen` — it does not contain the visible label, so the
+    // accessible name must be composed at runtime (WCAG 2.5.3).
+    const german: Record<string, string> = {
+      "perc.ui.design.modern@Undo": "Rückgängig machen",
+      "perc.ui.design.modern@Redo": "Wiederholen",
+      "perc.ui.assembly@Undo last page override change":
+        "Letzte Seitenüberschreibungsänderung rückgängig machen",
+      "perc.ui.assembly@Redo page override change":
+        "Seitenüberschreibungsänderung wiederherstellen",
+    };
+    (window as unknown as { I18N: { message: (k: string) => string } }).I18N = {
+      message: (k: string) => german[k] ?? k,
+    };
+    try {
+      renderPanel({ canUndo: true, canRedo: true, onUndo: vi.fn(), onRedo: vi.fn() });
+
+      const undo = button("assembly-layout-override-undo");
+      const redo = button("assembly-layout-override-redo");
+      expect(undo.textContent?.trim()).toBe("Rückgängig machen");
+      expect(redo.textContent?.trim()).toBe("Wiederholen");
+      expect(undo.getAttribute("aria-label")?.startsWith("Rückgängig machen")).toBe(true);
+      expect(redo.getAttribute("aria-label")?.startsWith("Wiederholen")).toBe(true);
+      expect(redo.getAttribute("aria-label")).toContain(
+        "Seitenüberschreibungsänderung wiederherstellen",
+      );
+    } finally {
+      delete (window as unknown as { I18N?: unknown }).I18N;
+    }
+  });
+
+  it("disables Undo/Redo while saving even when the history stacks allow them (#9244)", () => {
+    renderPanel({
+      saving: true,
+      canUndo: true,
+      canRedo: true,
+      onUndo: vi.fn(),
+      onRedo: vi.fn(),
+    });
+
+    expect(button("assembly-layout-override-undo").disabled).toBe(true);
+    expect(button("assembly-layout-override-redo").disabled).toBe(true);
+  });
 });

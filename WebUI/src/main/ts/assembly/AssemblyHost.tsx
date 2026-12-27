@@ -213,14 +213,19 @@ import {
   type SharedAssetDragPayload,
 } from "../contentBrowser/sharedAssetDrag";
 import { sanitizeCssOverrideForPreview } from "../design/pageTemplateStylePreview";
+import { DESIGN_MSG } from "../design/messages";
 import {
   captureFocusRestorer,
   createCanvasMessage,
   handleRovingKeyDown,
   normalizeOrigin,
   postCanvasMessage,
+  resolveViewportPreset,
   subscribeCanvasMessages,
+  VIEWPORT_PRESET_IDS,
+  VIEWPORT_PRESETS,
   type CanvasTarget,
+  type ViewportPresetId,
 } from "../visualCanvas";
 import { parsePositiveInt, withCmsContextPrefix } from "./assemblyHostUrl";
 import { AssemblyCompareHost } from "./AssemblyCompareHost";
@@ -247,6 +252,19 @@ import {
 } from "./pageLayoutOverrides";
 import { PageRegionOverridesPanel } from "./PageRegionOverridesPanel";
 import { PageStyleOverridesPanel } from "./PageStyleOverridesPanel";
+import {
+  canRedoOverrideHistory,
+  canUndoOverrideHistory,
+  createPageLayoutHistory,
+  createPageStyleHistory,
+  overrideHistoryShortcutAction,
+  pushPageLayoutHistory,
+  pushPageStyleHistory,
+  redoOverrideHistory,
+  undoOverrideHistory,
+  type PageLayoutOverrideHistory,
+  type PageStyleOverrideHistory,
+} from "./pageOverrideHistory";
 import { RichTextToolbar } from "./RichTextToolbar";
 import {
   widgetAssetBinaryFields,
@@ -988,6 +1006,13 @@ export function AssemblyHost({
   const [previewHref, setPreviewHref] = useState<string | null>(null);
   /** Bumped after override saves so the assembled iframe remounts and re-renders (Codex P2). */
   const [previewReloadTick, setPreviewReloadTick] = useState(0);
+  /**
+   * Bumped by the preview iframe {@code onLoad} (#9259, design peer
+   * {@code frameLoadTick}): host/viewport reposts gate on this tick so
+   * a remounted frame's document has registered its canvas listener
+   * before the preset is posted to it.
+   */
+  const [previewFrameLoadTick, setPreviewFrameLoadTick] = useState(0);
   const [errorKey, setErrorKey] = useState<string | null>(
     contentId == null ? ASSEMBLY_MSG.MISSING_ITEM : null,
   );
@@ -1077,6 +1102,95 @@ export function AssemblyHost({
   /** Shared Layout/Style save lock: both panels save through the same scoped override endpoint, so saves serialize (Codex P2). */
   const [savingPageOverrides, setSavingPageOverrides] = useState(false);
   /**
+   * Bounded Layout/Style override undo/redo stacks (#9244). Layout and
+   * Style keep separate histories so a shortcut in one mode never
+   * rewrites the other mode's working copy; both reset to a fresh epoch
+   * when the override document loads, saves, discards, or reloads.
+   */
+  const [layoutOverrideHistory, setLayoutOverrideHistory] =
+    useState<PageLayoutOverrideHistory>(() => createPageLayoutHistory([]));
+  const [styleOverrideHistory, setStyleOverrideHistory] =
+    useState<PageStyleOverrideHistory>(() => createPageStyleHistory(""));
+  /**
+   * Live-preview responsive viewport (#9244): preset widths from the
+   * shared {@code visualCanvas/viewportPresets} catalog (Desktop by
+   * default). Custom widths resolve through the same catalog bounds;
+   * an invalid custom width keeps the last valid frame width and
+   * surfaces the cataloged invalid-width notice.
+   */
+  const [previewViewportId, setPreviewViewportId] =
+    useState<ViewportPresetId>("desktop");
+  const [previewCustomWidth, setPreviewCustomWidth] = useState("");
+
+  function applyLayoutOverrideRegions(
+    next: readonly PageRegionWire[],
+  ): void {
+    const nextHistory = pushPageLayoutHistory(layoutOverrideHistory, next);
+    if (nextHistory === layoutOverrideHistory) {
+      return;
+    }
+    setLayoutOverrideHistory(nextHistory);
+    setPageRegions(next as PageRegionWire[]);
+  }
+
+  function applyStyleOverrideCss(next: string): void {
+    const nextHistory = pushPageStyleHistory(styleOverrideHistory, next);
+    if (nextHistory !== styleOverrideHistory) {
+      setStyleOverrideHistory(nextHistory);
+    }
+    setPageCssOverride(next);
+  }
+
+  function resetLayoutOverrideHistory(
+    regions: readonly PageRegionWire[],
+  ): void {
+    setLayoutOverrideHistory(createPageLayoutHistory(regions));
+  }
+
+  function resetStyleOverrideHistory(css: string): void {
+    setStyleOverrideHistory(createPageStyleHistory(css));
+  }
+
+  function handleUndoLayoutOverrides(): void {
+    if (!canUndoOverrideHistory(layoutOverrideHistory)) {
+      return;
+    }
+    const nextHistory = undoOverrideHistory(layoutOverrideHistory);
+    setLayoutOverrideHistory(nextHistory);
+    setPageRegions(nextHistory.present as PageRegionWire[]);
+    setLayoutOverrideNotice(null);
+  }
+
+  function handleRedoLayoutOverrides(): void {
+    if (!canRedoOverrideHistory(layoutOverrideHistory)) {
+      return;
+    }
+    const nextHistory = redoOverrideHistory(layoutOverrideHistory);
+    setLayoutOverrideHistory(nextHistory);
+    setPageRegions(nextHistory.present as PageRegionWire[]);
+    setLayoutOverrideNotice(null);
+  }
+
+  function handleUndoStyleOverrides(): void {
+    if (!canUndoOverrideHistory(styleOverrideHistory)) {
+      return;
+    }
+    const nextHistory = undoOverrideHistory(styleOverrideHistory);
+    setStyleOverrideHistory(nextHistory);
+    setPageCssOverride(nextHistory.present);
+    setStyleOverrideNotice(null);
+  }
+
+  function handleRedoStyleOverrides(): void {
+    if (!canRedoOverrideHistory(styleOverrideHistory)) {
+      return;
+    }
+    const nextHistory = redoOverrideHistory(styleOverrideHistory);
+    setStyleOverrideHistory(nextHistory);
+    setPageCssOverride(nextHistory.present);
+    setStyleOverrideNotice(null);
+  }
+  /**
    * Page metadata and SEO chrome (spec 998 T016): the shared
    * EditorPageMetadataPanel groups page metadata fields; drafts edit through
    * the same item fields PUT as Content overlay edits and join the unified
@@ -1098,6 +1212,28 @@ export function AssemblyHost({
         : null,
     [],
   );
+  const resolvedPreviewViewport = useMemo(
+    () => resolveViewportPreset(previewViewportId, previewCustomWidth),
+    [previewViewportId, previewCustomWidth],
+  );
+  // An invalid custom width keeps the last valid frame width (the
+  // alert explains why); the ref only advances on a valid resolution.
+  const lastValidPreviewWidthRef = useRef(VIEWPORT_PRESETS.desktop.width);
+  useEffect(() => {
+    if (resolvedPreviewViewport != null) {
+      lastValidPreviewWidthRef.current = resolvedPreviewViewport.width;
+    }
+  }, [resolvedPreviewViewport]);
+  const previewFrameWidth =
+    resolvedPreviewViewport?.width ?? lastValidPreviewWidthRef.current;
+  const previewViewportInvalid =
+    previewViewportId === "custom" && resolvedPreviewViewport == null;
+  const previewViewportLabels: Record<ViewportPresetId, string> = {
+    desktop: DESIGN_MSG.LAYOUT_VIEWPORT_DESKTOP,
+    tablet: DESIGN_MSG.LAYOUT_VIEWPORT_TABLET,
+    mobile: DESIGN_MSG.LAYOUT_VIEWPORT_MOBILE,
+    custom: DESIGN_MSG.LAYOUT_VIEWPORT_CUSTOM,
+  };
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishBusy, setPublishBusy] = useState(false);
   const [publishServerError, setPublishServerError] = useState<string | null>(
@@ -2116,6 +2252,8 @@ export function AssemblyHost({
       setPageRegionsBaseline([]);
       setPageCssOverride("");
       setPageCssOverrideBaseline("");
+      resetLayoutOverrideHistory([]);
+      resetStyleOverrideHistory("");
       setLayoutOverrideNotice(null);
       setStyleOverrideNotice(null);
       return;
@@ -2126,6 +2264,8 @@ export function AssemblyHost({
     setPageRegionsBaseline([]);
     setPageCssOverride("");
     setPageCssOverrideBaseline("");
+    resetLayoutOverrideHistory([]);
+    resetStyleOverrideHistory("");
     setLayoutOverrideNotice(null);
     setStyleOverrideNotice(null);
     void (async () => {
@@ -2138,9 +2278,11 @@ export function AssemblyHost({
         const regions = context?.page.body ?? [];
         setPageRegions(regions);
         setPageRegionsBaseline(regions);
+        resetLayoutOverrideHistory(regions);
         const css = extractPageCssOverride(context?.page.head);
         setPageCssOverride(css);
         setPageCssOverrideBaseline(css);
+        resetStyleOverrideHistory(css);
       } catch {
         if (!cancelled) {
           setPageOverrideContext(null);
@@ -3411,12 +3553,16 @@ export function AssemblyHost({
       setPageOverrideContext({ ...base, page: saved });
       setPageRegions(regions);
       setPageRegionsBaseline(regions);
+      // Saved state starts a fresh undo epoch (#9244, design peer):
+      // undo must never resurrect the pre-save working copy.
+      resetLayoutOverrideHistory(regions);
       const savedCss = extractPageCssOverride(saved.head);
       setPageCssOverrideBaseline(savedCss);
       // Clean Style work adopts the saved baseline too; unsaved CSS
       // edits keep their working text (Codex P2).
       if (!styleOverridesDirty) {
         setPageCssOverride(savedCss);
+        resetStyleOverrideHistory(savedCss);
       }
       setLayoutOverrideNoticeRole("status");
       setLayoutOverrideNotice(message(ASSEMBLY_MSG.LAYOUT_OVERRIDE_SAVED));
@@ -3502,9 +3648,13 @@ export function AssemblyHost({
         // edits keep their working copy (Codex P2).
         if (!layoutOverridesDirty) {
           setPageRegions(saved.body);
+          resetLayoutOverrideHistory(saved.body);
         }
       }
-      setPageCssOverrideBaseline(extractPageCssOverride(saved.head));
+      const savedCss = extractPageCssOverride(saved.head);
+      setPageCssOverrideBaseline(savedCss);
+      // Saved CSS starts a fresh style undo epoch (#9244).
+      resetStyleOverrideHistory(savedCss);
       setStyleOverrideNoticeRole("status");
       setStyleOverrideNotice(message(ASSEMBLY_MSG.STYLE_OVERRIDE_SAVED));
       await refreshPageState();
@@ -3539,10 +3689,14 @@ export function AssemblyHost({
     const regions = Array.isArray(fresh.page.body) ? fresh.page.body : [];
     setPageRegionsBaseline(regions);
     setPageRegions(regions);
+    // Immediate server mutation: fresh undo epoch at the reloaded
+    // regions (#9244), mirroring the save adoption above.
+    resetLayoutOverrideHistory(regions);
     if (!styleOverridesDirty) {
       const css = extractPageCssOverride(fresh.page.head);
       setPageCssOverride(css);
       setPageCssOverrideBaseline(css);
+      resetStyleOverrideHistory(css);
     }
     return true;
   }
@@ -3695,7 +3849,7 @@ export function AssemblyHost({
       setLayoutOverrideNotice(message(ASSEMBLY_MSG.ASSET_PLACE_FAILED));
       return;
     }
-    setPageRegions(placed.regions);
+    applyLayoutOverrideRegions(placed.regions);
     setLayoutOverrideNoticeRole("status");
     setLayoutOverrideNotice(message(ASSEMBLY_MSG.ASSET_PLACED));
   }
@@ -3819,6 +3973,27 @@ export function AssemblyHost({
     );
   }
 
+  /** Post the typed host/viewport preset to the live preview (#9244). */
+  function postPreviewViewportToPreview(): void {
+    if (canvasOrigin == null || resolvedPreviewViewport == null) {
+      return;
+    }
+    const targetWindow = frameRef.current?.contentWindow;
+    if (targetWindow == null) {
+      return;
+    }
+    const resolved = resolvedPreviewViewport;
+    postCanvasMessage(
+      targetWindow,
+      createCanvasMessage("host/viewport", {
+        presetId: resolved.id,
+        width: resolved.width,
+        ...(resolved.height != null ? { height: resolved.height } : {}),
+      }),
+      canvasOrigin,
+    );
+  }
+
   /** Post a typed host/hover target to the preview canvas (#9069). */
   function postCanvasHoverToPreview(target: CanvasTarget | null): void {
     if (canvasOrigin == null) return;
@@ -3844,6 +4019,72 @@ export function AssemblyHost({
     previewReloadTick,
     selectedSlotId,
     selectedRelId,
+  ]);
+
+  // Mirror viewport preset changes into the live preview iframe as typed
+  // host/viewport protocol messages (#9244). Invalid custom widths
+  // (resolved == null) post nothing; the frame keeps its last width.
+  // Gated on the frame-load tick (#9259): a reload-tick remount must not
+  // post before the new preview document loads and registers its canvas
+  // listener — the message would be dropped. The iframe onLoad bumps
+  // the tick, which reposts the latest resolved preset; preset changes
+  // on an already-loaded frame post immediately through the same effect.
+  useEffect(() => {
+    if (previewFrameLoadTick === 0 || canvasOrigin == null || previewHref == null) return;
+    postPreviewViewportToPreview();
+    // postPreviewViewportToPreview reads the resolved viewport state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canvasOrigin, previewHref, previewFrameLoadTick, resolvedPreviewViewport]);
+
+  // Layout/Style override undo/redo shortcuts (#9244): Ctrl/Cmd+Z,
+  // Ctrl/Cmd+Shift+Z (and Ctrl/Cmd+Y) act on the active mode's history
+  // only, and never hijack focused text inputs — the shared helper
+  // returns null inside input/textarea/select/contenteditable, where
+  // native text undo wins. Content mode has no override history.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (savingPageOverrides) {
+        return;
+      }
+      const action = overrideHistoryShortcutAction(event, event.target);
+      if (action == null) {
+        return;
+      }
+      if (editorMode === "layout") {
+        if (action === "undo" && canUndoOverrideHistory(layoutOverrideHistory)) {
+          event.preventDefault();
+          handleUndoLayoutOverrides();
+        } else if (
+          action === "redo" &&
+          canRedoOverrideHistory(layoutOverrideHistory)
+        ) {
+          event.preventDefault();
+          handleRedoLayoutOverrides();
+        }
+      } else if (editorMode === "style") {
+        if (action === "undo" && canUndoOverrideHistory(styleOverrideHistory)) {
+          event.preventDefault();
+          handleUndoStyleOverrides();
+        } else if (
+          action === "redo" &&
+          canRedoOverrideHistory(styleOverrideHistory)
+        ) {
+          event.preventDefault();
+          handleRedoStyleOverrides();
+        }
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+    // Re-subscribe when the histories/mode change so shortcuts always
+    // act on the latest present state (design-editor peer pattern).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    editorMode,
+    savingPageOverrides,
+    layoutOverrideHistory,
+    styleOverrideHistory,
   ]);
 
   // Canvas -> host typed messages (#9069): exact-origin + iframe-source +
@@ -4653,18 +4894,18 @@ export function AssemblyHost({
         notice={layoutOverrideNotice}
         noticeRole={layoutOverrideNoticeRole}
         onMove={(regionName, widgetIndex, direction) =>
-          setPageRegions((prev) =>
-            movePageRegionWidget(prev, regionName, widgetIndex, direction),
+          applyLayoutOverrideRegions(
+            movePageRegionWidget(pageRegions, regionName, widgetIndex, direction),
           )
         }
         onRemove={(regionName, widgetIndex) =>
-          setPageRegions((prev) =>
-            removePageRegionWidget(prev, regionName, widgetIndex),
+          applyLayoutOverrideRegions(
+            removePageRegionWidget(pageRegions, regionName, widgetIndex),
           )
         }
         onAdd={(regionName, option) =>
-          setPageRegions((prev) =>
-            addPageRegionWidget(prev, regionName, {
+          applyLayoutOverrideRegions(
+            addPageRegionWidget(pageRegions, regionName, {
               // Wire type is the widget definition id (server passes it
               // to setDefinitionId); the catalog classification in
               // option.type is not a definition id (Codex P1).
@@ -4676,8 +4917,13 @@ export function AssemblyHost({
         onSave={() => void handleSaveLayoutOverrides()}
         onDiscard={() => {
           setPageRegions(pageRegionsBaseline);
+          resetLayoutOverrideHistory(pageRegionsBaseline);
           setLayoutOverrideNotice(null);
         }}
+        canUndo={canUndoOverrideHistory(layoutOverrideHistory)}
+        canRedo={canRedoOverrideHistory(layoutOverrideHistory)}
+        onUndo={handleUndoLayoutOverrides}
+        onRedo={handleRedoLayoutOverrides}
         onPromoteWidgetAsset={(regionName, widgetIndex, widget, target) =>
           void runWidgetAssetScopeChange("promote", regionName, widgetIndex, widget, target)
         }
@@ -4712,7 +4958,7 @@ export function AssemblyHost({
         <PageStyleOverridesPanel
           available={pageOverrideContext != null}
           cssOverride={pageCssOverride}
-          onCssChange={setPageCssOverride}
+          onCssChange={applyStyleOverrideCss}
           theme={pageOverrideContext?.theme ?? ""}
           themeCssFilePath={pageOverrideContext?.themeCssFilePath}
           regions={pageRegionsForStylePreview(pageRegions)}
@@ -4723,8 +4969,13 @@ export function AssemblyHost({
           onSave={() => void handleSaveStyleOverrides()}
           onDiscard={() => {
             setPageCssOverride(pageCssOverrideBaseline);
+            resetStyleOverrideHistory(pageCssOverrideBaseline);
             setStyleOverrideNotice(null);
           }}
+          canUndo={canUndoOverrideHistory(styleOverrideHistory)}
+          canRedo={canRedoOverrideHistory(styleOverrideHistory)}
+          onUndo={handleUndoStyleOverrides}
+          onRedo={handleRedoStyleOverrides}
         />
       </div>
       <div
@@ -5253,6 +5504,56 @@ export function AssemblyHost({
           />
         </div>
       ) : null}
+      <div
+        className={styles.previewViewportBar}
+        data-testid="assembly-preview-viewport-bar"
+        role="radiogroup"
+        aria-label={DESIGN_MSG.LAYOUT_VIEWPORT}
+      >
+        <span className={styles.label}>{DESIGN_MSG.LAYOUT_VIEWPORT}</span>
+        {VIEWPORT_PRESET_IDS.map((presetId) => {
+          const selected = previewViewportId === presetId;
+          return (
+            <button
+              key={presetId}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              className={styles.previewViewportBtn}
+              data-testid={`assembly-preview-viewport-${presetId}`}
+              data-viewport-id={presetId}
+              onClick={() => setPreviewViewportId(presetId)}
+            >
+              {previewViewportLabels[presetId]}
+            </button>
+          );
+        })}
+        {previewViewportId === "custom" ? (
+          <span className={styles.previewViewportCustom}>
+            <label htmlFor="assembly-preview-viewport-custom-width">
+              {DESIGN_MSG.LAYOUT_VIEWPORT_CUSTOM_WIDTH}
+            </label>
+            <input
+              id="assembly-preview-viewport-custom-width"
+              className={styles.previewViewportCustomInput}
+              data-testid="assembly-preview-viewport-custom-width"
+              aria-label={DESIGN_MSG.LAYOUT_VIEWPORT_CUSTOM_WIDTH}
+              inputMode="numeric"
+              value={previewCustomWidth}
+              onChange={(event) => setPreviewCustomWidth(event.target.value)}
+            />
+          </span>
+        ) : null}
+        {previewViewportInvalid ? (
+          <span
+            role="alert"
+            className={styles.previewViewportInvalid}
+            data-testid="assembly-preview-viewport-invalid"
+          >
+            {DESIGN_MSG.LAYOUT_VIEWPORT_CUSTOM_WIDTH_INVALID}
+          </span>
+        ) : null}
+      </div>
       <div className={styles.stage} data-testid="assembly-stage">
         {richField != null ? (
           <RichTextToolbar
@@ -5275,23 +5576,39 @@ export function AssemblyHost({
             {message(ASSEMBLY_MSG.LOADING)}
           </div>
         ) : previewHref ? (
-          <iframe
-            key={previewReloadTick}
-            ref={frameRef}
-            className={styles.iframe}
-            data-testid="assembly-preview-frame"
-            title={message(ASSEMBLY_MSG.IFRAME_TITLE)}
-            src={previewHref}
-            onLoad={() => {
-              // A reload replaces the preview document; drop the toolbar target.
-              // The load paint is the first paint of the real preview
-              // document, so it may consume an armed restore draft.
-              previewPaintedRef.current = true;
-              setRichField(null);
-              paintFieldOverlay();
-              postCanvasSelectionToPreview();
-            }}
-          />
+          <div
+            className={styles.previewFrameScroll}
+            data-testid="assembly-preview-frame-scroll"
+            data-viewport={previewViewportId}
+            data-viewport-width={String(previewFrameWidth)}
+          >
+            <iframe
+              key={previewReloadTick}
+              ref={frameRef}
+              className={styles.iframe}
+              data-testid="assembly-preview-frame"
+              data-viewport={previewViewportId}
+              data-viewport-width={String(previewFrameWidth)}
+              style={{
+                width: `${previewFrameWidth}px`,
+                maxWidth: "none",
+              }}
+              title={message(ASSEMBLY_MSG.IFRAME_TITLE)}
+              src={previewHref}
+              onLoad={() => {
+                // A reload replaces the preview document; drop the toolbar target.
+                // The load paint is the first paint of the real preview
+                // document, so it may consume an armed restore draft.
+                previewPaintedRef.current = true;
+                setRichField(null);
+                paintFieldOverlay();
+                postCanvasSelectionToPreview();
+                // Repost the latest resolved viewport now that this
+                // document can receive it (load-tick-gated effect, #9259).
+                setPreviewFrameLoadTick((tick) => tick + 1);
+              }}
+            />
+          </div>
         ) : null}
       </div>
     </div>
