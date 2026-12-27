@@ -221,6 +221,7 @@ import {
   formatCompareNavStatus,
   isEmptyRevisionCompare,
   parseRevisionId,
+  restoreOpenSelection,
   restoreRevisionConfirmBody,
   revisionCompareSelection,
   summarizeRevisionRow,
@@ -7669,28 +7670,12 @@ export function EditorHost({
     setRestoreBusy(true);
     try {
       const summary = await loadRevisions(String(contentId));
-      if (summary.revisions.length > 0) {
-        setRestoreRevisions(summary.revisions);
-        setRestoreRestorable(summary.restorable);
-        setRestoreSelected(summary.revisions[0].revId);
-        const ids = summary.revisions
-          .map((rev) => rev.revId)
-          .filter((id) => Number.isFinite(id))
-          .sort((a, b) => a - b);
-        if (ids.length >= 2) {
-          setCompareLeft(ids[0] ?? "");
-          setCompareRight(ids[ids.length - 1] ?? "");
-        } else {
-          setCompareLeft(ids[0] ?? "");
-          setCompareRight(ids[0] ?? "");
-        }
-      } else {
-        setRestoreRevisions([]);
-        setRestoreRestorable(false);
-        setRestoreSelected("");
-        setCompareLeft("");
-        setCompareRight("");
-      }
+      const selection = restoreOpenSelection(summary);
+      setRestoreRevisions(selection.revisions);
+      setRestoreRestorable(selection.restorable);
+      setRestoreSelected(selection.selected);
+      setCompareLeft(selection.compareLeft);
+      setCompareRight(selection.compareRight);
     } catch (err) {
       if (isSessionRedirectError(err)) {
         return;
