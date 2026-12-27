@@ -98,7 +98,7 @@ public class PSProxyConfigLoader {
                 }
                 String enc = null;
                 try {
-                    enc = PSEncryptor.encryptProperty(PathUtils.getRxDir().getAbsolutePath().concat(PSEncryptor.SECURE_DIR), configFile.getAbsolutePath(), null, pwdVal);
+                    enc = PSEncryptor.encryptProperty(PathUtils.getRxDir().getAbsolutePath().concat(PSEncryptor.SECURE_DIR), configFile.getAbsolutePath(), null, decryptedPassword);
                 } catch (PSEncryptionException e2) {
                     log.error("Error encrypting password: {}", e2.getMessage(), e2);
                     enc = "";
