@@ -402,6 +402,40 @@ class SsoSamlLoginServiceTest {
   }
 
   @Test
+  void encryptedAssertionUnsupportedEncryptedDataTypeIsRejected() throws Exception {
+    // Erlang BLOCK (#9272 follow-up): XML Encryption defines Type on EncryptedData. The
+    // decryptor previously read it from the EncryptedAssertion wrapper, so the allowlist
+    // never fired and an unsupported EncryptedData Type was accepted. A well-formed,
+    // otherwise-valid encrypted assertion carrying an unsupported Type must be rejected
+    // before decryption (on the old code this login succeeded).
+    KeyMaterial spEncryption = configureEncryptionProvider("corp-enc-type");
+    SignedResponse encrypted =
+        SsoSamlTestSupport.encryptAssertion(sign(validSpecFor("corp-enc-type")), spEncryption);
+    assertTrue(
+        encrypted.xml.contains("Type=\"http://www.w3.org/2001/04/xmlenc#Element\""),
+        "fixture must carry the EncryptedData Type to replace");
+
+    String unsupportedType =
+        encrypted.xml.replace(
+            "Type=\"http://www.w3.org/2001/04/xmlenc#Element\"",
+            "Type=\"http://www.w3.org/2001/04/xmlenc#UnsupportedType\"");
+    assertFalse(
+        unsupportedType.equals(encrypted.xml), "fixture Type replacement must apply");
+
+    PSSsoSamlException ex =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                service.completeLogin(
+                    "corp-enc-type",
+                    SsoSamlTestSupport.base64(unsupportedType),
+                    pendingFor("corp-enc-type"),
+                    BASE_URL));
+    assertEquals(ErrorCode.INVALID_RESPONSE, ex.getErrorCode());
+    assertTrue(ex.getMessage().contains("type is not supported"), ex.getMessage());
+  }
+
+  @Test
   void encryptedAssertionOmittedOaepParametersResolveToSha1DefaultsAndAreRejected()
       throws Exception {
     // Codex round-2 (#9272): XML Encryption s5.5.2 defaults an omitted DigestMethod to SHA-1

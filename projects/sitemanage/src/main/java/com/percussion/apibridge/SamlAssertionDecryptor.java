@@ -200,7 +200,9 @@ final class SamlAssertionDecryptor {
    */
   byte[] decrypt(Element encryptedAssertion) throws PSSsoSamlException {
     Element encryptedData = requireSingleChild(encryptedAssertion, NS_XENC, "EncryptedData");
-    String type = StringUtils.trimToNull(encryptedAssertion.getAttribute("Type"));
+    // XML Encryption defines Type on EncryptedData (not on the SAML EncryptedAssertion
+    // wrapper), so the allowlist must read it from encryptedData or it is dead code.
+    String type = StringUtils.trimToNull(encryptedData.getAttribute("Type"));
     if (type != null && !ENC_CONTENT.equals(type) && !ENC_ELEMENT.equals(type)) {
       throw invalid("SAML EncryptedAssertion type is not supported");
     }
