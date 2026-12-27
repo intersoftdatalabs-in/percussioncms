@@ -121,7 +121,18 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
                       "{0} tarihinden itibaren {1} tarafından yeniden başlatma bekleniyor"),
                   Map.entry("uk", "Очікує перезавантаження з {0} від {1}"),
                   Map.entry("zh-cn", "自 {0} 起由 {1} 等待重新启动"),
-                  Map.entry("zh-tw", "自 {0} 起由 {1} 等待重新啟動"))));
+                  Map.entry("zh-tw", "自 {0} 起由 {1} 等待重新啟動"))),
+          // #9234 review repair: the button hides the audit history panel, so "close" must be
+          // the dismiss verb, not the adjective "near/tight" or "finish the audit".
+          Map.entry(
+              "Close audit",
+              Map.ofEntries(
+                  Map.entry("de", "Audit-Historie schließen"),
+                  Map.entry("fr", "Fermer l'audit"),
+                  Map.entry("he", "סגור ביקורת"),
+                  Map.entry("ja-jp", "監査を閉じる"),
+                  Map.entry("nb", "Lukk revisjon"),
+                  Map.entry("sv", "Stäng revision"))));
 
   @Test
   public void adminConfigCatalogKeys_haveExpectedCount() throws Exception {
