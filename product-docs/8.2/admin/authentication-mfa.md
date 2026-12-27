@@ -746,7 +746,10 @@ audit behavior as the single-resource endpoints. Each operation carries a `metho
 resource `data` (`POST`/`PUT`), and an optional `version` passed as the `If-Match` precondition
 (`PUT`/`PATCH`/`DELETE`). A `POST` may also carry a `bulkId`; later operations in the same request
 can reference the created resource as `bulkId:{bulkId}` in the path (for example
-`/Users/bulkId:u1`) or in a `groups`/`members` value, which is how an initial sync creates a user
+`/Users/bulkId:u1`) or in any id-carrying position of a `groups`/`members` reference — its
+`value`, `display`, or `$ref`, where `$ref` may be the bare `bulkId:{bulkId}` token or a resource
+URL ending in it (for example `../Groups/bulkId:g1`); a reference carried only by `$ref` supplies
+the created id as its `value`. This is how an initial sync creates a user
 and a group and links them in one batch. References must name an earlier successful `POST` of the
 matching type; an unresolved or duplicate `bulkId` fails that operation with `400`.
 
