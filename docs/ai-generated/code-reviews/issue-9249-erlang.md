@@ -44,10 +44,10 @@ GUID validation rejects legitimate optional empty parameters in existing CMS req
 
 Full review comments:
 
-- [P2] Preserve empty optional ID parameters when enabling GUID validation — /home/nate/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261227T064038Z/modules/servletutils/src/main/java/com/percussion/servlet_utils/servlet/PSInputValidatorFilter.java:111-111
+- [P2] Preserve empty optional ID parameters when enabling GUID validation — modules/servletutils/src/main/java/com/percussion/servlet_utils/servlet/PSInputValidatorFilter.java:111-111
   When request validation is enabled, this pattern rejects empty `sys_folderid` and `sys_siteid` values that existing CMS flows legitimately submit. For example, `system/cms/content/applications/sys_searchSupport/ApplicationFiles/SearchResults.xsl` submits these optional hidden fields, and shipped sample image URLs contain `sys_folderid=`. These requests previously passed but now receive HTTP 422. Preserve empty values for optional ID parameters and add regression coverage for those existing request forms.
 
-- [P2] Restore the Derby client before enabling the load tests — /home/nate/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261227T064038Z/modules/TableFactory/src/test/java/com/percussion/tablefactory/PSTablefactoryLoadTest.java:44-45
+- [P2] Restore the Derby client before enabling the load tests — modules/TableFactory/src/test/java/com/percussion/tablefactory/PSTablefactoryLoadTest.java:44-45
   Re-enabling this class currently reports successful database-load tests without performing the loads. Running its Maven package test scope produces `Unable to connect to database server: org/apache/derby/client/ClientAutoloadedDriver` for both `testAOCase` and `testNetworkedDerby`, yet all tests pass because `PSJdbcTableFactory.main` catches and logs the failures. Add the required Derby client test dependency and assert the resulting database state so connection or import failures fail the newly enabled tests.
 
 
