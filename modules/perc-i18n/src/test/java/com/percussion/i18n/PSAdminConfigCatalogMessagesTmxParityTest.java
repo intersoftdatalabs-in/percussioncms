@@ -147,10 +147,14 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
               Map.ofEntries(Map.entry("hi", "जब तक (ISO-8601)"))),
           // #9234 review repair: "masked" on audit before/after headers is data masking, matching
           // the sibling "Configured (masked)" / "masked secrets" vocabulary (not a face mask).
+          // Follow-up round: hi used the face-covering person sense and ar "After" used the
+          // masked-people sense; both now use the shipped data-concealment vocabulary.
           Map.entry(
               "Before (masked)",
               Map.ofEntries(
+                  Map.entry("ar", "قبل (مقنع)"),
                   Map.entry("he", "לפני (מסווה)"),
+                  Map.entry("hi", "पहले (छिपा हुआ)"),
                   Map.entry("ru", "До (замаскировано)"),
                   Map.entry("uk", "Раніше (замасковано)"),
                   Map.entry("zh-cn", "之前（屏蔽）"),
@@ -158,11 +162,20 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
           Map.entry(
               "After (masked)",
               Map.ofEntries(
+                  Map.entry("ar", "بعد (مقنع)"),
                   Map.entry("he", "אחרי (מסווה)"),
+                  Map.entry("hi", "के बाद (छिपा हुआ)"),
                   Map.entry("ru", "После (замаскировано)"),
                   Map.entry("uk", "Після (замасковано)"),
                   Map.entry("zh-cn", "之后（屏蔽）"),
-                  Map.entry("zh-tw", "之後（屏蔽）"))));
+                  Map.entry("zh-tw", "之後（屏蔽）"))),
+          // #9234 review repair: "Backup time" heads the timestamp column (when the backup was
+          // taken), so tr must not read as a duration and uk must not read as a spare hour.
+          Map.entry(
+              "Backup time",
+              Map.ofEntries(
+                  Map.entry("tr", "Yedekleme zamanı"),
+                  Map.entry("uk", "Час резервного копіювання"))));
 
   @Test
   public void adminConfigCatalogKeys_haveExpectedCount() throws Exception {
