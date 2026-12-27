@@ -23,4 +23,13 @@ public interface IAuthReadinessAdaptor {
   AuthMailTestResult sendTestEmail(AuthMailTestRequest request);
 
   AdminRecoveryResponse initiateAdminRecovery(AdminRecoveryRequest request);
+
+  /** Admin factor inspector (#9240): metadata-only enrolled factors for one target user. */
+  AdminUserFactorsResponse getAdminUserFactors(String userName);
+
+  /** Admin selective revocation (#9240): revoke exactly one passkey of the target user. */
+  MfaActionResult revokeAdminUserPasskey(String userName, String passkeyId);
+
+  /** Admin TOTP reset (#9240): revoke the target user's TOTP factors. */
+  MfaActionResult resetAdminUserTotp(String userName);
 }

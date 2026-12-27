@@ -268,6 +268,32 @@ export const ADMIN_MSG = {
   AUTH_RECOVERY_SUBMIT: "perc.ui.admin.authreadiness@Initiate break-glass recovery",
   AUTH_RECOVERY_SUBMITTING: "perc.ui.admin.authreadiness@Processing recovery…",
 
+  /** Admin passkey & MFA factor inspector with selective revocation (#9240) */
+  AUTH_FACTOR_TITLE: "perc.ui.admin.authreadiness@Factor inspector",
+  AUTH_FACTOR_DESC:
+    "perc.ui.admin.authreadiness@Look up a user's enrolled passkeys and authenticator app. Credential secrets are never shown. Every revocation or reset requires recent step-up verification and is written to the security audit log.",
+  AUTH_FACTOR_TARGET_LABEL: "perc.ui.admin.authreadiness@Username to inspect",
+  AUTH_FACTOR_INSPECT_BTN: "perc.ui.admin.authreadiness@Inspect factors",
+  AUTH_FACTOR_NO_PASSKEYS:
+    "perc.ui.admin.authreadiness@No passkeys enrolled for this user.",
+  AUTH_FACTOR_NO_TOTP:
+    "perc.ui.admin.authreadiness@No authenticator app enrolled for this user.",
+  AUTH_FACTOR_PASSKEYS_TITLE: "perc.ui.admin.authreadiness@Passkeys",
+  AUTH_FACTOR_TOTP_TITLE: "perc.ui.admin.authreadiness@Authenticator app (TOTP)",
+  AUTH_FACTOR_COL_CREATED: "perc.ui.admin.authreadiness@Created at",
+  AUTH_FACTOR_COL_LAST_USED: "perc.ui.admin.authreadiness@Last used at",
+  AUTH_FACTOR_REVOKE_BTN: "perc.ui.admin.authreadiness@Revoke passkey",
+  AUTH_FACTOR_REVOKE_CONFIRM: "perc.ui.admin.authreadiness@Confirm revoke",
+  AUTH_FACTOR_CANCEL_BTN: "perc.ui.admin.authreadiness@Cancel",
+  AUTH_FACTOR_RESET_TOTP_BTN: "perc.ui.admin.authreadiness@Reset authenticator app",
+  AUTH_FACTOR_RESET_CONFIRM: "perc.ui.admin.authreadiness@Confirm reset",
+  AUTH_FACTOR_BUSY_REVOKE: "perc.ui.admin.authreadiness@Revoking…",
+  AUTH_FACTOR_BUSY_RESET: "perc.ui.admin.authreadiness@Resetting…",
+  AUTH_FACTOR_RECOVERY_CODES:
+    "perc.ui.admin.authreadiness@Unused recovery codes remaining",
+  AUTH_FACTOR_TARGET_REQUIRED:
+    "perc.ui.admin.authreadiness@Target username is required.",
+
   /** Package Manager tab & grid (#8046 / #8052) */
   TAB_PACKAGES: "perc.ui.admin@Packages",
   PKG_TITLE: "perc.ui.admin.packages@Package Manager",

@@ -187,4 +187,114 @@ class AuthReadinessResourceTest {
         assertThrows(WebApplicationException.class, () -> resource.initiateAdminRecovery(req));
     assertEquals(409, ex409.getResponse().getStatus());
   }
+
+  @Test
+  void adminUserFactorsDelegateAndMapStatuses() {
+    IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
+    AdminUserFactorsResponse expected = new AdminUserFactorsResponse();
+    expected.setUserName("alice");
+    when(adaptor.getAdminUserFactors("alice")).thenReturn(expected);
+
+    AuthReadinessResource resource = new AuthReadinessResource(adaptor);
+    assertSame(expected, resource.getAdminUserFactors("alice"));
+
+    doThrow(new SecurityException("Admin role required")).when(adaptor).getAdminUserFactors("alice");
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, () -> resource.getAdminUserFactors("alice"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("Target user not found: ghost"))
+        .when(adaptor)
+        .getAdminUserFactors("ghost");
+    assertEquals(
+        404,
+        assertThrows(WebApplicationException.class, () -> resource.getAdminUserFactors("ghost"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("userName is required"))
+        .when(adaptor)
+        .getAdminUserFactors("");
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> resource.getAdminUserFactors(""))
+            .getResponse()
+            .getStatus());
+
+    assertEquals(
+        503,
+        assertThrows(
+                WebApplicationException.class,
+                () -> new AuthReadinessResource().getAdminUserFactors("alice"))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  void revokeAdminUserPasskeyMapsStepUpNotFoundAndConflict() {
+    IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
+    MfaActionResult ok = new MfaActionResult(true, "Passkey revoked for user alice.");
+    when(adaptor.revokeAdminUserPasskey("alice", "pk-1")).thenReturn(ok);
+
+    AuthReadinessResource resource = new AuthReadinessResource(adaptor);
+    assertSame(ok, resource.revokeAdminUserPasskey("alice", "pk-1"));
+
+    doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(adaptor)
+        .revokeAdminUserPasskey("alice", "pk-1");
+    assertEquals(
+        428,
+        assertThrows(
+                WebApplicationException.class, () -> resource.revokeAdminUserPasskey("alice", "pk-1"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("Passkey not found for target user: alice"))
+        .when(adaptor)
+        .revokeAdminUserPasskey("alice", "pk-1");
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class, () -> resource.revokeAdminUserPasskey("alice", "pk-1"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalStateException("MFA service is unavailable"))
+        .when(adaptor)
+        .revokeAdminUserPasskey("alice", "pk-1");
+    assertEquals(
+        409,
+        assertThrows(
+                WebApplicationException.class, () -> resource.revokeAdminUserPasskey("alice", "pk-1"))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  void resetAdminUserTotpDelegatesAndMapsNotFound() {
+    IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
+    MfaActionResult ok = new MfaActionResult(true, "TOTP factors reset for user alice.");
+    when(adaptor.resetAdminUserTotp("alice")).thenReturn(ok);
+
+    AuthReadinessResource resource = new AuthReadinessResource(adaptor);
+    assertSame(ok, resource.resetAdminUserTotp("alice"));
+
+    doThrow(new IllegalArgumentException("Target user not found: ghost"))
+        .when(adaptor)
+        .resetAdminUserTotp("ghost");
+    assertEquals(
+        404,
+        assertThrows(WebApplicationException.class, () -> resource.resetAdminUserTotp("ghost"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new SecurityException("Admin role required")).when(adaptor).resetAdminUserTotp("alice");
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, () -> resource.resetAdminUserTotp("alice"))
+            .getResponse()
+            .getStatus());
+  }
 }

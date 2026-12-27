@@ -330,4 +330,175 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       ),
     });
   });
+
+  test("factor inspector shows enrolled passkey and TOTP metadata without secrets (#9240)", async ({
+    page,
+  }) => {
+    await mockReadinessReport(page);
+    await page.route("**/auth/admin/users/**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (request.method() === "GET" && url.includes("/factors")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            AdminUserFactorsResponse: {
+              userName: "qa-no-mfa",
+              providerType: "INTERNAL",
+              mfaEnrollmentState: "ENROLLED",
+              passkeys: [
+                {
+                  passkeyId: "pk-qa-1",
+                  label: "QA laptop key",
+                  aaguid: "",
+                  transports: ["internal"],
+                  backupEligible: false,
+                  backupState: false,
+                  createdAt: "2026-01-02T03:04:05Z",
+                  lastUsedAt: "2026-02-03T04:05:06Z",
+                },
+              ],
+              totpFactors: [
+                {
+                  totpId: "totp-qa-1",
+                  label: "QA authenticator",
+                  algorithm: "SHA1",
+                  digits: 6,
+                  periodSeconds: 30,
+                  status: "ACTIVE",
+                  createdAt: "2026-01-01T00:00:00Z",
+                  verifiedAt: "2026-01-01T00:05:00Z",
+                  lastUsedAt: null,
+                },
+              ],
+              recoveryCodesRemaining: 9,
+            },
+          }),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-readiness-summary")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    // Per-row Inspect action (and the lookup form behind it) drives the inspector.
+    await page.getByTestId("auth-account-inspect-qa-no-mfa").click();
+    await expect(page.getByTestId("auth-factor-passkey-row-pk-qa-1")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("auth-factor-passkey-row-pk-qa-1")).toContainText(
+      "QA laptop key",
+    );
+    await expect(page.getByTestId("auth-factor-passkey-row-pk-qa-1")).toContainText(
+      "2026-01-02T03:04:05Z",
+    );
+    await expect(page.getByTestId("auth-factor-totp-row-totp-qa-1")).toBeVisible();
+    await expect(page.getByTestId("auth-factor-totp-row-totp-qa-1")).toContainText(
+      "QA authenticator",
+    );
+    // Metadata only: no secret-shaped material anywhere in the inspector.
+    const inspectorText = await page
+      .getByTestId("auth-factor-inspector-result")
+      .innerText();
+    expect(inspectorText).not.toContain("secret");
+    expect(inspectorText).not.toContain("otpauth");
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9240-factor-inspector.png",
+      ),
+    });
+  });
+
+  test("factor inspector revokes one passkey only after inline confirmation (#9240)", async ({
+    page,
+  }) => {
+    await mockReadinessReport(page);
+    let revoked = false;
+    await page.route("**/auth/admin/users/**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (request.method() === "DELETE" && url.includes("/passkeys/pk-qa-1")) {
+        revoked = true;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            MfaActionResult: {
+              success: true,
+              message: "Passkey revoked for user qa-no-mfa.",
+            },
+          }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/factors")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            AdminUserFactorsResponse: {
+              userName: "qa-no-mfa",
+              providerType: "INTERNAL",
+              mfaEnrollmentState: revoked ? "ENROLLED" : "ENROLLED",
+              passkeys: revoked
+                ? []
+                : [
+                    {
+                      passkeyId: "pk-qa-1",
+                      label: "QA laptop key",
+                      aaguid: "",
+                      transports: ["internal"],
+                      backupEligible: false,
+                      backupState: false,
+                      createdAt: "2026-01-02T03:04:05Z",
+                      lastUsedAt: null,
+                    },
+                  ],
+              totpFactors: [],
+              recoveryCodesRemaining: 9,
+            },
+          }),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-readiness-summary")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await page.getByTestId("auth-account-inspect-qa-no-mfa").click();
+    await expect(page.getByTestId("auth-factor-passkey-row-pk-qa-1")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    // First click only arms the confirmation; nothing is sent yet.
+    await page.getByTestId("auth-factor-passkey-revoke-pk-qa-1").click();
+    await expect(
+      page.getByTestId("auth-factor-passkey-revoke-confirm-pk-qa-1"),
+    ).toBeVisible({ timeout: 15_000 });
+    expect(revoked).toBe(false);
+
+    await page.getByTestId("auth-factor-passkey-revoke-confirm-pk-qa-1").click();
+    await expect(page.getByTestId("auth-factor-status")).toContainText(
+      "Passkey revoked for user qa-no-mfa.",
+      { timeout: 20_000 },
+    );
+    expect(revoked).toBe(true);
+    await expect(page.getByTestId("auth-factor-passkeys-empty")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+  });
 });

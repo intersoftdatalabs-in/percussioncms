@@ -23,6 +23,8 @@ import com.intsof.percussioncms.auditlog.AuditOutcome;
 import com.intsof.percussioncms.auditlog.codes.UserManagementErrorCodes;
 import com.percussion.rest.auth.AdminRecoveryRequest;
 import com.percussion.rest.auth.AdminRecoveryResponse;
+import com.percussion.rest.auth.AdminTotpFactorSummary;
+import com.percussion.rest.auth.AdminUserFactorsResponse;
 import com.percussion.rest.auth.AuthAccountReadinessItem;
 import com.percussion.rest.auth.AuthAccountReadinessSummary;
 import com.percussion.rest.auth.AuthInfraCheck;
@@ -30,9 +32,14 @@ import com.percussion.rest.auth.AuthMailTestRequest;
 import com.percussion.rest.auth.AuthMailTestResult;
 import com.percussion.rest.auth.AuthReadinessReport;
 import com.percussion.rest.auth.IAuthReadinessAdaptor;
+import com.percussion.rest.auth.MfaActionResult;
+import com.percussion.rest.auth.PasskeySummary;
 import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.IPSAuthSecurityDao;
 import com.percussion.services.auth.data.PSAccountSecurity;
+import com.percussion.services.auth.data.PSMfaPasskey;
+import com.percussion.services.auth.data.PSMfaTotp;
+import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.mail.IPSAuthMailService;
 import com.percussion.services.auth.mail.PSAuthMailConfig;
 import com.percussion.services.auth.mail.PSAuthMailException;
@@ -51,7 +58,9 @@ import com.percussion.user.data.PSUserProviderType;
 import com.percussion.user.service.IPSUserService;
 import jakarta.servlet.http.HttpSession;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -59,13 +68,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * sitemanage apibridge adaptor for Admin Authentication, MFA, and Account Recovery Readiness.
@@ -91,6 +103,7 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
   private final IPSAuthSecurityDao authSecurityDao;
   private final IPSUserService userService;
   private final IPSAccountRecoveryService accountRecoveryService;
+  private final IPSMfaService mfaService;
   private final Supplier<List<String>> userRolesSupplier;
   private final Supplier<String> currentUserSupplier;
   private final Supplier<HttpSession> sessionSupplier;
@@ -102,13 +115,15 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
       IPSAuthMailService authMailService,
       IPSAuthSecurityDao authSecurityDao,
       IPSUserService userService,
-      IPSAccountRecoveryService accountRecoveryService) {
+      IPSAccountRecoveryService accountRecoveryService,
+      IPSMfaService mfaService) {
     this(
         readinessService,
         authMailService,
         authSecurityDao,
         userService,
         accountRecoveryService,
+        mfaService,
         () -> getUserRoles(),
         () -> getUserName(),
         AuthMfaAdaptor::resolveCurrentSession,
@@ -129,6 +144,7 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
         authSecurityDao,
         userService,
         null,
+        null,
         userRolesSupplier,
         currentUserSupplier,
         AuthMfaAdaptor::resolveCurrentSession,
@@ -146,11 +162,37 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
       Supplier<String> currentUserSupplier,
       Supplier<HttpSession> sessionSupplier,
       Supplier<String> clientIpSupplier) {
+    this(
+        readinessService,
+        authMailService,
+        authSecurityDao,
+        userService,
+        accountRecoveryService,
+        null,
+        userRolesSupplier,
+        currentUserSupplier,
+        sessionSupplier,
+        clientIpSupplier);
+  }
+
+  /** Package-visible constructor for isolated #9240 factor-inspector unit tests. */
+  AuthReadinessAdaptor(
+      IPSAuthReadinessService readinessService,
+      IPSAuthMailService authMailService,
+      IPSAuthSecurityDao authSecurityDao,
+      IPSUserService userService,
+      IPSAccountRecoveryService accountRecoveryService,
+      IPSMfaService mfaService,
+      Supplier<List<String>> userRolesSupplier,
+      Supplier<String> currentUserSupplier,
+      Supplier<HttpSession> sessionSupplier,
+      Supplier<String> clientIpSupplier) {
     this.readinessService = Objects.requireNonNull(readinessService, "readinessService");
     this.authMailService = Objects.requireNonNull(authMailService, "authMailService");
     this.authSecurityDao = Objects.requireNonNull(authSecurityDao, "authSecurityDao");
     this.userService = Objects.requireNonNull(userService, "userService");
     this.accountRecoveryService = accountRecoveryService;
+    this.mfaService = mfaService;
     this.userRolesSupplier = Objects.requireNonNull(userRolesSupplier, "userRolesSupplier");
     this.currentUserSupplier = Objects.requireNonNull(currentUserSupplier, "currentUserSupplier");
     this.sessionSupplier = Objects.requireNonNull(sessionSupplier, "sessionSupplier");
@@ -265,6 +307,194 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
         issued.delivery(),
         issued.expiresAt(),
         issued.message());
+  }
+
+  @Override
+  public AdminUserFactorsResponse getAdminUserFactors(String userName) {
+    requireAdmin();
+    PSUser targetUser = requireTargetUser(userName);
+    String cleanTarget = targetUser.getName();
+
+    List<PSMfaPasskey> passkeyRows = authSecurityDao.findActivePasskeysByUser(cleanTarget);
+    List<PasskeySummary> passkeys =
+        (passkeyRows != null ? passkeyRows : List.<PSMfaPasskey>of()).stream()
+            .map(AuthReadinessAdaptor::toPasskeySummaryDto)
+            .toList();
+
+    List<PSMfaTotp> totpRows = authSecurityDao.findActiveTotpByUser(cleanTarget);
+    List<AdminTotpFactorSummary> totpFactors =
+        (totpRows != null ? totpRows : List.<PSMfaTotp>of()).stream()
+            .map(AuthReadinessAdaptor::toTotpFactorSummaryDto)
+            .toList();
+
+    long recoveryRemaining = authSecurityDao.countUnusedRecoveryCodes(cleanTarget);
+    String enrollmentState =
+        authSecurityDao
+            .findAccountSecurity(cleanTarget)
+            .map(PSAccountSecurity::getMfaEnrollmentState)
+            .orElse(PSAccountSecurity.MFA_STATE_NONE);
+    String providerType =
+        targetUser.getProviderType() != null
+            ? targetUser.getProviderType().name()
+            : PSUserProviderType.INTERNAL.name();
+
+    return new AdminUserFactorsResponse(
+        cleanTarget, providerType, enrollmentState, passkeys, totpFactors, recoveryRemaining);
+  }
+
+  @Override
+  @Transactional
+  public MfaActionResult revokeAdminUserPasskey(String userName, String passkeyId) {
+    requireAdmin();
+    if (StringUtils.isBlank(passkeyId)) {
+      throw new IllegalArgumentException("passkeyId is required");
+    }
+    PSUser targetUser = requireTargetUser(userName);
+    String cleanTarget = targetUser.getName();
+    String actor = requireNotSelfTarget(cleanTarget);
+    requireAdminStepUp(actor);
+
+    String cleanPasskeyId = passkeyId.trim();
+    Optional<PSMfaPasskey> found = authSecurityDao.findPasskeyById(cleanPasskeyId);
+    if (found.isEmpty()
+        || !cleanTarget.equals(found.get().getUserName())
+        || !PSMfaPasskey.STATUS_ACTIVE.equals(found.get().getStatus())) {
+      throw new IllegalArgumentException("Passkey not found for target user: " + cleanTarget);
+    }
+
+    int revoked = authSecurityDao.revokePasskey(cleanPasskeyId, cleanTarget);
+    if (revoked != 1) {
+      throw new IllegalStateException("Passkey was already revoked concurrently: " + cleanPasskeyId);
+    }
+    authSecurityDao.incrementSessionVersion(cleanTarget);
+    refreshEnrollmentState(cleanTarget);
+    auditAdminFactorAction(actor, cleanTarget, "admin_passkey_revoke", "PASSKEY", cleanPasskeyId);
+    return new MfaActionResult(true, "Passkey revoked for user " + cleanTarget + ".");
+  }
+
+  @Override
+  @Transactional
+  public MfaActionResult resetAdminUserTotp(String userName) {
+    requireAdmin();
+    PSUser targetUser = requireTargetUser(userName);
+    String cleanTarget = targetUser.getName();
+    String actor = requireNotSelfTarget(cleanTarget);
+    requireAdminStepUp(actor);
+
+    authSecurityDao.revokeTotpByUser(cleanTarget, PSMfaTotp.STATUS_ACTIVE);
+    authSecurityDao.revokeTotpByUser(cleanTarget, PSMfaTotp.STATUS_PENDING);
+    authSecurityDao.incrementSessionVersion(cleanTarget);
+    refreshEnrollmentState(cleanTarget);
+    auditAdminFactorAction(actor, cleanTarget, "admin_totp_reset", "TOTP", null);
+    return new MfaActionResult(true, "TOTP factors reset for user " + cleanTarget + ".");
+  }
+
+  private PSUser requireTargetUser(String userName) {
+    if (StringUtils.isBlank(userName)) {
+      throw new IllegalArgumentException("userName is required");
+    }
+    String cleanTarget = userName.trim();
+    PSUser targetUser;
+    try {
+      targetUser = userService.find(cleanTarget);
+    } catch (PSDataServiceException ex) {
+      throw new IllegalArgumentException("Target user not found: " + cleanTarget, ex);
+    }
+    if (targetUser == null || StringUtils.isBlank(targetUser.getName())) {
+      throw new IllegalArgumentException("Target user not found: " + cleanTarget);
+    }
+    return targetUser;
+  }
+
+  private String requireNotSelfTarget(String cleanTarget) {
+    String actor = StringUtils.defaultIfBlank(currentUserSupplier.get(), "Admin");
+    if (actor.equalsIgnoreCase(cleanTarget)) {
+      throw new IllegalArgumentException(
+          "Administrators cannot revoke factors on their own account here; use My profile.");
+    }
+    return actor;
+  }
+
+  private void requireAdminStepUp(String actor) {
+    if (mfaService == null) {
+      throw new IllegalStateException("MFA service is unavailable");
+    }
+    mfaService.requireStepUpIfEnrolled(actor, sessionSupplier.get());
+  }
+
+  private void refreshEnrollmentState(String cleanTarget) {
+    Optional<PSAccountSecurity> secOpt = authSecurityDao.findAccountSecurity(cleanTarget);
+    if (secOpt.isEmpty()) {
+      return;
+    }
+    boolean hasActiveFactor =
+        !authSecurityDao.findActivePasskeysByUser(cleanTarget).isEmpty()
+            || !authSecurityDao.findActiveTotpByUser(cleanTarget).isEmpty();
+    PSAccountSecurity sec = secOpt.get();
+    sec.setMfaEnrollmentState(
+        hasActiveFactor ? PSAccountSecurity.MFA_STATE_ENROLLED : PSAccountSecurity.MFA_STATE_NONE);
+    sec.setUpdatedAt(new Date());
+    authSecurityDao.saveAccountSecurity(sec);
+  }
+
+  private static void auditAdminFactorAction(
+      String actor, String target, String activity, String factor, String passkeyId) {
+    try {
+      AuditContext.Builder builder =
+          AuditContext.builder()
+              .actor(actor)
+              .target(target)
+              .attribute("activity", activity)
+              .attribute("factor", factor);
+      if (passkeyId != null) {
+        // passkeyId is the public credential identifier already shown in profiles; never key material.
+        builder.attribute("passkeyId", passkeyId);
+      }
+      PSSystemAuditLogger.log(
+          UserManagementErrorCodes.UPDATE, builder.build(), AuditOutcome.SUCCESS, actor, target, activity);
+    } catch (RuntimeException ex) {
+      log.debug("Audit emission skipped for {}: {}", activity, ex.getMessage());
+    }
+  }
+
+  private static PasskeySummary toPasskeySummaryDto(PSMfaPasskey src) {
+    return new PasskeySummary(
+        src.getPasskeyId(),
+        src.getLabel(),
+        src.getAaguid(),
+        splitTransports(src.getTransports()),
+        src.isBackupEligible(),
+        src.isBackupState(),
+        toIsoString(src.getCreatedAt()),
+        toIsoString(src.getLastUsedAt()));
+  }
+
+  private static AdminTotpFactorSummary toTotpFactorSummaryDto(PSMfaTotp src) {
+    // Metadata only: secretEnc is deliberately never read here (#9240).
+    return new AdminTotpFactorSummary(
+        src.getTotpId(),
+        src.getLabel(),
+        src.getAlgorithm(),
+        src.getDigits(),
+        src.getPeriodSeconds(),
+        src.getStatus(),
+        toIsoString(src.getCreatedAt()),
+        toIsoString(src.getVerifiedAt()),
+        toIsoString(src.getLastUsedAt()));
+  }
+
+  private static List<String> splitTransports(String csv) {
+    if (StringUtils.isBlank(csv)) {
+      return List.of();
+    }
+    return Arrays.stream(csv.split(","))
+        .map(String::trim)
+        .filter(StringUtils::isNotBlank)
+        .collect(Collectors.toList());
+  }
+
+  private static String toIsoString(Date date) {
+    return date != null ? date.toInstant().toString() : null;
   }
 
   private void requireAdmin() {

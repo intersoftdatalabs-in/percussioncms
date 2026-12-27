@@ -17,15 +17,21 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   AuthReadinessForbiddenError,
+  fetchAdminUserFactors,
   fetchAuthReadinessReport,
+  getMyMfaStatus,
   initiateAdminRecovery,
   isStepUpRequiredError,
+  resetAdminUserTotp,
+  revokeAdminUserPasskey,
   sendAuthMailTest,
   StepUpRequiredError,
   type AdminRecoveryResponse,
+  type AdminUserFactorsResponse,
   type AuthCheckStatus,
   type AuthMailTestResult,
   type AuthReadinessReport,
+  type MfaActionResult,
 } from "../../api/auth";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import { message } from "../../i18n/message";
@@ -91,6 +97,48 @@ export const AuthReadinessPanel: React.FC = () => {
   const [recoveryResult, setRecoveryResult] = useState<AdminRecoveryResponse | null>(null);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [recoveryStepUpOpen, setRecoveryStepUpOpen] = useState<boolean>(false);
+
+  const [factorTarget, setFactorTarget] = useState<string>("");
+  const [factors, setFactors] = useState<AdminUserFactorsResponse | null>(null);
+  const [factorsLoading, setFactorsLoading] = useState<boolean>(false);
+  const [factorError, setFactorError] = useState<string | null>(null);
+  const [factorStatus, setFactorStatus] = useState<MfaActionResult | null>(null);
+  const [pendingRevoke, setPendingRevoke] = useState<
+    { userName: string; passkeyId: string } | null
+  >(null);
+  const [confirmResetUser, setConfirmResetUser] = useState<string | null>(null);
+  const [factorBusy, setFactorBusy] = useState<string | null>(null);
+  const [factorStepUpAction, setFactorStepUpAction] = useState<
+    | { type: "revoke"; userName: string; passkeyId: string }
+    | { type: "resetTotp"; userName: string }
+    | null
+  >(null);
+  const [adminPasskeyAvailable, setAdminPasskeyAvailable] = useState<boolean>(false);
+
+  // The acting administrator's own step-up prompt needs passkey availability so
+  // passkey-only admins (no TOTP) can verify inline instead of hunting for a
+  // recovery code (#9240 review). Fetched lazily when a prompt opens.
+  useEffect(() => {
+    if (!recoveryStepUpOpen && !factorStepUpAction) {
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const status = await getMyMfaStatus();
+        if (!cancelled) {
+          setAdminPasskeyAvailable((status?.passkeyCount ?? 0) > 0);
+        }
+      } catch {
+        if (!cancelled) {
+          setAdminPasskeyAvailable(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [recoveryStepUpOpen, factorStepUpAction]);
 
   const loadReport = useCallback(async () => {
     setLoading(true);
@@ -187,6 +235,115 @@ export const AuthReadinessPanel: React.FC = () => {
   const onRecoveryStepUpVerified = async (): Promise<void> => {
     setRecoveryStepUpOpen(false);
     await executeAdminRecovery();
+  };
+
+  const inspectUserFactors = useCallback(async (userName: string): Promise<void> => {
+    const cleanTarget = userName.trim();
+    if (!cleanTarget) {
+      setFactorError(message(ADMIN_MSG.AUTH_FACTOR_TARGET_REQUIRED));
+      setFactors(null);
+      return;
+    }
+    setFactorsLoading(true);
+    setFactorError(null);
+    setFactorStatus(null);
+    setPendingRevoke(null);
+    setConfirmResetUser(null);
+    setFactorStepUpAction(null);
+    try {
+      const data = await fetchAdminUserFactors(cleanTarget);
+      setFactors(data);
+      setFactorTarget(data.userName);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      setFactors(null);
+      if (err instanceof AuthReadinessForbiddenError) {
+        setFactorError(message(ADMIN_MSG.AUTH_READINESS_FORBIDDEN));
+      } else {
+        setFactorError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setFactorsLoading(false);
+    }
+  }, []);
+
+  const refreshFactorsAfterMutation = useCallback(async (): Promise<void> => {
+    const target = factors?.userName ?? factorTarget.trim();
+    if (target) {
+      await inspectUserFactors(target);
+    }
+    await loadReport();
+  }, [factors, factorTarget, inspectUserFactors, loadReport]);
+
+  const executeRevokePasskey = async (
+    targetUserName: string,
+    passkeyId: string,
+  ): Promise<void> => {
+    const target = targetUserName.trim();
+    if (!target) {
+      return;
+    }
+    setFactorBusy(`revoke:${passkeyId}`);
+    setFactorError(null);
+    setFactorStatus(null);
+    try {
+      const res = await revokeAdminUserPasskey(target, passkeyId);
+      setPendingRevoke(null);
+      await refreshFactorsAfterMutation();
+      setFactorStatus(res);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof StepUpRequiredError || isStepUpRequiredError(err)) {
+        // Bind the retry to the user confirmed at click time: the admin may
+        // inspect someone else while this request is in flight (#9240 review).
+        setFactorStepUpAction({ type: "revoke", userName: target, passkeyId });
+      } else {
+        setFactorError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setFactorBusy(null);
+    }
+  };
+
+  const executeResetTotp = async (targetUserName: string): Promise<void> => {
+    const target = targetUserName.trim();
+    if (!target) {
+      return;
+    }
+    setFactorBusy("reset-totp");
+    setFactorError(null);
+    setFactorStatus(null);
+    try {
+      const res = await resetAdminUserTotp(target);
+      setConfirmResetUser(null);
+      await refreshFactorsAfterMutation();
+      setFactorStatus(res);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof StepUpRequiredError || isStepUpRequiredError(err)) {
+        setFactorStepUpAction({ type: "resetTotp", userName: target });
+      } else {
+        setFactorError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setFactorBusy(null);
+    }
+  };
+
+  const onFactorStepUpVerified = async (): Promise<void> => {
+    const action = factorStepUpAction;
+    setFactorStepUpAction(null);
+    if (action?.type === "revoke") {
+      await executeRevokePasskey(action.userName, action.passkeyId);
+    } else if (action?.type === "resetTotp") {
+      await executeResetTotp(action.userName);
+    }
   };
 
   const filteredIssues = (report?.accountIssues ?? []).filter((item) =>
@@ -457,24 +614,299 @@ export const AuthReadinessPanel: React.FC = () => {
                     { content: item.issues.join(", "), style: tdStyle },
                     {
                       content: (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRecoveryTarget(item.userName);
-                            setRecoveryError(null);
-                            setRecoveryResult(null);
-                          }}
-                          data-testid={`auth-account-recover-${item.userName}`}
-                          style={secondaryButtonStyle}
-                        >
-                          {message(ADMIN_MSG.AUTH_READINESS_RECOVER_BTN)}
-                        </button>
+                        <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFactorTarget(item.userName);
+                              void inspectUserFactors(item.userName);
+                            }}
+                            data-testid={`auth-account-inspect-${item.userName}`}
+                            style={secondaryButtonStyle}
+                          >
+                            {message(ADMIN_MSG.AUTH_FACTOR_INSPECT_BTN)}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRecoveryTarget(item.userName);
+                              setRecoveryError(null);
+                              setRecoveryResult(null);
+                            }}
+                            data-testid={`auth-account-recover-${item.userName}`}
+                            style={secondaryButtonStyle}
+                          >
+                            {message(ADMIN_MSG.AUTH_READINESS_RECOVER_BTN)}
+                          </button>
+                        </span>
                       ),
                       style: tdStyle,
                     },
                   ],
                 }))}
               />
+            )}
+          </section>
+
+          <section
+            data-testid="auth-factor-inspector-section"
+            style={{
+              marginTop: 24,
+              padding: 14,
+              background: "#f8fafc",
+              borderRadius: 6,
+              border: "1px solid #e2e8f0",
+            }}
+          >
+            <h3 style={{ margin: "0 0 4px", fontSize: 16 }}>
+              {message(ADMIN_MSG.AUTH_FACTOR_TITLE)}
+            </h3>
+            <p style={{ margin: "0 0 12px", color: "#64748b", fontSize: 13 }}>
+              {message(ADMIN_MSG.AUTH_FACTOR_DESC)}
+            </p>
+            <form
+              data-testid="auth-factor-inspector-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void inspectUserFactors(factorTarget);
+              }}
+              style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}
+            >
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <label htmlFor="auth-factor-target" style={{ fontSize: 12, fontWeight: 600 }}>
+                  {message(ADMIN_MSG.AUTH_FACTOR_TARGET_LABEL)}
+                </label>
+                <input
+                  id="auth-factor-target"
+                  type="text"
+                  value={factorTarget}
+                  onChange={(e) => setFactorTarget(e.target.value)}
+                  disabled={factorsLoading}
+                  data-testid="auth-factor-target-input"
+                  style={{
+                    padding: "6px 10px",
+                    borderRadius: 4,
+                    border: "1px solid #cbd5e1",
+                    minWidth: 220,
+                  }}
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={factorsLoading}
+                data-testid="auth-factor-inspect-submit"
+                style={buttonStyle}
+              >
+                {message(ADMIN_MSG.AUTH_FACTOR_INSPECT_BTN)}
+              </button>
+            </form>
+
+            {factorsLoading && (
+              <p data-testid="auth-factor-loading" style={{ marginTop: 12, color: "#64748b" }}>
+                {message(ADMIN_MSG.LOADING)}
+              </p>
+            )}
+
+            {factorError && (
+              <div
+                role="alert"
+                data-testid="auth-factor-error"
+                style={{ marginTop: 8, color: "#991b1b", fontSize: 13 }}
+              >
+                {factorError}
+              </div>
+            )}
+
+            {factorStatus && (
+              <div
+                role="status"
+                data-testid="auth-factor-status"
+                style={{
+                  marginTop: 8,
+                  color: factorStatus.success ? "#166534" : "#991b1b",
+                  fontSize: 13,
+                }}
+              >
+                {factorStatus.message}
+              </div>
+            )}
+
+            {factorStepUpAction && (
+              <InlineStepUpPrompt
+                testIdPrefix="auth-factor-stepup"
+                passkeyAvailable={adminPasskeyAvailable}
+                onVerified={() => void onFactorStepUpVerified()}
+                onCancel={() => setFactorStepUpAction(null)}
+              />
+            )}
+
+            {factors && (
+              <div data-testid="auth-factor-inspector-result" style={{ marginTop: 16 }}>
+                <p style={{ margin: "0 0 8px", fontSize: 13, color: "#334155" }}>
+                  <strong>{factors.userName}</strong> · {factors.providerType} ·{" "}
+                  {factors.mfaEnrollmentState} ·{" "}
+                  {message(ADMIN_MSG.AUTH_FACTOR_RECOVERY_CODES)}:{" "}
+                  {factors.recoveryCodesRemaining}
+                </p>
+
+                <h4 style={{ margin: "12px 0 6px", fontSize: 14 }}>
+                  {message(ADMIN_MSG.AUTH_FACTOR_PASSKEYS_TITLE)} ({factors.passkeys.length})
+                </h4>
+                {factors.passkeys.length === 0 ? (
+                  <p
+                    data-testid="auth-factor-passkeys-empty"
+                    style={{ color: "#64748b", fontSize: 13 }}
+                  >
+                    {message(ADMIN_MSG.AUTH_FACTOR_NO_PASSKEYS)}
+                  </p>
+                ) : (
+                  <SimpleCatalogTable
+                    tableTestId="auth-factor-passkeys-table"
+                    tableStyle={tableStyle}
+                    wrapInScrollContainer={false}
+                    rowTestId="auth-factor-passkey-row"
+                    columns={[
+                      { label: message(ADMIN_MSG.AUTH_READINESS_COL_USER), style: thStyle },
+                      { label: message(ADMIN_MSG.AUTH_FACTOR_COL_CREATED), style: thStyle },
+                      { label: message(ADMIN_MSG.AUTH_FACTOR_COL_LAST_USED), style: thStyle },
+                      { label: message(ADMIN_MSG.AUTH_READINESS_COL_ACTIONS), style: thStyle },
+                    ]}
+                    rows={factors.passkeys.map((pk) => {
+                      const busy = factorBusy === `revoke:${pk.passkeyId}`;
+                      const confirming =
+                        pendingRevoke?.userName === factors.userName &&
+                        pendingRevoke.passkeyId === pk.passkeyId;
+                      return {
+                        key: pk.passkeyId,
+                        testId: `auth-factor-passkey-row-${pk.passkeyId}`,
+                        cells: [
+                          {
+                            content: (
+                              <span>
+                                <strong>{pk.label || pk.passkeyId}</strong>
+                                {pk.transports.length > 0 && (
+                                  <span style={{ color: "#64748b" }}>
+                                    {" "}
+                                    ({pk.transports.join(", ")})
+                                  </span>
+                                )}
+                              </span>
+                            ),
+                            style: tdStyle,
+                          },
+                          { content: pk.createdAt || "—", style: tdStyle },
+                          { content: pk.lastUsedAt || "—", style: tdStyle },
+                          {
+                            content: confirming ? (
+                              <span
+                                style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}
+                              >
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void executeRevokePasskey(factors.userName, pk.passkeyId)
+                                  }
+                                  data-testid={`auth-factor-passkey-revoke-confirm-${pk.passkeyId}`}
+                                  style={dangerButtonStyle}
+                                >
+                                  {busy
+                                    ? message(ADMIN_MSG.AUTH_FACTOR_BUSY_REVOKE)
+                                    : message(ADMIN_MSG.AUTH_FACTOR_REVOKE_CONFIRM)}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => setPendingRevoke(null)}
+                                  data-testid={`auth-factor-passkey-revoke-cancel-${pk.passkeyId}`}
+                                  style={secondaryButtonStyle}
+                                >
+                                  {message(ADMIN_MSG.AUTH_FACTOR_CANCEL_BTN)}
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingRevoke({
+                                    userName: factors.userName,
+                                    passkeyId: pk.passkeyId,
+                                  })
+                                }
+                                data-testid={`auth-factor-passkey-revoke-${pk.passkeyId}`}
+                                style={secondaryButtonStyle}
+                              >
+                                {message(ADMIN_MSG.AUTH_FACTOR_REVOKE_BTN)}
+                              </button>
+                            ),
+                            style: tdStyle,
+                          },
+                        ],
+                      };
+                    })}
+                  />
+                )}
+
+                <h4 style={{ margin: "16px 0 6px", fontSize: 14 }}>
+                  {message(ADMIN_MSG.AUTH_FACTOR_TOTP_TITLE)} ({factors.totpFactors.length})
+                </h4>
+                {factors.totpFactors.length === 0 ? (
+                  <p
+                    data-testid="auth-factor-totp-empty"
+                    style={{ color: "#64748b", fontSize: 13 }}
+                  >
+                    {message(ADMIN_MSG.AUTH_FACTOR_NO_TOTP)}
+                  </p>
+                ) : (
+                  <div data-testid="auth-factor-totp-list">
+                    {factors.totpFactors.map((totp) => (
+                      <p
+                        key={totp.totpId}
+                        data-testid={`auth-factor-totp-row-${totp.totpId}`}
+                        style={{ margin: "0 0 6px", fontSize: 13 }}
+                      >
+                        <strong>{totp.label || totp.totpId}</strong> · {totp.status} ·{" "}
+                        {message(ADMIN_MSG.AUTH_FACTOR_COL_CREATED)}: {totp.createdAt || "—"} ·{" "}
+                        {message(ADMIN_MSG.AUTH_FACTOR_COL_LAST_USED)}:{" "}
+                        {totp.lastUsedAt || "—"}
+                      </p>
+                    ))}
+                    {confirmResetUser === factors.userName ? (
+                      <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          disabled={factorBusy === "reset-totp"}
+                          onClick={() => void executeResetTotp(factors.userName)}
+                          data-testid="auth-factor-totp-reset-confirm"
+                          style={dangerButtonStyle}
+                        >
+                          {factorBusy === "reset-totp"
+                            ? message(ADMIN_MSG.AUTH_FACTOR_BUSY_RESET)
+                            : message(ADMIN_MSG.AUTH_FACTOR_RESET_CONFIRM)}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={factorBusy === "reset-totp"}
+                          onClick={() => setConfirmResetUser(null)}
+                          data-testid="auth-factor-totp-reset-cancel"
+                          style={secondaryButtonStyle}
+                        >
+                          {message(ADMIN_MSG.AUTH_FACTOR_CANCEL_BTN)}
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmResetUser(factors.userName)}
+                        data-testid="auth-factor-totp-reset"
+                        style={secondaryButtonStyle}
+                      >
+                        {message(ADMIN_MSG.AUTH_FACTOR_RESET_TOTP_BTN)}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </section>
 
@@ -589,6 +1021,7 @@ export const AuthReadinessPanel: React.FC = () => {
             {recoveryStepUpOpen && (
               <InlineStepUpPrompt
                 testIdPrefix="auth-admin-recovery-stepup"
+                passkeyAvailable={adminPasskeyAvailable}
                 onVerified={onRecoveryStepUpVerified}
                 onCancel={() => setRecoveryStepUpOpen(false)}
               />
@@ -644,6 +1077,17 @@ const buttonStyle: React.CSSProperties = {
   backgroundColor: "#0284c7",
   color: "#ffffff",
   fontWeight: 600,
+  cursor: "pointer",
+};
+
+const dangerButtonStyle: React.CSSProperties = {
+  padding: "4px 10px",
+  borderRadius: 4,
+  border: "1px solid #dc2626",
+  backgroundColor: "#dc2626",
+  color: "#ffffff",
+  fontWeight: 600,
+  fontSize: 12,
   cursor: "pointer",
 };
 

@@ -23,9 +23,11 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
@@ -40,8 +42,12 @@ import org.springframework.beans.factory.annotation.Autowired;
  * Admin readiness and transactional mail diagnostic REST surface.
  *
  * <pre>
- *   GET  /Rhythmyx/services/auth/admin/readiness
- *   POST /Rhythmyx/services/auth/admin/mail/test
+ *   GET    /Rhythmyx/services/auth/admin/readiness
+ *   POST   /Rhythmyx/services/auth/admin/mail/test
+ *   POST   /Rhythmyx/services/auth/admin/recovery
+ *   GET    /Rhythmyx/services/auth/admin/users/{userName}/factors
+ *   DELETE /Rhythmyx/services/auth/admin/users/{userName}/passkeys/{passkeyId}
+ *   DELETE /Rhythmyx/services/auth/admin/users/{userName}/totp
  * </pre>
  *
  * <p>Bean id {@code restAuthReadinessResource} is registered on the {@code rest-jax-rs} CXF server
@@ -186,6 +192,145 @@ public class AuthReadinessResource {
       log.error("Failed to initiate admin break-glass recovery", e);
       throw new WebApplicationException("Failed to initiate admin break-glass recovery", e, 500);
     }
+  }
+
+  @GET
+  @Path("/users/{userName}/factors")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Inspect enrolled MFA factor metadata for one user",
+      description =
+          "Admin-only factor inspector (#9240). Returns passkey and TOTP enrollment metadata"
+              + " only — never credential secrets, TOTP seeds, or public-key bytes.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = AdminUserFactorsResponse.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid user name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Target user not found"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Server error")
+      })
+  public AdminUserFactorsResponse getAdminUserFactors(@PathParam("userName") String userName) {
+    try {
+      return requireAdaptor().getAdminUserFactors(userName);
+    } catch (SecurityException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          e.getMessage(), e, isNotFound(e) ? Response.Status.NOT_FOUND : Response.Status.BAD_REQUEST);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to inspect admin user factors", e);
+      throw new WebApplicationException("Failed to inspect user factors", e, 500);
+    }
+  }
+
+  @DELETE
+  @Path("/users/{userName}/passkeys/{passkeyId}")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Revoke one enrolled passkey for a user",
+      description =
+          "Admin-only selective revocation (#9240). Requires Admin role and recent Admin step-up"
+              + " MFA, revokes only the targeted passkey, bumps the target session version, and"
+              + " emits a security audit event.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Passkey revoked",
+            content = @Content(schema = @Schema(implementation = MfaActionResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid user or passkey identifier"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Target user or passkey not found"),
+        @ApiResponse(responseCode = "409", description = "Conflicting concurrent change"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Server error")
+      })
+  public MfaActionResult revokeAdminUserPasskey(
+      @PathParam("userName") String userName, @PathParam("passkeyId") String passkeyId) {
+    try {
+      return requireAdaptor().revokeAdminUserPasskey(userName, passkeyId);
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
+    } catch (SecurityException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          e.getMessage(), e, isNotFound(e) ? Response.Status.NOT_FOUND : Response.Status.BAD_REQUEST);
+    } catch (IllegalStateException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.CONFLICT);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to revoke admin user passkey", e);
+      throw new WebApplicationException("Failed to revoke user passkey", e, 500);
+    }
+  }
+
+  @DELETE
+  @Path("/users/{userName}/totp")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Reset a user's TOTP authenticator factors",
+      description =
+          "Admin-only TOTP reset (#9240). Requires Admin role and recent Admin step-up MFA,"
+              + " revokes the target user's TOTP factors, bumps the target session version, and"
+              + " emits a security audit event. Unused recovery codes are left intact so a user"
+              + " who still holds another factor can re-enroll without break-glass recovery.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "TOTP factors reset",
+            content = @Content(schema = @Schema(implementation = MfaActionResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid user name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Target user not found"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Server error")
+      })
+  public MfaActionResult resetAdminUserTotp(@PathParam("userName") String userName) {
+    try {
+      return requireAdaptor().resetAdminUserTotp(userName);
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
+    } catch (SecurityException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          e.getMessage(), e, isNotFound(e) ? Response.Status.NOT_FOUND : Response.Status.BAD_REQUEST);
+    } catch (IllegalStateException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.CONFLICT);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to reset admin user TOTP factors", e);
+      throw new WebApplicationException("Failed to reset user TOTP factors", e, 500);
+    }
+  }
+
+  private static boolean isNotFound(IllegalArgumentException e) {
+    String msg = e.getMessage();
+    return msg != null && msg.toLowerCase(java.util.Locale.ROOT).contains("not found");
+  }
+
+  private static WebApplicationException stepUpRequired(PSStepUpRequiredException e) {
+    Response resp =
+        Response.status(428)
+            .type(MediaType.APPLICATION_JSON)
+            .entity(
+                Map.of(
+                    "error",
+                    "STEP_UP_REQUIRED",
+                    "message",
+                    StringUtils.defaultString(e.getMessage())))
+            .build();
+    return new WebApplicationException(e, resp);
   }
 
   private IAuthReadinessAdaptor requireAdaptor() {

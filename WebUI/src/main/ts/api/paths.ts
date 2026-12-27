@@ -1204,6 +1204,20 @@ export const PATHS = {
     return `${SERVICES_ROOT}/auth/admin/recovery`;
   },
   /**
+   * Admin passkey &amp; MFA factor inspector with selective revocation (#9240).
+   * {@code GET /services/auth/admin/users/{userName}/factors} and the two DELETE mutations.
+   * AuthZ: Admin role only; mutations also require recent Admin step-up MFA (428).
+   */
+  authAdminUserFactors(userName: string) {
+    return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/factors`;
+  },
+  authAdminUserPasskey(userName: string, passkeyId: string) {
+    return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/passkeys/${encodeURIComponent(passkeyId)}`;
+  },
+  authAdminUserTotp(userName: string) {
+    return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/totp`;
+  },
+  /**
    * SSO identity-provider configurations (#8978, parent #8977 Track A).
    * {@code /services/sso/idp-configs} — Admin only; secrets write-only/encrypted at rest.
    */
