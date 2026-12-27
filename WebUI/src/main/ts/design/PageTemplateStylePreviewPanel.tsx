@@ -292,6 +292,7 @@ export function PageTemplateStylePreviewPanel({
     themeBaseHref,
     testIdPrefix,
     emptyText: DESIGN_MSG.LAYOUT_STYLE_PREVIEW_EMPTY,
+    bridgeTargetOrigin: previewOrigin ?? undefined,
   });
 
   return (
@@ -443,9 +444,11 @@ export function PageTemplateStylePreviewPanel({
           data-testid={`${testIdPrefix}-scroll-region`}
         >
           {/* No sandbox attribute: the srcDoc is fully generated here
-              (escaped text, sanitized CSS, no script elements), and a
-              sandbox repeatedly logged blocked-script console errors
-              in Chromium on every preview render. */}
+              (escaped text, sanitized CSS, and at most the trusted
+              origin-checked canvas sender-bridge script from
+              visualCanvas/canvasSenderBridge), and a sandbox repeatedly
+              logged blocked-script console errors in Chromium on every
+              preview render. */}
           <iframe
             ref={iframeRef}
             data-testid={`${testIdPrefix}-iframe`}

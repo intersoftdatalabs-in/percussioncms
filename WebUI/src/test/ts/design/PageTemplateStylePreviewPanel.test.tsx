@@ -322,4 +322,25 @@ describe("PageTemplateStylePreviewPanel (#8965)", () => {
       payload: { target: { kind: "region", regionId: "content" } },
     });
   });
+
+  it("embeds the origin-checked canvas sender bridge and widget annotations in the preview document (#9322)", () => {
+    renderPanel({
+      regions: [
+        {
+          regionId: "content",
+          cssClass: "hero",
+          depth: 0,
+          widgets: [{ widgetId: "w-1", name: "Hero" }],
+        },
+      ],
+    });
+    const doc = previewIframe().getAttribute("srcdoc") ?? "";
+    const origin = normalizeOrigin(window.location.origin);
+    expect(origin).toBeTruthy();
+    expect(doc).toContain("<script data-perc-preview-canvas-bridge>");
+    expect(doc).toContain(`"targetOrigin":"${origin}"`);
+    expect(doc).not.toContain('"targetOrigin":"*"');
+    expect(doc).toContain('data-widget-id="w-1"');
+    expect(doc).toContain('data-region-id="content"');
+  });
 });

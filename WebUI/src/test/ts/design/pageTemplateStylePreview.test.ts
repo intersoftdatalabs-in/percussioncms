@@ -157,6 +157,7 @@ describe("pageTemplateStylePreview (#8965)", () => {
         cssClass: "hero hero",
         classTokens: ["hero"],
         depth: 1,
+        widgets: [],
       },
     ]);
 
@@ -362,5 +363,47 @@ describe("pageTemplateStylePreview (#8965)", () => {
       width: 1280,
       height: 800,
     });
+  });
+
+  it("renders annotated widget sketch nodes and the sender bridge only for exact origins (#9322)", () => {
+    const model = buildTemplatePreviewModel({
+      theme: "",
+      cssOverride: "",
+      viewportId: "desktop",
+      themePreviewEnabled: false,
+      regions: [
+        {
+          regionId: "content",
+          cssClass: "hero",
+          depth: 0,
+          widgets: [
+            { widgetId: "w-1", name: "Hero <widget>" },
+            { widgetId: "  ", name: "Ignored blank id" },
+          ],
+        },
+      ],
+    });
+    const doc = buildTemplatePreviewDocument({
+      model,
+      testIdPrefix: "preview",
+      emptyText: "Nothing here",
+      bridgeTargetOrigin: "http://localhost:3000/ignored-path",
+    });
+    expect(doc).toContain('data-widget-id="w-1"');
+    expect(doc).toContain('data-testid="preview-region-0-widget-0"');
+    expect(doc).toContain("Hero &lt;widget&gt;");
+    expect(doc).not.toContain("Ignored blank id");
+    expect(doc).toContain("<script data-perc-preview-canvas-bridge>");
+    expect(doc).toContain('"targetOrigin":"http://localhost:3000"');
+    expect(doc).not.toContain('"targetOrigin":"*"');
+
+    const noBridge = buildTemplatePreviewDocument({
+      model,
+      testIdPrefix: "preview",
+      emptyText: "Nothing here",
+      bridgeTargetOrigin: "*",
+    });
+    expect(noBridge).not.toContain("data-perc-preview-canvas-bridge");
+    expect(noBridge).not.toContain("postMessage");
   });
 });

@@ -28,6 +28,10 @@ import {
 } from "../../../main/ts/design/layoutDragDrop";
 import { PageTemplateLayoutPanel } from "../../../main/ts/design/PageTemplateLayoutPanel";
 import { DESIGN_MSG } from "../../../main/ts/design/messages";
+import {
+  createCanvasMessage,
+  normalizeOrigin,
+} from "../../../main/ts/visualCanvas";
 import { SAMPLE_TEMPLATE_XML } from "./pageTemplateLayoutFixture";
 
 vi.mock("../../../main/ts/api/design/pageTemplateLayoutApi", async (importOriginal) => {
@@ -1229,5 +1233,78 @@ describe("PageTemplateLayoutEditor drag-and-drop, palette & drawer (#8964)", () 
     // Clamped at 1: another shrink keeps the value.
     fireEvent.keyDown(slider, { key: "ArrowDown" });
     expect(spanSelect.value).toBe("1");
+  });
+
+  it("selects and highlights the host region/widget from preview canvas messages (#9322)", async () => {
+    await openEditor();
+    const iframe = screen.getByTestId(
+      "design-layout-style-preview-iframe",
+    ) as HTMLIFrameElement;
+    const srcdoc = iframe.getAttribute("srcdoc") ?? "";
+    const origin = normalizeOrigin(window.location.origin);
+    expect(origin).toBeTruthy();
+    expect(srcdoc).toContain("<script data-perc-preview-canvas-bridge>");
+    expect(srcdoc).toContain(`"targetOrigin":"${origin}"`);
+    expect(srcdoc).not.toContain('"targetOrigin":"*"');
+    // Widget annotations carry the saved widget ids for the content region.
+    expect(srcdoc).toContain('data-widget-id="957627309"');
+    expect(srcdoc).toContain('data-widget-id="957627310"');
+
+    // jsdom does not fire iframe load automatically; trigger the panel's
+    // load-tick subscription refresh before sending from the iframe source.
+    fireEvent.load(iframe);
+    const dispatch = (data: unknown): void => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data,
+          origin: window.location.origin,
+          source: iframe.contentWindow,
+        }),
+      );
+    };
+
+    // Region select from the preview iframe selects the host region row.
+    await waitFor(() => {
+      dispatch(
+        createCanvasMessage("canvas/select", {
+          target: { kind: "region", regionId: "content" },
+        }),
+      );
+      expect(
+        screen.getByTestId("design-layout-region-1").getAttribute("data-selected"),
+      ).toBe("true");
+    });
+
+    // Widget select maps to the content widget row.
+    dispatch(
+      createCanvasMessage("canvas/select", {
+        target: { kind: "widget", regionId: "content", widgetId: "957627309" },
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-widget-1-0").getAttribute("data-selected"),
+      ).toBe("true");
+    });
+
+    // Hover over an annotated region highlights its host tree row.
+    dispatch(
+      createCanvasMessage("canvas/hover", {
+        target: { kind: "region", regionId: "container" },
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-0").getAttribute("data-hovered"),
+      ).toBe("true");
+    });
+
+    // Hover clear removes the host highlight.
+    dispatch(createCanvasMessage("canvas/hover", { target: null }));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-0").getAttribute("data-hovered"),
+      ).toBeNull();
+    });
   });
 });

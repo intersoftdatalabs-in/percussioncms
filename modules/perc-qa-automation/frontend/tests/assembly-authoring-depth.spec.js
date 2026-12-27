@@ -207,6 +207,25 @@ test.describe("Active Assembly authoring depth", () => {
           `</body></html>`,
       });
     });
+    // Layout mode loads the author-authorized scoped page overrides (#9052);
+    // an unmocked GET returns a server 500 and fails the console-clean gate.
+    await page.route("**/rest/pages/42/layout-style-overrides", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          id: "42",
+          name: "Home",
+          siteName: "SiteA",
+          folderPath: "/",
+          // No template name: this fixture does not mock the page-template
+          // XML/theme lookup, so theme resolution stays a no-op.
+          templateName: "",
+          body: [],
+          head: "",
+        }),
+      });
+    });
   });
 
   test(
@@ -251,6 +270,10 @@ test.describe("Active Assembly authoring depth", () => {
         timeout: 20_000,
       });
 
+      // Slot chrome and preview-only toggle live in the Layout/Content mode
+      // tabs (#8966): switch to Layout for the slot-chip interactions.
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+
       // Human-readable labels with the numeric fallback when the server sends none.
       await page.locator('[data-testid="assembly-slot-3"]').click();
       await expect(page.locator('[data-testid="assembly-slot-item-88"]')).toContainText(
@@ -289,6 +312,8 @@ test.describe("Active Assembly authoring depth", () => {
       );
 
       // Preview-only hides the inline edit chrome; Edit outlines restores it.
+      // The field list assertions below target the Content tab panel.
+      await page.locator('[data-testid="assembly-mode-tab-content"]').click();
       const frame = page.frameLocator('[data-testid="assembly-preview-frame"]');
       const inline = frame.locator('[data-testid="assembly-inline-field-displaytitle"]');
       await expect(inline).toBeVisible({ timeout: 10_000 });
@@ -312,13 +337,57 @@ test.describe("Active Assembly authoring depth", () => {
         .poll(async () => inline.evaluate((el) => el.contentEditable))
         .toMatch(/true/i);
 
-      // Clicking the snippet marker on the canvas selects its slot + snippet.
+      // Clicking the snippet marker on the canvas selects its slot + snippet
+      // through the origin-checked preview sender bridge (#9322). Capture the
+      // host message events to prove the iframe bridge is the emitter.
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await page.evaluate(() => {
+        window.__percCanvasMessages = [];
+        window.addEventListener("message", (event) => {
+          const data = event.data;
+          if (
+            data &&
+            data.channel === "percussion.visual-canvas" &&
+            typeof data.type === "string" &&
+            data.type.startsWith("canvas/")
+          ) {
+            window.__percCanvasMessages.push({
+              type: data.type,
+              direction: data.direction,
+              target: data.payload && data.payload.target,
+              origin: event.origin,
+            });
+          }
+        });
+      });
       await page.locator('[data-testid="assembly-slot-3"]').click();
       await expect(page.locator('[data-testid="assembly-slot-5"]')).toHaveAttribute(
         "data-selected",
         "false",
       );
-      await frame.locator(".PsAaSnippet span").click();
+      const snippet = frame.locator(".PsAaSnippet span");
+      await snippet.hover();
+      await expect(page.locator('[data-testid="assembly-slot-5"]')).toHaveAttribute(
+        "data-canvas-hover",
+        "true",
+      );
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() =>
+              (window.__percCanvasMessages || []).some(
+                (entry) =>
+                  entry.type === "canvas/hover" &&
+                  entry.direction === "canvas->host" &&
+                  entry.target &&
+                  entry.target.kind === "slot" &&
+                  entry.target.slotId === 5,
+              ),
+            ),
+          { timeout: 10_000 },
+        )
+        .toBe(true);
+      await snippet.click();
       await expect(page.locator('[data-testid="assembly-slot-5"]')).toHaveAttribute(
         "data-selected",
         "true",
@@ -327,6 +396,25 @@ test.describe("Active Assembly authoring depth", () => {
         "data-selected",
         "true",
       );
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () =>
+                (window.__percCanvasMessages || []).some(
+                  (entry) =>
+                    entry.type === "canvas/select" &&
+                    entry.direction === "canvas->host" &&
+                    entry.target &&
+                    entry.target.kind === "slot" &&
+                    entry.target.slotId === 5 &&
+                    entry.target.relationshipId === 99 &&
+                    entry.origin === window.location.origin,
+                ),
+            ),
+          { timeout: 10_000 },
+        )
+        .toBe(true);
 
       const serious = consoleErrors.filter(
         (t) => !/favicon|ResizeObserver|net::ERR/i.test(t),

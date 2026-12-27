@@ -33,6 +33,7 @@ import {
   MIN_VIEWPORT_WIDTH,
   VIEWPORT_PRESETS,
   VIEWPORT_PRESET_IDS,
+  buildCanvasSenderBridgeScript,
   isViewportPresetId,
   isValidViewportWidth,
   parseCustomViewportWidth,
@@ -274,10 +275,26 @@ export function extractStyleBlocksFromHeadContent(
   return blocks.join("\n");
 }
 
+export interface TemplatePreviewWidgetInput {
+  readonly widgetId: string;
+  readonly name?: string;
+}
+
 export interface TemplatePreviewRegionInput {
   readonly regionId: string;
   readonly cssClass: string;
   readonly depth?: number;
+  /**
+   * Widgets placed in the region. Each entry renders an annotated sketch
+   * node ({@code data-widget-id} inside the region's {@code data-region-id})
+   * so the preview canvas bridge can report widget targets (#9322).
+   */
+  readonly widgets?: readonly TemplatePreviewWidgetInput[];
+}
+
+export interface TemplatePreviewWidgetModel {
+  readonly widgetId: string;
+  readonly name: string;
 }
 
 export interface TemplatePreviewRegionModel {
@@ -285,6 +302,7 @@ export interface TemplatePreviewRegionModel {
   readonly cssClass: string;
   readonly classTokens: readonly string[];
   readonly depth: number;
+  readonly widgets: readonly TemplatePreviewWidgetModel[];
 }
 
 export interface TemplatePreviewModelInput {
@@ -344,6 +362,12 @@ export function buildTemplatePreviewModel(
       cssClass: region.cssClass,
       classTokens: normalizeCssClassList(region.cssClass),
       depth: Math.max(0, region.depth ?? 0),
+      widgets: (region.widgets ?? [])
+        .map((widget) => ({
+          widgetId: (widget.widgetId ?? "").trim(),
+          name: (widget.name ?? "").trim(),
+        }))
+        .filter((widget) => widget.widgetId.length > 0),
     })),
   };
 }
@@ -370,6 +394,12 @@ export interface TemplatePreviewDocumentInput {
   readonly testIdPrefix: string;
   /** Text for the region-less empty state (already localized). */
   readonly emptyText: string;
+  /**
+   * Exact host origin the preview canvas sender bridge posts to. When
+   * absent or invalid (never {@code *}), no bridge script is emitted and
+   * the preview stays a passive sketch (#9322).
+   */
+  readonly bridgeTargetOrigin?: string;
 }
 
 /**
@@ -399,7 +429,13 @@ export interface TemplatePreviewDocumentInput {
  * queries evaluate against the preset viewport width — neither can
  * leak into or be masked by the surrounding editor document. Region ids
  * and class text are HTML-escaped; the CSS text is the already-sanitized
- * override (script-breakout payloads are blocked before this point).
+ * override (script-breakout payloads are blocked before this point).</p>
+ *
+ * <p>When {@code bridgeTargetOrigin} is a valid http(s) origin, the
+ * document ends with the trusted canvas sender-bridge script (#9322) that
+ * posts origin-checked {@code canvas/select} / {@code canvas/hover}
+ * envelopes to the host for annotated region and widget nodes. No script
+ * is emitted for invalid or wildcard origins.</p>
  */
 export function buildTemplatePreviewDocument(
   input: TemplatePreviewDocumentInput,
@@ -413,6 +449,7 @@ export function buildTemplatePreviewDocument(
     ":where(body){margin:0;font-family:system-ui,sans-serif;background:#fafbfc}",
     ":where(.perc-preview-root){padding:12px;box-sizing:border-box}",
     ":where(.perc-preview-region){border:1px dashed #c3cad4;border-radius:4px;padding:8px 10px;margin-bottom:8px;background:#fff;font-size:0.85rem;box-sizing:border-box}",
+    ":where(.perc-preview-widget){border:1px dotted #8a96a8;border-radius:3px;padding:4px 8px;margin-top:6px;background:#f7fafc;font-size:0.8rem;box-sizing:border-box}",
     ...depths.map(
       (depth) =>
         `:where(.perc-preview-region[data-depth="${depth}"]){margin-left:${depth * 16}px}`,
@@ -430,7 +467,15 @@ export function buildTemplatePreviewDocument(
             const label = region.cssClass
               ? ` <span>· ${escapePreviewHtmlText(region.cssClass)}</span>`
               : "";
-            return `<div data-testid="${escapePreviewHtmlAttribute(`${testIdPrefix}-region-${index}`)}" data-region-id="${escapePreviewHtmlAttribute(region.regionId)}" data-depth="${region.depth}" class="${escapePreviewHtmlAttribute(classes)}"><code>${escapePreviewHtmlText(region.regionId)}</code>${label}</div>`;
+            const widgetHtml = region.widgets
+              .map((widget, widgetIndex) => {
+                const widgetLabel = widget.name
+                  ? `<span> ${escapePreviewHtmlText(widget.name)}</span>`
+                  : "";
+                return `<div data-testid="${escapePreviewHtmlAttribute(`${testIdPrefix}-region-${index}-widget-${widgetIndex}`)}" data-widget-id="${escapePreviewHtmlAttribute(widget.widgetId)}" class="perc-preview-widget"><code>${escapePreviewHtmlText(widget.widgetId)}</code>${widgetLabel}</div>`;
+              })
+              .join("");
+            return `<div data-testid="${escapePreviewHtmlAttribute(`${testIdPrefix}-region-${index}`)}" data-region-id="${escapePreviewHtmlAttribute(region.regionId)}" data-depth="${region.depth}" class="${escapePreviewHtmlAttribute(classes)}"><code>${escapePreviewHtmlText(region.regionId)}</code>${label}${widgetHtml}</div>`;
           })
           .join("\n");
   const themeStyle = themeCss.css
@@ -444,12 +489,20 @@ export function buildTemplatePreviewDocument(
   const overrideStyle = model.sanitizedCss.css
     ? `<style data-testid="${escapePreviewHtmlAttribute(`${testIdPrefix}-css`)}">${model.sanitizedCss.css}</style>`
     : "";
+  const bridgeScript =
+    input.bridgeTargetOrigin != null
+      ? buildCanvasSenderBridgeScript(input.bridgeTargetOrigin)
+      : null;
+  const bridgeScriptTag = bridgeScript
+    ? `<script data-perc-preview-canvas-bridge>${bridgeScript}</script>`
+    : "";
   return [
     "<!doctype html>",
     '<html lang="en">',
     `<head><meta charset="utf-8">${baseHref}<style data-perc-preview-sketch>${sketchCss}</style>${themeStyle}${overrideStyle}</head>`,
     `<body class="${escapePreviewHtmlAttribute(bodyClass)}">`,
     regionHtml,
+    ...(bridgeScriptTag ? [bridgeScriptTag] : []),
     "</body>",
     "</html>",
   ].join("\n");

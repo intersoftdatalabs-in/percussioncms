@@ -345,7 +345,7 @@ describe("AssemblyHost authoring depth (#8342)", () => {
     });
   });
 
-  it("selects the slot and snippet when their marker is clicked on the canvas", async () => {
+  it("injects the origin-checked sender bridge and selects the slot/snippet on canvas click", async () => {
     const objectId = ((): string => {
       const row: unknown[] = new Array(15).fill(null);
       row[0] = 2;
@@ -355,7 +355,9 @@ describe("AssemblyHost authoring depth (#8342)", () => {
       return JSON.stringify(row);
     })();
     const previewDoc = document.implementation.createHTMLDocument("preview");
-    previewDoc.body.innerHTML = `<div class="PsAaSnippet" id='${objectId}'><span>Hero body</span></div>`;
+    previewDoc.body.innerHTML =
+      `<div class="PsAaSnippet" id='${objectId}'><span>Hero body</span></div>` +
+      `<div class="PsAaSlot" psAaLabel="Sidebar"><p data-testid="label-slot">Sidebar body</p></div>`;
     renderHost("?contentId=42&templateId=7", {
       ...baseProps(),
       loadCanvas: vi.fn().mockResolvedValue(depthCanvas()),
@@ -363,16 +365,70 @@ describe("AssemblyHost authoring depth (#8342)", () => {
     });
     await waitFor(() => {
       expect(screen.getByTestId("assembly-slot-5")).toBeTruthy();
+      expect(screen.getByTestId("assembly-preview-frame")).toBeTruthy();
     });
+    const frame = screen.getByTestId(
+      "assembly-preview-frame",
+    ) as HTMLIFrameElement;
+    // The host injects the bridge only for a live same-origin frame context;
+    // give the stubbed preview document the iframe's window for this test.
+    Object.defineProperty(previewDoc, "defaultView", {
+      value: frame.contentWindow,
+      configurable: true,
+    });
+    fireEvent.load(frame);
     await waitFor(() => {
       expect(
-        previewDoc.documentElement.getAttribute("data-aa-slot-listeners"),
-      ).toBe("true");
+        previewDoc.querySelector("script[data-perc-canvas-sender-bridge]"),
+      ).toBeTruthy();
     });
-    // fireEvent cannot resolve a window for a node in a second document, so
-    // dispatch the bubbling click natively — the host listener lives on previewDoc.
-    (previewDoc.querySelector("span") as HTMLElement).dispatchEvent(
+    const script = previewDoc.querySelector(
+      "script[data-perc-canvas-sender-bridge]",
+    ) as HTMLScriptElement;
+    // jsdom does not execute appended scripts; run the injected bridge
+    // source against a fake frame window to capture its origin-checked post.
+    const posted: Array<{
+      message: Record<string, unknown>;
+      targetOrigin: string;
+    }> = [];
+    const hostWindow = {
+      location: { origin: window.location.origin },
+      document: {},
+      postMessage: (message: unknown, targetOrigin: string) => {
+        posted.push({
+          message: message as Record<string, unknown>,
+          targetOrigin,
+        });
+      },
+    };
+    const frameWindow = { document: previewDoc, parent: hostWindow };
+    const runBridge = new Function(
+      "window",
+      "document",
+      script.textContent ?? "",
+    ) as (win: unknown, doc: Document) => void;
+    runBridge(frameWindow, previewDoc);
+    (previewDoc!.querySelector("span") as HTMLElement).dispatchEvent(
       new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(posted).toHaveLength(1);
+    expect(posted[0].targetOrigin).toBe(
+      window.location.origin,
+    );
+    expect(posted[0].message).toMatchObject({
+      channel: "percussion.visual-canvas",
+      version: 1,
+      direction: "canvas->host",
+      type: "canvas/select",
+      payload: { target: { kind: "slot", slotId: 5, relationshipId: 99 } },
+    });
+    // Deliver the bridge envelope from the iframe source to the host.
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: posted[0].message,
+        origin: window.location.origin,
+        source: frame.contentWindow,
+      }),
     );
     await waitFor(() => {
       expect(
@@ -382,5 +438,28 @@ describe("AssemblyHost authoring depth (#8342)", () => {
     expect(
       screen.getByTestId("assembly-slot-item-99").getAttribute("data-selected"),
     ).toBe("true");
+
+    // Classic label-only PsAaSlot markers still resolve through the injected
+    // slot catalog (label "Sidebar" -> slot 3) and select the slot host-side.
+    (previewDoc.querySelector('[data-testid="label-slot"]') as HTMLElement).dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(posted).toHaveLength(2);
+    expect(posted[1].message).toMatchObject({
+      type: "canvas/select",
+      payload: { target: { kind: "slot", slotId: 3 } },
+    });
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: posted[1].message,
+        origin: window.location.origin,
+        source: frame.contentWindow,
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-slot-3").getAttribute("data-selected"),
+      ).toBe("true");
+    });
   });
 });

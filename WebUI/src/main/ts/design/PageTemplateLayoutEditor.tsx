@@ -1145,6 +1145,12 @@ export function PageTemplateLayoutEditor({
                 regionId: row.region.regionId,
                 cssClass: row.region.cssClass,
                 depth: row.depth,
+                widgets: widgetsForRegion(layout, row.region.regionId).map(
+                  (widget) => ({
+                    widgetId: widget.id ?? "",
+                    name: widget.name ?? "",
+                  }),
+                ),
               }))}
               viewport={previewViewport}
               onViewportChange={setPreviewViewport}
