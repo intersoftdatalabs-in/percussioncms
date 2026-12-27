@@ -22,6 +22,26 @@
 
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-compiler-plugin</artifactId>
+				<configuration>
+					<testIncludes>
+						<testInclude>com/percussion/sitemanage/importer/PSImportFromUrlJobTest.java</testInclude>
+						<testInclude>com/percussion/sitemanage/importer/PSSiteImportServiceTest.java</testInclude>
+						<testInclude>com/percussion/sitemanage/service/PSSitePublishServiceTest.java</testInclude>
+						<testInclude>com/percussion/pagemanagement/service/PSPageServiceTest.java</testInclude>
+						<testInclude>com/percussion/pathmanagement/web/service/PSDesignPathItemServiceTest.java</testInclude>
+					</testIncludes>
+				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<excludedGroups>live-cactus</excludedGroups>
+				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-jar-plugin</artifactId>
 				<configuration>
 					<forceCreation>true</forceCreation>
@@ -106,7 +126,8 @@
 		</dependency>
 		<dependency>
 			<groupId>org.apache.cactus</groupId>
-			<artifactId>cactus</artifactId>
+			<artifactId>cactus.core.framework.uberjar.javaEE.14</artifactId>
+			<version>1.8.1</version>
 			<scope>test</scope>
 			<exclusions>
 				<exclusion>
@@ -264,45 +285,29 @@
 		</dependency>
 
 		<dependency>
-			<groupId>org.apache.tika</groupId>
-			<artifactId>tika-parsers</artifactId>
-			<version>${tika.version}</version>
-			<exclusions>
-				<exclusion>
-					<groupId>org.jvnet.staxex</groupId>
-					<artifactId>stax-ex</artifactId>
-				</exclusion>
-				<exclusion>
-					<groupId>javax.xml.soap</groupId>
-					<artifactId>javax.xml.soap-api</artifactId>
-				</exclusion>
-				<exclusion>
-					<groupId>asm</groupId>
-					<artifactId>asm</artifactId>
-				</exclusion>
-				<exclusion>
-					<groupId>com.google.code.gson</groupId>
-					<artifactId>gson</artifactId>
-				</exclusion>
-				<exclusion>
-					<groupId>org.bouncycastle</groupId>
-					<artifactId>bcmail-jdk18on</artifactId>
-				</exclusion>
-				<exclusion>
-					<groupId>org.bouncycastle</groupId>
-					<artifactId>bcprov-jdk18on</artifactId>
-				</exclusion>
-				<exclusion>
-					<groupId>org.bouncycastle</groupId>
-					<artifactId>bcpg-jdk18on</artifactId>
-				</exclusion>
-			</exclusions>
+			<groupId>com.percussion</groupId>
+			<artifactId>sitemanage</artifactId>
+			<version>${project.parent.version}</version>
+			<scope>provided</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.jdom</groupId>
+			<artifactId>jdom2</artifactId>
 			<scope>test</scope>
 		</dependency>
 		<dependency>
-			<groupId>com.percussion</groupId>
-			<artifactId>perc-deployer</artifactId>
-			<version>8.2.0-SNAPSHOT</version>
+			<groupId>org.junit.jupiter</groupId>
+			<artifactId>junit-jupiter</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.mockito</groupId>
+			<artifactId>mockito-core</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.mockito</groupId>
+			<artifactId>mockito-junit-jupiter</artifactId>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>
