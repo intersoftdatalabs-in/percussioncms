@@ -185,6 +185,13 @@ export function PageRegionOverridesPanel({
   const [promoteFolder, setPromoteFolder] = useState("");
   const [usageByKey, setUsageByKey] = useState<Record<string, UsageDrawerState>>({});
 
+  // Accessible names are composed from the translated visible label so
+  // they always contain it (WCAG 2.5.3 label-in-name, #9259): the TMX
+  // sentence for the aria explanation does not necessarily contain the
+  // visible Undo/Redo wording in every locale (e.g. de Redo).
+  const undoLabel = DESIGN_MSG.LAYOUT_UNDO;
+  const redoLabel = DESIGN_MSG.LAYOUT_REDO;
+
   const openPromoteForm = (key: string, widget: PageWidgetWire): void => {
     setPromoteKey(key);
     setPromoteName(widgetAssetName(widget));
@@ -601,11 +608,11 @@ export function PageRegionOverridesPanel({
                 type="button"
                 className={styles.slotBtn}
                 data-testid="assembly-layout-override-undo"
-                aria-label={message(ASSEMBLY_MSG.OVERRIDE_UNDO_ARIA)}
+                aria-label={`${undoLabel} — ${message(ASSEMBLY_MSG.OVERRIDE_UNDO_ARIA)}`}
                 disabled={saving || !canUndo}
                 onClick={onUndo}
               >
-                {DESIGN_MSG.LAYOUT_UNDO}
+                {undoLabel}
               </button>
             ) : null}
             {onRedo ? (
@@ -613,11 +620,11 @@ export function PageRegionOverridesPanel({
                 type="button"
                 className={styles.slotBtn}
                 data-testid="assembly-layout-override-redo"
-                aria-label={message(ASSEMBLY_MSG.OVERRIDE_REDO_ARIA)}
+                aria-label={`${redoLabel} — ${message(ASSEMBLY_MSG.OVERRIDE_REDO_ARIA)}`}
                 disabled={saving || !canRedo}
                 onClick={onRedo}
               >
-                {DESIGN_MSG.LAYOUT_REDO}
+                {redoLabel}
               </button>
             ) : null}
             <button

@@ -271,7 +271,12 @@ export const ASSEMBLY_MSG = {
    * {@code @Redo}, {@code @Preview viewport}, {@code @Desktop}, …) — full
    * ship-matrix translations already — so this slice adds only the two
    * override-specific aria strings, with full 21-locale TMX segments.
-   * The aria text starts with the visible label (label-content-name).
+   * Panels compose the accessible name at runtime as
+   * {@code <visible Undo/Redo label> — <this aria text>} (WCAG 2.5.3
+   * label-in-name, #9259): TMX translations of these sentences do not
+   * necessarily contain the translated visible label (e.g. de Redo:
+   * visible {@code Wiederholen} vs aria {@code … wiederherstellen}),
+   * so containment must not rely on translator wording.
    */
   OVERRIDE_UNDO_ARIA: "perc.ui.assembly@Undo last page override change",
   OVERRIDE_REDO_ARIA: "perc.ui.assembly@Redo page override change",

@@ -207,6 +207,99 @@ describe("AssemblyHost live-preview viewport + override undo/redo (#9244)", () =
     expect(screen.queryByTestId("assembly-preview-viewport-invalid")).toBeNull();
   });
 
+  it("posts host/viewport only after iframe load, including after a reload tick (#9259)", async () => {
+    renderHost(baseProps());
+    const frame = await awaitPreviewFrame();
+    const source = frame.contentWindow as Window;
+    const postMessage = vi.spyOn(source, "postMessage");
+    const viewportCalls = (): Array<[Record<string, unknown>, string]> =>
+      (postMessage.mock.calls as Array<[Record<string, unknown>, string]>).filter(
+        ([message]) => message.type === "host/viewport",
+      );
+
+    // A preset change before the first load resizes the frame but must
+    // not post yet: the preview document has no canvas listener until
+    // it loads, so an early host/viewport would be dropped.
+    fireEvent.click(screen.getByTestId("assembly-preview-viewport-tablet"));
+    await waitFor(() => {
+      expect(frame.getAttribute("data-viewport-width")).toBe("768");
+    });
+    expect(viewportCalls()).toHaveLength(0);
+
+    fireEvent.load(frame);
+    await waitFor(() => {
+      expect(viewportCalls().length).toBeGreaterThan(0);
+    });
+    expect(viewportCalls()[0]?.[0]).toMatchObject({
+      channel: "percussion.visual-canvas",
+      version: 1,
+      direction: "host->canvas",
+      payload: { presetId: "tablet", width: 768, height: 1024 },
+    });
+    expect(viewportCalls()[0]?.[1]).toBe(window.location.origin);
+
+    // An already-loaded frame still receives preset changes immediately.
+    fireEvent.click(screen.getByTestId("assembly-preview-viewport-mobile"));
+    await waitFor(() => {
+      expect(
+        viewportCalls().some(
+          ([message]) =>
+            (message.payload as { presetId?: string }).presetId === "mobile",
+        ),
+      ).toBe(true);
+    });
+
+    // A reload tick (override save remounts the iframe via key) must not
+    // post to the remounted frame before its load; the load reposts the
+    // latest resolved preset (mobile, chosen above).
+    fireEvent.click(screen.getByTestId("assembly-mode-tab-layout"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-page-regions")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-region-widget-move-up-Main-1"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Main-0").textContent,
+      ).toContain("Text");
+    });
+    fireEvent.click(screen.getByTestId("assembly-layout-override-save"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-layout-override-notice").textContent,
+      ).toMatch(/Layout overrides saved/);
+    });
+    let reloadedFrame: HTMLIFrameElement | undefined;
+    await waitFor(() => {
+      const next = screen.getByTestId(
+        "assembly-preview-frame",
+      ) as HTMLIFrameElement;
+      if (next !== frame) {
+        reloadedFrame = next;
+      }
+      expect(reloadedFrame).toBeTruthy();
+    });
+    const frameAfterReload = reloadedFrame as HTMLIFrameElement;
+    const postMessageAfterReload = vi.spyOn(
+      frameAfterReload.contentWindow as Window,
+      "postMessage",
+    );
+    const viewportCallsAfterReload =
+      (): Array<[Record<string, unknown>, string]> =>
+        (
+          postMessageAfterReload.mock
+            .calls as Array<[Record<string, unknown>, string]>
+        ).filter(([message]) => message.type === "host/viewport");
+    expect(viewportCallsAfterReload()).toHaveLength(0);
+
+    fireEvent.load(frameAfterReload);
+    await waitFor(() => {
+      expect(viewportCallsAfterReload().length).toBeGreaterThan(0);
+    });
+    expect(viewportCallsAfterReload()[0]?.[0]).toMatchObject({
+      payload: { presetId: "mobile", width: 375, height: 812 },
+    });
+  });
+
   it("undoes/redoes Layout widget edits via panel buttons with disabled states", async () => {
     renderHost(baseProps());
     await awaitPreviewFrame();

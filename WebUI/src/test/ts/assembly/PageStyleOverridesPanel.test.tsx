@@ -238,6 +238,39 @@ describe("PageStyleOverridesPanel (#9198 direct tests)", () => {
     expect(onRedo).toHaveBeenCalledTimes(1);
   });
 
+  it("starts localized accessible names with the visible label even when the TMX aria sentence does not (de, #9259)", () => {
+    // Real de TMX segments: visible Redo is `Wiederholen`, while the
+    // override-redo aria sentence is `Seitenüberschreibungsänderung
+    // wiederherstellen` — it does not contain the visible label, so the
+    // accessible name must be composed at runtime (WCAG 2.5.3).
+    const german: Record<string, string> = {
+      "perc.ui.design.modern@Undo": "Rückgängig machen",
+      "perc.ui.design.modern@Redo": "Wiederholen",
+      "perc.ui.assembly@Undo last page override change":
+        "Letzte Seitenüberschreibungsänderung rückgängig machen",
+      "perc.ui.assembly@Redo page override change":
+        "Seitenüberschreibungsänderung wiederherstellen",
+    };
+    (window as unknown as { I18N: { message: (k: string) => string } }).I18N = {
+      message: (k: string) => german[k] ?? k,
+    };
+    try {
+      renderPanel({ canUndo: true, canRedo: true, onUndo: vi.fn(), onRedo: vi.fn() });
+
+      const undo = screen.getByTestId("assembly-style-undo");
+      const redo = screen.getByTestId("assembly-style-redo");
+      expect(undo.textContent?.trim()).toBe("Rückgängig machen");
+      expect(redo.textContent?.trim()).toBe("Wiederholen");
+      expect(undo.getAttribute("aria-label")?.startsWith("Rückgängig machen")).toBe(true);
+      expect(redo.getAttribute("aria-label")?.startsWith("Wiederholen")).toBe(true);
+      expect(redo.getAttribute("aria-label")).toContain(
+        "Seitenüberschreibungsänderung wiederherstellen",
+      );
+    } finally {
+      delete (window as unknown as { I18N?: unknown }).I18N;
+    }
+  });
+
   it("disables Undo/Redo while saving even when the history stacks allow them (#9244)", () => {
     renderPanel({
       saving: true,

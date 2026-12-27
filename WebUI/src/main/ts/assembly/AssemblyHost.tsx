@@ -1006,6 +1006,13 @@ export function AssemblyHost({
   const [previewHref, setPreviewHref] = useState<string | null>(null);
   /** Bumped after override saves so the assembled iframe remounts and re-renders (Codex P2). */
   const [previewReloadTick, setPreviewReloadTick] = useState(0);
+  /**
+   * Bumped by the preview iframe {@code onLoad} (#9259, design peer
+   * {@code frameLoadTick}): host/viewport reposts gate on this tick so
+   * a remounted frame's document has registered its canvas listener
+   * before the preset is posted to it.
+   */
+  const [previewFrameLoadTick, setPreviewFrameLoadTick] = useState(0);
   const [errorKey, setErrorKey] = useState<string | null>(
     contentId == null ? ASSEMBLY_MSG.MISSING_ITEM : null,
   );
@@ -4017,12 +4024,17 @@ export function AssemblyHost({
   // Mirror viewport preset changes into the live preview iframe as typed
   // host/viewport protocol messages (#9244). Invalid custom widths
   // (resolved == null) post nothing; the frame keeps its last width.
+  // Gated on the frame-load tick (#9259): a reload-tick remount must not
+  // post before the new preview document loads and registers its canvas
+  // listener — the message would be dropped. The iframe onLoad bumps
+  // the tick, which reposts the latest resolved preset; preset changes
+  // on an already-loaded frame post immediately through the same effect.
   useEffect(() => {
-    if (canvasOrigin == null || previewHref == null) return;
+    if (previewFrameLoadTick === 0 || canvasOrigin == null || previewHref == null) return;
     postPreviewViewportToPreview();
     // postPreviewViewportToPreview reads the resolved viewport state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasOrigin, previewHref, previewReloadTick, resolvedPreviewViewport]);
+  }, [canvasOrigin, previewHref, previewFrameLoadTick, resolvedPreviewViewport]);
 
   // Layout/Style override undo/redo shortcuts (#9244): Ctrl/Cmd+Z,
   // Ctrl/Cmd+Shift+Z (and Ctrl/Cmd+Y) act on the active mode's history
@@ -5591,7 +5603,9 @@ export function AssemblyHost({
                 setRichField(null);
                 paintFieldOverlay();
                 postCanvasSelectionToPreview();
-                postPreviewViewportToPreview();
+                // Repost the latest resolved viewport now that this
+                // document can receive it (load-tick-gated effect, #9259).
+                setPreviewFrameLoadTick((tick) => tick + 1);
               }}
             />
           </div>
