@@ -839,6 +839,56 @@ export function countConfigurationCatalogAuditExportEntries(
   return Math.max(0, countCsvRecords(text) - 1);
 }
 
+/** Running state for {@link countCsvRecords} while scanning a CSV body character by character. */
+type CsvRecordScanState = {
+  records: number;
+  hasPartialRecord: boolean;
+  inQuotes: boolean;
+};
+
+/** True when {@code i} starts an escaped quote pair ({@code ""}) inside a quoted CSV field. */
+function isEscapedCsvQuoteAt(text: string, i: number): boolean {
+  return text.charAt(i) === '"' && text.charAt(i + 1) === '"';
+}
+
+/** True when {@code i} is a record boundary: LF, or a CR that is not the first half of CRLF. */
+function isCsvRecordTerminatorAt(text: string, i: number): boolean {
+  const ch = text.charAt(i);
+  return ch === "\n" || (ch === "\r" && text.charAt(i + 1) !== "\n");
+}
+
+/**
+ * Consume one character inside a quoted field, returning the index of the last character consumed
+ * (the closing index of an escaped {@code ""} pair, otherwise {@code i}).
+ */
+function scanQuotedCsvChar(text: string, i: number, state: CsvRecordScanState): number {
+  if (isEscapedCsvQuoteAt(text, i)) {
+    return i + 1;
+  }
+  if (text.charAt(i) === '"') {
+    state.inQuotes = false;
+  }
+  return i;
+}
+
+/** Consume one character outside quoted fields, updating quote state and record boundaries. */
+function scanUnquotedCsvChar(text: string, i: number, state: CsvRecordScanState): void {
+  const ch = text.charAt(i);
+  if (ch === '"') {
+    state.inQuotes = true;
+    state.hasPartialRecord = true;
+    return;
+  }
+  if (isCsvRecordTerminatorAt(text, i)) {
+    state.records += 1;
+    state.hasPartialRecord = false;
+    return;
+  }
+  if (ch !== "\r") {
+    state.hasPartialRecord = true;
+  }
+}
+
 /**
  * Count RFC 4180 records in a CSV body (#9269 review): an audited value can legitimately
  * contain a newline (e.g. a multiline config.xml value restored by rollback), which the server
@@ -846,30 +896,15 @@ export function countConfigurationCatalogAuditExportEntries(
  * ({@code ""} is an escaped quote inside a quoted field) and counts separators outside quotes.
  */
 function countCsvRecords(text: string): number {
-  let records = 0;
-  let hasPartialRecord = false;
-  let inQuotes = false;
+  const state: CsvRecordScanState = { records: 0, hasPartialRecord: false, inQuotes: false };
   for (let i = 0; i < text.length; i += 1) {
-    const ch = text.charAt(i);
-    if (inQuotes) {
-      if (ch === '"' && text.charAt(i + 1) === '"') {
-        i += 1;
-      } else if (ch === '"') {
-        inQuotes = false;
-      }
-      continue;
-    }
-    if (ch === '"') {
-      inQuotes = true;
-      hasPartialRecord = true;
-    } else if (ch === "\n" || (ch === "\r" && text.charAt(i + 1) !== "\n")) {
-      records += 1;
-      hasPartialRecord = false;
-    } else if (ch !== "\r") {
-      hasPartialRecord = true;
+    if (state.inQuotes) {
+      i = scanQuotedCsvChar(text, i, state);
+    } else {
+      scanUnquotedCsvChar(text, i, state);
     }
   }
-  return hasPartialRecord ? records + 1 : records;
+  return state.hasPartialRecord ? state.records + 1 : state.records;
 }
 
 /** Filename from a {@code Content-Disposition} header, falling back to the format default. */
