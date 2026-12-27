@@ -19,30 +19,21 @@ package com.percussion.utils.security;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.security.PSEncryptionException;
 import com.percussion.security.PSPasswordHandler;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
-/**
- * @todo Fix it... fails on Linux buildServer
- */
-@Disabled
 public class PSPasswordHandlerTests {
 
-  private static String savedEncPass;
-
   @Test
-  public void testPasswordHandler() throws PSEncryptionException, InterruptedException {
+  public void testPasswordHandler() throws PSEncryptionException {
     String encodedPw =
         PSPasswordHandler.getHashedPassword(
             "HEY WHADAYA DOIN' WITH YOUR LIFE HEY WHADAYA DOIN' WITH YOUR LIFE");
-    savedEncPass = encodedPw;
 
-    System.out.println("Encoded:" + encodedPw);
-    System.out.println("Encoded Length:" + encodedPw.length());
     assertNotNull(encodedPw);
 
     assertTrue(
@@ -51,21 +42,16 @@ public class PSPasswordHandlerTests {
 
     assertFalse(PSPasswordHandler.checkHashedPassword("I'll be home for Christmas", encodedPw));
 
-    try {
-      assertFalse(PSPasswordHandler.checkHashedPassword(null, encodedPw));
-    } catch (IllegalArgumentException e) {
-      System.out.println("Null check passed.");
-    }
-
-    try {
-      assertFalse(PSPasswordHandler.checkHashedPassword("test", null));
-    } catch (IllegalArgumentException e) {
-      System.out.println("Null check passed.");
-    }
+    assertThrows(
+        IllegalArgumentException.class, () -> PSPasswordHandler.checkHashedPassword(null, encodedPw));
+    assertThrows(
+        IllegalArgumentException.class, () -> PSPasswordHandler.checkHashedPassword("test", null));
   }
 
   @Test
   public void testSecondTime() throws PSEncryptionException {
+    // Fixed PBKDF2WithHmacSHA512 hash vector (128-byte salt appended) proving hashes produced by
+    // earlier builds remain verifiable on every platform.
     assertTrue(
         PSPasswordHandler.checkHashedPassword(
             "HEY WHADAYA DOIN' WITH YOUR LIFE HEY WHADAYA DOIN' WITH YOUR LIFE",

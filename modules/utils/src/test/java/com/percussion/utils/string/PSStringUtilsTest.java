@@ -26,7 +26,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /** Unit tests for string utilities. */
@@ -269,25 +268,41 @@ public class PSStringUtilsTest {
 
   /** Test the path abbreviator. */
   @Test
-  // TODO: Fix me
-  @Disabled("Test is failing")
   public void testPathAbbreviator() {
     Font x = new Font("Arial", Font.PLAIN, 12);
-    Dimension dim = new Dimension(30, 12);
+
+    // Narrow width always collapses to the elided last component
+    Dimension dim = new Dimension(1, 12);
     String result = PSStringUtils.abbreviatePath("//aaa/bbb/ccc.xyz", dim, x);
     assertEquals(".../ccc.xyz", result);
 
-    dim = new Dimension(120, 12);
+    // Width measured from the same Font make the thresholds independent of host font metrics
+    dim = new Dimension(ceilWidth(x, "//aaa/bbb/ccc.xyz"), 12);
     result = PSStringUtils.abbreviatePath("//aaa/bbb/ccc.xyz", dim, x);
     assertEquals("//aaa/bbb/ccc.xyz", result);
 
-    dim = new Dimension(150, 12);
-    result = PSStringUtils.abbreviatePath("//aaaaa/bbbbb/ccccc/ddddd/eeeee.xyz", dim, x);
-    assertEquals("//aaaaa/.../ddddd/eeeee.xyz", result);
+    String path = "//aaaaa/bbbbb/ccccc/ddddd/eeeee.xyz";
+    String elidedMiddle = "//aaaaa/.../ddddd/eeeee.xyz";
+    String elidedTwo = "//aaaaa/bbbbb/.../ddddd/eeeee.xyz";
+    int fullWidth = ceilWidth(x, path);
+    int elidedMiddleWidth = ceilWidth(x, elidedMiddle);
+    int elidedTwoWidth = ceilWidth(x, elidedTwo);
+    assertTrue(
+        elidedMiddleWidth < elidedTwoWidth && elidedTwoWidth < fullWidth,
+        "expected progressively wider candidate strings for this font");
 
-    dim = new Dimension(200, 12);
-    result = PSStringUtils.abbreviatePath("//aaaaa/bbbbb/ccccc/ddddd/eeeee.xyz", dim, x);
-    assertEquals("//aaaaa/bbbbb/.../ddddd/eeeee.xyz", result);
+    dim = new Dimension(elidedMiddleWidth, 12);
+    result = PSStringUtils.abbreviatePath(path, dim, x);
+    assertEquals(elidedMiddle, result);
+
+    dim = new Dimension(elidedTwoWidth, 12);
+    result = PSStringUtils.abbreviatePath(path, dim, x);
+    assertEquals(elidedTwo, result);
+  }
+
+  private static int ceilWidth(Font font, String text) {
+    java.awt.font.FontRenderContext ctx = new java.awt.font.FontRenderContext(null, false, false);
+    return (int) Math.ceil(font.getStringBounds(text, ctx).getWidth());
   }
 
   /** Test user name validation. */

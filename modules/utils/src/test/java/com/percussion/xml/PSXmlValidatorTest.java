@@ -20,18 +20,24 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.File;
-import java.io.FileWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.commons.lang3.StringUtils;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** Test the xml validator class. */
 public class PSXmlValidatorTest {
+
+  @TempDir Path tempDir;
+
+  private Path m_xsdFile;
+  private Path m_goodFile;
+  private Path m_badFile;
 
   /** */
   public PSXmlValidatorTest() {
@@ -39,68 +45,41 @@ public class PSXmlValidatorTest {
   }
 
   @Test
-  @Disabled("TODO: Add namespace to test catalog")
   public void testValidation() throws Exception {
     List<Exception> errors = new ArrayList<Exception>();
-    assertTrue(PSXmlValidator.validateXmlAgainstSchema(m_goodFile, m_xsdFile, errors));
+    assertTrue(
+        PSXmlValidator.validateXmlAgainstSchema(
+            m_goodFile.toFile(), m_xsdFile.toFile(), errors),
+        "valid document should validate: " + errors);
     assertEquals(0, errors.size());
     errors = new ArrayList<Exception>();
-    assertFalse(PSXmlValidator.validateXmlAgainstSchema(m_badFile, m_xsdFile, errors));
+    assertFalse(PSXmlValidator.validateXmlAgainstSchema(m_badFile.toFile(), m_xsdFile.toFile(), errors));
     assertEquals(1, errors.size());
   }
 
-  /* (non-Javadoc)
-   * @see junit.framework.TestCase#setUp()
-   */
   @BeforeEach
   public void setUp() throws Exception {
-    if (!DIR.exists()) DIR.mkdirs();
-    m_xsdFile = new File(DIR, "testXsd.xsd");
-    m_goodFile = new File(DIR, "good.xml");
-    m_badFile = new File(DIR, "bad.xml");
+    Files.createDirectories(tempDir);
+    m_xsdFile = tempDir.resolve("testXsd.xsd");
+    m_goodFile = tempDir.resolve("good.xml");
+    m_badFile = tempDir.resolve("bad.xml");
 
+    String xsdLocation = m_xsdFile.toUri().toString();
     createFile(m_xsdFile, XSD);
-    createFile(
-        m_goodFile, StringUtils.replace(GOOD_XML, "@@XSD_PATH@@", m_xsdFile.getAbsolutePath()));
-    createFile(
-        m_badFile, StringUtils.replace(BAD_XML, "@@XSD_PATH@@", m_xsdFile.getAbsolutePath()));
+    createFile(m_goodFile, StringUtils.replace(GOOD_XML, "@@XSD_PATH@@", xsdLocation));
+    createFile(m_badFile, StringUtils.replace(BAD_XML, "@@XSD_PATH@@", xsdLocation));
   }
 
   /**
    * Utility method to create a file
    *
-   * @param file
-   * @param content
-   * @throws Exception
+   * @param file the file to create
+   * @param content the file content
+   * @throws Exception if the file cannot be written
    */
-  private void createFile(File file, String content) throws Exception {
-    FileWriter fw = null;
-
-    try {
-      if (file.exists()) file.delete();
-      fw = new FileWriter(file);
-      fw.write(content);
-    } finally {
-      if (fw != null) fw.close();
-    }
+  private void createFile(Path file, String content) throws Exception {
+    Files.writeString(file, content, StandardCharsets.UTF_8);
   }
-
-  /* (non-Javadoc)
-   * @see junit.framework.TestCase#tearDown()
-   */
-  @AfterEach
-  public void tearDown() throws Exception {
-    m_xsdFile.delete();
-    m_goodFile.delete();
-    m_badFile.delete();
-    DIR.delete();
-  }
-
-  private File m_xsdFile;
-  private File m_goodFile;
-  private File m_badFile;
-
-  private static final File DIR = new File("CONFIGTESTTEMP");
 
   private static final String XSD =
       "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n"
