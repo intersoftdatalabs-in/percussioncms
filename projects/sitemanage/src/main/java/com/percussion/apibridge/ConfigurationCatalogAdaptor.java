@@ -406,7 +406,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     this.actorSupplier = actorSupplier != null ? actorSupplier : this::currentUserName;
     this.clock = clock != null ? clock : Clock.systemUTC();
     this.readOnlyDiscovery =
-        readOnlyDiscovery != null ? readOnlyDiscovery : ReadOnlyConfigDomains::discover;
+        readOnlyDiscovery != null ? readOnlyDiscovery : ReadOnlyConfigDomains::discoverAll;
   }
 
   /** One read-only discovery pass; any failure degrades to no read-only entries (never throws). */

@@ -501,6 +501,102 @@ class ReadOnlyConfigDomainsTest {
         ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?keyStore=keep-me"));
   }
 
+  /**
+   * Erlang r3 (#9270) sweep for the URL-pattern/delivery sanitizer: the short credential names
+   * {@code loginPw}/{@code loginId}/{@code pw}/{@code auth} and the long compounds {@code
+   * credential}/{@code passphrase}/{@code privateKey}/{@code signingKey} must redact like
+   * {@code password}, including percent-encoded, compound ({@code myLoginPw}), and
+   * semicolon-bearing forms, while look-alikes ({@code authType}/{@code author}/{@code login})
+   * pass through verbatim.
+   */
+  @Test
+  void urlPatternSanitizationMasksLoginAuthAndCompoundCredentialParams() {
+    assertEquals(
+        "https://api.example.com/*?loginPw=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?loginPw=provider-loginpw-secret&x=1"));
+    assertEquals(
+        "https://api.example.com/*?loginId=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?loginId=provider-loginid-secret"));
+    assertEquals(
+        "https://api.example.com/*?pw=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?pw=provider-pw-secret"));
+    assertEquals(
+        "https://api.example.com/*?auth=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?auth=provider-auth-secret"));
+    assertEquals(
+        "https://api.example.com/*?credential=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?credential=provider-credential-secret"));
+    assertEquals(
+        "https://api.example.com/*?passphrase=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?passphrase=provider-passphrase-secret"));
+    assertEquals(
+        "https://api.example.com/*?privateKey=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?privateKey=provider-privatekey-secret"));
+    assertEquals(
+        "https://api.example.com/*?signingKey=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?signingKey=provider-signingkey-secret"));
+    assertEquals(
+        "https://api.example.com/*?myLoginPw=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?myLoginPw=compound-loginpw-secret&x=1"));
+    // Percent-encoded names decode before classification (%6c = 'l').
+    assertEquals(
+        "https://api.example.com/*?loginPw=********",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?%6coginPw=encoded-loginpw-secret"));
+    // Semicolon-bearing values of the new names are consumed whole.
+    assertEquals(
+        "https://api.example.com/*?loginPw=********&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?loginPw=alpha;bravo&x=1"));
+    // Negatives: longer look-alike names pass through verbatim.
+    assertEquals(
+        "https://api.example.com/*?authType=visible-type&x=1",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?authType=visible-type&x=1"));
+    assertEquals(
+        "https://api.example.com/*?author=visible-author",
+        ReadOnlyConfigDomains.sanitizeUrlPattern("https://api.example.com/*?author=visible-author"));
+    assertEquals(
+        "https://api.example.com/*?login=visible-login-action",
+        ReadOnlyConfigDomains.sanitizeUrlPattern(
+            "https://api.example.com/*?login=visible-login-action"));
+  }
+
+  @Test
+  void deliveryConnectionUrlRedactsLoginCredentialParamsButStaysVisible() throws Exception {
+    String deliveryServers =
+        """
+        <DeliveryServerConfig>
+          <DeliveryServer>
+            <server-type>production</server-type>
+            <connection-url>https://dts.internal.example.com:8443?loginPw=delivery-loginpw-secret&amp;authType=visible-type</connection-url>
+            <user>delivery-operator</user>
+            <password>delivery-password-secret</password>
+          </DeliveryServer>
+        </DeliveryServerConfig>
+        """;
+    ConfigurationCatalogAdaptor adaptor =
+        adaptor(null, null, null, write("delivery-servers.xml", deliveryServers));
+
+    ConfigurationCatalogEntry connectionUrl =
+        adaptor.findEntryByKey("delivery.server.0.connectionUrl");
+    assertNotNull(connectionUrl);
+    assertEquals(
+        "https://dts.internal.example.com:8443?loginPw=********&authType=visible-type",
+        connectionUrl.getCurrentValue());
+    assertFalse(connectionUrl.getSecret());
+    assertTrue(adaptor.findEntryByKey("delivery.server.0.user").getSecret());
+    assertTrue(adaptor.findEntryByKey("delivery.server.0.password").getSecret());
+  }
+
   @Test
   void missingFilesYieldEmptyOutboundDiscovery() {
     assertTrue(

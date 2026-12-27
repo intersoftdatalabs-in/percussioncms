@@ -1716,6 +1716,79 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     readOnly: true,
   };
 
+  // Read-only system/config operational domains (#9270): audit logging, logger, object store,
+  // auth types, and the remaining config.xml sections.
+  const AUDIT_LOG_ENTRY = {
+    key: "auditLog.generateLog",
+    displayName: "Generate audit log",
+    category: "Audit",
+    sourceFile: "audit-log.properties",
+    dataType: "boolean",
+    currentValue: "true",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const OBJECTSTORE_SECRET_ENTRY = {
+    key: "objectStore.loginPw",
+    displayName: "Object store login password",
+    category: "ObjectStore",
+    sourceFile: "objectstore.properties",
+    dataType: "string",
+    currentValue: "********",
+    secret: true,
+    secretConfigured: true,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const RXLOGGER_ENTRY = {
+    key: "rxlogger.log4j.rootLogger",
+    displayName: "Root logger configuration",
+    category: "Logging",
+    sourceFile: "rxlogger.properties",
+    dataType: "string",
+    currentValue: "INFO, console, file",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const AUTHTYPES_ENTRY = {
+    key: "authTypes.authtype.0",
+    displayName: "Auth type 0 implementation resource",
+    category: "Auth",
+    sourceFile: "authtypes.properties",
+    dataType: "string",
+    currentValue: "sys_casSupport/casSupport_0",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
+  const CONFIG_XML_JDBC_ENTRY = {
+    key: "jdbcDrivers.h2.className",
+    displayName: "JDBC driver h2 className",
+    category: "Datasources",
+    sourceFile: "config.xml",
+    dataType: "string",
+    currentValue: "org.h2.Driver",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    readOnly: true,
+  };
+
   it("offers Outbound category and outbound source files; outbound secrets render masked (#9237)", async () => {
     mockedList.mockResolvedValue([BLOCKED_URL_ENTRY, PROXY_PASSWORD_ENTRY, DELIVERY_URL_ENTRY]);
     mockedGet.mockResolvedValue(PROXY_PASSWORD_ENTRY);
@@ -1735,6 +1808,9 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     ).map((o) => o.value);
     expect(categoryOptions).toContain("Outbound");
     expect(categoryOptions).toContain("Publishing");
+    expect(categoryOptions).toContain("Audit");
+    expect(categoryOptions).toContain("ObjectStore");
+    expect(categoryOptions).toContain("Auth");
 
     const sourceOptions = Array.from(
       (screen.getByTestId("config-source-filter") as HTMLSelectElement).options,
@@ -1743,6 +1819,10 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(sourceOptions).toContain("blockedUrls.properties");
     expect(sourceOptions).toContain("proxy-config.xml");
     expect(sourceOptions).toContain("delivery-servers.xml");
+    expect(sourceOptions).toContain("audit-log.properties");
+    expect(sourceOptions).toContain("rxlogger.properties");
+    expect(sourceOptions).toContain("objectstore.properties");
+    expect(sourceOptions).toContain("authtypes.properties");
 
     fireEvent.change(screen.getByTestId("config-category-filter"), {
       target: { value: "Outbound" },
@@ -1771,6 +1851,91 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
     expect((screen.getByTestId("config-edit-input") as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByTestId("config-save-button") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("renders system/config read-only domain rows masked and offers their categories/sources (#9270)", async () => {
+    mockedList.mockResolvedValue([
+      AUDIT_LOG_ENTRY,
+      OBJECTSTORE_SECRET_ENTRY,
+      RXLOGGER_ENTRY,
+      AUTHTYPES_ENTRY,
+      CONFIG_XML_JDBC_ENTRY,
+    ]);
+    render(<ConfigurationCatalogSection />);
+
+    for (const entry of [
+      AUDIT_LOG_ENTRY,
+      OBJECTSTORE_SECRET_ENTRY,
+      RXLOGGER_ENTRY,
+      AUTHTYPES_ENTRY,
+      CONFIG_XML_JDBC_ENTRY,
+    ]) {
+      expect(await screen.findByTestId(`config-readonly-${entry.key}`)).toBeDefined();
+      expect(screen.getByTestId(`config-visibility-${entry.key}`).textContent).toContain("Admin");
+    }
+    expect(
+      screen.getByTestId("config-current-objectStore.loginPw").textContent?.trim(),
+    ).toBe("********");
+    expect(screen.getByTestId("config-current-auditLog.generateLog").textContent?.trim()).toBe(
+      "true",
+    );
+    expect(
+      screen.getByTestId("config-current-rxlogger.log4j.rootLogger").textContent?.trim(),
+    ).toBe("INFO, console, file");
+
+    const categoryOptions = Array.from(
+      (screen.getByTestId("config-category-filter") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(categoryOptions).toContain("Audit");
+    expect(categoryOptions).toContain("ObjectStore");
+    expect(categoryOptions).toContain("Auth");
+    expect(categoryOptions).toContain("Logging");
+    expect(categoryOptions).toContain("Datasources");
+    expect(categoryOptions).toContain("Outbound");
+    expect(categoryOptions).toContain("Publishing");
+
+    const sourceOptions = Array.from(
+      (screen.getByTestId("config-source-filter") as HTMLSelectElement).options,
+    ).map((o) => o.value);
+    expect(sourceOptions).toContain("audit-log.properties");
+    expect(sourceOptions).toContain("perc-auditlog.conf");
+    expect(sourceOptions).toContain("rxlogger.properties");
+    expect(sourceOptions).toContain("objectstore.properties");
+    expect(sourceOptions).toContain("authtypes.properties");
+    expect(sourceOptions).toContain("allowedUrls.properties");
+    expect(sourceOptions).toContain("proxy-config.xml");
+    expect(sourceOptions).toContain("delivery-servers.xml");
+
+    fireEvent.change(screen.getByTestId("config-category-filter"), {
+      target: { value: "ObjectStore" },
+    });
+    fireEvent.change(screen.getByTestId("config-source-filter"), {
+      target: { value: "objectstore.properties" },
+    });
+    fireEvent.click(screen.getByTestId("config-refresh"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenCalledWith(
+        expect.objectContaining({
+          category: "ObjectStore",
+          sourceFile: "objectstore.properties",
+        }),
+      ),
+    );
+  });
+
+  it("disables edit controls for a system/config object store secret entry (#9270)", async () => {
+    mockedList.mockResolvedValue([OBJECTSTORE_SECRET_ENTRY]);
+    mockedGet.mockResolvedValue(OBJECTSTORE_SECRET_ENTRY);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-objectStore.loginPw"));
+    await waitFor(() => expect(screen.getByTestId("config-detail-readonly")).toBeDefined());
+    expect(screen.getByTestId("config-detail-readonly").textContent).toMatch(/Yes/);
+    expect(screen.getByTestId("config-readonly-hint").textContent).toContain(
+      "objectstore.properties",
+    );
+    expect((screen.getByTestId("config-edit-input") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByTestId("config-save-button") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("config-rollback-button") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("writable entries keep enabled edit controls and no read-only hint (#9122)", async () => {

@@ -529,6 +529,145 @@ class ConfigurationCatalogJettyReadOnlyDomainsTest {
     assertFalse(adaptor.listEntries(null, "Datasources", null).isEmpty());
   }
 
+  /**
+   * Erlang r3 (#9270) full sweep: the short credential names ({@code loginPw}/{@code loginId}/
+   * {@code pw}/{@code user}/{@code username}/{@code userId}/{@code auth}/{@code passphrase}/
+   * {@code authorization}/{@code credential}) must mask on every Jetty emission path —
+   * perc-ds fields (properties and XML fallback share {@code addPercDsValues}), flat
+   * installation.properties, perc/start.d ini files, JVM {@code -D} system properties and raw
+   * JVM flags, and perc-ssl.xml {@code <Set>}/{@code <Property>} values — while credential-free
+   * summaries ({@code perc.ds.<n>.server}), the {@code .encrypted} flag, heap sizes, and
+   * look-alikes ({@code monkey}/{@code keyStorePath}/{@code authType}) stay visible.
+   */
+  @Test
+  void sweptCredentialNamesMaskAcrossAllJettyEmissionPaths() throws Exception {
+    String percDsProperties =
+        "perc.ds.9.name=DS9\n"
+            + "perc.ds.9.server=jdbc:mysql://dbhost.example:3306/appdb?loginPw=server-loginpw-secret&userId=svc\n"
+            + "perc.ds.9.loginId=ds-loginid-secret\n"
+            + "perc.ds.9.loginPw=ds-loginpw-secret\n"
+            + "perc.ds.9.pw=ds-pw-secret\n"
+            + "perc.ds.9.user=ds-user-secret\n"
+            + "perc.ds.9.username=ds-username-secret\n"
+            + "perc.ds.9.userId=ds-userid-secret\n"
+            + "perc.ds.9.auth=ds-auth-secret\n"
+            + "perc.ds.9.passphrase=ds-passphrase-secret\n"
+            + "perc.ds.9.authorization=ds-authorization-secret\n"
+            + "perc.ds.9.credential=ds-credential-secret\n"
+            + "perc.ds.9.customNote=loginPw=bare-value-secret\n"
+            + "perc.ds.9.monkey=visible-ds-monkey\n"
+            + "perc.ds.9.keyStorePath=/visible/ds/keystore.jks\n"
+            + "perc.ds.9.pwd.encrypted=N\n";
+    String installationProperties =
+        "jetty.sslContext.keyStorePath=/visible/install/keystore.jks\n"
+            + "custom.loginPw=install-loginpw-secret\n"
+            + "custom.userId=install-userid-secret\n"
+            + "custom.pw=install-pw-secret\n"
+            + "custom.auth=install-auth-secret\n"
+            + "custom.authorization=install-authorization-secret\n"
+            + "custom.authType=visible-install-authtype\n"
+            + "custom.monkey=visible-install-monkey\n";
+    String percIni =
+        "custom.loginPw=percini-loginpw-secret\ncustom.monkey=visible-percini-monkey\n";
+    String shutdownIni =
+        "custom.user=shutdown-user-secret\ncustom.loginId=shutdown-loginid-secret\n";
+    String jvmIni =
+        "-Xms256m\n"
+            + "-Dcustom.loginPw=jvm-loginpw-secret\n"
+            + "-Dcustom.pw=jvm-pw-secret\n"
+            + "-Dcustom.userId=jvm-userid-secret\n"
+            + "-Dcustom.auth=jvm-auth-secret\n"
+            + "-Dcustom.passphrase=jvm-passphrase-secret\n"
+            + "-Dplain.monkey=visible-jvm-monkey\n"
+            + "-plainAuthType=visible-jvm-authtype\n"
+            + "-customLoginPw=jvm-flag-loginpw-secret\n";
+    String percSslXml =
+        "<?xml version=\"1.0\"?>\n"
+            + "<Configure id=\"sslContextFactory\" class=\"org.example.SslContextFactory\">"
+            + "<Set name=\"loginPw\">ssl-loginpw-secret</Set>"
+            + "<Set name=\"keyStorePath\">/visible/ssl/keystore.jks</Set>"
+            + "<Property name=\"custom.userId\" default=\"ssl-userid-secret\" />"
+            + "<Property name=\"custom.monkey\" default=\"visible-ssl-monkey\" />"
+            + "</Configure>\n";
+    ReadOnlyConfigDomains.Discovery discovery =
+        ReadOnlyConfigDomains.discover(
+            null,
+            null,
+            null,
+            ReadOnlyConfigDomains.JettyConfigFiles.of(
+                write("perc-ds.properties", percDsProperties),
+                null,
+                write("installation.properties", installationProperties),
+                write("perc-ssl.xml", percSslXml),
+                write("jvm.ini", jvmIni),
+                write("perc.ini", percIni),
+                write("shutdown.ini", shutdownIni)));
+    ConfigurationCatalogAdaptor adaptor = adaptor(true, discovery, tempDir.resolve("audit.jsonl"));
+
+    for (String key :
+        List.of(
+            "perc.ds.9.loginId",
+            "perc.ds.9.loginPw",
+            "perc.ds.9.pw",
+            "perc.ds.9.user",
+            "perc.ds.9.username",
+            "perc.ds.9.userId",
+            "perc.ds.9.auth",
+            "perc.ds.9.passphrase",
+            "perc.ds.9.authorization",
+            "perc.ds.9.credential",
+            "perc.ds.9.customNote",
+            "custom.loginPw",
+            "custom.userId",
+            "custom.pw",
+            "custom.auth",
+            "custom.authorization",
+            "jvm.system.custom.loginPw",
+            "jvm.system.custom.pw",
+            "jvm.system.custom.userId",
+            "jvm.system.custom.auth",
+            "jvm.system.custom.passphrase",
+            "jvm.flag.2",
+            "perc-ssl.loginPw",
+            "custom.userId")) {
+      ConfigurationCatalogEntry entry = adaptor.findEntryByKey(key);
+      assertNotNull(entry, key);
+      assertTrue(entry.getSecret(), key);
+      assertEquals("********", entry.getCurrentValue(), key);
+      assertTrue(entry.getSecretConfigured(), key);
+    }
+    // custom.loginPw/custom.userId above are the perc.ini and perc-ssl.xml entries (the
+    // installation.properties spellings share the custom.* keys and lose first-wins to the
+    // earlier-processed ini file); both spellings are credential names either way.
+    for (String[] visible :
+        new String[][] {
+          {"perc.ds.9.name", "DS9"},
+          {"perc.ds.9.server", "jdbc:mysql://dbhost.example:3306/appdb"},
+          {"perc.ds.9.monkey", "visible-ds-monkey"},
+          {"perc.ds.9.keyStorePath", "/visible/ds/keystore.jks"},
+          {"perc.ds.9.pwd.encrypted", "N"},
+          {"jetty.sslContext.keyStorePath", "/visible/install/keystore.jks"},
+          {"custom.authType", "visible-install-authtype"},
+          {"custom.monkey", "visible-install-monkey"},
+          {"jvm.xms", "256m"},
+          {"jvm.system.plain.monkey", "visible-jvm-monkey"},
+          {"jvm.flag.1", "-plainAuthType=visible-jvm-authtype"},
+          {"perc-ssl.keyStorePath", "/visible/ssl/keystore.jks"},
+          {"custom.monkey", "visible-install-monkey"},
+        }) {
+      ConfigurationCatalogEntry entry = adaptor.findEntryByKey(visible[0]);
+      assertNotNull(entry, visible[0]);
+      assertFalse(entry.getSecret(), visible[0]);
+      assertEquals(visible[1], entry.getCurrentValue(), visible[0]);
+    }
+    // perc.ini / shutdown.ini carry distinct custom.* keys processed after installation.
+    assertEquals(
+        "********", adaptor.findEntryByKey("custom.loginPw").getCurrentValue());
+    assertNotNull(adaptor.findEntryByKey("custom.user"));
+    assertTrue(adaptor.findEntryByKey("custom.user").getSecret());
+    assertTrue(adaptor.findEntryByKey("custom.loginId").getSecret());
+  }
+
   @Test
   void percDsXmlDefaultsAreDiscoveredWhenPropertiesFileIsAbsent() throws Exception {
     Path xmlOnly = write(ReadOnlyConfigDomains.SOURCE_PERC_DS_XML, PERC_DS_XML);
