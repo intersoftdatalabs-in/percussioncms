@@ -20,9 +20,6 @@ package com.percussion.rest.sso;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
-import java.util.ArrayList;
-import java.util.List;
-
 /**
  * Sample-claims input for the OIDC claim-mapping dry-run preview (#9241, parent #8977).
  *
@@ -30,17 +27,19 @@ import java.util.List;
  * mappings and the username/email claim resolution and mutates no user, role, or configuration
  * state.
  *
- * <p>Sample claims travel as a raw JSON-object <em>string</em> ({@code claimsJson}) rather than
- * a bound map: the production CXF JSON provider does not bind {@code Map} fields reliably
- * (verified live, #9241 — scalar fields bound but the claims map arrived empty), while plain
- * string fields bind under every provider (the SAML metadata-import precedent). The sitemanage
- * adaptor parses and bounds-checks the JSON server-side.
+ * <p>Sample claims and per-preview mappings travel as raw JSON <em>strings</em> ({@code
+ * claimsJson}, {@code claimRoleMappingsJson}) rather than bound map/list fields: the production
+ * CXF JSON provider does not bind {@code Map} or bean-list fields of this DTO reliably
+ * (verified live, #9241 — scalar fields bound but the claims map arrived empty and the mappings
+ * list arrived empty), while plain string fields bind under every provider (the SAML
+ * metadata-import precedent). The sitemanage adaptor parses and bounds-checks both server-side.
  *
  * <p>The optional override fields are three-state: {@code null} (absent) falls back to the stored
  * provider configuration, while an explicitly supplied value — including a blank string, which
  * restores the historical defaults — is used for this preview only. The same rule applies to
- * {@code claimRoleMappings}: {@code null} uses the stored mappings, a supplied list (even empty)
- * replaces them for this preview. This lets the Admin editor preview unsaved form edits before
+ * {@code claimRoleMappingsJson}: {@code null} uses the stored mappings, a supplied JSON array
+ * (even empty) replaces them for this preview. This lets the Admin editor preview unsaved form
+ * edits before
  * saving.
  */
 @XmlRootElement(name = "SsoClaimMappingPreviewRequest")
@@ -52,7 +51,7 @@ public class SsoClaimMappingPreviewRequest {
   private String usernameClaim;
   private String emailClaim;
   private String groupsClaim;
-  private List<ClaimRoleMapping> claimRoleMappings;
+  private String claimRoleMappingsJson;
 
   public SsoClaimMappingPreviewRequest() {}
 
@@ -106,14 +105,14 @@ public class SsoClaimMappingPreviewRequest {
 
   @Schema(
       description =
-          "Optional per-preview claim-role mappings. Null uses the stored mappings; a supplied"
-              + " list replaces them for this preview only.")
-  public List<ClaimRoleMapping> getClaimRoleMappings() {
-    return claimRoleMappings;
+          "Optional per-preview claim-role mappings as a JSON array string. Null uses the"
+              + " stored mappings; a supplied array (even empty) replaces them for this"
+              + " preview only.")
+  public String getClaimRoleMappingsJson() {
+    return claimRoleMappingsJson;
   }
 
-  public void setClaimRoleMappings(List<ClaimRoleMapping> claimRoleMappings) {
-    this.claimRoleMappings =
-        claimRoleMappings != null ? new ArrayList<>(claimRoleMappings) : null;
+  public void setClaimRoleMappingsJson(String claimRoleMappingsJson) {
+    this.claimRoleMappingsJson = claimRoleMappingsJson;
   }
 }

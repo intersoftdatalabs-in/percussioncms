@@ -659,7 +659,8 @@ export const SsoIdpSection: React.FC = () => {
         usernameClaim: form.usernameClaim?.trim() ?? "",
         emailClaim: form.emailClaim?.trim() ?? "",
         groupsClaim: form.groupsClaim?.trim() ?? "",
-        claimRoleMappings: mappings,
+        // Raw JSON string: bound bean-list fields do not survive the production provider.
+        claimRoleMappingsJson: JSON.stringify(mappings),
       });
       if (editorSeq.current === seq) {
         setPreviewResult(result);

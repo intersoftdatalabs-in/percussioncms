@@ -1614,10 +1614,9 @@ class SsoIdpConfigAdaptorTest {
                 "roles", List.of("cms-editors")));
     // Explicit blank: defaults for this preview, ignoring the stored upn override.
     request.setUsernameClaim("");
-    request.setClaimRoleMappings(
-        List.of(
-            new ClaimRoleMapping("groups", "cms-editors", "GhostRole"),
-            new ClaimRoleMapping("roles", "cms-editors", "editor")));
+    request.setClaimRoleMappingsJson(
+        "[{\"sourceClaim\":\"groups\",\"externalValue\":\"cms-editors\",\"roleName\":\"GhostRole\"},"
+            + "{\"sourceClaim\":\"roles\",\"externalValue\":\"cms-editors\",\"roleName\":\"editor\"}]");
 
     SsoClaimMappingPreviewResult result = previewAdaptor().previewClaimMapping("okta", request);
 

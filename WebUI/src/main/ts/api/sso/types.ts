@@ -118,8 +118,11 @@ export interface SsoClaimMappingPreviewRequest {
   usernameClaim?: string;
   emailClaim?: string;
   groupsClaim?: string;
-  /** Per-preview mappings; absent uses the stored mappings, a supplied list replaces them. */
-  claimRoleMappings?: ClaimRoleMapping[];
+  /**
+   * Per-preview mappings as a JSON-array string (same provider-proof rationale as claimsJson);
+   * absent uses the stored mappings, a supplied array replaces them for this preview.
+   */
+  claimRoleMappingsJson?: string;
 }
 
 /** Per-mapping outcome of a claim-mapping dry-run preview (#9241). */

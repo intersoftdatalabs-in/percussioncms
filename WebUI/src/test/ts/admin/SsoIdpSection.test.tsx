@@ -1114,7 +1114,7 @@ describe("SsoIdpSection", () => {
     expect(request.usernameClaim).toBe("upn");
     expect(request.emailClaim).toBe("");
     expect(request.groupsClaim).toBe("");
-    expect(request.claimRoleMappings).toEqual([
+    expect(JSON.parse(request.claimRoleMappingsJson ?? "[]")).toEqual([
       { sourceClaim: "groups", externalValue: "cms-editors", roleName: "Editor" },
     ]);
     // A preview never saves.

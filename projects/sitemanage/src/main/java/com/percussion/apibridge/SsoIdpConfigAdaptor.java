@@ -772,8 +772,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             ? cleanClaimName(request.getGroupsClaim(), "groupsClaim")
             : stored.groupsClaim();
     List<ClaimRoleMapping> mappings =
-        request.getClaimRoleMappings() != null
-            ? cleanMappings(request.getClaimRoleMappings())
+        request.getClaimRoleMappingsJson() != null
+            ? cleanMappings(parseClaimRoleMappingsJson(request.getClaimRoleMappingsJson()))
             : stored.claimRoleMappings();
 
     List<String> allRoles = null;
@@ -842,6 +842,39 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     Map<String, Object> claims = new java.util.LinkedHashMap<>();
     node.properties().forEach(entry -> claims.put(entry.getKey(), jsonValueToObject(entry.getValue())));
     return validateSampleClaims(claims);
+  }
+
+  /**
+   * Parses the per-preview mappings JSON array (#9241): same raw-string rationale as {@link
+   * #parseSampleClaims}. Elements are read field-by-field so unknown keys are ignored and each
+   * entry's bounds are enforced by {@link #cleanMappings} exactly as on save.
+   */
+  private static List<ClaimRoleMapping> parseClaimRoleMappingsJson(String mappingsJson) {
+    JsonNode node;
+    try {
+      node = MAPPER.readTree(mappingsJson);
+    } catch (RuntimeException e) {
+      throw new IllegalArgumentException(
+          "claimRoleMappingsJson must be a valid JSON array of claim role mappings");
+    }
+    if (node == null || !node.isArray()) {
+      throw new IllegalArgumentException(
+          "claimRoleMappingsJson must be a JSON array of claim role mappings");
+    }
+    List<ClaimRoleMapping> mappings = new ArrayList<>();
+    node.forEach(
+        item -> {
+          if (item == null || !item.isObject()) {
+            throw new IllegalArgumentException(
+                "claimRoleMappingsJson entries must be JSON objects");
+          }
+          mappings.add(
+              new ClaimRoleMapping(
+                  textOrNull(item, "sourceClaim"),
+                  textOrNull(item, "externalValue"),
+                  textOrNull(item, "roleName")));
+        });
+    return mappings;
   }
 
   /** Converts one parsed JSON node to plain Java values (strings/booleans/lists/maps/numbers). */
