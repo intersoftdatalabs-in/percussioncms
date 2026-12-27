@@ -490,4 +490,64 @@ describe("AuthReadinessPanel", () => {
     expect(api.resetAdminUserTotp).not.toHaveBeenCalledWith("bob");
     expect(mfaApi.getMyMfaStatus).toHaveBeenCalled();
   });
+
+  it("arming a confirmation for Alice does not transfer it to Bob during loading (#9240 review)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const aliceFactors = {
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "ENROLLED",
+      passkeys: [],
+      totpFactors: [
+        {
+          totpId: "totp-1",
+          label: "Phone authenticator",
+          algorithm: "SHA1",
+          digits: 6,
+          periodSeconds: 30,
+          status: "ACTIVE",
+          createdAt: "2026-01-01T00:00:00Z",
+          verifiedAt: "2026-01-01T00:05:00Z",
+          lastUsedAt: null,
+        },
+      ],
+      recoveryCodesRemaining: 8,
+    };
+    let resolveBob: (v: typeof aliceFactors) => void = () => undefined;
+    vi.mocked(api.fetchAdminUserFactors)
+      .mockResolvedValueOnce(aliceFactors)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveBob = resolve as never;
+          }) as never,
+      );
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-totp-row-totp-1")).toBeDefined();
+    });
+
+    // Arm Alice's reset confirmation, then start inspecting Bob (still pending).
+    fireEvent.click(screen.getByTestId("auth-factor-totp-reset"));
+    expect(screen.getByTestId("auth-factor-totp-reset-confirm")).toBeDefined();
+    fireEvent.change(screen.getByTestId("auth-factor-target-input"), {
+      target: { value: "bob" },
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-inspect-submit"));
+
+    // Bob's factors arrive: the armed confirmation must NOT carry over.
+    resolveBob({ ...aliceFactors, userName: "bob" });
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-totp-row-totp-1")).toBeDefined();
+    });
+    expect(screen.queryByTestId("auth-factor-totp-reset-confirm")).toBeNull();
+    expect(screen.getByTestId("auth-factor-totp-reset")).toBeDefined();
+    expect(api.resetAdminUserTotp).not.toHaveBeenCalled();
+  });
 });

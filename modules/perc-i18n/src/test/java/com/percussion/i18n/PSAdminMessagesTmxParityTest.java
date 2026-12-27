@@ -102,10 +102,10 @@ public class PSAdminMessagesTmxParityTest {
    * by PSAdminConfigCatalogMessagesTmxParityTest), plus 2 added by #9268
    * ({@code perc.ui.admin.configcatalog@2026-01-01T00:00:00Z} and
    * {@code @2026-12-31T23:59:59Z} ISO-8601 audit-filter placeholder examples, full 21-locale
-   * parity pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 18 added by #9240
+   * parity pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 19 added by #9240
    * ({@code perc.ui.admin.authreadiness@*} factor-inspector strings).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 492;
+  private static final int EXPECTED_TOTAL_COUNT = 493;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
@@ -117,10 +117,10 @@ public class PSAdminMessagesTmxParityTest {
    * TUs backfilled by #8892 (incomplete on {@code main} at the slice start; 289), plus the 17
    * {@code perc.ui.admin.scim@*} TUs whose en-us fallbacks were backfilled by #9142, plus the
    * #9194 {@code perc.ui.admin.scim@Discovery endpoints} TU (307), plus the 9 #9239
-   * {@code perc.ui.admin.scim@*} expiry/overlap TUs (316), plus the 18 #9240
-   * {@code perc.ui.admin.authreadiness@*} factor-inspector TUs (334).
+   * {@code perc.ui.admin.scim@*} expiry/overlap TUs (316), plus the 19 #9240
+   * {@code perc.ui.admin.authreadiness@*} factor-inspector TUs (335).
    */
-  private static final int EXPECTED_BACKFILLED_COUNT = 334;
+  private static final int EXPECTED_BACKFILLED_COUNT = 335;
 
   /** Sources that must stay byte-identical to en-us for every locale. */
   private static final Set<String> IDENTITY_SOURCES = Set.of("AUTH", "1.0.0", "Doctor");
@@ -204,6 +204,7 @@ public class PSAdminMessagesTmxParityTest {
           "perc.ui.admin.authreadiness@Revoking…",
           "perc.ui.admin.authreadiness@Resetting…",
           "perc.ui.admin.authreadiness@Unused recovery codes remaining",
+          "perc.ui.admin.authreadiness@Target username is required.",
           "perc.ui.admin.doctor@Command",
           "perc.ui.admin.doctor@Confirm & Apply",
           "perc.ui.admin.doctor@Confirm & Run",

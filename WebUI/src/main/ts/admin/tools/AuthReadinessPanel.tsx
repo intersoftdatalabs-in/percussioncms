@@ -103,8 +103,10 @@ export const AuthReadinessPanel: React.FC = () => {
   const [factorsLoading, setFactorsLoading] = useState<boolean>(false);
   const [factorError, setFactorError] = useState<string | null>(null);
   const [factorStatus, setFactorStatus] = useState<MfaActionResult | null>(null);
-  const [pendingRevokeId, setPendingRevokeId] = useState<string | null>(null);
-  const [confirmResetTotp, setConfirmResetTotp] = useState<boolean>(false);
+  const [pendingRevoke, setPendingRevoke] = useState<
+    { userName: string; passkeyId: string } | null
+  >(null);
+  const [confirmResetUser, setConfirmResetUser] = useState<string | null>(null);
   const [factorBusy, setFactorBusy] = useState<string | null>(null);
   const [factorStepUpAction, setFactorStepUpAction] = useState<
     | { type: "revoke"; userName: string; passkeyId: string }
@@ -238,15 +240,15 @@ export const AuthReadinessPanel: React.FC = () => {
   const inspectUserFactors = useCallback(async (userName: string): Promise<void> => {
     const cleanTarget = userName.trim();
     if (!cleanTarget) {
-      setFactorError("Target username is required.");
+      setFactorError(message(ADMIN_MSG.AUTH_FACTOR_TARGET_REQUIRED));
       setFactors(null);
       return;
     }
     setFactorsLoading(true);
     setFactorError(null);
     setFactorStatus(null);
-    setPendingRevokeId(null);
-    setConfirmResetTotp(false);
+    setPendingRevoke(null);
+    setConfirmResetUser(null);
     setFactorStepUpAction(null);
     try {
       const data = await fetchAdminUserFactors(cleanTarget);
@@ -288,7 +290,7 @@ export const AuthReadinessPanel: React.FC = () => {
     setFactorStatus(null);
     try {
       const res = await revokeAdminUserPasskey(target, passkeyId);
-      setPendingRevokeId(null);
+      setPendingRevoke(null);
       await refreshFactorsAfterMutation();
       setFactorStatus(res);
     } catch (err) {
@@ -317,7 +319,7 @@ export const AuthReadinessPanel: React.FC = () => {
     setFactorStatus(null);
     try {
       const res = await resetAdminUserTotp(target);
-      setConfirmResetTotp(false);
+      setConfirmResetUser(null);
       await refreshFactorsAfterMutation();
       setFactorStatus(res);
     } catch (err) {
@@ -771,7 +773,9 @@ export const AuthReadinessPanel: React.FC = () => {
                     ]}
                     rows={factors.passkeys.map((pk) => {
                       const busy = factorBusy === `revoke:${pk.passkeyId}`;
-                      const confirming = pendingRevokeId === pk.passkeyId;
+                      const confirming =
+                        pendingRevoke?.userName === factors.userName &&
+                        pendingRevoke.passkeyId === pk.passkeyId;
                       return {
                         key: pk.passkeyId,
                         testId: `auth-factor-passkey-row-${pk.passkeyId}`,
@@ -813,7 +817,7 @@ export const AuthReadinessPanel: React.FC = () => {
                                 <button
                                   type="button"
                                   disabled={busy}
-                                  onClick={() => setPendingRevokeId(null)}
+                                  onClick={() => setPendingRevoke(null)}
                                   data-testid={`auth-factor-passkey-revoke-cancel-${pk.passkeyId}`}
                                   style={secondaryButtonStyle}
                                 >
@@ -823,7 +827,12 @@ export const AuthReadinessPanel: React.FC = () => {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => setPendingRevokeId(pk.passkeyId)}
+                                onClick={() =>
+                                  setPendingRevoke({
+                                    userName: factors.userName,
+                                    passkeyId: pk.passkeyId,
+                                  })
+                                }
                                 data-testid={`auth-factor-passkey-revoke-${pk.passkeyId}`}
                                 style={secondaryButtonStyle}
                               >
@@ -862,7 +871,7 @@ export const AuthReadinessPanel: React.FC = () => {
                         {totp.lastUsedAt || "—"}
                       </p>
                     ))}
-                    {confirmResetTotp ? (
+                    {confirmResetUser === factors.userName ? (
                       <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
                         <button
                           type="button"
@@ -878,7 +887,7 @@ export const AuthReadinessPanel: React.FC = () => {
                         <button
                           type="button"
                           disabled={factorBusy === "reset-totp"}
-                          onClick={() => setConfirmResetTotp(false)}
+                          onClick={() => setConfirmResetUser(null)}
                           data-testid="auth-factor-totp-reset-cancel"
                           style={secondaryButtonStyle}
                         >
@@ -888,7 +897,7 @@ export const AuthReadinessPanel: React.FC = () => {
                     ) : (
                       <button
                         type="button"
-                        onClick={() => setConfirmResetTotp(true)}
+                        onClick={() => setConfirmResetUser(factors.userName)}
                         data-testid="auth-factor-totp-reset"
                         style={secondaryButtonStyle}
                       >

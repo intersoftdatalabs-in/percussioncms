@@ -291,6 +291,8 @@ export const ADMIN_MSG = {
   AUTH_FACTOR_BUSY_RESET: "perc.ui.admin.authreadiness@Resetting…",
   AUTH_FACTOR_RECOVERY_CODES:
     "perc.ui.admin.authreadiness@Unused recovery codes remaining",
+  AUTH_FACTOR_TARGET_REQUIRED:
+    "perc.ui.admin.authreadiness@Target username is required.",
 
   /** Package Manager tab & grid (#8046 / #8052) */
   TAB_PACKAGES: "perc.ui.admin@Packages",

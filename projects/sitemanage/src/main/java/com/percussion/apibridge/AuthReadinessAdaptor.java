@@ -77,6 +77,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * sitemanage apibridge adaptor for Admin Authentication, MFA, and Account Recovery Readiness.
@@ -342,6 +343,7 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
   }
 
   @Override
+  @Transactional
   public MfaActionResult revokeAdminUserPasskey(String userName, String passkeyId) {
     requireAdmin();
     if (StringUtils.isBlank(passkeyId)) {
@@ -371,6 +373,7 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
   }
 
   @Override
+  @Transactional
   public MfaActionResult resetAdminUserTotp(String userName) {
     requireAdmin();
     PSUser targetUser = requireTargetUser(userName);
