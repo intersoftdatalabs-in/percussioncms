@@ -282,7 +282,10 @@ yes-no, single-choice and multi-choice custom-widget fields, and image
 `<field>_alt` text entry. **Save fields** persists the edits
 through `PUT /services/itemmanagement/item/fields/{id}` — the same write
 the Content Editor uses (alt text saves through its sibling entry; the
-image binary itself stays on the Content Editor upload path) — and the
+image binary is not part of that fields PUT: image and file binaries upload
+inline on a widget asset in **Layout** mode (#9197), with the same checks as
+the Content Editor binary field, or through the Content Editor upload path)
+— and the
 preview reloads from the server values. **Cancel** restores the assembled
 values and sends nothing.
 

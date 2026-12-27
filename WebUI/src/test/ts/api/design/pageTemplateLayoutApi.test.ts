@@ -21,6 +21,8 @@ import {
   assignPageTemplateToSites,
   createPageTemplateFromSource,
   deletePageTemplate,
+  downloadPageTemplateXml,
+  exportPageTemplateXml,
   importPageTemplateXml,
   listLayoutThemes,
   listLayoutWidgets,
@@ -29,6 +31,7 @@ import {
   listPageTemplates,
   loadPageTemplateHtmlMetadata,
   loadPageTemplateLayout,
+  pageTemplateXmlFilename,
   parsePageTemplateXml,
   parseThemeSummaryXml,
   savePageTemplateHtmlMetadata,
@@ -151,6 +154,52 @@ describe("CM1 page template layout XML codec (#8395)", () => {
     };
     const xml = serializePageTemplateXml(cleared);
     expect(parsePageTemplateXml(xml).regionWidgets).toEqual([]);
+  });
+
+  it("exportPageTemplateXml produces re-importable XML with a safe filename (#9246)", () => {
+    const layout = parsePageTemplateXml(SAMPLE_TEMPLATE_XML);
+    const exported = exportPageTemplateXml(layout);
+    expect(exported.filename).toBe("sample.layout.xml");
+    expect(exported.xml).toContain("<name>sample.layout</name>");
+    // The exported document parses with the same codec import validates with.
+    const reparsed = parsePageTemplateXml(exported.xml);
+    expect(reparsed.name).toBe("sample.layout");
+    expect(reparsed.id).toBe(layout.id);
+  });
+
+  it("pageTemplateXmlFilename sanitizes separators, wildcards, and dot-only names (#9246)", () => {
+    expect(pageTemplateXmlFilename("sample.layout")).toBe("sample.layout.xml");
+    expect(pageTemplateXmlFilename("already.xml")).toBe("already.xml");
+    expect(pageTemplateXmlFilename("UPPER.XML")).toBe("UPPER.XML");
+    expect(pageTemplateXmlFilename("../../etc/passwd")).toBe(
+      "_.._etc_passwd.xml",
+    );
+    expect(pageTemplateXmlFilename('a/b\\c:d*e?f"g<h>i|j')).toBe(
+      "a_b_c_d_e_f_g_h_i_j.xml",
+    );
+    expect(pageTemplateXmlFilename("")).toBe("page-template.xml");
+    expect(pageTemplateXmlFilename("...")).toBe("page-template.xml");
+    expect(pageTemplateXmlFilename(null)).toBe("page-template.xml");
+  });
+
+  it("downloadPageTemplateXml downloads the serialized XML blob (#9246)", async () => {
+    const layout = parsePageTemplateXml(SAMPLE_TEMPLATE_XML);
+    const create = vi.fn(() => "blob:page-template-export");
+    const revoke = vi.fn();
+    const realUrl = globalThis.URL;
+    vi.stubGlobal("URL", { createObjectURL: create, revokeObjectURL: revoke });
+    try {
+      const filename = downloadPageTemplateXml(layout);
+      expect(filename).toBe("sample.layout.xml");
+      expect(create).toHaveBeenCalledTimes(1);
+      const blob = create.mock.calls[0]?.[0] as Blob;
+      const text = await blob.text();
+      expect(text).toContain("<Template");
+      expect(parsePageTemplateXml(text).name).toBe("sample.layout");
+      expect(document.querySelector('a[download="sample.layout.xml"]')).toBeNull();
+    } finally {
+      vi.stubGlobal("URL", realUrl);
+    }
   });
 });
 

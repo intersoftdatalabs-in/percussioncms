@@ -502,6 +502,10 @@ const KEYS = {
   PT_IMPORT_FILE_REQUIRED: "perc.ui.design.modern@Choose a template XML file.",
   PT_IMPORT_SITE_REQUIRED: "perc.ui.design.modern@Choose a site.",
   PT_IMPORT_SUCCESS: "perc.ui.design.modern@Imported page template: {0}",
+  PT_EXPORT: "perc.ui.design.modern@Export XML",
+  PT_EXPORT_ARIA: "perc.ui.design.modern@Export page template {0} as XML",
+  PT_EXPORT_SUCCESS: "perc.ui.design.modern@Exported page template XML: {0}",
+  PT_EXPORT_ERROR: "perc.ui.design.modern@Could not export page template XML.",
   PT_OPEN_PAGE_TEMPLATES: "perc.ui.design.modern@Open in Page Templates",
   PT_OPEN_PAGE_TEMPLATES_ARIA:
     "perc.ui.design.modern@Open {0} in Page Templates",

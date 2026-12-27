@@ -22,6 +22,7 @@ import {
   isSessionRedirectError,
 } from "../api/client";
 import {
+  downloadPageTemplateXml,
   listLayoutThemes,
   listLayoutWidgets,
   loadPageTemplateLayout,
@@ -830,6 +831,18 @@ export function PageTemplateLayoutEditor({
       setError(editorErrMsg(e, DESIGN_MSG.LAYOUT_SAVE_ERROR));
     } finally {
       setBusy(false);
+    }
+  }
+
+  function handleExport(): void {
+    if (!layout) return;
+    try {
+      const filename = downloadPageTemplateXml(layout);
+      setError(null);
+      setNotice(DESIGN_MSG.PT_EXPORT_SUCCESS.replace("{0}", filename));
+    } catch (e: unknown) {
+      setNotice(null);
+      setError(editorErrMsg(e, DESIGN_MSG.PT_EXPORT_ERROR));
     }
   }
 
@@ -2008,6 +2021,17 @@ export function PageTemplateLayoutEditor({
           ) : null}
 
           <div style={{ display: "flex", gap: 8 }}>
+            <ActionButton
+              testId="design-layout-export"
+              ariaLabel={DESIGN_MSG.PT_EXPORT_ARIA.replace(
+                "{0}",
+                layout.label || layout.name || idOrName,
+              )}
+              disabled={busy}
+              onClick={handleExport}
+            >
+              {DESIGN_MSG.PT_EXPORT}
+            </ActionButton>
             <ActionButton
               testId="design-layout-undo"
               ariaLabel={DESIGN_MSG.LAYOUT_UNDO_ARIA}
