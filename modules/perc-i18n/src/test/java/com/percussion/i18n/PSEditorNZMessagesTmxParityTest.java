@@ -67,8 +67,11 @@ public class PSEditorNZMessagesTmxParityTest {
   /** Prefix pinned by issue #8889: Content Editor messages in {@code CmsUi.tmx}. */
   private static final String EDITOR_PREFIX = "perc.ui.editor@";
 
-  /** Total {@code perc.ui.editor@} N-Z translation units on {@code main} at #8889 scope. */
-  private static final int EXPECTED_NZ_COUNT = 357;
+  /**
+   * Total {@code perc.ui.editor@} N-Z translation units on {@code main} at #8889 scope,
+   * raised 357 -> 358 by the #9266 ship-matrix backfill of the #9212 schedule-refresh key.
+   */
+  private static final int EXPECTED_NZ_COUNT = 358;
 
   /** Non-en ship-matrix locales every in-scope {@code <tu>} must cover (issue #8889). */
   private static final List<String> REQUIRED_NON_EN_LOCALES =
@@ -93,7 +96,9 @@ public class PSEditorNZMessagesTmxParityTest {
    * complete on {@code main} ship authored segments that predate the checked-in cache
    * (e.g. {@code Apply} zh-cn), so a whole-slice cache agreement assertion would fail on
    * pre-existing rows unrelated to this backfill. Completeness and placeholder guards
-   * above still cover all 357 N-Z TUs.
+   * above still cover all 358 N-Z TUs. Issue #9266 adds the #9212 schedule-refresh key
+   * backfilled across the ship matrix (with cache entries in lockstep) so it is guarded
+   * here too.
    */
   private static final java.util.Set<String> BACKFILLED_TUIDS =
       java.util.Set.of(
@@ -235,6 +240,7 @@ public class PSEditorNZMessagesTmxParityTest {
           "perc.ui.editor@The publish request was rejected. The item was not published.",
           "perc.ui.editor@The publish schedule still has dates. It was not cleared.",
           "perc.ui.editor@The publish schedule was not cleared.",
+          "perc.ui.editor@The schedule was saved, but the workflow and check-out state could not be refreshed. Your changes are preserved; retry the refresh before saving.",
           "perc.ui.editor@These revisions have no field differences.",
           "perc.ui.editor@This content type has no editable text fields.",
           "perc.ui.editor@This field has no file to download.", "perc.ui.editor@This field is required.",

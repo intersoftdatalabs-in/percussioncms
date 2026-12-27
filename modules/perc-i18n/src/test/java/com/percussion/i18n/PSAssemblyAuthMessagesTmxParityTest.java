@@ -52,7 +52,8 @@ import org.xml.sax.InputSource;
  * perc.ui.auth*} translation units carried no non-English segment at all (#9017 later backfilled
  * the 18 unified-session assembly keys from #9014, taking the assembly count to 139, and #9048
  * backfilled the 25 #8967 layout/style/region override keys, taking it to 164; #8969 added the
- * 23 widget-asset scope keys, taking it to 187). This test pins the
+ * 23 widget-asset scope keys, taking it to 187; #9244 added the 2 live-preview viewport
+ * undo/redo aria keys, taking it to 196, and #9266 raises the pin to match). This test pins the
  * #8833 backfill: every TU in scope must ship a non-blank segment for {@code en-us} and for each
  * of the 21 ship-matrix non-en locales (same {@code REQUIRED_NON_EN_LOCALES} contract as {@code
  * PSDesignMessagesTmxParityTest}), with message placeholders ({@code {0}}, {@code {1}})
@@ -100,10 +101,10 @@ public class PSAssemblyAuthMessagesTmxParityTest {
         segsByTuid.keySet().stream().filter(t -> t.startsWith(ASSEMBLY_PREFIX)).count();
     long authCount = segsByTuid.keySet().stream().filter(t -> t.startsWith(AUTH_PREFIX)).count();
     assertEquals(
-        194,
+        196,
         assemblyCount,
-        "perc.ui.assembly* TU count changed (#8833/#9017/#9048/#9197 scope; 187 -> 194 with"
-            + " #9197 widget-asset binary keys)");
+        "perc.ui.assembly* TU count changed (#8833/#9017/#9048/#9197/#9244 scope; 187 -> 194"
+            + " with #9197 widget-asset binary keys, 196 with #9244 viewport undo/redo keys)");
     assertEquals(
         79,
         authCount,
