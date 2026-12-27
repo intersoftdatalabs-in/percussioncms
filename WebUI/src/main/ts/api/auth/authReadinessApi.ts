@@ -14,18 +14,22 @@
  * limitations under the License.
  */
 
-import { get, isApiError, post } from "../client";
+import { del, get, isApiError, post } from "../client";
 import { PATHS } from "../paths";
-import { isStepUpRequiredError } from "./authMfaApi";
+import { isStepUpRequiredError, unwrapMfaActionResult } from "./authMfaApi";
 import type {
   AdminRecoveryRequest,
   AdminRecoveryResponse,
+  AdminTotpFactorSummary,
+  AdminUserFactorsResponse,
   AuthAccountReadinessItem,
   AuthAccountReadinessSummary,
   AuthCheckStatus,
   AuthInfraCheck,
   AuthMailTestResult,
   AuthReadinessReport,
+  MfaActionResult,
+  PasskeySummary,
 } from "./types";
 
 export const AUTH_READINESS_REPORT_ROOT = "AuthReadinessReport";
@@ -33,6 +37,9 @@ export const AUTH_INFRA_CHECK_ROOT = "AuthInfraCheck";
 export const AUTH_ACCOUNT_READINESS_ITEM_ROOT = "AuthAccountReadinessItem";
 export const AUTH_MAIL_TEST_RESULT_ROOT = "AuthMailTestResult";
 export const ADMIN_RECOVERY_RESPONSE_ROOT = "AdminRecoveryResponse";
+export const ADMIN_USER_FACTORS_ROOT = "AdminUserFactorsResponse";
+export const ADMIN_TOTP_FACTOR_ROOT = "AdminTotpFactorSummary";
+export const PASSKEY_SUMMARY_ROOT = "PasskeySummary";
 
 export class AuthReadinessForbiddenError extends Error {
   readonly status = 403;
@@ -304,5 +311,132 @@ export async function initiateAdminRecovery(
       throw new StepUpRequiredError(msg);
     }
     rethrowIfForbidden(err);
+  }
+}
+
+function asNullableString(value: unknown): string | null {
+  return typeof value === "string" && value ? value : null;
+}
+
+function mapPasskeySummary(rec: Record<string, unknown>): PasskeySummary | null {
+  if (typeof rec.passkeyId !== "string") {
+    return null;
+  }
+  return {
+    passkeyId: rec.passkeyId,
+    label: asString(rec.label),
+    aaguid: asNullableString(rec.aaguid),
+    transports: asStringArray(rec.transports),
+    backupEligible: Boolean(rec.backupEligible),
+    backupState: Boolean(rec.backupState),
+    createdAt: asNullableString(rec.createdAt),
+    lastUsedAt: asNullableString(rec.lastUsedAt),
+  };
+}
+
+function mapTotpFactorSummary(
+  rec: Record<string, unknown>,
+): AdminTotpFactorSummary | null {
+  if (typeof rec.totpId !== "string") {
+    return null;
+  }
+  // Metadata only: any secret-shaped fields in a payload are deliberately dropped (#9240).
+  return {
+    totpId: rec.totpId,
+    label: asString(rec.label),
+    algorithm: asString(rec.algorithm, "SHA1"),
+    digits: asNumber(rec.digits, 6),
+    periodSeconds: asNumber(rec.periodSeconds, 30),
+    status: asString(rec.status, "ACTIVE"),
+    createdAt: asNullableString(rec.createdAt),
+    verifiedAt: asNullableString(rec.verifiedAt),
+    lastUsedAt: asNullableString(rec.lastUsedAt),
+  };
+}
+
+export function unwrapAdminUserFactorsResponse(
+  payload: unknown,
+): AdminUserFactorsResponse {
+  const root = asRecord(payload) ?? {};
+  const wrapped = asRecord(
+    root[ADMIN_USER_FACTORS_ROOT] ?? root.adminUserFactorsResponse,
+  );
+  const body =
+    wrapped && ("userName" in wrapped || "passkeys" in wrapped) ? wrapped : root;
+  return {
+    userName: asString(body.userName),
+    providerType: asString(body.providerType, "INTERNAL"),
+    mfaEnrollmentState: asString(body.mfaEnrollmentState, "NONE"),
+    passkeys: unwrapList(body.passkeys, PASSKEY_SUMMARY_ROOT, mapPasskeySummary),
+    totpFactors: unwrapList(
+      body.totpFactors,
+      ADMIN_TOTP_FACTOR_ROOT,
+      mapTotpFactorSummary,
+    ),
+    recoveryCodesRemaining: asNumber(body.recoveryCodesRemaining),
+  };
+}
+
+function rethrowStepUpOrForbidden(err: unknown): never {
+  if (isStepUpRequiredError(err)) {
+    const rec = asRecord((err as { body?: unknown }).body);
+    const msg =
+      rec && typeof rec.message === "string" && rec.message.trim()
+        ? rec.message
+        : undefined;
+    throw new StepUpRequiredError(msg);
+  }
+  rethrowIfForbidden(err);
+}
+
+export async function fetchAdminUserFactors(
+  userName: string,
+): Promise<AdminUserFactorsResponse> {
+  const cleanUser = (userName ?? "").trim();
+  if (!cleanUser) {
+    throw new Error("Target user name is required");
+  }
+  try {
+    const payload = await get<unknown>(PATHS.authAdminUserFactors(cleanUser));
+    return unwrapAdminUserFactorsResponse(payload);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+export async function revokeAdminUserPasskey(
+  userName: string,
+  passkeyId: string,
+): Promise<MfaActionResult> {
+  const cleanUser = (userName ?? "").trim();
+  const cleanPasskeyId = (passkeyId ?? "").trim();
+  if (!cleanUser) {
+    throw new Error("Target user name is required");
+  }
+  if (!cleanPasskeyId) {
+    throw new Error("Passkey identifier is required");
+  }
+  try {
+    const payload = await del<unknown>(
+      PATHS.authAdminUserPasskey(cleanUser, cleanPasskeyId),
+    );
+    return unwrapMfaActionResult(payload);
+  } catch (err) {
+    rethrowStepUpOrForbidden(err);
+  }
+}
+
+export async function resetAdminUserTotp(
+  userName: string,
+): Promise<MfaActionResult> {
+  const cleanUser = (userName ?? "").trim();
+  if (!cleanUser) {
+    throw new Error("Target user name is required");
+  }
+  try {
+    const payload = await del<unknown>(PATHS.authAdminUserTotp(cleanUser));
+    return unwrapMfaActionResult(payload);
+  } catch (err) {
+    rethrowStepUpOrForbidden(err);
   }
 }

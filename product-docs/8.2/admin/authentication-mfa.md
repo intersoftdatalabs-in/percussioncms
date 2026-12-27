@@ -798,6 +798,54 @@ the response includes the token expiry and any previous-token overlap deadline),
 (revoke all tokens), and `DELETE /services/scim/admin/token/previous` (revoke only the previous
 overlap token, keeping the current token valid).
 
+## Admin passkey & MFA factor inspector (#9240)
+
+Administrators can inspect one user's enrolled MFA factors — selectively revoking a lost or stolen
+passkey or resetting an authenticator app — from **Admin → System Tools → Auth & MFA Readiness →
+Factor inspector**, without falling back to full break-glass recovery. Each account row in the
+readiness report has an **Inspect factors** action, and the inspector also accepts any username
+directly.
+
+The inspector shows enrollment metadata only:
+
+- **Passkeys:** label, transports, creation time, and last-used time for each active passkey.
+- **Authenticator app (TOTP):** label, status, creation time, and last-used time.
+- **Unused recovery codes remaining** and the account's MFA enrollment state.
+
+Credential secrets are never shown: TOTP seeds (`SECRET_ENC`), WebAuthn public keys, and credential
+material are never returned by these APIs, logged, or audited.
+
+Endpoints (all require the **Admin** role; `403` otherwise):
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/services/auth/admin/users/{userName}/factors` | Factor metadata for one user (`404` when the user does not exist). |
+| `DELETE` | `/services/auth/admin/users/{userName}/passkeys/{passkeyId}` | Revoke exactly one passkey of the target user. |
+| `DELETE` | `/services/auth/admin/users/{userName}/totp` | Reset the target user's TOTP factors. |
+
+Safety properties of the two mutations:
+
+- **Recent step-up MFA required:** the acting administrator must have completed MFA verification
+  recently in the same session (HTTP `428` otherwise; the panel prompts inline). This mirrors the
+  break-glass recovery requirement and applies to the administrator's own enrollment, not the
+  target user's.
+- **Selective blast radius:** revoking a passkey removes only that credential; other passkeys and
+  the authenticator app stay enrolled. Resetting TOTP revokes the user's active and pending TOTP
+  factors but leaves unused recovery codes intact, so a user who still holds another factor can
+  re-enroll without break-glass recovery.
+- **Sessions invalidated:** both mutations bump the target user's session version, signing out
+  active sessions so a revoked credential cannot ride an existing session.
+- **Audited:** every successful mutation writes a `PSSystemAuditLogger` security-audit event
+  (`admin_passkey_revoke` / `admin_totp_reset`) recording the acting administrator, target user,
+  and factor type — never secret material.
+- **No self-targeting:** administrators cannot revoke factors on their own account through the
+  inspector (use **My profile → Security** instead); the API rejects self-targets with `400`.
+
+After a revocation or reset the target user re-enrolls the factor under **My profile → Security**
+(or signs in with a remaining factor). If the revoked/reset factor was the user's only factor and
+MFA is required for their cohort, the account returns to the mandatory-enrollment state at next
+sign-in; administrators who intend a full lockout recovery should still prefer break-glass recovery.
+
 ## Related
 
 - [Users, roles & security](id:admin-users-roles)

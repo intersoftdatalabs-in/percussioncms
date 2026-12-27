@@ -19,11 +19,15 @@ import {
   AUTH_MAIL_TEST_RESULT_ROOT,
   AUTH_READINESS_REPORT_ROOT,
   AuthReadinessForbiddenError,
+  fetchAdminUserFactors,
   fetchAuthReadinessReport,
   initiateAdminRecovery,
+  resetAdminUserTotp,
+  revokeAdminUserPasskey,
   sendAuthMailTest,
   StepUpRequiredError,
   unwrapAdminRecoveryResponse,
+  unwrapAdminUserFactorsResponse,
   unwrapAuthMailTestResult,
   unwrapAuthReadinessReport,
 } from "../../../../main/ts/api/auth/authReadinessApi";
@@ -37,6 +41,7 @@ vi.mock("../../../../main/ts/api/client", async () => {
     ...actual,
     get: vi.fn(),
     post: vi.fn(),
+    del: vi.fn(),
   };
 });
 
@@ -209,5 +214,91 @@ describe("authReadinessApi", () => {
         resetImmediately: true,
       }),
     ).rejects.toBeInstanceOf(StepUpRequiredError);
+  });
+
+  it("unwraps AdminUserFactorsResponse and drops secret-shaped TOTP fields (#9240)", () => {
+    const factors = unwrapAdminUserFactorsResponse({
+      AdminUserFactorsResponse: {
+        userName: "alice",
+        providerType: "INTERNAL",
+        mfaEnrollmentState: "ENROLLED",
+        passkeys: [
+          {
+            PasskeySummary: {
+              passkeyId: "pk-1",
+              label: "Old phone",
+              aaguid: null,
+              transports: ["internal"],
+              backupEligible: false,
+              backupState: false,
+              createdAt: "2026-01-02T03:04:05Z",
+              lastUsedAt: null,
+            },
+          },
+        ],
+        totpFactors: [
+          {
+            AdminTotpFactorSummary: {
+              totpId: "totp-1",
+              label: "Phone authenticator",
+              algorithm: "SHA1",
+              digits: 6,
+              periodSeconds: 30,
+              status: "ACTIVE",
+              createdAt: "2026-01-01T00:00:00Z",
+              verifiedAt: "2026-01-01T00:05:00Z",
+              lastUsedAt: null,
+              secretEnc: "must-never-surface",
+              manualSecret: "must-never-surface",
+            },
+          },
+        ],
+        recoveryCodesRemaining: 8,
+      },
+    });
+    expect(factors.userName).toBe("alice");
+    expect(factors.passkeys).toHaveLength(1);
+    expect(factors.passkeys[0].label).toBe("Old phone");
+    expect(factors.totpFactors).toHaveLength(1);
+    expect(factors.totpFactors[0].totpId).toBe("totp-1");
+    expect(JSON.stringify(factors)).not.toContain("must-never-surface");
+  });
+
+  it("calls factor inspector DELETE endpoints and maps 428 to StepUpRequiredError (#9240)", async () => {
+    vi.mocked(client.del).mockResolvedValue({
+      MfaActionResult: { success: true, message: "Passkey revoked for user alice." },
+    });
+    const revoked = await revokeAdminUserPasskey(" alice ", " pk-1 ");
+    expect(revoked.success).toBe(true);
+    expect(client.del).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/admin/users/alice/passkeys/pk-1"),
+    );
+
+    vi.mocked(client.del).mockResolvedValueOnce({
+      MfaActionResult: { success: true, message: "TOTP factors reset for user alice." },
+    });
+    const reset = await resetAdminUserTotp("alice");
+    expect(reset.success).toBe(true);
+    expect(client.del).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/admin/users/alice/totp"),
+    );
+
+    vi.mocked(client.del).mockRejectedValueOnce({
+      status: 428,
+      statusText: "Precondition Required",
+      body: { error: "STEP_UP_REQUIRED", message: "Confirm two-step verification." },
+    });
+    await expect(revokeAdminUserPasskey("alice", "pk-1")).rejects.toBeInstanceOf(
+      StepUpRequiredError,
+    );
+
+    vi.mocked(client.get).mockResolvedValue({
+      AdminUserFactorsResponse: { userName: "alice", passkeys: [], totpFactors: [] },
+    });
+    const fetched = await fetchAdminUserFactors(" alice ");
+    expect(fetched.userName).toBe("alice");
+    expect(client.get).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/admin/users/alice/factors"),
+    );
   });
 });

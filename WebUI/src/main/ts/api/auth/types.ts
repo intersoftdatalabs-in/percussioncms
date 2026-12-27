@@ -176,3 +176,26 @@ export interface AdminRecoveryResponse {
   expiresAt: string;
   message: string;
 }
+
+/** Metadata-only TOTP factor summary for the Admin factor inspector (#9240). Never a secret. */
+export interface AdminTotpFactorSummary {
+  totpId: string;
+  label: string;
+  algorithm: string;
+  digits: number;
+  periodSeconds: number;
+  status: string;
+  createdAt: string | null;
+  verifiedAt: string | null;
+  lastUsedAt: string | null;
+}
+
+/** Enrolled MFA factor metadata for one user (#9240). */
+export interface AdminUserFactorsResponse {
+  userName: string;
+  providerType: string;
+  mfaEnrollmentState: string;
+  passkeys: PasskeySummary[];
+  totpFactors: AdminTotpFactorSummary[];
+  recoveryCodesRemaining: number;
+}

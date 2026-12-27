@@ -17,11 +17,15 @@ package com.percussion.rest.test.apibridge;
 
 import com.percussion.rest.auth.AdminRecoveryRequest;
 import com.percussion.rest.auth.AdminRecoveryResponse;
+import com.percussion.rest.auth.AdminTotpFactorSummary;
+import com.percussion.rest.auth.AdminUserFactorsResponse;
 import com.percussion.rest.auth.AuthAccountReadinessSummary;
 import com.percussion.rest.auth.AuthMailTestRequest;
 import com.percussion.rest.auth.AuthMailTestResult;
 import com.percussion.rest.auth.AuthReadinessReport;
 import com.percussion.rest.auth.IAuthReadinessAdaptor;
+import com.percussion.rest.auth.MfaActionResult;
+import com.percussion.rest.auth.PasskeySummary;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.stereotype.Component;
@@ -62,5 +66,46 @@ public class TestAuthReadinessAdaptor implements IAuthReadinessAdaptor {
         immediate ? "DIRECT" : "EMAIL",
         "",
         "Test stub OK");
+  }
+
+  @Override
+  public AdminUserFactorsResponse getAdminUserFactors(String userName) {
+    String target = userName != null ? userName : "";
+    return new AdminUserFactorsResponse(
+        target,
+        "INTERNAL",
+        "ENROLLED",
+        List.of(
+            new PasskeySummary(
+                "test-passkey-1",
+                "Test stub passkey",
+                "",
+                List.of("internal"),
+                false,
+                false,
+                "2026-01-01T00:00:00Z",
+                null)),
+        List.of(
+            new AdminTotpFactorSummary(
+                "test-totp-1",
+                "Test stub authenticator",
+                "SHA1",
+                6,
+                30,
+                "ACTIVE",
+                "2026-01-01T00:00:00Z",
+                "2026-01-01T00:01:00Z",
+                null)),
+        10L);
+  }
+
+  @Override
+  public MfaActionResult revokeAdminUserPasskey(String userName, String passkeyId) {
+    return new MfaActionResult(true, "Test stub passkey revoked for " + userName + ".");
+  }
+
+  @Override
+  public MfaActionResult resetAdminUserTotp(String userName) {
+    return new MfaActionResult(true, "Test stub TOTP factors reset for " + userName + ".");
   }
 }

@@ -21,9 +21,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+
+import com.percussion.rest.auth.AdminUserFactorsResponse;
+import com.percussion.services.auth.data.PSMfaPasskey;
+import com.percussion.services.auth.data.PSMfaTotp;
+import com.percussion.services.auth.mfa.IPSMfaService;
+import java.util.Date;
+import java.util.Optional;
 
 import com.percussion.rest.auth.AdminRecoveryRequest;
 import com.percussion.rest.auth.AdminRecoveryResponse;
@@ -286,5 +294,215 @@ class AuthReadinessAdaptorTest {
         () ->
             admin.initiateAdminRecovery(
                 new AdminRecoveryRequest("alice", "Verified via video call #1", true)));
+  }
+
+  private AuthReadinessAdaptor factorInspector(
+      IPSAuthSecurityDao dao, IPSUserService users, IPSMfaService mfa, HttpSession session) {
+    return new AuthReadinessAdaptor(
+        mock(IPSAuthReadinessService.class),
+        mock(IPSAuthMailService.class),
+        dao,
+        users,
+        mock(IPSAccountRecoveryService.class),
+        mfa,
+        () -> List.of("Admin"),
+        () -> "admin1",
+        () -> session,
+        () -> "10.0.0.1");
+  }
+
+  private static PSMfaPasskey makePasskey(String id, String user, String label) {
+    PSMfaPasskey pk = new PSMfaPasskey();
+    pk.setPasskeyId(id);
+    pk.setUserName(user);
+    pk.setCredentialId("cred-" + id);
+    pk.setCosePublicKeyB64("cose-key-material-must-never-leak");
+    pk.setLabel(label);
+    pk.setStatus(PSMfaPasskey.STATUS_ACTIVE);
+    pk.setTransports("internal,hybrid");
+    pk.setCreatedAt(Date.from(Instant.parse("2026-01-02T03:04:05Z")));
+    pk.setLastUsedAt(Date.from(Instant.parse("2026-02-03T04:05:06Z")));
+    return pk;
+  }
+
+  private static PSMfaTotp makeTotp(String id, String user) {
+    PSMfaTotp totp = new PSMfaTotp();
+    totp.setTotpId(id);
+    totp.setUserName(user);
+    totp.setLabel("Phone authenticator");
+    totp.setSecretEnc("encrypted-seed-must-never-leak");
+    totp.setStatus(PSMfaTotp.STATUS_ACTIVE);
+    totp.setCreatedAt(Date.from(Instant.parse("2026-01-01T00:00:00Z")));
+    totp.setVerifiedAt(Date.from(Instant.parse("2026-01-01T00:05:00Z")));
+    return totp;
+  }
+
+  @Test
+  void factorInspectorRejectsNonAdminBeforeTouchingServices() {
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    IPSUserService users = mock(IPSUserService.class);
+    IPSMfaService mfa = mock(IPSMfaService.class);
+    AuthReadinessAdaptor adaptor =
+        new AuthReadinessAdaptor(
+            mock(IPSAuthReadinessService.class),
+            mock(IPSAuthMailService.class),
+            dao,
+            users,
+            mock(IPSAccountRecoveryService.class),
+            mfa,
+            () -> List.of("Editor"),
+            () -> "editor1",
+            () -> mock(HttpSession.class),
+            () -> "10.0.0.1");
+
+    assertThrows(SecurityException.class, () -> adaptor.getAdminUserFactors("alice"));
+    assertThrows(
+        SecurityException.class, () -> adaptor.revokeAdminUserPasskey("alice", "pk-1"));
+    assertThrows(SecurityException.class, () -> adaptor.resetAdminUserTotp("alice"));
+    verifyNoInteractions(dao, users, mfa);
+  }
+
+  @Test
+  void getAdminUserFactorsReturnsMetadataWithoutSecrets() throws Exception {
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    IPSUserService users = mock(IPSUserService.class);
+    when(users.find("alice"))
+        .thenReturn(makeUser("alice", PSUserProviderType.INTERNAL, "alice@example.com"));
+    when(dao.findActivePasskeysByUser("alice"))
+        .thenReturn(List.of(makePasskey("pk-1", "alice", "Work laptop")));
+    when(dao.findActiveTotpByUser("alice")).thenReturn(List.of(makeTotp("totp-1", "alice")));
+    when(dao.countUnusedRecoveryCodes("alice")).thenReturn(7L);
+    PSAccountSecurity sec = new PSAccountSecurity();
+    sec.setUserName("alice");
+    sec.setMfaEnrollmentState(PSAccountSecurity.MFA_STATE_ENROLLED);
+    when(dao.findAccountSecurity("alice")).thenReturn(Optional.of(sec));
+
+    AuthReadinessAdaptor adaptor =
+        factorInspector(dao, users, mock(IPSMfaService.class), mock(HttpSession.class));
+    AdminUserFactorsResponse resp = adaptor.getAdminUserFactors("alice");
+
+    assertEquals("alice", resp.getUserName());
+    assertEquals("INTERNAL", resp.getProviderType());
+    assertEquals(PSAccountSecurity.MFA_STATE_ENROLLED, resp.getMfaEnrollmentState());
+    assertEquals(7L, resp.getRecoveryCodesRemaining());
+    assertEquals(1, resp.getPasskeys().size());
+    assertEquals("Work laptop", resp.getPasskeys().get(0).getLabel());
+    assertEquals("2026-01-02T03:04:05Z", resp.getPasskeys().get(0).getCreatedAt());
+    assertEquals("2026-02-03T04:05:06Z", resp.getPasskeys().get(0).getLastUsedAt());
+    assertEquals(List.of("internal", "hybrid"), resp.getPasskeys().get(0).getTransports());
+    assertEquals(1, resp.getTotpFactors().size());
+    assertEquals("Phone authenticator", resp.getTotpFactors().get(0).getLabel());
+    assertEquals(PSMfaTotp.STATUS_ACTIVE, resp.getTotpFactors().get(0).getStatus());
+    // DTOs carry no secret/public-key fields by construction; guard against regressions
+    // leaking either value into any rendered field.
+    String rendered =
+        resp.getPasskeys().get(0).getPasskeyId()
+            + resp.getPasskeys().get(0).getLabel()
+            + resp.getPasskeys().get(0).getAaguid()
+            + resp.getTotpFactors().get(0).getTotpId()
+            + resp.getTotpFactors().get(0).getLabel()
+            + resp.getTotpFactors().get(0).getAlgorithm();
+    assertFalse(rendered.contains("must-never-leak"));
+  }
+
+  @Test
+  void factorInspectorUnknownUserAndSelfTargetAreRejected() throws Exception {
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    IPSUserService users = mock(IPSUserService.class);
+    when(users.find("ghost")).thenReturn(null);
+    when(users.find("admin1"))
+        .thenReturn(makeUser("admin1", PSUserProviderType.INTERNAL, "admin@example.com"));
+
+    AuthReadinessAdaptor adaptor =
+        factorInspector(dao, users, mock(IPSMfaService.class), mock(HttpSession.class));
+
+    IllegalArgumentException unknown =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.getAdminUserFactors("ghost"));
+    assertTrue(unknown.getMessage().contains("not found"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.revokeAdminUserPasskey("admin1", "pk-1"));
+    assertThrows(IllegalArgumentException.class, () -> adaptor.resetAdminUserTotp("admin1"));
+    verify(dao, never()).revokePasskey(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+  }
+
+  @Test
+  void revokeAdminUserPasskeyRequiresStepUpAndRevokesOnlyTarget() throws Exception {
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    IPSUserService users = mock(IPSUserService.class);
+    IPSMfaService mfa = mock(IPSMfaService.class);
+    HttpSession session = mock(HttpSession.class);
+    when(users.find("alice"))
+        .thenReturn(makeUser("alice", PSUserProviderType.INTERNAL, "alice@example.com"));
+    when(dao.findPasskeyById("pk-1")).thenReturn(Optional.of(makePasskey("pk-1", "alice", "Old phone")));
+
+    AuthReadinessAdaptor adaptor = factorInspector(dao, users, mfa, session);
+
+    // Step-up missing: nothing is revoked.
+    doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(mfa)
+        .requireStepUpIfEnrolled("admin1", session);
+    assertThrows(
+        PSStepUpRequiredException.class, () -> adaptor.revokeAdminUserPasskey("alice", "pk-1"));
+    verify(dao, never()).revokePasskey(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+
+    // Step-up satisfied: only pk-1 is revoked, sessions bumped, enrollment refreshed to NONE
+    // (no remaining factors on the stubbed DAO reads).
+    org.mockito.Mockito.doNothing().when(mfa).requireStepUpIfEnrolled("admin1", session);
+    when(dao.revokePasskey("pk-1", "alice")).thenReturn(1);
+    when(dao.findActivePasskeysByUser("alice")).thenReturn(List.of());
+    when(dao.findActiveTotpByUser("alice")).thenReturn(List.of());
+    PSAccountSecurity sec = new PSAccountSecurity();
+    sec.setUserName("alice");
+    sec.setMfaEnrollmentState(PSAccountSecurity.MFA_STATE_ENROLLED);
+    when(dao.findAccountSecurity("alice")).thenReturn(Optional.of(sec));
+
+    assertTrue(adaptor.revokeAdminUserPasskey("alice", "pk-1").isSuccess());
+    verify(dao).revokePasskey("pk-1", "alice");
+    verify(dao).incrementSessionVersion("alice");
+    verify(dao).saveAccountSecurity(sec);
+    assertEquals(PSAccountSecurity.MFA_STATE_NONE, sec.getMfaEnrollmentState());
+  }
+
+  @Test
+  void revokeAdminUserPasskeyRejectsPasskeyOwnedByAnotherUser() throws Exception {
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    IPSUserService users = mock(IPSUserService.class);
+    when(users.find("alice"))
+        .thenReturn(makeUser("alice", PSUserProviderType.INTERNAL, "alice@example.com"));
+    when(dao.findPasskeyById("pk-other"))
+        .thenReturn(Optional.of(makePasskey("pk-other", "bob", "Bob key")));
+
+    AuthReadinessAdaptor adaptor =
+        factorInspector(dao, users, mock(IPSMfaService.class), mock(HttpSession.class));
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.revokeAdminUserPasskey("alice", "pk-other"));
+    assertTrue(ex.getMessage().contains("not found"));
+    verify(dao, never()).revokePasskey(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+  }
+
+  @Test
+  void resetAdminUserTotpRevokesActiveAndPendingAndRefreshesState() throws Exception {
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    IPSUserService users = mock(IPSUserService.class);
+    when(users.find("alice"))
+        .thenReturn(makeUser("alice", PSUserProviderType.INTERNAL, "alice@example.com"));
+    when(dao.findActivePasskeysByUser("alice"))
+        .thenReturn(List.of(makePasskey("pk-keep", "alice", "Keep me")));
+    when(dao.findActiveTotpByUser("alice")).thenReturn(List.of());
+    PSAccountSecurity sec = new PSAccountSecurity();
+    sec.setUserName("alice");
+    sec.setMfaEnrollmentState(PSAccountSecurity.MFA_STATE_ENROLLED);
+    when(dao.findAccountSecurity("alice")).thenReturn(Optional.of(sec));
+
+    AuthReadinessAdaptor adaptor =
+        factorInspector(dao, users, mock(IPSMfaService.class), mock(HttpSession.class));
+    assertTrue(adaptor.resetAdminUserTotp("alice").isSuccess());
+
+    verify(dao).revokeTotpByUser("alice", PSMfaTotp.STATUS_ACTIVE);
+    verify(dao).revokeTotpByUser("alice", PSMfaTotp.STATUS_PENDING);
+    verify(dao).incrementSessionVersion("alice");
+    // Remaining passkey keeps the account ENROLLED.
+    assertEquals(PSAccountSecurity.MFA_STATE_ENROLLED, sec.getMfaEnrollmentState());
   }
 }

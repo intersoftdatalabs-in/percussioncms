@@ -35,6 +35,9 @@ vi.mock("../../../main/ts/api/auth/authReadinessApi", async () => {
     fetchAuthReadinessReport: vi.fn(),
     sendAuthMailTest: vi.fn(),
     initiateAdminRecovery: vi.fn(),
+    fetchAdminUserFactors: vi.fn(),
+    revokeAdminUserPasskey: vi.fn(),
+    resetAdminUserTotp: vi.fn(),
   };
 });
 
@@ -250,5 +253,140 @@ describe("AuthReadinessPanel", () => {
       verificationNote: "Verified identity on support call #4421",
       resetImmediately: false,
     });
+  });
+
+  it("inspects user factors and revokes one passkey after inline confirmation (#9240)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const factorsWithPasskey = {
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "ENROLLED",
+      passkeys: [
+        {
+          passkeyId: "pk-1",
+          label: "Old phone",
+          aaguid: null,
+          transports: ["internal"],
+          backupEligible: false,
+          backupState: false,
+          createdAt: "2026-01-02T03:04:05Z",
+          lastUsedAt: null,
+        },
+      ],
+      totpFactors: [
+        {
+          totpId: "totp-1",
+          label: "Phone authenticator",
+          algorithm: "SHA1",
+          digits: 6,
+          periodSeconds: 30,
+          status: "ACTIVE",
+          createdAt: "2026-01-01T00:00:00Z",
+          verifiedAt: "2026-01-01T00:05:00Z",
+          lastUsedAt: null,
+        },
+      ],
+      recoveryCodesRemaining: 8,
+    };
+    vi.mocked(api.fetchAdminUserFactors)
+      .mockResolvedValueOnce(factorsWithPasskey)
+      .mockResolvedValueOnce({
+        ...factorsWithPasskey,
+        passkeys: [],
+        mfaEnrollmentState: "ENROLLED",
+      });
+    vi.mocked(api.revokeAdminUserPasskey).mockResolvedValue({
+      success: true,
+      message: "Passkey revoked for user alice.",
+    });
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-passkey-row-pk-1")).toBeDefined();
+    });
+    expect(screen.getByTestId("auth-factor-totp-row-totp-1")).toBeDefined();
+    expect(api.fetchAdminUserFactors).toHaveBeenCalledWith("alice");
+
+    // Two-step inline confirmation: the mutation fires only on Confirm.
+    fireEvent.click(screen.getByTestId("auth-factor-passkey-revoke-pk-1"));
+    expect(api.revokeAdminUserPasskey).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("auth-factor-passkey-revoke-confirm-pk-1"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-status").textContent).toContain(
+        "Passkey revoked for user alice.",
+      );
+    });
+    expect(api.revokeAdminUserPasskey).toHaveBeenCalledWith("alice", "pk-1");
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-passkeys-empty")).toBeDefined();
+    });
+
+    // TOTP reset is also a two-step inline confirmation.
+    vi.mocked(api.resetAdminUserTotp).mockResolvedValue({
+      success: true,
+      message: "TOTP factors reset for user alice.",
+    });
+    vi.mocked(api.fetchAdminUserFactors).mockResolvedValueOnce({
+      ...factorsWithPasskey,
+      passkeys: [],
+      totpFactors: [],
+      mfaEnrollmentState: "NONE",
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-totp-reset"));
+    expect(api.resetAdminUserTotp).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("auth-factor-totp-reset-confirm"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-status").textContent).toContain(
+        "TOTP factors reset for user alice.",
+      );
+    });
+    expect(api.resetAdminUserTotp).toHaveBeenCalledWith("alice");
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-totp-empty")).toBeDefined();
+    });
+  });
+
+  it("shows empty factor states without a TOTP reset affordance (#9240)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const emptyFactors = {
+      userName: "bob",
+      providerType: "DIRECTORY",
+      mfaEnrollmentState: "NONE",
+      passkeys: [],
+      totpFactors: [],
+      recoveryCodesRemaining: 0,
+    };
+    vi.mocked(api.fetchAdminUserFactors).mockResolvedValue(emptyFactors);
+    vi.mocked(api.resetAdminUserTotp).mockResolvedValue({
+      success: true,
+      message: "TOTP factors reset for user bob.",
+    });
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-inspector-form")).toBeDefined();
+    });
+    fireEvent.change(screen.getByTestId("auth-factor-target-input"), {
+      target: { value: "bob" },
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-inspect-submit"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-passkeys-empty")).toBeDefined();
+    });
+    expect(screen.getByTestId("auth-factor-totp-empty")).toBeDefined();
+
+    // No TOTP enrolled: no reset affordance is offered.
+    expect(screen.queryByTestId("auth-factor-totp-reset")).toBeNull();
+    expect(api.resetAdminUserTotp).not.toHaveBeenCalled();
   });
 });

@@ -97,13 +97,15 @@ public class PSCrossNamespaceVariantTmxParityTest {
    * backfill (Remove es/te/zh-tw=11/10/10 and Yes es=8 via the new
    * perc.ui.admin.sso@Remove / @Yes segments, canonical segments unchanged), plus
    * the #9119 config-catalog backfill (Cancel hi=24 and Yes es=9 via the new
-   * perc.ui.admin.configcatalog@Cancel / @Yes segments, canonical segments unchanged).
+   * perc.ui.admin.configcatalog@Cancel / @Yes segments, canonical segments unchanged), plus
+   * the #9240 factor-inspector backfill (Cancel hi=25 via the new
+   * perc.ui.admin.authreadiness@Cancel segment, canonical segments unchanged).
    */
   private static final Map<String, Map<String, Integer>> EXPECTED_COUNTS =
       Map.ofEntries(
       Map.entry("Apply", Map.ofEntries(Map.entry("ar", 6), Map.entry("bn", 6), Map.entry("he", 6), Map.entry("hi", 6), Map.entry("it", 6), Map.entry("nb", 6), Map.entry("pl", 6), Map.entry("ru", 6), Map.entry("sv", 6), Map.entry("te", 6), Map.entry("zh-cn", 6), Map.entry("zh-tw", 6))),
       Map.entry("Bold", Map.ofEntries(Map.entry("uk", 4))),
-      Map.entry("Cancel", Map.ofEntries(Map.entry("hi", 24))),
+      Map.entry("Cancel", Map.ofEntries(Map.entry("hi", 25))),
       Map.entry("Close", Map.ofEntries(Map.entry("bn", 13), Map.entry("hi", 13), Map.entry("pl", 13), Map.entry("ru", 13))),
       Map.entry("Content", Map.ofEntries(Map.entry("hi", 8))),
       Map.entry("Enter a valid email address.", Map.ofEntries(Map.entry("lou", 2))),
