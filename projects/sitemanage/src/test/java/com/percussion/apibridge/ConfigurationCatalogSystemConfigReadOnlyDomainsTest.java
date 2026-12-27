@@ -533,6 +533,102 @@ class ConfigurationCatalogSystemConfigReadOnlyDomainsTest {
             .anyMatch(e -> "jdbcDrivers.h2.className".equals(e.getKey()) && e.getReadOnly()));
   }
 
+  private static String aclEntry(String name, String providerType) {
+    return "<PSXAclEntry id=\"0\" type=\"user\"><name>"
+        + name
+        + "</name><securityProviderType>"
+        + providerType
+        + "</securityProviderType>"
+        + "<serverAccessLevel dataAccess=\"yes\" /></PSXAclEntry>";
+  }
+
+  private static ReadOnlyConfigDomains.Discovery discoverAclConfigXml(
+      Path configXml) {
+    return ReadOnlyConfigDomains.discoverSystemConfig(
+        ReadOnlyConfigDomains.SystemConfigFiles.of(null, null, null, null, null, configXml));
+  }
+
+  private static void assertAclProviderType(
+      ConfigurationCatalogAdaptor adaptor, String identity, String expectedValue) {
+    String key = "psxAcl." + identity + ".securityProviderType";
+    ConfigurationCatalogEntry entry = adaptor.findEntryByKey(key);
+    assertNotNull(entry, key);
+    assertEquals(expectedValue, entry.getCurrentValue(), key);
+  }
+
+  private static List<String> aclProviderTypeKeys(ConfigurationCatalogAdaptor adaptor) {
+    return adaptor.listEntries(null, null, null).stream()
+        .map(ConfigurationCatalogEntry::getKey)
+        .filter(k -> k.startsWith("psxAcl.user.") && k.endsWith(".securityProviderType"))
+        .toList();
+  }
+
+  /**
+   * Regression for the PR #9306 Erlang BLOCK: {@code uniqueIdentity} returned {@code
+   * candidate-index} without checking whether that fallback was already used. Principals {@code a
+   * b} (sanitizes to {@code a-b}), {@code a-b-2} (literal), then {@code a-b} at index 2 generated
+   * {@code user.a-b}, {@code user.a-b-2}, and the colliding fallback {@code user.a-b-2} again, so
+   * the accumulator silently dropped the third principal's rows. The fallback must keep
+   * incrementing its suffix until an unused identity is found ({@code user.a-b-3} here).
+   */
+  @Test
+  void aclIdentityFallbackSkipsSuffixAlreadyUsedByLiteralPrincipal() throws Exception {
+    String configXml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            + "<PSXServerConfiguration id=\"1\"><PSXAcl id=\"1\">"
+            + aclEntry("a b", "AlphaProvider")
+            + aclEntry("a-b-2", "BetaProvider")
+            + aclEntry("a-b", "GammaProvider")
+            + "</PSXAcl></PSXServerConfiguration>\n";
+    ConfigurationCatalogAdaptor adaptor =
+        adaptor(
+            true,
+            discoverAclConfigXml(write("acl-collision-config.xml", configXml)),
+            tempDir.resolve("audit.jsonl"));
+
+    assertAclProviderType(adaptor, "user.a-b", "AlphaProvider");
+    assertAclProviderType(adaptor, "user.a-b-2", "BetaProvider");
+    assertAclProviderType(adaptor, "user.a-b-3", "GammaProvider");
+
+    List<String> keys = aclProviderTypeKeys(adaptor);
+    assertEquals(3, keys.size(), keys.toString());
+    assertEquals(3, keys.stream().distinct().count(), keys.toString());
+  }
+
+  /**
+   * Repeated identical fallback candidates must each land on a fresh identity: four copies of
+   * {@code a b} plus a literal {@code a-b-2} occupying the index-2 suffix slot. Copy at index 2
+   * skips to {@code -3}; the index-3 copy then finds {@code -3} taken by that increment and skips
+   * to {@code -4}, and so on — five entries, five distinct identities, no row dropped.
+   */
+  @Test
+  void repeatedIdenticalAclFallbacksYieldDistinctIdentitiesForEveryCopy() throws Exception {
+    String configXml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            + "<PSXServerConfiguration id=\"1\"><PSXAcl id=\"1\">"
+            + aclEntry("a b", "CopyZeroProvider")
+            + aclEntry("a-b-2", "LiteralProvider")
+            + aclEntry("a b", "CopyTwoProvider")
+            + aclEntry("a b", "CopyThreeProvider")
+            + aclEntry("a b", "CopyFourProvider")
+            + "</PSXAcl></PSXServerConfiguration>\n";
+    ConfigurationCatalogAdaptor adaptor =
+        adaptor(
+            true,
+            discoverAclConfigXml(write("acl-repeated-config.xml", configXml)),
+            tempDir.resolve("audit.jsonl"));
+
+    assertAclProviderType(adaptor, "user.a-b", "CopyZeroProvider");
+    assertAclProviderType(adaptor, "user.a-b-2", "LiteralProvider");
+    assertAclProviderType(adaptor, "user.a-b-3", "CopyTwoProvider");
+    assertAclProviderType(adaptor, "user.a-b-4", "CopyThreeProvider");
+    assertAclProviderType(adaptor, "user.a-b-5", "CopyFourProvider");
+
+    List<String> keys = aclProviderTypeKeys(adaptor);
+    assertEquals(5, keys.size(), keys.toString());
+    assertEquals(5, keys.stream().distinct().count(), keys.toString());
+  }
+
   /**
    * The #9267 outbound credential classifier (exact-token {@code key}/{@code sig}/{@code
    * signature}/{@code X-Amz-Signature}) must mask in the #9270 system/config domains too, via

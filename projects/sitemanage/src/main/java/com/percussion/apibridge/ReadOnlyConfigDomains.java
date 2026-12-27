@@ -2169,12 +2169,23 @@ final class ReadOnlyConfigDomains {
     return token.isEmpty() ? fallback : token;
   }
 
+  /**
+   * Return {@code candidate} if unused, otherwise the first unused {@code candidate-<suffix>}
+   * starting at {@code index}. The suffix keeps incrementing until {@code used.add} succeeds, so a
+   * fallback that collides with a literal identity (or with an earlier fallback) can never be
+   * returned twice — the accumulator would otherwise silently drop the later entry. The first
+   * fallback attempt is unchanged, preserving identities for non-colliding cases.
+   */
   private static String uniqueIdentity(String candidate, int index, Set<String> used) {
-    String identity = candidate;
-    if (!used.add(identity)) {
-      identity = candidate + "-" + index;
-      used.add(identity);
+    if (used.add(candidate)) {
+      return candidate;
     }
+    int suffix = index;
+    String identity;
+    do {
+      identity = candidate + "-" + suffix;
+      suffix++;
+    } while (!used.add(identity));
     return identity;
   }
 
