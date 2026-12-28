@@ -20,8 +20,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.percussion.design.objectstore.PSUnknownNodeTypeException;
+import com.percussion.legacy.security.deprecated.PSLegacyEncrypter;
+import com.percussion.security.PSEncryptor;
 import com.percussion.utils.container.IPSJndiDatasource;
 import com.percussion.utils.container.PSJndiDatasourceImpl;
+import com.percussion.utils.io.PathUtils;
 import com.percussion.utils.jdbc.IPSDatasourceConfig;
 import com.percussion.utils.jdbc.IPSDatasourceResolver;
 import com.percussion.utils.jdbc.PSDatasourceConfig;
@@ -50,6 +54,9 @@ public class PSBaseDSConverterTest extends PSBaseConverterTest {
   private static class TestConverter extends PSBaseDSConverter {
     private final IPSDatasourceResolver m_containerResolver;
     private boolean m_containerSaved;
+    private final List<String> m_events = new ArrayList<>();
+    private List<String> m_syncedJndiNames = List.of();
+    private List<String> m_savedConfigNames = List.of();
 
     TestConverter(
         PSConfigurationCtx ctx,
@@ -66,8 +73,20 @@ public class PSBaseDSConverterTest extends PSBaseConverterTest {
     }
 
     @Override
+    protected void syncJndiDatasourcesToContainerConfig() {
+      m_syncedJndiNames =
+          m_configCtx.getJndiDatasources().stream().map(IPSJndiDatasource::getName).toList();
+      m_events.add("sync");
+    }
+
+    @Override
     protected void saveContainerDatasourceConfig() {
       m_containerSaved = true;
+      m_savedConfigNames =
+          m_containerResolver.getDatasourceConfigurations().stream()
+              .map(IPSDatasourceConfig::getName)
+              .toList();
+      m_events.add("save");
     }
 
     boolean isContainerSaved() {
@@ -76,6 +95,11 @@ public class PSBaseDSConverterTest extends PSBaseConverterTest {
 
     String resolve(IPSJndiDatasource ds, String database, String origin) {
       return getDatasourceName(ds, database, origin);
+    }
+
+    String resolveFull(String driverName, String server, String database, String origin)
+        throws PSUnknownNodeTypeException {
+      return super.resolveToDatasource(driverName, server, database, origin);
     }
   }
 
@@ -126,6 +150,56 @@ public class PSBaseDSConverterTest extends PSBaseConverterTest {
 
     // The state the Jetty adapter's container save persists to perc-ds.properties.
     assertTrue(containerResolver.getProperties().containsValue("jdbc/otherds"));
+  }
+
+  /**
+   * Conversion that creates both a new JNDI datasource (from the backend credential) and a new
+   * resolver config persists them atomically: the context JNDI list is synced into the container
+   * config before the container save, so the resolver entry does not dangle when the ctx list is
+   * detached from the container list (Erlang BLOCK #2, PR #9350).
+   */
+  @Test
+  public void testConversionCreatesJndiAndResolverPersistedTogether() throws Exception {
+    PSConfigurationCtx ctx =
+        new PSConfigurationCtx(initLocatorWithEmptyDatasourceBean(), oldSecurityKey());
+    // The rx-ds fixture list is detached from the container config list.
+    assertEquals(1, ctx.getJndiDatasources().size());
+
+    PSDatasourceResolver containerResolver = containerResolver();
+    TestConverter converter =
+        new TestConverter(ctx, nonMatchingRepositoryInfo(), true, containerResolver);
+
+    // Driver + backend credential ("Lookup DB" on //other) exist in the
+    // server fixture, but no JNDI datasource or resolver config matches this
+    // server/database yet.
+    String configName = converter.resolveFull("jtds:sqlserver", "//other", "otherdb", "dbo");
+
+    assertEquals("LookupDB", configName);
+
+    // The converter created the JNDI datasource from the backend credential.
+    assertEquals(2, ctx.getJndiDatasources().size());
+    assertTrue(
+        ctx.getJndiDatasources().stream().anyMatch(ds -> ds.getName().equals("jdbc/LookupDB")));
+
+    // The sync ran before the container save and carried the new JNDI
+    // datasource into the state the save persists, together with the new
+    // resolver config.
+    assertTrue(converter.isContainerSaved());
+    assertEquals(List.of("sync", "save"), converter.m_events);
+    assertTrue(converter.m_syncedJndiNames.contains("jdbc/LookupDB"));
+    assertTrue(converter.m_savedConfigNames.contains("LookupDB"));
+    assertTrue(
+        containerResolver.getDatasourceConfigurations().stream()
+            .anyMatch(
+                config ->
+                    config.getName().equals("LookupDB")
+                        && config.getDataSource().equals("jdbc/LookupDB")));
+  }
+
+  private static String oldSecurityKey() {
+    return PSLegacyEncrypter.getInstance(
+            PathUtils.getRxDir().getAbsolutePath().concat(PSEncryptor.SECURE_DIR))
+        .OLD_SECURITY_KEY();
   }
 
   private IPSConfigFileLocator initLocatorWithEmptyDatasourceBean() throws Exception {

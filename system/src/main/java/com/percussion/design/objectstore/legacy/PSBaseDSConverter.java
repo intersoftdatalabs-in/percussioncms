@@ -29,6 +29,7 @@ import com.percussion.utils.jdbc.IPSDatasourceResolver;
 import com.percussion.utils.jdbc.PSDatasourceConfig;
 import com.percussion.utils.jdbc.PSDatasourceResolver;
 import com.percussion.utils.spring.PSSpringConfiguration;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -256,7 +257,12 @@ public abstract class PSBaseDSConverter {
     if (resolverFromContainer) {
       // Persist through the container store (Jetty: perc-ds.properties).
       // Writing only the spring bean would leave the new configuration
-      // out of the canonical Jetty store.
+      // out of the canonical Jetty store. Sync the context JNDI datasources
+      // first: when the ctx list is detached from the container list (the
+      // rx-ds.xml-present flow), a JNDI datasource created by
+      // getJndiDatasource would otherwise be invisible to this save and the
+      // new resolver entry would dangle.
+      syncJndiDatasourcesToContainerConfig();
       saveContainerDatasourceConfig();
     } else {
       springConfig.setBean(resolver);
@@ -290,6 +296,29 @@ public abstract class PSBaseDSConverter {
    */
   protected IPSDatasourceResolver getContainerDatasourceResolver() {
     return PSContainerUtilsFactory.getInstance().getDatasourceResolver();
+  }
+
+  /**
+   * Syncs the context JNDI datasources into the container configuration.
+   *
+   * <p>Called immediately before {@link #saveContainerDatasourceConfig()} so a container save
+   * persists converter-created JNDI datasources together with their resolver entries, even when
+   * the context list is detached from the container list.
+   *
+   * <p>Seam for tests: production code installs a copy of the context datasource list into the
+   * container configuration held by {@link PSContainerUtilsFactory}.
+   */
+  protected void syncJndiDatasourcesToContainerConfig() {
+    List<IPSJndiDatasource> datasources = m_configCtx.getJndiDatasources();
+    if (datasources == null || datasources.isEmpty()) {
+      // Nothing converter-created to persist. Installing an empty list would
+      // drop the container datasources (the container save rejects an empty
+      // list), so leave the container list authoritative.
+      return;
+    }
+    PSContainerUtilsFactory.getConfigurationContextInstance()
+        .getConfig()
+        .setDatasources(new ArrayList<>(datasources));
   }
 
   /**

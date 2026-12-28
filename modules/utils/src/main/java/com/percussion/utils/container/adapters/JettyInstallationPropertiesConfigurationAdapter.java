@@ -23,14 +23,20 @@ import com.percussion.utils.container.IPSConnector;
 import com.percussion.utils.container.PSAbstractConnector;
 import com.percussion.utils.container.PSJettyConnectors;
 import com.percussion.utils.container.config.model.impl.BaseContainerUtils;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 /**
  * Jetty installation properties configuration adapter.
  */
 public class JettyInstallationPropertiesConfigurationAdapter
     implements IPSConfigurationAdapter<DefaultConfigurationContextImpl> {
+
+  private static final Logger log =
+      LogManager.getLogger(JettyInstallationPropertiesConfigurationAdapter.class);
 
   /** Default constructor. */
   public JettyInstallationPropertiesConfigurationAdapter() {}
@@ -56,6 +62,15 @@ public class JettyInstallationPropertiesConfigurationAdapter
   @Override
   public void save(DefaultConfigurationContextImpl configurationContext) {
     Path rxDir = configurationContext.getRootDir();
+    Path etcDir = rxDir.resolve(Path.of("jetty", "base", "etc"));
+    if (!Files.isDirectory(etcDir)) {
+      // No Jetty install tree under this root (e.g. hermetic converter tests or
+      // a pre-install context): nothing to persist, mirroring the JBoss
+      // adapter's missing-tree guard. Without this, saving fails with
+      // NoSuchFileException when creating installation.properties.
+      log.debug("Skipping installation properties save; {} does not exist", etcDir);
+      return;
+    }
     BaseContainerUtils containerUtils = configurationContext.getConfig();
     System.out.println("Loading installation properties ");
 

@@ -19,12 +19,18 @@ package com.percussion.design.objectstore.legacy;
 
 import com.percussion.design.objectstore.PSUnknownDocTypeException;
 import com.percussion.design.objectstore.PSUnknownNodeTypeException;
+import com.percussion.legacy.security.deprecated.PSLegacyEncrypter;
+import com.percussion.security.PSEncryptionException;
+import com.percussion.security.PSEncryptor;
 import com.percussion.utils.container.DefaultConfigurationContextImpl;
 import com.percussion.utils.container.IPSContainerUtils;
 import com.percussion.utils.container.IPSJndiDatasource;
 import com.percussion.utils.container.PSContainerUtilsFactory;
+import com.percussion.utils.container.PSSecureCredentials;
+import com.percussion.utils.container.adapters.JBossDatasourceConfigurationAdapter;
 import com.percussion.utils.container.jboss.PSJBossJndiDatasource;
 import com.percussion.utils.container.PSMissingApplicationPolicyException;
+import com.percussion.utils.io.PathUtils;
 import com.percussion.utils.spring.PSSpringConfiguration;
 import com.percussion.utils.xml.PSInvalidXmlException;
 import com.percussion.xml.PSXmlDocumentBuilder;
@@ -82,15 +88,23 @@ public class PSConfigurationCtx {
 
     m_serverConfig = new PSLegacyServerConfig(serverConfigDoc);
     m_springConfig = new PSSpringConfiguration(m_locator.getSpringConfigFile());
-    m_datasources = loadJndiDatasources(m_locator.getJndiDsFile());
+    m_datasources =
+        loadJndiDatasources(m_locator.getJndiDsFile(), m_locator.getLoginCfgFile(), secretKey);
   }
 
   /**
    * Loads the JNDI datasources from the supplied JBoss-style datasource file. Falls back to the
    * container configuration when the file is missing or contains no local-tx-datasource entries.
+   * Datasources that reference a security domain have their credentials resolved from the login
+   * configuration file, mirroring the container loading path ({@code
+   * JBossDatasourceConfigurationAdapter.loadRxDatasources}).
    */
-  private static List<IPSJndiDatasource> loadJndiDatasources(File jndiDsFile)
-      throws IOException, SAXException, PSInvalidXmlException {
+  private static List<IPSJndiDatasource> loadJndiDatasources(
+      File jndiDsFile, File loginCfgFile, String secretKey)
+      throws IOException,
+          SAXException,
+          PSInvalidXmlException,
+          PSMissingApplicationPolicyException {
     if (jndiDsFile == null || !jndiDsFile.exists()) {
       return PSContainerUtilsFactory.getInstance().getDatasources();
     }
@@ -100,13 +114,67 @@ public class PSConfigurationCtx {
       Document doc = PSXmlDocumentBuilder.createXmlDocument(in, false);
       NodeList nodes = doc.getElementsByTagName("local-tx-datasource");
       for (int i = 0; i < nodes.getLength(); i++) {
-        result.add(new PSJBossJndiDatasource((Element) nodes.item(i)));
+        PSJBossJndiDatasource ds = new PSJBossJndiDatasource((Element) nodes.item(i));
+        updateCredentials(ds, loginCfgFile, secretKey);
+        result.add(ds);
       }
     }
     if (result.isEmpty()) {
       return PSContainerUtilsFactory.getInstance().getDatasources();
     }
     return result;
+  }
+
+  /**
+   * Resolves security-domain credentials for the supplied datasource from the login configuration
+   * file, mirroring {@code JBossDatasourceConfigurationAdapter.updateCredentials}: the matching
+   * application policy is loaded, its password decrypted, and the security domain cleared.
+   * Datasources without a security domain are left unchanged.
+   *
+   * @param ds The datasource to resolve credentials for, assumed not <code>null</code>.
+   * @param loginCfgFile The login configuration file, required when {@code ds} specifies a
+   *     security domain.
+   * @param secretKey The secret key used to decrypt the policy password (legacy fallback).
+   * @throws PSMissingApplicationPolicyException If the security domain has no matching policy in
+   *     the login configuration file.
+   */
+  private static void updateCredentials(
+      PSJBossJndiDatasource ds, File loginCfgFile, String secretKey)
+      throws PSInvalidXmlException,
+          IOException,
+          SAXException,
+          PSMissingApplicationPolicyException {
+    String secDomain = ds.getSecurityDomain();
+    if (secDomain == null) {
+      return;
+    }
+
+    if (loginCfgFile == null || !loginCfgFile.exists()) {
+      throw new IllegalArgumentException("loginCfgFile may not be null and must exist");
+    }
+
+    PSSecureCredentials creds =
+        JBossDatasourceConfigurationAdapter.loadSecureCredentials(loginCfgFile, secDomain);
+    if (creds == null) {
+      throw new PSMissingApplicationPolicyException(secDomain, loginCfgFile.getAbsolutePath());
+    }
+    ds.setUserId(creds.getUserId());
+    String pw;
+    try {
+      pw =
+          PSEncryptor.decryptString(
+              PathUtils.getRxDir().getAbsolutePath().concat(PSEncryptor.SECURE_DIR),
+              creds.getPassword());
+    } catch (PSEncryptionException | IllegalArgumentException e) {
+      pw =
+          PSLegacyEncrypter.getInstance(
+                  PathUtils.getRxPath().toAbsolutePath().toString().concat(PSEncryptor.SECURE_DIR))
+              .decrypt(creds.getPassword(), secretKey, null);
+    }
+    ds.setPassword(pw);
+
+    // clear the security domain
+    ds.setSecurityDomain(null);
   }
 
   public IPSContainerUtils getUtils() {
@@ -159,6 +227,9 @@ public class PSConfigurationCtx {
     DefaultConfigurationContextImpl configurationContext =
         PSContainerUtilsFactory.getConfigurationContextInstance();
     configurationContext.getConfig().setDatasources(m_datasources);
+    // Persist the installed datasources through the container store so the
+    // in-memory install is not lost (or overwritten) by a later container save.
+    configurationContext.save();
   }
 
   /**
