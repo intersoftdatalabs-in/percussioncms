@@ -55,7 +55,6 @@ import com.percussion.webservices.ui.IPSUiDesignWs;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -1637,17 +1636,6 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
       throw new IllegalStateException("Failed to allocate display format columns", e);
     }
     Set<String> seen = new HashSet<>();
-    Map<String, Boolean> storedCategorizedBySource = new HashMap<>();
-    PSDFColumns existingColumns = nativeDf.getColumnContainer();
-    if (existingColumns != null) {
-      for (int i = 0; i < existingColumns.size(); i++) {
-        PSDisplayColumn existing = (PSDisplayColumn) existingColumns.get(i);
-        if (existing != null && existing.getSource() != null) {
-          storedCategorizedBySource.put(
-              existing.getSource().toLowerCase(Locale.ROOT), existing.isCategorized());
-        }
-      }
-    }
     int displayId = nativeDf.getDisplayId();
     int index = 0;
     for (DisplayFormatColumn dto : columns) {
@@ -1662,15 +1650,24 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
       String colLabel = firstNonBlank(dto.getDisplayName(), source);
       String render = firstNonBlank(dto.getRenderType(), PSDisplayColumn.DATATYPE_TEXT);
       String desc = dto.getDescription() == null ? "" : dto.getDescription();
-      // groupingType (0=flat, 1=categorized) mirrors categorized on the wire.
-      // GET returns both fields in sync; the *Type flags are derived
+      // groupingType (0=flat, 1=categorized) is the numeric mirror of
+      // categorized: GET populates both in sync, but categorized stays
+      // authoritative on write (the pre-existing contract). Inferring an
+      // edit from the mirrored field would misread an omitted groupingType
+      // (DTO default 0) as an intentional clear and make PUTs
+      // non-idempotent, so the mirror is validated but not resolved from.
+      // Clients that edit grouping must send categorized (the Developer
+      // editor sends both in sync). The *Type flags are likewise derived
       // server-side from renderType and are read-only indicators here.
       if (dto.getGroupingType() != PSDisplayColumn.GROUPING_FLAT
           && dto.getGroupingType() != PSDisplayColumn.GROUPING_CATEGORY) {
         throw new IllegalArgumentException(
             "invalid groupingType: " + dto.getGroupingType() + " (expected 0 or 1)");
       }
-      int grouping = resolveGroupingType(dto, storedCategorizedBySource.get(key));
+      int grouping =
+          dto.isCategorized()
+              ? PSDisplayColumn.GROUPING_CATEGORY
+              : PSDisplayColumn.GROUPING_FLAT;
       PSKey colKey = PSDisplayColumn.createKey(source, displayId, false);
       PSDisplayColumn col = new PSDisplayColumn(colKey);
       col.setDisplayName(colLabel);
@@ -1686,29 +1683,6 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
       index++;
     }
     nativeDf.setColumnList(next);
-  }
-
-  /**
-   * Resolve the stored grouping from the mirrored {@code categorized} /
-   * {@code groupingType} wire fields. When both fields agree, that value wins.
-   * When they disagree against a stored column, exactly one field was edited
-   * since the GET that returned both in sync, so the changed field wins —
-   * clearing (or setting) grouping through either field alone round-trips for
-   * GET–modify–PUT clients. New columns (no stored baseline) honor either
-   * field being set.
-   */
-  static int resolveGroupingType(DisplayFormatColumn dto, Boolean storedCategorized) {
-    boolean byBoolean = dto.isCategorized();
-    boolean byNumeric = dto.getGroupingType() == PSDisplayColumn.GROUPING_CATEGORY;
-    boolean categorized;
-    if (storedCategorized == null) {
-      categorized = byBoolean || byNumeric;
-    } else if (byBoolean == byNumeric) {
-      categorized = byBoolean;
-    } else {
-      categorized = byBoolean != storedCategorized ? byBoolean : byNumeric;
-    }
-    return categorized ? PSDisplayColumn.GROUPING_CATEGORY : PSDisplayColumn.GROUPING_FLAT;
   }
 
   /**

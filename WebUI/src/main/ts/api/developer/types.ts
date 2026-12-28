@@ -1477,9 +1477,9 @@ export interface DisplayFormatColumn {
   categorized?: boolean;
   /**
    * Numeric grouping ({@code PSDisplayColumn.GROUPING_FLAT}=0,
-   * {@code GROUPING_CATEGORY}=1). Mirrors {@link categorized} on the wire:
-   * {@code groupingType === 1} exactly when the column is categorized. The
-   * editor sends both fields in sync so either reader round-trips cleanly.
+   * {@code GROUPING_CATEGORY}=1). Mirrors {@link categorized}: GET populates
+   * both in sync, {@code categorized} stays authoritative on save, and the
+   * editor sends both fields in sync so the pair round-trips cleanly.
    */
   groupingType?: number;
   ascendingSort?: boolean;
