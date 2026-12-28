@@ -778,7 +778,14 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         .append(escapeXml(endpoints.entityId()))
         .append("</saml:Issuer><samlp:NameIDPolicy Format=\"")
         .append(escapeXml(nameIdFormat))
-        .append("\" AllowCreate=\"true\"/>");
+        .append("\"");
+    // SAML 2.0 Errata E14 (§3.4.1.1): AllowCreate MUST NOT be used with the transient
+    // NameID format (a conforming IdP may reject it with InvalidNameIDPolicy), so it is
+    // omitted for transient and emitted as true for every other format.
+    if (!SsoIdpConfig.NAMEID_FORMAT_TRANSIENT.equals(nameIdFormat)) {
+      sb.append(" AllowCreate=\"true\"");
+    }
+    sb.append("/>");
     if (authnContextClassRef != null) {
       sb.append("<samlp:RequestedAuthnContext Comparison=\"exact\">")
           .append("<saml:AuthnContextClassRef>")

@@ -147,22 +147,26 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_POST);
 
   /**
-   * Standard SAML NameID formats accepted on save (#9317). Blank means the historical
-   * {@code unspecified} default; anything else is a 400 rather than emitting an
-   * unrecognized format the IdP cannot honor.
+   * SAML NameID formats accepted on save (#9317): only the formats the assertion parser can
+   * actually consume. Blank means the historical {@code unspecified} default; anything else is
+   * a 400. The remaining standard formats are deliberately excluded until subject handling for
+   * them exists — accepting them would save a configuration whose conforming sign-ins are
+   * guaranteed to fail: {@code encrypted} requires {@code EncryptedID} decryption (only
+   * {@code EncryptedAssertion} decryption exists in {@code SsoSamlLoginService}), while
+   * {@code WindowsDomainQualifiedName} ({@code DOMAIN&#92;user}), {@code X509SubjectName} (DN
+   * values containing {@code ,}, {@code =}, and spaces), and {@code kerberos}
+   * ({@code name/instance@REALM}) values all fail the parser's {@code USER_NAME} pattern. The
+   * {@code SsoIdpConfig.NAMEID_FORMAT_*} constants for those formats keep their correct
+   * standard URNs (encrypted/kerberos are SAML 2.0; X509/Windows keep their SAML 1.1 URNs with
+   * X/W casing, Core §8.3.3/§8.3.4) for when that handling lands. The admin UI offers exactly
+   * this consumable set.
    */
   private static final Set<String> NAMEID_FORMATS =
       Set.of(
           SsoIdpConfig.NAMEID_FORMAT_UNSPECIFIED,
           SsoIdpConfig.NAMEID_FORMAT_TRANSIENT,
           SsoIdpConfig.NAMEID_FORMAT_PERSISTENT,
-          SsoIdpConfig.NAMEID_FORMAT_EMAIL,
-          // encrypted/kerberos are SAML 2.0 URNs; the x509/windows entries keep their SAML 1.1
-          // URNs with standard X/W casing (SAML 2.0 Core §8.3.3/§8.3.4).
-          SsoIdpConfig.NAMEID_FORMAT_ENCRYPTED,
-          SsoIdpConfig.NAMEID_FORMAT_KERBEROS,
-          SsoIdpConfig.NAMEID_FORMAT_X509_SUBJECT_NAME,
-          SsoIdpConfig.NAMEID_FORMAT_WINDOWS_DOMAIN_QUALIFIED_NAME);
+          SsoIdpConfig.NAMEID_FORMAT_EMAIL);
 
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
@@ -1922,6 +1926,16 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     if (stored.effectiveIdpCertificates().isEmpty()) {
       problems.add("SAML idpCertificate is required");
     }
+    // A stored NameID format outside the consumable set (#9354 round 2) — e.g. a legacy entry
+    // saved before the allowlist narrowed, or a hand-edited registry — cannot complete
+    // sign-in, so testConfig flags it instead of reporting the provider complete. Save
+    // rejects such values earlier in cleanNameIdFormat; this covers already-stored entries.
+    if (StringUtils.isNotBlank(stored.nameIdFormat())
+        && !NAMEID_FORMATS.contains(stored.nameIdFormat().trim())) {
+      problems.add(
+          "SAML nameIdFormat is not a supported format the assertion parser can consume"
+              + " (unspecified, transient, persistent, emailAddress)");
+    }
     boolean hasCert = StringUtils.isNotBlank(stored.signingCertificate());
     boolean hasKey = StringUtils.isNotBlank(stored.encryptedSigningPrivateKey());
     if (hasCert != hasKey) {
@@ -2169,7 +2183,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   /**
    * Normalizes the requested SAML NameID format on save (#9317): blank means {@code null}
    * (the historical unspecified default at runtime); otherwise the trimmed value must be one
-   * of the standard SAML nameid-format URNs or the save is a 400.
+   * of the consumable {@link #NAMEID_FORMATS} or the save is a 400. Standard-but-unconsumable
+   * formats (encrypted, kerberos, X509SubjectName, WindowsDomainQualifiedName) are rejected
+   * here rather than saved into a guaranteed-failing sign-in configuration.
    */
   private static String cleanNameIdFormat(String value) {
     String cleaned = cleanText(value, "nameIdFormat", MAX_TEXT_LENGTH, null);
@@ -2178,7 +2194,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
     if (!NAMEID_FORMATS.contains(cleaned)) {
       throw new IllegalArgumentException(
-          "nameIdFormat must be a standard SAML nameid-format URN (blank uses unspecified)");
+          "nameIdFormat must be one of the supported SAML nameid-format URNs (unspecified,"
+              + " transient, persistent, emailAddress; blank uses unspecified)");
     }
     return cleaned;
   }

@@ -689,7 +689,12 @@ signing pair: either, both, or neither may be configured.
 **Protocol options and SP key rollover.** Three optional SAML protocol settings shape each
 sign-in request and its verification. **NameID Format** emits the chosen standard
 nameid-format URN as the `NameIDPolicy` `Format` in the AuthnRequest and as the SP metadata
-`NameIDFormat` (blank keeps the historical `unspecified` format). **Force authentication**
+`NameIDFormat` (blank keeps the historical `unspecified` format). Supported values are
+`unspecified`, `transient`, `persistent`, and `emailAddress` — the formats the assertion
+parser can consume; a `transient` request omits the `AllowCreate` attribute as SAML 2.0
+requires, and the other standard formats (`encrypted`, `kerberos`, `X509SubjectName`,
+`WindowsDomainQualifiedName`) are rejected on save until subject handling for them exists.
+**Force authentication**
 emits `ForceAuthn="true"` on the AuthnRequest, requiring the IdP to re-authenticate the user
 even when an IdP session exists (blank/off emits nothing). **Required AuthnContext ClassRef**
 emits a `RequestedAuthnContext` with `Comparison="exact"` naming the required

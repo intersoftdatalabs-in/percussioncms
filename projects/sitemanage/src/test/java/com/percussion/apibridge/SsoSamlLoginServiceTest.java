@@ -670,6 +670,26 @@ class SsoSamlLoginServiceTest {
   }
 
   @Test
+  void transientAuthnRequestOmitsAllowCreate() throws Exception {
+    // SAML 2.0 Errata E14 (§3.4.1.1): AllowCreate MUST NOT be used with the transient
+    // format, so the emitted NameIDPolicy carries Format only — no AllowCreate attribute.
+    SsoIdpConfig body = samlBody(false, List.of());
+    body.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_TRANSIENT);
+    adaptor.saveConfig("corp-transient", body);
+
+    PSSsoSamlLoginStart start = service.startLogin("corp-transient", BASE_URL, null, null, null);
+    String requestXml = inflateRedirectRequest(start.redirectUrl());
+    Document doc = SsoSamlTestSupport.parseXml(requestXml);
+    Element policy =
+        (Element)
+            doc.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:protocol", "NameIDPolicy")
+                .item(0);
+    assertEquals(SsoIdpConfig.NAMEID_FORMAT_TRANSIENT, policy.getAttribute("Format"));
+    assertFalse(policy.hasAttribute("AllowCreate"), requestXml);
+    assertEquals("", policy.getAttribute("AllowCreate"));
+  }
+
+  @Test
   void authnRequestCarriesForceAuthnAndRequestedAuthnContextOnlyWhenConfigured() throws Exception {
     // Historical defaults: no ForceAuthn attribute, no RequestedAuthnContext element.
     PSSsoSamlLoginStart defaults = service.startLogin(PROVIDER, BASE_URL, null, null, null);

@@ -78,17 +78,26 @@ public class SsoIdpConfig {
   public static final String NAMEID_FORMAT_EMAIL =
       "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress";
 
-  /** SAML NameID format: encrypted (#9317) — a SAML 2.0 URN, not SAML 1.1. */
+  /**
+   * SAML NameID format: encrypted (#9317) — a SAML 2.0 URN, not SAML 1.1. Retained with its
+   * correct URN, but not accepted on save until {@code EncryptedID} subject handling exists
+   * (the parser consumes only direct {@code NameID} values today; #9354 round 2).
+   */
   public static final String NAMEID_FORMAT_ENCRYPTED =
       "urn:oasis:names:tc:SAML:2.0:nameid-format:encrypted";
 
-  /** SAML NameID format: Kerberos principal name (#9317) — a SAML 2.0 URN, not SAML 1.1. */
+  /**
+   * SAML NameID format: Kerberos principal name (#9317) — a SAML 2.0 URN, not SAML 1.1.
+   * Retained with its correct URN, but not accepted on save until the parser can consume
+   * {@code name/instance@REALM} values (#9354 round 2).
+   */
   public static final String NAMEID_FORMAT_KERBEROS =
       "urn:oasis:names:tc:SAML:2.0:nameid-format:kerberos";
 
   /**
    * SAML NameID format: X.509 subject name (#9317). Standard casing is {@code X509SubjectName}
-   * (capital X) in the SAML 1.1 URN (SAML 2.0 Core §8.3.3).
+   * (capital X) in the SAML 1.1 URN (SAML 2.0 Core §8.3.3). Retained with its correct URN, but
+   * not accepted on save until the parser can consume DN values (#9354 round 2).
    */
   public static final String NAMEID_FORMAT_X509_SUBJECT_NAME =
       "urn:oasis:names:tc:SAML:1.1:nameid-format:X509SubjectName";
@@ -96,6 +105,8 @@ public class SsoIdpConfig {
   /**
    * SAML NameID format: Windows domain qualified name (#9317). Standard casing is {@code
    * WindowsDomainQualifiedName} (capital W) in the SAML 1.1 URN (SAML 2.0 Core §8.3.4).
+   * Retained with its correct URN, but not accepted on save until the parser can consume
+   * {@code DOMAIN&#92;user} values (#9354 round 2).
    */
   public static final String NAMEID_FORMAT_WINDOWS_DOMAIN_QUALIFIED_NAME =
       "urn:oasis:names:tc:SAML:1.1:nameid-format:WindowsDomainQualifiedName";
@@ -860,9 +871,12 @@ public class SsoIdpConfig {
 
   @Schema(
       description =
-          "SAML NameID format requested in the AuthnRequest and advertised in SP metadata"
-              + " (a standard SAML nameid-format URN). Blank uses unspecified, the historical"
-              + " default (#9317).")
+          "SAML NameID format requested in the AuthnRequest and advertised in SP metadata."
+              + " Supported values are the unspecified, transient, persistent, and"
+              + " emailAddress nameid-format URNs — the formats the assertion parser can"
+              + " consume; other standard formats (encrypted, kerberos, X509SubjectName,"
+              + " WindowsDomainQualifiedName) are rejected on save until subject handling for"
+              + " them exists. Blank uses unspecified, the historical default (#9317).")
   public String getNameIdFormat() {
     return nameIdFormat;
   }
