@@ -566,6 +566,163 @@ describe("SiteDetailPanel", () => {
     ).toBe(true);
   });
 
+  it("renders injection/protocol controls gated behind Edit (#9407)", () => {
+    const site: SiteDef = {
+      ...sampleSite,
+      siteAdditionalHeadContent: "<meta name=\"head\">",
+      siteAfterBodyOpenContent: "<div id=\"open\">",
+      siteBeforeBodyCloseContent: "<div id=\"close\">",
+      overrideSystemJQuery: true,
+      overrideSystemJQueryUI: false,
+    };
+    render(<SiteDetailPanel site={site} onBack={() => undefined} />);
+    expect(
+      (screen.getByTestId("developer-site-protocol-input") as HTMLInputElement).value,
+    ).toBe("https");
+    expect(
+      (screen.getByTestId("developer-site-default-document-input") as HTMLInputElement).value,
+    ).toBe("index.html");
+    expect(
+      (screen.getByTestId("developer-site-default-file-extension-input") as HTMLInputElement)
+        .value,
+    ).toBe("html");
+    expect(
+      (screen.getByTestId("developer-site-override-jquery") as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-site-override-jquery-ui") as HTMLInputElement).checked,
+    ).toBe(false);
+    expect(
+      (screen.getByTestId("developer-site-additional-head-input") as HTMLTextAreaElement).value,
+    ).toBe("<meta name=\"head\">");
+    expect(screen.getByTestId("developer-site-protocol-input")).toBeDisabled();
+    expect(screen.getByTestId("developer-site-override-jquery")).toBeDisabled();
+    expect(screen.getByTestId("developer-site-after-body-open-input")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    expect(screen.getByTestId("developer-site-protocol-input")).not.toBeDisabled();
+    expect(screen.getByTestId("developer-site-before-body-close-input")).not.toBeDisabled();
+  });
+
+  it("saves changed injection/protocol fields and omits untouched ones (#9407)", async () => {
+    updateSite.mockResolvedValue({
+      ...sampleSite,
+      siteProtocol: "http",
+      defaultDocument: "home.html",
+      overrideSystemJQueryUI: true,
+      siteAfterBodyOpenContent: "<div>banner</div>",
+    });
+    render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-protocol-input"), {
+      target: { value: "http" },
+    });
+    fireEvent.change(screen.getByTestId("developer-site-default-document-input"), {
+      target: { value: "home.html" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-override-jquery-ui"));
+    fireEvent.change(screen.getByTestId("developer-site-after-body-open-input"), {
+      target: { value: "<div>banner</div>" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    await waitFor(() => {
+      expect(updateSite).toHaveBeenCalledWith(
+        "Corporate",
+        expect.objectContaining({
+          siteProtocol: "http",
+          defaultDocument: "home.html",
+          overrideSystemJQueryUI: true,
+          siteAfterBodyOpenContent: "<div>banner</div>",
+        }),
+      );
+    });
+    const payload = updateSite.mock.calls[0][1] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty("defaultFileExtention");
+    expect(payload).not.toHaveProperty("overrideSystemJQuery");
+    expect(payload).not.toHaveProperty("siteAdditionalHeadContent");
+    expect(payload).not.toHaveProperty("siteBeforeBodyCloseContent");
+    expect(screen.getByTestId("developer-site-save-notice").textContent).toBe(
+      DEV_MSG.LOCK_SAVED_LOCAL,
+    );
+    expect(
+      (screen.getByTestId("developer-site-protocol-input") as HTMLInputElement).value,
+    ).toBe("http");
+  });
+
+  it("blocks saving an invalid protocol and shows the error (#9407)", async () => {
+    render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-protocol-input"), {
+      target: { value: "ftp" },
+    });
+    expect(screen.getByTestId("developer-site-protocol-error").textContent).toContain(
+      DEV_MSG.SITE_PROTOCOL_INVALID,
+    );
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    expect(screen.getByTestId("developer-site-save-error").textContent).toContain(
+      DEV_MSG.SITE_PROTOCOL_INVALID,
+    );
+    expect(updateSite).not.toHaveBeenCalled();
+  });
+
+  it("blocks saving a default document with a path separator (#9407)", async () => {
+    render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-default-document-input"), {
+      target: { value: "pages/index.html" },
+    });
+    expect(
+      screen.getByTestId("developer-site-default-document-error").textContent,
+    ).toContain(DEV_MSG.SITE_DEFAULT_DOC_INVALID);
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    expect(updateSite).not.toHaveBeenCalled();
+  });
+
+  it("restores injection fields on Cancel (#9407)", () => {
+    render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-site-override-jquery"));
+    fireEvent.change(screen.getByTestId("developer-site-before-body-close-input"), {
+      target: { value: "<script>late</script>" },
+    });
+    fireEvent.change(screen.getByTestId("developer-site-protocol-input"), {
+      target: { value: "http" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-cancel"));
+    expect(
+      (screen.getByTestId("developer-site-override-jquery") as HTMLInputElement).checked,
+    ).toBe(false);
+    expect(
+      (screen.getByTestId("developer-site-before-body-close-input") as HTMLTextAreaElement)
+        .value,
+    ).toBe("");
+    expect(
+      (screen.getByTestId("developer-site-protocol-input") as HTMLInputElement).value,
+    ).toBe("https");
+  });
+
+  it("maps a backend protocol 400 to the protocol message (#9407)", async () => {
+    updateSite.mockRejectedValue({
+      status: 400,
+      statusText: "Bad Request",
+      body: "siteProtocol must be http or https",
+    });
+    render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-protocol-input"), {
+      target: { value: "http" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-site-save-error").textContent).toContain(
+        DEV_MSG.SITE_PROTOCOL_INVALID,
+      );
+    });
+    expect(screen.getByTestId("developer-site-save-error").textContent).not.toContain(
+      DEV_MSG.SITE_UNKNOWN_WORKFLOW,
+    );
+  });
+
   it("pins client-only localEditMode: /services/sites has no lock endpoint (#9072)", () => {
     render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
     expect(screen.getByTestId("developer-site-lock-icon").getAttribute("aria-label")).toBe(

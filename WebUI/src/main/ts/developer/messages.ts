@@ -4143,6 +4143,18 @@ export const DEV_MSG_KEYS = {
   SITE_COL_PROTOCOL: "perc.ui.developer@Protocol",
   SITE_COL_DEFAULT_DOC: "perc.ui.developer@Default document",
   SITE_COL_EXT: "perc.ui.developer@Default file extension",
+  SITE_COL_JQUERY: "perc.ui.developer@Override system jQuery",
+  SITE_COL_JQUERY_UI: "perc.ui.developer@Override system jQuery UI",
+  SITE_COL_HEAD_CONTENT: "perc.ui.developer@Additional head content",
+  SITE_COL_AFTER_BODY_OPEN: "perc.ui.developer@After body open content",
+  SITE_COL_BEFORE_BODY_CLOSE: "perc.ui.developer@Before body close content",
+  SITE_INJECTION_HINT:
+    "perc.ui.developer@Stored as text and inserted into published pages at the matching location. Blank clears the stored markup on save.",
+  SITE_PROTOCOL_INVALID: "perc.ui.developer@Protocol must be http or https.",
+  SITE_DEFAULT_DOC_INVALID:
+    "perc.ui.developer@Default document must be a file name such as index.html, without path separators.",
+  SITE_DEFAULT_EXT_INVALID:
+    "perc.ui.developer@Default file extension must be letters or digits without a leading dot, or blank.",
   SITE_COL_PAGE_BASED: "perc.ui.developer@Page-based",
   SITE_COL_WORKFLOW: "perc.ui.developer@Workflow",
   SITE_WF_PLACEHOLDER: "perc.ui.developer@Select a workflow",

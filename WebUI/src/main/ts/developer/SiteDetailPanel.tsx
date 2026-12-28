@@ -11,6 +11,9 @@ import {
   coerceDisplayString,
   deleteSite,
   getSite,
+  isValidSiteDefaultDocument,
+  isValidSiteDefaultFileExtention,
+  isValidSiteProtocol,
   updateSite,
 } from "../api/developer/sitesApi";
 import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/designGaps";
@@ -84,6 +87,49 @@ export function SiteDetailPanel({
   const [baselineDescription, setBaselineDescription] = useState(site.description || "");
   const [baselineBaseUrl, setBaselineBaseUrl] = useState(site.baseUrl || "");
   const [baselineWorkflowName, setBaselineWorkflowName] = useState(site.workflowName || "");
+  // #9407 HTML injection / jQuery / protocol & default-document parity fields.
+  const [siteProtocol, setSiteProtocol] = useState(site.siteProtocol || "");
+  const [defaultDocument, setDefaultDocument] = useState(site.defaultDocument || "");
+  const [defaultFileExtention, setDefaultFileExtention] = useState(
+    site.defaultFileExtention || "",
+  );
+  const [overrideSystemJQuery, setOverrideSystemJQuery] = useState(
+    site.overrideSystemJQuery === true,
+  );
+  const [overrideSystemJQueryUI, setOverrideSystemJQueryUI] = useState(
+    site.overrideSystemJQueryUI === true,
+  );
+  const [additionalHeadContent, setAdditionalHeadContent] = useState(
+    site.siteAdditionalHeadContent || "",
+  );
+  const [afterBodyOpenContent, setAfterBodyOpenContent] = useState(
+    site.siteAfterBodyOpenContent || "",
+  );
+  const [beforeBodyCloseContent, setBeforeBodyCloseContent] = useState(
+    site.siteBeforeBodyCloseContent || "",
+  );
+  const [baselineSiteProtocol, setBaselineSiteProtocol] = useState(site.siteProtocol || "");
+  const [baselineDefaultDocument, setBaselineDefaultDocument] = useState(
+    site.defaultDocument || "",
+  );
+  const [baselineDefaultFileExtention, setBaselineDefaultFileExtention] = useState(
+    site.defaultFileExtention || "",
+  );
+  const [baselineOverrideSystemJQuery, setBaselineOverrideSystemJQuery] = useState(
+    site.overrideSystemJQuery === true,
+  );
+  const [baselineOverrideSystemJQueryUI, setBaselineOverrideSystemJQueryUI] = useState(
+    site.overrideSystemJQueryUI === true,
+  );
+  const [baselineAdditionalHeadContent, setBaselineAdditionalHeadContent] = useState(
+    site.siteAdditionalHeadContent || "",
+  );
+  const [baselineAfterBodyOpenContent, setBaselineAfterBodyOpenContent] = useState(
+    site.siteAfterBodyOpenContent || "",
+  );
+  const [baselineBeforeBodyCloseContent, setBaselineBeforeBodyCloseContent] = useState(
+    site.siteBeforeBodyCloseContent || "",
+  );
   const [templates, setTemplates] = useState<NamedObjectRef[]>(() =>
     cloneNamedObjectRefs(site.associatedTemplates),
   );
@@ -135,6 +181,22 @@ export function SiteDetailPanel({
     setBaselineDescription(site.description || "");
     setBaselineBaseUrl(site.baseUrl || "");
     setBaselineWorkflowName(site.workflowName || "");
+    setSiteProtocol(site.siteProtocol || "");
+    setDefaultDocument(site.defaultDocument || "");
+    setDefaultFileExtention(site.defaultFileExtention || "");
+    setOverrideSystemJQuery(site.overrideSystemJQuery === true);
+    setOverrideSystemJQueryUI(site.overrideSystemJQueryUI === true);
+    setAdditionalHeadContent(site.siteAdditionalHeadContent || "");
+    setAfterBodyOpenContent(site.siteAfterBodyOpenContent || "");
+    setBeforeBodyCloseContent(site.siteBeforeBodyCloseContent || "");
+    setBaselineSiteProtocol(site.siteProtocol || "");
+    setBaselineDefaultDocument(site.defaultDocument || "");
+    setBaselineDefaultFileExtention(site.defaultFileExtention || "");
+    setBaselineOverrideSystemJQuery(site.overrideSystemJQuery === true);
+    setBaselineOverrideSystemJQueryUI(site.overrideSystemJQueryUI === true);
+    setBaselineAdditionalHeadContent(site.siteAdditionalHeadContent || "");
+    setBaselineAfterBodyOpenContent(site.siteAfterBodyOpenContent || "");
+    setBaselineBeforeBodyCloseContent(site.siteBeforeBodyCloseContent || "");
     if (site.associatedTemplates !== undefined) {
       setTemplates(cloneNamedObjectRefs(site.associatedTemplates));
       setBaselineTemplates(cloneNamedObjectRefs(site.associatedTemplates));
@@ -143,7 +205,7 @@ export function SiteDetailPanel({
       setNewTplName("");
       setTplError(null);
     }
-  }, [site.description, site.baseUrl, site.workflowName, site.associatedTemplates, site.associatedTemplatesGap, siteKey]);
+  }, [site.description, site.baseUrl, site.workflowName, site.siteProtocol, site.defaultDocument, site.defaultFileExtention, site.overrideSystemJQuery, site.overrideSystemJQueryUI, site.siteAdditionalHeadContent, site.siteAfterBodyOpenContent, site.siteBeforeBodyCloseContent, site.associatedTemplates, site.associatedTemplatesGap, siteKey]);
 
   // Catalog list rows omit associatedTemplates; load the site detail so the
   // Templates tab edits real server state instead of an empty baseline.
@@ -204,7 +266,13 @@ export function SiteDetailPanel({
     if (isApiError(err)) {
       if (err.status === 403) return DEV_MSG.SITE_FORBIDDEN;
       if (err.status === 404) return DEV_MSG.SITE_NOT_FOUND;
-      if (err.status === 400) return DEV_MSG.SITE_UNKNOWN_WORKFLOW;
+      if (err.status === 400) {
+        const bodyText = JSON.stringify((err as { body?: unknown }).body ?? "");
+        if (bodyText.includes("siteProtocol")) return DEV_MSG.SITE_PROTOCOL_INVALID;
+        if (bodyText.includes("defaultDocument")) return DEV_MSG.SITE_DEFAULT_DOC_INVALID;
+        if (bodyText.includes("defaultFileExtention")) return DEV_MSG.SITE_DEFAULT_EXT_INVALID;
+        return DEV_MSG.SITE_UNKNOWN_WORKFLOW;
+      }
     }
     return DEV_MSG.SITE_SAVE_ERROR;
   }
@@ -228,11 +296,35 @@ export function SiteDetailPanel({
   // save baseline: disable template editing until the server reports success.
   const templatesLoadFailed = templatesGap != null && templatesGap !== "";
   const templatesDirty = !templatesLoadFailed && !namedObjectRefsEqual(templates, baselineTemplates);
+  // #9407: string settings compare trimmed (the server trims on save); a field that
+  // was never touched stays out of the payload so partial saves preserve stored values.
+  const protocolDirty =
+    siteProtocol.trim().toLowerCase() !== baselineSiteProtocol.trim().toLowerCase();
+  const defaultDocDirty = defaultDocument.trim() !== baselineDefaultDocument.trim();
+  const defaultExtDirty = defaultFileExtention.trim() !== baselineDefaultFileExtention.trim();
+  const jqueryDirty = overrideSystemJQuery !== baselineOverrideSystemJQuery;
+  const jqueryUIDirty = overrideSystemJQueryUI !== baselineOverrideSystemJQueryUI;
+  const headContentDirty = additionalHeadContent.trim() !== baselineAdditionalHeadContent.trim();
+  const afterBodyDirty = afterBodyOpenContent.trim() !== baselineAfterBodyOpenContent.trim();
+  const beforeBodyDirty = beforeBodyCloseContent.trim() !== baselineBeforeBodyCloseContent.trim();
+  const protocolInvalid = protocolDirty && !isValidSiteProtocol(siteProtocol);
+  const defaultDocInvalid = defaultDocDirty && !isValidSiteDefaultDocument(defaultDocument);
+  const defaultExtInvalid =
+    defaultExtDirty && !isValidSiteDefaultFileExtention(defaultFileExtention);
+  const settingsInvalid = protocolInvalid || defaultDocInvalid || defaultExtInvalid;
   const dirty =
     description !== baselineDescription ||
     baseUrl !== baselineBaseUrl ||
     workflowName !== baselineWorkflowName ||
-    templatesDirty;
+    templatesDirty ||
+    protocolDirty ||
+    defaultDocDirty ||
+    defaultExtDirty ||
+    jqueryDirty ||
+    jqueryUIDirty ||
+    headContentDirty ||
+    afterBodyDirty ||
+    beforeBodyDirty;
   const trimmedTplInput = newTplName.trim();
   const tplInputValid = !trimmedTplInput || isAllowedTemplateInput(trimmedTplInput);
   const tplAssocLocked = fieldsLocked || saveBusy || deleteBusy || templatesLoading || templatesLoadFailed;
@@ -262,6 +354,14 @@ export function SiteDetailPanel({
     setDescription(baselineDescription);
     setBaseUrl(baselineBaseUrl);
     setWorkflowName(baselineWorkflowName);
+    setSiteProtocol(baselineSiteProtocol);
+    setDefaultDocument(baselineDefaultDocument);
+    setDefaultFileExtention(baselineDefaultFileExtention);
+    setOverrideSystemJQuery(baselineOverrideSystemJQuery);
+    setOverrideSystemJQueryUI(baselineOverrideSystemJQueryUI);
+    setAdditionalHeadContent(baselineAdditionalHeadContent);
+    setAfterBodyOpenContent(baselineAfterBodyOpenContent);
+    setBeforeBodyCloseContent(baselineBeforeBodyCloseContent);
     setTemplates(cloneNamedObjectRefs(baselineTemplates));
     setNewTplName("");
     setTplError(null);
@@ -332,6 +432,16 @@ export function SiteDetailPanel({
 
   async function handleSave(): Promise<void> {
     if (!siteKey || !heldLock || !dirty || inflight.current) return;
+    if (settingsInvalid) {
+      setSaveError(
+        protocolInvalid
+          ? DEV_MSG.SITE_PROTOCOL_INVALID
+          : defaultDocInvalid
+            ? DEV_MSG.SITE_DEFAULT_DOC_INVALID
+            : DEV_MSG.SITE_DEFAULT_EXT_INVALID,
+      );
+      return;
+    }
     inflight.current = true;
     setSaveBusy(true);
     setSaveError(null);
@@ -344,19 +454,64 @@ export function SiteDetailPanel({
         baseUrl: baseUrl.trim(),
         ...(chosen ? { workflowName: chosen } : {}),
         ...(templatesDirty ? { associatedTemplates: toNamedObjectRefPayload(templates) } : {}),
+        ...(protocolDirty ? { siteProtocol: siteProtocol.trim().toLowerCase() } : {}),
+        ...(defaultDocDirty ? { defaultDocument: defaultDocument.trim() } : {}),
+        ...(defaultExtDirty ? { defaultFileExtention: defaultFileExtention.trim() } : {}),
+        ...(jqueryDirty ? { overrideSystemJQuery } : {}),
+        ...(jqueryUIDirty ? { overrideSystemJQueryUI } : {}),
+        ...(headContentDirty
+          ? { siteAdditionalHeadContent: additionalHeadContent.trim() }
+          : {}),
+        ...(afterBodyDirty ? { siteAfterBodyOpenContent: afterBodyOpenContent.trim() } : {}),
+        ...(beforeBodyDirty
+          ? { siteBeforeBodyCloseContent: beforeBodyCloseContent.trim() }
+          : {}),
       });
       const nextDesc = saved.description ?? description.trim();
       const nextBaseUrl = saved.baseUrl ?? baseUrl.trim();
       const nextWorkflow = saved.workflowName || workflowName;
+      const nextProtocol = saved.siteProtocol ?? siteProtocol.trim();
+      const nextDefaultDocument = saved.defaultDocument ?? defaultDocument.trim();
+      const nextDefaultFileExtention =
+        saved.defaultFileExtention ?? defaultFileExtention.trim();
+      const nextOverrideJQuery =
+        typeof saved.overrideSystemJQuery === "boolean"
+          ? saved.overrideSystemJQuery
+          : overrideSystemJQuery;
+      const nextOverrideJQueryUI =
+        typeof saved.overrideSystemJQueryUI === "boolean"
+          ? saved.overrideSystemJQueryUI
+          : overrideSystemJQueryUI;
+      const nextHeadContent = saved.siteAdditionalHeadContent ?? additionalHeadContent.trim();
+      const nextAfterBodyContent =
+        saved.siteAfterBodyOpenContent ?? afterBodyOpenContent.trim();
+      const nextBeforeBodyContent =
+        saved.siteBeforeBodyCloseContent ?? beforeBodyCloseContent.trim();
       const nextTemplates = cloneNamedObjectRefs(saved.associatedTemplates);
       setDescription(nextDesc);
       setBaseUrl(nextBaseUrl);
       setWorkflowName(nextWorkflow);
+      setSiteProtocol(nextProtocol);
+      setDefaultDocument(nextDefaultDocument);
+      setDefaultFileExtention(nextDefaultFileExtention);
+      setOverrideSystemJQuery(nextOverrideJQuery);
+      setOverrideSystemJQueryUI(nextOverrideJQueryUI);
+      setAdditionalHeadContent(nextHeadContent);
+      setAfterBodyOpenContent(nextAfterBodyContent);
+      setBeforeBodyCloseContent(nextBeforeBodyContent);
       setTemplates(nextTemplates);
       setTemplatesGap(saved.associatedTemplatesGap ?? null);
       setBaselineDescription(nextDesc);
       setBaselineBaseUrl(nextBaseUrl);
       setBaselineWorkflowName(nextWorkflow);
+      setBaselineSiteProtocol(nextProtocol);
+      setBaselineDefaultDocument(nextDefaultDocument);
+      setBaselineDefaultFileExtention(nextDefaultFileExtention);
+      setBaselineOverrideSystemJQuery(nextOverrideJQuery);
+      setBaselineOverrideSystemJQueryUI(nextOverrideJQueryUI);
+      setBaselineAdditionalHeadContent(nextHeadContent);
+      setBaselineAfterBodyOpenContent(nextAfterBodyContent);
+      setBaselineBeforeBodyCloseContent(nextBeforeBodyContent);
       setBaselineTemplates(cloneNamedObjectRefs(nextTemplates));
       setNewTplName("");
       setTplError(null);
@@ -475,11 +630,75 @@ export function SiteDetailPanel({
               />
             </dd>
             <dt>{DEV_MSG.SITE_COL_PROTOCOL}</dt>
-            <dd style={{ margin: 0 }}>{site.siteProtocol || "—"}</dd>
+            <dd style={{ margin: 0 }}>
+              <input
+                data-testid="developer-site-protocol-input"
+                style={{ ...inputStyle, fontFamily: "monospace" }}
+                value={siteProtocol}
+                disabled={fieldsLocked || saveBusy || deleteBusy}
+                aria-invalid={protocolInvalid || undefined}
+                aria-describedby={protocolInvalid ? "developer-site-protocol-error" : undefined}
+                onChange={(e) => setSiteProtocol(e.target.value)}
+              />
+              {protocolInvalid ? (
+                <div
+                  id="developer-site-protocol-error"
+                  role="alert"
+                  data-testid="developer-site-protocol-error"
+                  style={{ color: catalogColors.error, marginTop: "4px" }}
+                >
+                  {DEV_MSG.SITE_PROTOCOL_INVALID}
+                </div>
+              ) : null}
+            </dd>
             <dt>{DEV_MSG.SITE_COL_DEFAULT_DOC}</dt>
-            <dd style={{ margin: 0, ...monoCell }}>{site.defaultDocument || "—"}</dd>
+            <dd style={{ margin: 0 }}>
+              <input
+                data-testid="developer-site-default-document-input"
+                style={{ ...inputStyle, fontFamily: "monospace" }}
+                value={defaultDocument}
+                disabled={fieldsLocked || saveBusy || deleteBusy}
+                aria-invalid={defaultDocInvalid || undefined}
+                aria-describedby={
+                  defaultDocInvalid ? "developer-site-default-document-error" : undefined
+                }
+                onChange={(e) => setDefaultDocument(e.target.value)}
+              />
+              {defaultDocInvalid ? (
+                <div
+                  id="developer-site-default-document-error"
+                  role="alert"
+                  data-testid="developer-site-default-document-error"
+                  style={{ color: catalogColors.error, marginTop: "4px" }}
+                >
+                  {DEV_MSG.SITE_DEFAULT_DOC_INVALID}
+                </div>
+              ) : null}
+            </dd>
             <dt>{DEV_MSG.SITE_COL_EXT}</dt>
-            <dd style={{ margin: 0 }}>{site.defaultFileExtention || "—"}</dd>
+            <dd style={{ margin: 0 }}>
+              <input
+                data-testid="developer-site-default-file-extension-input"
+                style={{ ...inputStyle, fontFamily: "monospace" }}
+                value={defaultFileExtention}
+                disabled={fieldsLocked || saveBusy || deleteBusy}
+                aria-invalid={defaultExtInvalid || undefined}
+                aria-describedby={
+                  defaultExtInvalid ? "developer-site-default-file-extension-error" : undefined
+                }
+                onChange={(e) => setDefaultFileExtention(e.target.value)}
+              />
+              {defaultExtInvalid ? (
+                <div
+                  id="developer-site-default-file-extension-error"
+                  role="alert"
+                  data-testid="developer-site-default-file-extension-error"
+                  style={{ color: catalogColors.error, marginTop: "4px" }}
+                >
+                  {DEV_MSG.SITE_DEFAULT_EXT_INVALID}
+                </div>
+              ) : null}
+            </dd>
             <dt>{DEV_MSG.SITE_COL_PAGE_BASED}</dt>
             <dd style={{ margin: 0 }}>
               {site.pageBasedSite ? DEV_MSG.SITE_YES : DEV_MSG.SITE_NO}
@@ -522,6 +741,74 @@ export function SiteDetailPanel({
               ) : null}
             </dd>
           </dl>
+
+          <section data-testid="developer-site-injection" style={{ marginTop: "16px" }}>
+            <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SITE_COL_HEAD_CONTENT}</h3>
+            <p style={{ color: catalogColors.muted, fontSize: "0.9rem", marginTop: 0 }}>
+              {DEV_MSG.SITE_INJECTION_HINT}
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <input
+                  type="checkbox"
+                  data-testid="developer-site-override-jquery"
+                  checked={overrideSystemJQuery}
+                  disabled={fieldsLocked || saveBusy || deleteBusy}
+                  onChange={(e) => setOverrideSystemJQuery(e.target.checked)}
+                />
+                <span>{DEV_MSG.SITE_COL_JQUERY}</span>
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <input
+                  type="checkbox"
+                  data-testid="developer-site-override-jquery-ui"
+                  checked={overrideSystemJQueryUI}
+                  disabled={fieldsLocked || saveBusy || deleteBusy}
+                  onChange={(e) => setOverrideSystemJQueryUI(e.target.checked)}
+                />
+                <span>{DEV_MSG.SITE_COL_JQUERY_UI}</span>
+              </label>
+              <label style={{ display: "block" }}>
+                <span style={{ display: "block", marginBottom: 4, fontSize: "0.85rem" }}>
+                  {DEV_MSG.SITE_COL_HEAD_CONTENT}
+                </span>
+                <textarea
+                  data-testid="developer-site-additional-head-input"
+                  style={{ ...inputStyle, fontFamily: "monospace" }}
+                  rows={4}
+                  value={additionalHeadContent}
+                  disabled={fieldsLocked || saveBusy || deleteBusy}
+                  onChange={(e) => setAdditionalHeadContent(e.target.value)}
+                />
+              </label>
+              <label style={{ display: "block" }}>
+                <span style={{ display: "block", marginBottom: 4, fontSize: "0.85rem" }}>
+                  {DEV_MSG.SITE_COL_AFTER_BODY_OPEN}
+                </span>
+                <textarea
+                  data-testid="developer-site-after-body-open-input"
+                  style={{ ...inputStyle, fontFamily: "monospace" }}
+                  rows={4}
+                  value={afterBodyOpenContent}
+                  disabled={fieldsLocked || saveBusy || deleteBusy}
+                  onChange={(e) => setAfterBodyOpenContent(e.target.value)}
+                />
+              </label>
+              <label style={{ display: "block" }}>
+                <span style={{ display: "block", marginBottom: 4, fontSize: "0.85rem" }}>
+                  {DEV_MSG.SITE_COL_BEFORE_BODY_CLOSE}
+                </span>
+                <textarea
+                  data-testid="developer-site-before-body-close-input"
+                  style={{ ...inputStyle, fontFamily: "monospace" }}
+                  rows={4}
+                  value={beforeBodyCloseContent}
+                  disabled={fieldsLocked || saveBusy || deleteBusy}
+                  onChange={(e) => setBeforeBodyCloseContent(e.target.value)}
+                />
+              </label>
+            </div>
+          </section>
 
           {siteKey ? (
             <SiteRenameSection
