@@ -229,16 +229,49 @@ public class PSJdbcStatementFactory {
 
     PSJdbcExecutionBlock block = new PSJdbcExecutionBlock();
 
-    // delete indexes as unique constraints
+    // The unique-index iterator is intentionally shared between the delete pass below and
+    // the create pass at the end of this method (existing behavior, preserved by the #9310
+    // complexity refactor): the delete pass consumes it, so the create pass sees any
+    // indexes it did not consume.
     Iterator<PSJdbcIndex> indexes = tableSchema.getIndexes(PSJdbcIndex.TYPE_UNIQUE);
+
+    // delete indexes as unique constraints
+    appendDeletedUniqueIndexSteps(block, dbmsDef, tableSchema, indexes);
+
+    // add each column create
+    appendColumnAlterSteps(block, dbmsDef, fullTableName, tableSchema);
+
+    // add pk create
+    appendPrimaryKeyAlterStep(block, dbmsDef, fullTableName, tableSchema);
+
+    // add each fk create
+    appendForeignKeyAlterSteps(block, dbmsDef, fullTableName, tableSchema);
+
+    appendCreatedUniqueIndexSteps(block, dbmsDef, fullTableName, tableSchema, indexes);
+
+    return block;
+  }
+
+  /** Appends drop steps for each unique index marked {@code ACTION_DELETE}. */
+  private static void appendDeletedUniqueIndexSteps(
+      PSJdbcExecutionBlock block,
+      PSJdbcDbmsDef dbmsDef,
+      PSJdbcTableSchema tableSchema,
+      Iterator<PSJdbcIndex> indexes) {
     while (indexes.hasNext()) {
       PSJdbcIndex index = indexes.next();
       if (index.getAction() == PSJdbcTableComponent.ACTION_DELETE) {
         block.addStep(new PSJdbcSqlStatement(getDropUniqueContraint(dbmsDef, tableSchema, index)));
       }
     }
+  }
 
-    // add each column create
+  /** Appends the add, drop, or recreate/alter step for each alterable column in the schema. */
+  private static void appendColumnAlterSteps(
+      PSJdbcExecutionBlock block,
+      PSJdbcDbmsDef dbmsDef,
+      String fullTableName,
+      PSJdbcTableSchema tableSchema) {
     Iterator<PSJdbcColumnDef> columns = tableSchema.getColumns();
     while (columns.hasNext()) {
       PSJdbcColumnDef column = columns.next();
@@ -249,54 +282,102 @@ public class PSJdbcStatementFactory {
       } else if (column.getAction() == PSJdbcTableComponent.ACTION_DELETE) {
         block.addStep(getDropComponentStatement(fullTableName, column.getName()));
       } else if (column.getAction() == PSJdbcTableComponent.ACTION_REPLACE) {
-        if (PSSqlHelper.isDerby(dbmsDef.getDriver()) || PSSqlHelper.isH2(dbmsDef.getDriver())) {
-          // Derby and H2 (#548) need recreate-style alter for some type changes
-          List<PSJdbcSqlStatement> steps =
-              getAlterColumnRecreateStatements(dbmsDef, fullTableName, column);
-          for (PSJdbcExecutionStep step : steps) {
-            block.addStep(step);
-          }
-        } else {
-          block.addStep(getAlterColumnStatement(dbmsDef, fullTableName, column));
-        }
+        appendReplaceColumnSteps(block, dbmsDef, fullTableName, column);
       }
     }
+  }
 
-    // add pk create
+  /**
+   * Appends the steps for a replaced column: the recreate sequence on Derby/H2, otherwise a
+   * single alter-column statement.
+   */
+  private static void appendReplaceColumnSteps(
+      PSJdbcExecutionBlock block,
+      PSJdbcDbmsDef dbmsDef,
+      String fullTableName,
+      PSJdbcColumnDef column) {
+    if (PSSqlHelper.isDerby(dbmsDef.getDriver()) || PSSqlHelper.isH2(dbmsDef.getDriver())) {
+      // Derby and H2 (#548) need recreate-style alter for some type changes
+      List<PSJdbcSqlStatement> steps =
+          getAlterColumnRecreateStatements(dbmsDef, fullTableName, column);
+      for (PSJdbcExecutionStep step : steps) {
+        block.addStep(step);
+      }
+    } else {
+      block.addStep(getAlterColumnStatement(dbmsDef, fullTableName, column));
+    }
+  }
+
+  /** Appends the primary-key add or drop step, if the schema primary key has such an action. */
+  private static void appendPrimaryKeyAlterStep(
+      PSJdbcExecutionBlock block,
+      PSJdbcDbmsDef dbmsDef,
+      String fullTableName,
+      PSJdbcTableSchema tableSchema) {
     PSJdbcPrimaryKey pKey = tableSchema.getPrimaryKey();
-    if (pKey != null) {
-      if (pKey.getAction() == PSJdbcTableComponent.ACTION_CREATE) {
-        block.addStep(
-            getAddComponentStatement(fullTableName, getPrimaryKeyConstraint(dbmsDef, tableSchema)));
-      } else if (pKey.getAction() == PSJdbcTableComponent.ACTION_DELETE) {
-        block.addStep(new PSJdbcSqlStatement(getDropPrimaryContraint(dbmsDef, tableSchema, pKey)));
-      }
+    if (pKey == null) {
+      return;
     }
+    if (pKey.getAction() == PSJdbcTableComponent.ACTION_CREATE) {
+      block.addStep(
+          getAddComponentStatement(fullTableName, getPrimaryKeyConstraint(dbmsDef, tableSchema)));
+    } else if (pKey.getAction() == PSJdbcTableComponent.ACTION_DELETE) {
+      block.addStep(new PSJdbcSqlStatement(getDropPrimaryContraint(dbmsDef, tableSchema, pKey)));
+    }
+  }
 
-    int i = 1;
-    // add each fk create
+  /** Appends a step for each foreign key in the schema, numbering created constraints from 1. */
+  private static void appendForeignKeyAlterSteps(
+      PSJdbcExecutionBlock block,
+      PSJdbcDbmsDef dbmsDef,
+      String fullTableName,
+      PSJdbcTableSchema tableSchema) {
+    int fkIndex = 1;
     for (PSJdbcForeignKey fKey : tableSchema.getForeignKeys()) {
+      if (fKey == null) {
+        continue;
+      }
+      fkIndex =
+          appendForeignKeyAlterStepsForKey(
+              block, dbmsDef, tableSchema, fullTableName, fKey, fkIndex);
+    }
+  }
 
-      if (fKey != null) {
-        String fkName = getQualifiedFkName(tableSchema.getName(), fKey.getName());
+  /**
+   * Appends a separate alter statement for each external table of one foreign key and returns
+   * the next unused constraint-number suffix.
+   */
+  private static int appendForeignKeyAlterStepsForKey(
+      PSJdbcExecutionBlock block,
+      PSJdbcDbmsDef dbmsDef,
+      PSJdbcTableSchema tableSchema,
+      String fullTableName,
+      PSJdbcForeignKey fKey,
+      int fkIndex) {
+    String fkName = getQualifiedFkName(tableSchema.getName(), fKey.getName());
 
-        // add a separate alter statement for each external table constraint
-        Iterator<String> tables = fKey.getTables();
-
-        while (tables.hasNext()) {
-          String tableName = tables.next();
-          Iterator<String[]> cols = fKey.getColumns(tableName);
-          if (fKey.getAction() == PSJdbcTableComponent.ACTION_CREATE) {
-            block.addStep(
-                getAddComponentStatement(
-                    fullTableName, getForeignKeyConstraintInt(dbmsDef, fkName + "_" + i++, cols)));
-          } else if (fKey.getAction() == PSJdbcTableComponent.ACTION_DELETE) {
-            block.addStep(new PSJdbcSqlStatement(getDropFKContraint(dbmsDef, tableSchema, fKey)));
-          }
-        }
+    Iterator<String> tables = fKey.getTables();
+    while (tables.hasNext()) {
+      String tableName = tables.next();
+      Iterator<String[]> cols = fKey.getColumns(tableName);
+      if (fKey.getAction() == PSJdbcTableComponent.ACTION_CREATE) {
+        block.addStep(
+            getAddComponentStatement(
+                fullTableName, getForeignKeyConstraintInt(dbmsDef, fkName + "_" + fkIndex++, cols)));
+      } else if (fKey.getAction() == PSJdbcTableComponent.ACTION_DELETE) {
+        block.addStep(new PSJdbcSqlStatement(getDropFKContraint(dbmsDef, tableSchema, fKey)));
       }
     }
+    return fkIndex;
+  }
 
+  /** Appends add steps for each remaining unique index marked {@code ACTION_CREATE}. */
+  private static void appendCreatedUniqueIndexSteps(
+      PSJdbcExecutionBlock block,
+      PSJdbcDbmsDef dbmsDef,
+      String fullTableName,
+      PSJdbcTableSchema tableSchema,
+      Iterator<PSJdbcIndex> indexes) {
     while (indexes.hasNext()) {
       PSJdbcIndex index = indexes.next();
       if (index.getAction() == PSJdbcTableComponent.ACTION_CREATE)
@@ -304,8 +385,6 @@ public class PSJdbcStatementFactory {
             getAddComponentStatement(
                 fullTableName, getUniqueConstraint(dbmsDef, tableSchema, index)));
     }
-
-    return block;
   }
 
   /**
@@ -733,8 +812,6 @@ public class PSJdbcStatementFactory {
         throw new RuntimeException(
             "Undefined Table.Column: " + tableSchema.getName() + "." + dataCol.getName());
       }
-      int colType = schemaCol.getType();
-
       // For non-Oracle databases ignore sequence columns on insert
       if (schemaCol.isSequence() && !isDBOracle) continue;
 
@@ -746,59 +823,18 @@ public class PSJdbcStatementFactory {
       // add the column to the statement, building values clause as we go
       buf.append(dataCol.getName());
 
-      if (schemaCol.isSequence()) {
-        // sequence columns handled differently in oracle
-        // insert statements should have "SequenceName.NextVal" for the
-        // value of the column
-        String seq = schemaCol.getSequence();
-        if (seq == null || seq.trim().length() == 0)
-          throw new RuntimeException("Sequence name is invalid for table " + fullName);
-
-        valueBuf.append(seq);
-        valueBuf.append(".NEXTVAL");
-      } else if ((colType == Types.CLOB || colType == Types.BLOB) && isDBOracle) {
-        selLobString.append(dataCol.getName());
-        selLobString.append(",");
-        lobTypes.add(colType);
-        lobValues.add(dataCol.getValue());
-        lobValuesEncoding.add(dataCol.getEncoding());
-
-        if (colType == Types.CLOB) {
-          // for oracle clob data should be inserted using
-          // EMPTY_CLOB function
-          valueBuf.append("EMPTY_CLOB()");
-        } else {
-          // for oracle blob data should be inserted using
-          // EMPTY_BLOB function
-          valueBuf.append("EMPTY_BLOB()");
-        }
-      } else {
-        valueBuf.append("?");
-        String value = dataCol.getValue();
-        PSJdbcBinaryColumnValue binaryValue = null;
-
-        // if it is import option process the value
-        if (StringUtils.isNotBlank(value)
-            && dbmsDef.getBinaryStorageLocation() != null
-            && colType == Types.BLOB) {
-          try {
-            binaryValue = getBinaryValue(dbmsDef, value);
-          } catch (Exception e) {
-
-            log.error(PSExceptionUtils.getMessageForLog(e));
-            log.debug(PSExceptionUtils.getDebugMessageForLog(e));
-            System.out.println(
-                "Failed to get the binary value for hash " + value + " for table " + fullName);
-          }
-        }
-
-        if (binaryValue != null) {
-          values.add(
-              new PSJdbcStatementColumn(binaryValue, schemaCol.getType(), dataCol.getEncoding()));
-        } else {
-          values.add(new PSJdbcStatementColumn(value, schemaCol.getType(), dataCol.getEncoding()));
-        }
-      }
+      appendInsertColumnValue(
+          dbmsDef,
+          fullName,
+          isDBOracle,
+          schemaCol,
+          dataCol,
+          valueBuf,
+          values,
+          selLobString,
+          lobTypes,
+          lobValues,
+          lobValuesEncoding);
     }
 
     boolean bUseInsertIntoSelectStmt = row.getUseInsertIntoSelectStmt();
@@ -827,6 +863,124 @@ public class PSJdbcStatementFactory {
           lobValuesEncoding);
     }
     return new PSJdbcPreparedSqlStatement(buf.toString(), values);
+  }
+
+  /**
+   * Appends the values-clause fragment for one inserted column: an Oracle sequence {@code
+   * NEXTVAL}, an Oracle LOB placeholder (recording the LOB data for the follow-up select), or a
+   * {@code ?} parameter marker with the value bound in {@code values}.
+   */
+  private static void appendInsertColumnValue(
+      PSJdbcDbmsDef dbmsDef,
+      String fullName,
+      boolean isDBOracle,
+      PSJdbcColumnDef schemaCol,
+      PSJdbcColumnData dataCol,
+      StringBuilder valueBuf,
+      PSCollection<PSJdbcStatementColumn> values,
+      StringBuilder selLobString,
+      List<Integer> lobTypes,
+      List<String> lobValues,
+      List<Integer> lobValuesEncoding) {
+    int colType = schemaCol.getType();
+    if (schemaCol.isSequence()) {
+      appendInsertSequenceValue(valueBuf, schemaCol, fullName);
+    } else if ((colType == Types.CLOB || colType == Types.BLOB) && isDBOracle) {
+      appendInsertOracleLobValue(
+          valueBuf, selLobString, lobTypes, lobValues, lobValuesEncoding, dataCol, colType);
+    } else {
+      appendInsertParameterValue(dbmsDef, fullName, schemaCol, dataCol, valueBuf, values);
+    }
+  }
+
+  /**
+   * Appends {@code SequenceName.NEXTVAL} for an Oracle sequence column, rejecting a column
+   * whose sequence name is missing or blank.
+   */
+  private static void appendInsertSequenceValue(
+      StringBuilder valueBuf, PSJdbcColumnDef schemaCol, String fullName) {
+    // sequence columns handled differently in oracle
+    // insert statements should have "SequenceName.NextVal" for the
+    // value of the column
+    String seq = schemaCol.getSequence();
+    if (seq == null || seq.trim().length() == 0)
+      throw new RuntimeException("Sequence name is invalid for table " + fullName);
+
+    valueBuf.append(seq);
+    valueBuf.append(".NEXTVAL");
+  }
+
+  /**
+   * Records one Oracle LOB column for the follow-up {@code SELECT ... FOR UPDATE} and appends
+   * its {@code EMPTY_CLOB()} / {@code EMPTY_BLOB()} placeholder to the values clause.
+   */
+  private static void appendInsertOracleLobValue(
+      StringBuilder valueBuf,
+      StringBuilder selLobString,
+      List<Integer> lobTypes,
+      List<String> lobValues,
+      List<Integer> lobValuesEncoding,
+      PSJdbcColumnData dataCol,
+      int colType) {
+    selLobString.append(dataCol.getName());
+    selLobString.append(",");
+    lobTypes.add(colType);
+    lobValues.add(dataCol.getValue());
+    lobValuesEncoding.add(dataCol.getEncoding());
+
+    if (colType == Types.CLOB) {
+      // for oracle clob data should be inserted using
+      // EMPTY_CLOB function
+      valueBuf.append("EMPTY_CLOB()");
+    } else {
+      // for oracle blob data should be inserted using
+      // EMPTY_BLOB function
+      valueBuf.append("EMPTY_BLOB()");
+    }
+  }
+
+  /** Appends a {@code ?} marker and binds the column value (or its binary file content). */
+  private static void appendInsertParameterValue(
+      PSJdbcDbmsDef dbmsDef,
+      String fullName,
+      PSJdbcColumnDef schemaCol,
+      PSJdbcColumnData dataCol,
+      StringBuilder valueBuf,
+      PSCollection<PSJdbcStatementColumn> values) {
+    valueBuf.append("?");
+    String value = dataCol.getValue();
+    PSJdbcBinaryColumnValue binaryValue =
+        resolveInsertBinaryValue(dbmsDef, fullName, schemaCol, value);
+
+    if (binaryValue != null) {
+      values.add(
+          new PSJdbcStatementColumn(binaryValue, schemaCol.getType(), dataCol.getEncoding()));
+    } else {
+      values.add(new PSJdbcStatementColumn(value, schemaCol.getType(), dataCol.getEncoding()));
+    }
+  }
+
+  /**
+   * Returns the binary column value for an import-option BLOB hash, or {@code null} when the
+   * value is not a BLOB hash or cannot be loaded (the failure is logged, as before).
+   */
+  private static PSJdbcBinaryColumnValue resolveInsertBinaryValue(
+      PSJdbcDbmsDef dbmsDef, String fullName, PSJdbcColumnDef schemaCol, String value) {
+    // if it is import option process the value
+    if (StringUtils.isNotBlank(value)
+        && dbmsDef.getBinaryStorageLocation() != null
+        && schemaCol.getType() == Types.BLOB) {
+      try {
+        return getBinaryValue(dbmsDef, value);
+      } catch (Exception e) {
+
+        log.error(PSExceptionUtils.getMessageForLog(e));
+        log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+        System.out.println(
+            "Failed to get the binary value for hash " + value + " for table " + fullName);
+      }
+    }
+    return null;
   }
 
   /**

@@ -17,12 +17,14 @@
 package com.percussion.tablefactory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.utils.jdbc.PSJdbcUtils;
+import java.lang.reflect.Field;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,8 +34,13 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Behavioral unit tests for {@link PSJdbcStatementFactory#getUpdateStatement} and {@link
- * PSJdbcStatementFactory#getInsertStatement} (insert-into-select path).
+ * Behavioral unit tests for {@link PSJdbcStatementFactory#getUpdateStatement}, {@link
+ * PSJdbcStatementFactory#getInsertStatement} (plain, Oracle sequence/LOB, and insert-into-select
+ * paths), and {@link PSJdbcStatementFactory#getAlterTableStatement}.
+ *
+ * <p>The insert and alter tests pin the exact SQL produced before the #9310 complexity refactor
+ * extracted helpers from {@code getInsertStatement} and {@code getAlterTableStatement}; they must
+ * pass unchanged after the extraction.
  */
 @Tag("UnitTest")
 public class PSJdbcStatementFactoryStatementTest {
@@ -87,6 +94,38 @@ public class PSJdbcStatementFactoryStatementTest {
       return new PSJdbcColumnDef(map, el);
     }
     return col;
+  }
+
+  /** Column def with an explicit action and {@code allowsNull=true} (hence a {@code NULL} suffix). */
+  private static PSJdbcColumnDef alterColDef(
+      PSJdbcDataTypeMap map, String name, int action, int jdbcType, String size) throws Exception {
+    return new PSJdbcColumnDef(map, name, action, jdbcType, size, true, null);
+  }
+
+  /** SQL text of each step in an execution block, in execution order. */
+  private static List<String> stepSqls(PSJdbcExecutionStep step) throws Exception {
+    Field stepsField = PSJdbcExecutionBlock.class.getDeclaredField("m_steps");
+    stepsField.setAccessible(true);
+    List<String> sqls = new ArrayList<>();
+    for (Object stepObj : (List<?>) stepsField.get(step)) {
+      sqls.add(((PSJdbcSqlStatement) stepObj).m_statement);
+    }
+    return sqls;
+  }
+
+  /** Reads a (possibly superclass) field by name, for assertions on private statement state. */
+  private static Object fieldValue(Object target, String fieldName) throws Exception {
+    Class<?> type = target.getClass();
+    while (type != null) {
+      try {
+        Field field = type.getDeclaredField(fieldName);
+        field.setAccessible(true);
+        return field.get(target);
+      } catch (NoSuchFieldException e) {
+        type = type.getSuperclass();
+      }
+    }
+    throw new NoSuchFieldException(fieldName);
   }
 
   @Test
@@ -494,5 +533,297 @@ public class PSJdbcStatementFactoryStatementTest {
     assertNull(
         PSJdbcStatementFactory.getForeignKeyConstraint(
             dbmsDef, oldSchema, mismatchedKeyNewSchema));
+  }
+
+  @Test
+  void getInsertStatementSkipsSequenceColumnsOnNonOracle() throws Exception {
+    PSJdbcDbmsDef dbmsDef = createDbmsDef(PSJdbcUtils.H2_DRIVER, PSJdbcUtils.H2);
+    PSJdbcDataTypeMap map = new PSJdbcDataTypeMap(PSJdbcUtils.H2, PSJdbcUtils.H2_DRIVER, null);
+    PSJdbcTableSchema schema =
+        createTableSchema(
+            "SEQ_TBL",
+            List.of(
+                colDef(map, "SEQ_NO", Types.INTEGER, null, true),
+                colDef(map, "NAME", Types.VARCHAR, "50", false),
+                colDef(map, "QTY", Types.INTEGER, null, false)),
+            null,
+            null);
+    PSJdbcRowData row =
+        new PSJdbcRowData(
+            List.of(
+                    new PSJdbcColumnData("SEQ_NO", "9"),
+                    new PSJdbcColumnData("NAME", "Gear"),
+                    new PSJdbcColumnData("QTY", "5"))
+                .iterator(),
+            PSJdbcRowData.ACTION_INSERT);
+
+    PSJdbcPreparedSqlStatement stmt = PSJdbcStatementFactory.getInsertStatement(dbmsDef, schema, row);
+
+    assertEquals(PSJdbcPreparedSqlStatement.class, stmt.getClass());
+    assertEquals("INSERT INTO SEQ_TBL (NAME, QTY) values (?, ?)", stmt.m_statement);
+    assertEquals(2, stmt.m_values.size());
+    assertEquals("Gear", stmt.m_values.get(0).getValue());
+    assertEquals("5", stmt.m_values.get(1).getValue());
+  }
+
+  @Test
+  void getInsertStatementRejectsNullArgsUndefinedColumnAndBlankSequenceName() throws Exception {
+    PSJdbcDbmsDef dbmsDef = createDbmsDef(PSJdbcUtils.H2_DRIVER, PSJdbcUtils.H2);
+    PSJdbcDataTypeMap map = new PSJdbcDataTypeMap(PSJdbcUtils.H2, PSJdbcUtils.H2_DRIVER, null);
+    PSJdbcTableSchema schema =
+        createTableSchema(
+            "SEQ_TBL",
+            List.of(colDef(map, "NAME", Types.VARCHAR, "50", false)),
+            null,
+            null);
+    PSJdbcRowData row =
+        new PSJdbcRowData(
+            List.of(new PSJdbcColumnData("NAME", "Gear")).iterator(),
+            PSJdbcRowData.ACTION_INSERT);
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PSJdbcStatementFactory.getInsertStatement(null, schema, row));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PSJdbcStatementFactory.getInsertStatement(dbmsDef, null, row));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PSJdbcStatementFactory.getInsertStatement(dbmsDef, schema, null));
+
+    PSJdbcRowData badColRow =
+        new PSJdbcRowData(
+            List.of(new PSJdbcColumnData("MISSING_COL", "1")).iterator(),
+            PSJdbcRowData.ACTION_INSERT);
+    assertThrows(
+        RuntimeException.class,
+        () -> PSJdbcStatementFactory.getInsertStatement(dbmsDef, schema, badColRow));
+
+    // Oracle sequence column whose sequence name is blank must be rejected.
+    PSJdbcDbmsDef oracleDef = createDbmsDef(PSJdbcUtils.ORACLE_DRIVER, PSJdbcUtils.ORACLE);
+    PSJdbcDataTypeMap oracleMap = new PSJdbcDataTypeMap("ORACLE", "oracle:thin", null);
+    PSJdbcColumnDef blankSeqCol =
+        new PSJdbcColumnDef(
+            oracleMap, "BADSEQ", PSJdbcTableComponent.ACTION_CREATE, Types.INTEGER, null, true, null);
+    var doc = com.percussion.xml.PSXmlDocumentBuilder.createXmlDocument();
+    var el = blankSeqCol.toXml(doc);
+    com.percussion.xml.PSXmlDocumentBuilder.addElement(doc, el, "sequence", "  ");
+    blankSeqCol = new PSJdbcColumnDef(oracleMap, el);
+    assertTrue(blankSeqCol.isSequence());
+    PSJdbcTableSchema oracleSchema =
+        new PSJdbcTableSchema("DOC_TBL", List.of(blankSeqCol).iterator());
+    PSJdbcRowData seqRow =
+        new PSJdbcRowData(
+            List.of(new PSJdbcColumnData("BADSEQ", "1")).iterator(),
+            PSJdbcRowData.ACTION_INSERT);
+    RuntimeException ex =
+        assertThrows(
+            RuntimeException.class,
+            () -> PSJdbcStatementFactory.getInsertStatement(oracleDef, oracleSchema, seqRow));
+    assertTrue(ex.getMessage().contains("Sequence name is invalid for table DOC_TBL"), ex.getMessage());
+  }
+
+  @Test
+  void getInsertStatementBuildsOracleSequenceAndLobStatement() throws Exception {
+    PSJdbcDbmsDef dbmsDef = createDbmsDef(PSJdbcUtils.ORACLE_DRIVER, PSJdbcUtils.ORACLE);
+    PSJdbcDataTypeMap map = new PSJdbcDataTypeMap("ORACLE", "oracle:thin", null);
+    PSJdbcTableSchema schema =
+        createTableSchema(
+            "DOC_TBL",
+            List.of(
+                colDef(map, "SEQ_NO", Types.INTEGER, null, true),
+                colDef(map, "BODY", Types.CLOB, null, false),
+                colDef(map, "PHOTO", Types.BLOB, null, false),
+                colDef(map, "TITLE", Types.VARCHAR, "100", false)),
+            null,
+            null);
+    PSJdbcRowData row =
+        new PSJdbcRowData(
+            List.of(
+                    new PSJdbcColumnData("SEQ_NO", "1"),
+                    new PSJdbcColumnData("BODY", "LongText"),
+                    new PSJdbcColumnData("PHOTO", "blobbytes"),
+                    new PSJdbcColumnData("TITLE", "Hello"))
+                .iterator(),
+            PSJdbcRowData.ACTION_INSERT);
+
+    PSJdbcPreparedSqlStatement stmt = PSJdbcStatementFactory.getInsertStatement(dbmsDef, schema, row);
+
+    PSJdbcOracleSqlStatement oracleStmt = assertInstanceOf(PSJdbcOracleSqlStatement.class, stmt);
+    assertEquals(
+        "INSERT INTO DOC_TBL (SEQ_NO, BODY, PHOTO, TITLE) values (SEQ_SEQ_NO.NEXTVAL, EMPTY_CLOB(), EMPTY_BLOB(), ?)",
+        oracleStmt.m_statement);
+    assertEquals(1, oracleStmt.m_values.size());
+    assertEquals("Hello", oracleStmt.m_values.get(0).getValue());
+    assertEquals(List.of(Types.CLOB, Types.BLOB), fieldValue(oracleStmt, "m_lobTypes"));
+    assertEquals(List.of("LongText", "blobbytes"), fieldValue(oracleStmt, "m_lobValues"));
+    assertEquals(
+        "SELECT BODY,PHOTO  FROM DOC_TBL WHERE ROWID = ? FOR UPDATE",
+        fieldValue(oracleStmt, "m_selLobString"));
+  }
+
+  @Test
+  void getAlterTableStatementRejectsNullArgsAndInvalidColumnAction() throws Exception {
+    PSJdbcDbmsDef dbmsDef = createDbmsDef(PSJdbcUtils.H2_DRIVER, PSJdbcUtils.H2);
+    PSJdbcDataTypeMap map = new PSJdbcDataTypeMap(PSJdbcUtils.H2, PSJdbcUtils.H2_DRIVER, null);
+    PSJdbcTableSchema schema =
+        new PSJdbcTableSchema(
+            "ITEM_TBL",
+            List.of(
+                    alterColDef(
+                        map, "ID", PSJdbcTableComponent.ACTION_NONE, Types.INTEGER, null))
+                .iterator());
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PSJdbcStatementFactory.getAlterTableStatement(null, schema));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PSJdbcStatementFactory.getAlterTableStatement(dbmsDef, null));
+
+    // A CREATE column with a default value cannot be altered in place.
+    PSJdbcTableSchema badSchema =
+        new PSJdbcTableSchema(
+            "ITEM_TBL",
+            List.of(
+                    new PSJdbcColumnDef(
+                        map,
+                        "BAD_COL",
+                        PSJdbcTableComponent.ACTION_CREATE,
+                        Types.VARCHAR,
+                        "10",
+                        false,
+                        "D"))
+                .iterator());
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> PSJdbcStatementFactory.getAlterTableStatement(dbmsDef, badSchema));
+    assertTrue(ex.getMessage().contains("invalid alter action on column BAD_COL"), ex.getMessage());
+  }
+
+  @Test
+  void getAlterTableStatementBuildsStepsInOrderOnH2() throws Exception {
+    PSJdbcDbmsDef dbmsDef = createDbmsDef(PSJdbcUtils.H2_DRIVER, PSJdbcUtils.H2);
+    PSJdbcDataTypeMap map = new PSJdbcDataTypeMap(PSJdbcUtils.H2, PSJdbcUtils.H2_DRIVER, null);
+    PSJdbcTableSchema schema =
+        new PSJdbcTableSchema(
+            "ITEM_TBL",
+            List.of(
+                    alterColDef(
+                        map, "ID", PSJdbcTableComponent.ACTION_NONE, Types.INTEGER, null),
+                    alterColDef(
+                        map, "NEW_COL", PSJdbcTableComponent.ACTION_CREATE, Types.VARCHAR, "20"),
+                    alterColDef(
+                        map, "OLD_COL", PSJdbcTableComponent.ACTION_DELETE, Types.VARCHAR, "20"),
+                    alterColDef(
+                        map, "REPL_COL", PSJdbcTableComponent.ACTION_REPLACE, Types.VARCHAR, "30"),
+                    alterColDef(
+                        map, "PARENT_REF", PSJdbcTableComponent.ACTION_NONE, Types.INTEGER, null))
+                .iterator());
+    schema.setPrimaryKey(
+        new PSJdbcPrimaryKey(List.of("ID").iterator(), PSJdbcTableComponent.ACTION_CREATE));
+    List<String[]> fkCols = new ArrayList<>();
+    fkCols.add(new String[] {"PARENT_REF", "PARENT_TBL", "PARENT_ID"});
+    schema.setForeignKeys(
+        List.of(
+            new PSJdbcForeignKey(
+                "FK_ITEM_PARENT", fkCols.iterator(), PSJdbcTableComponent.ACTION_CREATE)),
+        false);
+    schema.setIndex(
+        new PSJdbcIndex(
+            "UQ_OLD", List.of("OLD_COL").iterator(), PSJdbcTableComponent.ACTION_DELETE));
+    schema.setIndex(
+        new PSJdbcIndex(
+            "UQ_NEW", List.of("NEW_COL").iterator(), PSJdbcTableComponent.ACTION_CREATE));
+
+    List<String> sqls =
+        stepSqls(PSJdbcStatementFactory.getAlterTableStatement(dbmsDef, schema));
+
+    // Order pinned: drop unique -> column add/drop/recreate -> PK add -> FK add.
+    // Note: no "UQ_NEW" create step appears. The drop pass exhausts the shared unique-index
+    // iterator, so the later create pass (same iterator) sees nothing; the #9310 refactor
+    // preserves this existing behavior exactly rather than re-reading the indexes.
+    assertEquals(
+        List.of(
+            "DROP INDEX UQ_OLD",
+            "ALTER TABLE ITEM_TBL ADD NEW_COL VARCHAR(20) NULL",
+            "ALTER TABLE ITEM_TBL DROP COLUMN OLD_COL",
+            "ALTER TABLE ITEM_TBL ADD COLUMN REPL_COL_NEW  VARCHAR(30) NULL",
+            "UPDATE ITEM_TBL SET REPL_COL_NEW=REPL_COL",
+            "ALTER TABLE ITEM_TBL DROP COLUMN REPL_COL",
+            "ALTER TABLE ITEM_TBL ALTER COLUMN REPL_COL_NEW RENAME TO REPL_COL",
+            "ALTER TABLE ITEM_TBL ADD CONSTRAINT pk_ITEM_TBL PRIMARY KEY (ID)",
+            "ALTER TABLE ITEM_TBL ADD CONSTRAINT FK_ITEM_PARENT_1 FOREIGN KEY (PARENT_REF) REFERENCES PARENT_TBL (PARENT_ID)"),
+        sqls);
+  }
+
+  @Test
+  void getAlterTableStatementDropsPrimaryKeyAndForeignKeyConstraints() throws Exception {
+    PSJdbcDbmsDef dbmsDef = createDbmsDef(PSJdbcUtils.H2_DRIVER, PSJdbcUtils.H2);
+    PSJdbcDataTypeMap map = new PSJdbcDataTypeMap(PSJdbcUtils.H2, PSJdbcUtils.H2_DRIVER, null);
+    PSJdbcTableSchema schema =
+        new PSJdbcTableSchema(
+            "ITEM_TBL",
+            List.of(
+                    alterColDef(
+                        map, "ID", PSJdbcTableComponent.ACTION_NONE, Types.INTEGER, null),
+                    alterColDef(
+                        map, "PARENT_REF", PSJdbcTableComponent.ACTION_NONE, Types.INTEGER, null))
+                .iterator());
+    schema.setPrimaryKey(
+        new PSJdbcPrimaryKey(List.of("ID").iterator(), PSJdbcTableComponent.ACTION_DELETE));
+    List<String[]> fkCols = new ArrayList<>();
+    fkCols.add(new String[] {"PARENT_REF", "PARENT_TBL", "PARENT_ID"});
+    schema.setForeignKeys(
+        List.of(
+            new PSJdbcForeignKey(
+                "FK_DROP_ME", fkCols.iterator(), PSJdbcTableComponent.ACTION_DELETE)),
+        false);
+
+    // The unnamed primary key contributes an empty constraint name (trailing space pinned).
+    assertEquals(
+        List.of(
+            "ALTER TABLE ITEM_TBL DROP CONSTRAINT ",
+            "ALTER TABLE ITEM_TBL DROP CONSTRAINT FK_DROP_ME"),
+        stepSqls(PSJdbcStatementFactory.getAlterTableStatement(dbmsDef, schema)));
+  }
+
+  @Test
+  void getAlterTableStatementUsesSingleStepAlterForPostgresReplaceColumn() throws Exception {
+    Properties props = new Properties();
+    props.setProperty(PSJdbcDbmsDef.PWD_ENCRYPTED_PROPERTY, "N");
+    props.setProperty(PSJdbcDbmsDef.DB_DRIVER_NAME_PROPERTY, "postgresql");
+    props.setProperty(PSJdbcDbmsDef.DB_DRIVER_CLASS_NAME_PROPERTY, "org.postgresql.Driver");
+    props.setProperty(PSJdbcDbmsDef.DB_SERVER_PROPERTY, "//localhost:5432/percdb");
+    props.setProperty(PSJdbcDbmsDef.DB_NAME_PROPERTY, "percdb");
+    props.setProperty(PSJdbcDbmsDef.UID_PROPERTY, "percuser");
+    props.setProperty(PSJdbcDbmsDef.PWD_PROPERTY, "test");
+    props.setProperty(PSJdbcDbmsDef.DB_BACKEND_PROPERTY, "POSTGRES");
+    PSJdbcDbmsDef dbmsDef = new PSJdbcDbmsDef(props);
+    PSJdbcDataTypeMap map = new PSJdbcDataTypeMap("MYSQL", "mysql", null);
+    PSJdbcTableSchema schema =
+        new PSJdbcTableSchema(
+            "CT_MY_TYPE",
+            List.of(
+                    new PSJdbcColumnDef(
+                        map,
+                        "BODY_TEXT",
+                        PSJdbcTableComponent.ACTION_REPLACE,
+                        Types.VARCHAR,
+                        "255",
+                        false,
+                        null))
+                .iterator());
+
+    List<String> sqls =
+        stepSqls(PSJdbcStatementFactory.getAlterTableStatement(dbmsDef, schema));
+
+    // Non-Derby/H2 replace goes through the single alter-column statement, not the
+    // four-step recreate sequence used on H2 above.
+    assertEquals(1, sqls.size());
+    assertTrue(
+        sqls.get(0).startsWith("ALTER TABLE CT_MY_TYPE ALTER COLUMN BODY_TEXT TYPE "), sqls.get(0));
+    assertFalse(sqls.get(0).toUpperCase().contains("NOT NULL"), sqls.get(0));
   }
 }
