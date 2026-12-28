@@ -547,8 +547,10 @@ The UserInfo response is merged defensively:
 - Only claims **absent** from the ID token are filled. Values the ID token asserts always win,
   and the registered ID-token claims (`iss`, `aud`, `exp`, `nbf`, `iat`, `jti`, `azp`, `nonce`),
   `sub`, and `sid` are never taken from UserInfo. In particular, `email_verified` is filled only
-  when the ID token does not assert it (an explicit `false` is never overwritten), so an
-  unverified email still never matches an existing account or is stored on a JIT account.
+  when the ID token does not assert it (an explicit `false` is never overwritten), and only for
+  the email address it verifies — when the ID token already asserts an email, UserInfo's
+  verification flag is merged only if UserInfo asserts the identical address, so an unverified
+  email still never matches an existing account or is stored on a JIT account.
 - If the endpoint is missing or unsafe, returns a non-2xx status, times out, or returns a
   malformed or subject-less body, sign-in continues with the ID token claims alone and the server
   log records a sanitized diagnostic (provider and HTTP status/host only — never access tokens,

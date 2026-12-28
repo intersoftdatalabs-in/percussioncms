@@ -756,7 +756,9 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
    * configured/discovered and the verified ID token lacks a claim sign-in needs, fetch UserInfo
    * with the access token, require its {@code sub} to match the ID token exactly, and fill only
    * the missing claims. ID-token values always win and {@link #USERINFO_NEVER_MERGED_CLAIMS} are
-   * never copied, so a UserInfo response can never widen or rebind the verified identity. Every
+   * never copied, so a UserInfo response can never widen or rebind the verified identity. {@code
+   * email_verified} is bound to the address it verifies: it is imported only when the ID token
+   * asserts no email claim, or when UserInfo asserts the identical address. Every
    * failure except a subject mismatch degrades to the ID-token claims alone (with a sanitized
    * warning); a mismatch rejects sign-in closed, because merging another subject's claims would
    * be claim confusion.
@@ -804,12 +806,29 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       throw new PSSsoLoginException(
           ErrorCode.INVALID_TOKEN, "UserInfo subject does not match ID token subject");
     }
+    // email_verified must stay bound to the address it verifies (#9274, Codex P1): when the ID
+    // token already asserts an email, UserInfo's verification flag may fill a missing
+    // email_verified only for that identical address — never for a different UserInfo email,
+    // which would falsely mark the retained (unverified) address as verified.
+    String effectiveEmailClaim =
+        SsoOidcClaimResolution.effectiveEmailClaim(cfg.getEmailClaim());
+    boolean retainedEmailPresent = hasUsableClaimValue(claims.getClaims(), effectiveEmailClaim);
+    String retainedEmail =
+        SsoOidcClaimResolution.claimAsString(claims.getClaims(), effectiveEmailClaim);
     JWTClaimsSet.Builder enriched = new JWTClaimsSet.Builder(claims);
     List<String> filledClaims = new ArrayList<>();
     for (Map.Entry<String, JsonNode> field : userInfo.properties()) {
       String name = field.getKey();
       if (USERINFO_NEVER_MERGED_CLAIMS.contains(name)) {
         continue;
+      }
+      if ("email_verified".equals(name) && retainedEmailPresent) {
+        String userInfoEmail = textOrNull(userInfo, effectiveEmailClaim);
+        if (userInfoEmail == null
+            || retainedEmail == null
+            || !retainedEmail.trim().equalsIgnoreCase(userInfoEmail.trim())) {
+          continue;
+        }
       }
       if (hasUsableClaimValue(claims.getClaims(), name)) {
         continue;

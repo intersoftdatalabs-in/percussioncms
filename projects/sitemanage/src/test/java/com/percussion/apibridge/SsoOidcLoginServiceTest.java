@@ -1030,6 +1030,63 @@ class SsoOidcLoginServiceTest {
   }
 
   @Test
+  void userInfoEmailVerifiedForMatchingEmailMergesAndResolvesAccount() throws Exception {
+    // The ID token asserts the email but not email_verified; UserInfo verifies that identical
+    // address, so the verification flag merges and the verified-email resolution applies.
+    directory.roles.put("victim@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    SsoIdpConfig body = oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", null);
+    idp.extraClaims.put("email", "victim@example.com");
+    idp.extraClaims.put("email_verified", null);
+    idp.extraClaims.put("groups", null);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("email", "victim@example.com");
+    idp.userInfoClaims.put("email_verified", Boolean.TRUE);
+    idp.userInfoClaims.put("groups", List.of("qa-editors"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("victim@example.com", result.userName());
+    assertEquals(List.of("Contributor", "Editor"), result.roles());
+    assertEquals(1, idp.userInfoFetches.get());
+  }
+
+  @Test
+  void userInfoEmailVerifiedForDifferentEmailIsNotMerged() throws Exception {
+    // Codex P1 regression (#9274): UserInfo verifies a DIFFERENT email than the ID token's.
+    // Importing email_verified=true would falsely mark the retained unverified address as
+    // verified and could select its existing account — sign-in must fall through to sub.
+    directory.roles.put("victim@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    directory.roles.put("sub-123", new LinkedHashSet<>(List.of("Editor")));
+    SsoIdpConfig body = oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", null);
+    idp.extraClaims.put("email", "victim@example.com");
+    idp.extraClaims.put("email_verified", null);
+    idp.extraClaims.put("groups", null);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("email", "other@example.com");
+    idp.userInfoClaims.put("email_verified", Boolean.TRUE);
+    idp.userInfoClaims.put("groups", List.of("qa-editors"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("sub-123", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(Set.of("Contributor"), directory.roles.get("victim@example.com"));
+    assertEquals(1, idp.userInfoFetches.get());
+  }
+
+  @Test
   void stalledDiscoveryBodyReadTimesOut() throws Exception {
     // Regression (#8979 Erlang P2): response headers followed by a stalled body must fail at the
     // body-read deadline instead of pinning the caller thread (short test deadline injected).
