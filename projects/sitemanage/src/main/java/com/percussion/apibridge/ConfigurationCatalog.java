@@ -18,6 +18,7 @@
 package com.percussion.apibridge;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
+import com.percussion.services.auth.mfa.impl.PSWebAuthnConfigResolver;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -384,6 +385,15 @@ final class ConfigurationCatalog {
           def("auth.webauthn.userVerification", "WebAuthn user verification",
               "required, preferred, or discouraged user-verification requirement for passkeys.",
               "Security", SOURCE_SERVER_PROPERTIES, "string", "preferred", false, false, VISIBILITY_ADMIN),
+          def("auth.webauthn.attestation", "WebAuthn attestation",
+              "Attestation conveyance requested at passkey registration: none (default) or direct; direct registrations must return a non-none attestation statement.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "none", false, false, VISIBILITY_ADMIN),
+          def("auth.webauthn.allowedAaguids", "WebAuthn allowed authenticator AAGUIDs",
+              "Comma-separated authenticator AAGUID UUIDs permitted to register passkeys; empty allows any authenticator. A blocklist match always wins.",
+              "Security", SOURCE_SERVER_PROPERTIES, "list", "", false, false, VISIBILITY_ADMIN),
+          def("auth.webauthn.blockedAaguids", "WebAuthn blocked authenticator AAGUIDs",
+              "Comma-separated authenticator AAGUID UUIDs denied at passkey registration, even when also allowlisted; empty blocks none.",
+              "Security", SOURCE_SERVER_PROPERTIES, "list", "", false, false, VISIBILITY_ADMIN),
           def("auth.sso.breakGlassLocalAdminEnabled", "Break-glass local admin override",
               "Emergency override of the per-provider break-glass flags: true/false wins over every provider flag, empty defers to the provider flags (stored default true).",
               "Security", SOURCE_SERVER_PROPERTIES, "boolean", null, false, false, VISIBILITY_ADMIN),
@@ -846,6 +856,9 @@ final class ConfigurationCatalog {
             if (token.isBlank()) {
               throw invalid(definition.key(), "list entries must not be blank");
             }
+            if (isAaguidListKey(definition.key()) && !PSWebAuthnConfigResolver.isValidAaguid(token)) {
+              throw invalid(definition.key(), "list entries must be authenticator AAGUID UUIDs");
+            }
           }
         }
         return value;
@@ -996,6 +1009,12 @@ final class ConfigurationCatalog {
           Map.entry(
               "psxServerCacheSettings.agingTime",
               NumericRule.minExcluding(-1, 0, "must be -1 (unlimited) or a positive number")));
+
+  /** WebAuthn AAGUID policy lists (#9319): every entry must be a canonical authenticator UUID. */
+  static boolean isAaguidListKey(String key) {
+    return PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS.equals(key)
+        || PSWebAuthnConfigResolver.PROP_BLOCKED_AAGUIDS.equals(key);
+  }
 
   private static String validateInteger(String key, String value) {
     if (value.isEmpty()) {
@@ -1258,10 +1277,11 @@ final class ConfigurationCatalog {
    * Table-driven enum domain for {@link #validateEnum}: the accepted values, the exact rejection
    * message, whether an empty — unset — value is permitted, and the matching semantics to
    * preserve per key. Most keys were matched case-insensitively ({@code equalsIgnoreCase});
-   * {@code auth.mfa.mode} and {@code auth.webauthn.userVerification} were matched by
+   * {@code auth.mfa.mode}, {@code auth.webauthn.userVerification}, and {@code
+   * auth.webauthn.attestation} were matched by
    * {@code toLowerCase(Locale.ROOT)} equality, and their consumers ({@code PSAuthPolicyService},
    * WebAuthn settings) read the persisted value the same way with an exact-token switch — so
-   * those two keys keep lowercase matching ({@code lowercaseRootMatch}) rather than
+   * those keys keep lowercase matching ({@code lowercaseRootMatch}) rather than
    * {@code equalsIgnoreCase}, which would accept Unicode lookalikes (e.g. dotless ı for i) that
    * the consumers then silently treat as unset/default. Keys absent from {@link #ENUM_RULES} are
    * free-form strings with no enum constraint beyond line-break rejection. Table-driving (#9167)
@@ -1304,6 +1324,11 @@ final class ConfigurationCatalog {
                   "must be required, preferred, or discouraged",
                   false,
                   true)),
+          // PSWebAuthnConfigResolver lowercases (Locale.ROOT) before matching, so this key
+          // keeps lowercaseRootMatch like userVerification above (#9319).
+          Map.entry(
+              "auth.webauthn.attestation",
+              new EnumRule(Set.of("none", "direct"), "must be none or direct", false, true)),
           Map.entry(
               "xFrameOptions",
               new EnumRule(

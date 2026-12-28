@@ -148,6 +148,18 @@ test.describe("WebAuthn Passkeys Management @auth @mfa @passkey", () => {
         addedRow.locator('[data-testid^="perc-profile-passkey-meta-"]'),
       ).toBeVisible({ timeout: 10_000 });
 
+      // Inventory row surfaces authenticator metadata (#9319): the AAGUID
+      // (full value or the not-reported hint for zero-AAGUID virtual
+      // authenticators), backup eligibility, and transports.
+      const authenticatorMeta = addedRow.locator(
+        '[data-testid^="perc-profile-passkey-authenticator-"]',
+      );
+      await expect(authenticatorMeta).toBeVisible({ timeout: 10_000 });
+      await expect(authenticatorMeta).toContainText(/Authenticator ID/);
+      await expect(authenticatorMeta).toContainText(
+        /Backup eligible|Not backup eligible/,
+      );
+
       // C5 live-proof capture (#8886): registered passkey row on the
       // profile Security surface, at the passing assertion point.
       await proofScreenshot(addedRow, "issue-8886-passkey-row.png");

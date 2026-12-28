@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.percussion.services.auth.mfa.impl.PSWebAuthnConfigResolver.PSWebAuthnRpConfig;
 import com.webauthn4j.data.client.Origin;
 import java.util.Properties;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class PSWebAuthnConfigResolverTest {
@@ -80,5 +81,85 @@ class PSWebAuthnConfigResolverTest {
 
     assertThrows(
         IllegalStateException.class, () -> resolver.resolve(empty, "https://cms.example.com"));
+  }
+
+  @Test
+  void attestationAndAaguidPolicyDefaultToNoneWithEmptyLists() {
+    Properties props = new Properties();
+    props.setProperty(PSWebAuthnConfigResolver.PROP_RP_ID, "example.com");
+    props.setProperty(PSWebAuthnConfigResolver.PROP_ALLOWED_ORIGINS, "https://cms.example.com");
+
+    PSWebAuthnRpConfig cfg = resolver.resolve(props, null);
+    assertEquals("none", cfg.attestation());
+    assertTrue(cfg.allowedAaguids().isEmpty());
+    assertTrue(cfg.blockedAaguids().isEmpty());
+  }
+
+  @Test
+  void attestationAndAaguidPolicyParseDirectAndNormalizeUuids() {
+    Properties props = new Properties();
+    props.setProperty(PSWebAuthnConfigResolver.PROP_RP_ID, "example.com");
+    props.setProperty(PSWebAuthnConfigResolver.PROP_ALLOWED_ORIGINS, "https://cms.example.com");
+    props.setProperty(PSWebAuthnConfigResolver.PROP_ATTESTATION, " DIRECT ");
+    props.setProperty(
+        PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS,
+        " ADCE0002-0356-4696-B27C-304A822C693C , f1d0ec00-0000-1234-5678-abcdefabcdef ");
+    props.setProperty(
+        PSWebAuthnConfigResolver.PROP_BLOCKED_AAGUIDS, "00000000-0000-0000-0000-000000000000");
+
+    PSWebAuthnRpConfig cfg = resolver.resolve(props, null);
+    assertEquals("direct", cfg.attestation());
+    assertEquals(
+        Set.of(
+            "adce0002-0356-4696-b27c-304a822c693c",
+            "f1d0ec00-0000-1234-5678-abcdefabcdef"),
+        cfg.allowedAaguids());
+    assertEquals(Set.of("00000000-0000-0000-0000-000000000000"), cfg.blockedAaguids());
+  }
+
+  @Test
+  void attestationAndAaguidPolicyFailClosedOnMalformedValues() {
+    Properties badAttestation = baseProps();
+    badAttestation.setProperty(PSWebAuthnConfigResolver.PROP_ATTESTATION, "enterprise");
+    IllegalStateException attestationEx =
+        assertThrows(IllegalStateException.class, () -> resolver.resolve(badAttestation, null));
+    assertTrue(attestationEx.getMessage().contains("auth.webauthn.attestation"));
+
+    Properties badAllowed = baseProps();
+    badAllowed.setProperty(PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS, "not-a-uuid");
+    IllegalStateException allowedEx =
+        assertThrows(IllegalStateException.class, () -> resolver.resolve(badAllowed, null));
+    assertTrue(allowedEx.getMessage().contains("auth.webauthn.allowedAaguids"));
+
+    Properties badBlocked = baseProps();
+    badBlocked.setProperty(
+        PSWebAuthnConfigResolver.PROP_BLOCKED_AAGUIDS, "1-1-1-1-1");
+    IllegalStateException blockedEx =
+        assertThrows(IllegalStateException.class, () -> resolver.resolve(badBlocked, null));
+    assertTrue(blockedEx.getMessage().contains("auth.webauthn.blockedAaguids"));
+
+    // Non-blank values made only of blank entries fail closed instead of degrading
+    // to an empty (unrestricted) list (#9319 Codex P2), as do trailing commas.
+    Properties commasOnly = baseProps();
+    commasOnly.setProperty(PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS, " , ,");
+    assertThrows(IllegalStateException.class, () -> resolver.resolve(commasOnly, null));
+
+    Properties trailingComma = baseProps();
+    trailingComma.setProperty(
+        PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS,
+        "adce0002-0356-4696-b27c-304a822c693c,");
+    assertThrows(IllegalStateException.class, () -> resolver.resolve(trailingComma, null));
+
+    // Blank attestation (operator cleared the key) falls back to the safe default.
+    Properties blankAttestation = baseProps();
+    blankAttestation.setProperty(PSWebAuthnConfigResolver.PROP_ATTESTATION, "  ");
+    assertEquals("none", resolver.resolve(blankAttestation, null).attestation());
+  }
+
+  private static Properties baseProps() {
+    Properties props = new Properties();
+    props.setProperty(PSWebAuthnConfigResolver.PROP_RP_ID, "example.com");
+    props.setProperty(PSWebAuthnConfigResolver.PROP_ALLOWED_ORIGINS, "https://cms.example.com");
+    return props;
   }
 }

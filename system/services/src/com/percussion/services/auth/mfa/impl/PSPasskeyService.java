@@ -46,6 +46,14 @@ import com.webauthn4j.data.client.Origin;
 import com.webauthn4j.data.client.challenge.DefaultChallenge;
 import com.webauthn4j.server.ServerProperty;
 import com.webauthn4j.util.Base64UrlUtil;
+import com.webauthn4j.verifier.attestation.statement.androidkey.AndroidKeyAttestationStatementVerifier;
+import com.webauthn4j.verifier.attestation.statement.apple.AppleAnonymousAttestationStatementVerifier;
+import com.webauthn4j.verifier.attestation.statement.none.NoneAttestationStatementVerifier;
+import com.webauthn4j.verifier.attestation.statement.packed.PackedAttestationStatementVerifier;
+import com.webauthn4j.verifier.attestation.statement.tpm.TPMAttestationStatementVerifier;
+import com.webauthn4j.verifier.attestation.statement.u2f.FIDOU2FAttestationStatementVerifier;
+import com.webauthn4j.verifier.attestation.trustworthiness.certpath.NullCertPathTrustworthinessVerifier;
+import com.webauthn4j.verifier.attestation.trustworthiness.self.DefaultSelfAttestationTrustworthinessVerifier;
 import com.webauthn4j.verifier.exception.VerificationException;
 import java.security.SecureRandom;
 import java.time.Clock;
@@ -57,6 +65,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -97,6 +106,7 @@ public class PSPasskeyService implements IPSPasskeyService {
   private final PSWebAuthnConfigResolver configResolver;
   private final ObjectConverter objectConverter;
   private final WebAuthnManager webAuthnManager;
+  private final WebAuthnManager attestationVerifyingManager;
   private final Clock clock;
   private final SecureRandom secureRandom = new SecureRandom();
 
@@ -122,6 +132,7 @@ public class PSPasskeyService implements IPSPasskeyService {
     this.configResolver = Objects.requireNonNull(configResolver, "configResolver");
     this.objectConverter = Objects.requireNonNull(objectConverter, "objectConverter");
     this.webAuthnManager = WebAuthnManager.createNonStrictWebAuthnManager(this.objectConverter);
+    this.attestationVerifyingManager = createAttestationVerifyingManager(this.objectConverter);
     this.clock = Objects.requireNonNull(clock, "clock");
   }
 
@@ -169,9 +180,12 @@ public class PSPasskeyService implements IPSPasskeyService {
     RegistrationParameters params =
         new RegistrationParameters(
             serverProperty, SUPPORTED_PUB_KEY_PARAMS, cfg.registrationUvRequired(), true);
-    RegistrationData data = parseAndVerifyRegistration(registrationResponseJson, params);
+    RegistrationData data =
+        parseAndVerifyRegistration(
+            registrationResponseJson, params, requiresAttestationVerification(cfg));
 
     AttestedCredentialData attested = data.getAttestationObject().getAuthenticatorData().getAttestedCredentialData();
+    enforceAttestationAndAaguidPolicy(cfg, attested, data.getAttestationObject().getFormat());
     String credentialIdB64Url = Base64UrlUtil.encodeToString(attested.getCredentialId());
     if (authSecurityDao.findActivePasskeyByCredentialId(credentialIdB64Url).isPresent()) {
       throw new IllegalArgumentException("This passkey is already registered.");
@@ -368,12 +382,47 @@ public class PSPasskeyService implements IPSPasskeyService {
   }
 
   private RegistrationData parseAndVerifyRegistration(
-      String json, RegistrationParameters params) {
+      String json, RegistrationParameters params, boolean verifyAttestationStatement) {
     try {
-      return webAuthnManager.verifyRegistrationResponseJSON(json, params);
+      WebAuthnManager manager = verifyAttestationStatement ? attestationVerifyingManager : webAuthnManager;
+      return manager.verifyRegistrationResponseJSON(json, params);
     } catch (DataConversionException | VerificationException ex) {
       throw new IllegalArgumentException("Passkey registration verification failed: " + ex.getMessage(), ex);
     }
+  }
+
+  /**
+   * Attestation statements are cryptographically verified exactly when the operator has
+   * configured an attestation/AAGUID policy (#9319): {@code direct} attestation, or any
+   * AAGUID allow/block list. With the default policy (none + empty lists) the historical
+   * non-strict manager is used unchanged, preserving existing enrollment behavior.
+   *
+   * <p>The verifying manager installs the real statement verifiers (packed, FIDO U2F,
+   * Android Key, Apple Anonymous, TPM) so a forged attestation signature is rejected, but
+   * deliberately keeps {@link NullCertPathTrustworthinessVerifier}: no manufacturer trust
+   * anchors or FIDO Metadata Service are configured, so certificate-chain trust is not
+   * established (tracked as a follow-on residual; the AAGUID remains the
+   * authenticator-reported model identifier, now bound to a valid attestation statement
+   * signature rather than to unverified self-asserted bytes).
+   */
+  private static boolean requiresAttestationVerification(PSWebAuthnRpConfig cfg) {
+    return PSWebAuthnConfigResolver.ATTESTATION_DIRECT.equals(cfg.attestation())
+        || !cfg.allowedAaguids().isEmpty()
+        || !cfg.blockedAaguids().isEmpty();
+  }
+
+  private static WebAuthnManager createAttestationVerifyingManager(ObjectConverter converter) {
+    return new WebAuthnManager(
+        List.of(
+            new NoneAttestationStatementVerifier(),
+            new PackedAttestationStatementVerifier(),
+            new FIDOU2FAttestationStatementVerifier(),
+            new AndroidKeyAttestationStatementVerifier(),
+            new AppleAnonymousAttestationStatementVerifier(),
+            new TPMAttestationStatementVerifier()),
+        new NullCertPathTrustworthinessVerifier(),
+        new DefaultSelfAttestationTrustworthinessVerifier(),
+        converter);
   }
 
   private AuthenticationData parseAuthenticationData(String json) {
@@ -389,6 +438,50 @@ public class PSPasskeyService implements IPSPasskeyService {
       return webAuthnManager.verifyAuthenticationResponseJSON(json, params);
     } catch (DataConversionException | VerificationException ex) {
       throw new IllegalArgumentException("Passkey verification failed: " + ex.getMessage(), ex);
+    }
+  }
+
+  /**
+   * Enforces the configured attestation preference and AAGUID allow/block policy (#9319) at
+   * registration finish, before any credential is persisted. Fails closed: when {@code
+   * direct} attestation is configured a {@code none}-format attestation object is rejected;
+   * a blocked AAGUID is always rejected (denylist wins over allowlist); an AAGUID outside a
+   * non-empty allowlist is rejected; and an unreported AAGUID cannot satisfy a configured
+   * list. With the default policy ({@code none}, empty lists) every authenticator passes,
+   * preserving pre-policy behavior. Error messages name the policy outcome only — no
+   * credential material is included or logged.
+   */
+  private static void enforceAttestationAndAaguidPolicy(
+      PSWebAuthnRpConfig cfg, AttestedCredentialData attested, String attestationFormat) {
+    if (PSWebAuthnConfigResolver.ATTESTATION_DIRECT.equals(cfg.attestation())
+        && "none".equalsIgnoreCase(StringUtils.trimToEmpty(attestationFormat))) {
+      throw new IllegalArgumentException(
+          "Passkey registration rejected by attestation policy: direct attestation was"
+              + " required but the authenticator returned none-format attestation.");
+    }
+    boolean hasAllowlist = !cfg.allowedAaguids().isEmpty();
+    boolean hasBlocklist = !cfg.blockedAaguids().isEmpty();
+    if (!hasAllowlist && !hasBlocklist) {
+      return;
+    }
+    String aaguid =
+        attested.getAaguid() != null
+            ? attested.getAaguid().toString().trim().toLowerCase(Locale.ROOT)
+            : "";
+    if (aaguid.isEmpty()) {
+      throw new IllegalArgumentException(
+          "Passkey authenticator not permitted by policy: the authenticator did not report"
+              + " an AAGUID, so the configured AAGUID policy cannot be verified.");
+    }
+    if (cfg.blockedAaguids().contains(aaguid)) {
+      throw new IllegalArgumentException(
+          "Passkey authenticator not permitted by policy: AAGUID " + aaguid + " is blocked.");
+    }
+    if (hasAllowlist && !cfg.allowedAaguids().contains(aaguid)) {
+      throw new IllegalArgumentException(
+          "Passkey authenticator not permitted by policy: AAGUID "
+              + aaguid
+              + " is not in the configured allowlist.");
     }
   }
 
@@ -532,7 +625,7 @@ public class PSPasskeyService implements IPSPasskeyService {
             "residentKey", "preferred",
             "requireResidentKey", false,
             "userVerification", cfg.registrationUvRequired() ? "required" : "preferred"));
-    opts.put("attestation", "none");
+    opts.put("attestation", cfg.attestation());
     return JSON.writeValueAsString(opts);
   }
 

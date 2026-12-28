@@ -125,6 +125,35 @@ class ConfigurationCatalogValidateEnumTest {
   }
 
   @Test
+  void webauthnAttestationAcceptsNoneOrDirect() {
+    assertValid("auth.webauthn.attestation", "none");
+    assertValid("auth.webauthn.attestation", "DIRECT");
+    assertInvalid("auth.webauthn.attestation", "enterprise", "must be none or direct");
+    assertInvalid("auth.webauthn.attestation", "", "must be none or direct");
+    // Lowercase-root matching (consumer-matched): dotless-ı lookalike stays rejected.
+    assertInvalid("auth.webauthn.attestation", "d\u0131rect", "must be none or direct");
+  }
+
+  @Test
+  void webauthnAaguidListsRequireUuidEntries() {
+    assertValid("auth.webauthn.allowedAaguids", "");
+    assertValid(
+        "auth.webauthn.allowedAaguids", "adce0002-0356-4696-b27c-304a822c693c");
+    assertValid("auth.webauthn.blockedAaguids", "ADCE0002-0356-4696-B27C-304A822C693C");
+    assertValid(
+        "auth.webauthn.blockedAaguids",
+        "adce0002-0356-4696-b27c-304a822c693c, f1d0ec00-2356-4696-b27c-304a822c693d");
+    assertInvalid(
+        "auth.webauthn.allowedAaguids",
+        "not-a-uuid",
+        "list entries must be authenticator AAGUID UUIDs");
+    assertInvalid(
+        "auth.webauthn.blockedAaguids",
+        "1-1-1-1-1",
+        "list entries must be authenticator AAGUID UUIDs");
+  }
+
+  @Test
   void xFrameOptionsAcceptsDenyOrSameOrigin() {
     assertValid("xFrameOptions", "DENY");
     assertValid("xFrameOptions", "sameorigin");

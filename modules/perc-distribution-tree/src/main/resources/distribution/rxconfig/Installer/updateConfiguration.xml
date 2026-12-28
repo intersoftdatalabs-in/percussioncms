@@ -288,6 +288,9 @@
 			<entry key="auth.rateLimit.mfaVerifyPerIpPerMinute" default="20" />
 			<entry key="auth.rateLimit.mfaVerifyPerUserPerMinute" default="10" />
 			<entry key="auth.webauthn.userVerification" default="preferred" />
+			<entry key="auth.webauthn.attestation" default="none" />
+			<entry key="auth.webauthn.allowedAaguids" default="" />
+			<entry key="auth.webauthn.blockedAaguids" default="" />
 			<!--
 			// mkd-code-review[secrets.heuristic]: adjudicated FP (issue #52, precedent #50) - Ant propertyfile numeric rate-limit key name, not a secret. -->
 			<entry key="auth.rateLimit.passwordResetPerIpPerHour" default="15" />

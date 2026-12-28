@@ -232,7 +232,7 @@ class ConfigurationCatalogAdaptorTest {
     // values in system/config/server.properties. Auth keys are read live per request/mail
     // send (no restart); header values are cached by PSSecurityUtility at startup (restart).
     List<ConfigurationCatalogEntry> all = adaptor(Map.of()).listEntries(null, null, null);
-    assertTrue(all.size() >= 101, "53 prior definitions + 48 auth/security keys, was " + all.size());
+    assertTrue(all.size() >= 104, "53 prior definitions + 51 auth/security keys, was " + all.size());
     String[][] expected =
         {
           {"auth.mail.username", "string", "", "false"},
@@ -271,6 +271,9 @@ class ConfigurationCatalogAdaptorTest {
           {"auth.webauthn.rpName", "string", "Percussion CMS", "false"},
           {"auth.webauthn.allowedOrigins", "list", "", "false"},
           {"auth.webauthn.userVerification", "string", "preferred", "false"},
+          {"auth.webauthn.attestation", "string", "none", "false"},
+          {"auth.webauthn.allowedAaguids", "list", "", "false"},
+          {"auth.webauthn.blockedAaguids", "list", "", "false"},
           {"auth.sso.breakGlassLocalAdminEnabled", "boolean", null, "false"},
           {"allowedHeaders", "list",
               "Content-Type, Access-Control-Allow-Origin, Access-Control-Allow-Headers,"

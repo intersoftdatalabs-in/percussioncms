@@ -722,8 +722,11 @@ security-header keys from `server.properties` (all **Admin-visible**, category
 - **Rate limits** — per-IP/per-email/per-user/per-account request ceilings
   (all must be at least 1; a non-positive value would silently fall back to
   the shipped default).
-- **WebAuthn (passkeys)** — relying-party ID/name, allowed origins, and the
-  user-verification requirement (`required`, `preferred`, or `discouraged`).
+- **WebAuthn (passkeys)** — relying-party ID/name, allowed origins, the
+  user-verification requirement (`required`, `preferred`, or `discouraged`), the
+  attestation conveyance (`none` or `direct`), and the authenticator AAGUID
+  allowlist/blocklist (comma-separated UUIDs; the blocklist wins on overlap;
+  see [Authentication, MFA, and Recovery Readiness](id:admin-authentication-mfa)).
 - **SSO break-glass override** — `auth.sso.breakGlassLocalAdminEnabled` is a
   tri-state emergency override of the per-provider break-glass flags:
   `true`/`false` wins over every provider flag, while an empty value (the
