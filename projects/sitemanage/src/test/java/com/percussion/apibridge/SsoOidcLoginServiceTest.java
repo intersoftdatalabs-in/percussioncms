@@ -360,6 +360,73 @@ class SsoOidcLoginServiceTest {
   }
 
   @Test
+  void completeLoginRejectsMaxLongAuthTimeWhenMaxAgeConfigured() throws Exception {
+    policyBody();
+    setExtraClaim("acr", "phr");
+    idp.extraClaims.put("auth_time", Long.MAX_VALUE);
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+
+    assertEquals(ErrorCode.INVALID_TOKEN, ex.getErrorCode());
+    assertTrue(directory.roles.isEmpty(), "no session/JIT provisioning on absurd auth_time");
+  }
+
+  @Test
+  void completeLoginRejectsFarFutureStringAuthTimeWhenMaxAgeConfigured() throws Exception {
+    policyBody();
+    setExtraClaim("acr", "phr");
+    idp.extraClaims.put("auth_time", "4102444800"); // year 2100, far future but no overflow
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+
+    assertEquals(ErrorCode.INVALID_TOKEN, ex.getErrorCode());
+    assertTrue(directory.roles.isEmpty(), "no session/JIT provisioning on far-future auth_time");
+  }
+
+  @Test
+  void completeLoginRejectsOverflowingAuthTimeThatWrapsIntoWindow() throws Exception {
+    policyBody();
+    setExtraClaim("acr", "phr");
+    long nowSeconds = System.currentTimeMillis() / 1000L;
+    // (2^61 * 1000) is an exact multiple of 2^64, so before the fix the wrapped value
+    // (nowSeconds + 2^61) * 1000L landed inside the acceptance window (#9387).
+    idp.extraClaims.put("auth_time", nowSeconds + (1L << 61));
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+
+    assertEquals(ErrorCode.INVALID_TOKEN, ex.getErrorCode());
+    assertTrue(directory.roles.isEmpty(), "no session/JIT provisioning on overflowed auth_time");
+  }
+
+  @Test
+  void completeLoginRejectsAbsurdNegativeAuthTimeWhenMaxAgeConfigured() throws Exception {
+    policyBody();
+    setExtraClaim("acr", "phr");
+    idp.extraClaims.put("auth_time", Long.MIN_VALUE);
+    PSSsoLoginStart start = startWithMatchingNonce();
+
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+
+    assertEquals(ErrorCode.INVALID_TOKEN, ex.getErrorCode());
+    assertTrue(directory.roles.isEmpty(), "no session/JIT provisioning on negative auth_time");
+  }
+
+  @Test
   void discoveryRejectsIssuerMismatch() throws Exception {
     saveProvider("corp", oidcBody(true));
     idp.discoveryIssuerMismatch = true;
