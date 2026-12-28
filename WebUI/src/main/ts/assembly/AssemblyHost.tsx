@@ -1260,6 +1260,14 @@ export function AssemblyHost({
 
   const [templates, setTemplates] = useState<AssemblyTemplateOption[]>([]);
   const [templateId, setTemplateId] = useState<number | null>(null);
+  /**
+   * Live template mirror (#9369 Erlang P2): the post-revision-write
+   * refresh reads the CURRENT selection through this ref instead of the
+   * template captured when the write started, so a template switch in
+   * the confirm window can never leave the selector and the iframe
+   * preview on different templates.
+   */
+  const templateIdRef = useRef<number | null>(null);
   const [previewHref, setPreviewHref] = useState<string | null>(null);
   /** Bumped after override saves so the assembled iframe remounts and re-renders (Codex P2). */
   const [previewReloadTick, setPreviewReloadTick] = useState(0);
@@ -1811,6 +1819,7 @@ export function AssemblyHost({
    */
   const activeContentIdRef = useRef<string | null>(null);
   activeContentIdRef.current = contentId != null ? String(contentId) : null;
+  templateIdRef.current = templateId;
   /** True while the post-schedule workflow/revision refresh is in flight (#9196). */
   const [postScheduleRefreshBusy, setPostScheduleRefreshBusy] = useState(false);
   /** Post-schedule refresh failure; offers a draft-preserving retry (#9196). */
@@ -4509,7 +4518,13 @@ export function AssemblyHost({
       publishActionPending ||
       publishActionLockRef.current ||
       publishBusy ||
-      lifecycleBusy
+      lifecycleBusy ||
+      // Erlang P2 (#9369): a committed revision write whose refresh
+      // failed must be retried to completion before Stage-family
+      // writes start on the stale session (and before the retry can
+      // be tempted to steal this action's lock).
+      revisionRefreshError != null ||
+      revisionWriteLockRef.current
     ) {
       return;
     }
@@ -4580,7 +4595,13 @@ export function AssemblyHost({
       publishActionPending ||
       publishActionLockRef.current ||
       publishBusy ||
-      lifecycleBusy
+      lifecycleBusy ||
+      // Erlang P2 (#9369): a committed revision write whose refresh
+      // failed must be retried to completion before Stage-family
+      // writes start on the stale session (and before the retry can
+      // be tempted to steal this action's lock).
+      revisionRefreshError != null ||
+      revisionWriteLockRef.current
     ) {
       return;
     }
@@ -4665,7 +4686,13 @@ export function AssemblyHost({
       publishActionPending ||
       publishActionLockRef.current ||
       publishBusy ||
-      lifecycleBusy
+      lifecycleBusy ||
+      // Erlang P2 (#9369): a committed revision write whose refresh
+      // failed must be retried to completion before Stage-family
+      // writes start on the stale session (and before the retry can
+      // be tempted to steal this action's lock).
+      revisionRefreshError != null ||
+      revisionWriteLockRef.current
     ) {
       return;
     }
@@ -4791,6 +4818,13 @@ export function AssemblyHost({
       // they serialize with revision writes in both directions.
       scheduleSaving ||
       clearScheduleSaving ||
+      // Erlang P2 (#9369): incremental approve/unapprove/remove run
+      // server-side approval transitions that can advance the
+      // revision and release the checkout, so they serialize with
+      // revision writes in both directions.
+      incrementalApproveBusy ||
+      incrementalUnapproveBusy ||
+      incrementalRemoveBusy ||
       revisionWriteLockRef.current ||
       // A committed revision write whose refresh failed must be retried
       // to completion before any new revision write starts.
@@ -4920,25 +4954,39 @@ export function AssemblyHost({
     // would repaint the OLD revision. Fetch the new head's location
     // before the remount tick below.
     if (fieldsAdopted && isCurrent()) {
-      if (templateId == null) {
+      // Erlang P2 (#9369): fetch the LIVE template selection, not the
+      // template captured when the write started. A switch during the
+      // promote confirm window (before any lock is held) must not be
+      // overwritten here — and if the selection changes again while
+      // this fetch is in flight, the preview effect owns the new
+      // template's href, so this continuation must not write at all.
+      const liveTemplateId = templateIdRef.current;
+      if (liveTemplateId == null) {
         refreshed = false;
       } else {
         try {
-          const loc = await fetchPreview(Number(itemId), templateId);
+          const loc = await fetchPreview(Number(itemId), liveTemplateId);
           if (!isCurrent()) {
             return false;
           }
-          const href = resolveAssemblerHref(loc.previewUrl);
-          if (href == null) {
-            refreshed = false;
+          if (templateIdRef.current !== liveTemplateId) {
+            // Stale-template response: leave previewHref to the
+            // preview effect for the current selection.
           } else {
-            setPreviewHref(href);
+            const href = resolveAssemblerHref(loc.previewUrl);
+            if (href == null) {
+              refreshed = false;
+            } else {
+              setPreviewHref(href);
+            }
           }
         } catch {
           if (!isCurrent()) {
             return false;
           }
-          refreshed = false;
+          if (templateIdRef.current === liveTemplateId) {
+            refreshed = false;
+          }
         }
       }
     }
@@ -4967,7 +5015,33 @@ export function AssemblyHost({
    * the restore — exactly like the first-attempt success path.
    */
   async function handleRetryRevisionRefresh(): Promise<void> {
-    if (contentId == null || revisionRefreshBusy) {
+    // Erlang P2 (#9369): refuse while ANY competing same-item action
+    // owns the shared locks or is busy — acquiring here would
+    // overwrite that action's publishActionLockRef and its finally
+    // would release the competitor's lock mid-flight. The only
+    // revisionWriteBlocked() condition this retry deliberately
+    // ignores is revisionRefreshError itself (the state it recovers).
+    if (
+      contentId == null ||
+      revisionRefreshBusy ||
+      publishActionPending ||
+      publishActionLockRef.current ||
+      revisionWriteLockRef.current ||
+      publishBusy ||
+      lifecycleBusy ||
+      workflowRunning ||
+      postScheduleRefreshBusy ||
+      savingFields ||
+      savingPageOverrides ||
+      scheduleSaving ||
+      clearScheduleSaving ||
+      stageBusy ||
+      unstageBusy ||
+      takedownBusy ||
+      incrementalApproveBusy ||
+      incrementalUnapproveBusy ||
+      incrementalRemoveBusy
+    ) {
       return;
     }
     const itemId = String(contentId);
@@ -5407,6 +5481,10 @@ export function AssemblyHost({
     if (
       contentId == null ||
       previewOnly ||
+      // Erlang P2 (#9369): incremental writes honor the same
+      // exclusion as revision writes (locks, publish-action
+      // pending, refresh-retry state) in both directions.
+      revisionWriteBlocked() ||
       workflowRunning ||
       postScheduleRefreshBusy ||
       savingFields ||
@@ -5426,6 +5504,10 @@ export function AssemblyHost({
     if (
       contentId == null ||
       incrementalApproveBusy ||
+      // Erlang P2 (#9369): a dialog opened before a restore/promote
+      // started must not approve underneath it (or under a failed
+      // refresh awaiting retry).
+      revisionWriteBlocked() ||
       workflowRunning ||
       postScheduleRefreshBusy ||
       previewOnly
@@ -5491,6 +5573,7 @@ export function AssemblyHost({
     if (
       contentId == null ||
       previewOnly ||
+      revisionWriteBlocked() ||
       workflowRunning ||
       postScheduleRefreshBusy ||
       savingFields ||
@@ -5510,6 +5593,7 @@ export function AssemblyHost({
     if (
       contentId == null ||
       incrementalUnapproveBusy ||
+      revisionWriteBlocked() ||
       workflowRunning ||
       postScheduleRefreshBusy ||
       previewOnly
@@ -5573,6 +5657,7 @@ export function AssemblyHost({
     if (
       contentId == null ||
       previewOnly ||
+      revisionWriteBlocked() ||
       workflowRunning ||
       postScheduleRefreshBusy ||
       savingFields ||
@@ -5592,6 +5677,7 @@ export function AssemblyHost({
     if (
       contentId == null ||
       incrementalRemoveBusy ||
+      revisionWriteBlocked() ||
       workflowRunning ||
       postScheduleRefreshBusy ||
       previewOnly
@@ -7151,7 +7237,20 @@ export function AssemblyHost({
               data-testid="assembly-template-select"
               aria-label={message(ASSEMBLY_MSG.TEMPLATE_LABEL)}
               value={templateId ?? ""}
+              // Erlang P2 (#9369): no template switch while a
+              // revision write (or its refresh retry) owns the item;
+              // the onChange ref guard below covers the render gap
+              // before this disabled state lands.
+              disabled={
+                publishActionPending || restoreBusy || revisionRefreshBusy
+              }
               onChange={(e) => {
+                if (
+                  revisionWriteLockRef.current ||
+                  publishActionLockRef.current
+                ) {
+                  return;
+                }
                 const next = parsePositiveInt(e.target.value);
                 setTemplateId(next);
               }}
@@ -7255,7 +7354,11 @@ export function AssemblyHost({
               loading ||
               fieldPayload == null ||
               savingFields ||
-              postScheduleRefreshBusy
+              postScheduleRefreshBusy ||
+              revisionRefreshError != null ||
+              incrementalApproveBusy ||
+              incrementalUnapproveBusy ||
+              incrementalRemoveBusy
             }
             onClick={() => void handleForceCheckin()}
           >
@@ -7389,7 +7492,11 @@ export function AssemblyHost({
               lifecycleBusy ||
               workflowRunning ||
               savingFields ||
-              savingPageOverrides
+              savingPageOverrides ||
+              revisionRefreshError != null ||
+              incrementalApproveBusy ||
+              incrementalUnapproveBusy ||
+              incrementalRemoveBusy
             }
             onClick={() => void handleRestoreOpen()}
           >
@@ -7657,6 +7764,11 @@ export function AssemblyHost({
               disabled={
                 restoreBusy ||
                 postScheduleRefreshBusy ||
+                publishActionPending ||
+                revisionRefreshError != null ||
+                incrementalApproveBusy ||
+                incrementalUnapproveBusy ||
+                incrementalRemoveBusy ||
                 restoreRevisions.length === 0 ||
                 !restoreRestorable ||
                 parseRevisionId(restoreSelected) == null
@@ -7927,7 +8039,8 @@ export function AssemblyHost({
               fieldPayload == null ||
               savingFields ||
               savingPageOverrides ||
-              postScheduleRefreshBusy
+              postScheduleRefreshBusy ||
+              revisionRefreshError != null
             }
             onClick={() => void handleStage()}
           >
@@ -7949,7 +8062,8 @@ export function AssemblyHost({
               fieldPayload == null ||
               savingFields ||
               savingPageOverrides ||
-              postScheduleRefreshBusy
+              postScheduleRefreshBusy ||
+              revisionRefreshError != null
             }
             onClick={() => void handleRemoveFromStaging()}
           >
@@ -7975,7 +8089,8 @@ export function AssemblyHost({
               fieldPayload == null ||
               savingFields ||
               savingPageOverrides ||
-              postScheduleRefreshBusy
+              postScheduleRefreshBusy ||
+              revisionRefreshError != null
             }
             onClick={() => void handleTakedown()}
           >
@@ -8040,7 +8155,19 @@ export function AssemblyHost({
               type="button"
               className={styles.slotBtn}
               data-testid="assembly-revision-refresh-retry"
-              disabled={revisionRefreshBusy}
+              disabled={
+                revisionRefreshBusy ||
+                publishActionPending ||
+                publishBusy ||
+                lifecycleBusy ||
+                workflowRunning ||
+                stageBusy ||
+                unstageBusy ||
+                takedownBusy ||
+                incrementalApproveBusy ||
+                incrementalUnapproveBusy ||
+                incrementalRemoveBusy
+              }
               onClick={() => void handleRetryRevisionRefresh()}
             >
               {message(ASSEMBLY_MSG.WORKFLOW_REFRESH)}
@@ -8078,6 +8205,8 @@ export function AssemblyHost({
               incrementalRemoveBusy ||
               incrementalRemoveOpen ||
               publishOpen ||
+              publishActionPending ||
+              revisionRefreshError != null ||
               postScheduleRefreshBusy ||
               loading ||
               fieldPayload == null ||
@@ -8099,6 +8228,8 @@ export function AssemblyHost({
               incrementalApproveBusy ||
               incrementalApproveOpen ||
               publishOpen ||
+              publishActionPending ||
+              revisionRefreshError != null ||
               postScheduleRefreshBusy ||
               incrementalRemoveBusy ||
               incrementalRemoveOpen ||
@@ -8126,6 +8257,8 @@ export function AssemblyHost({
               incrementalApproveBusy ||
               incrementalApproveOpen ||
               publishOpen ||
+              publishActionPending ||
+              revisionRefreshError != null ||
               postScheduleRefreshBusy ||
               incrementalUnapproveBusy ||
               incrementalUnapproveOpen ||

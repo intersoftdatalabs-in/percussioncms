@@ -1335,3 +1335,327 @@ describe("AssemblyHost force check-in (#9369)", () => {
     await awaitEnabled("assembly-stage-item");
   });
 });
+
+describe("AssemblyHost revision-write serialization (Erlang P2 x3, #9369)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("refuses incremental approve under a pending restore, then allows it after (Erlang P2 1)", async () => {
+    let resolveRestore: (() => void) | null = null;
+    const restoreRevision = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRestore = resolve;
+        }),
+    );
+    const approveIncremental = vi.fn(async () => true);
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+        approveIncremental,
+      }),
+    );
+    await awaitTitleField();
+    // Open the incremental dialog BEFORE the restore starts.
+    await awaitEnabled("editor-incremental-approve");
+    fireEvent.click(screen.getByTestId("editor-incremental-approve"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-incremental-approve-dialog"),
+      ).toBeTruthy();
+    });
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(restoreRevision).toHaveBeenCalledWith("42", 1);
+    });
+    // All incremental buttons lock while the revision write flies.
+    for (const testId of [
+      "editor-incremental-approve",
+      "editor-incremental-unapprove",
+      "editor-incremental-remove",
+    ]) {
+      expect(
+        (screen.getByTestId(testId) as HTMLButtonElement).disabled,
+      ).toBe(true);
+    }
+    // Confirming the already-open dialog must not approve mid-restore.
+    fireEvent.click(
+      screen.getByTestId("editor-incremental-approve-confirm"),
+    );
+    expect(approveIncremental).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveRestore?.();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    expect(approveIncremental).not.toHaveBeenCalled();
+    // The same confirm goes through once the restore settles.
+    fireEvent.click(
+      screen.getByTestId("editor-incremental-approve-confirm"),
+    );
+    await waitFor(() => {
+      expect(approveIncremental).toHaveBeenCalledWith("42", "page");
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-incremental-approved"),
+      ).toBeTruthy();
+    });
+  });
+
+  it("refuses revision writes while an incremental approve is in flight (Erlang P2 1, reverse)", async () => {
+    let resolveApprove: ((value: boolean) => void) | null = null;
+    const approveIncremental = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveApprove = resolve;
+        }),
+    );
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ loadRevisions, approveIncremental }),
+    );
+    await awaitTitleField();
+    await awaitEnabled("editor-incremental-approve");
+    fireEvent.click(screen.getByTestId("editor-incremental-approve"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-incremental-approve-dialog"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-incremental-approve-confirm"));
+    await waitFor(() => {
+      expect(approveIncremental).toHaveBeenCalledWith("42", "page");
+    });
+    // Restore toggle locks and refuses while the approve flies.
+    expect(
+      (screen.getByTestId("assembly-restore-toggle") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("assembly-restore-toggle"));
+    expect(loadRevisions).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("assembly-restore-panel")).toBeNull();
+
+    await act(async () => {
+      resolveApprove?.(true);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-incremental-approved"),
+      ).toBeTruthy();
+    });
+    await awaitEnabled("assembly-restore-toggle");
+  });
+
+  it("refuses Stage and the refresh retry while a competing write owns the item (Erlang P2 2)", async () => {
+    let transitionCalls = 0;
+    const loadTransitions = vi.fn(async () => {
+      transitionCalls += 1;
+      if (transitionCalls === 2) {
+        throw new Error("transition reload failed");
+      }
+      return { stateName: "Draft", transitionTriggers: ["Submit"] };
+    });
+    let resolveTransition: ((value: unknown) => void) | null = null;
+    const runWorkflowTransition = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveTransition = resolve;
+        }),
+    );
+    const stageItem = vi.fn().mockResolvedValue(true);
+    const restoreRevision = vi.fn().mockResolvedValue(undefined);
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields(true),
+      contentId: id,
+    }));
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadTransitions: loadTransitions as never,
+        loadFields,
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+        runWorkflowTransition: runWorkflowTransition as never,
+        stageItem,
+        confirmStage: () => true,
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-revision-refresh-error"),
+      ).toBeTruthy();
+    });
+    // Stage-family writes stay gated behind the refresh retry state.
+    expect(
+      (screen.getByTestId("assembly-stage-item") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("assembly-stage-item"));
+    expect(stageItem).not.toHaveBeenCalled();
+
+    // A workflow transition legitimately in flight owns the item;
+    // the retry must not steal its lock or refresh underneath it.
+    fireEvent.click(screen.getByTestId("editor-workflow-trigger-Submit"));
+    await waitFor(() => {
+      expect(runWorkflowTransition).toHaveBeenCalled();
+    });
+    expect(
+      (
+        screen.getByTestId(
+          "assembly-revision-refresh-retry",
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    const fieldsCalls = loadFields.mock.calls.length;
+    const transitionCallsBeforeRetry = transitionCalls;
+    fireEvent.click(
+      screen.getByTestId("assembly-revision-refresh-retry"),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(loadFields.mock.calls.length).toBe(fieldsCalls);
+    expect(transitionCalls).toBe(transitionCallsBeforeRetry);
+    expect(
+      screen.getByTestId("assembly-revision-refresh-error"),
+    ).toBeTruthy();
+    expect(screen.getByTestId("assembly-restore-done").textContent).toBe("");
+
+    await act(async () => {
+      resolveTransition?.(undefined);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      const retry = screen.getByTestId(
+        "assembly-revision-refresh-retry",
+      ) as HTMLButtonElement;
+      expect(retry.disabled).toBe(false);
+    });
+    // Stage releases its lock in finally; the retry still owns the
+    // recovery and must not have been consumed by the blocked click.
+    expect(stageItem).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByTestId("assembly-revision-refresh-retry"),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("assembly-revision-refresh-error"),
+      ).toBeNull();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+  });
+
+  it("keeps the template selector locked to the current template during a restore (Erlang P2 3)", async () => {
+    let resolveRestore: (() => void) | null = null;
+    let restored = false;
+    const restoreRevision = vi.fn(() => {
+      restored = true;
+      return new Promise<void>((resolve) => {
+        resolveRestore = resolve;
+      });
+    });
+    const fetchPreview = vi.fn(async (_content: number, template: number) => ({
+      previewUrl: `/assembler/render?sys_contentid=42&sys_template=${template}&sys_revision=${restored ? 1 : 2}`,
+      contentId: 42,
+      templateId: template,
+      revision: restored ? 1 : 2,
+    }));
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        fetchPreview,
+        loadTemplates: vi.fn().mockResolvedValue([
+          ...templates,
+          {
+            name: "rffPgAlt",
+            label: "Alt Page",
+            url: "../assembler/render?sys_template=9",
+            sortRank: 1,
+            menuType: "MENUITEM",
+          },
+        ]),
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    await waitFor(() => {
+      const frame = screen.getByTestId(
+        "assembly-preview-frame",
+      ) as HTMLIFrameElement;
+      expect(frame.src).toContain("sys_template=7");
+    });
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(restoreRevision).toHaveBeenCalledWith("42", 1);
+    });
+    const select = screen.getByTestId(
+      "assembly-template-select",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(select.disabled).toBe(true);
+    });
+    // A switch attempt mid-flight changes neither selection nor preview.
+    fireEvent.change(select, { target: { value: "9" } });
+    expect(select.value).toBe("7");
+    expect(
+      fetchPreview.mock.calls.filter(([, template]) => template === 9),
+    ).toHaveLength(0);
+
+    await act(async () => {
+      resolveRestore?.();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    await waitFor(() => {
+      const frame = screen.getByTestId(
+        "assembly-preview-frame",
+      ) as HTMLIFrameElement;
+      expect(frame.src).toContain("sys_template=7");
+      expect(frame.src).toContain("sys_revision=1");
+    });
+    expect(
+      fetchPreview.mock.calls.filter(([, template]) => template === 9),
+    ).toHaveLength(0);
+    // The selector unlocks after the write and switches normally again.
+    await waitFor(() => {
+      expect(select.disabled).toBe(false);
+    });
+    fireEvent.change(select, { target: { value: "9" } });
+    await waitFor(() => {
+      const frame = screen.getByTestId(
+        "assembly-preview-frame",
+      ) as HTMLIFrameElement;
+      expect(frame.src).toContain("sys_template=9");
+    });
+  });
+});

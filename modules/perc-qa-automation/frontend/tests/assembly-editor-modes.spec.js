@@ -1910,10 +1910,31 @@ test.describe("assembly host editor modes and unified session", () => {
       await expect(
         page.locator('[data-testid="assembly-confirm-body"]'),
       ).toContainText(/unsaved edits will be lost/i);
+      // Erlang P2 (#9369): while the revision write is pending, the
+      // template selector locks (no selector/preview divergence) and
+      // incremental approval cannot race the restore.
+      await expect(
+        page.locator('[data-testid="assembly-template-select"]'),
+      ).toBeDisabled();
+      await expect(
+        page.locator('[data-testid="editor-incremental-approve"]'),
+      ).toBeDisabled();
+      await expect(
+        page.locator('[data-testid="editor-incremental-unapprove"]'),
+      ).toBeDisabled();
+      await expect(
+        page.locator('[data-testid="editor-incremental-remove"]'),
+      ).toBeDisabled();
       await page.locator('[data-testid="assembly-confirm-cancel"]').click();
       await expect(
         page.locator('[data-testid="assembly-confirm"]'),
       ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="assembly-template-select"]'),
+      ).toBeEnabled();
+      await expect(
+        page.locator('[data-testid="editor-incremental-approve"]'),
+      ).toBeEnabled();
       expect(restoreCalls).toHaveLength(0);
 
       await page.locator('[data-testid="assembly-restore-confirm"]').click();
