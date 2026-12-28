@@ -29,18 +29,22 @@ import static org.mockito.Mockito.when;
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.system.IPSSystemService;
+import com.percussion.services.system.PSSystemServiceLocator;
 import com.percussion.services.workflow.IPSWorkflowService;
+import com.percussion.services.workflow.PSWorkflowServiceLocator;
 import com.percussion.services.workflow.data.PSAdhocTypeEnum;
 import com.percussion.services.workflow.data.PSAssignedRole;
 import com.percussion.services.workflow.data.PSAssignmentTypeEnum;
 import com.percussion.services.workflow.data.PSContentAdhocUser;
 import com.percussion.services.workflow.data.PSWorkflowRole;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -48,30 +52,50 @@ import org.junit.jupiter.api.Test;
  * PSStateRolesContext#loadFromHibernate(int, int, int)} and {@link
  * PSContentAdhocUsersContext#loadFromHibernate(int)}.
  *
- * <p>These tests are pure mapping — no Spring context, no Hibernate session. The service is mocked
+ * <p>These tests are pure mapping — no Spring context, no Hibernate session. The service locators
+ * are backed by Mockito mocks for the duration of each test (and restored in {@link #tearDown()}),
  * and the in-memory state shape is asserted after each load. A future Spring+H2 integration test
  * will exercise the full path end-to-end.
- *
- * <p><strong>Disabled</strong> because {@link PSContentAdhocUsersContext} and {@code
- * PSStateRolesContext} still expose only legacy raw-JDBC read constructors that build a JDBC
- * prepared statement at construction time. The recommendation is a Spring+H2 integration test that
- * boots a real {@code EntityManager}; that infrastructure is tracked in the Phase 4 scope survey
- * (Phase 4d-1d) and is out of scope for this PR.
  */
 public class PSLoadFromHibernateTest {
 
   private IPSWorkflowService service;
   private IPSSystemService systemService;
+  private IPSWorkflowService savedWorkflowService;
+  private IPSSystemService savedSystemService;
 
   @BeforeEach
-  void setUp() {
+  void setUp() throws Exception {
     service = mock(IPSWorkflowService.class);
     systemService = mock(IPSSystemService.class);
+
+    savedWorkflowService = workflowServiceRef().get();
+    workflowServiceRef().set(service);
+
+    Field ssr = PSSystemServiceLocator.class.getDeclaredField("ssr");
+    ssr.setAccessible(true);
+    savedSystemService = (IPSSystemService) ssr.get(null);
+    ssr.set(null, systemService);
+  }
+
+  @AfterEach
+  void tearDown() throws Exception {
+    workflowServiceRef().set(savedWorkflowService);
+
+    Field ssr = PSSystemServiceLocator.class.getDeclaredField("ssr");
+    ssr.setAccessible(true);
+    ssr.set(null, savedSystemService);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static AtomicReference<IPSWorkflowService> workflowServiceRef() throws Exception {
+    Field f = PSWorkflowServiceLocator.class.getDeclaredField("workflowService");
+    f.setAccessible(true);
+    return (AtomicReference<IPSWorkflowService>) f.get(null);
   }
 
   // ---------- PSStateRolesContext.loadFromHibernate ----------
 
-  @Disabled("Requires Spring+H2 test infrastructure; see phase4-scope-survey.md")
   @Test
   void stateRoles_loadFromHibernate_argValidation() {
     assertThrows(
@@ -80,7 +104,6 @@ public class PSLoadFromHibernateTest {
         IllegalArgumentException.class, () -> PSStateRolesContext.loadFromHibernate(7, 0, 1));
   }
 
-  @Disabled("Requires Spring+H2 test infrastructure; see phase4-scope-survey.md")
   @Test
   void stateRoles_loadFromHibernate_emptyRowsThrowsNotFound() {
     when(service.findStateRoles(7L, 11L, 1)).thenReturn(new ArrayList<>());
@@ -89,7 +112,6 @@ public class PSLoadFromHibernateTest {
         PSEntryNotFoundException.class, () -> PSStateRolesContext.loadFromHibernate(7, 11, 1));
   }
 
-  @Disabled("Requires Spring+H2 test infrastructure; see phase4-scope-survey.md")
   @Test
   void stateRoles_loadFromHibernate_classifiesRolesByAdhocType() throws Exception {
     long wfId = 7L, stId = 11L;
@@ -101,14 +123,14 @@ public class PSLoadFromHibernateTest {
     PSAssignedRole adhocAnon =
         mockRole(103L, PSAdhocTypeEnum.ANONYMOUS, PSAssignmentTypeEnum.ASSIGNEE, "Anon");
 
+    PSWorkflowRole readerRole = mockWorkflowRole(101L, "Reader");
+    PSWorkflowRole authorRole = mockWorkflowRole(102L, "Author");
+    PSWorkflowRole anonRole = mockWorkflowRole(103L, "Anon");
+
     when(service.findStateRoles(wfId, stId, 1))
         .thenReturn(List.of(nonAdhoc, adhocNormal, adhocAnon));
     when(service.findWorkflowRoles(eq(wfId), anySet()))
-        .thenReturn(
-            List.of(
-                mockWorkflowRole(101L, "Reader"),
-                mockWorkflowRole(102L, "Author"),
-                mockWorkflowRole(103L, "Anon")));
+        .thenReturn(List.of(readerRole, authorRole, anonRole));
 
     PSStateRolesContext ctx = PSStateRolesContext.loadFromHibernate(7, 11, 1);
 
@@ -140,7 +162,6 @@ public class PSLoadFromHibernateTest {
     assertEquals("Anon", nameMap.get(103));
   }
 
-  @Disabled("Requires Spring+H2 test infrastructure; see phase4-scope-survey.md")
   @Test
   void stateRoles_loadFromHibernate_missingRoleNameThrowsRoleException() {
     long wfId = 7L, stId = 11L;
@@ -155,14 +176,12 @@ public class PSLoadFromHibernateTest {
 
   // ---------- PSContentAdhocUsersContext.loadFromHibernate ----------
 
-  @Disabled("Requires Spring+H2 test infrastructure; see phase4-scope-survey.md")
   @Test
   void adhocUsers_loadFromHibernate_argValidation() {
     assertThrows(
         IllegalArgumentException.class, () -> PSContentAdhocUsersContext.loadFromHibernate(0));
   }
 
-  @Disabled("Requires Spring+H2 test infrastructure; see phase4-scope-survey.md")
   @Test
   void adhocUsers_loadFromHibernate_emptyRowsEmptyContext() {
     when(systemService.findContentAdhocUsers(1042)).thenReturn(new ArrayList<>());
@@ -176,7 +195,6 @@ public class PSLoadFromHibernateTest {
     assertEquals(0, ctx.getContentAdhocAnonymousUserCount());
   }
 
-  @Disabled("Requires Spring+H2 test infrastructure; see phase4-scope-survey.md")
   @Test
   void adhocUsers_loadFromHibernate_classifiesRowsByAdhocType() {
     PSContentAdhocUser adhocNormal = mockAdhocRow(1042, "Alice", 201L, PSAdhocTypeEnum.ENABLED);
@@ -197,7 +215,6 @@ public class PSLoadFromHibernateTest {
     assertTrue(ctx.getAdhocAnonymousRoleIDs().contains(202));
   }
 
-  @Disabled("Requires Spring+H2 test infrastructure; see phase4-scope-survey.md")
   @Test
   void adhocUsers_loadFromHibernate_emptyUserNameThrows() {
     PSContentAdhocUser bad = mock(PSContentAdhocUser.class);

@@ -18,12 +18,23 @@ package com.percussion.workflow;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
 import com.percussion.server.IPSRequestContext;
+import com.percussion.services.workflow.IPSWorkflowService;
+import com.percussion.services.workflow.PSWorkflowServiceLocator;
+import com.percussion.system.utils.PSCms;
+import java.lang.reflect.Field;
 import java.sql.Connection;
 import java.sql.SQLException;
-import org.junit.jupiter.api.Disabled;
+import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 /**
  * Behavioural tests for the #1561 Phase 4d-1c migration in {@link PSExitAddPossibleTransitionsEx}.
@@ -34,16 +45,11 @@ import org.junit.jupiter.api.Test;
  *
  * <p>The migrated paths are reachable through the public legacy {@code
  * PSExitAddPossibleTransitionsEx.getAssignmentType(Connection)} overload (preserved for binary
- * compatibility — see {@code modules/extensions-workflow/AGENTS.md} rule #6).
- *
- * <p><strong>Disabled</strong> because loading {@code PSStateRolesContext} (and {@code
- * PSContentStatusContext}) triggers its legacy raw-JDBC read constructor; both require a live DB
- * connection and therefore fail with {@code ExceptionInInitializerError} outside a Spring context.
- * The recommendation is a Spring+H2 integration test that boots a real {@code EntityManager}; that
- * infrastructure is tracked in the Phase 4 scope survey (Phase 4d-1d) and is out of scope for this
- * PR. The same pattern is followed by {@code PSLoadFromHibernateTest} in this module.
+ * compatibility — see {@code modules/extensions-workflow/AGENTS.md} rule #6). These tests are
+ * hermetic: the workflow service locator is backed by a Mockito mock and the folder-permission
+ * check ({@link PSCms#canReadInFolders(int)}) is statically mocked per test, so no live database or
+ * Spring context is required.
  */
-@Disabled("Requires Spring+H2 test infrastructure; see phase4-scope-survey.md")
 public class PSExitAddPossibleTransitionsExTest {
 
   private static final int WORKFLOW_ID = 7;
@@ -51,6 +57,28 @@ public class PSExitAddPossibleTransitionsExTest {
   private static final int STATE_ID = 5;
   private static final String USER_NAME = "alice";
   private static final String ROLE_NAMES = "Editor,Admin";
+
+  private IPSWorkflowService workflowService;
+  private IPSWorkflowService savedWorkflowService;
+
+  @BeforeEach
+  void setUp() throws Exception {
+    workflowService = mock(IPSWorkflowService.class);
+    savedWorkflowService = workflowServiceRef().get();
+    workflowServiceRef().set(workflowService);
+  }
+
+  @AfterEach
+  void tearDown() throws Exception {
+    workflowServiceRef().set(savedWorkflowService);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static AtomicReference<IPSWorkflowService> workflowServiceRef() throws Exception {
+    Field f = PSWorkflowServiceLocator.class.getDeclaredField("workflowService");
+    f.setAccessible(true);
+    return (AtomicReference<IPSWorkflowService>) f.get(null);
+  }
 
   /**
    * Argument-validation guard: the legacy public {@code getAssignmentType(int, int, Connection,
@@ -78,87 +106,83 @@ public class PSExitAddPossibleTransitionsExTest {
   }
 
   /**
-   * Argument-validation guards that the legacy public overload fires in this order: {@code
-   * connection -> userName -> roleNameList -> req}. With a {@code null} connection only the first
-   * guard is reachable; the userName / roleNameList guards require a non-null connection (so the
-   * method can advance past the first guard), which requires Spring+H2 infrastructure that this
-   * test class is gated on. The {@code assertThrows} calls below therefore document intent and pin
-   * the {@code connection} guard — the {@code userName} / {@code roleNameList} subtests below are
-   * commented placeholders awaiting Spring+H2 infra. The pre-Phase-4d-1c ordering is preserved
-   * verbatim.
+   * Argument-validation guards fire in the documented order: {@code connection -> userName ->
+   * roleNameList -> req}. Each guard is reachable because it runs before any database access.
    */
   @Test
   void legacyGetAssignmentType_guardOrdering() throws SQLException {
-    IPSRequestContext request = null; // never reached with null connection
-    Connection connection = null; // intentional — only the connection guard is reachable
+    Connection connection = mock(Connection.class);
+    IPSRequestContext request = mock(IPSRequestContext.class);
 
-    // 1) connection guard: null connection rejects first.
     IllegalArgumentException exConn =
         assertThrows(
             IllegalArgumentException.class,
             () ->
                 PSExitAddPossibleTransitionsEx.getAssignmentType(
-                    WORKFLOW_ID, CONTENT_ID, connection, STATE_ID, USER_NAME, ROLE_NAMES, request));
+                    WORKFLOW_ID, CONTENT_ID, null, STATE_ID, USER_NAME, ROLE_NAMES, request));
     assertEquals("connection may not be null", exConn.getMessage());
 
-    // 2) userName guard: would fire second IF connection were non-null. Documented intent only;
-    //    pinned behaviour awaits a Spring+H2 test that can supply a live connection.
-    //    Once infra lands, replace `connection` with a Mockito Connection mock and uncomment.
-    // assertThrows(IllegalArgumentException.class,
-    //     () -> PSExitAddPossibleTransitionsEx.getAssignmentType(
-    //         WORKFLOW_ID, CONTENT_ID, mockConnection, STATE_ID, "  ", ROLE_NAMES, request));
-
-    // 3) roleNameList guard: would fire third IF connection were non-null. Documented intent only.
-    // assertThrows(IllegalArgumentException.class,
-    //     () -> PSExitAddPossibleTransitionsEx.getAssignmentType(
-    //         WORKFLOW_ID, CONTENT_ID, mockConnection, STATE_ID, USER_NAME, null, request));
-  }
-
-  /**
-   * Placeholder for the post-migration contract pin:
-   *
-   * <pre>
-   * when the Hibernate factory throws {@link PSEntryNotFoundException},
-   * the legacy public overload must catch it and return the legacy default
-   * {@link PSWorkFlowUtils#ASSIGNMENT_TYPE_NOT_IN_WORKFLOW}.
-   * </pre>
-   *
-   * This matches the pre-migration behaviour where the raw-JDBC {@code new PSStateRolesContext(...,
-   * connection, stateid, ...)} constructor threw {@code PSEntryNotFoundException} when no rows
-   * matched.
-   *
-   * <p>The test body cannot exercise the {@link PSEntryNotFoundException} path until Spring+H2 test
-   * infrastructure lands in this module (tracked in {@code
-   * docs/ai-generated/migrations/workflow-orm/00-inventory.md} §7); with {@code connection == null}
-   * the first guard in {@code getAssignmentType} ("connection may not be null") fires before the
-   * factory is reached, so the only reachable assertion is the connection guard itself — which
-   * {@link #legacyGetAssignmentType_guardOrdering()} already covers. The body below documents the
-   * contract; the actual future pin lives in the commented block. Rename or merge once Spring+H2
-   * infra lands and the body can exercise the real path.
-   */
-  @Test
-  void legacyGetAssignmentType_contractPlaceholder_returnsDefaultOnEntryNotFound()
-      throws SQLException {
-    IPSRequestContext request = null;
-    Connection connection = null;
-
-    // With connection == null, the first guard ("connection may not be null") fires before any
-    // static-initializer work on PSStateRolesContext happens. The @Disabled class-level annotation
-    // skips the body until a Spring+H2 test harness can supply a live connection; once that lands,
-    // uncomment and pin the factory's PSEntryNotFoundException -> ASSIGNMENT_TYPE_NOT_IN_WORKFLOW
-    // contract. The shape below documents the contract.
-    IllegalArgumentException ex =
+    IllegalArgumentException exUser =
         assertThrows(
             IllegalArgumentException.class,
             () ->
                 PSExitAddPossibleTransitionsEx.getAssignmentType(
-                    WORKFLOW_ID, CONTENT_ID, connection, STATE_ID, USER_NAME, ROLE_NAMES, request));
-    assertEquals("connection may not be null", ex.getMessage());
+                    WORKFLOW_ID, CONTENT_ID, connection, STATE_ID, "  ", ROLE_NAMES, request));
+    assertEquals("userName may not be null", exUser.getMessage());
 
-    // Future contract pin (commented until Spring+H2 infra lands):
-    // assertEquals(
-    //     PSWorkFlowUtils.ASSIGNMENT_TYPE_NOT_IN_WORKFLOW,
-    //     PSExitAddPossibleTransitionsEx.getAssignmentType(
-    //         WORKFLOW_ID, CONTENT_ID, mockConnection, STATE_ID, USER_NAME, ROLE_NAMES, request));
+    IllegalArgumentException exRoles =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                PSExitAddPossibleTransitionsEx.getAssignmentType(
+                    WORKFLOW_ID, CONTENT_ID, connection, STATE_ID, USER_NAME, null, request));
+    assertEquals("roleNameList may not be null", exRoles.getMessage());
+
+    IllegalArgumentException exReq =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                PSExitAddPossibleTransitionsEx.getAssignmentType(
+                    WORKFLOW_ID, CONTENT_ID, connection, STATE_ID, USER_NAME, ROLE_NAMES, null));
+    assertEquals("req may not be null", exReq.getMessage());
+  }
+
+  /**
+   * A non-positive target state short-circuits before folder/role lookup and reports the legacy
+   * "not in workflow" default (used by check-in/check-out when no target state is applied).
+   */
+  @Test
+  void legacyGetAssignmentType_nonPositiveStateReturnsNotInWorkflow() throws SQLException {
+    Connection connection = mock(Connection.class);
+    IPSRequestContext request = mock(IPSRequestContext.class);
+
+    int assignmentType =
+        PSExitAddPossibleTransitionsEx.getAssignmentType(
+            WORKFLOW_ID, CONTENT_ID, connection, 0, USER_NAME, ROLE_NAMES, request);
+
+    assertEquals(PSWorkFlowUtils.ASSIGNMENT_TYPE_NOT_IN_WORKFLOW, assignmentType);
+  }
+
+  /**
+   * When no {@code STATEROLES} row matches, the legacy overload catches {@link
+   * PSEntryNotFoundException} from the Hibernate factory and returns the legacy default {@link
+   * PSWorkFlowUtils#ASSIGNMENT_TYPE_NOT_IN_WORKFLOW} rather than propagating the exception.
+   */
+  @Test
+  void legacyGetAssignmentType_returnsDefaultWhenStateRolesNotFound() throws SQLException {
+    Connection connection = mock(Connection.class);
+    IPSRequestContext request = mock(IPSRequestContext.class);
+    when(workflowService.findStateRoles(WORKFLOW_ID, STATE_ID, PSWorkFlowUtils.ASSIGNMENT_TYPE_NONE))
+        .thenReturn(new ArrayList<>());
+
+    int assignmentType;
+    try (MockedStatic<PSCms> cms = mockStatic(PSCms.class)) {
+      cms.when(() -> PSCms.canReadInFolders(CONTENT_ID)).thenReturn(true);
+      assignmentType =
+          PSExitAddPossibleTransitionsEx.getAssignmentType(
+              WORKFLOW_ID, CONTENT_ID, connection, STATE_ID, USER_NAME, ROLE_NAMES, request);
+    }
+
+    assertEquals(PSWorkFlowUtils.ASSIGNMENT_TYPE_NOT_IN_WORKFLOW, assignmentType);
   }
 }
