@@ -1267,6 +1267,79 @@ class SsoSamlLoginServiceTest {
   }
 
   @Test
+  void linkedOpaquePersistentNameIdResolvesToLinkedUser() throws Exception {
+    // #9354: persistent NameIDs are opaque (Core §8.3.7) and commonly contain '=' padding
+    // or '/' (e.g. base64). The bounded opaque subject must survive extractNameId and
+    // resolve through the explicit account link to its CMS user — with JIT off, so only
+    // the link (never the opaque NameID as a user name) can sign this user in.
+    String opaqueSubject = "YWxp/Y2U=";
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    links.link(PROVIDER, "SAML", opaqueSubject, "alice");
+    configure(false, List.of(new ClaimRoleMapping("groups", null, "Editor")));
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Viewer")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = opaqueSubject;
+    spec.nameIdFormat = SsoIdpConfig.NAMEID_FORMAT_PERSISTENT;
+
+    PSSsoSamlLoginResult result = complete(sign(spec));
+
+    assertEquals("alice", result.userName());
+    assertEquals(opaqueSubject, result.subject());
+    assertEquals(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT, result.nameIdFormat());
+    assertEquals(List.of("Viewer", "Editor"), result.roles());
+  }
+
+  @Test
+  void unlinkedOpaquePersistentNameIdIsRejectedWithoutJitProvisioning() throws Exception {
+    // #9354: with no account link, an opaque persistent subject is not a usable CMS user
+    // name, so sign-in fails cleanly with INVALID_NAME_ID even when JIT provisioning is on
+    // — no account may be provisioned under the opaque identifier.
+    String opaqueSubject = "YWxpY2U=";
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = opaqueSubject;
+    spec.nameIdFormat = SsoIdpConfig.NAMEID_FORMAT_PERSISTENT;
+
+    assertEquals(ErrorCode.INVALID_NAME_ID, rejection(sign(spec)));
+    assertEquals(0, directory.setRolesCalls);
+    assertTrue(directory.rolesForUser(opaqueSubject).isEmpty());
+  }
+
+  @Test
+  void linkingHandshakeResolvesOpaquePersistentSubjectToLinkingUser() throws Exception {
+    // #9354: profile linking is how an opaque persistent subject first becomes linked —
+    // the pending state carries the already-authenticated CMS user, so the validated
+    // opaque subject resolves to that user (recorded as the link by the sign-in mapping)
+    // instead of being rejected as an unusable NameID. JIT is off for the plain-login
+    // path, proving the linking pending state — not provisioning — admits this sign-in.
+    String opaqueSubject = "YWxpY2U=";
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    configure(false, List.of(new ClaimRoleMapping("groups", null, "Editor")));
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Viewer")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = opaqueSubject;
+    spec.nameIdFormat = SsoIdpConfig.NAMEID_FORMAT_PERSISTENT;
+    PSSsoSamlLoginState linkingPending =
+        new PSSsoSamlLoginState(
+            PROVIDER, REQUEST_ID, RELAY_STATE, "/cm/app/", "en-us", NOW.toEpochMilli(), "alice");
+
+    PSSsoSamlLoginResult result =
+        service.completeLogin(PROVIDER, sign(spec).base64, linkingPending, BASE_URL);
+
+    assertEquals("alice", result.userName());
+    assertEquals(opaqueSubject, result.subject());
+    assertEquals(List.of("Viewer", "Editor"), result.roles());
+    assertEquals("alice", links.resolveLinkedUserName(PROVIDER, opaqueSubject).orElseThrow());
+  }
+
+  @Test
   void nameIdSignInAutoLinksSubjectToResolvedUser() throws Exception {
     // #8981: NameID is the authenticated subject (email attributes never select a user),
     // so a successful subject sign-in records the link.

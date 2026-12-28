@@ -153,10 +153,15 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    * remaining standard formats are deliberately excluded until the needed handling exists —
    * accepting them would save a configuration whose conforming sign-ins are guaranteed to
    * fail: {@code encrypted} requires {@code EncryptedID} decryption (only
-   * {@code EncryptedAssertion} decryption exists in {@code SsoSamlLoginService}), while
-   * {@code WindowsDomainQualifiedName} ({@code DOMAIN&#92;user}), {@code X509SubjectName} (DN
-   * values containing {@code ,}, {@code =}, and spaces), and {@code kerberos}
-   * ({@code name/instance@REALM}) values all fail the parser's {@code USER_NAME} pattern.
+   * {@code EncryptedAssertion} decryption exists in {@code SsoSamlLoginService}).
+   * {@code persistent} NameIDs are opaque (Core §8.3.7 — commonly {@code =} padding or
+   * {@code /}): the parser preserves the bounded opaque subject through account-link
+   * resolution and validates only the effective CMS user name (#9354 round 4), so a linked
+   * opaque subject signs in as its linked user and an unlinked opaque subject is rejected
+   * cleanly instead of being JIT-provisioned under the opaque value. The remaining
+   * formats ({@code WindowsDomainQualifiedName}, {@code X509SubjectName}, {@code kerberos})
+   * stay excluded until their format-specific subject semantics (canonicalization and
+   * escaping) are defined.
    * {@code transient} parses, but its identifiers are ephemeral per login (Core §8.3.4) while
    * sign-in uses the NameID itself as the CMS username/account-link key
    * ({@code SsoSamlLoginService.completeLogin}), so an honoring IdP would break returning
@@ -2202,6 +2207,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    * here rather than saved into a guaranteed-failing sign-in configuration, as is {@code
    * transient} (#9354 round 3): its ephemeral per-login identifiers cannot identify a
    * returning user because sign-in uses the NameID itself as the CMS username/link key.
+   * {@code persistent} is accepted: its opaque values are preserved (bounded) through
+   * account-link resolution at sign-in and the effective CMS user name is validated
+   * separately (#9354 round 4).
    */
   private static String cleanNameIdFormat(String value) {
     String cleaned = cleanText(value, "nameIdFormat", MAX_TEXT_LENGTH, null);

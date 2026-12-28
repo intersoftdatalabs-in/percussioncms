@@ -466,8 +466,9 @@ class SsoIdpConfigAdaptorTest {
   @Test
   void samlNameIdFormatAllowlistAcceptsOnlyConsumableFormats() {
     // Consumable standard URNs pinned literally (#9354): the stable formats the assertion
-    // parser can consume (direct NameID values matching its USER_NAME pattern), matching
-    // the admin UI options.
+    // parser can consume, matching the admin UI options. Persistent values may be opaque
+    // (unlinked opaque subjects are rejected at sign-in; linked ones resolve through
+    // account linking — see SsoSamlLoginServiceTest round-4 tests).
     String[] consumable = {
       "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified",
       "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
@@ -498,8 +499,10 @@ class SsoIdpConfigAdaptorTest {
     // Standard-but-unconsumable formats must be rejected on save (#9354 round 2): a
     // conforming IdP response for encrypted carries EncryptedID (only EncryptedAssertion
     // decryption exists), and kerberos (name/instance@REALM), X509SubjectName (DN values),
-    // and WindowsDomainQualifiedName (DOMAIN-backslash-user) values fail the parser's USER_NAME
-    // pattern — saving them would guarantee sign-in failure. Their URNs stay pinned here
+    // and WindowsDomainQualifiedName (DOMAIN-backslash-user) remain excluded until their
+    // format-specific subject semantics are defined (round 4: bounded opaque subjects now
+    // survive to account-link resolution generally, so exclusion is deliberate scope, not
+    // a parser USER_NAME limitation). Their URNs stay pinned here
     // so the constants in SsoIdpConfig keep the correct standard spellings: encrypted/
     // kerberos/transient are SAML 2.0 formats, X509/Windows keep SAML 1.1 URNs with X/W casing.
     String[] unsupportedStandard = {

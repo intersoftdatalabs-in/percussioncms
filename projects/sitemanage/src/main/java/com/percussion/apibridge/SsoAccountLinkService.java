@@ -68,7 +68,8 @@ public class SsoAccountLinkService implements IPSSsoAccountLinkService {
 
   private static final Pattern PROVIDER_ID = Pattern.compile("[A-Za-z][A-Za-z0-9_.-]{0,63}");
   private static final Pattern USER_NAME = Pattern.compile("[A-Za-z0-9._@+|~-]{1,128}");
-  private static final int MAX_SUBJECT_LENGTH = 512;
+  /** Shared subject bound: the SAML login service preserves NameID subjects up to this length (#9354). */
+  static final int MAX_SUBJECT_LENGTH = 512;
 
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 

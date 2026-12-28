@@ -143,6 +143,16 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   private static final Pattern REQUEST_ID = Pattern.compile("_[A-Za-z0-9_-]{20,64}");
   private static final Pattern RELAY_STATE = Pattern.compile("[A-Za-z0-9_-]{32,64}");
   private static final Pattern USER_NAME = Pattern.compile("[A-Za-z0-9._@+|~-]{1,128}");
+
+  /**
+   * Upper bound for a preserved NameID subject (#9354): persistent NameIDs are opaque
+   * (SAML Core §8.3.7) and commonly contain characters such as {@code =} or {@code /}, so the
+   * raw subject is bounded here and carried through account-link resolution instead of being
+   * forced through the CMS {@link #USER_NAME} pattern; only the effective CMS user name is
+   * validated against that pattern. The bound matches the account-link store's subject limit
+   * ({@code SsoAccountLinkService.MAX_SUBJECT_LENGTH}), so every linkable subject survives.
+   */
+  private static final int MAX_NAME_ID_LENGTH = SsoAccountLinkService.MAX_SUBJECT_LENGTH;
   private static final Pattern EMAIL =
       Pattern.compile("[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}");
   private static final Pattern LOCALE_TAG =
@@ -410,6 +420,23 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     validateIssuer(response, assertion, cfg.getEntityId());
     NameIdExtraction nameIdExtraction = extractNameId(assertion);
     String userName = nameIdExtraction.nameId();
+    // Explicit account link wins (#8981, #9354): a linked (opaque) NameID resolves to its CMS
+    // user even when the NameID itself is not a CMS user name, and a profile-linking handshake
+    // (pending state carries the already-authenticated CMS user) resolves to that user so the
+    // validated subject can be linked to it. Only the effective CMS user name must match the
+    // USER_NAME pattern; an unlinked opaque subject is rejected cleanly here — before replay
+    // recording and before any JIT provisioning could create an account named by an opaque
+    // identifier. Email attributes never select a user.
+    String linkedUserName = resolveLinkedUserName(cfg, userName);
+    String effectiveUserName =
+        linkedUserName != null
+            ? linkedUserName
+            : StringUtils.isNotBlank(pendingState.linkingUserName())
+                ? pendingState.linkingUserName().trim()
+                : userName;
+    if (!USER_NAME.matcher(effectiveUserName).matches()) {
+      throw new PSSsoSamlException(ErrorCode.INVALID_NAME_ID, "SAML NameID is not usable");
+    }
     long assertionExpiryMs =
         validateSubjectConfirmations(assertion, endpoints, pendingState, now);
     long conditionsExpiryMs = validateConditions(assertion, endpoints, now);
@@ -425,10 +452,6 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
 
     Map<String, List<String>> attributes = extractAttributes(assertion);
     String sessionIndex = extractSessionIndex(assertion);
-    // Explicit account link wins (#8981): a linked NameID resolves to its CMS user even
-    // when the NameID itself is not a CMS user name. Email attributes never select a user.
-    String linkedUserName = resolveLinkedUserName(cfg, userName);
-    String effectiveUserName = linkedUserName != null ? linkedUserName : userName;
     return mapIdentity(
         cfg, effectiveUserName, attributes, userName, sessionIndex, nameIdExtraction.nameIdFormat());
   }
@@ -1125,7 +1148,13 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       throw new PSSsoSamlException(ErrorCode.INVALID_NAME_ID, "SAML NameID is missing");
     }
     String nameId = textOf(nameIds.get(0));
-    if (!USER_NAME.matcher(nameId).matches()) {
+    // Preserve the bounded opaque subject (#9354): persistent NameIDs (§8.3.7) commonly
+    // contain '=' or '/' (e.g. base64 padding) and must survive to account-link resolution
+    // in completeLogin, which validates the effective CMS user name separately. Only a
+    // blank, overlong, or control-character-bearing subject is unusable at this stage.
+    if (StringUtils.isBlank(nameId)
+        || nameId.length() > MAX_NAME_ID_LENGTH
+        || nameId.chars().anyMatch(c -> c < 0x20 || c == 0x7F)) {
       throw new PSSsoSamlException(ErrorCode.INVALID_NAME_ID, "SAML NameID is not usable");
     }
     String nameIdFormat = StringUtils.trimToNull(nameIds.get(0).getAttribute("Format"));

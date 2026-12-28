@@ -691,7 +691,13 @@ sign-in request and its verification. **NameID Format** emits the chosen standar
 nameid-format URN as the `NameIDPolicy` `Format` in the AuthnRequest and as the SP metadata
 `NameIDFormat` (blank keeps the historical `unspecified` format). Supported values are
 `unspecified`, `persistent`, and `emailAddress` — the stable formats the assertion parser
-can consume. `transient` is rejected on save: transient identifiers are ephemeral per
+can consume. `persistent` values are opaque identifiers (they commonly contain characters
+such as `=` padding or `/`): sign-in carries the bounded opaque subject through account
+linking and validates the resulting CMS user name separately, so a linked opaque subject
+signs in as its linked CMS account (link it first from **Profile → Security → Linked identity
+providers**), while an unlinked opaque subject is rejected at sign-in and is never
+just-in-time provisioned as a CMS account under the opaque value. `transient` is rejected
+on save: transient identifiers are ephemeral per
 login, but sign-in uses the NameID itself as the CMS username/account-link key, so an IdP
 honoring `transient` would break returning users (sign-in denied with just-in-time
 provisioning off, or a freshly provisioned account per login with it on) until account

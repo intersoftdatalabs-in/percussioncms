@@ -76,7 +76,13 @@ public class SsoIdpConfig {
   public static final String NAMEID_FORMAT_TRANSIENT =
       "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
 
-  /** SAML NameID format: persistent (#9317). */
+  /**
+   * SAML NameID format: persistent (#9317). Persistent values are opaque (§8.3.7) and may
+   * contain characters such as {@code =} or {@code /}; sign-in preserves the bounded opaque
+   * subject through account-link resolution and validates the effective CMS user name
+   * separately, so linked opaque subjects sign in as their linked user while unlinked
+   * opaque subjects are rejected (#9354 round 4).
+   */
   public static final String NAMEID_FORMAT_PERSISTENT =
       "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent";
 
@@ -879,7 +885,9 @@ public class SsoIdpConfig {
       description =
           "SAML NameID format requested in the AuthnRequest and advertised in SP metadata."
               + " Supported values are the unspecified, persistent, and emailAddress"
-              + " nameid-format URNs — the stable formats the assertion parser can consume;"
+              + " nameid-format URNs — the stable formats the assertion parser can consume"
+              + " (persistent values are opaque: linked subjects resolve through account"
+              + " linking and unlinked opaque subjects are rejected at sign-in);"
               + " transient is rejected on save because its ephemeral per-login identifiers"
               + " cannot identify a returning user (the NameID is used as the CMS"
               + " username/account-link key), and other standard formats (encrypted,"
