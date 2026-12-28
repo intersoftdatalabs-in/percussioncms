@@ -284,10 +284,16 @@ public class PSXStreamObjectStream<T> extends PSObjectStream<T> {
             "java.time.**"
         });
 
-        // Allow CGLIB proxies if present
+        // Allow CGLIB proxies only if cglib is actually on the classpath.
+        // CGLIBProxyTypePermission's constructor succeeds without cglib, but its
+        // allows() check loads net.sf.cglib.proxy.Proxy and fails with
+        // NoClassDefFoundError on every deserialization when cglib is absent
+        // (standalone perc-system tests, #9324), so probe for the class first.
         try {
+            Class.forName(
+                "net.sf.cglib.proxy.Proxy", false, PSXStreamObjectStream.class.getClassLoader());
             xstream.addPermission(new CGLIBProxyTypePermission());
-        } catch (NoClassDefFoundError e) {
+        } catch (Throwable e) {
             ms_log.debug("CGLIB not available, skipping proxy permission");
         }
 

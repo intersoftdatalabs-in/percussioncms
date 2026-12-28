@@ -31,10 +31,8 @@ import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
-@Disabled("Temporarily disabled — failing in perc-system test run")
 public class PSXStreamObjectStreamTest {
 
   private static final int SIZE = 10 * 10 * 10 * 10 * 10;
@@ -43,6 +41,8 @@ public class PSXStreamObjectStreamTest {
   public void testWriteObjects() throws Exception {
     PSXStreamObjectStream<IPSPubItemStatus> pubItems =
         new PSXStreamObjectStream<IPSPubItemStatus>();
+    // Secure-by-default XStream permissions deny application types until opted in.
+    pubItems.allowTypes(PSPubItem.class);
     List<IPSPubItemStatus> items = new ArrayList<IPSPubItemStatus>();
     PSPubItem a = new PSPubItem();
     a.contentId = 10;
@@ -66,6 +66,8 @@ public class PSXStreamObjectStreamTest {
   public void testMassiveWriteObjects() throws Exception {
     final PSXStreamObjectStream<IPSPubItemStatus> pubItems =
         new PSXStreamObjectStream<IPSPubItemStatus>();
+    // Secure-by-default XStream permissions deny application types until opted in.
+    pubItems.allowTypes(PSPubItem.class);
 
     pubItems.writeObjects(
         new AbstractIterator<IPSPubItemStatus>() {
