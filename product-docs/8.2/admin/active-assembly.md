@@ -1,7 +1,7 @@
 ---
 id: admin-active-assembly
 title: Active Assembly
-description: React Active Assembly — preview-first page assembly with Content/Layout/Style modes over one editing session, in-canvas slot selection, drag-and-drop reordering, inline field editing (including image alt text and choice fields), page metadata/SEO chrome, workflow transitions, item lifecycle actions (rename, move, copy, new copy, promotable version, recycle), scheduled transitions, autosave draft recovery, RichTextToolbar, preview-only mode, embedded Assembly Compare, Publish Now, Stage, Remove from staging, Take down, and Publishing history
+description: React Active Assembly — preview-first page assembly with Content/Layout/Style modes over one editing session, in-canvas slot selection, drag-and-drop reordering, inline field editing (including image alt text and choice fields), page metadata/SEO chrome, workflow transitions, item lifecycle actions (rename, move, copy, new copy, promotable version, recycle), scheduled transitions, revision restore/promote and force check-in, autosave draft recovery, RichTextToolbar, preview-only mode, embedded Assembly Compare, Publish Now, Stage, Remove from staging, Take down, and Publishing history
 version: "8.2"
 order: 43
 tags: [admin, active assembly, assembling, slots, ui, preview]
@@ -590,6 +590,49 @@ while a field or override save is in flight or an item-level publish action
 is already running, and a refresh after switching to another item clears
 in-flight completion/error notices and closes the history dialog.
 
+## Revision history, restore, and force check-in
+
+The visual editor also carries the same revision and lock actions the
+[Content Editor](id:admin-content-editor) offers, so authors and admins do
+not have to leave the canvas for them:
+
+- **Show revisions** (edit sessions only; hidden while **Preview only** is
+  on) opens the restore panel, which lists the item's revisions from
+  `GET /services/itemmanagement/item/revisions/{id}` only when opened. Pick
+  a revision and choose **Restore prior revision**: the in-app confirm
+  names the revision and warns that unsaved edits will be lost (**Cancel**
+  sends nothing), then the chosen revision is promoted as the current
+  version (`GET
+  /services/itemmanagement/item/restoreRevision/{revision-guid}`) and the
+  editor refreshes fields, preview, workflow state, and page
+  Layout/Style overrides from the restored item. Success announces
+  **Prior revision restored.** and closes the panel. History stays
+  append-only — a restore writes a new head revision, it never rewrites
+  the past. An item with nothing to restore shows **No prior revisions
+  are available to restore.**; a load failure shows **Could not load the
+  revisions for this item.**; HTTP **403** / **404** and other failures
+  stay on the panel (**You are not allowed to restore a revision of
+  this item.**) and never claim success. The same panel also carries the
+  Content Editor's **Promote revision** form, which promotes the selected
+  revision through the same restore endpoint behind the same confirm and
+  refreshes the editor on success.
+- **Force Check-in** appears next to **Check In** only while another user
+  holds the checkout. The in-app confirm names the lock owner and warns
+  that other users will lose their checkout (**Cancel** sends nothing),
+  then the lock is released through `GET
+  /services/itemmanagement/workflow/forceCheckIn/{id}` and **Checked in**
+  is announced; the button then disappears until the item is checked out
+  again. HTTP **403** (**You are not allowed to force check-in this
+  item.**), **404**, and **409** (the item is no longer checked out) stay
+  on the host as failures. Force check-in only releases the lock — it
+  does not save or discard unsaved drafts, which keep their normal
+  save/discard lifecycle.
+
+Restore, promote, and force check-in serialize with field saves,
+publishing actions, and item lifecycle writes on the same item, and
+switching to another item drops any in-flight completion so a late
+response can never refresh or announce success for the wrong item.
+
 ## Assembly Compare
 
 **Compare revisions** opens the assembly-aware side-by-side compare of
@@ -615,8 +658,9 @@ nothing to compare; a compare load failure shows **Could not compare
 these revisions**. This is distinct from the Explorer field compare: the
 data comes from `GET /services/assembly/revision-compare`, which returns
 the field diff, the per-revision slot contents, and each side's render
-URL (only same-origin assembler renders are framed). For field-level
-revision restore in the editor, see [Content Editor](id:admin-content-editor).
+URL (only same-origin assembler renders are framed). To make one of the
+compared revisions current instead of only inspecting it, use **Show
+revisions** above.
 
 ## Legacy bookmarks
 
