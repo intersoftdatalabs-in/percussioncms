@@ -2633,36 +2633,40 @@ final class ReadOnlyConfigDomains {
           attrValue(process, "type"));
       List<Element> defs = childElementsNamed(process, "PSXProcessDef");
       for (int d = 0; d < defs.size(); d++) {
-        Element def = defs.get(d);
-        String defBase = base + ".processDef." + d;
-        String defLabel = label + " definition " + d;
-        addRoutingValue(acc, defBase + ".os", defLabel + " operating system",
-            CATEGORY_DIAGNOSTICS, sourceFile, attrValue(def, "os"));
-        for (Element child : childElements(def)) {
-          String tag = localTag(child);
-          if ("executable".equals(tag)) {
-            addRoutingValue(acc, defBase + ".executable.value", defLabel + " executable",
-                CATEGORY_DIAGNOSTICS, sourceFile, attrValue(child, "value"));
-          } else if ("dir".equals(tag)) {
-            addRoutingValue(acc, defBase + ".dir.value", defLabel + " working directory",
-                CATEGORY_DIAGNOSTICS, sourceFile, attrValue(child, "value"));
-          }
-        }
-        List<Element> params = new ArrayList<>();
-        collectDescendantsNamed(def, "PSXParam", params);
-        for (int p = 0; p < params.size(); p++) {
-          Element param = params.get(p);
-          String paramBase = defBase + ".param." + p;
-          String paramName = attrValue(param, "name");
-          addRoutingValue(acc, paramBase + ".name", defLabel + " param " + p + " name",
-              CATEGORY_DIAGNOSTICS, sourceFile, paramName);
-          String paramValue = attrValue(param, "value");
-          if (paramValue != null) {
-            boolean forceSecret = paramName != null && looksSecretKey(paramName);
-            addOperationalXmlValue(acc, paramBase + ".value", defLabel + " param " + p + " value",
-                CATEGORY_DIAGNOSTICS, sourceFile, paramValue, forceSecret);
-          }
-        }
+        addProcessDef(
+            defs.get(d), base + ".processDef." + d, label + " definition " + d, sourceFile, acc);
+      }
+    }
+  }
+
+  /** Emit one {@code PSXProcessDef}: OS, executable/dir values, and parameters (#9399). */
+  private static void addProcessDef(
+      Element def, String defBase, String defLabel, String sourceFile, Accumulator acc) {
+    addRoutingValue(acc, defBase + ".os", defLabel + " operating system",
+        CATEGORY_DIAGNOSTICS, sourceFile, attrValue(def, "os"));
+    for (Element child : childElements(def)) {
+      String tag = localTag(child);
+      if ("executable".equals(tag)) {
+        addRoutingValue(acc, defBase + ".executable.value", defLabel + " executable",
+            CATEGORY_DIAGNOSTICS, sourceFile, attrValue(child, "value"));
+      } else if ("dir".equals(tag)) {
+        addRoutingValue(acc, defBase + ".dir.value", defLabel + " working directory",
+            CATEGORY_DIAGNOSTICS, sourceFile, attrValue(child, "value"));
+      }
+    }
+    List<Element> params = new ArrayList<>();
+    collectDescendantsNamed(def, "PSXParam", params);
+    for (int p = 0; p < params.size(); p++) {
+      Element param = params.get(p);
+      String paramBase = defBase + ".param." + p;
+      String paramName = attrValue(param, "name");
+      addRoutingValue(acc, paramBase + ".name", defLabel + " param " + p + " name",
+          CATEGORY_DIAGNOSTICS, sourceFile, paramName);
+      String paramValue = attrValue(param, "value");
+      if (paramValue != null) {
+        boolean forceSecret = paramName != null && looksSecretKey(paramName);
+        addOperationalXmlValue(acc, paramBase + ".value", defLabel + " param " + p + " value",
+            CATEGORY_DIAGNOSTICS, sourceFile, paramValue, forceSecret);
       }
     }
   }
