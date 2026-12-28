@@ -30,6 +30,10 @@
 						<testInclude>com/percussion/sitemanage/service/PSSitePublishServiceTest.java</testInclude>
 						<testInclude>com/percussion/pagemanagement/service/PSPageServiceTest.java</testInclude>
 						<testInclude>com/percussion/pathmanagement/web/service/PSDesignPathItemServiceTest.java</testInclude>
+						<testInclude>com/percussion/taxonomy/service/TaxonomyServiceTest.java</testInclude>
+						<testInclude>com/percussion/taxonomy/service/TaxonomyTestUtils.java</testInclude>
+						<testInclude>com/percussion/process/PSProcessTest.java</testInclude>
+						<testInclude>com/percussion/process/PSProcessDaemonTest.java</testInclude>
 					</testIncludes>
 				</configuration>
 			</plugin>
@@ -287,6 +291,12 @@
 		<dependency>
 			<groupId>com.percussion</groupId>
 			<artifactId>sitemanage</artifactId>
+			<version>${project.parent.version}</version>
+			<scope>provided</scope>
+		</dependency>
+		<dependency>
+			<groupId>com.percussion</groupId>
+			<artifactId>perc-taxonomy</artifactId>
 			<version>${project.parent.version}</version>
 			<scope>provided</scope>
 		</dependency>
