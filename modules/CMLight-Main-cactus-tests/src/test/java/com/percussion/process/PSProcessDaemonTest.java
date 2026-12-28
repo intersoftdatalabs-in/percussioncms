@@ -132,6 +132,9 @@ public class PSProcessDaemonTest {
     Properties props = new Properties();
     props.setProperty("pathRoot", pathRoot.getAbsolutePath());
     props.setProperty("procDefFilename", procDefFile.getAbsolutePath());
+    // The daemon binds all interfaces and speaks an unauthenticated protocol; restrict it to
+    // loopback clients so the test daemon can never be driven from another host.
+    props.setProperty("remoteIPFilter", "127.0.0.1");
 
     // PSProcessDaemon.scheduleShutdown() sets a JVM-static flag that is never cleared, so retry
     // with a fresh port only while no daemon has successfully started (and none was shut down).
