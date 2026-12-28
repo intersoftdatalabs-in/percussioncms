@@ -4920,22 +4920,26 @@ export function AssemblyHost({
     // would repaint the OLD revision. Fetch the new head's location
     // before the remount tick below.
     if (fieldsAdopted && isCurrent()) {
-      try {
-        const loc = await fetchPreview(Number(itemId), templateId);
-        if (!isCurrent()) {
-          return false;
-        }
-        const href = resolveAssemblerHref(loc.previewUrl);
-        if (href == null) {
-          refreshed = false;
-        } else {
-          setPreviewHref(href);
-        }
-      } catch {
-        if (!isCurrent()) {
-          return false;
-        }
+      if (templateId == null) {
         refreshed = false;
+      } else {
+        try {
+          const loc = await fetchPreview(Number(itemId), templateId);
+          if (!isCurrent()) {
+            return false;
+          }
+          const href = resolveAssemblerHref(loc.previewUrl);
+          if (href == null) {
+            refreshed = false;
+          } else {
+            setPreviewHref(href);
+          }
+        } catch {
+          if (!isCurrent()) {
+            return false;
+          }
+          refreshed = false;
+        }
       }
     }
     if (!refreshed) {
