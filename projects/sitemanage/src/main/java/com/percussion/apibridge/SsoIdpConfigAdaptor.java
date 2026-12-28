@@ -1849,7 +1849,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
     FetchAttempt attempt = fetchAndParseMetadata(target);
     if (attempt.parsed() == null) {
-      recordMetadataRefreshFailure(key, target, attempt.sanitizedError(), "manual");
+      recordMetadataRefreshFailure(key, target, attempt.sanitizedError(), "manual", false);
       if (attempt.parseFailure() != null) {
         throw attempt.parseFailure();
       }
@@ -1946,32 +1946,48 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    * <em>successful</em> timestamp are kept (so the provider stays due and the next tick retries),
    * the URL used is persisted when supplied, and a structured {@code SSO-2010} failure event is
    * emitted. A registry that cannot be strict-read (corrupt/unavailable) must never mask the
-   * caller's real error — persistence failures are logged and swallowed here.
+   * caller's real error — persistence failures are logged and swallowed here. The scheduled
+   * path passes {@code requireStoredUrlUnchanged} so a stale-URL failure cannot overwrite an
+   * administrator's mid-fetch repoint (mirroring the success-path guard in
+   * {@code applyParsedMetadata}); skipped failures are neither persisted nor audited.
    */
   private void recordMetadataRefreshFailure(
-      String key, String metadataUrl, String sanitizedError, String trigger) {
+      String key, String metadataUrl, String sanitizedError, String trigger,
+      boolean requireStoredUrlUnchanged) {
     String error = sanitizeMetadataRefreshError(sanitizedError);
+    boolean record = true;
     try {
       synchronized (registryLock) {
         Map<String, StoredIdp> registry = readRegistryStrict();
         StoredIdp existing = registry.get(key);
         if (existing != null && existing.type() == SsoProviderType.SAML) {
-          registry.put(
-              key,
-              existing.withMetadataRefresh(
-                  metadataUrl != null ? metadataUrl : existing.metadataUrl(),
-                  existing.metadataRefreshIntervalHours(),
-                  existing.metadataLastRefreshedAt(),
-                  error));
-          writeRegistry(registry);
+          if (requireStoredUrlUnchanged
+              && metadataUrl != null
+              && !metadataUrl.equals(StringUtils.trimToNull(existing.metadataUrl()))) {
+            log.debug(
+                "Scheduled SAML metadata refresh failure for provider {} not recorded: stored metadataUrl changed during fetch",
+                key);
+            record = false;
+          } else {
+            registry.put(
+                key,
+                existing.withMetadataRefresh(
+                    metadataUrl != null ? metadataUrl : existing.metadataUrl(),
+                    existing.metadataRefreshIntervalHours(),
+                    existing.metadataLastRefreshedAt(),
+                    error));
+            writeRegistry(registry);
+          }
         }
       }
     } catch (RuntimeException e) {
       log.warn(
           "Unable to record SAML metadata refresh failure for provider {}: {}", key, e.getMessage());
     }
-    auditSso(
-        SsoAuditErrorCodes.METADATA_REFRESH_FAILED, key, "trigger=" + trigger + " error=" + error);
+    if (record) {
+      auditSso(
+          SsoAuditErrorCodes.METADATA_REFRESH_FAILED, key, "trigger=" + trigger + " error=" + error);
+    }
   }
 
   /**
@@ -2064,7 +2080,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         log.debug("Scheduled SAML metadata refresh for provider {} interrupted; skipping record", key);
         return false;
       }
-      recordMetadataRefreshFailure(key, target, attempt.sanitizedError(), "scheduled");
+      recordMetadataRefreshFailure(key, target, attempt.sanitizedError(), "scheduled", true);
       return false;
     }
     synchronized (registryLock) {
@@ -2106,7 +2122,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
     if (outcome != null
         && outcome.requireStoredUrlUnchanged()
-        && !outcome.metadataUrl().equals(existing.metadataUrl())) {
+        && !outcome.metadataUrl().equals(StringUtils.trimToNull(existing.metadataUrl()))) {
       log.debug(
           "Scheduled SAML metadata refresh for provider {} skipped: stored metadataUrl changed during fetch",
           key);

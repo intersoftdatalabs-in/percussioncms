@@ -1,17 +1,17 @@
 # Pre-push local code review — issue #9364
 
-Erlang static gate (`mkd-code-review analyze --pack percussion --format markdown --gate advisory --git-base origin/main --machine-only`, sanitized):
+Erlang static gate (`mkd-code-review analyze --pack percussion --format markdown --gate advisory --git-base origin/main --machine-only`, run on the rebased tip after the agy fix below, sanitized via `scripts/sanitize-erlang-review.py`):
 
 ## Summary
 
-Machine analysis found **6** finding(s) (3 suppressed), **0** blocking bug(s). LLM skipped (machine_only_mode)
+Machine analysis found **3** finding(s) (2 suppressed), **0** blocking bug(s). LLM skipped (machine_only_mode)
 
 ## Scope
 
 - Base: origin/main
 - Head: HEAD
-- Files: 28 analyzed
-- In-diff: 0 finding(s); preexisting: 6
+- Files: 16 analyzed
+- In-diff: 0 finding(s); preexisting: 3
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -26,28 +26,9 @@ approve
 
 ## Issues
 
-### Issue 1 -- Severity: bug
+### Issue 1 -- Severity: suggestion
 
-- File: system/src/main/java/com/percussion/extension/PSExtensionHandler.java:583 (preexisting)
-- Rule: `paths.hardcoded_sep`
-- Tool: `paths.hardcoded_sep`
-- Pattern-id: paths.hardcoded-sep
-- Description: Possible non-portable path construction (line 583)
-- Suggestion: Use Path/PathBuf, path.join, File.separator, or pathSeparator — not literal / or \ joins.
-- Status: open
-
-### Issue 2 -- Severity: suggestion
-
-- File: projects/sitemanage/src/main/java/com/percussion/apibridge/ExtensionAdaptor.java:425 (preexisting)
-- Rule: `complexity.cognitive`
-- Tool: `arborist-metrics`
-- Description: Function `buildDef` cognitive=26 (max 20), cyclomatic=16 (max 20)
-- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
-- Status: open
-
-### Issue 3 -- Severity: suggestion
-
-- File: projects/sitemanage/src/main/java/com/percussion/apibridge/SsoIdpConfigAdaptor.java:3290 (preexisting)
+- File: projects/sitemanage/src/main/java/com/percussion/apibridge/SsoIdpConfigAdaptor.java:3306 (preexisting)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
 - Description: Function `writeRegistry` cognitive=24 (max 20), cyclomatic=16 (max 20)
@@ -56,32 +37,37 @@ approve
 
 > Tip: To suppress false positives, add `// mkd-code-review[<rule_id>] <reason>` (e.g. `// mkd-code-review[paths.hardcoded_sep] web url join`) or `// codeql[<rule_id>] <reason>` on or above the line, or add an entry in `.mkd-code-review.toml`.
 
-### Suppressed Findings (3)
+### Suppressed Findings (2)
 
 <details>
 <summary>Click to view suppressed findings (not blocking gate)</summary>
 
 - `secrets.heuristic` on `projects/sitemanage/src/test/java/com/percussion/apibridge/SsoIdpConfigAdaptorTest.java:314` -- *Justification*: : adjudicated false positive (#8978) — fake (via in_source_mkd)
 - `secrets.heuristic` on `projects/sitemanage/src/test/java/com/percussion/apibridge/SsoIdpConfigAdaptorTest.java:323` -- *Justification*: : adjudicated false positive (#8978) — expected (via in_source_mkd)
-- `paths.hardcoded_sep` on `projects/sitemanage/src/main/java/com/percussion/apibridge/ExtensionAdaptor.java:223` -- *Justification*: : adjudicated FP (issue #8261, precedent #6325/#5898/#5910/#5927) (via in_source_mkd)
 
 </details>
 
-
 ### LLM review (agy / gemini-helium-low)
 
-Codex (`codex review`) was attempted first and is unavailable on this host right now (usage limit); per work.md step 6a the agy fallback in read-only plan mode was used instead. Its single [NON-BLOCKING] finding (scheduled refresh reporting applied when the stored-URL guard skipped) was fixed before this report was finalized.
+`codex review` was attempted first (twice, including on the rebased tip) and is unavailable on this host right now (usage limit); per work.md step 6a the `agy` fallback in read-only plan mode was used. First agy pass on the rebased diff found one real in-diff `[BLOCK]`, fixed by the implementer before this report was finalized (scheduled-refresh failure path now guards mid-fetch `metadataUrl` repoints, `requireStoredUrlUnchanged` on `recordMetadataRefreshFailure`, with a behavioral regression test and the `trimToNull` comparison nit also fixed); the re-review then reported no actionable regressions.
 
-Reviewed `git diff origin/main...HEAD` (empty) and the uncommitted working-tree diff (`git diff origin/main`, 17 files, +1301/−37).
+First-pass agy findings (rebased diff):
 
-No `[BLOCK]` findings.
+Review of `git diff origin/main...HEAD` (`3b5fcfe963`, 18 files):
 
-### Findings
+- **[BLOCK]** [SsoIdpConfigAdaptor.java](projects/sitemanage/src/main/java/com/percussion/apibridge/SsoIdpConfigAdaptor.java#L2055-L2070) — **Race condition on background refresh failure can overwrite an admin-updated `metadataUrl`.** `refreshSamlMetadataInBackground` guards the *success* path against an administrator repointing `metadataUrl` mid-fetch (`requireStoredUrlUnchanged = true` in `applyParsedMetadata`), but the *failure* path calls `recordMetadataRefreshFailure(key, target, attempt.sanitizedError(), "scheduled")` unconditionally. If the admin repoints `metadataUrl` from `old.xml` to `new.xml` while a scheduled fetch of `old.xml` is in flight and that fetch fails, `recordMetadataRefreshFailure` writes `old.xml` back over `new.xml` and records the stale URL's error. Pass a `requireStoredUrlUnchanged` guard (or skip recording when `existing.metadataUrl()` no longer matches `target`) for the `"scheduled"` trigger, and add a test covering the failure-side mid-fetch repoint.
 
-- `[NON-BLOCKING]` [SsoIdpConfigAdaptor.java](projects/sitemanage/src/main/java/com/percussion/apibridge/SsoIdpConfigAdaptor.java#L2099-L2106): `refreshSamlMetadataInBackground` unconditionally returns `true` after calling `applyParsedMetadata(...)`, even when `applyParsedMetadata` skipped applying the fetched metadata because `stored metadataUrl changed during fetch`. (`refreshDueSamlMetadataProviders` ignores the return value, so this only affects direct callers/tests checking the boolean.)
+- **[NON-BLOCKING]** [SsoIdpConfigAdaptor.java](projects/sitemanage/src/main/java/com/percussion/apibridge/SsoIdpConfigAdaptor.java#L2107-L2109) — `outcome.metadataUrl()` is trimmed (`stored.metadataUrl().trim()`), while `existing.metadataUrl()` is compared untrimmed. Save trims `metadataUrl`, so this only matters for hand-edited registry files; comparing against `StringUtils.trimToNull(existing.metadataUrl())` would be more consistent.
 
-### Summary
+All other companion layers required by `AGENTS.md` (REST DTO/interface, `SsoAuditErrorCodes` + test, `CmsUi.tmx` + parity test, `WebUI` form/API/Vitest tests, Playwright spec, `product-docs/8.2/admin/authentication-mfa.md`, and Erlang review doc) are present and consistent.
 
-All required change-class companions are present (REST DTO/Javadoc, sitemanage adaptor + unit tests, `SsoAuditErrorCodes` `SSO-2009`/`SSO-2010` + test, WebUI API/types/form + Vitest tests, `CmsUi.tmx` + parity test, Playwright spec, and `product-docs/8.2/admin/authentication-mfa.md`). SSRF validation, lock-free fetching, error sanitization/length capping, and server-maintained field preservation on save are all properly handled.
+Re-review after fix:
 
 No actionable regressions.
+
+### Review Summary
+- **Scheduled failure guard ([SsoIdpConfigAdaptor.java](projects/sitemanage/src/main/java/com/percussion/apibridge/SsoIdpConfigAdaptor.java#L1954-L1991), [SsoIdpConfigAdaptor.java:2083](projects/sitemanage/src/main/java/com/percussion/apibridge/SsoIdpConfigAdaptor.java#L2083))**: `recordMetadataRefreshFailure` now takes `requireStoredUrlUnchanged` (`true` on the scheduled path, `false` on the manual path at line 1852). Inside `synchronized (registryLock)`, it compares `metadataUrl` against `StringUtils.trimToNull(existing.metadataUrl())` so a stale-URL failure after a mid-fetch repoint (or clear) is neither persisted nor audited (`record = false` skips `auditSso`).
+- **Success-path consistency ([SsoIdpConfigAdaptor.java:2125](projects/sitemanage/src/main/java/com/percussion/apibridge/SsoIdpConfigAdaptor.java#L2125))**: `applyParsedMetadata` now uses the same `StringUtils.trimToNull(existing.metadataUrl())` normalization.
+- **Test coverage ([SsoIdpConfigAdaptorTest.java](projects/sitemanage/src/test/java/com/percussion/apibridge/SsoIdpConfigAdaptorTest.java#L2047-L2081))**: `scheduledMetadataRefreshFailureDoesNotOverwriteUrlRepointedDuringFetch` verifies the method returns `false` and leaves the repointed `metadataUrl`, `idpCertificate`, `metadataLastRefreshedAt`, and `metadataLastRefreshError` intact.
+
+No tests were run in this read-only review.

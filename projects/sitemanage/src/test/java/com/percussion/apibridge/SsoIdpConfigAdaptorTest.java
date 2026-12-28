@@ -2045,6 +2045,42 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void scheduledMetadataRefreshFailureDoesNotOverwriteUrlRepointedDuringFetch() throws Exception {
+    SsoIdpConfig body = samlBody();
+    body.setMetadataUrl("https://idp.example.com/old.xml");
+    body.setMetadataRefreshIntervalHours(24);
+    adaptor.saveConfig("adfs", body);
+    AtomicReference<SsoIdpConfigAdaptor> self = new AtomicReference<>();
+    SsoIdpConfigAdaptor fetching =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            (url, accept) -> {
+              // An administrator repoints the provider at a new metadata URL mid-fetch,
+              // then the in-flight fetch of the OLD url fails transiently.
+              SsoIdpConfig repointed = samlBody();
+              repointed.setMetadataUrl("https://idp.example.com/new.xml");
+              repointed.setMetadataRefreshIntervalHours(24);
+              self.get().saveConfig("adfs", repointed);
+              throw new IOException("connection refused");
+            });
+    self.set(fetching);
+
+    Instant now = Instant.parse("2026-12-28T12:00:00Z");
+    assertFalse(
+        fetching.refreshSamlMetadataInBackground("adfs", now),
+        "a stale-URL failure must not report applied");
+    SsoIdpConfig stored = adaptor.getConfig("adfs");
+    assertEquals("https://idp.example.com/new.xml", stored.getMetadataUrl());
+    assertEquals("MIICertIdp", stored.getIdpCertificate());
+    assertNull(stored.getMetadataLastRefreshedAt());
+    assertNull(
+        stored.getMetadataLastRefreshError(),
+        "the stale URL's failure must not be recorded against the repointed provider");
+  }
+
+  @Test
   void metadataRefreshDueLogicSkipsManualOnlyUnsafeOidcAndFreshProviders() {
     String text =
         "{\"providers\":{"
