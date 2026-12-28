@@ -807,6 +807,16 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       throw new PSSsoLoginException(
           ErrorCode.INVALID_TOKEN, "UserInfo subject does not match ID token subject");
     }
+    return mergeUserInfoClaims(cfg, claims, userInfo);
+  }
+
+  /**
+   * Merges subject-verified UserInfo claims into the ID-token claims (#9274): only claims the ID
+   * token lacks are filled; reserved claims are never copied. Email and {@code email_verified}
+   * merge as a bound pair (see {@link #enrichClaimsFromUserInfo}).
+   */
+  private static JWTClaimsSet mergeUserInfoClaims(
+      SsoIdpConfig cfg, JWTClaimsSet claims, JsonNode userInfo) {
     // Email and email_verified must merge as a bound pair (#9274, Codex P1 rounds 1-2): a
     // verification flag imported from UserInfo may fill a missing email_verified only for the
     // address it verifies (the retained ID-token address when identical, or the UserInfo address
@@ -865,7 +875,7 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       // Claim names only: values (emails, group names) and the access token never reach logs.
       log.debug(
           "SSO OIDC UserInfo fallback for provider {} filled missing claims {}",
-          providerId,
+          StringUtils.trimToNull(cfg.getId()),
           filledClaims);
     }
     return enriched.build();
