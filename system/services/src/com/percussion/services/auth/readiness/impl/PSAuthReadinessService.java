@@ -212,12 +212,11 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
             + " certificates, and keep at least two valid certificates during rollover.");
   }
 
-  private SamlCertOutcome evaluateSamlProvider(PSSsoProviderReadinessInput provider, Instant now) {
-    List<Instant> certs = provider.getCertificateNotAfter();
-    if (certs.isEmpty()) {
-      return new SamlCertOutcome(
-          PSAuthCheckStatus.FAIL, List.of("no trusted IdP signing certificate is configured"));
-    }
+  /** Classification of one provider's certificate expiries (null = unparseable certificate). */
+  private record SamlCertTally(
+      int validCount, int unparseableCount, List<Instant> expired, List<Instant> expiringSoon) {}
+
+  private static SamlCertTally tallySamlCertificates(List<Instant> certs, Instant now) {
     Instant warnThreshold = now.plusSeconds(SAML_CERT_EXPIRY_WARN_DAYS * 86_400L);
     List<Instant> expired = new ArrayList<>();
     List<Instant> expiringSoon = new ArrayList<>();
@@ -235,6 +234,20 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
         }
       }
     }
+    return new SamlCertTally(validCount, unparseableCount, expired, expiringSoon);
+  }
+
+  private SamlCertOutcome evaluateSamlProvider(PSSsoProviderReadinessInput provider, Instant now) {
+    List<Instant> certs = provider.getCertificateNotAfter();
+    if (certs.isEmpty()) {
+      return new SamlCertOutcome(
+          PSAuthCheckStatus.FAIL, List.of("no trusted IdP signing certificate is configured"));
+    }
+    SamlCertTally tally = tallySamlCertificates(certs, now);
+    List<Instant> expired = tally.expired();
+    List<Instant> expiringSoon = tally.expiringSoon();
+    int validCount = tally.validCount();
+    int unparseableCount = tally.unparseableCount();
     if (validCount == 0) {
       List<String> problems = new ArrayList<>();
       problems.add("no currently valid trusted IdP signing certificate");
