@@ -223,8 +223,14 @@ export function nextRegionId(root: LayoutRegion): string {
  * grid is carried by an {@code hspan_1}..{@code hspan_12} class token on the
  * region's own opening div in its {@code startTag} (created regions start
  * at {@code hspan_12}; parser-produced regions may carry no token at all,
- * which renders full width). Resize helpers below rewrite only that token
- * — every sibling class, style, and attribute on the tag survives — and
+ * which renders full width in block layout). Choosing the token-less
+ * "Full width (no span)" state additionally enforces an inline
+ * {@code width:100%} (#9290), because inside a horizontal split
+ * {@code .perc-horizontal > .perc-region { float: left }} would otherwise
+ * shrink an auto-width floated region to its contents instead of the full
+ * width the controls report (12). Resize helpers below rewrite only that
+ * token (plus the inline-width cleanup/enforcement above) — every sibling
+ * class, other style declaration, and attribute on the tag survives — and
  * clamp to {@code [1, 12]} so drag/keyboard input can never persist an
  * invalid span. Resizes are ordinary immutable layout edits, so they flow
  * through {@link LayoutHistory} undo/redo and the XML serializer unchanged.
@@ -424,10 +430,103 @@ function withoutInlineWidth(tag: string): string {
 }
 
 /**
+ * True when a tag's {@code style} attribute carries an inline {@code width:}
+ * declaration ({@code min-width}/{@code max-width} do not count). Such a
+ * declaration overrides the theme's {@code hspan_N} width when the page
+ * renders, so a resize must treat its presence as "effective width does not
+ * yet match the reported span" (#9290).
+ */
+function hasInlineWidthDeclaration(tag: string): boolean {
+  const style = attributeValue(tag, "style");
+  if (!style) return false;
+  return style.value
+    .split(";")
+    .some((decl) => /^\s*width\s*:/i.test(decl));
+}
+
+/**
+ * True when the region's own first div carries an inline {@code width:}
+ * declaration (see {@link hasInlineWidthDeclaration}). Callers use this to
+ * avoid treating a same-span resize as a no-op while a legacy inline width
+ * still overrides the span class (#9290).
+ */
+export function hasInlineWidth(region: LayoutRegion): boolean {
+  const div = firstDivTag(region.startTag ?? "");
+  return div ? hasInlineWidthDeclaration(div.tag) : false;
+}
+
+/**
+ * True when a tag's inline width already enforces full width: exactly one
+ * {@code width:} declaration and it is {@code width:100%}.
+ */
+function hasFullInlineWidthDeclaration(tag: string): boolean {
+  const style = attributeValue(tag, "style");
+  if (!style) return false;
+  const widths = style.value
+    .split(";")
+    .filter((decl) => /^\s*width\s*:/i.test(decl));
+  return (
+    widths.length === 1 && /^\s*width\s*:\s*100%\s*$/i.test(widths[0] ?? "")
+  );
+}
+
+/**
+ * True when the region's own first div already enforces full width with an
+ * inline {@code width:100%} (the state {@link withoutRegionColumnSpan}
+ * writes for the "Full width (no span)" choice, #9290).
+ */
+export function hasFullInlineWidth(region: LayoutRegion): boolean {
+  const div = firstDivTag(region.startTag ?? "");
+  return div ? hasFullInlineWidthDeclaration(div.tag) : false;
+}
+
+/**
+ * Set a tag's inline {@code width:} to {@code 100%}, preserving every other
+ * style declaration (and a trailing {@code ;} when present). An existing
+ * width declaration is replaced in place (further width declarations are
+ * dropped); a style attribute without one gains the declaration; a tag
+ * without a style attribute gains one. Tags already enforcing
+ * {@code width:100%} are returned byte-for-byte unchanged.
+ */
+function withFullInlineWidth(tag: string): string {
+  if (tag.endsWith(">") && hasFullInlineWidthDeclaration(tag)) return tag;
+  const style = attributeValue(tag, "style");
+  if (!style) {
+    const insertAt = tag.endsWith("/>") ? tag.length - 2 : tag.length - 1;
+    return (
+      tag.slice(0, insertAt) + ' style="width:100%"' + tag.slice(insertAt)
+    );
+  }
+  const declarations = style.value.split(";");
+  let replaced = false;
+  const nextDecls: string[] = [];
+  for (const decl of declarations) {
+    if (!/^\s*width\s*:/i.test(decl)) {
+      nextDecls.push(decl);
+    } else if (!replaced) {
+      replaced = true;
+      nextDecls.push(decl.replace(/width\s*:[^;]*/i, "width:100%"));
+    }
+    // Further width declarations are dropped: one width governs.
+  }
+  if (!replaced) {
+    const last = nextDecls[nextDecls.length - 1];
+    if (last !== undefined && last.trim() === "") {
+      nextDecls.splice(nextDecls.length - 1, 0, "width:100%");
+    } else {
+      nextDecls.push("width:100%");
+    }
+  }
+  return withAttributeValue(tag, style, nextDecls.join(";"));
+}
+
+/**
  * The region's current valid {@code hspan_N} column span, or {@code null}
  * when its startTag carries no valid token (absent, or out of range such as
- * {@code hspan_0}/{@code hspan_16} in legacy markup) — both render full
- * width until a resize writes a token. Only whitespace-delimited tokens of
+ * {@code hspan_0}/{@code hspan_16} in legacy markup) — controls report those
+ * as full width (12), and the explicit token-less choice enforces that with
+ * an inline {@code width:100%} (see {@link withoutRegionColumnSpan}). Only
+ * whitespace-delimited tokens of
  * the FIRST div's {@code class} attribute count as span tokens: an
  * {@code hspan_N}-looking string in another attribute (e.g. an id) or as
  * part of a hyphenated custom class is not a span.
@@ -504,11 +603,13 @@ export function withRegionColumnSpan(
 
 /**
  * Return {@code region} in the token-less full-width state: the span class
- * token is removed (every other class token preserved) AND any inline
- * {@code width:} declaration is dropped — the same cleanup numeric resizes
- * apply — so "full width" never reports 12 columns while a legacy inline
- * width still pins the rendered page. Regions with neither a span token
- * nor an inline width are returned unchanged (same reference).
+ * token is removed (every other class token preserved) AND an inline
+ * {@code width:100%} declaration is set (replacing any legacy inline width,
+ * preserving every other declaration) — so "full width" never reports 12
+ * columns while the rendered page is pinned narrower, and a floated region
+ * inside a horizontal split cannot shrink-to-fit its contents (#9290).
+ * Regions already token-less with {@code width:100%} are returned unchanged
+ * (same reference).
  */
 export function withoutRegionColumnSpan(region: LayoutRegion): LayoutRegion {
   const startTag = region.startTag ?? "";
@@ -525,7 +626,7 @@ export function withoutRegionColumnSpan(region: LayoutRegion): LayoutRegion {
       orientedTag = withAttributeValue(div.tag, cls, kept.join(" "));
     }
   }
-  orientedTag = withoutInlineWidth(orientedTag);
+  orientedTag = withFullInlineWidth(orientedTag);
   if (orientedTag === div.tag) return region;
   return {
     ...region,
@@ -536,9 +637,13 @@ export function withoutRegionColumnSpan(region: LayoutRegion): LayoutRegion {
 
 /**
  * Resize the region at {@code path} to {@code span} columns (clamped to
- * 1–12). The root region cannot be resized, and a resize to the region's
- * current span is a no-op returning the same layout reference (so history
- * records nothing), exactly like the other region mutators.
+ * 1–12). The root region cannot be resized. A resize is a no-op returning
+ * the same layout reference (so history records nothing) only when BOTH the
+ * span token and the effective width already match the target: a same-span
+ * region carrying a legacy inline {@code width:} override is NOT a no-op —
+ * the resize strips that override so the span class governs rendering
+ * (#9290). A token-less region already enforcing full width with
+ * {@code width:100%} is likewise a no-op for a 12-column resize.
  */
 export function resizeRegion(
   layout: PageTemplateLayout,
@@ -547,19 +652,28 @@ export function resizeRegion(
 ): PageTemplateLayout {
   if (path.length === 0) return layout;
   const target = clampRegionColumnSpan(span);
-  const rootRegion = replaceRegionAtPath(layout.rootRegion, path, (region) =>
-    regionColumnSpan(region) === target
-      ? region
-      : withRegionColumnSpan(region, target),
-  );
+  const rootRegion = replaceRegionAtPath(layout.rootRegion, path, (region) => {
+    if (regionColumnSpan(region) === target && !hasInlineWidth(region)) {
+      return region;
+    }
+    if (
+      regionColumnSpan(region) === null &&
+      target === MAX_REGION_COLUMN_SPAN &&
+      hasFullInlineWidth(region)
+    ) {
+      return region;
+    }
+    return withRegionColumnSpan(region, target);
+  });
   if (rootRegion === layout.rootRegion) return layout;
   return { ...layout, rootRegion };
 }
 
 /**
  * Remove the region at {@code path}'s column-span token, returning it to
- * the token-less full-width state. The root region and already token-less
- * regions are no-ops returning the same layout reference.
+ * the token-less full-width state enforced with inline {@code width:100%}
+ * (see {@link withoutRegionColumnSpan}). The root region and regions already
+ * in that state are no-ops returning the same layout reference.
  */
 export function removeRegionColumnSpan(
   layout: PageTemplateLayout,
