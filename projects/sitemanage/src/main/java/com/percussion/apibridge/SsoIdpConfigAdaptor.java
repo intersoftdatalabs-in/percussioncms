@@ -126,6 +126,15 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   private static final int MAX_IDP_CERTIFICATES = 5;
   private static final int MAX_URL_LENGTH = 2048;
   private static final int MAX_CLAIM_NAME_LENGTH = 256;
+  /** Bounds for the OIDC authentication-policy controls (#9318). */
+  private static final int MAX_PROMPT_LENGTH = 256;
+  private static final int MAX_ACR_VALUE_LENGTH = 128;
+  private static final int MAX_ACR_VALUES = 10;
+  static final int MAX_MAX_AGE_SECONDS = 604800;
+
+  /** OIDC {@code prompt} values accepted on save (#9318); {@code none} must stand alone. */
+  private static final Set<String> PROMPT_VALUES =
+      Set.of("none", "login", "consent", "select_account");
   /** Bounds for one dry-run sample-claims payload (#9241): generous for real IdP claim sets. */
   private static final int MAX_PREVIEW_CLAIMS = 200;
   private static final int MAX_PREVIEW_CLAIM_VALUES = 100;
@@ -604,7 +613,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         null,
         null,
         null,
-        cleanMappings(body.getClaimRoleMappings()));
+        cleanMappings(body.getClaimRoleMappings()),
+        cleanPrompt(body.getPrompt()),
+        cleanAcrValues(body.getAcrValues(), "acrValues"),
+        cleanMaxAge(body.getMaxAge()),
+        cleanAcrValues(body.getRequiredAcrValues(), "requiredAcrValues"));
   }
 
   private StoredIdp samlCandidate(String key, SsoIdpConfig body, EffectiveSecrets secrets) {
@@ -659,7 +672,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         secrets.encryptedSigningKey(),
         encryptionCertificate,
         secrets.encryptedEncryptionKey(),
-        cleanMappings(body.getClaimRoleMappings()));
+        cleanMappings(body.getClaimRoleMappings()),
+        null,
+        List.of(),
+        null,
+        List.of());
   }
 
   private static String cleanDisplayName(SsoIdpConfig body, String key) {
@@ -1645,7 +1662,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             existing.encryptedSigningPrivateKey(),
             existing.encryptionCertificate(),
             existing.encryptedEncryptionPrivateKey(),
-            existing.claimRoleMappings());
+            existing.claimRoleMappings(),
+            existing.prompt(),
+            existing.acrValues(),
+            existing.maxAge(),
+            existing.requiredAcrValues());
     registry.put(key, candidate);
     writeRegistry(registry);
     // Structured audit (#9238): certificate count only — never certificate material itself.
@@ -2011,6 +2032,78 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return cleaned;
   }
 
+  /**
+   * Normalizes the OIDC {@code prompt} control on save (#9318): blank means unset; otherwise the
+   * space-separated tokens are lowercased, deduplicated in order, and must each be one of {@code
+   * none}, {@code login}, {@code consent}, {@code select_account} — {@code none} cannot be
+   * combined with other values (OIDC Core). Anything else is a 400.
+   */
+  private static String cleanPrompt(String value) {
+    String cleaned = cleanText(value, "prompt", MAX_PROMPT_LENGTH, null);
+    if (cleaned == null) {
+      return null;
+    }
+    List<String> tokens = new ArrayList<>();
+    for (String raw : cleaned.split("\\s+")) {
+      String token = raw.toLowerCase(Locale.ROOT);
+      if (!PROMPT_VALUES.contains(token)) {
+        throw new IllegalArgumentException(
+            "prompt must be a space-separated combination of none, login, consent,"
+                + " select_account");
+      }
+      if (!tokens.contains(token)) {
+        tokens.add(token);
+      }
+    }
+    if (tokens.contains("none") && tokens.size() > 1) {
+      throw new IllegalArgumentException("prompt value none cannot be combined with other values");
+    }
+    return String.join(" ", tokens);
+  }
+
+  /**
+   * Normalizes an OIDC acr-value list on save (#9318) — requested {@code acrValues} or enforced
+   * {@code requiredAcrValues}: trimmed, blank-dropped, deduplicated in order, at most {@value
+   * #MAX_ACR_VALUES} single-token entries of at most {@value #MAX_ACR_VALUE_LENGTH} characters.
+   */
+  private static List<String> cleanAcrValues(List<String> values, String field) {
+    List<String> out = new ArrayList<>();
+    if (values != null) {
+      for (String value : values) {
+        if (value == null || value.isBlank()) {
+          continue;
+        }
+        String entry = value.trim();
+        if (entry.length() > MAX_ACR_VALUE_LENGTH
+            || entry.chars().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c))) {
+          // Never echo the raw entry: it may carry control characters (log/response hygiene).
+          throw new IllegalArgumentException(
+              field + " entries must be single tokens of at most " + MAX_ACR_VALUE_LENGTH
+                  + " characters");
+        }
+        if (!out.contains(entry)) {
+          out.add(entry);
+        }
+      }
+    }
+    if (out.size() > MAX_ACR_VALUES) {
+      throw new IllegalArgumentException(field + " exceeds maximum of " + MAX_ACR_VALUES + " entries");
+    }
+    return out;
+  }
+
+  /** Normalizes the OIDC {@code maxAge} control on save (#9318): {@code null} or 0..{@value #MAX_MAX_AGE_SECONDS} seconds. */
+  private static Integer cleanMaxAge(Integer value) {
+    if (value == null) {
+      return null;
+    }
+    if (value < 0 || value > MAX_MAX_AGE_SECONDS) {
+      throw new IllegalArgumentException(
+          "maxAge must be a whole number of seconds between 0 and " + MAX_MAX_AGE_SECONDS);
+    }
+    return value;
+  }
+
   private static List<String> cleanScopes(List<String> scopes) {
     List<String> out = new ArrayList<>();
     if (scopes != null) {
@@ -2164,6 +2257,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     out.setUsernameClaim(stored.usernameClaim());
     out.setEmailClaim(stored.emailClaim());
     out.setGroupsClaim(stored.groupsClaim());
+    out.setPrompt(stored.prompt());
+    out.setAcrValues(new ArrayList<>(stored.acrValues()));
+    out.setMaxAge(stored.maxAge());
+    out.setRequiredAcrValues(new ArrayList<>(stored.requiredAcrValues()));
     out.setEntityId(stored.entityId());
     out.setSsoServiceUrl(stored.ssoServiceUrl());
     out.setSsoServiceBinding(stored.ssoServiceBinding());
@@ -2350,7 +2447,24 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         textOrNull(node, "encryptedSigningPrivateKey"),
         textOrNull(node, "encryptionCertificate"),
         textOrNull(node, "encryptedEncryptionPrivateKey"),
-        mappings);
+        mappings,
+        // OIDC policy controls (#9318): absent in pre-#9318 registries reads as unconfigured.
+        type == SsoProviderType.OIDC ? textOrNull(node, "prompt") : null,
+        type == SsoProviderType.OIDC ? stringListOrEmpty(node, "acrValues") : List.of(),
+        type == SsoProviderType.OIDC ? intOrNull(node, "maxAge") : null,
+        type == SsoProviderType.OIDC ? stringListOrEmpty(node, "requiredAcrValues") : List.of());
+  }
+
+  /** Tolerant registry read for the optional OIDC {@code maxAge} (#9318); absent/non-numeric is null. */
+  private static Integer intOrNull(JsonNode node, String field) {
+    if (node == null || !node.has(field)) {
+      return null;
+    }
+    JsonNode value = node.get(field);
+    if (value != null && value.isNumber() && value.canConvertToInt()) {
+      return value.intValue();
+    }
+    return null;
   }
 
   private static String textOrNull(JsonNode node, String field) {
@@ -2443,6 +2557,16 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         putText(node, "usernameClaim", s.usernameClaim());
         putText(node, "emailClaim", s.emailClaim());
         putText(node, "groupsClaim", s.groupsClaim());
+        putText(node, "prompt", s.prompt());
+        for (String acrValue : s.acrValues()) {
+          node.withArrayProperty("acrValues").add(acrValue);
+        }
+        if (s.maxAge() != null) {
+          node.put("maxAge", s.maxAge().intValue());
+        }
+        for (String requiredAcrValue : s.requiredAcrValues()) {
+          node.withArrayProperty("requiredAcrValues").add(requiredAcrValue);
+        }
         putText(node, "entityId", s.entityId());
         putText(node, "ssoServiceUrl", s.ssoServiceUrl());
         putText(node, "ssoServiceBinding", s.ssoServiceBinding());
@@ -2605,7 +2729,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       String encryptedSigningPrivateKey,
       String encryptionCertificate,
       String encryptedEncryptionPrivateKey,
-      List<ClaimRoleMapping> claimRoleMappings) {
+      List<ClaimRoleMapping> claimRoleMappings,
+      String prompt,
+      List<String> acrValues,
+      Integer maxAge,
+      List<String> requiredAcrValues) {
     StoredIdp(String displayName, SsoProviderType type, boolean enabled, SsoLoginPolicy policy,
         boolean breakGlassLocalAdminEnabled, boolean jitProvisioningEnabled, SsoRoleSyncMode roleSyncMode, String issuer, String clientId, String encryptedClientSecret,
         String authorizationEndpoint, String tokenEndpoint, String tokenEndpointAuthMethod, boolean tokenEndpointAuthMethodExplicit, String jwksUri, String userInfoEndpoint,
@@ -2614,7 +2742,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         String ssoServiceUrl, String ssoServiceBinding, String sloServiceUrl, String sloServiceBinding,
         String idpCertificate, List<String> idpCertificates, String signingCertificate,
         String encryptedSigningPrivateKey, String encryptionCertificate,
-        String encryptedEncryptionPrivateKey, List<ClaimRoleMapping> claimRoleMappings) {
+        String encryptedEncryptionPrivateKey, List<ClaimRoleMapping> claimRoleMappings,
+        String prompt, List<String> acrValues, Integer maxAge, List<String> requiredAcrValues) {
       this.displayName = displayName;
       this.type = type;
       this.enabled = enabled;
@@ -2650,6 +2779,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       this.encryptionCertificate = encryptionCertificate;
       this.encryptedEncryptionPrivateKey = encryptedEncryptionPrivateKey;
       this.claimRoleMappings = claimRoleMappings != null ? List.copyOf(claimRoleMappings) : List.of();
+      this.prompt = prompt;
+      this.acrValues = acrValues != null ? List.copyOf(acrValues) : List.of();
+      this.maxAge = maxAge;
+      this.requiredAcrValues =
+          requiredAcrValues != null ? List.copyOf(requiredAcrValues) : List.of();
     }
 
     /**
@@ -2715,7 +2849,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           encryptedSigningPrivateKey,
           encryptionCertificate,
           encryptedEncryptionPrivateKey,
-          claimRoleMappings);
+          claimRoleMappings,
+          prompt,
+          acrValues,
+          maxAge,
+          requiredAcrValues);
     }
 
     /** Copy with rotated secret ciphertexts (key-rotation re-encryption). */
@@ -2757,7 +2895,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           newEncryptedSigningKey,
           encryptionCertificate,
           newEncryptedEncryptionKey,
-          claimRoleMappings);
+          claimRoleMappings,
+          prompt,
+          acrValues,
+          maxAge,
+          requiredAcrValues);
     }
   }
 

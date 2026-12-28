@@ -342,6 +342,10 @@ describe("collapsed single-element lists (#9241 live wire shape)", () => {
           usernameClaim: "upn",
           emailClaim: "mail",
           groupsClaim: "memberOf",
+          prompt: "login",
+          acrValues: "phr",
+          maxAge: 300,
+          requiredAcrValues: ["phr"],
           scopes: "openid",
           claimRoleMappings: {
             sourceClaim: "memberOf",
@@ -355,6 +359,10 @@ describe("collapsed single-element lists (#9241 live wire shape)", () => {
     expect(out[0]?.usernameClaim).toBe("upn");
     expect(out[0]?.emailClaim).toBe("mail");
     expect(out[0]?.groupsClaim).toBe("memberOf");
+    expect(out[0]?.prompt).toBe("login");
+    expect(out[0]?.acrValues).toEqual(["phr"]);
+    expect(out[0]?.maxAge).toBe(300);
+    expect(out[0]?.requiredAcrValues).toEqual(["phr"]);
     expect(out[0]?.scopes).toEqual(["openid"]);
     expect(out[0]?.claimRoleMappings).toEqual([
       { sourceClaim: "memberOf", externalValue: "qa-editors", roleName: "Editor" },

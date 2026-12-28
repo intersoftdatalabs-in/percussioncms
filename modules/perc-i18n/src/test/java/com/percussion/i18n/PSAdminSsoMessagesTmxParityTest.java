@@ -55,14 +55,18 @@ import org.xml.sax.InputSource;
  * 5 SP encryption keypair keys backfilled under #9272, taking the pin to 95 TUs, plus the 20
  * claim-override/dry-run-preview keys under #9241, taking the pin to 115 TUs, plus the 4 role-sync-mode
  * keys under #9316, taking the pin to 119 TUs, plus the 9 OIDC discovery auto-import keys under
- * #9273, taking the pin to 128 TUs): every TU
+ * #9273, taking the pin to 128 TUs, plus the 6 OIDC authentication-policy keys under #9318,
+ * taking the pin to 134 TUs): every TU
  * in scope must ship
  * a non-blank segment for {@code en-us} and for each of the 21 ship-matrix non-en locales (same
  * {@code REQUIRED_NON_EN_LOCALES} contract as the sibling admin/assembly parity guards), with
  * message placeholders ({@code {0}}) preserved exactly, with embedded executable/identity
  * literals ({@code OpenID Connect}, {@code SAML 2.0}, {@code OIDC}, {@code IdP}, {@code SP},
  * {@code SSO}, {@code CMS}, {@code JIT}, {@code SLO}, {@code Admin}, {@code break-glass},
- * {@code URL}/{@code URLs}, {@code https}, {@code http}, {@code localhost}) kept byte-identical
+ * {@code URL}/{@code URLs}, {@code https}, {@code http}, {@code localhost}, and the OIDC
+ * {@code prompt} protocol tokens {@code none}/{@code login}/{@code consent}/{@code
+ * select_account} from #9318 — client and server accept only those literal tokens, so
+ * following localized guidance must yield values that pass validation) kept byte-identical
  * in every locale, with reviewed product-sense pins holding, and with the shipped segments
  * agreeing with the checked-in {@code scripts/cache/i18n_translate.json} entry (cache key
  * {@code sha256(target + "\0" + source)}, same as {@code i18n_translate.cache_key}).
@@ -86,18 +90,26 @@ public class PSAdminSsoMessagesTmxParityTest {
    * Total {@code perc.ui.admin.sso@*} translation units in {@code CmsUi.tmx} (74 at #9013, +7 at
    * #9191, +9 net-new at #9193, +5 SP encryption keypair keys at #9272, +20 claim-override and
    * dry-run-preview keys at #9241, +4 role-sync-mode keys at #9316, +9 OIDC discovery auto-import
-   * keys at #9273; 128 total).
+   * keys at #9273, +6 OIDC authentication-policy keys at #9318; 134 total).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 128;
+  private static final int EXPECTED_TOTAL_COUNT = 134;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");
 
-  /** Technical/product literals that must survive translation verbatim. */
+  /**
+   * Technical/product literals that must survive translation verbatim. The OIDC {@code prompt}
+   * protocol tokens ({@code none} appears twice in the #9318 guidance string; {@code login},
+   * {@code consent}, {@code select_account} once each) are executable literals: the WebUI and
+   * {@code SsoIdpConfigAdaptor.cleanPrompt} accept only those exact tokens, so a locale that
+   * translates them (e.g. es "ninguno, inicio de sesión, consentimiento") makes its own guidance
+   * fail validation.
+   */
   private static final List<String> EMBEDDED_LITERALS =
       List.of(
           "OpenID Connect", "break-glass", "localhost", "SAML 2.0", "SLO", "OIDC", "Admin",
-          "https", "http", "URL", "CMS", "JIT", "IdP", "SP", "SSO");
+          "https", "http", "URL", "CMS", "JIT", "IdP", "SP", "SSO", "none", "login", "consent",
+          "select_account");
 
   /**
    * Reviewed product-sense pins (source en-us -> locale -> expected segment) for the #9013 SSO

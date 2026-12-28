@@ -662,7 +662,20 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     sep = appendParam(sb, sep, "state", state);
     sep = appendParam(sb, sep, "nonce", nonce);
     sep = appendParam(sb, sep, "code_challenge", challenge);
-    appendParam(sb, sep, "code_challenge_method", "S256");
+    sep = appendParam(sb, sep, "code_challenge_method", "S256");
+    // OIDC authentication-policy controls (#9318): appended only when configured, so an
+    // unconfigured provider keeps the exact historical authorization request.
+    String prompt = cfg.effectivePrompt();
+    if (prompt != null) {
+      sep = appendParam(sb, sep, "prompt", prompt);
+    }
+    List<String> acrValues = cfg.effectiveAcrValues();
+    if (!acrValues.isEmpty()) {
+      sep = appendParam(sb, sep, "acr_values", String.join(" ", acrValues));
+    }
+    if (cfg.getMaxAge() != null) {
+      appendParam(sb, sep, "max_age", String.valueOf(cfg.getMaxAge()));
+    }
     return sb.toString();
   }
 
@@ -1278,7 +1291,72 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       throw new PSSsoLoginException(
           ErrorCode.INVALID_NONCE, "ID token nonce does not match the pending login");
     }
+    enforceAuthenticationPolicy(cfg, claims, now);
     return claims;
+  }
+
+  /**
+   * Enforces the configured OIDC authentication policy (#9318) after the standard ID-token
+   * checks: when {@code requiredAcrValues} is configured the token {@code acr} claim must be
+   * present and one of them; when {@code maxAge} is configured the token {@code auth_time} must
+   * be present and within {@code maxAge} of now. Either failure rejects the sign-in — no
+   * session is created — and is logged without echoing claim values. Unconfigured providers
+   * keep the exact historical validation behavior.
+   */
+  private static void enforceAuthenticationPolicy(SsoIdpConfig cfg, JWTClaimsSet claims, long now)
+      throws PSSsoLoginException {
+    List<String> requiredAcrValues = cfg.effectiveRequiredAcrValues();
+    if (!requiredAcrValues.isEmpty()) {
+      Object acrClaim = claims.getClaim("acr");
+      String tokenAcr = acrClaim instanceof String s ? s.trim() : null;
+      if (tokenAcr == null || tokenAcr.isEmpty() || !requiredAcrValues.contains(tokenAcr)) {
+        log.warn(
+            "SSO OIDC sign-in rejected for provider {}: ID token acr does not satisfy the"
+                + " configured required acr values (present={})",
+            cfg.getId(),
+            tokenAcr != null && !tokenAcr.isEmpty());
+        throw new PSSsoLoginException(
+            ErrorCode.INVALID_TOKEN,
+            "ID token acr does not satisfy the configured required acr values");
+      }
+    }
+    Integer maxAge = cfg.getMaxAge();
+    if (maxAge != null) {
+      Long authTimeSeconds = authTimeSeconds(claims.getClaim("auth_time"));
+      if (authTimeSeconds == null) {
+        log.warn(
+            "SSO OIDC sign-in rejected for provider {}: ID token has no usable auth_time"
+                + " although max_age is configured",
+            cfg.getId());
+        throw new PSSsoLoginException(
+            ErrorCode.INVALID_TOKEN, "ID token is missing auth_time required by max_age");
+      }
+      long authTimeMillis = authTimeSeconds * 1000L;
+      if (authTimeMillis - CLOCK_SKEW_MILLIS > now
+          || now - authTimeMillis > maxAge * 1000L + CLOCK_SKEW_MILLIS) {
+        log.warn(
+            "SSO OIDC sign-in rejected for provider {}: ID token auth_time exceeds the"
+                + " configured max_age",
+            cfg.getId());
+        throw new PSSsoLoginException(
+            ErrorCode.INVALID_TOKEN, "ID token auth_time exceeds the configured max_age");
+      }
+    }
+  }
+
+  /** Parses an {@code auth_time} claim (NumericDate seconds, numeric or string form) or null. */
+  private static Long authTimeSeconds(Object authTimeClaim) {
+    if (authTimeClaim instanceof Number number) {
+      return number.longValue();
+    }
+    if (authTimeClaim instanceof String text && !text.isBlank()) {
+      try {
+        return Long.valueOf(text.trim());
+      } catch (NumberFormatException e) {
+        return null;
+      }
+    }
+    return null;
   }
 
   /** Remember the resolved JWKS URI for this provider so Admin diagnostics stay cache-only. */

@@ -214,6 +214,11 @@ function mapConfig(raw: unknown): SsoIdpConfig | null {
     usernameClaim: asString(rec.usernameClaim),
     emailClaim: asString(rec.emailClaim),
     groupsClaim: asString(rec.groupsClaim),
+    // OIDC authentication-policy controls (#9318); absent keeps the baseline behavior.
+    prompt: asString(rec.prompt),
+    acrValues: asStringArray(rec.acrValues),
+    maxAge: asNumber(rec.maxAge),
+    requiredAcrValues: asStringArray(rec.requiredAcrValues),
     entityId: asString(rec.entityId),
     ssoServiceUrl: asString(rec.ssoServiceUrl),
     ssoServiceBinding: asSamlBinding(rec.ssoServiceBinding),

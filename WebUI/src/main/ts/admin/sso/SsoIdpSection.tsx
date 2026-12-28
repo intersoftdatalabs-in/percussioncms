@@ -143,6 +143,10 @@ export const SsoIdpSection: React.FC = () => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<SsoIdpConfig>(() => blankForm());
   const [scopesText, setScopesText] = useState<string>("");
+  // OIDC authentication-policy controls (#9318): space-separated acr lists + max_age seconds.
+  const [acrValuesText, setAcrValuesText] = useState<string>("");
+  const [requiredAcrValuesText, setRequiredAcrValuesText] = useState<string>("");
+  const [maxAgeText, setMaxAgeText] = useState<string>("");
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState<boolean>(false);
 
@@ -235,6 +239,9 @@ export const SsoIdpSection: React.FC = () => {
     setEditingId(null);
     setForm(blankForm());
     setScopesText("");
+    setAcrValuesText("");
+    setRequiredAcrValuesText("");
+    setMaxAgeText("");
     setMetadataXmlText("");
     setMetadataUrlText("");
     resetClaimPreview();
@@ -270,6 +277,9 @@ export const SsoIdpSection: React.FC = () => {
           : [{ sourceClaim: "", externalValue: "", roleName: "" }],
     });
     setScopesText((config.scopes ?? []).join(" "));
+    setAcrValuesText((config.acrValues ?? []).join(" "));
+    setRequiredAcrValuesText((config.requiredAcrValues ?? []).join(" "));
+    setMaxAgeText(config.maxAge != null ? String(config.maxAge) : "");
     setMetadataXmlText("");
     setMetadataUrlText("");
     resetClaimPreview();
@@ -296,6 +306,25 @@ export const SsoIdpSection: React.FC = () => {
       }
       if (!cleanOptional(form.clientSecret) && (isCreate || !form.clientSecretConfigured)) {
         errors.push(message(ADMIN_MSG.SSO_ERR_CLIENT_SECRET_REQUIRED));
+      }
+      // OIDC authentication-policy controls (#9318), mirroring server save validation.
+      const promptText = cleanOptional(form.prompt);
+      if (promptText) {
+        const tokens = promptText.toLowerCase().split(/\s+/);
+        const allowed = ["none", "login", "consent", "select_account"];
+        if (
+          tokens.some((token) => !allowed.includes(token)) ||
+          (tokens.includes("none") && tokens.length > 1)
+        ) {
+          errors.push(message(ADMIN_MSG.SSO_ERR_OIDC_PROMPT));
+        }
+      }
+      const maxAgeRaw = maxAgeText.trim();
+      if (maxAgeRaw) {
+        const parsed = /^\d+$/.test(maxAgeRaw) ? Number(maxAgeRaw) : Number.NaN;
+        if (!Number.isInteger(parsed) || parsed < 0 || parsed > 604800) {
+          errors.push(message(ADMIN_MSG.SSO_ERR_OIDC_MAX_AGE));
+        }
       }
     } else {
       if (!cleanOptional(form.entityId)) {
@@ -416,6 +445,16 @@ export const SsoIdpSection: React.FC = () => {
       usernameClaim: isOidc ? cleanOptional(form.usernameClaim) : undefined,
       emailClaim: isOidc ? cleanOptional(form.emailClaim) : undefined,
       groupsClaim: isOidc ? cleanOptional(form.groupsClaim) : undefined,
+      // Authentication-policy controls (#9318): OIDC only; blank sends no policy parameters.
+      prompt: isOidc ? cleanOptional(form.prompt) : undefined,
+      acrValues:
+        isOidc && acrValuesText.trim() ? acrValuesText.trim().split(/\s+/) : [],
+      maxAge:
+        isOidc && maxAgeText.trim() ? Number.parseInt(maxAgeText.trim(), 10) : undefined,
+      requiredAcrValues:
+        isOidc && requiredAcrValuesText.trim()
+          ? requiredAcrValuesText.trim().split(/\s+/)
+          : [],
       entityId: isOidc ? undefined : cleanOptional(form.entityId),
       ssoServiceUrl: isOidc ? undefined : cleanOptional(form.ssoServiceUrl),
       // Metadata-derived bindings (#9219 follow-up): preserved through edits so a later save
@@ -890,6 +929,9 @@ export const SsoIdpSection: React.FC = () => {
     // Clear inactive-protocol fields when changing provider type so values typed
     // for the previous protocol cannot leak into the save for the new one.
     setScopesText("");
+    setAcrValuesText("");
+    setRequiredAcrValuesText("");
+    setMaxAgeText("");
     setForm((prev) => ({
       ...prev,
       type: nextType,
@@ -925,6 +967,10 @@ export const SsoIdpSection: React.FC = () => {
             usernameClaim: undefined,
             emailClaim: undefined,
             groupsClaim: undefined,
+            prompt: undefined,
+            acrValues: [],
+            maxAge: undefined,
+            requiredAcrValues: [],
           }),
     }));
   };
@@ -1460,6 +1506,43 @@ export const SsoIdpSection: React.FC = () => {
                 placeholder="groups"
                 value={text(form.groupsClaim)}
                 onChange={(e) => setForm({ ...form, groupsClaim: e.target.value })}
+              />
+              <label htmlFor="sso-idp-prompt">{message(ADMIN_MSG.SSO_FORM_OIDC_PROMPT)}</label>
+              <input
+                id="sso-idp-prompt"
+                data-testid="sso-idp-prompt"
+                placeholder="login"
+                value={text(form.prompt)}
+                onChange={(e) => setForm({ ...form, prompt: e.target.value })}
+              />
+              <label htmlFor="sso-idp-acr-values">
+                {message(ADMIN_MSG.SSO_FORM_ACR_VALUES)}
+              </label>
+              <input
+                id="sso-idp-acr-values"
+                data-testid="sso-idp-acr-values"
+                placeholder="phr"
+                value={acrValuesText}
+                onChange={(e) => setAcrValuesText(e.target.value)}
+              />
+              <label htmlFor="sso-idp-required-acr">
+                {message(ADMIN_MSG.SSO_FORM_REQUIRED_ACR)}
+              </label>
+              <input
+                id="sso-idp-required-acr"
+                data-testid="sso-idp-required-acr"
+                placeholder="phr"
+                value={requiredAcrValuesText}
+                onChange={(e) => setRequiredAcrValuesText(e.target.value)}
+              />
+              <label htmlFor="sso-idp-max-age">{message(ADMIN_MSG.SSO_FORM_MAX_AGE)}</label>
+              <input
+                id="sso-idp-max-age"
+                data-testid="sso-idp-max-age"
+                inputMode="numeric"
+                placeholder="300"
+                value={maxAgeText}
+                onChange={(e) => setMaxAgeText(e.target.value)}
               />
             </>
           ) : (

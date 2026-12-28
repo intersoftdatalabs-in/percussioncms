@@ -35,6 +35,7 @@ const PROVIDER_ID = `qa-sso-${Date.now()}`;
 const SAML_PROVIDER_ID = `qa-sso-saml-${Date.now() + 1}`;
 const ENC_PROVIDER_ID = `qa-sso-enc-${Date.now() + 2}`;
 const PREVIEW_PROVIDER_ID = `qa-sso-preview-${Date.now() + 3}`;
+const POLICY_PROVIDER_ID = `qa-sso-policy-${Date.now() + 4}`;
 const CLIENT_SECRET = "qa-sso-secret-must-not-render";
 
 function ssoTabUrl() {
@@ -109,6 +110,7 @@ test.describe("Admin SSO Providers (#8978)", () => {
       SAML_PROVIDER_ID,
       ENC_PROVIDER_ID,
       PREVIEW_PROVIDER_ID,
+      POLICY_PROVIDER_ID,
     ]) {
       await deleteProviderIfPresent(page, providerId);
     }
@@ -401,12 +403,61 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await page.getByTestId("sso-idp-cancel").click();
   });
 
+  test("round-trips OIDC prompt/acr/max_age policy controls (#9318)", async ({ page }) => {
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-id").fill(POLICY_PROVIDER_ID);
+    await page.getByTestId("sso-idp-display-name").fill("QA SSO Policy");
+    await page.getByTestId("sso-idp-issuer").fill("https://idp.example.com");
+    await page.getByTestId("sso-idp-client-id").fill("percussion-qa");
+    await page.getByTestId("sso-idp-client-secret").fill(CLIENT_SECRET);
+    await page.getByTestId("sso-idp-prompt").fill("login consent");
+    await page.getByTestId("sso-idp-acr-values").fill("phr");
+    await page.getByTestId("sso-idp-required-acr").fill("phr");
+    await page.getByTestId("sso-idp-max-age").fill("300");
+    await page.getByTestId("sso-idp-mapping-claim-0").fill("groups");
+    await page.getByTestId("sso-idp-mapping-value-0").fill("qa-editors");
+    await page.getByTestId("sso-idp-mapping-role-0").fill("Editor");
+    await page.getByTestId("sso-idp-save").click();
+
+    const row = page.getByTestId(`sso-idp-row-${POLICY_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    // Edit: policy values prefilled from the stored provider.
+    await page.getByTestId(`sso-idp-edit-${POLICY_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-prompt")).toHaveValue("login consent");
+    await expect(page.getByTestId("sso-idp-acr-values")).toHaveValue("phr");
+    await expect(page.getByTestId("sso-idp-required-acr")).toHaveValue("phr");
+    await expect(page.getByTestId("sso-idp-max-age")).toHaveValue("300");
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9318-sso-policy-controls.png",
+      ),
+    });
+
+    // An invalid prompt combination is rejected locally without a save.
+    await page.getByTestId("sso-idp-prompt").fill("none login");
+    await page.getByTestId("sso-idp-save").click();
+    await expect(page.getByTestId("sso-idp-form-errors")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-form-errors")).toContainText(/prompt/);
+    await page.getByTestId("sso-idp-cancel").click();
+    await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
+  });
+
   test("shows the SAML field set when SAML is selected", async ({ page }) => {
     await openSsoTab(page);
     await page.getByTestId("sso-idp-add").click();
     await page.getByTestId("sso-idp-type").selectOption("SAML");
     await expect(page.getByTestId("sso-idp-entity-id")).toBeVisible();
     await expect(page.getByTestId("sso-idp-idp-cert")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-prompt")).toHaveCount(0);
+    await expect(page.getByTestId("sso-idp-acr-values")).toHaveCount(0);
+    await expect(page.getByTestId("sso-idp-required-acr")).toHaveCount(0);
+    await expect(page.getByTestId("sso-idp-max-age")).toHaveCount(0);
     await page.getByTestId("sso-idp-cancel").click();
     await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
   });
