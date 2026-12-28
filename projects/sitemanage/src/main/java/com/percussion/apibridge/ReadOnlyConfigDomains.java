@@ -2316,6 +2316,17 @@ final class ReadOnlyConfigDomains {
       String category,
       String sourceFile,
       String rawValue) {
+    addOperationalXmlValue(acc, key, displayName, category, sourceFile, rawValue, false);
+  }
+
+  private static void addOperationalXmlValue(
+      Accumulator acc,
+      String key,
+      String displayName,
+      String category,
+      String sourceFile,
+      String rawValue,
+      boolean forceSecret) {
     if (rawValue == null) {
       return;
     }
@@ -2324,7 +2335,7 @@ final class ReadOnlyConfigDomains {
     // (contentconnector Password/@encrypted), matching the perc-ds pwd.encrypted exemption.
     boolean secret =
         !key.toLowerCase(Locale.ROOT).endsWith(".encrypted")
-            && (looksSecretKey(key) || valueLooksCredentialBearing(value));
+            && (forceSecret || looksSecretKey(key) || valueLooksCredentialBearing(value));
     acc.add(
         readOnlyDef(
             key,
@@ -2647,8 +2658,10 @@ final class ReadOnlyConfigDomains {
    * its tag; attributes become {@code .<attribute>} entries and leaf text becomes the entry
    * value. The connection {@code User}/{@code Password} leaves are credential-named, so the
    * shared classifier masks them (defense-in-depth via {@link #looksSecretKey(String)}); this
-   * file is discovered only when present in the layout. Malformed or entity-bearing files
-   * contribute no entries.
+   * file is discovered only when present in the layout. Credential context propagates down the
+   * walk (Codex P2 round 2): a {@code PSXProperty} named {@code loginPw}/{@code key}/… masks
+   * its nested {@code <Value>} even though the leaf key segment is just {@code Value}.
+   * Malformed or entity-bearing files contribute no entries.
    */
   private static void parseContentConnector(Path path, Accumulator acc) {
     Document doc = parseXmlQuietly(path, SOURCE_CONTENT_CONNECTOR);
@@ -2659,11 +2672,11 @@ final class ReadOnlyConfigDomains {
     if (root == null) {
       return;
     }
-    walkContentConnector(root, "contentConnector", "Content connector", acc);
+    walkContentConnector(root, "contentConnector", "Content connector", acc, false);
   }
 
   private static void walkContentConnector(
-      Element element, String keyBase, String label, Accumulator acc) {
+      Element element, String keyBase, String label, Accumulator acc, boolean secretContext) {
     for (String attribute : sortedAttributeNames(element)) {
       addOperationalXmlValue(
           acc,
@@ -2671,7 +2684,8 @@ final class ReadOnlyConfigDomains {
           label + " " + attribute,
           CATEGORY_IMPORT,
           SOURCE_CONTENT_CONNECTOR,
-          element.getAttribute(attribute));
+          element.getAttribute(attribute),
+          secretContext);
     }
     Set<String> usedSegments = new LinkedHashSet<>();
     boolean hasElementChild = false;
@@ -2688,14 +2702,19 @@ final class ReadOnlyConfigDomains {
       String segment = uniqueIdentity(candidate, siblingIndex, usedSegments);
       String childLabel =
           label + " " + (rawName != null ? rawName : tag) + " (" + segment + ")";
-      walkContentConnector(child, keyBase + "." + segment, childLabel, acc);
+      boolean childSecret =
+          secretContext
+              || looksSecretKey(segment)
+              || (rawName != null && looksSecretKey(rawName))
+              || looksSecretKey(tag);
+      walkContentConnector(child, keyBase + "." + segment, childLabel, acc, childSecret);
       siblingIndex++;
     }
     if (!hasElementChild) {
       String text = element.getTextContent() == null ? "" : element.getTextContent().trim();
       if (!text.isEmpty() || !element.hasAttributes()) {
         addOperationalXmlValue(
-            acc, keyBase, label, CATEGORY_IMPORT, SOURCE_CONTENT_CONNECTOR, text);
+            acc, keyBase, label, CATEGORY_IMPORT, SOURCE_CONTENT_CONNECTOR, text, secretContext);
       }
     }
   }

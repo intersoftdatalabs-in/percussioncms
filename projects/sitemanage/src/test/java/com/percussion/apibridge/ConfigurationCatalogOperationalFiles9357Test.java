@@ -51,6 +51,8 @@ class ConfigurationCatalogOperationalFiles9357Test {
 
   private static final String RAW_CONNECTOR_USER = "connector-user-secret";
   private static final String RAW_CONNECTOR_PWD = "connector-pwd-secret";
+  private static final String RAW_CONNECTOR_LOGINPW = "connector-loginpw-secret";
+  private static final String RAW_CONNECTOR_KEY = "connector-key-secret";
   private static final String RAW_TIKA_PWD = "tika-attr-secret";
 
   private static final String TIKA_CONFIG =
@@ -122,6 +124,14 @@ class ConfigurationCatalogOperationalFiles9357Test {
             <PSXProperty name="Port"><Value>9992</Value></PSXProperty>
             <PSXProperty name="password"><Value>"""
           + RAW_CONNECTOR_PWD
+          + """
+          </Value></PSXProperty>
+            <PSXProperty name="loginPw"><Value>"""
+          + RAW_CONNECTOR_LOGINPW
+          + """
+          </Value></PSXProperty>
+            <PSXProperty name="key"><Value>"""
+          + RAW_CONNECTOR_KEY
           + """
           </Value></PSXProperty>
           </Properties>
@@ -318,7 +328,10 @@ class ConfigurationCatalogOperationalFiles9357Test {
     for (String key :
         List.of(
             "contentConnector.Connection.Password",
-            "contentConnector.Connection.Properties.password.Value")) {
+            "contentConnector.Connection.Properties.password.Value",
+            // Codex P2 round 2: exact-token credential property names mask their nested Value.
+            "contentConnector.Connection.Properties.loginPw.Value",
+            "contentConnector.Connection.Properties.key.Value")) {
       ConfigurationCatalogEntry secretEntry = entry(adaptor, key);
       assertTrue(secretEntry.getSecret(), key);
       assertEquals("********", secretEntry.getCurrentValue(), key);
@@ -352,12 +365,16 @@ class ConfigurationCatalogOperationalFiles9357Test {
         assertEquals("ADMIN", e.getVisibility(), e.getKey());
         assertNoFieldContains(e, RAW_CONNECTOR_USER);
         assertNoFieldContains(e, RAW_CONNECTOR_PWD);
+        assertNoFieldContains(e, RAW_CONNECTOR_LOGINPW);
+        assertNoFieldContains(e, RAW_CONNECTOR_KEY);
         assertNoFieldContains(e, RAW_TIKA_PWD);
       }
     }
     for (ConfigurationCatalogEntry e : adaptor.exportEntries(null, null, null).getEntries()) {
       assertNoFieldContains(e, RAW_CONNECTOR_USER);
       assertNoFieldContains(e, RAW_CONNECTOR_PWD);
+      assertNoFieldContains(e, RAW_CONNECTOR_LOGINPW);
+      assertNoFieldContains(e, RAW_CONNECTOR_KEY);
       assertNoFieldContains(e, RAW_TIKA_PWD);
     }
     for (String source : sources) {
