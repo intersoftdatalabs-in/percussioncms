@@ -139,7 +139,9 @@ function visibilityLabel(visibility: string | undefined): string {
  * objectstore.properties and authtypes.properties; #9271: DTS perc-catalina,
  * perc-security, per-service *-log4j2, and Tomcat 11 catalina.properties,
  * context.xml, server.xml, and log4j2-tomcat.xml; #9314: rxrepository.properties and
- * startupProcessManager.properties).
+ * startupProcessManager.properties; #9357: tika-config.xml, featureset.xml,
+ * stylesheetCleanupFilter.xml, sys_createTranslations.properties and
+ * contentconnector.xml).
  */
 const SOURCE_FILES = [
   "server.properties",
@@ -178,6 +180,11 @@ const SOURCE_FILES = [
   "log4j2-tomcat.xml",
   "rxrepository.properties",
   "startupProcessManager.properties",
+  "tika-config.xml",
+  "featureset.xml",
+  "stylesheetCleanupFilter.xml",
+  "sys_createTranslations.properties",
+  "contentconnector.xml",
 ] as const;
 
 const inputStyle: React.CSSProperties = {

@@ -23,6 +23,7 @@ import com.percussion.server.PSServer;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringReader;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -109,6 +110,17 @@ import org.w3c.dom.NodeList;
  * {@code config.xml} {@code <BrowserUISettings>} attributes ({@code ContentActions/@uiType},
  * {@code SearchSettings/@useCurrentCommunity}).
  *
+ * <p>The remaining operational {@code system/config} files (#9357, Slice of #9029) extend the same
+ * discovery to {@code tika-config.xml} (Tika parser excludes/includes, category {@code Search}),
+ * {@code featureset.xml} (feature versions), {@code stylesheetCleanupFilter.xml} (allowed
+ * namespaces/elements/attributes), {@code I18n/sys_createTranslations.properties} (translation
+ * relationship type and excluded locales; the shipped file's {@code //} comment lines are not
+ * properties), and {@code ContentConnector/contentconnector.xml} (category {@code Import}; walks
+ * connection/selectors/extractors/loaders/error handling, with the connection {@code User} and
+ * {@code Password} always masked). Deployed layouts differ per file ({@code rxconfig/tika-config.xml},
+ * {@code rxconfig/i18n/sys_createTranslations.properties} lowercase, {@code rxconfig/Server/...}
+ * for featureset/stylesheet), so resolution tries each layout with portable {@link Path} joins.
+ *
  * <p>Missing files yield an empty discovery (the static Server/JVM catalog is unaffected), so
  * unit/embedded contexts without a deployed logging/datasource layout simply show no read-only
  * domain entries. All path resolution uses {@link Path} joins (Windows/Linux/macOS safe).
@@ -157,6 +169,11 @@ final class ReadOnlyConfigDomains {
   static final String SOURCE_RXREPOSITORY_PROPERTIES = "rxrepository.properties";
   static final String SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES =
       "startupProcessManager.properties";
+  static final String SOURCE_TIKA_CONFIG = "tika-config.xml";
+  static final String SOURCE_FEATURESET = "featureset.xml";
+  static final String SOURCE_STYLESHEET_CLEANUP_FILTER = "stylesheetCleanupFilter.xml";
+  static final String SOURCE_SYS_CREATE_TRANSLATIONS = "sys_createTranslations.properties";
+  static final String SOURCE_CONTENT_CONNECTOR = "contentconnector.xml";
 
   static final String CATEGORY_LOGGING = "Logging";
   static final String CATEGORY_DATASOURCES = "Datasources";
@@ -172,6 +189,8 @@ final class ReadOnlyConfigDomains {
   static final String CATEGORY_SEARCH = "Search";
   static final String CATEGORY_TOMCAT = "Tomcat";
   static final String CATEGORY_DIAGNOSTICS = "Diagnostics";
+  static final String CATEGORY_SERVER = "Server";
+  static final String CATEGORY_IMPORT = "Import";
 
   /** Object store keys whose values are credentials even though their names lack a marker. */
   private static final Set<String> OBJECTSTORE_SECRET_KEYS = Set.of("loginId", "loginPw");
@@ -1739,7 +1758,9 @@ final class ReadOnlyConfigDomains {
           Map.entry("DSCONFIG_NAME", "Repository datasource config name"),
           Map.entry("DB_DRIVER_NAME", "Repository driver name"),
           Map.entry("DB_DRIVER_CLASS_NAME", "Repository JDBC driver class"),
-          Map.entry("DB_NAME", "Repository database name"));
+          Map.entry("DB_NAME", "Repository database name"),
+          Map.entry("sys_relationshiptype", "Translation relationship type"),
+          Map.entry("sys_excludelocales", "Excluded translation locales"));
 
   /**
    * Resolved {@code system/config} operational files plus {@code config.xml} (any component may
@@ -1753,7 +1774,12 @@ final class ReadOnlyConfigDomains {
       Path authtypesProperties,
       Path configXml,
       Path rxrepositoryProperties,
-      Path startupProcessManagerProperties) {
+      Path startupProcessManagerProperties,
+      Path tikaConfig,
+      Path featureset,
+      Path stylesheetCleanupFilter,
+      Path sysCreateTranslationsProperties,
+      Path contentConnectorXml) {
 
     static SystemConfigFiles of(
         Path auditLogProperties,
@@ -1770,6 +1796,11 @@ final class ReadOnlyConfigDomains {
           authtypesProperties,
           configXml,
           null,
+          null,
+          null,
+          null,
+          null,
+          null,
           null);
     }
 
@@ -1782,6 +1813,36 @@ final class ReadOnlyConfigDomains {
         Path configXml,
         Path rxrepositoryProperties,
         Path startupProcessManagerProperties) {
+      return of(
+          auditLogProperties,
+          percAuditlogConf,
+          rxloggerProperties,
+          objectstoreProperties,
+          authtypesProperties,
+          configXml,
+          rxrepositoryProperties,
+          startupProcessManagerProperties,
+          null,
+          null,
+          null,
+          null,
+          null);
+    }
+
+    static SystemConfigFiles of(
+        Path auditLogProperties,
+        Path percAuditlogConf,
+        Path rxloggerProperties,
+        Path objectstoreProperties,
+        Path authtypesProperties,
+        Path configXml,
+        Path rxrepositoryProperties,
+        Path startupProcessManagerProperties,
+        Path tikaConfig,
+        Path featureset,
+        Path stylesheetCleanupFilter,
+        Path sysCreateTranslationsProperties,
+        Path contentConnectorXml) {
       return new SystemConfigFiles(
           auditLogProperties,
           percAuditlogConf,
@@ -1790,11 +1851,16 @@ final class ReadOnlyConfigDomains {
           authtypesProperties,
           configXml,
           rxrepositoryProperties,
-          startupProcessManagerProperties);
+          startupProcessManagerProperties,
+          tikaConfig,
+          featureset,
+          stylesheetCleanupFilter,
+          sysCreateTranslationsProperties,
+          contentConnectorXml);
     }
 
     static SystemConfigFiles none() {
-      return of(null, null, null, null, null, null, null, null);
+      return of(null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     /**
@@ -1811,7 +1877,12 @@ final class ReadOnlyConfigDomains {
           rxConfigDir.resolve(SOURCE_AUTHTYPES_PROPERTIES),
           rxConfigDir.resolve(ConfigurationCatalog.SOURCE_CONFIG_XML),
           rxConfigDir.resolve("Default").resolve(SOURCE_RXREPOSITORY_PROPERTIES),
-          rxConfigDir.resolve(SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES));
+          rxConfigDir.resolve(SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES),
+          rxConfigDir.resolve(SOURCE_TIKA_CONFIG),
+          rxConfigDir.resolve(SOURCE_FEATURESET),
+          rxConfigDir.resolve(SOURCE_STYLESHEET_CLEANUP_FILTER),
+          rxConfigDir.resolve("I18n").resolve(SOURCE_SYS_CREATE_TRANSLATIONS),
+          rxConfigDir.resolve("ContentConnector").resolve(SOURCE_CONTENT_CONNECTOR));
     }
   }
 
@@ -1910,6 +1981,21 @@ final class ReadOnlyConfigDomains {
           null,
           acc);
     }
+    if (isRegular(files.tikaConfig())) {
+      parseTikaConfig(files.tikaConfig(), acc);
+    }
+    if (isRegular(files.featureset())) {
+      parseFeatureset(files.featureset(), acc);
+    }
+    if (isRegular(files.stylesheetCleanupFilter())) {
+      parseStylesheetCleanupFilter(files.stylesheetCleanupFilter(), acc);
+    }
+    if (isRegular(files.sysCreateTranslationsProperties())) {
+      addCreateTranslationsProperties(files.sysCreateTranslationsProperties(), acc);
+    }
+    if (isRegular(files.contentConnectorXml())) {
+      parseContentConnector(files.contentConnectorXml(), acc);
+    }
   }
 
   /** Production {@code system/config} resolution: deployed config dir, then layout candidates. */
@@ -1923,7 +2009,16 @@ final class ReadOnlyConfigDomains {
         firstExistingFile(systemConfigCandidates(ConfigurationCatalog.SOURCE_CONFIG_XML)),
         firstExistingFile(rxRepositoryCandidates()),
         firstExistingFile(
-            systemConfigCandidates(SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES)));
+            systemConfigCandidates(SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES)),
+        firstExistingFile(systemConfigCandidates(SOURCE_TIKA_CONFIG)),
+        firstExistingFile(systemConfigCandidates(SOURCE_FEATURESET)),
+        firstExistingFile(systemConfigCandidates(SOURCE_STYLESHEET_CLEANUP_FILTER)),
+        firstExistingFile(
+            systemConfigSubdirCandidates(
+                List.of("i18n", "I18n"), SOURCE_SYS_CREATE_TRANSLATIONS)),
+        firstExistingFile(
+            systemConfigSubdirCandidates(
+                List.of("ContentConnector"), SOURCE_CONTENT_CONNECTOR)));
   }
 
   /**
@@ -2021,6 +2116,42 @@ final class ReadOnlyConfigDomains {
     for (Path base : baseCandidates()) {
       candidates.add(base.resolve("rxconfig").resolve("Server").resolve(fileName));
       candidates.add(base.resolve("system").resolve("config").resolve(fileName));
+      // Deployed tika-config.xml lands directly under rxconfig/ (#9357 installer layout).
+      candidates.add(base.resolve("rxconfig").resolve(fileName));
+    }
+    return candidates;
+  }
+
+  /**
+   * Candidates for one operational config file in a named subdirectory (#9357): the deployed
+   * {@code rxconfig/Server/<subdir>} and {@code rxconfig/<subdir>} layouts and the source-tree
+   * {@code system/config/<subdir>} layout, for each subdir spelling supplied (the deployed
+   * translations directory is lowercase {@code i18n} while the source tree uses {@code I18n} —
+   * distinct on case-sensitive filesystems). Each segment is resolved separately.
+   */
+  private static List<Path> systemConfigSubdirCandidates(List<String> subdirs, String fileName) {
+    List<Path> candidates = new ArrayList<>();
+    try {
+      Path rxConfigDir = Path.of(PSServer.getRxConfigDir());
+      for (String subdir : subdirs) {
+        candidates.add(rxConfigDir.resolve(subdir).resolve(fileName));
+      }
+      for (String subdir : subdirs) {
+        candidates.add(rxConfigDir.getParent().resolve(subdir).resolve(fileName));
+      }
+    } catch (RuntimeException e) {
+      log.debug(
+          "Unable to resolve rxconfig dir for subdir system config discovery: {}",
+          e.getMessage());
+    }
+    for (Path base : baseCandidates()) {
+      for (String subdir : subdirs) {
+        candidates.add(
+            base.resolve("rxconfig").resolve("Server").resolve(subdir).resolve(fileName));
+        candidates.add(base.resolve("rxconfig").resolve(subdir).resolve(fileName));
+        candidates.add(
+            base.resolve("system").resolve("config").resolve(subdir).resolve(fileName));
+      }
     }
     return candidates;
   }
@@ -2170,6 +2301,422 @@ final class ReadOnlyConfigDomains {
       return "Auth type " + rawKey.substring(prefix.length()) + " implementation resource";
     }
     return "Auth types setting: " + rawKey;
+  }
+
+  /**
+   * Shared read-only Admin entry for the #9357 {@code system/config} XML domains: secret when the
+   * catalog key looks credential-bearing ({@link #looksSecretKey(String)}) or the value does
+   * ({@link #valueLooksCredentialBearing(String)}), so the masked contract matches every other
+   * discovered domain.
+   */
+  private static void addOperationalXmlValue(
+      Accumulator acc,
+      String key,
+      String displayName,
+      String category,
+      String sourceFile,
+      String rawValue) {
+    addOperationalXmlValue(acc, key, displayName, category, sourceFile, rawValue, false);
+  }
+
+  private static void addOperationalXmlValue(
+      Accumulator acc,
+      String key,
+      String displayName,
+      String category,
+      String sourceFile,
+      String rawValue,
+      boolean forceSecret) {
+    if (rawValue == null) {
+      return;
+    }
+    String value = rawValue.trim();
+    // An ".encrypted" flag leaf stays visible even under a credential-named parent
+    // (contentconnector Password/@encrypted), matching the perc-ds pwd.encrypted exemption.
+    boolean secret =
+        !key.toLowerCase(Locale.ROOT).endsWith(".encrypted")
+            && (forceSecret || looksSecretKey(key) || valueLooksCredentialBearing(value));
+    acc.add(
+        readOnlyDef(
+            key,
+            displayName,
+            "Read-only value discovered from "
+                + sourceFile
+                + " (edit "
+                + sourceFile
+                + " and restart to change).",
+            category,
+            sourceFile,
+            dataTypeFor(value),
+            secret,
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN),
+        value);
+  }
+
+  /**
+   * Parse {@code tika-config.xml} (#9357): the {@code service-loader} handler and, per {@code
+   * parser} in document order, its class plus {@code mime-exclude}/{@code mime} text entries and
+   * {@code parser-exclude} classes (category {@code Search} — Tika parsing feeds full-text
+   * search). Malformed or entity-bearing files contribute no entries.
+   */
+  private static void parseTikaConfig(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_TIKA_CONFIG);
+    if (doc == null) {
+      return;
+    }
+    addTikaServiceLoaders(doc, acc);
+    NodeList parsers = doc.getElementsByTagName("parser");
+    for (int p = 0; p < parsers.getLength(); p++) {
+      if (parsers.item(p) instanceof Element parser) {
+        addTikaParser(parser, p, acc);
+      }
+    }
+  }
+
+  private static void addTikaServiceLoaders(Document doc, Accumulator acc) {
+    NodeList loaders = doc.getElementsByTagName("service-loader");
+    for (int i = 0; i < loaders.getLength(); i++) {
+      if (!(loaders.item(i) instanceof Element loader)) {
+        continue;
+      }
+      String handler = StringUtils.trimToNull(loader.getAttribute("loadErrorHandler"));
+      if (handler != null) {
+        addOperationalXmlValue(
+            acc,
+            "tika.serviceLoader.loadErrorHandler",
+            "Tika service loader load-error handler",
+            CATEGORY_SEARCH,
+            SOURCE_TIKA_CONFIG,
+            handler);
+      }
+    }
+  }
+
+  private static void addTikaParser(Element parser, int index, Accumulator acc) {
+    String base = "tika.parser." + index;
+    String parserClass = StringUtils.trimToNull(parser.getAttribute("class"));
+    if (parserClass != null) {
+      addOperationalXmlValue(
+          acc,
+          base + ".class",
+          "Tika parser " + index + " class",
+          CATEGORY_SEARCH,
+          SOURCE_TIKA_CONFIG,
+          parserClass);
+    }
+    TikaChildCounters counters = new TikaChildCounters();
+    for (Node node = parser.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (node instanceof Element child) {
+        addTikaParserChild(child, base, index, counters, acc);
+      }
+    }
+  }
+
+  /** Per-parser child counters (mutable accumulator carried across one parser's children). */
+  private static final class TikaChildCounters {
+    int mimeExclude;
+    int mime;
+    int parserExclude;
+  }
+
+  private static void addTikaParserChild(
+      Element child, String base, int parserIndex, TikaChildCounters counters, Accumulator acc) {
+    switch (child.getTagName()) {
+      case "mime-exclude" -> addOperationalXmlValue(
+          acc,
+          base + ".mimeExclude." + counters.mimeExclude++,
+          "Tika parser " + parserIndex + " excluded MIME type",
+          CATEGORY_SEARCH,
+          SOURCE_TIKA_CONFIG,
+          child.getTextContent());
+      case "mime" -> addOperationalXmlValue(
+          acc,
+          base + ".mime." + counters.mime++,
+          "Tika parser " + parserIndex + " MIME type",
+          CATEGORY_SEARCH,
+          SOURCE_TIKA_CONFIG,
+          child.getTextContent());
+      case "parser-exclude" -> addTikaParserExclude(child, base, parserIndex, counters, acc);
+      default -> {
+        // Unknown parser children are not cataloged (forward-compatible).
+      }
+    }
+  }
+
+  private static void addTikaParserExclude(
+      Element child, String base, int parserIndex, TikaChildCounters counters, Accumulator acc) {
+    int index = counters.parserExclude++;
+    for (String attribute : sortedAttributeNames(child)) {
+      addOperationalXmlValue(
+          acc,
+          base + ".parserExclude." + index + "." + keyToken(attribute, attribute),
+          "Tika parser " + parserIndex + " excluded parser " + attribute,
+          CATEGORY_SEARCH,
+          SOURCE_TIKA_CONFIG,
+          child.getAttribute(attribute));
+    }
+    if (!child.hasAttributes()) {
+      addOperationalXmlValue(
+          acc,
+          base + ".parserExclude." + index,
+          "Tika parser " + parserIndex + " excluded parser",
+          CATEGORY_SEARCH,
+          SOURCE_TIKA_CONFIG,
+          child.getTextContent());
+    }
+  }
+
+  /**
+   * Parse {@code featureset.xml} (#9357): per {@code PSXFeature} (identity = tokenized {@code
+   * Name}), each {@code PSXVersion}'s {@code Number} and {@code Introduced} attributes.
+   * Malformed or entity-bearing files contribute no entries.
+   */
+  private static void parseFeatureset(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_FEATURESET);
+    if (doc == null) {
+      return;
+    }
+    Set<String> usedIdentities = new LinkedHashSet<>();
+    NodeList features = doc.getElementsByTagName("PSXFeature");
+    for (int i = 0; i < features.getLength(); i++) {
+      if (!(features.item(i) instanceof Element feature)) {
+        continue;
+      }
+      String rawName = StringUtils.trimToNull(feature.getAttribute("Name"));
+      String identity =
+          uniqueIdentity(keyToken(rawName, "feature-" + i), i, usedIdentities);
+      String label = "Feature set entry " + (rawName != null ? rawName : identity);
+      int versionIndex = 0;
+      for (Node node = feature.getFirstChild(); node != null; node = node.getNextSibling()) {
+        if (!(node instanceof Element version) || !"PSXVersion".equals(version.getTagName())) {
+          continue;
+        }
+        String number = StringUtils.trimToNull(version.getAttribute("Number"));
+        String versionKey = number != null ? keyToken(number, "version-" + versionIndex) : "version-" + versionIndex;
+        String base = "featureset." + identity + ".version." + versionKey;
+        if (number != null) {
+          addOperationalXmlValue(
+              acc,
+              base + ".number",
+              label + " version number",
+              CATEGORY_SERVER,
+              SOURCE_FEATURESET,
+              number);
+        }
+        String introduced = StringUtils.trimToNull(version.getAttribute("Introduced"));
+        if (introduced != null) {
+          addOperationalXmlValue(
+              acc,
+              base + ".introduced",
+              label + " version introduced date",
+              CATEGORY_SERVER,
+              SOURCE_FEATURESET,
+              introduced);
+        }
+        versionIndex++;
+      }
+    }
+  }
+
+  /**
+   * Parse {@code stylesheetCleanupFilter.xml} (#9357): per {@code allowedNamespace} in document
+   * order, its attributes ({@code name} — emitted even when empty for the default namespace —
+   * {@code declAllowed}, {@code declValue}) and nested {@code allowedElement}/{@code
+   * allowedAttribute} names. Malformed or entity-bearing files contribute no entries.
+   */
+  private static void parseStylesheetCleanupFilter(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_STYLESHEET_CLEANUP_FILTER);
+    if (doc == null) {
+      return;
+    }
+    NodeList namespaces = doc.getElementsByTagName("allowedNamespace");
+    for (int i = 0; i < namespaces.getLength(); i++) {
+      if (!(namespaces.item(i) instanceof Element namespace)) {
+        continue;
+      }
+      String base = "stylesheetCleanupFilter.allowedNamespace." + i;
+      String rawName = namespace.hasAttribute("name") ? namespace.getAttribute("name") : null;
+      String label =
+          "Stylesheet cleanup namespace "
+              + i
+              + (StringUtils.isNotBlank(rawName) ? " (" + rawName.trim() + ")" : "");
+      for (String attribute : sortedAttributeNames(namespace)) {
+        addOperationalXmlValue(
+            acc,
+            base + "." + keyToken(attribute, attribute),
+            label + " " + attribute,
+            CATEGORY_SERVER,
+            SOURCE_STYLESHEET_CLEANUP_FILTER,
+            namespace.getAttribute(attribute));
+      }
+      addStylesheetNamespaceChildren(namespace, base, label, acc);
+    }
+  }
+
+  private static void addStylesheetNamespaceChildren(
+      Element namespace, String base, String label, Accumulator acc) {
+    int elements = 0;
+    int attributes = 0;
+    for (Node node = namespace.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (!(node instanceof Element child)) {
+        continue;
+      }
+      String tag = child.getTagName();
+      int index;
+      if ("allowedElement".equals(tag)) {
+        index = elements++;
+      } else if ("allowedAttribute".equals(tag)) {
+        index = attributes++;
+      } else {
+        continue;
+      }
+      addStylesheetChild(child, base, label, tag, index, acc);
+    }
+  }
+
+  private static void addStylesheetChild(
+      Element child, String base, String label, String tag, int index, Accumulator acc) {
+    String childBase = base + "." + keyToken(tag, tag) + "." + index;
+    List<String> childAttributes = sortedAttributeNames(child);
+    for (String attribute : childAttributes) {
+      addOperationalXmlValue(
+          acc,
+          childBase + "." + keyToken(attribute, attribute),
+          label + " " + tag + " " + index + " " + attribute,
+          CATEGORY_SERVER,
+          SOURCE_STYLESHEET_CLEANUP_FILTER,
+          child.getAttribute(attribute));
+    }
+    if (childAttributes.isEmpty()) {
+      addOperationalXmlValue(
+          acc,
+          childBase,
+          label + " " + tag + " " + index,
+          CATEGORY_SERVER,
+          SOURCE_STYLESHEET_CLEANUP_FILTER,
+          child.getTextContent());
+    }
+  }
+
+  /**
+   * Parse {@code sys_createTranslations.properties} (#9357) onto read-only Admin entries (prefix
+   * {@code createTranslations.}, category {@code Server}). The shipped file comments its keys
+   * with {@code //} lines, which {@link Properties} does not treat as comments, so {@code //}
+   * lines are dropped before loading; {@code #}/{@code !} comments keep standard semantics.
+   * Bytes decode as ISO-8859-1 — the same encoding {@code Properties.load(InputStream)} uses in
+   * the runtime consumer ({@code PSCreateTranslations}) — so catalog values match what
+   * translation creation actually reads.
+   */
+  private static void addCreateTranslationsProperties(Path path, Accumulator acc) {
+    List<String> lines;
+    try {
+      String text = new String(Files.readAllBytes(path), StandardCharsets.ISO_8859_1);
+      lines = text.lines().toList();
+    } catch (IOException | RuntimeException e) {
+      log.debug(
+          "Unable to read {} for read-only catalog discovery: {}",
+          path.getFileName(),
+          e.getMessage());
+      return;
+    }
+    List<String> contentLines = new ArrayList<>();
+    for (String line : lines) {
+      if (!line.trim().startsWith("//")) {
+        contentLines.add(line);
+      }
+    }
+    Properties properties = new Properties();
+    try {
+      properties.load(new StringReader(String.join("\n", contentLines)));
+    } catch (IOException | RuntimeException e) {
+      log.debug(
+          "Unable to parse {} for read-only catalog discovery: {}",
+          path.getFileName(),
+          e.getMessage());
+      return;
+    }
+    List<String> names = new ArrayList<>(properties.stringPropertyNames());
+    Collections.sort(names);
+    for (String rawKey : names) {
+      addSystemPropertyEntry(
+          SOURCE_SYS_CREATE_TRANSLATIONS,
+          CATEGORY_SERVER,
+          "createTranslations",
+          rawKey,
+          systemDisplayName("createTranslations", rawKey, "Create translations"),
+          properties.getProperty(rawKey),
+          null,
+          acc);
+    }
+  }
+
+  /**
+   * Parse {@code ContentConnector/contentconnector.xml} (#9357, category {@code Import}) by
+   * walking the shipped structure generically: element identity is its tokenized {@code name}
+   * attribute when present (so {@code PSXProperty} rows key on their property name), otherwise
+   * its tag; attributes become {@code .<attribute>} entries and leaf text becomes the entry
+   * value. The connection {@code User}/{@code Password} leaves are credential-named, so the
+   * shared classifier masks them (defense-in-depth via {@link #looksSecretKey(String)}); this
+   * file is discovered only when present in the layout. Credential context propagates down the
+   * walk (Codex P2 round 2): a {@code PSXProperty} named {@code loginPw}/{@code key}/… masks
+   * its nested {@code <Value>} even though the leaf key segment is just {@code Value}.
+   * Malformed or entity-bearing files contribute no entries.
+   */
+  private static void parseContentConnector(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_CONTENT_CONNECTOR);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null) {
+      return;
+    }
+    walkContentConnector(root, "contentConnector", "Content connector", acc, false);
+  }
+
+  private static void walkContentConnector(
+      Element element, String keyBase, String label, Accumulator acc, boolean secretContext) {
+    for (String attribute : sortedAttributeNames(element)) {
+      addOperationalXmlValue(
+          acc,
+          keyBase + "." + keyToken(attribute, attribute),
+          label + " " + attribute,
+          CATEGORY_IMPORT,
+          SOURCE_CONTENT_CONNECTOR,
+          element.getAttribute(attribute),
+          secretContext);
+    }
+    Set<String> usedSegments = new LinkedHashSet<>();
+    boolean hasElementChild = false;
+    int siblingIndex = 0;
+    for (Node node = element.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (!(node instanceof Element child)) {
+        continue;
+      }
+      hasElementChild = true;
+      String tag = child.getTagName();
+      String rawName = StringUtils.trimToNull(child.getAttribute("name"));
+      String candidate =
+          rawName != null ? keyToken(rawName, tag) : keyToken(tag, "element-" + siblingIndex);
+      String segment = uniqueIdentity(candidate, siblingIndex, usedSegments);
+      String childLabel =
+          label + " " + (rawName != null ? rawName : tag) + " (" + segment + ")";
+      boolean childSecret =
+          secretContext
+              || looksSecretKey(segment)
+              || (rawName != null && looksSecretKey(rawName))
+              || looksSecretKey(tag);
+      walkContentConnector(child, keyBase + "." + segment, childLabel, acc, childSecret);
+      siblingIndex++;
+    }
+    if (!hasElementChild) {
+      String text = element.getTextContent() == null ? "" : element.getTextContent().trim();
+      if (!text.isEmpty() || !element.hasAttributes()) {
+        addOperationalXmlValue(
+            acc, keyBase, label, CATEGORY_IMPORT, SOURCE_CONTENT_CONNECTOR, text, secretContext);
+      }
+    }
   }
 
   /**
