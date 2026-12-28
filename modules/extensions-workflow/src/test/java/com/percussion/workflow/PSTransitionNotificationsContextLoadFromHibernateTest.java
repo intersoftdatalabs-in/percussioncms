@@ -31,35 +31,39 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
  * Pure mapping tests for {@link PSTransitionNotificationsContext#loadFromHibernate(int, int)} added
- * in #1561 Phase 4c. Mirrors {@code PSLoadFromHibernateTest} (Phase 4b) — these tests are placed
- * alongside the legacy classes they exercise, but the legacy classes still expose only raw-JDBC
- * read constructors, so the suite is {@link Disabled} until the Phase 4d-1d Spring+H2
- * infrastructure ships.
- *
- * <p>The mock service is wired into {@link PSWorkflowServiceLocator} via reflection on the private
- * static {@code AtomicReference} field so the disabled tests will pass as soon as the raw-JDBC read
- * path is replaced (Phase 4d-1d follow-up).
+ * in #1561 Phase 4c. Mirrors {@code PSLoadFromHibernateTest} (Phase 4b) — hermetic Mockito tests
+ * that wire a mock {@link IPSWorkflowService} into {@link PSWorkflowServiceLocator}'s static
+ * {@code AtomicReference} for the duration of each test and restore the previous value in {@link
+ * #tearDown()}.
  */
-@Disabled(
-    "PSTransitionNotificationsContext read constructors still use the legacy raw-JDBC path;"
-        + " will be re-enabled when Spring+H2 test"
-        + " infrastructure ships (Phase 4d-1d follow-up).")
 public class PSTransitionNotificationsContextLoadFromHibernateTest {
 
   private IPSWorkflowService mockWf;
+  private IPSWorkflowService savedWorkflowService;
 
   @BeforeEach
   void setUp() throws Exception {
     mockWf = mock(IPSWorkflowService.class);
+    savedWorkflowService = workflowServiceRef().get();
+    workflowServiceRef().set(mockWf);
+  }
+
+  @AfterEach
+  void tearDown() throws Exception {
+    workflowServiceRef().set(savedWorkflowService);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static AtomicReference<IPSWorkflowService> workflowServiceRef() throws Exception {
     Field f = PSWorkflowServiceLocator.class.getDeclaredField("workflowService");
     f.setAccessible(true);
-    f.set(null, new AtomicReference<>(mockWf));
+    return (AtomicReference<IPSWorkflowService>) f.get(null);
   }
 
   @Test

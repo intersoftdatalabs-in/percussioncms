@@ -27,34 +27,35 @@ import com.percussion.services.system.PSSystemServiceLocator;
 import com.percussion.services.workflow.data.PSNotificationDef;
 import com.percussion.utils.guid.IPSGuid;
 import java.lang.reflect.Field;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
  * Pure mapping tests for {@link PSNotificationsContext#loadFromHibernate(int, int)} added in #1561
- * Phase 4c. Mirrors {@code PSLoadFromHibernateTest} (Phase 4b) — these tests are placed alongside
- * the legacy classes they exercise, but the legacy classes still expose only raw-JDBC read
- * constructors, so the suite is {@link Disabled} until the Phase 4d-1d Spring+H2 infrastructure
- * ships.
- *
- * <p>The mock service is wired into {@link PSSystemServiceLocator} via reflection on the private
- * static field so the disabled tests will pass as soon as the raw-JDBC read path is replaced (Phase
- * 4d-1d follow-up).
+ * Phase 4c. Mirrors {@code PSLoadFromHibernateTest} (Phase 4b) — hermetic Mockito tests that wire a
+ * mock {@link IPSSystemService} into {@link PSSystemServiceLocator} for the duration of each test
+ * (and restore the previous locator value in {@link #tearDown()}).
  */
-@Disabled(
-    "PSNotificationsContext read constructors still use the legacy raw-JDBC path;"
-        + " will be re-enabled when Spring+H2 test infrastructure ships (Phase 4+ follow-up).")
 public class PSNotificationsContextLoadFromHibernateTest {
 
   private IPSSystemService mockSystem;
+  private IPSSystemService savedSystem;
 
   @BeforeEach
   void setUp() throws Exception {
     mockSystem = mock(IPSSystemService.class);
     Field f = PSSystemServiceLocator.class.getDeclaredField("ssr");
     f.setAccessible(true);
+    savedSystem = (IPSSystemService) f.get(null);
     f.set(null, mockSystem);
+  }
+
+  @AfterEach
+  void tearDown() throws Exception {
+    Field f = PSSystemServiceLocator.class.getDeclaredField("ssr");
+    f.setAccessible(true);
+    f.set(null, savedSystem);
   }
 
   @Test
@@ -70,9 +71,7 @@ public class PSNotificationsContextLoadFromHibernateTest {
   }
 
   @Test
-  void throwsWhenNotificationDefMissing() throws Exception {
-    // This is the only test that exercises the state-machine path — it cannot run without
-    // a working service locator override. Left disabled; see class-level javadoc.
+  void loadsSubjectAndBodyWhenNotificationDefFound() throws Exception {
     PSNotificationDef hib = mock(PSNotificationDef.class);
     IPSGuid mockGuid = mock(IPSGuid.class);
     when(mockGuid.longValue()).thenReturn(7L);
@@ -90,7 +89,7 @@ public class PSNotificationsContextLoadFromHibernateTest {
   }
 
   @Test
-  void throwsWhenNotificationDefMissingAndNoConnection() {
+  void throwsWhenNotificationDefMissing() {
     when(mockSystem.findNotificationDef(7L, 11L)).thenReturn(null);
     assertThrows(
         PSEntryNotFoundException.class, () -> PSNotificationsContext.loadFromHibernate(7, 11));
