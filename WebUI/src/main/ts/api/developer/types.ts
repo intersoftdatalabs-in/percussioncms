@@ -1782,6 +1782,12 @@ export interface ExtensionDef {
   restoreRequestParamsOnError?: boolean;
   jexlExtension?: boolean;
   supportedInterfaces?: string[];
+  /** Resource addresses loaded by the extension (#9408). */
+  resourceLocations?: string[];
+  /** Resources this extension supplies to other extensions (#9408). */
+  suppliedResources?: string[];
+  /** Extension references this extension depends on (#9408). */
+  requiredApplications?: string[];
   runtimeParameters?: { name?: string; dataType?: string; description?: string }[];
   initParameters?: Record<string, string>;
   methods?: Record<string, ExtensionMethodDef> | ExtensionMethodDef[];

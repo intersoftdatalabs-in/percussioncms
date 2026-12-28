@@ -3767,10 +3767,11 @@ public class PSDeveloperMessagesTmxParityTest {
         "Expected at least 594 R-S Developer keys (522 missing-all + 72 already complete), got "
             + scope.size());
     assertEquals(
-        523,
+        530,
         resolveBatchRsBackfilledScope8934(segsByTuid.keySet()).size(),
-        "Expected exactly 523 Batch 5 R-S backfilled keys"
-            + " (522 from #8934 plus Stored-as-text injection hint added complete by #9407)");
+        "Expected exactly 530 Batch 5 R-S backfilled keys (522 from #8934 plus Stored-as-text"
+            + " injection hint added complete by #9407 plus seven extension resource/restore"
+            + " keys added complete by #9408)");
 
     List<String> gaps = new ArrayList<>();
     for (String tuid : scope) {

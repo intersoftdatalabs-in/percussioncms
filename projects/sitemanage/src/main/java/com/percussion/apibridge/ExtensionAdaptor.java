@@ -367,8 +367,13 @@ public class ExtensionAdaptor implements IExtensionAdaptor {
 
     // Wire booleans/version are primitives — clients should round-trip GET then PUT.
     // version<=0 means "omit / keep current" (Jackson cannot distinguish omitted from 0).
+    // restoreRequestParamsOnError carries a *Specified marker (#9408) so a partial PUT that
+    // omits the flag preserves the stored value instead of resetting it to false.
     boolean deprecated = body.isDeprecated();
-    boolean restoreOnError = body.isRestoreRequestParamsOnError();
+    boolean restoreOnError =
+        body.isRestoreRequestParamsOnErrorSpecified()
+            ? body.isRestoreRequestParamsOnError()
+            : current.isRestoreRequestParamsOnError();
     long version = body.getVersion() > 0 ? body.getVersion() : current.getVersion();
 
     PSExtensionDef def =
@@ -473,9 +478,14 @@ public class ExtensionAdaptor implements IExtensionAdaptor {
             resourceUrls.iterator(),
             initProps,
             runtime.iterator(),
-            suppliedUrls.iterator(),
+            null,
             deprecated,
             restoreRequestParamsOnError);
+    if (suppliedResources != null) {
+      // Explicit REST value (including an explicit clear) is pinned so the extension handler
+      // does not re-derive suppliedResources from resourceLocations on install/update (#9408).
+      def.setSuppliedResourcesExplicit(suppliedUrls.iterator());
+    }
 
     if (requiredApplications != null && !requiredApplications.isEmpty()) {
       List<PSExtensionRef> apps = new ArrayList<>();

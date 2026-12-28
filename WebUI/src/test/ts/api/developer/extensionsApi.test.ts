@@ -24,13 +24,17 @@ import {
   extensionScriptBody,
   formatExtensionInterfaces,
   getExtensionDetail,
+  extensionStringListFingerprint,
   isExtensionWriteReady,
   isImmutableExtension,
   isImmutableExtensionContext,
   isJavaScriptExtensionHandler,
   isValidExtensionName,
+  isValidExtensionReference,
+  isValidExtensionResourceUrl,
   listExtensions,
   normalizeExtensionName,
+  normalizeExtensionStringList,
   normalizeInitParameters,
   normalizeSupportedInterfaces,
   parseExtensionInterfaces,
@@ -241,6 +245,104 @@ describe("extension name and immutability helpers", () => {
         entry: [{ key: "className", value: "com.percussion.generic.PSAdd" }],
       }),
     ).toBe("com.percussion.generic.PSAdd");
+  });
+});
+
+describe("extension resource list helpers (#9408)", () => {
+  it("normalizes string lists from arrays, bare strings, and blanks", () => {
+    expect(normalizeExtensionStringList([" a ", "", "  ", "b"])).toEqual(["a", "b"]);
+    expect(normalizeExtensionStringList("https://example.com/a")).toEqual([
+      "https://example.com/a",
+    ]);
+    expect(normalizeExtensionStringList(null)).toEqual([]);
+    expect(normalizeExtensionStringList({ item: ["a"] })).toEqual([]);
+    expect(extensionStringListFingerprint([" a ", ""])).toBe(
+      extensionStringListFingerprint(["a"]),
+    );
+  });
+
+  it("validates absolute resource URLs like ExtensionAdaptor.toUrls", () => {
+    expect(isValidExtensionResourceUrl("https://example.com/a.html")).toBe(true);
+    expect(isValidExtensionResourceUrl("file:sys_resources/ext/res.html")).toBe(true);
+    expect(isValidExtensionResourceUrl("not a url")).toBe(false);
+    expect(isValidExtensionResourceUrl("https://example.com/a b.html")).toBe(false);
+    expect(isValidExtensionResourceUrl("no-scheme/path")).toBe(false);
+    expect(isValidExtensionResourceUrl("")).toBe(false);
+  });
+
+  it("validates extension references like PSExtensionRef(fullName)", () => {
+    expect(isValidExtensionReference("Java/user/my_ext")).toBe(true);
+    expect(isValidExtensionReference("Java/global/percussion/generic/sys_ToUpperCase")).toBe(true);
+    expect(isValidExtensionReference("JavaScript/user/helper_ext")).toBe(true);
+    expect(isValidExtensionReference("JavaScript/user/helper-ext")).toBe(false);
+    expect(isValidExtensionReference("no-slashes")).toBe(false);
+    expect(isValidExtensionReference("Java/user")).toBe(false);
+    expect(isValidExtensionReference("Java//name")).toBe(false);
+    expect(isValidExtensionReference("Java/user/bad name")).toBe(false);
+    expect(isValidExtensionReference("")).toBe(false);
+  });
+
+  it("normalizes GET detail resource lists in withGaps", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            Extension: {
+              extensionName: "my_user_ext",
+              restoreRequestParamsOnError: true,
+              resourceLocations: "https://example.com/single.html",
+              suppliedResources: ["https://example.com/s.js"],
+              requiredApplications: ["Java/user/other_ext"],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      const detail = await getExtensionDetail("my_user_ext");
+      expect(detail.restoreRequestParamsOnError).toBe(true);
+      expect(detail.resourceLocations).toEqual(["https://example.com/single.html"]);
+      expect(detail.suppliedResources).toEqual(["https://example.com/s.js"]);
+      expect(detail.requiredApplications).toEqual(["Java/user/other_ext"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("wraps resource lists and clears empty lists with a blank sentinel", () => {
+    expect(
+      wrapExtensionForWire({
+        extensionName: "my_user_ext",
+        supportedInterfaces: ["com.percussion.extension.IPSUdfProcessor"],
+        resourceLocations: ["https://example.com/a.html"],
+        suppliedResources: ["https://example.com/s.js"],
+        requiredApplications: ["Java/user/other_ext"],
+        restoreRequestParamsOnError: true,
+      }).Extension,
+    ).toEqual(
+      expect.objectContaining({
+        resourceLocations: ["https://example.com/a.html"],
+        suppliedResources: ["https://example.com/s.js"],
+        requiredApplications: ["Java/user/other_ext"],
+        restoreRequestParamsOnError: true,
+      }),
+    );
+    expect(
+      wrapExtensionForWire({
+        extensionName: "my_user_ext",
+        supportedInterfaces: ["com.percussion.extension.IPSUdfProcessor"],
+        resourceLocations: [],
+        suppliedResources: [],
+        requiredApplications: [],
+      }).Extension,
+    ).toEqual(
+      expect.objectContaining({
+        resourceLocations: [""],
+        suppliedResources: [""],
+        requiredApplications: [""],
+      }),
+    );
   });
 });
 

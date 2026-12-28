@@ -316,8 +316,9 @@ public abstract class PSExtensionHandler implements IPSExtensionHandler {
       // save the resources to disk
       saveResources(def, resources);
 
-      // add the saved resource files to the def
-      def.setSuppliedResources(getResources(def));
+      // add the saved resource files to the def — unless the caller pinned an explicit
+      // supplied-resource list (REST Admin write, #9408).
+      applySuppliedResources(def, this::getResources);
 
       // save it
       m_config.addExtensionDef(def);
@@ -436,6 +437,25 @@ public abstract class PSExtensionHandler implements IPSExtensionHandler {
    * @throws IllegalArgumentException if def is <code>null</code>.
    * @throws PSExtensionException if the files cannot be located.
    */
+  /** Catalogs extension resources for install/update callers. */
+  @FunctionalInterface
+  interface ResourceCataloger {
+    Iterator<URL> catalog(IPSExtensionDef def) throws PSExtensionException;
+  }
+
+  /**
+   * Applies catalogued supplied resources on install/update unless the definition pinned them
+   * explicitly (REST Admin write, #9408). The classic XML/package path keeps the historical
+   * derivation from resource locations.
+   */
+  static void applySuppliedResources(IPSExtensionDef def, ResourceCataloger cataloger)
+      throws PSExtensionException {
+    if (def instanceof PSExtensionDef pdef && pdef.isSuppliedResourcesExplicit()) {
+      return;
+    }
+    def.setSuppliedResources(cataloger.catalog(def));
+  }
+
   public Iterator<URL> getResources(IPSExtensionDef def) throws PSExtensionException {
     if (def == null) throw new IllegalArgumentException("def may not be null.");
 

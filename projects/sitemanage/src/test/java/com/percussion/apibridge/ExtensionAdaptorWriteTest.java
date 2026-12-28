@@ -521,6 +521,141 @@ class ExtensionAdaptorWriteTest {
   }
 
   @Test
+  void register_persistsResourceListsAndRequiredApplicationsRoundTrip() {
+    Extension body = userBody("my_user_ext");
+    body.setResourceLocations(List.of("https://example.com/resource.html"));
+    body.setSuppliedResources(List.of("https://example.com/supplied.js"));
+    body.setRequiredApplications(List.of("Java/global/percussion/generic/sys_ToUpperCase"));
+
+    Extension created = adaptor.registerExtension(BASE, body);
+    Extension fetched = adaptor.findExtensionByKey(BASE, created.getFqn());
+
+    assertEquals(List.of("https://example.com/resource.html"), fetched.getResourceLocations());
+    assertEquals(List.of("https://example.com/supplied.js"), fetched.getSuppliedResources());
+    assertEquals(
+        List.of("Java/global/percussion/generic/sys_ToUpperCase"),
+        fetched.getRequiredApplications());
+  }
+
+  @Test
+  void update_replacesAndClearsResourceListsAndRequiredApplications() {
+    Extension body = userBody("my_user_ext");
+    body.setResourceLocations(List.of("https://example.com/old.html"));
+    body.setSuppliedResources(List.of("https://example.com/old.js"));
+    body.setRequiredApplications(List.of("Java/global/percussion/generic/sys_Old"));
+    adaptor.registerExtension(BASE, body);
+
+    Extension replace = userBody("my_user_ext");
+    replace.setResourceLocations(List.of("https://example.com/new.html"));
+    replace.setSuppliedResources(List.of("https://example.com/new.js"));
+    replace.setRequiredApplications(List.of("Java/global/percussion/generic/sys_New"));
+    Extension updated = adaptor.updateExtension(BASE, "my_user_ext", replace);
+    assertEquals(List.of("https://example.com/new.html"), updated.getResourceLocations());
+    assertEquals(List.of("https://example.com/new.js"), updated.getSuppliedResources());
+    assertEquals(
+        List.of("Java/global/percussion/generic/sys_New"), updated.getRequiredApplications());
+
+    // Omitted lists preserve the stored values.
+    Extension omit = userBody("my_user_ext");
+    omit.setResourceLocations(null);
+    omit.setSuppliedResources(null);
+    omit.setRequiredApplications(null);
+    Extension kept = adaptor.updateExtension(BASE, "my_user_ext", omit);
+    assertEquals(List.of("https://example.com/new.html"), kept.getResourceLocations());
+    assertEquals(List.of("https://example.com/new.js"), kept.getSuppliedResources());
+    assertEquals(
+        List.of("Java/global/percussion/generic/sys_New"), kept.getRequiredApplications());
+
+    // Empty lists clear the stored values.
+    Extension clear = userBody("my_user_ext");
+    clear.setResourceLocations(List.of());
+    clear.setSuppliedResources(List.of());
+    clear.setRequiredApplications(List.of());
+    Extension cleared = adaptor.updateExtension(BASE, "my_user_ext", clear);
+    assertTrue(
+        cleared.getResourceLocations() == null || cleared.getResourceLocations().isEmpty());
+    assertTrue(cleared.getSuppliedResources() == null || cleared.getSuppliedResources().isEmpty());
+    assertTrue(
+        cleared.getRequiredApplications() == null
+            || cleared.getRequiredApplications().isEmpty());
+  }
+
+  @Test
+  void update_blankSentinelClearsResourceLists() {
+    // Wire clear path: JAXB unwrap drops empty arrays, so the SPA sends [""].
+    Extension body = userBody("my_user_ext");
+    body.setResourceLocations(List.of("https://example.com/resource.html"));
+    body.setSuppliedResources(List.of("https://example.com/supplied.js"));
+    body.setRequiredApplications(List.of("Java/global/percussion/generic/sys_ToUpperCase"));
+    adaptor.registerExtension(BASE, body);
+
+    Extension clear = userBody("my_user_ext");
+    clear.setResourceLocations(List.of(" "));
+    clear.setSuppliedResources(List.of(""));
+    clear.setRequiredApplications(List.of(" "));
+    Extension cleared = adaptor.updateExtension(BASE, "my_user_ext", clear);
+
+    assertTrue(
+        cleared.getResourceLocations() == null || cleared.getResourceLocations().isEmpty());
+    assertTrue(cleared.getSuppliedResources() == null || cleared.getSuppliedResources().isEmpty());
+    assertTrue(
+        cleared.getRequiredApplications() == null
+            || cleared.getRequiredApplications().isEmpty());
+  }
+
+  @Test
+  void update_invalidResourceLocationUrlIsRejected() {
+    Extension body = userBody("my_user_ext");
+    body.setResourceLocations(List.of("not a url"));
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.registerExtension(BASE, body));
+    assertTrue(ex.getMessage().contains("resourceLocations"), ex.getMessage());
+
+    Extension body2 = userBody("my_user_ext");
+    body2.setSuppliedResources(List.of("https://example.com/has space.js"));
+    IllegalArgumentException ex2 =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.registerExtension(BASE, body2));
+    assertTrue(ex2.getMessage().contains("suppliedResources"), ex2.getMessage());
+  }
+
+  @Test
+  void update_invalidRequiredApplicationsEntryIsRejected() {
+    Extension body = userBody("my_user_ext");
+    body.setRequiredApplications(List.of("not-a-ref"));
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.registerExtension(BASE, body));
+    assertTrue(ex.getMessage().contains("requiredApplications"), ex.getMessage());
+  }
+
+  @Test
+  void update_restoreRequestParamsOnErrorOmittedPreservesStoredValue() {
+    Extension body = userBody("my_user_ext");
+    body.setRestoreRequestParamsOnError(true);
+    Extension created = adaptor.registerExtension(BASE, body);
+    assertTrue(created.isRestoreRequestParamsOnError());
+
+    // Partial PUT that omits the flag (default false, not specified) must preserve true.
+    Extension omit = userBody("my_user_ext");
+    Extension kept = adaptor.updateExtension(BASE, "my_user_ext", omit);
+    assertTrue(kept.isRestoreRequestParamsOnError());
+
+    // Explicit false clears it.
+    Extension clear = userBody("my_user_ext");
+    clear.setRestoreRequestParamsOnError(false);
+    Extension cleared = adaptor.updateExtension(BASE, "my_user_ext", clear);
+    assertFalse(cleared.isRestoreRequestParamsOnError());
+
+    // Explicit true restores it.
+    Extension set = userBody("my_user_ext");
+    set.setRestoreRequestParamsOnError(true);
+    Extension restored = adaptor.updateExtension(BASE, "my_user_ext", set);
+    assertTrue(restored.isRestoreRequestParamsOnError());
+  }
+
+  @Test
   void delete_removesUserExtension() {
     adaptor.registerExtension(BASE, userBody("my_user_ext"));
     assertTrue(adaptor.deleteExtension(BASE, "my_user_ext"));
