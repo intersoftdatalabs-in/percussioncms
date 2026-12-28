@@ -251,3 +251,89 @@ export function overrideHistoryShortcutAction(
   }
   return null;
 }
+
+
+/** Active-mode override history command selected by a keyboard shortcut. */
+export type OverrideHistoryShortcutCommand =
+  | "undo-layout"
+  | "redo-layout"
+  | "undo-style"
+  | "redo-style";
+
+/** Current mode/history/save state used to gate override shortcuts. */
+export interface OverrideHistoryShortcutState {
+  readonly saving: boolean;
+  readonly mode: "content" | "layout" | "style";
+  readonly canUndoLayout: boolean;
+  readonly canRedoLayout: boolean;
+  readonly canUndoStyle: boolean;
+  readonly canRedoStyle: boolean;
+}
+
+/**
+ * Resolve the active-mode override history command for an already-mapped
+ * shortcut action. Saving suppresses shortcuts; Content mode has no
+ * override history; Layout/Style run only when their stack has a step.
+ */
+export function overrideHistoryShortcutCommand(
+  action: OverrideHistoryShortcutAction,
+  state: OverrideHistoryShortcutState,
+): OverrideHistoryShortcutCommand | null {
+  if (state.saving || state.mode === "content") {
+    return null;
+  }
+  const enabled =
+    state.mode === "layout"
+      ? action === "undo"
+        ? state.canUndoLayout
+        : state.canRedoLayout
+      : action === "undo"
+        ? state.canUndoStyle
+        : state.canRedoStyle;
+  if (!enabled) {
+    return null;
+  }
+  if (state.mode === "layout") {
+    return action === "undo" ? "undo-layout" : "redo-layout";
+  }
+  return action === "undo" ? "undo-style" : "redo-style";
+}
+
+/** Keyboard event shape accepted by the override shortcut dispatcher. */
+export interface OverrideHistoryShortcutKeyboardEvent
+  extends OverrideHistoryShortcutEventLike {
+  readonly target: EventTarget | null;
+  preventDefault(): void;
+}
+
+/** Handlers invoked for each active-mode override history command. */
+export type OverrideHistoryShortcutHandlers = Record<
+  OverrideHistoryShortcutCommand,
+  () => void
+>;
+
+/**
+ * Apply a keydown event to the active mode's override history: map the
+ * shortcut, gate on save/mode/history availability, prevent the browser
+ * default, and run the matching handler. Returns true when handled.
+ */
+export function applyOverrideHistoryShortcut(
+  event: OverrideHistoryShortcutKeyboardEvent,
+  state: OverrideHistoryShortcutState,
+  handlers: OverrideHistoryShortcutHandlers,
+): boolean {
+  if (state.saving) {
+    return false;
+  }
+  const action = overrideHistoryShortcutAction(event, event.target);
+  if (action == null) {
+    return false;
+  }
+  const command = overrideHistoryShortcutCommand(action, state);
+  if (command == null) {
+    return false;
+  }
+  event.preventDefault();
+  handlers[command]();
+  return true;
+}

@@ -28,15 +28,31 @@ import {
   assemblySaveErrorReason,
   assemblySessionIsDirty,
   availableAssemblyEditorModes,
+  choiceCatalogsReadyForDraft,
+  collectRestoreFailures,
   draftEditKeys,
+  draftEntriesToApply,
+  draftEntryApplied,
+  draftEntryAwaitsChoiceCatalog,
+  draftKeyParts,
   isAssemblyEditorMode,
+  mergeRepaintFieldBaseline,
   normalizeAssemblyEditorModeForItem,
   overlayDraftFromEdits,
   overlayEditsFromDraft,
+  sameDirtyFieldNames,
+  sessionAutosaveRecord,
+  sessionDirtyFieldNames,
   shouldGuardAssemblyUnload,
   shouldOfferAssemblyAutosaveRestore,
+  shouldSnapshotFieldBarBaseline,
+  supersedeEditedFailedDraftEntries,
 } from "../../../main/ts/assembly/assemblyEditorSession";
-import { overlayEditKey, type OverlayFieldEdit } from "../../../main/ts/assembly/overlayFields";
+import {
+  overlayEditKey,
+  type OverlayField,
+  type OverlayFieldEdit,
+} from "../../../main/ts/assembly/overlayFields";
 
 function edit(name: string, value: string, contentId = "42"): OverlayFieldEdit {
   return { contentId, name, value };
@@ -285,5 +301,252 @@ describe("shared EditorHost error classifiers", () => {
     expect(assemblyLockErrorReason({ status: 404 })).toBe("not_found");
     expect(assemblyLockErrorReason({ status: 500 })).toBe("failed");
     expect(assemblyLockErrorReason("nope")).toBe("failed");
+  });
+});
+
+
+function overlayField(
+  name: string,
+  kind: OverlayField["kind"],
+  value = "",
+): OverlayField {
+  return {
+    name,
+    value,
+    label: name,
+    kind,
+    readOnly: false,
+    required: false,
+  };
+}
+
+describe("assembly draft restore helpers (#9385)", () => {
+  it("applies the whole draft first and only failed entries on retry", () => {
+    const pending = { "42\ntitle": "A", "42\nbody": "B" };
+    expect(draftEntriesToApply(pending, false, new Set())).toEqual(pending);
+    expect(
+      draftEntriesToApply(pending, true, new Set(["42\nbody"])),
+    ).toEqual({ "42\nbody": "B" });
+  });
+
+  it("splits keyed and legacy draft keys", () => {
+    expect(draftKeyParts("42\ntitle")).toEqual({
+      name: "title",
+      keyContentId: "42",
+    });
+    expect(draftKeyParts("title")).toEqual({
+      name: "title",
+      keyContentId: null,
+    });
+  });
+
+  it("classifies applied entries by exact key, metadata patch, or legacy suffix", () => {
+    expect(draftEntryApplied("42\ntitle", ["42\ntitle"], {})).toBe(true);
+    expect(draftEntryApplied("42\ntitle", [], { title: "x" })).toBe(true);
+    expect(draftEntryApplied("title", ["42\ntitle"], {})).toBe(true);
+    expect(draftEntryApplied("42\ntitle", ["7\ntitle"], {})).toBe(false);
+    expect(draftEntryApplied("title", ["title"], {})).toBe(true);
+  });
+
+  it("keeps a choice entry pending until its catalog loads", () => {
+    const choices = new Map<string, OverlayField[]>([
+      ["field", [overlayField("category", "singlechoice")]],
+    ]);
+    const overlayFields = choices.get("field") ?? [];
+    const lookup = {
+      contentId: 42,
+      overlayFields,
+      choiceCatalogs: {} as Record<string, unknown>,
+    };
+    expect(draftEntryAwaitsChoiceCatalog("42\ncategory", lookup)).toBe(true);
+    expect(draftEntryAwaitsChoiceCatalog("category", lookup)).toBe(true);
+    expect(
+      draftEntryAwaitsChoiceCatalog("42\ncategory", {
+        ...lookup,
+        choiceCatalogs: { category: [] },
+      }),
+    ).toBe(false);
+    expect(
+      draftEntryAwaitsChoiceCatalog("42\ntitle", {
+        ...lookup,
+        overlayFields: [overlayField("title", "text")],
+      }),
+    ).toBe(false);
+    expect(draftEntryAwaitsChoiceCatalog("7\ncategory", lookup)).toBe(false);
+    expect(
+      draftEntryAwaitsChoiceCatalog("42\nunknown", lookup),
+    ).toBe(false);
+  });
+
+  it("collects unapplied, catalog-pending, and unpainted restore failures", () => {
+    const overlayFields = [overlayField("category", "singlechoice")];
+    const base = {
+      contentId: 42,
+      toApply: { "42\ntitle": "A", "42\ncategory": "c1" },
+      appliedKeys: ["42\ntitle", "42\ncategory"],
+      metadataPatch: {},
+      overlayFields,
+      choiceCatalogs: {} as Record<string, unknown>,
+      previewPainted: true,
+    };
+    expect([...collectRestoreFailures(base)]).toEqual(["42\ncategory"]);
+    expect(
+      [...collectRestoreFailures({
+        ...base,
+        appliedKeys: ["42\ntitle"],
+        previewPainted: false,
+      })].sort(),
+    ).toEqual(["42\ncategory", "42\ntitle"]);
+    expect(
+      [
+        ...collectRestoreFailures({
+          ...base,
+          choiceCatalogs: { category: [] },
+        }),
+      ],
+    ).toEqual([]);
+  });
+
+  it("requires every pending choice field catalog before consuming a draft", () => {
+    const overlayFields = [
+      overlayField("category", "singlechoice"),
+      overlayField("tags", "multichoice"),
+      overlayField("title", "text"),
+    ];
+    expect(choiceCatalogsReadyForDraft(null, 42, overlayFields, {})).toBe(true);
+    expect(
+      choiceCatalogsReadyForDraft(
+        { "42\ncategory": "c1" },
+        42,
+        overlayFields,
+        {},
+      ),
+    ).toBe(false);
+    expect(
+      choiceCatalogsReadyForDraft(
+        { "42\ncategory": "c1", "42\ntags": "a" },
+        42,
+        overlayFields,
+        { category: [] },
+      ),
+    ).toBe(false);
+    expect(
+      choiceCatalogsReadyForDraft(
+        { "42\ncategory": "c1", "42\ntags": "a", title: "Legacy" },
+        42,
+        overlayFields,
+        { category: [], tags: [] },
+      ),
+    ).toBe(true);
+    expect(
+      choiceCatalogsReadyForDraft(
+        { "7\ncategory": "other item", "42\ntitle": "ignored text" },
+        42,
+        overlayFields,
+        {},
+      ),
+    ).toBe(true);
+  });
+
+  it("drops superseded failed draft entries only when the visible value changed", () => {
+    const pendingDraft = {
+      "42\ntitle": "Old draft",
+      "42\nbody": "Body draft",
+      "42\nnote": "Note draft",
+    };
+    const failedKeys = new Set(["42\ntitle", "42\nbody", "42\nnote"]);
+    const lastVisibleValues = new Map([
+      ["42\ntitle", "Server"],
+      ["42\nbody", "Server body"],
+      ["42\nnote", "Server note"],
+    ]);
+    const visibleByKey = new Map([
+      ["42\ntitle", "Fresh edit"],
+      ["42\nbody", "Server body"],
+      ["42\nnote", "Note draft"],
+    ]);
+    supersedeEditedFailedDraftEntries({
+      pendingDraft,
+      failedKeys,
+      lastVisibleValues,
+      visibleByKey,
+    });
+    expect(pendingDraft).toEqual({
+      "42\nbody": "Body draft",
+      "42\nnote": "Note draft",
+    });
+    expect([...failedKeys]).toEqual(["42\nbody", "42\nnote"]);
+  });
+
+  it("builds the autosave record preserving pending failed entries", () => {
+    expect(
+      sessionAutosaveRecord(
+        [{ contentId: "42", name: "title", value: "Visible" }],
+        { "42\ncategory": "c1" },
+        new Set(["42\ncategory"]),
+      ),
+    ).toEqual({ "42\ntitle": "Visible", "42\ncategory": "c1" });
+    expect(
+      sessionAutosaveRecord(
+        [{ contentId: "42", name: "title", value: "Visible" }],
+        null,
+        new Set(),
+      ),
+    ).toEqual({ "42\ntitle": "Visible" });
+  });
+
+  it("derives ordered dirty names from visible and metadata edits", () => {
+    const baseline = new Map([["42\ntitle", "Server"]]);
+    const visible = [
+      { contentId: "42", name: "title", value: "Changed" },
+      { contentId: "42", name: "body", value: "New" },
+    ];
+    const metadata = [{ contentId: "42", name: "body", value: "Meta" }];
+    expect(sessionDirtyFieldNames(baseline, visible, metadata)).toEqual([
+      "title",
+      "body",
+    ]);
+    expect(sameDirtyFieldNames(["title", "body"], ["title", "body"])).toBe(true);
+    expect(sameDirtyFieldNames(["title"], ["title", "body"])).toBe(false);
+    expect(sameDirtyFieldNames(["title", "body"], ["body", "title"])).toBe(
+      false,
+    );
+  });
+
+  it("snapshots the field-bar baseline only when no preview document is loaded", () => {
+    const ready = {
+      documentLoaded: false,
+      contentId: 42,
+      schemaReady: true,
+      baselineSize: 0,
+    };
+    expect(shouldSnapshotFieldBarBaseline(ready)).toBe(true);
+    expect(
+      shouldSnapshotFieldBarBaseline({ ...ready, documentLoaded: true }),
+    ).toBe(false);
+    expect(
+      shouldSnapshotFieldBarBaseline({ ...ready, contentId: null }),
+    ).toBe(false);
+    expect(
+      shouldSnapshotFieldBarBaseline({ ...ready, schemaReady: false }),
+    ).toBe(false);
+    expect(
+      shouldSnapshotFieldBarBaseline({ ...ready, baselineSize: 2 }),
+    ).toBe(false);
+  });
+
+  it("merges a repaint baseline keeping field-bar-only names", () => {
+    const existing = new Map([
+      ["42\ntitle", "Bar edit"],
+      ["42\nbarOnly", "Bar only"],
+    ]);
+    const docBaseline = new Map([
+      ["42\ntitle", "Server title"],
+      ["42\nbody", "Server body"],
+    ]);
+    const merged = mergeRepaintFieldBaseline(existing, docBaseline);
+    expect(merged.get("42\ntitle")).toBe("Server title");
+    expect(merged.get("42\nbarOnly")).toBe("Bar only");
+    expect(merged.get("42\nbody")).toBe("Server body");
   });
 });

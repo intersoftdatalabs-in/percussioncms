@@ -21,6 +21,7 @@
  * editor surfaces (Spec 998 Phase 1, T003–T004 / #8962).
  */
 
+export * from "./canvasHostBridge";
 export * from "./canvasProtocol";
 export * from "./canvasSenderBridge";
 export * from "./viewportPresets";
