@@ -26,27 +26,50 @@ import java.util.List;
  * @param userName resolved CMS user name (sanitized — linked CMS user when an explicit
  *     account link exists for the subject, otherwise the NameID-mapped user)
  * @param roles non-empty list of canonical CMS role names
- * @param subject SAML NameID (stable IdP subject), or {@code null} when unavailable
+ * @param subject SAML NameID as asserted by the IdP (used for Single Logout), or {@code null}
+ *     when unavailable
  * @param sessionIndex SAML {@code AuthnStatement/@SessionIndex} when the IdP asserted one
  *     (used by Single Logout), or {@code null}
  * @param nameIdFormat SAML assertion NameID {@code Format} when the IdP asserted one (used
  *     by Single Logout so the LogoutRequest NameID carries the assertion format, #9354), or
  *     {@code null}
+ * @param linkSubject account-link selector recorded for {@code (providerId, subject)} links:
+ *     the configured stable-attribute value when one is set, otherwise the NameID (#9422).
+ *     The profile-linking callback must link by this value — never by {@code subject} when
+ *     the two differ — so an ephemeral NameID never becomes a link key. {@code null} or blank
+ *     defaults to {@code subject} (historical NameID-as-selector behavior).
  */
 public record PSSsoSamlLoginResult(
-    String userName, List<String> roles, String subject, String sessionIndex, String nameIdFormat) {
+    String userName,
+    List<String> roles,
+    String subject,
+    String sessionIndex,
+    String nameIdFormat,
+    String linkSubject) {
 
   public PSSsoSamlLoginResult {
     roles = roles == null ? List.of() : List.copyOf(roles);
+    if (linkSubject == null || linkSubject.isBlank()) {
+      linkSubject = subject;
+    }
   }
 
   /** Back-compat constructor for callers/tests predating linking/SLO fields (#8981). */
   public PSSsoSamlLoginResult(String userName, List<String> roles) {
-    this(userName, roles, null, null, null);
+    this(userName, roles, null, null, null, null);
   }
 
   /** Back-compat constructor for callers/tests predating the assertion NameID format (#9354). */
   public PSSsoSamlLoginResult(String userName, List<String> roles, String subject, String sessionIndex) {
-    this(userName, roles, subject, sessionIndex, null);
+    this(userName, roles, subject, sessionIndex, null, null);
+  }
+
+  /**
+   * Back-compat constructor for callers/tests predating the separate link selector (#9422):
+   * the selector defaults to the NameID subject via the canonical constructor.
+   */
+  public PSSsoSamlLoginResult(
+      String userName, List<String> roles, String subject, String sessionIndex, String nameIdFormat) {
+    this(userName, roles, subject, sessionIndex, nameIdFormat, null);
   }
 }

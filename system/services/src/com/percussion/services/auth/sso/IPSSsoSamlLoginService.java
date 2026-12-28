@@ -71,9 +71,10 @@ public interface IPSSsoSamlLoginService {
 
   /**
    * Linking-aware login start (#8981): when {@code linkingUserName} is non-blank, the pending
-   * state records it so the ACS callback links the validated NameID subject to that already
-   * authenticated CMS user instead of signing in as the NameID-mapped user. Defaults to plain
-   * login for back-compat.
+   * state records it so the ACS callback links the validated account-link selector (stable
+   * attribute value when configured, otherwise the NameID subject — see
+   * {@code PSSsoSamlLoginResult.linkSubject()}, #9422) to that already authenticated CMS user
+   * instead of signing in as the NameID-mapped user. Defaults to plain login for back-compat.
    */
   default PSSsoSamlLoginStart startLogin(
       String providerId,

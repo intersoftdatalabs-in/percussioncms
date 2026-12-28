@@ -261,6 +261,7 @@ public class SsoIdpConfigsResourceTest {
             + "\"entityId\":\"https://idp.example.com/saml\","
             + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\","
             + "\"idpCertificate\":\"MIICertIdp\","
+            + "\"stableAttribute\":\"uid\","
             + "\"nameIdFormat\":\"urn:oasis:names:tc:SAML:2.0:nameid-format:persistent\","
             + "\"forceAuthn\":true,"
             + "\"authnContextClassRef\":\"urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport\","
@@ -271,6 +272,8 @@ public class SsoIdpConfigsResourceTest {
             + "\"secondaryEncryptionPrivateKey\":\"staged-encryption-key-value\","
             + "\"clearSecondaryEncryptionKeypair\":true}}";
     SsoIdpConfig decoded = mapper.readValue(putJson, SsoIdpConfig.class);
+    assertEquals("uid", decoded.getStableAttribute());
+    assertEquals("uid", decoded.effectiveStableAttribute());
     assertEquals(
         "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent", decoded.getNameIdFormat());
     assertEquals(true, decoded.getForceAuthn());
@@ -287,6 +290,7 @@ public class SsoIdpConfigsResourceTest {
 
     SsoIdpConfig readBack = config("adfs");
     readBack.setType(SsoProviderType.SAML);
+    readBack.setStableAttribute("uid");
     readBack.setNameIdFormat("urn:oasis:names:tc:SAML:2.0:nameid-format:persistent");
     readBack.setForceAuthn(true);
     readBack.setAuthnContextClassRef(
@@ -307,6 +311,7 @@ public class SsoIdpConfigsResourceTest {
     assertEquals(false, readJson.contains("clearSecondarySigningKeypair"), readJson);
     assertEquals(false, readJson.contains("clearSecondaryEncryptionKeypair"), readJson);
     assertEquals(true, readJson.contains("\"forceAuthn\":true"), readJson);
+    assertEquals(true, readJson.contains("\"stableAttribute\":\"uid\""), readJson);
     assertEquals(
         true,
         readJson.contains(

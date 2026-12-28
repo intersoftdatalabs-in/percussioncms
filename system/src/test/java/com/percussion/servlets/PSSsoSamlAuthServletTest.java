@@ -33,6 +33,7 @@ import static org.mockito.Mockito.when;
 import com.percussion.services.auth.account.IPSAccountSecurityService;
 import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.policy.PSLoginPolicyDecision;
+import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoSamlLoginService;
 import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
 import com.percussion.services.auth.sso.PSSsoSamlException;
@@ -110,6 +111,35 @@ class PSSsoSamlAuthServletTest {
   private PSSsoSamlLoginState state() {
     return new PSSsoSamlLoginState(
         "corp", REQUEST_ID, RELAY_STATE, "/cm/app/", "en-us", createdAt);
+  }
+
+  private PSSsoSamlLoginState linkingState() {
+    return new PSSsoSamlLoginState(
+        "corp", REQUEST_ID, RELAY_STATE, "/cm/app/", "en-us", createdAt, "alice");
+  }
+
+  private void startLinkingLogin(PSSsoSamlLoginState linkingState) throws Exception {
+    when(service.startLogin(eq("corp"), anyString(), any(), any(), any(), eq("alice")))
+        .thenReturn(
+            new PSSsoSamlLoginStart(
+                "https://idp.example.com/sso?SAMLRequest=x&RelayState=" + RELAY_STATE,
+                null,
+                linkingState));
+    MockHttpServletRequest req = request("GET", "/saml/corp/login");
+    req.setParameter(PSSsoSessionAttributes.PARAM_LINKING, "1");
+    req.setRemoteUser("alice");
+    req.setServerName("cms.example.com");
+    req.setScheme("https");
+    req.setServerPort(443);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doGet(req, res);
+    assertEquals(302, res.getStatus());
+    assertEquals(1, servlet.pendingLoginCount());
+    String setCookie = res.getHeader("Set-Cookie");
+    assertNotNull(setCookie);
+    int valueStart = setCookie.indexOf('=') + 1;
+    int valueEnd = setCookie.indexOf(';', valueStart);
+    correlationToken = setCookie.substring(valueStart, valueEnd);
   }
 
   private void startLogin() throws Exception {
@@ -281,6 +311,110 @@ class PSSsoSamlAuthServletTest {
     assertEquals("alice@idp", identity.subject());
     assertEquals("sess-9", identity.sessionIndex());
     assertEquals("urn:oasis:names:tc:SAML:2.0:nameid-format:persistent", identity.nameIdFormat());
+  }
+
+  @Test
+  void loginResultLinkSubjectDefaultsToSubjectForBackCompatConstructors() {
+    // #9422: callers/tests predating the selector split keep NameID-as-selector semantics.
+    PSSsoSamlLoginResult legacy =
+        new PSSsoSamlLoginResult(
+            "alice",
+            List.of("Editor"),
+            "alice@idp",
+            "sess-9",
+            "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent");
+    assertEquals("alice@idp", legacy.linkSubject());
+    assertNull(new PSSsoSamlLoginResult("alice", List.of("Editor")).linkSubject());
+  }
+
+  @Test
+  void linkingCallbackLinksStableSelectorNeverTransientNameId() throws Exception {
+    // #9422 regression (Erlang BLOCK): with a stable attribute configured, the login
+    // service returns subject=asserted (ephemeral) NameID for SLO but
+    // linkSubject=stable value. The profile-linking callback must link by the selector
+    // exactly once — the ephemeral NameID must never become a link key.
+    PSSsoSamlLoginState linkingState = linkingState();
+    startLinkingLogin(linkingState);
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    servlet.setAccountLinkService(links);
+    when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(linkingState), anyString()))
+        .thenReturn(
+            new PSSsoSamlLoginResult(
+                "alice",
+                List.of("Editor"),
+                "_ephemeral-123",
+                "sess-9",
+                "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
+                "alice-uid"));
+    MockHttpServletRequest req = acsRequest("/saml/corp/acs", RELAY_STATE, "SAML-RESPONSE");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doPost(req, res);
+
+    verify(links).link("corp", "SAML", "alice-uid", "alice");
+    verify(links, never()).link(eq("corp"), eq("SAML"), eq("_ephemeral-123"), anyString());
+    assertEquals("/cm/app/spa.jsp?entry=profile", res.getRedirectedUrl());
+    assertNull(finalizedSubject.get(), "linking must not finalize a session");
+  }
+
+  @Test
+  void linkingCallbackDoesNotConflictWhenTransientNameIdBelongsToAnotherAccount()
+      throws Exception {
+    // #9422 regression: if the servlet linked by the ephemeral NameID, a NameID already
+    // linked to another CMS account would throw IllegalState -> MSG_LINKING_CONFLICT after
+    // the stable link persisted. Linking by the selector succeeds to the profile redirect.
+    PSSsoSamlLoginState linkingState = linkingState();
+    startLinkingLogin(linkingState);
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    servlet.setAccountLinkService(links);
+    when(links.link("corp", "SAML", "_ephemeral-123", "alice"))
+        .thenThrow(
+            new IllegalStateException("Identity is already linked to a different CMS account"));
+    when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(linkingState), anyString()))
+        .thenReturn(
+            new PSSsoSamlLoginResult(
+                "alice",
+                List.of("Editor"),
+                "_ephemeral-123",
+                "sess-9",
+                "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
+                "alice-uid"));
+    MockHttpServletRequest req = acsRequest("/saml/corp/acs", RELAY_STATE, "SAML-RESPONSE");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doPost(req, res);
+
+    verify(links).link("corp", "SAML", "alice-uid", "alice");
+    verify(links, never()).link(eq("corp"), eq("SAML"), eq("_ephemeral-123"), anyString());
+    assertEquals("/cm/app/spa.jsp?entry=profile", res.getRedirectedUrl());
+    assertNull(finalizedSubject.get(), "linking must not finalize a session");
+  }
+
+  @Test
+  void linkingCallbackLinksByNameIdWhenNoStableSelectorPresent() throws Exception {
+    // NameID-selector path (no stable attribute configured): a legacy result without a
+    // distinct selector defaults linkSubject to the NameID, so the callback still links
+    // by NameID exactly once, as before #9422.
+    PSSsoSamlLoginState linkingState = linkingState();
+    startLinkingLogin(linkingState);
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    servlet.setAccountLinkService(links);
+    when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(linkingState), anyString()))
+        .thenReturn(
+            new PSSsoSamlLoginResult(
+                "alice",
+                List.of("Editor"),
+                "alice@idp",
+                "sess-9",
+                "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent"));
+    MockHttpServletRequest req = acsRequest("/saml/corp/acs", RELAY_STATE, "SAML-RESPONSE");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doPost(req, res);
+
+    verify(links).link("corp", "SAML", "alice@idp", "alice");
+    assertEquals("/cm/app/spa.jsp?entry=profile", res.getRedirectedUrl());
+    assertNull(finalizedSubject.get(), "linking must not finalize a session");
   }
 
   @Test

@@ -419,21 +419,27 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
 
     validateIssuer(response, assertion, cfg.getEntityId());
     NameIdExtraction nameIdExtraction = extractNameId(assertion);
-    String userName = nameIdExtraction.nameId();
-    // Explicit account link wins (#8981, #9354): a linked (opaque) NameID resolves to its CMS
-    // user even when the NameID itself is not a CMS user name, and a profile-linking handshake
-    // (pending state carries the already-authenticated CMS user) resolves to that user so the
-    // validated subject can be linked to it. Only the effective CMS user name must match the
-    // USER_NAME pattern; an unlinked opaque subject is rejected cleanly here — before replay
-    // recording and before any JIT provisioning could create an account named by an opaque
-    // identifier. Email attributes never select a user.
-    String linkedUserName = resolveLinkedUserName(cfg, userName);
+    Map<String, List<String>> attributes = extractAttributes(assertion);
+    String nameId = nameIdExtraction.nameId();
+    // Stable-attribute account selection (#9422): a configured stable authenticated attribute
+    // is resolved before any NameID/link-key mapping, so account selection, JIT naming, and
+    // account linking use the stable attribute value and never an ephemeral NameID. Without
+    // one configured, the NameID remains the selector exactly as before.
+    String accountSelector = resolveAccountSelector(cfg, nameId, attributes);
+    // Explicit account link wins (#8981, #9354): a linked (opaque) selector resolves to its CMS
+    // user even when the selector itself is not a CMS user name, and a profile-linking
+    // handshake (pending state carries the already-authenticated CMS user) resolves to that
+    // user so the validated subject can be linked to it. Only the effective CMS user name
+    // must match the USER_NAME pattern; an unlinked opaque subject is rejected cleanly here —
+    // before replay recording and before any JIT provisioning could create an account named
+    // by an opaque identifier. Email attributes never select a user.
+    String linkedUserName = resolveLinkedUserName(cfg, accountSelector);
     String effectiveUserName =
         linkedUserName != null
             ? linkedUserName
             : StringUtils.isNotBlank(pendingState.linkingUserName())
                 ? pendingState.linkingUserName().trim()
-                : userName;
+                : accountSelector;
     if (!USER_NAME.matcher(effectiveUserName).matches()) {
       throw new PSSsoSamlException(ErrorCode.INVALID_NAME_ID, "SAML NameID is not usable");
     }
@@ -450,10 +456,15 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       throw new PSSsoSamlException(ErrorCode.REPLAY_DETECTED, "SAML Assertion was replayed");
     }
 
-    Map<String, List<String>> attributes = extractAttributes(assertion);
     String sessionIndex = extractSessionIndex(assertion);
     return mapIdentity(
-        cfg, effectiveUserName, attributes, userName, sessionIndex, nameIdExtraction.nameIdFormat());
+        cfg,
+        effectiveUserName,
+        attributes,
+        nameId,
+        accountSelector,
+        sessionIndex,
+        nameIdExtraction.nameIdFormat());
   }
 
   private static void requireMatchingPendingState(
@@ -715,6 +726,54 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     return StringUtils.trimToNull(statements.get(0).getAttribute("SessionIndex"));
   }
 
+  /**
+   * Resolves the authenticated account selector for this assertion (#9422). When the provider
+   * configures a stable attribute, the assertion must carry exactly one usable value for that
+   * attribute: it is the account-link key, the JIT/user-name candidate, and the auto-link
+   * subject, so an ephemeral or opaque NameID never selects or names a CMS account. Missing,
+   * ambiguous, or unusable values fail closed. Email attributes are refused outright (email
+   * attributes never select a user) as defense in depth for unvalidated registry entries.
+   * Without a configured stable attribute the NameID remains the selector, unchanged.
+   */
+  private static String resolveAccountSelector(
+      SsoIdpConfig cfg, String nameId, Map<String, List<String>> attributes)
+      throws PSSsoSamlException {
+    String stableAttribute = cfg.effectiveStableAttribute();
+    if (stableAttribute == null) {
+      return nameId;
+    }
+    if (SsoIdpConfigAdaptor.isEmailAttributeName(stableAttribute)) {
+      throw new PSSsoSamlException(
+          ErrorCode.CONFIG_ERROR,
+          "SAML stable attribute must not be an email attribute");
+    }
+    // SAML attribute names are case-sensitive: select by the exact configured name only.
+    // The case-insensitive helper used for role/profile attributes would let a differently
+    // named attribute (e.g. UID for uid) select an account the administrator did not configure.
+    List<String> rawValues = attributes.get(stableAttribute);
+    Set<String> distinctValues = new LinkedHashSet<>();
+    if (rawValues != null) {
+      for (String raw : rawValues) {
+        String value = StringUtils.trimToNull(raw);
+        if (value != null) {
+          distinctValues.add(value);
+        }
+      }
+    }
+    if (distinctValues.size() != 1) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_NAME_ID,
+          "SAML stable attribute is missing or ambiguous");
+    }
+    String value = distinctValues.iterator().next();
+    if (value.length() > MAX_NAME_ID_LENGTH
+        || value.chars().anyMatch(c -> c < 0x20 || c == 0x7F)) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_NAME_ID, "SAML stable attribute is not usable");
+    }
+    return value;
+  }
+
   private String resolveLinkedUserName(SsoIdpConfig cfg, String subject) {
     if (accountLinkService == null || StringUtils.isBlank(subject)) {
       return null;
@@ -722,7 +781,9 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     try {
       return accountLinkService.resolveLinkedUserName(cfg.getId().trim(), subject.trim()).orElse(null);
     } catch (RuntimeException e) {
-      log.warn("SAML account-link lookup failed, falling back to NameID mapping: {}", e.getMessage());
+      log.warn(
+          "SAML account-link lookup failed, falling back to selector mapping: {}",
+          e.getMessage());
       return null;
     }
   }
@@ -1318,7 +1379,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       SsoIdpConfig cfg,
       String userName,
       Map<String, List<String>> attributes,
-      String subject,
+      String nameId,
+      String linkSubject,
       String sessionIndex,
       String nameIdFormat)
       throws PSSsoSamlException {
@@ -1375,7 +1437,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       }
       try {
         directory.setUserRoles(userName, mappedRoles);
-        String email = firstAttribute(attributes, EMAIL_ATTRIBUTES);
+        String email = firstAttribute(attributes, SsoIdpConfigAdaptor.EMAIL_ATTRIBUTES);
         if (email != null && EMAIL.matcher(email).matches()) {
           try {
             directory.setUserEmail(userName, email);
@@ -1401,11 +1463,15 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     if (finalRoles.isEmpty()) {
       throw new PSSsoSamlException(ErrorCode.NO_ROLES, "No CMS role is assigned for this user");
     }
-    // Record the (provider, NameID) subject link (#8981). The NameID is the authenticated
-    // subject itself — resolution never used the email attribute — so this is bookkeeping
-    // for a subject-proven sign-in, not an email-collision link.
-    maybeAutoLink(cfg, subject, userName);
-    return new PSSsoSamlLoginResult(userName, finalRoles, subject, sessionIndex, nameIdFormat);
+    // Record the (provider, selector) subject link (#8981, #9422). The selector is the
+    // configured stable attribute value when set, otherwise the NameID — never an email
+    // attribute — so this is bookkeeping for a subject-proven sign-in, not an email-collision
+    // link. The asserted NameID stays the result subject for Single Logout, while the
+    // selector travels separately as the result linkSubject so the servlet profile-linking
+    // callback links by the selector and never re-links by (possibly ephemeral) NameID.
+    maybeAutoLink(cfg, linkSubject, userName);
+    return new PSSsoSamlLoginResult(
+        userName, finalRoles, nameId, sessionIndex, nameIdFormat, linkSubject);
   }
 
   /**
@@ -1482,13 +1548,6 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       log.warn("SAML auto-link skipped: {}", e.getMessage());
     }
   }
-
-  private static final String[] EMAIL_ATTRIBUTES = {
-    "email",
-    "mail",
-    "urn:oid:0.9.2342.19200300.100.1.3",
-    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress"
-  };
 
   private static final String[] DISPLAY_NAME_ATTRIBUTES = {
     "displayName",

@@ -215,6 +215,12 @@ public class SsoIdpConfig {
   private Boolean forceAuthn;
   private String authnContextClassRef;
 
+  // SAML stable-attribute account selection (#9422): when set, sign-in selects the CMS
+  // account and records account links from this authenticated attribute instead of the NameID.
+  // Blank keeps the historical NameID mapping. Email attributes are rejected on save and at
+  // sign-in because email attributes never select a CMS user.
+  private String stableAttribute;
+
   // Staged (secondary) SP signing keypair for rollover (#9317): the certificate is published
   // in SP metadata as an additional signing KeyDescriptor so the IdP can trust it before the
   // staged key becomes active; the private key is write-only and encrypted at rest.
@@ -820,6 +826,17 @@ public class SsoIdpConfig {
   }
 
   /**
+   * Effective stable account-selection attribute (#9422): the configured attribute name when
+   * non-blank, otherwise {@code null} (the historical NameID mapping). Not a bean getter —
+   * never serialized as its own wire field.
+   */
+  public String effectiveStableAttribute() {
+    return stableAttribute != null && !stableAttribute.isBlank()
+        ? stableAttribute.trim()
+        : null;
+  }
+
+  /**
    * Effective NameID format (#9317): the configured format when non-blank, otherwise the
    * historical {@code unspecified} format. Not a bean getter — never serialized as its own
    * wire field.
@@ -925,6 +942,26 @@ public class SsoIdpConfig {
 
   public void setAuthnContextClassRef(String authnContextClassRef) {
     this.authnContextClassRef = authnContextClassRef;
+  }
+
+  @Schema(
+      description =
+          "Optional SAML attribute carrying a stable authenticated account identifier (for"
+              + " example uid or employeeNumber) resolved before NameID mapping (#9422). When"
+              + " configured, sign-in must assert exactly one usable value: account links are"
+              + " looked up and recorded under the attribute value, and the attribute value (not"
+              + " the NameID) names a first-time JIT account or matched CMS user, so ephemeral"
+              + " per-login NameIDs never become CMS user names. Email attributes (email, mail,"
+              + " and the standard OID/WS-Federation email URIs) are rejected because email"
+              + " attributes never select a user. Omit on update to keep the stored attribute;"
+              + " send it blank to clear it (blank/absent on a new provider keeps the historical"
+              + " NameID mapping).")
+  public String getStableAttribute() {
+    return stableAttribute;
+  }
+
+  public void setStableAttribute(String stableAttribute) {
+    this.stableAttribute = stableAttribute;
   }
 
   @Schema(
