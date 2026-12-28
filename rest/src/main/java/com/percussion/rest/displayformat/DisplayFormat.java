@@ -53,8 +53,22 @@ public class DisplayFormat {
   private boolean validForRelatedContentPresent;
   private boolean validForViewsAndSearchesPresent;
   private boolean validForFolderPresent;
+  @Schema(
+      description =
+          "Read-only comma-separated field names that are not valid for folder display formats"
+              + " (for example sys_folderid, sys_siteid). Populated by the server on read; ignored"
+              + " on write.")
   private String invalidFolderFieldNames;
+
   private int displayId;
+
+  @Schema(
+      description =
+          "Custom key/value properties of this display format. Omit on PUT to leave stored"
+              + " properties unchanged; when present (including an empty list) it replaces the"
+              + " custom properties. Managed properties (sys_community, sortColumn,"
+              + " sortDirection, RelatedContent, ViewsAndSearches, folders) are expressed through"
+              + " their structured fields and are ignored here on write.")
   private DisplayFormatPropertyList properties;
   private DisplayFormatColumnList columns;
   private String internalName;

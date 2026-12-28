@@ -1492,6 +1492,17 @@ export interface DisplayFormatColumn {
   imageType?: boolean;
 }
 
+/** One format-level key/value property of a display format (REST {@code DisplayFormatProperty}). */
+export interface DisplayFormatProperty {
+  propertyId?: string;
+  propertyName?: string;
+  /** Single value; present for single-valued properties. */
+  propertyValue?: string;
+  description?: string;
+  /** Values for multi-valued properties; {@code propertyValue} is used for single-valued ones. */
+  propertyValues?: string[];
+}
+
 /** CX display format (UI-05). */
 export interface DisplayFormat {
   guid?: RestGuid;
@@ -1506,6 +1517,19 @@ export interface DisplayFormat {
   validForRelatedContent?: boolean;
   validForViewsAndSearches?: boolean;
   validForFolder?: boolean;
+  /**
+   * Read-only comma-separated field names not valid for folder display formats
+   * (server-populated, e.g. {@code sys_folderid, sys_siteid}).
+   */
+  invalidFolderFieldNames?: string;
+  /**
+   * Format-level key/value properties. Includes managed rows (communities, sort, usage) on read;
+   * the editor only edits the custom subset. Omit on PUT to leave stored properties unchanged.
+   */
+  properties?:
+    | DisplayFormatProperty[]
+    | DisplayFormatProperty
+    | { DisplayFormatProperty?: DisplayFormatProperty | DisplayFormatProperty[] };
   /** Internal name of the default sort column (Workbench sortColumn property). */
   sortedColumnNames?: string;
   ascendingSort?: boolean;

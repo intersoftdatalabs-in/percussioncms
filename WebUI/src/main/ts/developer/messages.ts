@@ -2639,6 +2639,22 @@ export const DEV_MSG_KEYS = {
   DF_USAGE_TITLE: "perc.ui.developer@Usage flags",
   DF_USAGE_HINT:
     "perc.ui.developer@Choose where this display format is available. Usage flags are saved with the format.",
+  DF_INVALID_FOLDER_WARNING:
+    "perc.ui.developer@Fields that are not valid for folders:",
+  DF_PROPS: "perc.ui.developer@Properties",
+  DF_PROPS_HINT:
+    "perc.ui.developer@Custom properties for this display format.",
+  DF_PROP_NAME: "perc.ui.developer@Property name",
+  DF_PROP_VALUE: "perc.ui.developer@Value",
+  DF_PROPS_ADD: "perc.ui.developer@Add property",
+  DF_PROPS_REMOVE: "perc.ui.developer@Remove",
+  DF_PROPS_EMPTY: "perc.ui.developer@No custom properties.",
+  DF_PROPS_SAVE: "perc.ui.developer@Save properties",
+  DF_PROPS_SAVED: "perc.ui.developer@Display format properties saved.",
+  DF_PROPS_SAVE_ERROR:
+    "perc.ui.developer@Could not save display format properties.",
+  DF_PROPS_INVALID:
+    "perc.ui.developer@Each property needs a unique name and a value.",
   DF_GAPS: "perc.ui.developer@Design gaps (not in this API yet)",
   DF_TABS_LABEL: "perc.ui.developer@Display format editor sections",
   DF_TAB_GENERAL: "perc.ui.developer@General",

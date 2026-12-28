@@ -48,6 +48,7 @@ import type {
   CommunitySummary,
   DisplayFormat,
   DisplayFormatColumn,
+  DisplayFormatProperty,
 } from "../api/developer/types";
 import {
   catalogColors,
@@ -98,7 +99,16 @@ import {
   displayFormatPersistTargetKey,
   displayFormatWriteBaseMeta,
   prepareDisplayFormatColumnsWrite,
+  prepareDisplayFormatPropertiesWrite,
 } from "./displayFormatSavePayload";
+import {
+  displayFormatPropertiesEqual,
+  displayFormatPropertyValueText,
+  editableDisplayFormatProperties,
+  isValidDisplayFormatProperties,
+  parseInvalidFolderFieldNames,
+  shouldShowInvalidFolderWarning,
+} from "./displayFormatProperties";
 import {
   displayFormatDescriptionWrite,
   savedDisplayFormatDescription,
@@ -207,6 +217,7 @@ export function DisplayFormatDetailPanel({
   const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const [draftColumns, setDraftColumns] = useState<DisplayFormatColumn[]>([]);
+  const [draftProperties, setDraftProperties] = useState<DisplayFormatProperty[]>([]);
   const [draftValidForFolder, setDraftValidForFolder] = useState(false);
   const [draftValidForViewsAndSearches, setDraftValidForViewsAndSearches] =
     useState(false);
@@ -254,6 +265,7 @@ export function DisplayFormatDetailPanel({
     setError(null);
     setNotice(null);
     setDraftColumns([]);
+    setDraftProperties([]);
     setDraftValidForFolder(false);
     setDraftValidForViewsAndSearches(false);
     setDraftValidForRelatedContent(false);
@@ -283,6 +295,7 @@ export function DisplayFormatDetailPanel({
         setDescriptionNotice(null);
         const cols = reindexColumns(normalizeColumns(d.columns));
         setDraftColumns(cols);
+        setDraftProperties(editableDisplayFormatProperties(d.properties));
         setDraftValidForFolder(d.validForFolder === true);
         setDraftValidForViewsAndSearches(d.validForViewsAndSearches === true);
         setDraftValidForRelatedContent(d.validForRelatedContent === true);
@@ -398,7 +411,15 @@ export function DisplayFormatDetailPanel({
   const canSaveCommunities =
     !busy && communitiesDirty && detail != null && (allCommunities || selectedCommunityKeys.size > 0);
   const fieldsLocked = !isNew && (packaged || !heldLock);
-  const anyDirty = dirty || columnsDirty || communitiesDirty;
+  const loadedProperties = editableDisplayFormatProperties(detail?.properties);
+  const propertiesDirty =
+    !isNew &&
+    detail != null &&
+    !displayFormatPropertiesEqual(draftProperties, loadedProperties);
+  const propertiesValid = isValidDisplayFormatProperties(draftProperties);
+  const canSaveProperties =
+    !busy && propertiesDirty && detail != null && propertiesValid;
+  const anyDirty = dirty || columnsDirty || communitiesDirty || propertiesDirty;
 
   useEffect(() => {
     if (packaged || isNew) {
@@ -434,10 +455,18 @@ export function DisplayFormatDetailPanel({
     };
     if (isNew) {
       Object.assign(body, prepareDisplayFormatColumnsWrite(draftColumns, sortSource).payload);
-    } else if (usageDirty) {
-      body.validForFolder = draftValidForFolder;
-      body.validForViewsAndSearches = draftValidForViewsAndSearches;
-      body.validForRelatedContent = draftValidForRelatedContent;
+      if (draftProperties.length > 0) {
+        Object.assign(body, prepareDisplayFormatPropertiesWrite(draftProperties));
+      }
+    } else {
+      if (usageDirty) {
+        body.validForFolder = draftValidForFolder;
+        body.validForViewsAndSearches = draftValidForViewsAndSearches;
+        body.validForRelatedContent = draftValidForRelatedContent;
+      }
+      if (propertiesDirty) {
+        Object.assign(body, prepareDisplayFormatPropertiesWrite(draftProperties));
+      }
     }
     return body;
   }
@@ -507,6 +536,7 @@ export function DisplayFormatDetailPanel({
       setDescriptionError(null);
       const cols = reindexColumns(normalizeColumns(detail.columns));
       setDraftColumns(cols);
+      setDraftProperties(editableDisplayFormatProperties(detail.properties));
       setSortSource(defaultSortSource(cols, detail.sortedColumnNames));
       setAddSource(catalogFieldsNotInUse(cols)[0]?.source || "");
       const communities = normalizeAllowedCommunities(detail.allowedCommunities);
@@ -534,6 +564,7 @@ export function DisplayFormatDetailPanel({
     setDescriptionEditing(false);
     setDescriptionDraft("");
     syncUsageDraftsFrom(saved);
+    setDraftProperties(editableDisplayFormatProperties(saved.properties));
   }
 
   function applySavedColumnsState(saved: DisplayFormat): void {
@@ -561,7 +592,7 @@ export function DisplayFormatDetailPanel({
   async function persistPrimaryFormat(
     onStepSaved?: (saved: DisplayFormat) => void,
   ): Promise<DisplayFormat | null> {
-    if (!isNew && writeKey && !dirty) {
+    if (!isNew && writeKey && !dirty && !propertiesDirty) {
       return null;
     }
     const created = isNew || !writeKey;
@@ -657,6 +688,7 @@ export function DisplayFormatDetailPanel({
       heldLock &&
       anyDirty &&
       communitiesValid &&
+      propertiesValid &&
       !labelEditing &&
       !descriptionEditing &&
       isDisplayFormatWriteReady({ isNew: false, name })
@@ -697,7 +729,11 @@ export function DisplayFormatDetailPanel({
         setLockInfo(null);
         setLockConflict({ locker: extractLockLocker(err) });
       }
-      setError(panelErrMsg(err, saveFallback(err)));
+      const fallback =
+        propertiesDirty && isApiError(err) && err.status === 400
+          ? DEV_MSG.DF_PROPS_INVALID
+          : saveFallback(err);
+      setError(panelErrMsg(err, fallback));
     } finally {
       inflight.current = false;
       setBusy(false);
@@ -1189,6 +1225,80 @@ export function DisplayFormatDetailPanel({
     }
   }
 
+  function propertiesSaveFallback(err: unknown): string {
+    if (isApiError(err) && err.status === 400) return DEV_MSG.DF_PROPS_INVALID;
+    if (isApiError(err) && err.status === 403) return DEV_MSG.DF_FORBIDDEN;
+    if (isApiError(err) && err.status === 404) return DEV_MSG.DF_NOT_FOUND;
+    if (isApiError(err) && err.status === 409) return DEV_MSG.DF_SAVE_ERROR;
+    return DEV_MSG.DF_PROPS_SAVE_ERROR;
+  }
+
+  function handlePropertyNameChange(index: number, value: string): void {
+    if (packaged || busy || fieldsLocked) {
+      return;
+    }
+    setDraftProperties((prev) =>
+      prev.map((row, i) => (i === index ? { ...row, propertyName: value } : row)),
+    );
+  }
+
+  function handlePropertyValueChange(index: number, value: string): void {
+    if (packaged || busy || fieldsLocked) {
+      return;
+    }
+    setDraftProperties((prev) =>
+      prev.map((row, i) =>
+        i === index ? { ...row, propertyValue: value, propertyValues: undefined } : row,
+      ),
+    );
+  }
+
+  function handleAddProperty(): void {
+    if (packaged || busy || fieldsLocked) {
+      return;
+    }
+    setDraftProperties((prev) => [...prev, { propertyName: "", propertyValue: "" }]);
+  }
+
+  function handleRemoveProperty(index: number): void {
+    if (packaged || busy || fieldsLocked) {
+      return;
+    }
+    setDraftProperties((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  async function handleSaveProperties(): Promise<void> {
+    if (
+      !canSaveProperties ||
+      inflight.current ||
+      descriptionInflight.current ||
+      labelInflight.current ||
+      packaged ||
+      !writeKey
+    ) {
+      return;
+    }
+    inflight.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await updateDisplayFormat(writeKey, {
+        ...displayFormatWriteBaseMeta(detail, writeKey),
+        ...prepareDisplayFormatPropertiesWrite(draftProperties),
+      });
+      setDetail(saved);
+      setDraftProperties(editableDisplayFormatProperties(saved.properties));
+      setNotice(DEV_MSG.DF_PROPS_SAVED);
+      onSaved?.(saved);
+    } catch (err: unknown) {
+      setError(panelErrMsg(err, propertiesSaveFallback(err)));
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
+
   // Create-wizard step bodies (#7530, parent #1690). Edit mode renders the
   // same blocks flat below, so panel testids never change between modes.
   const title = isNew
@@ -1221,6 +1331,119 @@ export function DisplayFormatDetailPanel({
         </dl>
       ) : null}
     </header>
+  );
+  const propertiesSection = (
+    <section
+      data-testid="developer-df-properties"
+      aria-label={DEV_MSG.DF_PROPS}
+      style={{ marginBottom: "16px" }}
+    >
+      <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{DEV_MSG.DF_PROPS}</h3>
+      <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.9rem" }}>
+        {DEV_MSG.DF_PROPS_HINT}
+      </p>
+      {draftProperties.length === 0 ? (
+        <p
+          style={{ color: catalogColors.empty, fontSize: "0.9rem" }}
+          data-testid="developer-df-properties-empty"
+        >
+          {DEV_MSG.DF_PROPS_EMPTY}
+        </p>
+      ) : packaged ? (
+        draftProperties.map((row, i) => (
+          <p
+            key={`prop-${i}`}
+            data-testid={`developer-df-property-row-${i}`}
+            data-df-property-name={row.propertyName || ""}
+            style={{ marginTop: 0, fontSize: "0.9rem" }}
+          >
+            {row.propertyName}: {displayFormatPropertyValueText(row)}
+          </p>
+        ))
+      ) : (
+        draftProperties.map((row, i) => (
+          <div
+            key={`prop-${i}`}
+            data-testid={`developer-df-property-row-${i}`}
+            data-df-property-name={row.propertyName || ""}
+            style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "8px" }}
+          >
+            <input
+              type="text"
+              data-testid={`developer-df-property-name-${i}`}
+              aria-label={DEV_MSG.DF_PROP_NAME}
+              style={{ ...inputStyle, marginBottom: 0 }}
+              value={row.propertyName || ""}
+              disabled={busy || fieldsLocked}
+              autoComplete="off"
+              onChange={(e) => handlePropertyNameChange(i, e.target.value)}
+            />
+            <input
+              type="text"
+              data-testid={`developer-df-property-value-${i}`}
+              aria-label={DEV_MSG.DF_PROP_VALUE}
+              style={{ ...inputStyle, marginBottom: 0 }}
+              value={displayFormatPropertyValueText(row)}
+              disabled={busy || fieldsLocked}
+              autoComplete="off"
+              onChange={(e) => handlePropertyValueChange(i, e.target.value)}
+            />
+            <button
+              type="button"
+              data-testid={`developer-df-property-remove-${i}`}
+              aria-label={DEV_MSG.DF_PROPS_REMOVE}
+              disabled={busy || fieldsLocked}
+              onClick={() => handleRemoveProperty(i)}
+              style={actionButton}
+            >
+              {DEV_MSG.DF_PROPS_REMOVE}
+            </button>
+          </div>
+        ))
+      )}
+      {!packaged ? (
+        <button
+          type="button"
+          data-testid="developer-df-property-add"
+          aria-label={DEV_MSG.DF_PROPS_ADD}
+          disabled={busy || fieldsLocked}
+          onClick={handleAddProperty}
+          style={actionButton}
+        >
+          {DEV_MSG.DF_PROPS_ADD}
+        </button>
+      ) : null}
+      {!packaged && draftProperties.length > 0 && !propertiesValid ? (
+        <div
+          role="alert"
+          data-testid="developer-df-properties-invalid"
+          style={{ ...errorAlert, marginTop: "8px" }}
+        >
+          {DEV_MSG.DF_PROPS_INVALID}
+        </div>
+      ) : null}
+      {!isNew && !packaged ? (
+        <button
+          type="button"
+          data-testid="developer-df-properties-save"
+          aria-label={DEV_MSG.DF_PROPS_SAVE}
+          disabled={!canSaveProperties || fieldsLocked}
+          onClick={() => void handleSaveProperties()}
+          style={{
+            display: "block",
+            marginTop: "12px",
+            padding: "8px 16px",
+            background: canSaveProperties ? catalogColors.accent : catalogColors.disabled,
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: canSaveProperties ? "pointer" : "not-allowed",
+          }}
+        >
+          {DEV_MSG.DF_PROPS_SAVE}
+        </button>
+      ) : null}
+    </section>
   );
   const identityFields = (
     <>
@@ -1267,6 +1490,7 @@ export function DisplayFormatDetailPanel({
           onChange={(e) => setDescription(e.target.value)}
         />
       </div>
+      {propertiesSection}
     </>
   );
   const editOnlySections = (
@@ -1533,6 +1757,29 @@ export function DisplayFormatDetailPanel({
             />
             {DEV_MSG.DF_USAGE_RELATED}
           </label>
+          {shouldShowInvalidFolderWarning(
+            draftValidForFolder,
+            detail.invalidFolderFieldNames,
+          ) ? (
+            <div
+              role="alert"
+              data-testid="developer-df-invalid-folder-warning"
+              style={{
+                marginTop: "8px",
+                padding: "8px",
+                border: "1px solid #d69e2e",
+                borderRadius: "4px",
+                background: "#fef9e7",
+                color: "#744210",
+                fontSize: "0.9rem",
+              }}
+            >
+              {DEV_MSG.DF_INVALID_FOLDER_WARNING}{" "}
+              <span data-testid="developer-df-invalid-folder-names">
+                {parseInvalidFolderFieldNames(detail.invalidFolderFieldNames).join(", ")}
+              </span>
+            </div>
+          ) : null}
         </section>
       ) : null}
     </>
@@ -2144,6 +2391,7 @@ export function DisplayFormatDetailPanel({
         dirty={
           anyDirty &&
           communitiesValid &&
+          propertiesValid &&
           !labelEditing &&
           !descriptionEditing &&
           isDisplayFormatWriteReady({ isNew: false, name })

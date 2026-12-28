@@ -1924,6 +1924,146 @@ describe("DisplayFormatDetailPanel", () => {
     );
   });
 
+  it("warns about invalid folder fields and saves custom properties (#9409)", async () => {
+    const userDetail = {
+      ...sampleDetail,
+      name: "qa9409fmt",
+      label: "Props Format",
+      invalidFolderFieldNames: "sys_folderid, sys_siteid",
+      properties: [
+        { propertyName: "customKey", propertyValue: "customValue" },
+        { propertyName: "sys_community", propertyValues: ["-1"] },
+        { propertyName: "sortColumn", propertyValue: "sys_title" },
+      ],
+    };
+    getDisplayFormatDetail.mockResolvedValue(userDetail);
+    updateDisplayFormat.mockResolvedValue({
+      ...userDetail,
+      properties: [
+        { propertyName: "customKey", propertyValue: "changed" },
+        { propertyName: "addedKey", propertyValue: "addedValue" },
+      ],
+    });
+    render(<DisplayFormatDetailPanel idOrName="qa9409fmt" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-lock-edit")).toBeTruthy();
+    });
+
+    // Invalid-folder warning lists the server field names for a folder-valid format.
+    expect(screen.getByTestId("developer-df-invalid-folder-warning").textContent).toContain(
+      "sys_folderid",
+    );
+    expect(screen.getByTestId("developer-df-invalid-folder-names").textContent).toBe(
+      "sys_folderid, sys_siteid",
+    );
+
+    // Only the custom property is editable; managed rows are not shown as editor rows,
+    // and inputs stay lock-gated until Edit.
+    expect(
+      (screen.getByTestId("developer-df-property-name-0") as HTMLInputElement).value,
+    ).toBe("customKey");
+    expect(
+      (screen.getByTestId("developer-df-property-value-0") as HTMLInputElement).value,
+    ).toBe("customValue");
+    expect(screen.queryByTestId("developer-df-property-row-1")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-df-property-name-0") as HTMLInputElement).disabled,
+    ).toBe(true);
+
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
+
+    // Toggling Folders off previews the warning disappearing.
+    fireEvent.click(screen.getByTestId("developer-df-usage-folder"));
+    expect(screen.queryByTestId("developer-df-invalid-folder-warning")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("developer-df-property-value-0"), {
+      target: { value: "changed" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-property-add"));
+    fireEvent.change(screen.getByTestId("developer-df-property-name-1"), {
+      target: { value: "addedKey" },
+    });
+    fireEvent.change(screen.getByTestId("developer-df-property-value-1"), {
+      target: { value: "addedValue" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-properties-save"));
+    await waitFor(() => {
+      expect(updateDisplayFormat).toHaveBeenCalled();
+    });
+    expect(updateDisplayFormat).toHaveBeenCalledWith(
+      "qa9409fmt",
+      expect.objectContaining({
+        properties: [
+          { propertyName: "customKey", propertyValue: "changed" },
+          { propertyName: "addedKey", propertyValue: "addedValue" },
+        ],
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-editor-notice").textContent).toBe(
+        DEV_MSG.DF_PROPS_SAVED,
+      );
+    });
+  });
+
+  it("blocks properties save on duplicate or blank rows (#9409)", async () => {
+    const userDetail = {
+      ...sampleDetail,
+      name: "qa9409invalid",
+      label: "Props Invalid",
+      properties: [{ propertyName: "customKey", propertyValue: "customValue" }],
+    };
+    getDisplayFormatDetail.mockResolvedValue(userDetail);
+    render(<DisplayFormatDetailPanel idOrName="qa9409invalid" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-df-property-add"));
+    expect(screen.getByTestId("developer-df-properties-invalid")).toBeTruthy();
+    expect(
+      (screen.getByTestId("developer-df-properties-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    fireEvent.change(screen.getByTestId("developer-df-property-name-1"), {
+      target: { value: "CUSTOMKEY" },
+    });
+    fireEvent.change(screen.getByTestId("developer-df-property-value-1"), {
+      target: { value: "dup" },
+    });
+    expect(screen.getByTestId("developer-df-properties-invalid")).toBeTruthy();
+    expect(
+      (screen.getByTestId("developer-df-properties-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(updateDisplayFormat).not.toHaveBeenCalled();
+  });
+
+  it("omits properties on a label-only save so stored properties are preserved (#9409)", async () => {
+    const userDetail = {
+      ...sampleDetail,
+      name: "qa9409label",
+      label: "Old label",
+      properties: [{ propertyName: "customKey", propertyValue: "customValue" }],
+    };
+    getDisplayFormatDetail.mockResolvedValue(userDetail);
+    saveDisplayFormat.mockResolvedValue({ ...userDetail, label: "New label" });
+    render(<DisplayFormatDetailPanel idOrName="qa9409label" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-df-label"), {
+      target: { value: "New label" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-lock-save"));
+    await waitFor(() => {
+      expect(saveDisplayFormat).toHaveBeenCalled();
+    });
+    const [, body] = saveDisplayFormat.mock.calls[0];
+    expect(body.label).toBe("New label");
+    expect("properties" in body).toBe(false);
+  });
+
   it("releases lock and offers Retry on 409 conflict", async () => {
     getDisplayFormatDetail.mockResolvedValue({
       name: "User_Format",

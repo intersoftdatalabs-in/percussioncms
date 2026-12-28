@@ -39,7 +39,10 @@ import com.percussion.cms.objectstore.PSDisplayColumn;
 import com.percussion.cms.objectstore.PSDisplayFormat;
 import com.percussion.cms.objectstore.PSKey;
 import com.percussion.rest.Guid;
+import com.percussion.rest.ValueList;
 import com.percussion.rest.displayformat.DisplayFormat;
+import com.percussion.rest.displayformat.DisplayFormatProperty;
+import com.percussion.rest.displayformat.DisplayFormatPropertyList;
 import com.percussion.rest.displayformat.DisplayFormatCommunity;
 import com.percussion.rest.displayformat.DisplayFormatColumn;
 import com.percussion.rest.displayformat.DisplayFormatColumnList;
@@ -1380,6 +1383,177 @@ class DisplayFormatAdaptorWriteTest {
     PSDisplayColumn persisted =
         (PSDisplayColumn) nativeDf.getColumnContainer().get(0);
     return persisted.isCategorized();
+  }
+
+  @Test
+  void update_propertiesPresent_replacesCustomAndPreservesManaged() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    nativeDf.setProperty("oldKey", "oldValue");
+    nativeDf.setProperty(PSDisplayFormat.PROP_SORT_COLUMN, "sys_title");
+    nativeDf.setProperty(PSDisplayFormat.PROP_COMMUNITY, PSDisplayFormat.PROP_COMMUNITY_ALL, true);
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+    when(designWs.loadDisplayFormats(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of(nativeDf));
+
+    DisplayFormat body = new DisplayFormat();
+    DisplayFormatPropertyList props = new DisplayFormatPropertyList();
+    props.add(dtoProperty("newKey", "newValue", "about newKey"));
+    // A GET-echoed managed row must not clobber the structured sort field.
+    props.add(dtoProperty(PSDisplayFormat.PROP_SORT_COLUMN, "sys_contentid", null));
+    body.setProperties(props);
+
+    DisplayFormat out = adaptor.updateDisplayFormat("MyFmt", body);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<PSDisplayFormat>> saved = ArgumentCaptor.forClass(List.class);
+    verify(designWs).saveDisplayFormats(saved.capture(), eq(true), eq("test-session"), eq("Admin"));
+    PSDisplayFormat persisted = saved.getValue().get(0);
+    assertFalse(persisted.hasProperty("oldKey"));
+    assertEquals("newValue", persisted.getPropertyValue("newKey"));
+    assertEquals("sys_title", persisted.getSortedColumnName());
+    assertTrue(
+        persisted.doesPropertyHaveValue(
+            PSDisplayFormat.PROP_COMMUNITY, PSDisplayFormat.PROP_COMMUNITY_ALL));
+    DisplayFormatProperty custom = customProperty(out, "newKey");
+    assertEquals("newValue", custom.getPropertyValue());
+    assertEquals("about newKey", custom.getDescription());
+    assertNull(customProperty(out, "oldKey"));
+  }
+
+  @Test
+  void update_propertiesOmitted_preservesExistingCustomProperties() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    nativeDf.setProperty("keepKey", "keepValue");
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+    when(designWs.loadDisplayFormats(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of(nativeDf));
+
+    DisplayFormat body = new DisplayFormat();
+    body.setLabel("Relabelled");
+
+    DisplayFormat out = adaptor.updateDisplayFormat("MyFmt", body);
+
+    assertEquals("keepValue", customProperty(out, "keepKey").getPropertyValue());
+  }
+
+  @Test
+  void update_emptyProperties_clearsCustomKeepsManaged() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    nativeDf.setProperty("goneKey", "goneValue");
+    nativeDf.setProperty(PSDisplayFormat.PROP_SORT_COLUMN, "sys_title");
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+    when(designWs.loadDisplayFormats(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of(nativeDf));
+
+    DisplayFormat body = new DisplayFormat();
+    body.setProperties(new DisplayFormatPropertyList());
+
+    DisplayFormat out = adaptor.updateDisplayFormat("MyFmt", body);
+
+    assertNull(customProperty(out, "goneKey"));
+    assertEquals("sys_title", out.getSortedColumnNames());
+  }
+
+  @Test
+  void update_multiValuedProperty_roundTrips() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+    when(designWs.loadDisplayFormats(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of(nativeDf));
+
+    DisplayFormat body = new DisplayFormat();
+    DisplayFormatPropertyList props = new DisplayFormatPropertyList();
+    DisplayFormatProperty multi = dtoProperty("multiKey", null, null);
+    multi.setPropertyValues(new ValueList(List.of("alpha", "beta")));
+    props.add(multi);
+    body.setProperties(props);
+
+    DisplayFormat out = adaptor.updateDisplayFormat("MyFmt", body);
+
+    DisplayFormatProperty custom = customProperty(out, "multiKey");
+    assertEquals(List.of("alpha", "beta"), List.copyOf(custom.getPropertyValues()));
+  }
+
+  @Test
+  void update_duplicatePropertyNames_is400AndLeavesStoredUntouched() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    nativeDf.setProperty("storedKey", "storedValue");
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+    when(designWs.loadDisplayFormats(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of(nativeDf));
+
+    DisplayFormat body = new DisplayFormat();
+    DisplayFormatPropertyList props = new DisplayFormatPropertyList();
+    props.add(dtoProperty("dupKey", "one", null));
+    props.add(dtoProperty("DUPKEY", "two", null));
+    body.setProperties(props);
+
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateDisplayFormat("MyFmt", body));
+    assertEquals("storedValue", nativeDf.getPropertyValue("storedKey"));
+    assertFalse(nativeDf.hasProperty("dupKey"));
+  }
+
+  @Test
+  void update_blankPropertyNameOrValue_is400() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+    when(designWs.loadDisplayFormats(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of(nativeDf));
+
+    DisplayFormat blankName = new DisplayFormat();
+    DisplayFormatPropertyList badName = new DisplayFormatPropertyList();
+    badName.add(dtoProperty(" ", "value", null));
+    blankName.setProperties(badName);
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateDisplayFormat("MyFmt", blankName));
+
+    DisplayFormat blankValue = new DisplayFormat();
+    DisplayFormatPropertyList badValue = new DisplayFormatPropertyList();
+    badValue.add(dtoProperty("someKey", " ", null));
+    blankValue.setProperties(badValue);
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateDisplayFormat("MyFmt", blankValue));
+  }
+
+  @Test
+  void create_persistsProperties() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    when(designWs.createDisplayFormats(eq(List.of("MyFmt")), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(nativeDf));
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+
+    DisplayFormat body = new DisplayFormat();
+    body.setName("MyFmt");
+    DisplayFormatPropertyList props = new DisplayFormatPropertyList();
+    props.add(dtoProperty("createdKey", "createdValue", null));
+    body.setProperties(props);
+
+    DisplayFormat out = adaptor.createDisplayFormat(body);
+
+    assertEquals("createdValue", customProperty(out, "createdKey").getPropertyValue());
+  }
+
+  private static DisplayFormatProperty dtoProperty(String name, String value, String description) {
+    DisplayFormatProperty dto = new DisplayFormatProperty();
+    dto.setPropertyName(name);
+    dto.setPropertyValue(value);
+    dto.setDescription(description);
+    return dto;
+  }
+
+  private static DisplayFormatProperty customProperty(DisplayFormat format, String name) {
+    if (format.getProperties() == null) {
+      return null;
+    }
+    for (DisplayFormatProperty dto : format.getProperties()) {
+      if (dto != null
+          && name.equalsIgnoreCase(dto.getPropertyName())
+          && !DisplayFormatAdaptor.isManagedDisplayFormatProperty(dto.getPropertyName())) {
+        return dto;
+      }
+    }
+    return null;
   }
 
   private PSErrorResultsException lockResultsException() {

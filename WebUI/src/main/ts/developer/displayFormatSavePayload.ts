@@ -25,13 +25,18 @@ import type {
   DisplayFormatWriteBody,
 } from "../api/developer/displayFormatsApi";
 import { normalizeDisplayFormatName } from "../api/developer/displayFormatsApi";
-import type { DisplayFormat, DisplayFormatColumn } from "../api/developer/types";
+import type {
+  DisplayFormat,
+  DisplayFormatColumn,
+  DisplayFormatProperty,
+} from "../api/developer/types";
 import {
   columnSourceKey,
   defaultSortSource,
   isColumnAscendingSort,
   reindexColumns,
 } from "./displayFormatColumns";
+import { toDisplayFormatPropertiesWrite } from "./displayFormatProperties";
 
 /** Column fields sent on POST/PUT when the column list is included. */
 export interface DisplayFormatColumnsWritePayload {
@@ -73,6 +78,19 @@ export function prepareDisplayFormatColumnsWrite(
       descendingSort: !ascending,
     },
   };
+}
+
+/**
+ * Prepare the format-level key/value {@code properties} portion of a display-format write body
+ * (#9409): names trimmed, managed (structured-field) rows dropped, untouched multi-valued rows
+ * kept multi-valued. Callers include the result only when the properties editor is dirty (or on
+ * create with rows present) so unrelated saves omit {@code properties} and the server preserves
+ * the stored set.
+ */
+export function prepareDisplayFormatPropertiesWrite(
+  rows: DisplayFormatProperty[],
+): { properties: DisplayFormatProperty[] } {
+  return { properties: toDisplayFormatPropertiesWrite(rows) };
 }
 
 /**
