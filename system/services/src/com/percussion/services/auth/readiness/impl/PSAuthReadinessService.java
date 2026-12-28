@@ -24,6 +24,7 @@ import com.percussion.services.auth.readiness.IPSAuthReadinessService;
 import com.percussion.services.auth.readiness.PSAuthCheckStatus;
 import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
+import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.system.utils.PSBaseBean;
 import java.io.IOException;
 import java.net.URI;
@@ -54,6 +55,12 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
   public static final String PROP_WEBAUTHN_RP_ID = "auth.webauthn.rpId";
   public static final String PROP_WEBAUTHN_ALLOWED_ORIGINS = "auth.webauthn.allowedOrigins";
   public static final String PROP_PASSWORD_MIN_LENGTH = "auth.password.minLength";
+
+  /** SAML IdP certificates expiring within this window are reported as WARN (#9276). */
+  public static final int SAML_CERT_EXPIRY_WARN_DAYS = 30;
+
+  public static final String CHECK_SSO_SAML_CERTIFICATE = "SSO_SAML_CERTIFICATE";
+  public static final String CHECK_SSO_OIDC_CONFIGURATION = "SSO_OIDC_CONFIGURATION";
 
   public static final int DEFAULT_PASSWORD_MIN_LENGTH = 12;
   public static final int MIN_ALLOWED_PASSWORD_LENGTH = 8;
@@ -130,6 +137,230 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
         checks,
         schemaTables);
   }
+
+  /**
+   * SSO health checks (#9276). SAML: an enabled provider with no currently valid trusted
+   * certificate (none configured, all expired, or all unparseable) is FAIL; a provider that still
+   * has a valid certificate but carries an expired/unparseable entry, a certificate expiring
+   * within {@link #SAML_CERT_EXPIRY_WARN_DAYS} days, or — during multi-certificate rollover —
+   * only one valid certificate left is WARN. OIDC: a missing {@code issuer} is FAIL (sign-in
+   * cannot even discover endpoints); missing authorization/token/JWKS endpoints with an issuer
+   * present is WARN because sign-in discovers them from the issuer at runtime, so the finding
+   * prompts a discovery refresh rather than claiming sign-in is broken. Disabled providers and
+   * unknown types are ignored. Always returns exactly the SAML and OIDC aggregated checks.
+   */
+  @Override
+  public List<PSAuthInfraCheck> evaluateSsoHealth(
+      List<PSSsoProviderReadinessInput> providers, Instant now) {
+    Instant effectiveNow = now != null ? now : Instant.now();
+    List<PSSsoProviderReadinessInput> enabled = new ArrayList<>();
+    if (providers != null) {
+      for (PSSsoProviderReadinessInput provider : providers) {
+        if (provider != null && provider.isEnabled()) {
+          enabled.add(provider);
+        }
+      }
+    }
+    List<PSAuthInfraCheck> checks = new ArrayList<>(2);
+    checks.add(checkSamlCertificates(enabled, effectiveNow));
+    checks.add(checkOidcConfiguration(enabled));
+    return List.copyOf(checks);
+  }
+
+  private PSAuthInfraCheck checkSamlCertificates(
+      List<PSSsoProviderReadinessInput> enabledProviders, Instant now) {
+    List<PSSsoProviderReadinessInput> samlProviders = new ArrayList<>();
+    List<String> problems = new ArrayList<>();
+    PSAuthCheckStatus worst = PSAuthCheckStatus.PASS;
+    for (PSSsoProviderReadinessInput provider : enabledProviders) {
+      if (!"SAML".equalsIgnoreCase(StringUtils.trimToEmpty(provider.getProviderType()))) {
+        continue;
+      }
+      samlProviders.add(provider);
+      SamlCertOutcome outcome = evaluateSamlProvider(provider, now);
+      if (outcome.status() != PSAuthCheckStatus.PASS) {
+        worst = worstOf(worst, outcome.status());
+        problems.add(providerLabel(provider) + ": " + String.join("; ", outcome.problems()));
+      }
+    }
+    if (samlProviders.isEmpty()) {
+      return new PSAuthInfraCheck(
+          CHECK_SSO_SAML_CERTIFICATE,
+          "SAML IdP Certificate Expiry",
+          PSAuthCheckStatus.PASS,
+          "No enabled SAML providers are configured.",
+          "");
+    }
+    if (problems.isEmpty()) {
+      return new PSAuthInfraCheck(
+          CHECK_SSO_SAML_CERTIFICATE,
+          "SAML IdP Certificate Expiry",
+          PSAuthCheckStatus.PASS,
+          "Trusted certificates for "
+              + samlProviders.size()
+              + " enabled SAML provider(s) are valid beyond "
+              + SAML_CERT_EXPIRY_WARN_DAYS
+              + " days.",
+          "");
+    }
+    return new PSAuthInfraCheck(
+        CHECK_SSO_SAML_CERTIFICATE,
+        "SAML IdP Certificate Expiry",
+        worst,
+        String.join("; ", problems),
+        "Open SSO Providers, refresh the IdP metadata or replace the expiring/expired SAML"
+            + " certificates, and keep at least two valid certificates during rollover.");
+  }
+
+  private SamlCertOutcome evaluateSamlProvider(PSSsoProviderReadinessInput provider, Instant now) {
+    List<Instant> certs = provider.getCertificateNotAfter();
+    if (certs.isEmpty()) {
+      return new SamlCertOutcome(
+          PSAuthCheckStatus.FAIL, List.of("no trusted IdP signing certificate is configured"));
+    }
+    Instant warnThreshold = now.plusSeconds(SAML_CERT_EXPIRY_WARN_DAYS * 86_400L);
+    List<Instant> expired = new ArrayList<>();
+    List<Instant> expiringSoon = new ArrayList<>();
+    int validCount = 0;
+    int unparseableCount = 0;
+    for (Instant expiry : certs) {
+      if (expiry == null) {
+        unparseableCount++;
+      } else if (!expiry.isAfter(now)) {
+        expired.add(expiry);
+      } else {
+        validCount++;
+        if (!expiry.isAfter(warnThreshold)) {
+          expiringSoon.add(expiry);
+        }
+      }
+    }
+    if (validCount == 0) {
+      List<String> problems = new ArrayList<>();
+      problems.add("no currently valid trusted IdP signing certificate");
+      if (!expired.isEmpty()) {
+        problems.add(
+            expired.size()
+                + " expired certificate(s), latest expiry "
+                + expired.stream().max(Instant::compareTo).orElseThrow());
+      }
+      if (unparseableCount > 0) {
+        problems.add(unparseableCount + " unparseable certificate(s)");
+      }
+      return new SamlCertOutcome(PSAuthCheckStatus.FAIL, problems);
+    }
+    List<String> problems = new ArrayList<>();
+    if (!expired.isEmpty()) {
+      problems.add(
+          expired.size()
+              + " expired certificate(s), latest expiry "
+              + expired.stream().max(Instant::compareTo).orElseThrow());
+    }
+    if (unparseableCount > 0) {
+      problems.add(unparseableCount + " unparseable certificate(s)");
+    }
+    if (!expiringSoon.isEmpty()) {
+      problems.add(
+          "certificate expiring "
+              + expiringSoon.stream().min(Instant::compareTo).orElseThrow()
+              + " (within "
+              + SAML_CERT_EXPIRY_WARN_DAYS
+              + " days)");
+    }
+    if (certs.size() > 1 && validCount == 1) {
+      problems.add("only 1 valid certificate remains during rollover");
+    }
+    if (problems.isEmpty()) {
+      return new SamlCertOutcome(PSAuthCheckStatus.PASS, List.of());
+    }
+    return new SamlCertOutcome(PSAuthCheckStatus.WARN, problems);
+  }
+
+  private PSAuthInfraCheck checkOidcConfiguration(List<PSSsoProviderReadinessInput> enabled) {
+    List<PSSsoProviderReadinessInput> oidcProviders = new ArrayList<>();
+    List<String> problems = new ArrayList<>();
+    PSAuthCheckStatus worst = PSAuthCheckStatus.PASS;
+    for (PSSsoProviderReadinessInput provider : enabled) {
+      if (!"OIDC".equalsIgnoreCase(StringUtils.trimToEmpty(provider.getProviderType()))) {
+        continue;
+      }
+      oidcProviders.add(provider);
+      List<String> missing = missingOidcFields(provider);
+      if (missing.isEmpty()) {
+        continue;
+      }
+      PSAuthCheckStatus status =
+          StringUtils.isBlank(provider.getIssuer()) ? PSAuthCheckStatus.FAIL : PSAuthCheckStatus.WARN;
+      worst = worstOf(worst, status);
+      problems.add(providerLabel(provider) + ": missing " + String.join(", ", missing));
+    }
+    if (oidcProviders.isEmpty()) {
+      return new PSAuthInfraCheck(
+          CHECK_SSO_OIDC_CONFIGURATION,
+          "OIDC Provider Configuration",
+          PSAuthCheckStatus.PASS,
+          "No enabled OIDC providers are configured.",
+          "");
+    }
+    if (problems.isEmpty()) {
+      return new PSAuthInfraCheck(
+          CHECK_SSO_OIDC_CONFIGURATION,
+          "OIDC Provider Configuration",
+          PSAuthCheckStatus.PASS,
+          "All "
+              + oidcProviders.size()
+              + " enabled OIDC provider(s) carry issuer, authorization, token, and JWKS"
+              + " configuration.",
+          "");
+    }
+    return new PSAuthInfraCheck(
+        CHECK_SSO_OIDC_CONFIGURATION,
+        "OIDC Provider Configuration",
+        worst,
+        String.join("; ", problems),
+        "Open SSO Providers, set the missing OIDC values or run discovery refresh from the"
+            + " issuer, then retest the provider.");
+  }
+
+  private static List<String> missingOidcFields(PSSsoProviderReadinessInput provider) {
+    List<String> missing = new ArrayList<>(4);
+    if (StringUtils.isBlank(provider.getIssuer())) {
+      missing.add("issuer");
+    }
+    if (StringUtils.isBlank(provider.getAuthorizationEndpoint())) {
+      missing.add("authorizationEndpoint");
+    }
+    if (StringUtils.isBlank(provider.getTokenEndpoint())) {
+      missing.add("tokenEndpoint");
+    }
+    if (StringUtils.isBlank(provider.getJwksUri())) {
+      missing.add("jwksUri");
+    }
+    return missing;
+  }
+
+  private static String providerLabel(PSSsoProviderReadinessInput provider) {
+    String displayName = StringUtils.trimToEmpty(provider.getDisplayName());
+    String providerId = StringUtils.trimToEmpty(provider.getProviderId());
+    if (!displayName.isEmpty() && !providerId.isEmpty() && !displayName.equals(providerId)) {
+      return displayName + " (" + providerId + ")";
+    }
+    if (!displayName.isEmpty()) {
+      return displayName;
+    }
+    return providerId.isEmpty() ? "unknown provider" : providerId;
+  }
+
+  private static PSAuthCheckStatus worstOf(PSAuthCheckStatus current, PSAuthCheckStatus candidate) {
+    if (candidate == PSAuthCheckStatus.FAIL || current == PSAuthCheckStatus.FAIL) {
+      return PSAuthCheckStatus.FAIL;
+    }
+    return candidate == PSAuthCheckStatus.WARN || current == PSAuthCheckStatus.WARN
+        ? PSAuthCheckStatus.WARN
+        : PSAuthCheckStatus.PASS;
+  }
+
+  private record SamlCertOutcome(PSAuthCheckStatus status, List<String> problems) {}
 
   private PSAuthInfraCheck checkAuthMail(PSAuthMailConfig cfg) {
     if (cfg.isConfigured()) {

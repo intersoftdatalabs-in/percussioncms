@@ -79,7 +79,17 @@ const StatusBadge: React.FC<{ status: AuthCheckStatus }> = ({ status }) => {
   );
 };
 
-export const AuthReadinessPanel: React.FC = () => {
+export interface AuthReadinessPanelProps {
+  /**
+   * Opens the SSO Providers admin tab (#9276). Optional so isolated panel renders (tests,
+   * stories) still show the SSO health hint without shell navigation wiring.
+   */
+  onOpenSsoConfig?: () => void;
+}
+
+export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
+  onOpenSsoConfig,
+}) => {
   const [report, setReport] = useState<AuthReadinessReport | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -471,6 +481,43 @@ export const AuthReadinessPanel: React.FC = () => {
               }))}
             />
           </section>
+
+          {report.infraChecks.some(
+            (check) =>
+              check.code === "SSO_SAML_CERTIFICATE" ||
+              check.code === "SSO_OIDC_CONFIGURATION",
+          ) && (
+            <section
+              data-testid="auth-readiness-sso-health"
+              style={{
+                marginBottom: 24,
+                padding: 12,
+                background: "#f8fafc",
+                borderRadius: 6,
+                border: "1px solid #e2e8f0",
+              }}
+            >
+              <h3 style={{ margin: "0 0 4px", fontSize: 16 }}>
+                {message(ADMIN_MSG.AUTH_READINESS_SSO_TITLE)}
+              </h3>
+              <p
+                data-testid="auth-readiness-sso-hint"
+                style={{ margin: "0 0 8px", color: "#64748b", fontSize: 13 }}
+              >
+                {message(ADMIN_MSG.AUTH_READINESS_SSO_HINT)}
+              </p>
+              {onOpenSsoConfig && (
+                <button
+                  type="button"
+                  onClick={onOpenSsoConfig}
+                  data-testid="auth-readiness-sso-open"
+                  style={secondaryButtonStyle}
+                >
+                  {message(ADMIN_MSG.AUTH_READINESS_SSO_OPEN_BTN)}
+                </button>
+              )}
+            </section>
+          )}
 
           <section
             style={{

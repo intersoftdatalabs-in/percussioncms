@@ -27,7 +27,10 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.percussion.rest.auth.AdminUserFactorsResponse;
+import com.percussion.rest.sso.SsoIdpConfig;
+import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.auth.data.PSMfaPasskey;
+import com.percussion.services.auth.sso.SsoSamlTestSupport;
 import com.percussion.services.auth.data.PSMfaTotp;
 import com.percussion.services.auth.mfa.IPSMfaService;
 import java.util.Date;
@@ -50,6 +53,7 @@ import com.percussion.services.auth.readiness.IPSAuthReadinessService;
 import com.percussion.services.auth.readiness.PSAuthCheckStatus;
 import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
+import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
 import com.percussion.services.auth.recovery.PSAdminRecoveryIssueResult;
 import com.percussion.user.data.PSUser;
@@ -479,6 +483,117 @@ class AuthReadinessAdaptorTest {
             IllegalArgumentException.class, () -> adaptor.revokeAdminUserPasskey("alice", "pk-other"));
     assertTrue(ex.getMessage().contains("not found"));
     verify(dao, never()).revokePasskey(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+  }
+
+  @Test
+  void ssoSnapshotParsesSamlCertificateExpiryAndCarriesOidcFields() throws Exception {
+    // SsoSamlTestSupport certificates expire one day after creation: inside the 30-day window.
+    var key = SsoSamlTestSupport.newKeyMaterial();
+
+    SsoIdpConfig saml = new SsoIdpConfig();
+    saml.setId("saml-idp");
+    saml.setDisplayName("SAML IdP");
+    saml.setType(SsoProviderType.SAML);
+    saml.setEnabled(true);
+    saml.setIdpCertificate(key.certificateBase64());
+
+    PSSsoProviderReadinessInput samlInput = AuthReadinessAdaptor.toSsoReadinessInput(saml);
+    assertEquals("SAML", samlInput.getProviderType());
+    assertTrue(samlInput.isEnabled());
+    assertEquals(1, samlInput.getCertificateNotAfter().size());
+    Instant expiry = samlInput.getCertificateNotAfter().get(0);
+    assertTrue(expiry != null, "test certificate must parse to an expiry instant");
+    assertTrue(expiry.isAfter(Instant.now()), "test certificate starts valid");
+    assertTrue(
+        expiry.isBefore(Instant.now().plusSeconds(30 * 86_400L)),
+        "test certificate expires within the 30-day readiness window");
+
+    // Unparseable certificate material maps to a null expiry (evaluator reports it).
+    saml.setIdpCertificate("not-a-certificate");
+    PSSsoProviderReadinessInput badInput = AuthReadinessAdaptor.toSsoReadinessInput(saml);
+    assertEquals(1, badInput.getCertificateNotAfter().size());
+    assertTrue(badInput.getCertificateNotAfter().get(0) == null);
+
+    SsoIdpConfig oidc = new SsoIdpConfig();
+    oidc.setId("oidc-idp");
+    oidc.setType(SsoProviderType.OIDC);
+    oidc.setEnabled(true);
+    oidc.setIssuer("https://idp.example.com");
+    oidc.setTokenEndpoint("https://idp.example.com/token");
+    PSSsoProviderReadinessInput oidcInput = AuthReadinessAdaptor.toSsoReadinessInput(oidc);
+    assertEquals("OIDC", oidcInput.getProviderType());
+    assertEquals("https://idp.example.com", oidcInput.getIssuer());
+    assertEquals("https://idp.example.com/token", oidcInput.getTokenEndpoint());
+    assertTrue(oidcInput.getAuthorizationEndpoint() == null);
+    assertTrue(oidcInput.getJwksUri() == null);
+    assertTrue(oidcInput.getCertificateNotAfter().isEmpty());
+  }
+
+  @Test
+  void readinessReportAppendsSsoHealthChecksAndFailsOverallStatus() throws Exception {
+    IPSAuthReadinessService readiness = mock(IPSAuthReadinessService.class);
+    when(readiness.evaluateInfrastructure()).thenReturn(sampleInfra(PSAuthCheckStatus.PASS));
+    PSAuthInfraCheck ssoFail =
+        new PSAuthInfraCheck(
+            "SSO_SAML_CERTIFICATE",
+            "SAML IdP Certificate Expiry",
+            PSAuthCheckStatus.FAIL,
+            "SAML IdP (saml-idp): no currently valid trusted IdP signing certificate",
+            "Open SSO Providers and replace the certificate.");
+    when(readiness.evaluateSsoHealth(
+            org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+        .thenReturn(List.of(ssoFail));
+
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    IPSUserService users = mock(IPSUserService.class);
+    PSUserList list = new PSUserList();
+    list.setUsers(List.of("readyUser"));
+    when(users.getUsers()).thenReturn(list);
+    when(users.find("readyUser"))
+        .thenReturn(makeUser("readyUser", PSUserProviderType.INTERNAL, "ready@example.com"));
+    PSAccountSecurity readySec = new PSAccountSecurity();
+    readySec.setUserName("readyUser");
+    readySec.setEmailNormalized("ready@example.com");
+    readySec.setEmailVerified(true);
+    readySec.setMfaEnrollmentState(PSAccountSecurity.MFA_STATE_ENROLLED);
+    when(dao.findAllAccountSecurity()).thenReturn(List.of(readySec));
+    when(dao.countActiveTotpByUsers()).thenReturn(Map.of("readyUser", 1));
+    when(dao.countActivePasskeysByUsers()).thenReturn(Map.of());
+    when(dao.countUnusedRecoveryCodesByUsers()).thenReturn(Map.of("readyUser", 10));
+
+    AuthReadinessAdaptor adaptor =
+        new AuthReadinessAdaptor(
+            readiness,
+            mock(IPSAuthMailService.class),
+            dao,
+            users,
+            () -> List.of("Admin"),
+            () -> "admin1");
+    SsoIdpConfig saml = new SsoIdpConfig();
+    saml.setId("saml-idp");
+    saml.setDisplayName("SAML IdP");
+    saml.setType(SsoProviderType.SAML);
+    saml.setEnabled(true);
+    saml.setIdpCertificate("not-a-certificate");
+    adaptor.setSsoProvidersSupplier(() -> List.of(saml));
+
+    AuthReadinessReport report = adaptor.getReadinessReport();
+    assertEquals("FAIL", report.getOverallStatus());
+    assertTrue(
+        report.getInfraChecks().stream()
+            .anyMatch(
+                c ->
+                    "SSO_SAML_CERTIFICATE".equals(c.getCode())
+                        && "FAIL".equals(c.getStatus())
+                        && c.getSummary().contains("no currently valid")));
+    // The evaluator received the mapped snapshot (parsed cert list, enabled, ids).
+    @SuppressWarnings("unchecked")
+    org.mockito.ArgumentCaptor<List<PSSsoProviderReadinessInput>> captor =
+        org.mockito.ArgumentCaptor.forClass(List.class);
+    verify(readiness).evaluateSsoHealth(captor.capture(), org.mockito.ArgumentMatchers.any());
+    assertEquals(1, captor.getValue().size());
+    assertEquals("saml-idp", captor.getValue().get(0).getProviderId());
+    assertTrue(captor.getValue().get(0).getCertificateNotAfter().get(0) == null);
   }
 
   @Test

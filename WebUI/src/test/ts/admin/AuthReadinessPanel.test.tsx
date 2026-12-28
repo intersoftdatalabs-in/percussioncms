@@ -143,6 +143,44 @@ describe("AuthReadinessPanel", () => {
     expect(screen.queryByTestId("auth-account-row-bob")).toBeNull();
   });
 
+  it("renders SSO health checks with localized hint and opens SSO config (#9276)", async () => {
+    const report = sampleReport();
+    report.infraChecks = [
+      ...report.infraChecks,
+      {
+        code: "SSO_SAML_CERTIFICATE",
+        label: "SAML IdP Certificate Expiry",
+        status: "WARN",
+        summary:
+          "SAML IdP (saml-idp): certificate expiring 2027-01-05T12:00:00Z (within 30 days)",
+        remediation: "Open SSO Providers and replace the certificate.",
+      },
+      {
+        code: "SSO_OIDC_CONFIGURATION",
+        label: "OIDC Provider Configuration",
+        status: "FAIL",
+        summary: "OIDC IdP (oidc-idp): missing issuer, jwksUri",
+        remediation: "Open SSO Providers and set the missing values.",
+      },
+    ];
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(report);
+    const onOpenSsoConfig = vi.fn();
+
+    render(<AuthReadinessPanel onOpenSsoConfig={onOpenSsoConfig} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-infra-row-SSO_SAML_CERTIFICATE")).toBeDefined();
+    });
+    expect(screen.getByTestId("auth-infra-row-SSO_OIDC_CONFIGURATION")).toBeDefined();
+    expect(screen.getByTestId("auth-readiness-sso-health")).toBeDefined();
+    // Fallback label from the catalog key split renders the localized hint text.
+    expect(screen.getByTestId("auth-readiness-sso-hint").textContent).toContain(
+      "SSO Providers",
+    );
+    fireEvent.click(screen.getByTestId("auth-readiness-sso-open"));
+    expect(onOpenSsoConfig).toHaveBeenCalledTimes(1);
+  });
+
   it("sends test auth email and displays status feedback", async () => {
     vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
     vi.mocked(api.sendAuthMailTest).mockResolvedValue({

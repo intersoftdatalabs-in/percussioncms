@@ -333,9 +333,27 @@ total accounts, ready accounts, MFA-enrolled accounts, and accounts with at leas
 
 The **Infrastructure prerequisites** table lists one row per check with a status badge, a short
 summary, and a remediation hint when the check is not passing. The checks are `AUTH_MAIL`,
-`PUBLIC_BASE_URL`, `WEBAUTHN_CONFIG`, `MFA_MODE`, `PASSWORD_POLICY`, `ENCRYPTION_KEY`, and
-`AUTH_SCHEMA` (see **Rollout policy** and **Dedicated synchronous auth mail** above for the
-underlying `server.properties` keys).
+`PUBLIC_BASE_URL`, `WEBAUTHN_CONFIG`, `MFA_MODE`, `PASSWORD_POLICY`, `ENCRYPTION_KEY`,
+`AUTH_SCHEMA`, `SSO_SAML_CERTIFICATE`, and `SSO_OIDC_CONFIGURATION` (see **Rollout policy** and
+**Dedicated synchronous auth mail** above for the underlying `server.properties` keys).
+
+**SSO provider health (#9276).** The two SSO checks summarize every *enabled* identity provider;
+disabled providers are ignored, and with no enabled providers of a type the check passes with a
+"no enabled providers" summary. `SSO_SAML_CERTIFICATE` evaluates the trusted IdP signing
+certificates (the primary certificate plus any additional rollover certificates) of each enabled
+SAML provider: `FAIL` when a provider has no currently valid certificate (none configured, all
+expired, or all unparseable as X.509), and `WARN` when a still-valid provider carries an expired
+or unparseable certificate, a certificate expiring within 30 days, or — during multi-certificate
+rollover — only one valid certificate remaining. `SSO_OIDC_CONFIGURATION` reports enabled OIDC
+providers missing `issuer`, `authorizationEndpoint`, `tokenEndpoint`, or `jwksUri`: a missing
+issuer is `FAIL` (sign-in cannot discover anything without it), while missing endpoints with an
+issuer present is `WARN` because sign-in discovers those endpoints from the issuer at runtime —
+run **OIDC discovery auto-import / refresh** for the provider to populate the stored endpoints.
+Below the table, the **SSO provider health** section repeats the guidance in localized text and
+offers an **Open SSO Providers** action that switches to the SSO Providers tab, where metadata
+refresh, certificate replacement, discovery refresh, and provider retest actions live. Health
+evaluation is read-only: it never contacts the IdP and never surfaces secrets or certificate
+material — summaries name providers and expiry instants only.
 
 ### Send test auth email
 
@@ -373,7 +391,10 @@ The panel reads and writes through the Admin-only auth REST API: `GET
 
 1. Sign in as an **Admin** user and open **Admin → System Tools → Auth & MFA Readiness**.
 2. Review **Infrastructure prerequisites** (`AUTH_MAIL`, `PUBLIC_BASE_URL`, `WEBAUTHN_CONFIG`,
-   `MFA_MODE`, `PASSWORD_POLICY`, `ENCRYPTION_KEY`, and `AUTH_SCHEMA`).
+   `MFA_MODE`, `PASSWORD_POLICY`, `ENCRYPTION_KEY`, `AUTH_SCHEMA`, `SSO_SAML_CERTIFICATE`, and
+   `SSO_OIDC_CONFIGURATION`). For any SAML/OIDC finding, use the **SSO provider health** section's
+   **Open SSO Providers** action to refresh IdP metadata, replace expiring certificates (keeping
+   at least two valid during rollover), or run OIDC discovery refresh, then re-check readiness.
 3. Use **Send test auth email** to verify synchronous SMTP delivery to an administrator inbox.
 4. Filter **Accounts requiring remediation** (`MISSING_EMAIL`, `MALFORMED_EMAIL`,
    `DUPLICATE_EMAIL`, `UNVERIFIED_EMAIL`, `NO_MFA_ENROLLED`) and resolve email hygiene before

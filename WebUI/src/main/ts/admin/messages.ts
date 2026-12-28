@@ -255,6 +255,11 @@ export const ADMIN_MSG = {
   AUTH_READINESS_COL_ISSUES: "perc.ui.admin.authreadiness@Issues",
   AUTH_READINESS_COL_ACTIONS: "perc.ui.admin.authreadiness@Actions",
   AUTH_READINESS_RECOVER_BTN: "perc.ui.admin.authreadiness@Recover MFA",
+  /** SSO provider health section (#9276): SAML certificate expiry + OIDC completeness. */
+  AUTH_READINESS_SSO_TITLE: "perc.ui.admin.authreadiness@SSO provider health",
+  AUTH_READINESS_SSO_HINT:
+    "perc.ui.admin.authreadiness@Enabled SAML certificates expiring within 30 days and incomplete OIDC settings are reported above. Open SSO Providers to refresh metadata or replace certificates.",
+  AUTH_READINESS_SSO_OPEN_BTN: "perc.ui.admin.authreadiness@Open SSO Providers",
   AUTH_RECOVERY_TITLE: "perc.ui.admin.authreadiness@Break-glass MFA recovery",
   AUTH_RECOVERY_DESC:
     "perc.ui.admin.authreadiness@Assist a user who lost all authenticators and recovery codes after confirming their identity out-of-band. Every action is written to the security audit log and invalidates active sessions upon reset.",

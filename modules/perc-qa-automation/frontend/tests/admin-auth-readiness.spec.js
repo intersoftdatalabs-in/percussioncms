@@ -153,8 +153,89 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await expect(
       page.getByTestId("auth-readiness-mail-test-form"),
     ).toBeVisible();
+    // #9276: SSO health checks are always present (PASS with no enabled providers on a
+    // fresh cell) and the localized SSO section sits below the infra table.
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_SAML_CERTIFICATE"),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_OIDC_CONFIGURATION"),
+    ).toBeVisible();
+    await expect(page.getByTestId("auth-readiness-sso-health")).toBeVisible();
     await expect(page.getByTestId("auth-readiness-error")).toHaveCount(0);
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+  });
+
+  test("SSO health rows render and Open SSO Providers switches to the SSO tab (#9276)", async ({
+    page,
+  }) => {
+    const ssoReport = {
+      ...MOCK_REPORT,
+      overallStatus: "FAIL",
+      infraChecks: [
+        {
+          code: "SSO_SAML_CERTIFICATE",
+          label: "SAML IdP Certificate Expiry",
+          status: "WARN",
+          summary:
+            "SAML IdP (saml-idp): certificate expiring 2027-01-05T12:00:00Z (within 30 days); only 1 valid certificate remains during rollover",
+          remediation: "Open SSO Providers and replace the certificate.",
+        },
+        {
+          code: "SSO_OIDC_CONFIGURATION",
+          label: "OIDC Provider Configuration",
+          status: "FAIL",
+          summary: "OIDC IdP (oidc-idp): missing issuer, jwksUri",
+          remediation: "Open SSO Providers and set the missing values.",
+        },
+      ],
+    };
+    await page.route("**/auth/admin/readiness", async (route) => {
+      if (route.request().method() === "GET" || route.request().method() === "POST") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(ssoReport),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_SAML_CERTIFICATE"),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_SAML_CERTIFICATE"),
+    ).toContainText("within 30 days");
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_OIDC_CONFIGURATION"),
+    ).toContainText("missing issuer");
+    await expect(page.getByTestId("auth-readiness-sso-hint")).toContainText(
+      "SSO Providers",
+    );
+
+    await page.getByTestId("auth-readiness-sso-open").click();
+    await expect(page.getByTestId("tab-sso")).toHaveAttribute(
+      "aria-selected",
+      "true",
+      { timeout: 15_000 },
+    );
+    await expect(page.getByTestId("perc-sso-idp-section")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9276-sso-health.png",
+      ),
+    });
   });
 
   test("non-Admin is denied Admin tools and auth readiness panel", async ({
