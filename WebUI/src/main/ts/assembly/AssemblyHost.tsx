@@ -57,7 +57,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import {
   findAllowedTemplateMenus,
   mapActionMenusToMenuActions,
@@ -108,6 +108,7 @@ import {
   dispatchAction,
   parseTemplateIdFromAction,
 } from "../contentExplorer/actionDispatch";
+import { CopyDestinationPickerDialog } from "../contentExplorer/CopyDestinationPickerDialog";
 import { ExplorerConfirmDialog } from "../contentExplorer/ExplorerConfirmDialog";
 import {
   loadLinkedPagesForTakedown,
@@ -115,6 +116,7 @@ import {
 } from "../contentExplorer/itemPublish";
 import { EXPLORER_MSG } from "../contentExplorer/messages";
 import { PublishingHistoryDialog } from "../contentExplorer/PublishingHistoryDialog";
+import { MoveDestinationPickerDialog } from "../contentExplorer/MoveDestinationPickerDialog";
 import { ScheduleDatesDialog } from "../contentExplorer/ScheduleDatesDialog";
 import { useExplorerConfirmDialog } from "../contentExplorer/useExplorerConfirmDialog";
 import {
@@ -142,6 +144,18 @@ import {
   type ItemEditorFields,
 } from "../editor/itemFieldsApi";
 import { openEditorHost } from "../editor/openEditorHost";
+import {
+  editorCopyErrorReason,
+  type EditorCopyKind,
+} from "../editor/editorCopy";
+import { cmsFoldersEqual, editorMoveErrorReason, parentFolderOfItemPath } from "../editor/editorMove";
+import {
+  editorRecycleErrorReason,
+  editorRecycleItemPath,
+  type EditorRecycleTarget,
+} from "../editor/editorRecycle";
+import { editorRenameErrorReason, renameLanded } from "../editor/editorRename";
+import type { ItemCopyResult } from "../api/contentExplorer/itemCopyApi";
 import {
   canRunEditorTransition,
   confirmEditorAssignees,
@@ -296,6 +310,29 @@ import {
 } from "../visualCanvas";
 import { parsePositiveInt, withCmsContextPrefix } from "./assemblyHostUrl";
 import { AssemblyCompareHost } from "./AssemblyCompareHost";
+import {
+  assemblyCopyConfirmKey,
+  assemblyCopyErrorKey,
+  assemblyCopyLandingId,
+  assemblyListingName,
+  assemblyMoveErrorKey,
+  assemblyRecycleErrorMessage,
+  assemblyRecycleErrorKey,
+  assemblyRecycleRoute,
+  assemblyRenameErrorKey,
+  assemblyRenameNameError,
+  assemblySwitchItemParams,
+  defaultAssemblyCopyItem,
+  defaultAssemblyCopyItemToFolder,
+  defaultAssemblyCopyPromotable,
+  defaultAssemblyLoadItemLocation,
+  defaultAssemblyMoveItem,
+  defaultAssemblyRecycleItem,
+  defaultAssemblyRenameItem,
+  defaultAssemblyResolveRecycleTarget,
+  itemPathAfterMove,
+  itemPathAfterRename,
+} from "./assemblyItemLifecycle";
 import styles from "./AssemblyHost.module.css";
 import { ASSEMBLY_MSG } from "./messages";
 import {
@@ -588,6 +625,24 @@ export interface AssemblyHostProps {
   ) => Promise<boolean>;
   loadTakedownLinked?: typeof loadLinkedPagesForTakedown;
   confirmTakedown?: (body: string) => boolean | Promise<boolean>;
+  /**
+   * Item lifecycle seams (#9368, mirrors EditorHost): rename, move, copy,
+   * copy-to-folder, new copy / promotable, and recycle reuse the same
+   * helpers and REST endpoints as the Content Editor.
+   */
+  copyItem?: (itemId: string) => Promise<ItemCopyResult>;
+  copyPromotable?: (itemId: string) => Promise<ItemCopyResult>;
+  confirmCopy?: (body: string) => boolean | Promise<boolean>;
+  copyItemToFolder?: (itemPath: string, targetFolderPath: string) => Promise<void>;
+  renameItem?: (itemPath: string, newName: string) => Promise<void>;
+  loadItemLocation?: (itemId: string) => Promise<{ path: string }>;
+  openExplorer?: (href: string) => void;
+  moveItem?: (itemPath: string, targetFolderPath: string) => Promise<void>;
+  resolveRecycleTarget?: (itemId: string) => Promise<EditorRecycleTarget>;
+  recycleItem?: (itemPath: string) => Promise<void>;
+  confirmRecycle?: (body: string) => boolean | Promise<boolean>;
+  /** Confirm dropping unsaved session edits before a lifecycle action. */
+  confirmDiscardUnsaved?: (body: string) => boolean | Promise<boolean>;
 }
 
 /** Loaded override payload plus template theme context for Layout/Style modes. */
@@ -1101,8 +1156,22 @@ export function AssemblyHost({
   takedownItem = takedownEditorItem,
   loadTakedownLinked = loadLinkedPagesForTakedown,
   confirmTakedown,
+  copyItem = defaultAssemblyCopyItem,
+  copyPromotable = defaultAssemblyCopyPromotable,
+  confirmCopy,
+  copyItemToFolder = defaultAssemblyCopyItemToFolder,
+  renameItem = defaultAssemblyRenameItem,
+  loadItemLocation = defaultAssemblyLoadItemLocation,
+  openExplorer,
+  moveItem = defaultAssemblyMoveItem,
+  resolveRecycleTarget = defaultAssemblyResolveRecycleTarget,
+  recycleItem = defaultAssemblyRecycleItem,
+  confirmRecycle,
+  confirmDiscardUnsaved,
 }: AssemblyHostProps = {}): React.ReactElement {
-  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const [params, setSearchParams] = useSearchParams();
+  const editorConfirmDialogs = useExplorerConfirmDialog("assembly-lifecycle-confirm");
   const contentId = parsePositiveInt(params.get("contentId"));
   const requestedTemplateId = parsePositiveInt(params.get("templateId"));
   const resolvedAutosaveStore: AutosaveStorage | null =
@@ -1212,6 +1281,44 @@ export function AssemblyHost({
   const slotConfirmResolveRef = useRef<((confirmed: boolean) => void) | null>(
     null,
   );
+  /**
+   * Item lifecycle actions (#9368): rename, move, copy-to-folder, new
+   * copy / promotable copy, and recycle reuse the Content Editor helpers +
+   * destination pickers; dialogs and notices carry the same test ids as
+   * EditorHost so both hosts expose one control vocabulary.
+   */
+  const [itemPath, setItemPath] = useState("");
+  const [renameName, setRenameName] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [renameDone, setRenameDone] = useState(false);
+  const [renameErrorKey, setRenameErrorKey] = useState<string | null>(null);
+  const [renameErrorDetail, setRenameErrorDetail] = useState("");
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [moveSourceParent, setMoveSourceParent] = useState("");
+  const [moveBusy, setMoveBusy] = useState(false);
+  const [moveDone, setMoveDone] = useState(false);
+  const [moveErrorKey, setMoveErrorKey] = useState<string | null>(null);
+  const [moveErrorDetail, setMoveErrorDetail] = useState("");
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyErrorKey, setCopyErrorKey] = useState<string | null>(null);
+  const [copyErrorDetail, setCopyErrorDetail] = useState("");
+  const [copyFolderOpen, setCopyFolderOpen] = useState(false);
+  const [copyFolderDefault, setCopyFolderDefault] = useState("");
+  const [copyFolderDone, setCopyFolderDone] = useState("");
+  const [copyFolderServerError, setCopyFolderServerError] = useState<
+    string | null
+  >(null);
+  const [recycleBusy, setRecycleBusy] = useState(false);
+  const [recycleErrorKey, setRecycleErrorKey] = useState<string | null>(null);
+  const [recycleErrorDetail, setRecycleErrorDetail] = useState("");
+  const [recycledContentId, setRecycledContentId] = useState<number | null>(
+    null,
+  );
+  /** Bumped per item so late lifecycle responses never land on the next item. */
+  const lifecycleGenRef = useRef(0);
+  const renameSyncedForRef = useRef<string | null>(null);
+  const copyToFolderButtonRef = useRef<HTMLButtonElement | null>(null);
+  const recycleErrorRef = useRef<HTMLDivElement | null>(null);
   const [fieldPayload, setFieldPayload] = useState<ItemEditorFields | null>(null);
   const [schemaFields, setSchemaFields] = useState<ContentTypeFieldSummary[]>([]);
   const [keywordCatalog, setKeywordCatalog] = useState<KeywordSummary[]>([]);
@@ -1849,6 +1956,34 @@ export function AssemblyHost({
     setTakedownErrorKey(null);
     setTakedownErrorDetail("");
     setHistoryOpen(false);
+    // Item lifecycle state resets per item (#9368): a rename/move/copy or
+    // recycle in flight for the previous item never leaks its notices or
+    // dialog into the next one.
+    lifecycleGenRef.current += 1;
+    renameSyncedForRef.current = null;
+    setItemPath("");
+    setRenameName("");
+    setRenameBusy(false);
+    setRenameDone(false);
+    setRenameErrorKey(null);
+    setRenameErrorDetail("");
+    setMoveOpen(false);
+    setMoveSourceParent("");
+    setMoveBusy(false);
+    setMoveDone(false);
+    setMoveErrorKey(null);
+    setMoveErrorDetail("");
+    setCopyBusy(false);
+    setCopyErrorKey(null);
+    setCopyErrorDetail("");
+    setCopyFolderOpen(false);
+    setCopyFolderDefault("");
+    setCopyFolderDone("");
+    setCopyFolderServerError(null);
+    setRecycleBusy(false);
+    setRecycleErrorKey(null);
+    setRecycleErrorDetail("");
+    setRecycledContentId(null);
     if (contentId == null) {
       setFieldPayload(null);
       setSchemaFields([]);
@@ -2209,6 +2344,29 @@ export function AssemblyHost({
   const styleOverridesDirty =
     pageOverrideContext != null &&
     pageStyleDirty(pageCssOverrideBaseline, pageCssOverride);
+  /** Unified dirty session mirror for async lifecycle leave guards (#9368). */
+  const sessionDirtyRef = useRef(false);
+  sessionDirtyRef.current =
+    dirtyFieldNames.length > 0 || layoutOverridesDirty || styleOverridesDirty;
+  /**
+   * Initialize the rename listing input from the loaded item name (#9368):
+   * one sync per content id so typing is never overwritten by unrelated
+   * field refreshes, and the previous item's name never shows for a copy.
+   */
+  useEffect(() => {
+    if (contentId == null || fieldPayload == null) {
+      return;
+    }
+    const id = String(contentId);
+    if (String(fieldPayload.contentId) !== id) {
+      return;
+    }
+    if (renameSyncedForRef.current === id) {
+      return;
+    }
+    renameSyncedForRef.current = id;
+    setRenameName(assemblyListingName(fieldPayload));
+  }, [contentId, fieldPayload]);
 
   /** Page metadata/SEO panel model (T016), built only for page items. */
   const isPageMetadata =
@@ -2302,6 +2460,28 @@ export function AssemblyHost({
     contentId != null && canViewWorkflowHistoryFromEditor("edit");
   const showSiteImpact = contentId != null && isPageMetadata;
   const showRelatedContent = contentId != null && fieldPayload != null;
+  /**
+   * Item lifecycle controls (#9368) mirror EditorHost: edit session only
+   * (hidden while Preview only maps to the read-only view mode), after the
+   * item payload loads. Busy flags serialize the controls; server-side
+   * permission and checkout outcomes map onto the named error notices.
+   */
+  const showItemLifecycle =
+    contentId != null && fieldPayload != null && !previewOnly;
+  const lifecycleBusy = renameBusy || moveBusy || copyBusy || recycleBusy;
+  const lifecycleBlocked =
+    loading ||
+    fieldPayload == null ||
+    savingFields ||
+    savingPageOverrides ||
+    postScheduleRefreshBusy ||
+    scheduleRefreshError != null ||
+    lifecycleBusy;
+  const recycleItemName =
+    (fieldPayload?.name ?? "").trim() ||
+    (contentId != null ? String(contentId) : "");
+  const closedAfterRecycle =
+    recycledContentId != null && recycledContentId === contentId;
 
   /** Expand metadata groups holding a refused field error (classic parity). */
   useEffect(() => {
@@ -5381,6 +5561,483 @@ export function AssemblyHost({
     setAutosaveDiscarded(false);
   }
 
+  /**
+   * Discard every unsaved edit for the leave guard (#9368): fields +
+   * metadata + Layout/Style overrides. Mirrors Cancel ({@link handleCancelFields})
+   * and the panel baselines so a copy/recycle/rename leave never drops a
+   * draft silently.
+   */
+  function discardUnsavedSessionEdits(): void {
+    handleCancelFields();
+    if (pageOverrideContext != null) {
+      setPageRegions(pageRegionsBaseline);
+      resetLayoutOverrideHistory(pageRegionsBaseline);
+      setPageCssOverride(pageCssOverrideBaseline);
+      resetStyleOverrideHistory(pageCssOverrideBaseline);
+    }
+    setLayoutOverrideNotice(null);
+    setStyleOverrideNotice(null);
+    sessionDirtyRef.current = false;
+  }
+
+  /**
+   * Unsaved-changes guard for lifecycle actions that reload or leave the
+   * item (#9368). Clean sessions continue immediately; a dirty session asks
+   * through the in-app confirm dialog (never native confirm) and discards
+   * drafts only after explicit approval. Cancel keeps everything.
+   */
+  async function confirmDiscardForLeave(): Promise<boolean> {
+    if (!sessionDirtyRef.current) {
+      return true;
+    }
+    const confirmFn = confirmDiscardUnsaved ?? editorConfirmDialogs.confirm;
+    if (!(await confirmFn(message(EDITOR_MSG.CONFIRM_LEAVE_UNSAVED)))) {
+      return false;
+    }
+    discardUnsavedSessionEdits();
+    return true;
+  }
+
+  /**
+   * Apply refreshed server fields to the assembled overlay after a
+   * lifecycle write (rename, #9368) and rebase the saved snapshot on them.
+   */
+  function applyLifecycleReloadedFields(refreshed: ItemEditorFields): void {
+    const ownerId = String(contentId ?? "");
+    setFieldPayload(refreshed);
+    clearMetadataDraft();
+    setFieldErrors({});
+    const refreshedOverlay = contentOverlayFields(refreshed, schemaFields);
+    const doc = getPreviewDocument(frameRef.current);
+    if (doc != null) {
+      const hits = applyFieldOverlay(doc, refreshedOverlay, ownerId);
+      restoreOverlayValues(doc, refreshedOverlay);
+      setInlineFieldNames([...new Set(hits.map((hit) => hit.name))]);
+    }
+    const bar = fieldBarNode();
+    if (bar != null) {
+      restoreOverlayValues(bar, refreshedOverlay);
+    }
+    fieldBaselineRef.current = snapshotFieldBaseline(ownerId, [doc, bar]);
+    if (contentId != null) {
+      clearAutosavedEditorDraft(autosaveStore, String(contentId));
+    }
+    pendingRestoreDraftRef.current = null;
+    failedRestoreKeysRef.current = new Set();
+    restoreAttemptedRef.current = false;
+    setDirtyFieldNames([]);
+    setAutosaveNotice(null);
+    setAutosaveDiscarded(false);
+    setRichField(null);
+  }
+
+  /** Switch the host to another item (new copy / promotable landing, #9368). */
+  function switchOpenItem(nextId: number): void {
+    setItemPath("");
+    setSearchParams(assemblySwitchItemParams(params, nextId));
+  }
+
+  function openExplorerOrNavigate(href: string): void {
+    (openExplorer ?? ((next: string) => navigate(next)))(href);
+  }
+
+  async function handleRename(): Promise<void> {
+    if (contentId == null) {
+      return;
+    }
+    if (previewOnlyRef.current) {
+      setRenameDone(false);
+      setRenameErrorKey(EDITOR_MSG.RENAME_UNAVAILABLE);
+      setRenameErrorDetail("");
+      return;
+    }
+    const invalidKey = assemblyRenameNameError(renameName);
+    if (invalidKey != null) {
+      setRenameDone(false);
+      setRenameErrorKey(invalidKey);
+      setRenameErrorDetail("");
+      return;
+    }
+    const wanted = renameName.trim();
+    const gen = lifecycleGenRef.current;
+    setRenameBusy(true);
+    setRenameDone(false);
+    setRenameErrorKey(null);
+    setRenameErrorDetail("");
+    const itemId = String(contentId);
+    try {
+      if (!(await confirmDiscardForLeave()) || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const located = await loadItemLocation(itemId);
+      if (previewOnlyRef.current || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const itemPath = String(located?.path ?? "").trim();
+      if (!itemPath) {
+        setRenameErrorKey(EDITOR_MSG.RENAME_NO_FOLDER);
+        return;
+      }
+      await renameItem(itemPath, wanted);
+      if (gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const refreshed = await loadFields(itemId);
+      if (gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const loaded = assemblyListingName(refreshed);
+      if (!renameLanded(wanted, loaded)) {
+        setRenameErrorKey(EDITOR_MSG.RENAME_FAILED);
+        return;
+      }
+      applyLifecycleReloadedFields(refreshed);
+      setRenameName(loaded);
+      setItemPath(itemPathAfterRename(itemPath, wanted));
+      setRenameDone(true);
+    } catch (err) {
+      if (isSessionRedirectError(err) || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const errorKey = assemblyRenameErrorKey(editorRenameErrorReason(err));
+      setRenameErrorKey(errorKey);
+      setRenameErrorDetail(formatApiError(err, message(errorKey)));
+      setRenameDone(false);
+    } finally {
+      if (gen === lifecycleGenRef.current) {
+        setRenameBusy(false);
+      }
+    }
+  }
+
+  async function handleMoveOpen(): Promise<void> {
+    if (contentId == null) {
+      return;
+    }
+    if (previewOnlyRef.current) {
+      setMoveErrorDetail("");
+      setMoveErrorKey(EDITOR_MSG.MOVE_UNAVAILABLE);
+      return;
+    }
+    const gen = lifecycleGenRef.current;
+    setMoveBusy(true);
+    setMoveDone(false);
+    setMoveErrorKey(null);
+    setMoveErrorDetail("");
+    try {
+      const located = await loadItemLocation(String(contentId));
+      if (previewOnlyRef.current || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const parent = parentFolderOfItemPath(located?.path);
+      if (!parent) {
+        setMoveErrorKey(EDITOR_MSG.MOVE_NOT_FOUND);
+        return;
+      }
+      setMoveSourceParent(parent);
+      setMoveOpen(true);
+    } catch (err) {
+      if (isSessionRedirectError(err) || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const errorKey = assemblyMoveErrorKey(editorMoveErrorReason(err));
+      setMoveErrorKey(errorKey);
+      setMoveErrorDetail(formatApiError(err, message(errorKey)));
+    } finally {
+      if (gen === lifecycleGenRef.current) {
+        setMoveBusy(false);
+      }
+    }
+  }
+
+  async function handleMovePick(targetFolderPath: string): Promise<void> {
+    setMoveOpen(false);
+    if (contentId == null || previewOnlyRef.current) {
+      return;
+    }
+    const target = targetFolderPath.trim();
+    if (!target) {
+      return;
+    }
+    if (cmsFoldersEqual(moveSourceParent, target)) {
+      setMoveErrorDetail("");
+      setMoveErrorKey(EDITOR_MSG.MOVE_SAME_FOLDER);
+      return;
+    }
+    const gen = lifecycleGenRef.current;
+    setMoveBusy(true);
+    setMoveDone(false);
+    setMoveErrorKey(null);
+    setMoveErrorDetail("");
+    try {
+      const located = await loadItemLocation(String(contentId));
+      if (previewOnlyRef.current || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const source = String(located?.path ?? "").trim();
+      const parent = parentFolderOfItemPath(source);
+      if (!source || !parent) {
+        setMoveErrorKey(EDITOR_MSG.MOVE_NOT_FOUND);
+        return;
+      }
+      if (cmsFoldersEqual(parent, target)) {
+        setMoveErrorKey(EDITOR_MSG.MOVE_SAME_FOLDER);
+        return;
+      }
+      await moveItem(source, target);
+      if (gen !== lifecycleGenRef.current) {
+        return;
+      }
+      setMoveSourceParent(target);
+      setItemPath(itemPathAfterMove(source, target));
+      setMoveDone(true);
+    } catch (err) {
+      if (isSessionRedirectError(err) || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const errorKey = assemblyMoveErrorKey(editorMoveErrorReason(err));
+      setMoveErrorKey(errorKey);
+      setMoveErrorDetail(formatApiError(err, message(errorKey)));
+    } finally {
+      if (gen === lifecycleGenRef.current) {
+        setMoveBusy(false);
+      }
+    }
+  }
+
+  async function handleCopy(kind: EditorCopyKind): Promise<void> {
+    if (contentId == null) {
+      return;
+    }
+    if (previewOnlyRef.current) {
+      setCopyErrorDetail("");
+      setCopyErrorKey(EDITOR_MSG.COPY_UNAVAILABLE);
+      return;
+    }
+    const confirmFn = confirmCopy ?? editorConfirmDialogs.confirm;
+    if (!(await confirmFn(message(assemblyCopyConfirmKey(kind))))) {
+      return;
+    }
+    if (!(await confirmDiscardForLeave())) {
+      return;
+    }
+    await continueCopy(kind);
+  }
+
+  async function continueCopy(kind: EditorCopyKind): Promise<void> {
+    if (contentId == null) {
+      return;
+    }
+    if (previewOnlyRef.current) {
+      setCopyErrorKey(EDITOR_MSG.COPY_UNAVAILABLE);
+      setCopyErrorDetail("");
+      return;
+    }
+    const gen = lifecycleGenRef.current;
+    setCopyBusy(true);
+    setCopyErrorKey(null);
+    setCopyErrorDetail("");
+    const itemId = String(contentId);
+    try {
+      const result =
+        kind === "promotable"
+          ? await copyPromotable(itemId)
+          : await copyItem(itemId);
+      if (gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const nextId = assemblyCopyLandingId(result);
+      if (nextId == null) {
+        setCopyErrorKey(EDITOR_MSG.COPY_FAILED);
+        setCopyErrorDetail("Copy result was missing item id");
+        return;
+      }
+      if (!(await confirmDiscardForLeave()) || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      switchOpenItem(nextId);
+    } catch (err) {
+      if (isSessionRedirectError(err) || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const errorKey = assemblyCopyErrorKey(editorCopyErrorReason(err));
+      setCopyErrorKey(errorKey);
+      setCopyErrorDetail(formatApiError(err, message(errorKey)));
+    } finally {
+      if (gen === lifecycleGenRef.current) {
+        setCopyBusy(false);
+      }
+    }
+  }
+
+  async function handleCopyToFolderOpen(): Promise<void> {
+    if (contentId == null) {
+      return;
+    }
+    if (previewOnlyRef.current) {
+      setCopyErrorDetail("");
+      setCopyErrorKey(EDITOR_MSG.COPY_UNAVAILABLE);
+      return;
+    }
+    const gen = lifecycleGenRef.current;
+    setCopyBusy(true);
+    setCopyFolderDone("");
+    setCopyErrorKey(null);
+    setCopyErrorDetail("");
+    setCopyFolderServerError(null);
+    try {
+      const located = await loadItemLocation(String(contentId));
+      if (previewOnlyRef.current || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const parent = parentFolderOfItemPath(located?.path);
+      if (!parent) {
+        setCopyErrorKey(EDITOR_MSG.COPY_NOT_FOUND);
+        return;
+      }
+      setCopyFolderDefault(parent);
+      setCopyFolderOpen(true);
+    } catch (err) {
+      if (isSessionRedirectError(err) || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const errorKey = assemblyCopyErrorKey(editorCopyErrorReason(err));
+      setCopyErrorKey(errorKey);
+      setCopyErrorDetail(formatApiError(err, message(errorKey)));
+    } finally {
+      if (gen === lifecycleGenRef.current) {
+        setCopyBusy(false);
+      }
+    }
+  }
+
+  async function handleCopyToFolderPick(
+    targetFolderPath: string,
+  ): Promise<void> {
+    setCopyFolderOpen(false);
+    setCopyFolderServerError(null);
+    if (contentId == null || previewOnlyRef.current) {
+      return;
+    }
+    const target = targetFolderPath.trim();
+    if (!target) {
+      setCopyFolderDone("");
+      setCopyErrorKey(EDITOR_MSG.COPY_BAD_REQUEST);
+      setCopyErrorDetail("");
+      return;
+    }
+    const gen = lifecycleGenRef.current;
+    setCopyBusy(true);
+    setCopyFolderDone("");
+    setCopyErrorKey(null);
+    setCopyErrorDetail("");
+    try {
+      const located = await loadItemLocation(String(contentId));
+      if (previewOnlyRef.current || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const source = String(located?.path ?? "").trim();
+      if (!source) {
+        setCopyErrorKey(EDITOR_MSG.COPY_NOT_FOUND);
+        return;
+      }
+      await copyItemToFolder(source, target);
+      if (gen !== lifecycleGenRef.current) {
+        return;
+      }
+      setCopyFolderDone(target);
+    } catch (err) {
+      if (isSessionRedirectError(err) || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const reason = editorCopyErrorReason(err);
+      const errorKey = assemblyCopyErrorKey(reason);
+      // HTTP 403/409 keep the picker open with the named error (#6772):
+      // the open item is unchanged and no success notice is shown.
+      if (reason === "forbidden" || reason === "conflict") {
+        setCopyFolderServerError(`${message(errorKey)} ${target}`);
+        setCopyFolderDefault(target);
+        setCopyFolderOpen(true);
+        setCopyFolderDone("");
+        return;
+      }
+      setCopyErrorKey(errorKey);
+      setCopyErrorDetail(formatApiError(err, message(errorKey)));
+      setCopyFolderDone("");
+    } finally {
+      if (gen === lifecycleGenRef.current) {
+        setCopyBusy(false);
+      }
+    }
+  }
+
+  async function handleRecycle(): Promise<void> {
+    if (contentId == null || previewOnlyRef.current) {
+      setRecycleErrorDetail("");
+      setRecycleErrorKey(EDITOR_MSG.RECYCLE_UNAVAILABLE);
+      return;
+    }
+    const confirmFn = confirmRecycle ?? editorConfirmDialogs.confirm;
+    if (!(await confirmFn(message(EDITOR_MSG.CONFIRM_RECYCLE)))) {
+      return;
+    }
+    if (!(await confirmDiscardForLeave())) {
+      return;
+    }
+    await continueRecycle();
+  }
+
+  function resetRecycleOutcome(): void {
+    setRecycledContentId(null);
+    setRecycleErrorKey(null);
+    setRecycleErrorDetail("");
+  }
+
+  async function continueRecycle(): Promise<void> {
+    if (contentId == null || previewOnlyRef.current) {
+      return;
+    }
+    const gen = lifecycleGenRef.current;
+    setRecycleBusy(true);
+    resetRecycleOutcome();
+    try {
+      const target = await resolveRecycleTarget(String(contentId));
+      if (previewOnlyRef.current || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const resolved = editorRecycleItemPath(target);
+      if (!resolved.ok) {
+        setRecycleErrorKey(assemblyRecycleErrorKey(resolved.reason));
+        setRecycleErrorDetail("");
+        return;
+      }
+      await recycleItem(resolved.path);
+      if (gen !== lifecycleGenRef.current) {
+        return;
+      }
+      setRecycledContentId(contentId);
+      openExplorerOrNavigate(assemblyRecycleRoute(resolved.path));
+    } catch (err) {
+      if (isSessionRedirectError(err) || gen !== lifecycleGenRef.current) {
+        return;
+      }
+      const errorKey = assemblyRecycleErrorKey(editorRecycleErrorReason(err));
+      setRecycleErrorKey(errorKey);
+      setRecycleErrorDetail(formatApiError(err, message(errorKey)));
+    } finally {
+      if (gen === lifecycleGenRef.current) {
+        setRecycleBusy(false);
+      }
+    }
+  }
+
+  /** Focus the recycle error when a recycle failure lands (#6773 parity). */
+  useEffect(() => {
+    if (recycleErrorKey != null && recycleErrorRef.current != null) {
+      recycleErrorRef.current.focus();
+    }
+  }, [recycleErrorKey]);
+
   /** Restore the offered autosave draft into the painted overlay (no PUT). */
   function handleRestoreAutosave(): void {
     if (autosaveNotice == null || contentId == null) {
@@ -5752,8 +6409,10 @@ export function AssemblyHost({
       data-testid="assembly-host"
       data-item-class={itemClass}
       data-item-host={itemHost}
+      data-item-path={itemPath || undefined}
     >
       {publishConfirmDialogs.element}
+      {editorConfirmDialogs.element}
       <header className={styles.bar} data-testid="assembly-overlay">
         <span className={styles.title}>{message(ASSEMBLY_MSG.TITLE)}</span>
         <span className={styles.badge}>{message(ASSEMBLY_MSG.BADGE_PREVIEW)}</span>
@@ -6224,6 +6883,135 @@ export function AssemblyHost({
         >
           {message(ASSEMBLY_MSG.SLOT_CANCEL)}
         </button>
+        {showItemLifecycle ? (
+          <>
+            {moveDone ? (
+              <span className={styles.meta} role="status" data-testid="editor-move-done">
+                {message(EDITOR_MSG.MOVE_DONE)}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className={styles.slotBtn}
+              data-testid="editor-move"
+              disabled={lifecycleBlocked}
+              onClick={() => void handleMoveOpen()}
+            >
+              {message(moveBusy ? EDITOR_MSG.MOVING : EDITOR_MSG.MOVE_TO_FOLDER)}
+            </button>
+            {renameDone ? (
+              <span className={styles.meta} data-testid="editor-renamed">
+                {message(EDITOR_MSG.RENAMED)}
+              </span>
+            ) : null}
+            <label className={styles.meta}>
+              {message(EDITOR_MSG.RENAME_NAME)}
+              <input
+                className={styles.metadataInput}
+                data-testid="editor-rename-name"
+                value={renameName}
+                aria-invalid={
+                  renameErrorKey === EDITOR_MSG.RENAME_NAME_NUL ? true : undefined
+                }
+                disabled={renameBusy || loading || fieldPayload == null || savingFields}
+                onChange={(event) => setRenameName(event.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className={styles.slotBtn}
+              data-testid="editor-rename"
+              disabled={lifecycleBlocked}
+              onClick={() => void handleRename()}
+            >
+              {message(renameBusy ? EDITOR_MSG.RENAMING : EDITOR_MSG.RENAME)}
+            </button>
+            <button
+              type="button"
+              className={styles.slotBtn}
+              data-testid="editor-copy-to-folder"
+              ref={copyToFolderButtonRef}
+              disabled={lifecycleBlocked}
+              onClick={() => void handleCopyToFolderOpen()}
+            >
+              {message(
+                copyBusy ? EDITOR_MSG.COPYING : EDITOR_MSG.COPY_TO_FOLDER,
+              )}
+            </button>
+            <button
+              type="button"
+              className={styles.slotBtn}
+              data-testid="editor-new-copy"
+              disabled={lifecycleBlocked}
+              onClick={() => void handleCopy("copy")}
+            >
+              {message(copyBusy ? EDITOR_MSG.COPYING : EDITOR_MSG.NEW_COPY)}
+            </button>
+            <button
+              type="button"
+              className={styles.slotBtn}
+              data-testid="editor-recycle"
+              disabled={lifecycleBlocked}
+              onClick={() => void handleRecycle()}
+            >
+              {message(recycleBusy ? EDITOR_MSG.RECYCLING : EDITOR_MSG.RECYCLE)}
+            </button>
+            <button
+              type="button"
+              className={styles.slotBtn}
+              data-testid="editor-promotable-version"
+              disabled={lifecycleBlocked}
+              onClick={() => void handleCopy("promotable")}
+            >
+              {message(
+                copyBusy ? EDITOR_MSG.COPYING : EDITOR_MSG.PROMOTABLE_VERSION,
+              )}
+            </button>
+            {copyFolderDone ? (
+              <span role="status" data-testid="editor-copy-to-folder-done">
+                {message(EDITOR_MSG.COPY_TO_FOLDER_DONE)} {copyFolderDone}
+              </span>
+            ) : null}
+            {closedAfterRecycle ? (
+              <span className={styles.meta} role="status" data-testid="editor-recycle-done">
+                {message(EDITOR_MSG.RECYCLED)}
+              </span>
+            ) : null}
+            {renameErrorKey ? (
+              <span role="alert" data-testid="editor-rename-error">
+                {message(renameErrorKey)}
+                {renameErrorDetail ? ` ${renameErrorDetail}` : ""}
+              </span>
+            ) : null}
+            {copyErrorKey ? (
+              <span role="alert" data-testid="editor-copy-error">
+                {message(copyErrorKey)}
+                {copyErrorDetail ? ` ${copyErrorDetail}` : ""}
+              </span>
+            ) : null}
+            {moveErrorKey ? (
+              <span role="alert" data-testid="editor-move-error">
+                {message(moveErrorKey)}
+                {moveErrorDetail ? ` ${moveErrorDetail}` : ""}
+              </span>
+            ) : null}
+            {recycleErrorKey ? (
+              <span
+                ref={recycleErrorRef}
+                role="alert"
+                tabIndex={-1}
+                data-testid="editor-recycle-error"
+              >
+                {assemblyRecycleErrorMessage(
+                  recycleErrorKey,
+                  recycleItemName,
+                  message,
+                )}
+                {recycleErrorDetail ? ` ${recycleErrorDetail}` : ""}
+              </span>
+            ) : null}
+          </>
+        ) : null}
         {contentId != null ? (
           <button
             type="button"
@@ -7441,6 +8229,30 @@ export function AssemblyHost({
         <PublishingHistoryDialog
           itemId={String(contentId)}
           onClose={() => setHistoryOpen(false)}
+        />
+      ) : null}
+      {copyFolderOpen ? (
+        <CopyDestinationPickerDialog
+          defaultPath={copyFolderDefault}
+          serverError={copyFolderServerError}
+          onServerErrorClear={() => setCopyFolderServerError(null)}
+          onPick={(target) => {
+            void handleCopyToFolderPick(target);
+          }}
+          onCancel={() => {
+            setCopyFolderOpen(false);
+            setCopyFolderServerError(null);
+            copyToFolderButtonRef.current?.focus();
+          }}
+        />
+      ) : null}
+      {moveOpen ? (
+        <MoveDestinationPickerDialog
+          defaultPath={moveSourceParent}
+          onPick={(target) => {
+            void handleMovePick(target);
+          }}
+          onCancel={() => setMoveOpen(false)}
         />
       ) : null}
       {publishOpen ? (

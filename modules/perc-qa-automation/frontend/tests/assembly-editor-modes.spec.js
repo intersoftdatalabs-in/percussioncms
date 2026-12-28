@@ -70,6 +70,12 @@
  * pages listed on the confirm), and Publishing history (read-only dialog),
  * all confirming through the in-app dialog and preserving unsaved drafts.</p>
  *
+ * <p>#9368 mounts the Content Editor item lifecycle actions in the visual
+ * editor chrome: rename with field/path refresh, move via the shared
+ * destination picker, copy to folder, new copy / promotable version with
+ * new-id landing, and recycle to the Explorer folder, all behind the
+ * unsaved-changes confirm and hidden in Preview only.</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -731,6 +737,153 @@ async function installAssemblyRoutes(page) {
     binaryState,
     previewRenders: () => previewRenders,
   };
+}
+
+/**
+ * Item lifecycle route mocks (#9368): pathmanagement item lookup, rename,
+ * move, copy-to-folder, new copy / promotable, and recycle. Registered after
+ * {@link installAssemblyRoutes} so these handlers win for this spec test
+ * (Playwright matches routes last-registered first).
+ */
+async function installAssemblyLifecycleRoutes(page) {
+  const lifecycle = {
+    path: "//Sites/SiteA/Home",
+    title: "Home",
+    renameBodies: [],
+    moveBodies: [],
+    copyFolderBodies: [],
+    newCopyUrls: [],
+    promotableUrls: [],
+    deletes: [],
+  };
+  await page.route("**/services/pathmanagement/path/item/id/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        PathItem: {
+          id: "42",
+          path: lifecycle.path,
+          name: lifecycle.title,
+          type: "percPage",
+        },
+      }),
+    });
+  });
+  await page.route("**/itemmanagement/item/fields/**", async (route) => {
+    const flow = [
+      {
+        name: "displaytitle",
+        value: "Welcome",
+      },
+      { name: "sys_title", value: lifecycle.title },
+      { name: "page_title", value: "Home page" },
+      { name: "page_description", value: "Welcome to the home page" },
+      { name: "page_noindex", value: "no" },
+    ];
+    const match = route.request().url().match(/\/fields\/([^/?]+)/);
+    const id = decodeURIComponent(match ? match[1] : "42");
+    const name =
+      id === "99" ? "Home Copy" : id === "100" ? "Home Promotable" : lifecycle.title;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        contentId: id,
+        contentType: "percPage",
+        name,
+        checkoutUser: "Admin",
+        revision: 1,
+        fields: flow.map((field) =>
+          field.name === "sys_title" ? { ...field, value: name } : field,
+        ),
+      }),
+    });
+  });
+  await page.route("**/rest/folders/rename/item", async (route) => {
+    const raw = route.request().postData() || "{}";
+    const parsed = JSON.parse(raw);
+    lifecycle.renameBodies.push(parsed);
+    const req = parsed.RenameFolderItemRequest || parsed;
+    const newName = String(req.newName || "").trim();
+    if (newName) {
+      lifecycle.title = newName;
+      const slash = lifecycle.path.lastIndexOf("/");
+      lifecycle.path = `${lifecycle.path.slice(0, slash + 1)}${newName}`;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({}),
+    });
+  });
+  await page.route("**/rest/folders/move/item", async (route) => {
+    const raw = route.request().postData() || "{}";
+    const parsed = JSON.parse(raw);
+    lifecycle.moveBodies.push(parsed);
+    const req = parsed.MoveFolderItem || parsed;
+    const itemPath = String(req.itemPath || req.sourcePath || "").trim();
+    const target = String(
+      req.targetFolderPath || req.targetPath || "",
+    )
+      .trim()
+      .replace(/\/+$/, "");
+    const leaf = itemPath.replace(/\/+$/, "").split("/").pop() || "";
+    if (target && leaf) {
+      lifecycle.path = `${target}/${leaf}`;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({}),
+    });
+  });
+  await page.route("**/rest/folders/copy/item", async (route) => {
+    const raw = route.request().postData() || "{}";
+    lifecycle.copyFolderBodies.push(JSON.parse(raw));
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({}),
+    });
+  });
+  await page.route("**/itemmanagement/item/newCopy/**", async (route) => {
+    lifecycle.newCopyUrls.push(route.request().url());
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ItemCopyResult: {
+          itemId: "99",
+          folderPath: "//Sites/Other",
+          promotable: false,
+        },
+      }),
+    });
+  });
+  await page.route("**/itemmanagement/item/promotableVersion/**", async (route) => {
+    lifecycle.promotableUrls.push(route.request().url());
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ItemCopyResult: {
+          itemId: "1-101-100",
+          folderPath: "//Sites/Other",
+          promotable: true,
+        },
+      }),
+    });
+  });
+  await page.route("**/rest/folders/item/**", async (route) => {
+    lifecycle.deletes.push(`${route.request().method()} ${route.request().url()}`);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({}),
+    });
+  });
+  return lifecycle;
 }
 
 function watchConsole(page) {
@@ -2384,6 +2537,175 @@ test.describe("assembly host author layout/style overrides (non-admin)", () => {
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="assembly-preview-viewport-bar"]',
       });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "item lifecycle actions reuse rename/move/copy/recycle helpers, pickers, and dirty guards (#9368)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      test.setTimeout(120_000);
+      const consoleErrors = watchConsole(page);
+      await installAssemblyRoutes(page);
+      const lifecycle = await installAssemblyLifecycleRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const title = page.locator(
+        '[data-testid="assembly-overlay-field-displaytitle"]',
+      );
+      await expect(title).toBeVisible({ timeout: 15_000 });
+
+      // Rename is guarded by unsaved edits: Cancel keeps the draft and sends
+      // no rename POST; a second attempt confirms, discards, and updates the
+      // active name/path plus the refreshed overlay.
+      const renameName = page.locator('[data-testid="editor-rename-name"]');
+      await expect(renameName).toHaveValue("Home");
+      await title.fill("Draft change before rename");
+      await expect(
+        page.locator('[data-testid="assembly-session-dirty"]'),
+      ).toBeVisible();
+      await renameName.fill("Home Renamed");
+      await page.locator('[data-testid="editor-rename"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-lifecycle-confirm"]'),
+      ).toBeVisible();
+      await page
+        .locator('[data-testid="assembly-lifecycle-confirm-cancel"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-lifecycle-confirm"]'),
+      ).toBeHidden();
+      expect(lifecycle.renameBodies).toHaveLength(0);
+      await expect(page.locator('[data-testid="assembly-session-dirty"]')).toBeVisible();
+      await expect(title).toHaveValue("Draft change before rename");
+
+      await page.locator('[data-testid="editor-rename"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-lifecycle-confirm"]'),
+      ).toBeVisible();
+      await page.locator('[data-testid="assembly-lifecycle-confirm-ok"]').click();
+      await expect(page.locator('[data-testid="editor-renamed"]')).toBeVisible();
+      await expect(renameName).toHaveValue("Home Renamed");
+      await expect(page.locator('[data-testid="assembly-host"]')).toHaveAttribute(
+        "data-item-path",
+        "//Sites/SiteA/Home Renamed",
+      );
+      expect(lifecycle.renameBodies).toHaveLength(1);
+      expect(lifecycle.renameBodies[0].RenameFolderItemRequest).toEqual({
+        itemPath: "//Sites/SiteA/Home",
+        newName: "Home Renamed",
+      });
+      await expect(page.locator('[data-testid="assembly-session-clean"]')).toBeVisible();
+
+      // Move through the shared destination picker: updates the tracked path
+      // and stays on the same content id.
+      await page.locator('[data-testid="editor-move"]').click();
+      await expect(
+        page.locator('[data-testid="explorer-move-dest-picker"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="explorer-move-dest-input"]'),
+      ).toHaveValue("//Sites/SiteA");
+      await page
+        .locator('[data-testid="explorer-move-dest-input"]')
+        .fill("//Sites/Other");
+      await page.locator('[data-testid="explorer-move-dest-ok"]').click();
+      await expect(page.locator('[data-testid="editor-move-done"]')).toBeVisible();
+      await expect(page.locator('[data-testid="assembly-host"]')).toHaveAttribute(
+        "data-item-path",
+        "//Sites/Other/Home Renamed",
+      );
+      expect(lifecycle.moveBodies).toHaveLength(1);
+      expect(lifecycle.moveBodies[0].MoveFolderItem).toEqual({
+        itemPath: "//Sites/SiteA/Home Renamed",
+        targetFolderPath: "//Sites/Other",
+      });
+
+      // Copy to folder stays on the original item and reports the target.
+      await page.locator('[data-testid="editor-copy-to-folder"]').click();
+      await expect(
+        page.locator('[data-testid="explorer-copy-dest-picker"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="explorer-copy-dest-input"]'),
+      ).toHaveValue("//Sites/Other");
+      await page
+        .locator('[data-testid="explorer-copy-dest-input"]')
+        .fill("//Sites/Archive");
+      await page.locator('[data-testid="explorer-copy-dest-ok"]').click();
+      await expect(
+        page.locator('[data-testid="editor-copy-to-folder-done"]'),
+      ).toContainText("//Sites/Archive");
+      expect(lifecycle.copyFolderBodies).toHaveLength(1);
+      expect(lifecycle.copyFolderBodies[0].CopyFolderItemRequest).toEqual({
+        itemPath: "//Sites/Other/Home Renamed",
+        targetFolderPath: "//Sites/Archive",
+      });
+      await expect(
+        page.locator('[data-testid="assembly-content-id"]'),
+      ).toContainText("42");
+
+      // New copy confirms in-app, calls itemmanagement newCopy, and lands on
+      // the new content id.
+      await page.locator('[data-testid="editor-new-copy"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-lifecycle-confirm"]'),
+      ).toBeVisible();
+      await page.locator('[data-testid="assembly-lifecycle-confirm-ok"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-content-id"]'),
+      ).toContainText("99");
+      expect(lifecycle.newCopyUrls).toHaveLength(1);
+      expect(lifecycle.newCopyUrls[0]).toMatch(/\/newCopy\/42$/);
+      await expect(title).toBeVisible({ timeout: 15_000 });
+
+      // Promotable version lands on the numeric id from the GUID result.
+      await expect(renameName).toHaveValue("Home Copy");
+      await page.locator('[data-testid="editor-promotable-version"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-lifecycle-confirm"]'),
+      ).toBeVisible();
+      await page.locator('[data-testid="assembly-lifecycle-confirm-ok"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-content-id"]'),
+      ).toContainText("100");
+      expect(lifecycle.promotableUrls).toHaveLength(1);
+      expect(lifecycle.promotableUrls[0]).toMatch(/\/promotableVersion\/99$/);
+      await expect(title).toBeVisible({ timeout: 15_000 });
+
+      // Preview only maps to the read-only view session: lifecycle controls
+      // disappear and return after toggling back.
+      await page.locator('[data-testid="assembly-preview-only-toggle"]').click();
+      await expect(page.locator('[data-testid="editor-move"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="editor-rename"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="editor-recycle"]')).toHaveCount(0);
+      await page.locator('[data-testid="assembly-preview-only-toggle"]').click();
+      await expect(page.locator('[data-testid="editor-recycle"]')).toBeVisible();
+
+      // C5 Live Proof (#9368): committed copy under
+      // docs/ai-generated/proofs/issue-9368-assembly-item-lifecycle.png
+      await page.screenshot({
+        path: "test-results/live-proof-9368-assembly-item-lifecycle.png",
+        fullPage: true,
+      });
+
+      // Recycle confirms in-app, DELETEs the item path, and leaves for the
+      // former parent folder in Explorer.
+      await page.locator('[data-testid="editor-recycle"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-lifecycle-confirm"]'),
+      ).toBeVisible();
+      await page.locator('[data-testid="assembly-lifecycle-confirm-ok"]').click();
+      await expect
+        .poll(() => lifecycle.deletes.length, { timeout: 10_000 })
+        .toBe(1);
+      expect(lifecycle.deletes[0]).toMatch(
+        /DELETE .*\/rest\/folders\/item\/.*Sites.*Other.*Home(%20|\s)Renamed/,
+      );
+      await expect(page).toHaveURL(/\/explorer\?path=%2FSites%2FOther/);
       assertQuietConsole(consoleErrors);
     },
   );
