@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -186,11 +187,69 @@ class SearchAdaptorExecuteTest {
   }
 
   @Test
-  void applyExecuteOverrides_defaultsUnlimitedMax() {
+  void applyExecuteOverrides_defaultsUnsetMaxToPageSize() {
     PSSearch s = mock(PSSearch.class);
     when(s.getMaximumResultSize()).thenReturn(0);
     SearchAdaptor.applyExecuteOverrides(s, new SearchExecuteRequest());
     verify(s).setMaximumNumber(SearchAdaptor.DEFAULT_PAGE_SIZE);
+  }
+
+  @Test
+  void applyExecuteOverrides_honorsUnlimitedDesignMax() {
+    PSSearch s = mock(PSSearch.class);
+    when(s.getMaximumResultSize()).thenReturn(PSSearch.UNLIMITED_MAX);
+    SearchAdaptor.applyExecuteOverrides(s, new SearchExecuteRequest());
+    verify(s, never()).setMaximumNumber(anyInt());
+  }
+
+  @Test
+  void applyExecuteOverrides_preservesPositiveDesignMax() {
+    PSSearch s = mock(PSSearch.class);
+    when(s.getMaximumResultSize()).thenReturn(100);
+    SearchAdaptor.applyExecuteOverrides(s, new SearchExecuteRequest());
+    verify(s, never()).setMaximumNumber(anyInt());
+  }
+
+  @Test
+  void applyExecuteOverrides_requestMaxOverridesUnlimitedDesign() {
+    PSSearch s = mock(PSSearch.class);
+    when(s.getMaximumResultSize()).thenReturn(PSSearch.UNLIMITED_MAX);
+    SearchExecuteRequest r = new SearchExecuteRequest();
+    r.setMaxResults(7);
+    SearchAdaptor.applyExecuteOverrides(s, r);
+    verify(s).setMaximumNumber(7);
+  }
+
+  @Test
+  void resolveCustomSearchCap_unlimitedDesignHasNoCap() {
+    PSSearch design = mock(PSSearch.class);
+    when(design.getMaximumResultSize()).thenReturn(PSSearch.UNLIMITED_MAX);
+    assertEquals(0, SearchAdaptor.resolveCustomSearchCap(design, new SearchExecuteRequest()));
+  }
+
+  @Test
+  void resolveCustomSearchCap_unsetDesignDefaultsToPageSize() {
+    PSSearch design = mock(PSSearch.class);
+    when(design.getMaximumResultSize()).thenReturn(0);
+    assertEquals(
+        SearchAdaptor.DEFAULT_PAGE_SIZE,
+        SearchAdaptor.resolveCustomSearchCap(design, new SearchExecuteRequest()));
+  }
+
+  @Test
+  void resolveCustomSearchCap_positiveDesignMaxCaps() {
+    PSSearch design = mock(PSSearch.class);
+    when(design.getMaximumResultSize()).thenReturn(25);
+    assertEquals(25, SearchAdaptor.resolveCustomSearchCap(design, new SearchExecuteRequest()));
+  }
+
+  @Test
+  void resolveCustomSearchCap_requestMaxWinsOverUnlimitedDesign() {
+    PSSearch design = mock(PSSearch.class);
+    when(design.getMaximumResultSize()).thenReturn(PSSearch.UNLIMITED_MAX);
+    SearchExecuteRequest r = new SearchExecuteRequest();
+    r.setMaxResults(7);
+    assertEquals(7, SearchAdaptor.resolveCustomSearchCap(design, r));
   }
 
   @Test
@@ -286,6 +345,43 @@ class SearchAdaptorExecuteTest {
     assertEquals(1, out.size());
     assertEquals("A", out.get(0).getTitle());
     verify(adaptor).fetchCustomSearchDocument("my_custom_app/foo");
+  }
+
+  @Test
+  void runCustomUrlSearch_unlimitedDesignDoesNotCap() throws Exception {
+    PSSearch design = mockSearch("Custom", true, false);
+    when(design.getUrl()).thenReturn("../my_custom_app/foo.xml");
+    when(design.getMaximumResultSize()).thenReturn(PSSearch.UNLIMITED_MAX);
+    Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
+    doReturn(doc).when(adaptor).fetchCustomSearchDocument("my_custom_app/foo");
+    doReturn(List.of(item("1", "A"), item("2", "B"), item("3", "C")))
+        .when(adaptor)
+        .mapCustomSearchDocument(doc);
+
+    List<SearchResultItem> out = adaptor.runCustomUrlSearch(design, new SearchExecuteRequest());
+    assertEquals(3, out.size());
+  }
+
+  @Test
+  void executeSearch_unlimitedDesignReturnsAllRows() throws Exception {
+    PSSearch design = mockSearch("All Content", false, true);
+    when(design.getDisplayFormatId()).thenReturn("0-1-1");
+    when(design.getMaximumResultSize()).thenReturn(PSSearch.UNLIMITED_MAX);
+    when(design.clone()).thenReturn(design);
+    stubLoadedSearches(List.of(design));
+
+    List<SearchResultItem> rows = new ArrayList<>();
+    for (int i = 1; i <= 30; i++) {
+      rows.add(item("id-" + i, "Row " + i));
+    }
+    doReturn(rows).when(adaptor).runDesignSearch(any(PSSearch.class));
+
+    SearchExecuteResult result = adaptor.executeSearch("All Content", new SearchExecuteRequest());
+
+    assertNotNull(result);
+    assertEquals(30, result.getTotalCount());
+    assertEquals(30, result.getChildren().size());
+    verify(design, never()).setMaximumNumber(anyInt());
   }
 
   @Test

@@ -98,7 +98,11 @@ public class ViewAdaptor implements IViewAdaptor {
   /** Explicit 400 when {@code url} is not a relative classic application path. */
   static final String CUSTOM_VIEW_URL_INVALID = "Invalid custom view URL";
 
-  /** Product default page size when design max is unset/unlimited and client omits maxResults. */
+  /**
+   * Product default page size when the design max is unset ({@code 0}) and the client omits
+   * {@code maxResults}. A stored {@link #UNLIMITED_MAXIMUM_RESULT_SIZE} ({@code -1}) is honored
+   * as unlimited and is not capped to this default.
+   */
   static final int DEFAULT_PAGE_SIZE = 25;
 
   /**
@@ -658,7 +662,15 @@ public class ViewAdaptor implements IViewAdaptor {
     }
     if (req.getMaxResults() != null && req.getMaxResults() >= 1) {
       search.setMaximumNumber(req.getMaxResults());
-    } else if (search.getMaximumResultSize() <= 0) {
+      return;
+    }
+    int designMax = search.getMaximumResultSize();
+    if (designMax < 0) {
+      // PSSearch.UNLIMITED_MAX (-1): honor the stored unlimited maximum, do not page-cap it
+      return;
+    }
+    if (designMax == 0) {
+      // Unset design max → product default page size when the client omits maxResults
       search.setMaximumNumber(DEFAULT_PAGE_SIZE);
     }
   }
@@ -721,12 +733,24 @@ public class ViewAdaptor implements IViewAdaptor {
     return items;
   }
 
+  /**
+   * Cap for custom URL view rows: explicit request {@code maxResults}, then a positive design
+   * max, then {@link #DEFAULT_PAGE_SIZE} when the design max is unset ({@code 0}). Returns
+   * {@code 0} (no cap) when the design max is {@link #UNLIMITED_MAXIMUM_RESULT_SIZE} ({@code
+   * -1}).
+   */
   static int resolveCustomViewCap(PSSearch design, ViewExecuteRequest request) {
     if (request != null && request.getMaxResults() != null && request.getMaxResults() >= 1) {
       return request.getMaxResults();
     }
-    if (design != null && design.getMaximumResultSize() > 0) {
-      return design.getMaximumResultSize();
+    if (design != null) {
+      int designMax = design.getMaximumResultSize();
+      if (designMax < 0) {
+        return 0;
+      }
+      if (designMax > 0) {
+        return designMax;
+      }
     }
     return DEFAULT_PAGE_SIZE;
   }

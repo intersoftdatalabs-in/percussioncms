@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -125,11 +126,69 @@ class ViewAdaptorExecuteTest {
   }
 
   @Test
-  void applyExecuteOverrides_defaultsUnlimitedMax() {
+  void applyExecuteOverrides_defaultsUnsetMaxToPageSize() {
     PSSearch s = mock(PSSearch.class);
     when(s.getMaximumResultSize()).thenReturn(0);
     ViewAdaptor.applyExecuteOverrides(s, new ViewExecuteRequest());
     verify(s).setMaximumNumber(ViewAdaptor.DEFAULT_PAGE_SIZE);
+  }
+
+  @Test
+  void applyExecuteOverrides_honorsUnlimitedDesignMax() {
+    PSSearch s = mock(PSSearch.class);
+    when(s.getMaximumResultSize()).thenReturn(PSSearch.UNLIMITED_MAX);
+    ViewAdaptor.applyExecuteOverrides(s, new ViewExecuteRequest());
+    verify(s, never()).setMaximumNumber(anyInt());
+  }
+
+  @Test
+  void applyExecuteOverrides_preservesPositiveDesignMax() {
+    PSSearch s = mock(PSSearch.class);
+    when(s.getMaximumResultSize()).thenReturn(100);
+    ViewAdaptor.applyExecuteOverrides(s, new ViewExecuteRequest());
+    verify(s, never()).setMaximumNumber(anyInt());
+  }
+
+  @Test
+  void applyExecuteOverrides_requestMaxOverridesUnlimitedDesign() {
+    PSSearch s = mock(PSSearch.class);
+    when(s.getMaximumResultSize()).thenReturn(PSSearch.UNLIMITED_MAX);
+    ViewExecuteRequest r = new ViewExecuteRequest();
+    r.setMaxResults(7);
+    ViewAdaptor.applyExecuteOverrides(s, r);
+    verify(s).setMaximumNumber(7);
+  }
+
+  @Test
+  void resolveCustomViewCap_unlimitedDesignHasNoCap() {
+    PSSearch design = mock(PSSearch.class);
+    when(design.getMaximumResultSize()).thenReturn(PSSearch.UNLIMITED_MAX);
+    assertEquals(0, ViewAdaptor.resolveCustomViewCap(design, new ViewExecuteRequest()));
+  }
+
+  @Test
+  void resolveCustomViewCap_unsetDesignDefaultsToPageSize() {
+    PSSearch design = mock(PSSearch.class);
+    when(design.getMaximumResultSize()).thenReturn(0);
+    assertEquals(
+        ViewAdaptor.DEFAULT_PAGE_SIZE,
+        ViewAdaptor.resolveCustomViewCap(design, new ViewExecuteRequest()));
+  }
+
+  @Test
+  void resolveCustomViewCap_positiveDesignMaxCaps() {
+    PSSearch design = mock(PSSearch.class);
+    when(design.getMaximumResultSize()).thenReturn(25);
+    assertEquals(25, ViewAdaptor.resolveCustomViewCap(design, new ViewExecuteRequest()));
+  }
+
+  @Test
+  void resolveCustomViewCap_requestMaxWinsOverUnlimitedDesign() {
+    PSSearch design = mock(PSSearch.class);
+    when(design.getMaximumResultSize()).thenReturn(PSSearch.UNLIMITED_MAX);
+    ViewExecuteRequest r = new ViewExecuteRequest();
+    r.setMaxResults(7);
+    assertEquals(7, ViewAdaptor.resolveCustomViewCap(design, r));
   }
 
   @Test
@@ -558,6 +617,43 @@ class ViewAdaptorExecuteTest {
     List<ViewResultItem> out = adaptor.runCustomUrlView(design, new ViewExecuteRequest());
     assertEquals(1, out.size());
     assertEquals("A", out.get(0).getTitle());
+  }
+
+  @Test
+  void runCustomUrlView_unlimitedDesignDoesNotCap() throws Exception {
+    PSSearch design = mockView("Inbox", true, false);
+    when(design.getUrl()).thenReturn("../sys_cxViews/inbox.xml");
+    when(design.getMaximumResultSize()).thenReturn(PSSearch.UNLIMITED_MAX);
+    Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
+    doReturn(doc).when(adaptor).fetchCustomViewDocument("sys_cxViews/inbox");
+    doReturn(List.of(item("1", "A"), item("2", "B"), item("3", "C")))
+        .when(adaptor)
+        .mapCustomViewDocument(doc);
+
+    List<ViewResultItem> out = adaptor.runCustomUrlView(design, new ViewExecuteRequest());
+    assertEquals(3, out.size());
+  }
+
+  @Test
+  void executeView_unlimitedDesignReturnsAllRows() throws Exception {
+    PSSearch design = mockView("All Content", false, true);
+    when(design.getDisplayFormatId()).thenReturn("0-1-1");
+    when(design.getMaximumResultSize()).thenReturn(PSSearch.UNLIMITED_MAX);
+    when(design.clone()).thenReturn(design);
+    stubLoadedViews(List.of(design));
+
+    List<ViewResultItem> rows = new ArrayList<>();
+    for (int i = 1; i <= 30; i++) {
+      rows.add(item("id-" + i, "Row " + i));
+    }
+    doReturn(rows).when(adaptor).runDesignView(any(PSSearch.class));
+
+    ViewExecuteResult result = adaptor.executeView("All Content", new ViewExecuteRequest());
+
+    assertNotNull(result);
+    assertEquals(30, result.getTotalCount());
+    assertEquals(30, result.getChildren().size());
+    verify(design, never()).setMaximumNumber(anyInt());
   }
 
   @Test
