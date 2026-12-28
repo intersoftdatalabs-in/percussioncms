@@ -1235,16 +1235,27 @@ public class PSConditionalEvaluator {
           if (convertTextLiteralToDate) {
             Object obj;
             obj = lit;
-            String str = ((PSTextLiteral) lit).getText();
-            try {
-              Date d = dateFormat.parse(str);
-              obj = d;
-            } catch (Exception ignore) {
-              // If this fails, let it fall through to the data converter
-              // to attempt the comparison.
+            // Heterogeneous sets may hold non-text elements even when conversion to date is
+            // requested for text elements; never cast unchecked.
+            if (lit instanceof PSTextLiteral) {
+              String str = ((PSTextLiteral) lit).getText();
+              try {
+                Date d = dateFormat.parse(str);
+                obj = d;
+              } catch (Exception ignore) {
+                // If this fails, let it fall through to the data converter
+                // to attempt the comparison.
+              }
             }
             if (PSDataConverter.compare(left, obj) == 0) return (opCode == OPCODE_IN);
 
+          } else if ((lit instanceof PSTextLiteral)
+              && ((PSTextLiteral) lit).getText().isEmpty()
+              && !(left instanceof String)) {
+            // A null/empty element (DB null is "") can never equal a numeric/date left value;
+            // skip it so membership still evaluates against the remaining elements
+            // (e.g. 1 IN [null, 1]) instead of aborting with a comparison failure.
+            continue;
           } else {
             if (PSDataConverter.compare(left, numSet.get(i)) == 0) return (opCode == OPCODE_IN);
           }
@@ -1356,6 +1367,10 @@ public class PSConditionalEvaluator {
       Object bound, boolean convertTextLiteralToDate, FastDateFormat dateFormat) {
     if (!convertTextLiteralToDate) return bound;
 
+    // Only text bounds convert to dates; heterogeneous non-text bounds fall through to the
+    // data converter instead of failing an unchecked cast.
+    if (!(bound instanceof PSTextLiteral)) return bound;
+
     try {
       if (dateFormat != null) {
         return dateFormat.parse(((PSTextLiteral) bound).getText());
@@ -1403,21 +1418,12 @@ public class PSConditionalEvaluator {
     // elements in the set could be PSNumericLiteral, PSDateLiteral, or PSTextLiteral
     PSLiteralSet numSet = requireNonEmptyLiteralSet(right, leftName, opCode, rightName);
 
-    LiteralSetKind kind = literalSetKind(numSet.get(0));
-
     String leftString = (String) left;
 
-    boolean result = containsLiteralString(leftString, numSet, kind);
+    boolean result = containsLiteralString(leftString, numSet);
     if (opCode == OPCODE_NOTIN) result = !result;
 
     return result;
-  }
-
-  /** Element type that determines how literal set elements are rendered as strings. */
-  private enum LiteralSetKind {
-    TEXT,
-    NUMERIC,
-    DATE
   }
 
   /** Ensure the operator is one that compares against a text literal set. */
@@ -1428,22 +1434,12 @@ public class PSConditionalEvaluator {
     }
   }
 
-  /** Kind of a literal set, determined by its first element. */
-  private static LiteralSetKind literalSetKind(Object firstElement)
-      throws PSEvaluationException {
-    if (firstElement instanceof PSTextLiteral) return LiteralSetKind.TEXT;
-    if (firstElement instanceof PSNumericLiteral) return LiteralSetKind.NUMERIC;
-    if (firstElement instanceof PSDateLiteral) return LiteralSetKind.DATE;
-
-    throw new PSEvaluationException(DataErrorCodes.WRONG_DATA_COMPARISON);
-  }
-
   /** Whether any element of the set renders to the same string as the left operand. */
-  private static boolean containsLiteralString(
-      String leftString, PSLiteralSet literalSet, LiteralSetKind kind) {
+  private static boolean containsLiteralString(String leftString, PSLiteralSet literalSet)
+      throws PSEvaluationException {
     int setSize = literalSet.size();
     for (int i = 0; i < setSize; i++) {
-      String rightString = literalElementAsString(literalSet.get(i), kind);
+      String rightString = literalElementAsString(literalSet.get(i));
       if (leftString.equals(rightString)) {
         return true;
       }
@@ -1451,13 +1447,21 @@ public class PSConditionalEvaluator {
     return false;
   }
 
-  /** Render a literal set element as a string according to the set kind. */
-  private static String literalElementAsString(Object element, LiteralSetKind kind) {
-    if (kind == LiteralSetKind.TEXT) return ((PSTextLiteral) element).getText();
-    if (kind == LiteralSetKind.NUMERIC) {
+  /**
+   * Render a literal set element as a string, dispatching per element (not by the first
+   * element's type): a heterogeneous set (e.g. a numeric list containing a null DB element,
+   * converted to an empty PSTextLiteral) must evaluate each element in its own type instead
+   * of ClassCastException.
+   */
+  private static String literalElementAsString(Object element) throws PSEvaluationException {
+    if (element instanceof PSTextLiteral) return ((PSTextLiteral) element).getText();
+    if (element instanceof PSNumericLiteral) {
       return (((PSNumericLiteral) element).getNumber()).toString();
     }
-    return (((PSDateLiteral) element).getDate()).toString();
+    if (element instanceof PSDateLiteral) {
+      return (((PSDateLiteral) element).getDate()).toString();
+    }
+    throw new PSEvaluationException(DataErrorCodes.WRONG_DATA_COMPARISON);
   }
 
   // this is where we store our PSConditionalToken objects

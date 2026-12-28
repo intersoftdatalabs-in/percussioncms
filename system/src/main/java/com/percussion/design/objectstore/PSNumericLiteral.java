@@ -82,6 +82,10 @@ public class PSNumericLiteral extends PSLiteral {
       m_number = (BigDecimal) number;
     } else if (number instanceof Long) {
       m_number = BigDecimal.valueOf(((Long) number).longValue());
+    } else if (number instanceof Double) {
+      // canonical decimal form, consistent with BigDecimal.valueOf scalar conversion;
+      // new BigDecimal(double) would retain the exact binary expansion (0.1 -> 0.1000...0555)
+      m_number = BigDecimal.valueOf(((Double) number).doubleValue());
     } else {
       // all other numbers can fit into a double
       m_number = new BigDecimal(number.doubleValue());
@@ -127,6 +131,9 @@ public class PSNumericLiteral extends PSLiteral {
       // java.lang.Number is immutable, so let them refer to the same
       // instance
       m_number = (BigDecimal) number;
+    } else if (number instanceof Double) {
+      // canonical decimal form — see constructor
+      m_number = BigDecimal.valueOf(((Double) number).doubleValue());
     } else {
       // all other numbers can fit into a double
       m_number = new BigDecimal(number.doubleValue());

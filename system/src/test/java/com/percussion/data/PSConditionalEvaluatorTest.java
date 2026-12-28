@@ -598,6 +598,73 @@ public class PSConditionalEvaluatorTest {
             "a", Arrays.asList("a", null), PSConditionalEvaluator.OPCODE_IN));
   }
 
+  /**
+   * Regression (Erlang re-review 6524686145 follow-up, PR #9350): a decimal {@code double} list
+   * element must convert through the canonical string form ({@code BigDecimal.valueOf}), matching
+   * the scalar conversion, so {@code 0.1 IN [0.1]} is true. The exact-binary {@code
+   * BigDecimal(double)} form made it false.
+   */
+  @Test
+  public void testInNotInDecimalDoubleList() throws Exception {
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            0.1, List.of(0.1), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            0.1, List.of(0.1), PSConditionalEvaluator.OPCODE_NOTIN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            0.1, List.of(0.2), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            0.1, List.of(0.2), PSConditionalEvaluator.OPCODE_NOTIN));
+    // exact-binary-representable control stays true
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            1.5, List.of(1.5), PSConditionalEvaluator.OPCODE_IN));
+  }
+
+  /**
+   * Regression (Erlang re-review follow-up, PR #9350): a null DB element (represented as {@code ""}
+   * / {@code PSTextLiteral}) in a numeric-first list must not abort membership evaluation with an
+   * unchecked {@link ClassCastException}; it evaluates consistently with the empty-string handling
+   * for text sets.
+   */
+  @Test
+  public void testInNotInMixedNumericNullList() throws Exception {
+    // '' matches the null element: IN true / NOTIN false (evaluates, no ClassCastException)
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "", Arrays.asList(1, null), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            "", Arrays.asList(1, null), PSConditionalEvaluator.OPCODE_NOTIN));
+    // numeric members/non-members still evaluate against the numeric element
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            1, Arrays.asList(1, null), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            2, Arrays.asList(1, null), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            2, Arrays.asList(1, null), PSConditionalEvaluator.OPCODE_NOTIN));
+    // leading null element: numeric match later in the list still evaluates
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            1, Arrays.asList(null, 1), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "", Arrays.asList(null, 1), PSConditionalEvaluator.OPCODE_IN));
+    // empty-string element in a numeric-first list behaves the same as a null element
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "", Arrays.asList(1, ""), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            1, Arrays.asList(1, ""), PSConditionalEvaluator.OPCODE_IN));
+  }
+
   /** BETWEEN against an empty set must fail with the declared PSEvaluationException, not IOOBE. */
   @Test
   public void testBetweenEmptySetThrowsDeclaredException() {

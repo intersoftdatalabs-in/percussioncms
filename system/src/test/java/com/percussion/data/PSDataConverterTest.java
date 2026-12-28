@@ -20,7 +20,9 @@ package com.percussion.data;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.percussion.design.objectstore.PSLiteralSet;
+import com.percussion.design.objectstore.PSNumericLiteral;
 import com.percussion.design.objectstore.PSTextLiteral;
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Date;
@@ -152,6 +154,30 @@ public class PSDataConverterTest {
     set.add(new PSTextLiteral(""));
     set.add(new PSTextLiteral("a"));
     assertEquals(PSDataConverter.DATATYPE_TEXTSET, PSDataConverter.getDataType(set));
+  }
+
+  /**
+   * Regression (Erlang re-review follow-up, PR #9350): {@code double} list elements must use the
+   * canonical {@code BigDecimal.valueOf} form (same as scalar conversion), not the exact-binary
+   * {@code BigDecimal(double)} form, and a null element in a numeric-first list converts to an
+   * empty text literal without breaking the set conversion.
+   */
+  @Test
+  public void testConvertToSetDoubleAndMixedNumericNullList() {
+    Object result = PSDataConverter.convertToSet(List.of(0.1));
+    assertInstanceOf(PSLiteralSet.class, result);
+    PSLiteralSet set = (PSLiteralSet) result;
+    assertEquals(1, set.size());
+    assertInstanceOf(PSNumericLiteral.class, set.get(0));
+    assertEquals(BigDecimal.valueOf(0.1), ((PSNumericLiteral) set.get(0)).getNumber());
+
+    result = PSDataConverter.convertToSet(Arrays.asList(1, null));
+    assertInstanceOf(PSLiteralSet.class, result);
+    set = (PSLiteralSet) result;
+    assertEquals(2, set.size());
+    assertInstanceOf(PSNumericLiteral.class, set.get(0));
+    assertInstanceOf(PSTextLiteral.class, set.get(1));
+    assertEquals("", ((PSTextLiteral) set.get(1)).getText());
   }
 
   /** Regression: an empty LIST converts to an empty PSLiteralSet (typed DATATYPE_NULL). */

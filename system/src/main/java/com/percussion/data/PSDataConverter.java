@@ -152,8 +152,16 @@ public final class PSDataConverter {
           case DATATYPE_NUMERIC:
           case DATATYPE_LONG:
           case DATATYPE_INT:
-          case DATATYPE_DOUBLE:
             literal = new PSNumericLiteral((Number) obj, new DecimalFormat());
+            break;
+          case DATATYPE_DOUBLE:
+            // Use the canonical decimal form (BigDecimal.valueOf, as the scalar conversion in
+            // convertFromDouble does) instead of the exact-binary BigDecimal(double) that
+            // PSNumericLiteral(Number) would build for a raw Double — otherwise 0.1 IN [0.1]
+            // compares 0.1 against 0.1000000000000000055... and wrongly evaluates false.
+            literal =
+                new PSNumericLiteral(
+                    BigDecimal.valueOf(((Double) obj).doubleValue()), new DecimalFormat());
             break;
           case DATATYPE_DATE:
             literal = new PSDateLiteral((Date) obj, FastDateFormat.getInstance());
