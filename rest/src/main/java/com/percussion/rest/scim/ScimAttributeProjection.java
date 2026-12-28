@@ -563,30 +563,37 @@ public final class ScimAttributeProjection {
     if (enterpriseWholeAttributes.contains("department")) {
       enterprise.setDepartment(null);
     }
-    if (enterpriseWholeAttributes.contains("manager")) {
-      enterprise.setManager(null);
-    } else if (enterprise.getManager() != null) {
-      Set<String> remove = includedManagerSubAttributes();
-      ScimEnterpriseManager manager = enterprise.getManager();
-      if (remove.contains("value")) {
-        manager.setValue(null);
-      }
-      if (remove.contains("$ref")) {
-        manager.setRef(null);
-      }
-      if (remove.contains("displayname")) {
-        manager.setDisplayName(null);
-      }
-      if (manager.getValue() == null
-          && manager.getRef() == null
-          && manager.getDisplayName() == null) {
-        enterprise.setManager(null);
-      }
-    }
+    applyExcludedManager(enterprise);
     if (enterprise.isEmpty()) {
       user.setEnterpriseUser(null);
     }
     syncEnterpriseSchema(user, user.getEnterpriseUser() != null);
+  }
+
+  private void applyExcludedManager(ScimEnterpriseUser enterprise) {
+    if (enterpriseWholeAttributes.contains("manager")) {
+      enterprise.setManager(null);
+      return;
+    }
+    ScimEnterpriseManager manager = enterprise.getManager();
+    if (manager == null) {
+      return;
+    }
+    Set<String> remove = includedManagerSubAttributes();
+    if (remove.contains("value")) {
+      manager.setValue(null);
+    }
+    if (remove.contains("$ref")) {
+      manager.setRef(null);
+    }
+    if (remove.contains("displayname")) {
+      manager.setDisplayName(null);
+    }
+    if (manager.getValue() == null
+        && manager.getRef() == null
+        && manager.getDisplayName() == null) {
+      enterprise.setManager(null);
+    }
   }
 
   /** Keep {@code schemas} truthful after projection: enterprise URN present iff extension kept. */
