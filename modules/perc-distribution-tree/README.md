@@ -232,6 +232,19 @@ The PRIOR set exists so an upgrade from N-1 to N does not leave the prior-versio
 
 The bundled driver set is verified by `scripts/verify-jdbc-drivers.py`, which is wired into the Maven `verify` phase via the `com.percussion.distribution.install.VerifyJdbcDrivers` Java main. CI fails the build if any expected driver is missing or is a stub.
 
+## JSP compiler baseline (#9383)
+
+Fresh installs must compile JSPs at the Java 25 baseline. Jetty 12.1's ee11 deploy module reads
+`jetty.deploy.defaultsDescriptorPath`, so the assembled
+`jetty/upstream/etc/webdefault-ee11.xml` is the effective JSP servlet descriptor. The
+`prepare-jetty-rewrite-rules` antrun execution normalizes its `compilerSourceVM` /
+`compilerTargetVM` init-params to the root POM `java.version` after the `perc-jetty` tree is copied
+in (so a fresh/isolated local repository that resolves a pre-#9383 `perc-jetty` zip cannot ship
+`1.8`), and fails the assembly if the patch did not take. The `verify-webdefault-jsp-compiler-config`
+Maven `verify` execution runs `com.percussion.distribution.install.VerifyWebdefaultJspCompilerConfig`
+against the shipped `target/perc-distribution-tree.jar` entry
+`distribution/jetty/upstream/etc/webdefault-ee11.xml` and fails the build unless both values match.
+
 ## Related Documentation
 
 For information about logging configuration and how the centralized logging works, refer to:

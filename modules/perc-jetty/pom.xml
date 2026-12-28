@@ -353,6 +353,19 @@
                                 <replace file="${assembly-directory}/upstream/etc/webdefault-ee11.xml" token="&lt;param-name&gt;compilerTargetVM&lt;/param-name&gt;&#10;      &lt;param-value&gt;1.8&lt;/param-value&gt;" value="&lt;param-name&gt;compilerTargetVM&lt;/param-name&gt;&#10;      &lt;param-value&gt;25&lt;/param-value&gt;"/>
                                 <replace file="${assembly-directory}/upstream/etc/webdefault-ee11.xml" token="&lt;param-name&gt;compilerSourceVM&lt;/param-name&gt;&#10;      &lt;param-value&gt;1.8&lt;/param-value&gt;" value="&lt;param-name&gt;compilerSourceVM&lt;/param-name&gt;&#10;      &lt;param-value&gt;25&lt;/param-value&gt;"/>
                                 <!--
+                                  #9383: Ant <replace> is a silent no-op when the token does not
+                                  match (whitespace drift in a future jetty-home zip). Fail the
+                                  assembly instead of shipping an ECJ-incompatible descriptor.
+                                -->
+                                <loadfile property="webdefault.ee11.assembled" srcFile="${assembly-directory}/upstream/etc/webdefault-ee11.xml"/>
+                                <condition property="webdefault.ee11.compiler.vm.ok">
+                                    <and>
+                                        <matches string="${webdefault.ee11.assembled}" pattern="(?s).*&lt;param-name&gt;compilerTargetVM&lt;/param-name&gt;\s*&lt;param-value&gt;${java.version}&lt;/param-value&gt;.*"/>
+                                        <matches string="${webdefault.ee11.assembled}" pattern="(?s).*&lt;param-name&gt;compilerSourceVM&lt;/param-name&gt;\s*&lt;param-value&gt;${java.version}&lt;/param-value&gt;.*"/>
+                                    </and>
+                                </condition>
+                                <fail unless="webdefault.ee11.compiler.vm.ok" message="Assembled upstream/etc/webdefault-ee11.xml still does not pin compilerSourceVM/compilerTargetVM to ${java.version}; the antrun replace token no longer matches the jetty-home descriptor (see #9383)."/>
+                                <!--
                                   GH-1487: package W3C schema DTDs for DigesterFactory
                                   (org/apache/tomcat/util/descriptor/*) as a small classpath jar.
                                 -->
