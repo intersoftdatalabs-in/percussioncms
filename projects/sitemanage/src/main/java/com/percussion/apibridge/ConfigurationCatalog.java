@@ -675,7 +675,91 @@ final class ConfigurationCatalog {
     entry.setModifiedFromDefault(!Objects.equals(effective, definition.defaultValue()));
     entry.setPendingRestart(Boolean.FALSE);
     entry.setReadOnly(definition.readOnly());
+    Constraints constraints = constraintsFor(definition);
+    entry.setAllowedValues(constraints.allowedValues());
+    entry.setAllowEmpty(constraints.allowEmpty());
+    entry.setMinValue(constraints.minValue());
+    entry.setMaxValue(constraints.maxValue());
     return entry;
+  }
+
+  /**
+   * Constraint metadata derived from the authoritative validation rules (#9397). Null fields
+   * mean "not constrained"; a present {@code minValue}/{@code maxValue} is an inclusive bound.
+   */
+  record Constraints(
+      List<String> allowedValues, Boolean allowEmpty, Long minValue, Long maxValue) {}
+
+  /**
+   * Derive the constraint metadata for a definition from the same rule tables the write
+   * validator uses ({@link #ENUM_RULES}/{@link #EXACT_ENUM_RULES}, the boolean vocabulary sets,
+   * and {@link #NUMERIC_RULES}), so the schema-driven editor controls and server-side 400
+   * validation stay in lockstep (#9397).
+   */
+  static Constraints constraintsFor(Definition definition) {
+    String key = definition.key();
+    String type =
+        definition.dataType() == null ? "string" : definition.dataType().toLowerCase(Locale.ROOT);
+    List<String> allowedValues = null;
+    if ("boolean".equals(type)) {
+      allowedValues = booleanAllowedValues(key);
+    } else if (!"integer".equals(type) && !"long".equals(type)) {
+      EnumRule rule = enumRule(key);
+      if (rule != null) {
+        allowedValues = rule.allowedValues().stream().sorted().toList();
+      }
+    }
+    NumericRule numeric =
+        ("integer".equals(type) || "long".equals(type)) ? NUMERIC_RULES.get(key) : null;
+    return new Constraints(
+        allowedValues,
+        allowsEmpty(key, type),
+        numeric == null ? null : numeric.min(),
+        numeric == null ? null : numeric.max());
+  }
+
+  /**
+   * Closed boolean vocabulary for keys whose validation restricts the accepted tokens: {@code
+   * y}/{@code n}, {@code yes}/{@code no}, or {@code true}/{@code false}. Generic booleans (which
+   * accept all four tokens) return null so the UI keeps its curated single-vocabulary editor.
+   */
+  private static List<String> booleanAllowedValues(String key) {
+    if (Y_N_ONLY_KEYS.contains(key)) {
+      return List.of("y", "n");
+    }
+    if (YES_NO_ONLY_KEYS.contains(key)) {
+      return List.of("yes", "no");
+    }
+    if (TRUE_FALSE_ONLY_KEYS.contains(key)
+        || "auth.sso.breakGlassLocalAdminEnabled".equals(key)) {
+      return List.of("true", "false");
+    }
+    return null;
+  }
+
+  /**
+   * True when {@link #validateAndNormalize} accepts an empty (unset) value for this key/type:
+   * integers/longs/paths reject empty, lists and free-form strings allow it, booleans allow it
+   * only for the tri-state break-glass override, and enum keys follow the rule's {@code
+   * allowEmpty} flag.
+   */
+  static boolean allowsEmpty(String key, String dataType) {
+    String type = dataType == null ? "string" : dataType.toLowerCase(Locale.ROOT);
+    switch (type) {
+      case "integer", "long", "path" -> {
+        return false;
+      }
+      case "boolean" -> {
+        return "auth.sso.breakGlassLocalAdminEnabled".equals(key);
+      }
+      case "list" -> {
+        return true;
+      }
+      default -> {
+        EnumRule rule = enumRule(key);
+        return rule == null || rule.allowEmpty();
+      }
+    }
   }
 
   /**
@@ -778,6 +862,141 @@ final class ConfigurationCatalog {
     }
   }
 
+  /**
+   * Inclusive numeric bound rule for one integer/long key (#9397): {@code min}/{@code max} are
+   * the inclusive bounds (null = unbounded), {@code excluded} is a single rejected value inside
+   * the bounds (e.g. {@code 0} for the cache "-1 or positive" keys), and {@code message} /
+   * {@code maxMessage} are the exact rejection messages. This table is the single source of
+   * truth for both {@link #validateInteger}/{@link #validateLong} and the constraint metadata
+   * surfaced on {@code ConfigurationCatalogEntry} ({@code minValue}/{@code maxValue}), so the
+   * editor bounds and the server-side 400 validation cannot drift.
+   */
+  record NumericRule(Long min, Long max, Long excluded, String message, String maxMessage) {
+
+    static NumericRule min(long min, String message) {
+      return new NumericRule(min, null, null, message, null);
+    }
+
+    static NumericRule range(long min, long max, String message) {
+      return new NumericRule(min, max, null, message, null);
+    }
+
+    static NumericRule range(long min, long max, String minMessage, String maxMessage) {
+      return new NumericRule(min, max, null, minMessage, maxMessage);
+    }
+
+    static NumericRule minExcluding(long min, long excluded, String message) {
+      return new NumericRule(min, null, excluded, message, null);
+    }
+
+    /** Rejection message for an out-of-rule value, or null when the value is accepted. */
+    String violation(long value) {
+      if (min != null && value < min) {
+        return message;
+      }
+      if (excluded != null && value == excluded) {
+        return message;
+      }
+      if (max != null && value > max) {
+        return maxMessage != null ? maxMessage : message;
+      }
+      return null;
+    }
+  }
+
+  private static final String PORT_RULE = "must be a port number between 1 and 65535";
+
+  private static final String AT_LEAST_ONE_RULE = "must be at least 1";
+
+  private static final String ZERO_OR_GREATER_RULE = "must be 0 or greater";
+
+  private static final String MINUS_ONE_OR_GREATER_RULE = "must be -1 or greater";
+
+  private static final Map<String, NumericRule> NUMERIC_RULES =
+      Map.ofEntries(
+          // Ports (1..65535)
+          Map.entry("bindPort", NumericRule.range(1, 65535, PORT_RULE)),
+          Map.entry("proxyPort", NumericRule.range(1, 65535, PORT_RULE)),
+          Map.entry("auth.mail.port", NumericRule.range(1, 65535, PORT_RULE)),
+          // -1 or greater
+          Map.entry("requestQueueDepthMax", NumericRule.min(-1, MINUS_ONE_OR_GREATER_RULE)),
+          Map.entry("maxSearchResult", NumericRule.min(-1, MINUS_ONE_OR_GREATER_RULE)),
+          Map.entry("catalogPageMax", NumericRule.min(-1, MINUS_ONE_OR_GREATER_RULE)),
+          Map.entry("importPageMax", NumericRule.min(-1, MINUS_ONE_OR_GREATER_RULE)),
+          Map.entry("MAX_SUMMARY_CACHE_SIZE", NumericRule.min(-1, MINUS_ONE_OR_GREATER_RULE)),
+          // 0 or 1
+          Map.entry(
+              "defaultActiveAssemblyMode",
+              NumericRule.range(
+                  0, 1, "must be 0 (icons and borders) or 1 (no icons and borders)")),
+          // At least 1
+          Map.entry("requestTimeMax", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry("consoleColumns", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry("fileCopyBufferSize", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry("imageThumbnailWidth", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry("maxIndexWriterRamBeforeFlush", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry("auth.mail.connectTimeoutMs", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry("auth.mail.socketTimeoutMs", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry("auth.mfa.maxFailedAttempts", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry("auth.mfa.challengeTtlMinutes", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry("auth.token.adminBreakGlassTtlMinutes", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry("auth.token.emailVerifyTtlMinutes", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry("auth.token.passwordResetTtlMinutes", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry(
+              "auth.rateLimit.emailVerifyResendPerUserPerHour",
+              NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry(
+              "auth.rateLimit.forgotUsernamePerEmailPerHour",
+              NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry(
+              "auth.rateLimit.forgotUsernamePerIpPerHour", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry("auth.rateLimit.mfaVerifyPerIpPerMinute", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry(
+              "auth.rateLimit.mfaVerifyPerUserPerMinute", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry(
+              "auth.rateLimit.passwordResetPerAccountPerHour",
+              NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry(
+              "auth.rateLimit.passwordResetPerIpPerHour", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          // 1..128 (password minimum length)
+          Map.entry(
+              "auth.password.minLength",
+              NumericRule.range(1, 128, AT_LEAST_ONE_RULE, "must be at most 128")),
+          // 0..90 days
+          Map.entry(
+              "auth.mfa.rememberDeviceDays",
+              NumericRule.range(0, 90, "must be 0 (disabled) to 90 days")),
+          // At least 10 ms
+          Map.entry("responseCloseDelay", NumericRule.min(10, "must be at least 10")),
+          // 0 or greater
+          Map.entry("userThreadMin", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          Map.entry("userThreadMax", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          Map.entry("userThreadTimeout", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          Map.entry("userSessionTimeout", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          Map.entry("importTimeOut", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          Map.entry("clientSessionWarning", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          Map.entry("maxUsersAllowed", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          Map.entry("secureKeyRotationTime", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          Map.entry("systemAuditLogRetentionDays", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          Map.entry("auth.mfa.totpAllowedDriftSteps", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          Map.entry("auth.mfa.lockoutMinutes", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          Map.entry("auth.mfa.stepUpWindowMinutes", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          Map.entry("stricttransportsecuritymaxage", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          // long: -1 (unlimited) or greater
+          Map.entry(
+              "psxServerCacheSettings.maxMemory",
+              NumericRule.min(-1, "must be -1 (unlimited) or greater")),
+          Map.entry(
+              "psxServerCacheSettings.maxDiskSpace",
+              NumericRule.min(-1, "must be -1 (unlimited) or greater")),
+          // long: -1 (unlimited) or a positive number (0 rejected)
+          Map.entry(
+              "psxServerCacheSettings.maxPageSize",
+              NumericRule.minExcluding(-1, 0, "must be -1 (unlimited) or a positive number")),
+          Map.entry(
+              "psxServerCacheSettings.agingTime",
+              NumericRule.minExcluding(-1, 0, "must be -1 (unlimited) or a positive number")));
+
   private static String validateInteger(String key, String value) {
     if (value.isEmpty()) {
       throw invalid(key, "must be an integer value");
@@ -791,64 +1010,7 @@ final class ConfigurationCatalog {
     if (parsed < Integer.MIN_VALUE || parsed > Integer.MAX_VALUE) {
       throw invalid(key, "integer value out of range");
     }
-    switch (key) {
-      case "bindPort", "proxyPort", "auth.mail.port" -> {
-        if (parsed < 1 || parsed > 65535) {
-          throw invalid(key, "must be a port number between 1 and 65535");
-        }
-      }
-      case "requestQueueDepthMax", "maxSearchResult", "catalogPageMax", "importPageMax",
-          "MAX_SUMMARY_CACHE_SIZE" -> {
-        if (parsed < -1) {
-          throw invalid(key, "must be -1 or greater");
-        }
-      }
-      case "defaultActiveAssemblyMode" -> {
-        if (parsed < 0 || parsed > 1) {
-          throw invalid(key, "must be 0 (icons and borders) or 1 (no icons and borders)");
-        }
-      }
-      case "requestTimeMax", "consoleColumns", "fileCopyBufferSize", "imageThumbnailWidth",
-          "auth.password.minLength",
-          "maxIndexWriterRamBeforeFlush", "auth.mail.connectTimeoutMs",
-          "auth.mail.socketTimeoutMs", "auth.mfa.maxFailedAttempts",
-          "auth.mfa.challengeTtlMinutes", "auth.token.adminBreakGlassTtlMinutes",
-          "auth.token.emailVerifyTtlMinutes", "auth.token.passwordResetTtlMinutes",
-          "auth.rateLimit.emailVerifyResendPerUserPerHour",
-          "auth.rateLimit.forgotUsernamePerEmailPerHour",
-          "auth.rateLimit.forgotUsernamePerIpPerHour", "auth.rateLimit.mfaVerifyPerIpPerMinute",
-          "auth.rateLimit.mfaVerifyPerUserPerMinute", "auth.rateLimit.passwordResetPerAccountPerHour",
-          "auth.rateLimit.passwordResetPerIpPerHour" -> {
-        if (parsed < 1) {
-          throw invalid(key, "must be at least 1");
-        }
-      }
-      case "auth.mfa.rememberDeviceDays" -> {
-        if (parsed < 0 || parsed > 90) {
-          throw invalid(key, "must be 0 (disabled) to 90 days");
-        }
-      }
-      case "responseCloseDelay" -> {
-        if (parsed < 10) {
-          throw invalid(key, "must be at least 10");
-        }
-      }
-      case "userThreadMin", "userThreadMax", "userThreadTimeout", "userSessionTimeout",
-          "importTimeOut", "clientSessionWarning", "maxUsersAllowed", "secureKeyRotationTime",
-          "systemAuditLogRetentionDays", "auth.mfa.totpAllowedDriftSteps",
-          "auth.mfa.lockoutMinutes", "auth.mfa.stepUpWindowMinutes",
-          "stricttransportsecuritymaxage" -> {
-        if (parsed < 0) {
-          throw invalid(key, "must be 0 or greater");
-        }
-      }
-      default -> {
-        // Generic integer keys: any in-range integer is accepted.
-      }
-    }
-    if ("auth.password.minLength".equals(key) && parsed > 128) {
-      throw invalid(key, "must be at most 128");
-    }
+    rejectNumericRuleViolation(key, parsed);
     return Long.toString(parsed);
   }
 
@@ -862,22 +1024,19 @@ final class ConfigurationCatalog {
     } catch (NumberFormatException e) {
       throw invalid(key, "must be an integer value");
     }
-    switch (key) {
-      case "psxServerCacheSettings.maxMemory", "psxServerCacheSettings.maxDiskSpace" -> {
-        if (parsed < -1) {
-          throw invalid(key, "must be -1 (unlimited) or greater");
-        }
-      }
-      case "psxServerCacheSettings.maxPageSize", "psxServerCacheSettings.agingTime" -> {
-        if (parsed == 0 || parsed < -1) {
-          throw invalid(key, "must be -1 (unlimited) or a positive number");
-        }
-      }
-      default -> {
-        // Generic long keys: any in-range long is accepted.
-      }
-    }
+    rejectNumericRuleViolation(key, parsed);
     return Long.toString(parsed);
+  }
+
+  private static void rejectNumericRuleViolation(String key, long parsed) {
+    NumericRule rule = NUMERIC_RULES.get(key);
+    if (rule == null) {
+      return;
+    }
+    String message = rule.violation(parsed);
+    if (message != null) {
+      throw invalid(key, message);
+    }
   }
 
   /** Cache byte-limit keys that share the "cannot both be 0" constraint in PSServerCacheSettings. */
@@ -1188,6 +1347,12 @@ final class ConfigurationCatalog {
               "must be useMaximumAccess, useMinimumAccess, mergeMaximumAccess, or mergeMinimumAccess",
               false,
               false));
+
+  /** Exact-case rule when the key has one, otherwise the case-insensitive rule, else null. */
+  private static EnumRule enumRule(String key) {
+    EnumRule exact = EXACT_ENUM_RULES.get(key);
+    return exact != null ? exact : ENUM_RULES.get(key);
+  }
 
   private static void validateEnum(String key, String value) {
     EnumRule exact = EXACT_ENUM_RULES.get(key);

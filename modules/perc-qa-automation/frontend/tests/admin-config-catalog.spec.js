@@ -670,10 +670,18 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       timeout: 20_000,
     });
 
-    const initial = await page.getByTestId("config-edit-input").inputValue();
+    const editInput = page.getByTestId("config-edit-input");
+    // #9397: responseCloseDelay is a bounded integer key -> numeric input + range hint.
+    await expect(editInput).toHaveAttribute("type", "number");
+    await expect(editInput).toHaveAttribute("min", "10");
+    await expect(page.getByTestId("config-constraint-hint")).toContainText(
+      "Minimum: 10",
+    );
+
+    const initial = await editInput.inputValue();
     const edited = initial === "25" ? "30" : "25";
 
-    await page.getByTestId("config-edit-input").fill(edited);
+    await editInput.fill(edited);
     await page.getByTestId("config-save-button").click();
     await expect(page.getByTestId("config-edit-success")).toBeVisible({
       timeout: 20_000,
@@ -691,15 +699,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       ),
     });
 
-    // Invalid typed value: server 400 surfaces inline; the stored value is unchanged.
-    await page.getByTestId("config-edit-input").fill("not-a-number");
+    // Invalid typed value: the server-advertised minimum is enforced client-side inline
+    // (no request sent); the stored value is unchanged.
+    await editInput.fill("5");
     await page.getByTestId("config-save-button").click();
     await expect(page.getByTestId("config-edit-error")).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page.getByTestId("config-edit-error")).toContainText(
-      "responseCloseDelay",
-    );
+    await expect(page.getByTestId("config-edit-error")).toContainText("10");
     await expect(page.getByTestId("config-detail-current")).toContainText(edited);
 
     // Rollback restores the backup taken before the successful save.
@@ -710,6 +717,169 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(page.getByTestId("config-edit-input")).toHaveValue(initial, {
       timeout: 20_000,
     });
+  });
+
+  test("Admin sees schema-driven enum selects and bounded number editors with constraint metadata (#9397)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Enum key: server allowedValues drive a <select> (closed vocabulary, no empty option).
+    await page.getByTestId("config-search-input").fill("logTo");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-logTo")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-inspect-logTo").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({
+      timeout: 20_000,
+    });
+    const logToEditor = page.getByTestId("config-edit-input");
+    await expect(logToEditor).toHaveJSProperty("tagName", "SELECT");
+    const logToOptions = await logToEditor
+      .locator("option")
+      .evaluateAll((opts) => opts.map((o) => o.value));
+    expect(logToOptions).toEqual(["DBMS", "FILE"]);
+
+    // Enum key that allows empty: <select> carries the localized unset option.
+    await page.getByTestId("config-detail-close").click();
+    await page.getByTestId("config-search-input").fill("proxyProtocol");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-proxyProtocol")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-inspect-proxyProtocol").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({
+      timeout: 20_000,
+    });
+    const proxyEditor = page.getByTestId("config-edit-input");
+    await expect(proxyEditor).toHaveJSProperty("tagName", "SELECT");
+    const proxyOptions = await proxyEditor.locator("option").evaluateAll((opts) =>
+      opts.map((o) => ({ value: o.value, label: o.textContent })),
+    );
+    expect(proxyOptions.map((o) => o.value)).toEqual(["", "http", "https"]);
+    expect(proxyOptions[0].label).toBe("Not set");
+
+    // Bounded numeric key: type=number with min/max and inline range hint.
+    await page.getByTestId("config-detail-close").click();
+    await page.getByTestId("config-search-input").fill("bindPort");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-bindPort")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-inspect-bindPort").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({
+      timeout: 20_000,
+    });
+    const bindPortEditor = page.getByTestId("config-edit-input");
+    await expect(bindPortEditor).toHaveAttribute("type", "number");
+    await expect(bindPortEditor).toHaveAttribute("min", "1");
+    await expect(bindPortEditor).toHaveAttribute("max", "65535");
+    await expect(page.getByTestId("config-constraint-hint")).toContainText(
+      "Allowed range: 1 to 65535",
+    );
+    const originalPort = await bindPortEditor.inputValue();
+
+    // Client-side validation blocks out-of-range edits before any request; stored value stays.
+    await bindPortEditor.fill("70000");
+    await page.getByTestId("config-save-button").click();
+    await expect(page.getByTestId("config-edit-error")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-edit-error")).toContainText(
+      "at most 65535",
+    );
+    await expect(page.getByTestId("config-detail-current")).toContainText(
+      originalPort,
+    );
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9397-schema-editors.png",
+      ),
+    });
+
+    // Live API metadata matches the authoritative server validation rules; the server still
+    // rejects rules not expressible as min/max (excluded 0 on maxPageSize) with 400.
+    const live = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) ||
+        meta("_csrf") ||
+        "";
+      const headers = { Accept: "application/json" };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const read = async (key) => {
+        const res = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/${encodeURIComponent(key)}`,
+          { headers },
+        );
+        const body = await res.json();
+        return body.ConfigurationCatalogEntry || body;
+      };
+      const bindPort = await read("bindPort");
+      const logTo = await read("logTo");
+      const proxyProtocol = await read("proxyProtocol");
+      const maxPageSize = await read("psxServerCacheSettings.maxPageSize");
+      const putRes = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/${encodeURIComponent(
+          "psxServerCacheSettings.maxPageSize",
+        )}`,
+        {
+          method: "PUT",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ ConfigurationValueUpdate: { value: "0" } }),
+        },
+      );
+      return {
+        bindPort: {
+          minValue: bindPort.minValue,
+          maxValue: bindPort.maxValue,
+          allowEmpty: bindPort.allowEmpty,
+          hasAllowedValues: "allowedValues" in bindPort,
+        },
+        logTo: {
+          allowedValues: logTo.allowedValues,
+          allowEmpty: logTo.allowEmpty,
+        },
+        proxyProtocol: {
+          allowedValues: proxyProtocol.allowedValues,
+          allowEmpty: proxyProtocol.allowEmpty,
+        },
+        maxPageSizeMin: maxPageSize.minValue,
+        maxPageSizeMax: maxPageSize.maxValue,
+        zeroRejectedStatus: putRes.status,
+        zeroRejectedBody: await putRes.text(),
+      };
+    }, BASE_URL);
+
+    expect(live.bindPort).toEqual({
+      minValue: 1,
+      maxValue: 65535,
+      allowEmpty: false,
+      hasAllowedValues: false,
+    });
+    expect(live.logTo).toEqual({
+      allowedValues: ["DBMS", "FILE"],
+      allowEmpty: false,
+    });
+    expect(live.proxyProtocol).toEqual({
+      allowedValues: ["http", "https"],
+      allowEmpty: true,
+    });
+    expect(live.maxPageSizeMin).toBe(-1);
+    expect(live.maxPageSizeMax).toBeUndefined();
+    expect(live.zeroRejectedStatus).toBe(400);
+    expect(live.zeroRejectedBody).toContain("maxPageSize");
+    assertQuietConsole(consoleErrors);
   });
 
   test("Admin sees the new live allowedOrigins key with an Admin visibility badge (#9067)", async ({

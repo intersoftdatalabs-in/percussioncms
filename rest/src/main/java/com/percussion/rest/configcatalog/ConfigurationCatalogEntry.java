@@ -20,6 +20,7 @@ package com.percussion.rest.configcatalog;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import java.util.List;
 
 /**
  * One typed entry in the centralized configuration catalog (#9029 Slice 1, Server/JVM domain:
@@ -43,6 +44,10 @@ public class ConfigurationCatalogEntry {
   private String category;
   private String sourceFile;
   private String dataType;
+  private List<String> allowedValues;
+  private Boolean allowEmpty;
+  private Long minValue;
+  private Long maxValue;
   private String defaultValue;
   private String currentValue;
   private Boolean secret;
@@ -104,6 +109,72 @@ public class ConfigurationCatalogEntry {
 
   public void setDataType(String dataType) {
     this.dataType = dataType;
+  }
+
+  /**
+   * Accepted values when the key is constrained to a closed vocabulary (#9397): enum keys and
+   * vocabulary-restricted booleans ({@code yes}/{@code no}, {@code true}/{@code false}, {@code
+   * y}/{@code n}). {@code null} for free-form keys, unbounded numerics, and generic booleans.
+   */
+  @Schema(
+      description =
+          "Accepted values for enum and vocabulary-restricted boolean keys; absent for"
+              + " free-form values")
+  public List<String> getAllowedValues() {
+    return allowedValues;
+  }
+
+  public void setAllowedValues(List<String> allowedValues) {
+    this.allowedValues = allowedValues;
+  }
+
+  /**
+   * True when the server validation rules accept an empty (unset) value for this key (#9397);
+   * false when empty is rejected. Mirrors the authoritative validation rules — never a
+   * client-only guess.
+   */
+  @Schema(
+      description =
+          "True when server validation accepts an empty (unset) value for this key; false when"
+              + " empty is rejected")
+  public Boolean getAllowEmpty() {
+    return allowEmpty;
+  }
+
+  public void setAllowEmpty(Boolean allowEmpty) {
+    this.allowEmpty = allowEmpty;
+  }
+
+  /**
+   * Inclusive lower bound for bounded numeric keys ({@code integer}/{@code long}, #9397);
+   * {@code null} when the key is not a bounded numeric key.
+   */
+  @Schema(
+      description =
+          "Inclusive lower bound for bounded integer/long keys; absent when unbounded or"
+              + " non-numeric")
+  public Long getMinValue() {
+    return minValue;
+  }
+
+  public void setMinValue(Long minValue) {
+    this.minValue = minValue;
+  }
+
+  /**
+   * Inclusive upper bound for bounded numeric keys ({@code integer}/{@code long}, #9397);
+   * {@code null} when the key has no upper bound or is not numeric.
+   */
+  @Schema(
+      description =
+          "Inclusive upper bound for bounded integer/long keys; absent when unbounded or"
+              + " non-numeric")
+  public Long getMaxValue() {
+    return maxValue;
+  }
+
+  public void setMaxValue(Long maxValue) {
+    this.maxValue = maxValue;
   }
 
   @Schema(description = "Catalog default; masked (********) for secret entries with a default")

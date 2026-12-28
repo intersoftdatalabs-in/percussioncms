@@ -269,15 +269,115 @@ function booleanOptions(entry: ConfigurationCatalogEntry): string[] {
   return basis === "yes" || basis === "no" ? ["yes", "no"] : ["true", "false"];
 }
 
-/** Initial editor value: secrets start blank (keep stored); booleans normalize to their vocab. */
+/**
+ * True when the entry renders a schema-driven `<select>` (#9397): a closed vocabulary
+ * (`allowedValues`) or any boolean key (legacy fallback when the server omits `allowedValues`).
+ * Secrets always render the write-only password/text editor instead.
+ */
+function isSelectEntry(entry: ConfigurationCatalogEntry): boolean {
+  if (entry.secret) {
+    return false;
+  }
+  return (
+    Boolean(entry.allowedValues && entry.allowedValues.length > 0) ||
+    entry.dataType === "boolean"
+  );
+}
+
+/**
+ * Options for a schema-driven select (#9397): server-supplied `allowedValues` when present
+ * (enums and vocabulary-restricted booleans), otherwise the boolean vocabulary inferred from the
+ * current/default value for payloads from older servers.
+ */
+function selectOptions(entry: ConfigurationCatalogEntry): string[] {
+  if (entry.allowedValues && entry.allowedValues.length > 0) {
+    return entry.allowedValues;
+  }
+  return booleanOptions(entry);
+}
+
+/** True when the entry is a bounded numeric key rendered as `<input type="number">` (#9397). */
+function isBoundedNumeric(entry: ConfigurationCatalogEntry): boolean {
+  const numeric = entry.dataType === "integer" || entry.dataType === "long";
+  return numeric && !entry.secret && (entry.minValue != null || entry.maxValue != null);
+}
+
+/** Localized inline constraint hint for a bounded numeric key (#9397); null when unconstrained. */
+function constraintHint(entry: ConfigurationCatalogEntry): string | null {
+  if (!isBoundedNumeric(entry)) {
+    return null;
+  }
+  const hasMin = entry.minValue != null;
+  const hasMax = entry.maxValue != null;
+  if (hasMin && hasMax) {
+    return message(ADMIN_MSG.CONFIG_CONSTRAINT_RANGE, [
+      String(entry.minValue),
+      String(entry.maxValue),
+    ]);
+  }
+  if (hasMin) {
+    return message(ADMIN_MSG.CONFIG_CONSTRAINT_MIN, [String(entry.minValue)]);
+  }
+  if (hasMax) {
+    return message(ADMIN_MSG.CONFIG_CONSTRAINT_MAX, [String(entry.maxValue)]);
+  }
+  return null;
+}
+
+/**
+ * Client-side validation mirroring the server numeric bounds metadata (#9397): rejects a blank
+ * value when the server does not allow empty, non-integers, and out-of-range bounds before any
+ * request is sent. Uses BigInt so long bounds are compared exactly. Returns the localized inline
+ * error, or null when the value satisfies the advertised constraints. Server validation remains
+ * authoritative for rules not expressible as min/max (e.g. excluded 0, cross-key conflicts).
+ */
+function numericConstraintError(
+  entry: ConfigurationCatalogEntry,
+  rawValue: string,
+): string | null {
+  if (!isBoundedNumeric(entry)) {
+    return null;
+  }
+  const trimmed = rawValue.trim();
+  if (trimmed === "") {
+    return entry.allowEmpty === true
+      ? null
+      : message(ADMIN_MSG.CONFIG_VALIDATION_WHOLE_NUMBER);
+  }
+  if (!/^-?\d+$/.test(trimmed)) {
+    return message(ADMIN_MSG.CONFIG_VALIDATION_WHOLE_NUMBER);
+  }
+  let value: bigint;
+  try {
+    value = BigInt(trimmed);
+  } catch {
+    return message(ADMIN_MSG.CONFIG_VALIDATION_WHOLE_NUMBER);
+  }
+  if (entry.minValue != null && value < BigInt(entry.minValue)) {
+    return message(ADMIN_MSG.CONFIG_CONSTRAINT_MIN_ERROR, [String(entry.minValue)]);
+  }
+  if (entry.maxValue != null && value > BigInt(entry.maxValue)) {
+    return message(ADMIN_MSG.CONFIG_CONSTRAINT_MAX_ERROR, [String(entry.maxValue)]);
+  }
+  return null;
+}
+
+/** Initial editor value: secrets start blank (keep stored); selects normalize to their vocab. */
 function initialEditValue(entry: ConfigurationCatalogEntry): string {
   if (entry.secret) {
     return "";
   }
   const raw = entry.currentValue ?? entry.defaultValue ?? "";
-  if (entry.dataType === "boolean") {
-    const options = booleanOptions(entry);
-    return options.includes(raw.toLowerCase()) ? raw.toLowerCase() : options[0];
+  if (isSelectEntry(entry)) {
+    const options = selectOptions(entry);
+    if (options.includes(raw)) {
+      return raw;
+    }
+    const match = options.find((option) => option.toLowerCase() === raw.toLowerCase());
+    if (match) {
+      return match;
+    }
+    return entry.allowEmpty === true ? "" : (options[0] ?? "");
   }
   return raw;
 }
@@ -692,9 +792,16 @@ export const ConfigurationCatalogSection: React.FC = () => {
       }
       const inspectedKey = selected.key;
       const gen = inspectionGen.current;
-      setSaving(true);
       setEditError(null);
       setEditSuccess(null);
+      // #9397: enforce the advertised numeric bounds client-side before any request; the
+      // server keeps validating everything (including rules not expressible as min/max).
+      const constraintError = numericConstraintError(selected, editValue);
+      if (constraintError) {
+        setEditError(constraintError);
+        return;
+      }
+      setSaving(true);
       try {
         const updated = await updateConfigurationCatalogEntry(inspectedKey, editValue);
         // #9172: catalog row always updates; detail/editor/history only when
@@ -2006,6 +2113,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
             </p>
           )}
           <form
+            noValidate
             onSubmit={(e) => void saveEdit(e)}
             style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "end", marginTop: 8 }}
           >
@@ -2013,7 +2121,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
               <label htmlFor="perc-config-edit-value" style={{ display: "block", fontSize: 12 }}>
                 {message(ADMIN_MSG.CONFIG_EDIT_VALUE_LABEL)}
               </label>
-              {selected.dataType === "boolean" && !selected.secret ? (
+              {isSelectEntry(selected) ? (
                 <select
                   id="perc-config-edit-value"
                   data-testid="config-edit-input"
@@ -2022,33 +2130,55 @@ export const ConfigurationCatalogSection: React.FC = () => {
                   onChange={(e) => setEditValue(e.target.value)}
                   disabled={selected.readOnly}
                 >
-                  {booleanOptions(selected).map((option) => (
+                  {selected.allowEmpty === true && (
+                    <option value="">{message(ADMIN_MSG.CONFIG_NOT_SET)}</option>
+                  )}
+                  {selectOptions(selected).map((option) => (
                     <option key={option} value={option}>
                       {option}
                     </option>
                   ))}
                 </select>
               ) : (
-                <input
-                  id="perc-config-edit-value"
-                  data-testid="config-edit-input"
-                  style={{ ...inputStyle, minWidth: 260 }}
-                  type={selected.secret ? "password" : "text"}
-                  inputMode={selected.dataType === "integer" || selected.dataType === "long" ? "numeric" : undefined}
-                  value={editValue}
-                  onChange={(e) => setEditValue(e.target.value)}
-                  placeholder={
-                    selected.secret
-                      ? message(
-                          selected.secretConfigured
-                            ? ADMIN_MSG.CONFIG_SECRET_CONFIGURED
-                            : ADMIN_MSG.CONFIG_SECRET_NOT_CONFIGURED,
-                        )
-                      : undefined
-                  }
-                  autoComplete="off"
-                  disabled={selected.readOnly}
-                />
+                <>
+                  <input
+                    id="perc-config-edit-value"
+                    data-testid="config-edit-input"
+                    style={{ ...inputStyle, minWidth: 260 }}
+                    type={
+                      selected.secret ? "password" : isBoundedNumeric(selected) ? "number" : "text"
+                    }
+                    min={isBoundedNumeric(selected) ? selected.minValue : undefined}
+                    max={isBoundedNumeric(selected) ? selected.maxValue : undefined}
+                    step={isBoundedNumeric(selected) ? 1 : undefined}
+                    inputMode={
+                      selected.dataType === "integer" || selected.dataType === "long"
+                        ? "numeric"
+                        : undefined
+                    }
+                    value={editValue}
+                    onChange={(e) => setEditValue(e.target.value)}
+                    placeholder={
+                      selected.secret
+                        ? message(
+                            selected.secretConfigured
+                              ? ADMIN_MSG.CONFIG_SECRET_CONFIGURED
+                              : ADMIN_MSG.CONFIG_SECRET_NOT_CONFIGURED,
+                          )
+                        : undefined
+                    }
+                    autoComplete="off"
+                    disabled={selected.readOnly}
+                  />
+                  {constraintHint(selected) && (
+                    <div
+                      data-testid="config-constraint-hint"
+                      style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}
+                    >
+                      {constraintHint(selected)}
+                    </div>
+                  )}
+                </>
               )}
               {selected.secret && !selected.readOnly && (
                 <div

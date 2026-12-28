@@ -26,6 +26,20 @@ export type ConfigurationCatalogEntry = {
   category?: string;
   sourceFile?: string;
   dataType?: string;
+  /**
+   * Accepted values when the key is constrained to a closed vocabulary (#9397): enum keys and
+   * vocabulary-restricted booleans. Absent for free-form keys and generic booleans.
+   */
+  allowedValues?: string[];
+  /**
+   * True when server validation accepts an empty (unset) value for this key (#9397); absent or
+   * false when empty is rejected. Mirrors the authoritative server validation rules.
+   */
+  allowEmpty?: boolean;
+  /** Inclusive lower bound for bounded integer/long keys (#9397); absent when unbounded. */
+  minValue?: number;
+  /** Inclusive upper bound for bounded integer/long keys (#9397); absent when unbounded. */
+  maxValue?: number;
   defaultValue?: string;
   currentValue?: string;
   secret?: boolean;
@@ -246,6 +260,15 @@ function boolField(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
 
+/** Closed-vocabulary values (#9397); ignores non-string junk and drops empty lists. */
+function allowedValuesField(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const values = value.filter((item): item is string => typeof item === "string");
+  return values.length > 0 ? values : undefined;
+}
+
 /**
  * Defense-in-depth client masking: a secret entry must never render a raw value, even if a
  * server bug or stale proxy returned one. Any present secret value becomes the mask.
@@ -276,6 +299,10 @@ export function asConfigurationCatalogEntry(
     category: textField(body.category),
     sourceFile: textField(body.sourceFile),
     dataType: textField(body.dataType),
+    allowedValues: allowedValuesField(body.allowedValues),
+    allowEmpty: boolField(body.allowEmpty),
+    minValue: numberField(body.minValue),
+    maxValue: numberField(body.maxValue),
     defaultValue: maskIfSecret(textField(body.defaultValue), secret),
     currentValue: maskIfSecret(textField(body.currentValue), secret),
     secret,
