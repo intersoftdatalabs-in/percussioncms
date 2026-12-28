@@ -1087,6 +1087,82 @@ class SsoOidcLoginServiceTest {
   }
 
   @Test
+  void userInfoEmailDoesNotInheritUnboundIdTokenVerification() throws Exception {
+    // Codex P1 regression (#9274), mirror direction: the ID token asserts email_verified=true
+    // but NO email; UserInfo supplies an explicitly unverified email. Filling that address must
+    // not pair it with the ID token's unbound true flag — sign-in falls through to sub.
+    directory.roles.put("victim@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    directory.roles.put("sub-123", new LinkedHashSet<>(List.of("Editor")));
+    SsoIdpConfig body = oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", null);
+    idp.extraClaims.put("email", null);
+    idp.extraClaims.put("email_verified", Boolean.TRUE);
+    idp.extraClaims.put("groups", null);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("email", "victim@example.com");
+    idp.userInfoClaims.put("email_verified", Boolean.FALSE);
+    idp.userInfoClaims.put("groups", List.of("qa-editors"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("sub-123", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(Set.of("Contributor"), directory.roles.get("victim@example.com"));
+    assertEquals(1, idp.userInfoFetches.get());
+  }
+
+  @Test
+  void userInfoEmailMergesWhenUserInfoVerifiesItAndIdTokenFlagIsUnbound() throws Exception {
+    // Same unbound ID-token flag, but UserInfo supplies the pair (address + verified=true):
+    // the address merges consistently and verified-email resolution applies.
+    directory.roles.put("victim@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    SsoIdpConfig body = oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", null);
+    idp.extraClaims.put("email", null);
+    idp.extraClaims.put("email_verified", Boolean.TRUE);
+    idp.extraClaims.put("groups", null);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("email", "victim@example.com");
+    idp.userInfoClaims.put("email_verified", Boolean.TRUE);
+    idp.userInfoClaims.put("groups", List.of("qa-editors"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("victim@example.com", result.userName());
+    assertEquals(List.of("Contributor", "Editor"), result.roles());
+    assertEquals(1, idp.userInfoFetches.get());
+  }
+
+  @Test
+  void userInfoInvalidAccessTokenHeaderDegradesToIdTokenClaims() throws Exception {
+    // Codex P2 regression (#9274): a header-invalid access token must degrade to the ID-token
+    // claims instead of aborting an otherwise valid sign-in during request construction.
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("email", null);
+    idp.accessToken = "bad\ntoken";
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(0, idp.userInfoFetches.get(), "invalid header value must never be sent");
+  }
+
+  @Test
   void stalledDiscoveryBodyReadTimesOut() throws Exception {
     // Regression (#8979 Erlang P2): response headers followed by a stalled body must fail at the
     // body-read deadline instead of pinning the caller thread (short test deadline injected).
@@ -1484,6 +1560,7 @@ class SsoOidcLoginServiceTest {
     volatile boolean crossOriginAuthorizationEndpoint;
     volatile boolean discoveryFails;
     volatile boolean advertiseUserInfoEndpoint;
+    volatile String accessToken = "access-token";
     volatile int userInfoStatus = 200;
     volatile boolean stallUserInfoBody;
     volatile Map<String, Object> userInfoClaims;
@@ -1666,10 +1743,18 @@ class SsoOidcLoginServiceTest {
                 claims.build());
         jwt.sign(new RSASSASigner(signWith));
         String idToken = jwt.serialize();
+        String escapedAccessToken =
+            accessToken
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r");
         respond(
             exchange,
             200,
-            "{\"access_token\":\"access-token\",\"token_type\":\"Bearer\",\"expires_in\":300,"
+            "{\"access_token\":\""
+                + escapedAccessToken
+                + "\",\"token_type\":\"Bearer\",\"expires_in\":300,"
                 + "\"id_token\":\""
                 + idToken
                 + "\"}");
@@ -1681,7 +1766,7 @@ class SsoOidcLoginServiceTest {
     private void handleUserInfo(HttpExchange exchange) throws IOException {
       userInfoFetches.incrementAndGet();
       lastUserInfoAuthorization = exchange.getRequestHeaders().getFirst("Authorization");
-      if (!"Bearer access-token".equals(lastUserInfoAuthorization)) {
+      if (!("Bearer " + accessToken).equals(lastUserInfoAuthorization)) {
         respond(exchange, 401, "{\"error\":\"invalid_token\"}");
         return;
       }

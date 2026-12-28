@@ -756,9 +756,10 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
    * configured/discovered and the verified ID token lacks a claim sign-in needs, fetch UserInfo
    * with the access token, require its {@code sub} to match the ID token exactly, and fill only
    * the missing claims. ID-token values always win and {@link #USERINFO_NEVER_MERGED_CLAIMS} are
-   * never copied, so a UserInfo response can never widen or rebind the verified identity. {@code
-   * email_verified} is bound to the address it verifies: it is imported only when the ID token
-   * asserts no email claim, or when UserInfo asserts the identical address. Every
+   * never copied, so a UserInfo response can never widen or rebind the verified identity. Email
+   * and {@code email_verified} merge as a bound pair: a verification flag is imported only for
+   * the address it verifies, and an address supplied by UserInfo never inherits a verified flag
+   * the ID token asserted without that address. Every
    * failure except a subject mismatch degrades to the ID-token claims alone (with a sanitized
    * warning); a mismatch rejects sign-in closed, because merging another subject's claims would
    * be claim confusion.
@@ -806,15 +807,24 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       throw new PSSsoLoginException(
           ErrorCode.INVALID_TOKEN, "UserInfo subject does not match ID token subject");
     }
-    // email_verified must stay bound to the address it verifies (#9274, Codex P1): when the ID
-    // token already asserts an email, UserInfo's verification flag may fill a missing
-    // email_verified only for that identical address — never for a different UserInfo email,
-    // which would falsely mark the retained (unverified) address as verified.
+    // Email and email_verified must merge as a bound pair (#9274, Codex P1 rounds 1-2): a
+    // verification flag imported from UserInfo may fill a missing email_verified only for the
+    // address it verifies (the retained ID-token address when identical, or the UserInfo address
+    // being filled alongside it); symmetrically, an address filled from UserInfo must never
+    // inherit a verified flag the ID token asserted without any address.
     String effectiveEmailClaim =
         SsoOidcClaimResolution.effectiveEmailClaim(cfg.getEmailClaim());
     boolean retainedEmailPresent = hasUsableClaimValue(claims.getClaims(), effectiveEmailClaim);
     String retainedEmail =
         SsoOidcClaimResolution.claimAsString(claims.getClaims(), effectiveEmailClaim);
+    boolean retainedEmailVerifiedTrue =
+        Boolean.TRUE.equals(claims.getClaims().get("email_verified"));
+    JsonNode userInfoEmailVerifiedNode = userInfo.get("email_verified");
+    boolean userInfoEmailVerifiedTrue =
+        userInfoEmailVerifiedNode != null
+            && userInfoEmailVerifiedNode.isBoolean()
+            && userInfoEmailVerifiedNode.booleanValue();
+    String userInfoEmail = textOrNull(userInfo, effectiveEmailClaim);
     JWTClaimsSet.Builder enriched = new JWTClaimsSet.Builder(claims);
     List<String> filledClaims = new ArrayList<>();
     for (Map.Entry<String, JsonNode> field : userInfo.properties()) {
@@ -822,13 +832,24 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       if (USERINFO_NEVER_MERGED_CLAIMS.contains(name)) {
         continue;
       }
-      if ("email_verified".equals(name) && retainedEmailPresent) {
-        String userInfoEmail = textOrNull(userInfo, effectiveEmailClaim);
-        if (userInfoEmail == null
-            || retainedEmail == null
-            || !retainedEmail.trim().equalsIgnoreCase(userInfoEmail.trim())) {
+      if ("email_verified".equals(name)) {
+        if (retainedEmailPresent) {
+          if (userInfoEmail == null
+              || retainedEmail == null
+              || !retainedEmail.trim().equalsIgnoreCase(userInfoEmail.trim())) {
+            continue;
+          }
+        } else if (userInfoEmail == null) {
+          // A verification flag without its address is unbound; never import it alone.
           continue;
         }
+      }
+      if (effectiveEmailClaim.equals(name)
+          && !retainedEmailPresent
+          && retainedEmailVerifiedTrue
+          && !userInfoEmailVerifiedTrue) {
+        // Filling this address would pair it with the ID token's unbound verified=true.
+        continue;
       }
       if (hasUsableClaimValue(claims.getClaims(), name)) {
         continue;
@@ -857,13 +878,25 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
    */
   private JsonNode fetchUserInfoClaims(SsoIdpConfig cfg, String endpoint, String accessToken) {
     String providerId = StringUtils.trimToNull(cfg.getId());
-    HttpRequest request =
-        HttpRequest.newBuilder(URI.create(endpoint))
-            .timeout(REQUEST_TIMEOUT)
-            .header("Accept", "application/json")
-            .header("Authorization", "Bearer " + accessToken)
-            .GET()
-            .build();
+    HttpRequest request;
+    try {
+      request =
+          HttpRequest.newBuilder(URI.create(endpoint))
+              .timeout(REQUEST_TIMEOUT)
+              .header("Accept", "application/json")
+              .header("Authorization", "Bearer " + accessToken)
+              .GET()
+              .build();
+    } catch (IllegalArgumentException e) {
+      // Header-invalid access token (or URI): degrade like a network failure (Codex P2, #9274)
+      // instead of aborting an otherwise valid ID-token sign-in.
+      log.warn(
+          "SSO OIDC UserInfo fallback unavailable for provider {} at {}:"
+              + " request could not be constructed; continuing with ID token claims only",
+          providerId,
+          SsoLiveIdpProbe.hostLabel(endpoint));
+      return null;
+    }
     HttpResponse<InputStream> response;
     try {
       response = send(request, ErrorCode.TOKEN_EXCHANGE_FAILED);
