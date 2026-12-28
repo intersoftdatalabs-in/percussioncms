@@ -1300,8 +1300,9 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
    * checks: when {@code requiredAcrValues} is configured the token {@code acr} claim must be
    * present and one of them; when {@code maxAge} is configured the token {@code auth_time} must
    * be present and within {@code maxAge} of now. Either failure rejects the sign-in — no
-   * session is created — and is logged without echoing claim values. Unconfigured providers
-   * keep the exact historical validation behavior.
+   * session is created — and is logged without echoing claim values. The {@code auth_time}
+   * comparison is done in seconds so out-of-range or absurd claim values fail closed without
+   * overflowing. Unconfigured providers keep the exact historical validation behavior.
    */
   private static void enforceAuthenticationPolicy(SsoIdpConfig cfg, JWTClaimsSet claims, long now)
       throws PSSsoLoginException {
@@ -1331,9 +1332,12 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
         throw new PSSsoLoginException(
             ErrorCode.INVALID_TOKEN, "ID token is missing auth_time required by max_age");
       }
-      long authTimeMillis = authTimeSeconds * 1000L;
-      if (authTimeMillis - CLOCK_SKEW_MILLIS > now
-          || now - authTimeMillis > maxAge * 1000L + CLOCK_SKEW_MILLIS) {
+      // Compare in whole seconds instead of multiplying the untrusted claim by 1000: an absurd
+      // value (Long.MAX_VALUE, or one that wraps modulo 2^64 on * 1000L) would otherwise
+      // overflow into the acceptance window instead of failing closed (#9387).
+      long authTimeUpperSeconds = Math.floorDiv(now + CLOCK_SKEW_MILLIS, 1000L);
+      long authTimeLowerSeconds = Math.ceilDiv(now - CLOCK_SKEW_MILLIS, 1000L) - maxAge;
+      if (authTimeSeconds > authTimeUpperSeconds || authTimeSeconds < authTimeLowerSeconds) {
         log.warn(
             "SSO OIDC sign-in rejected for provider {}: ID token auth_time exceeds the"
                 + " configured max_age",
