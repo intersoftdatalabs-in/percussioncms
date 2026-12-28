@@ -1251,6 +1251,58 @@ describe("SearchDetailPanel", () => {
     );
   });
 
+  it("treats a stored zero maximumResultSize as omitted so unrelated edits save (#9359)", async () => {
+    getSearchDetail.mockResolvedValue({
+      ...sampleDetail,
+      maximumResultSize: 0,
+    });
+    saveSearch.mockResolvedValue({ ...sampleDetail, label: "Renamed", maximumResultSize: 0 });
+    render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-max-results")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-sr-max-results") as HTMLInputElement).value).toBe("");
+
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-sr-label"), {
+      target: { value: "Renamed" },
+    });
+    const save = screen.getByTestId("developer-sr-lock-save") as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(saveSearch).toHaveBeenCalled();
+    });
+    const [, body] = saveSearch.mock.calls[0];
+    expect(body.label).toBe("Renamed");
+    expect(body).not.toHaveProperty("maximumResultSize");
+  });
+
+  it("clears the external engine when switching to CustomSearch (#9359)", () => {
+    render(<SearchDetailPanel idOrName={null} onBack={() => undefined} />);
+    fireEvent.change(screen.getByTestId("developer-sr-name"), {
+      target: { value: "MySearch" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-create-wizard-next"));
+    const engine = screen.getByTestId("developer-sr-engine") as HTMLSelectElement;
+    const external = screen.getByTestId(
+      "developer-sr-use-external-search",
+    ) as HTMLInputElement;
+    fireEvent.change(engine, { target: { value: "external" } });
+    expect(external.checked).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-sr-type"), {
+      target: { value: "CustomSearch" },
+    });
+    expect(external.checked).toBe(false);
+    expect(engine.value).toBe("");
+    expect(external.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-sr-type"), {
+      target: { value: "StandardSearch" },
+    });
+    expect(external.checked).toBe(false);
+    expect(engine.value).toBe("");
+  });
+
   it("keeps use external search in sync with the FTS engine select (#9359)", () => {
     render(<SearchDetailPanel idOrName={null} onBack={() => undefined} />);
     fireEvent.change(screen.getByTestId("developer-sr-name"), {

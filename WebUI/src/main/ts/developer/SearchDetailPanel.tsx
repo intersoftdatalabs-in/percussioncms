@@ -728,6 +728,9 @@ export function SearchDetailPanel({
             setType(next);
             if (isCustomSearchType(next)) {
               setUseExternalSearch(false);
+              if (searchEngineType === "external") {
+                setSearchEngineType("");
+              }
             }
           }}
         >

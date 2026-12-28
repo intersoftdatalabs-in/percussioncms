@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   SEARCH_DEFAULT_MAX_RESULTS,
   SEARCH_DESIGN_GAPS,
+  SEARCH_MAX_RESULTS_LIMIT,
   SEARCH_PARENT_CATEGORY_DEFAULT,
   SEARCH_PARENT_CATEGORY_VALUES,
   SEARCH_TYPE_CUSTOM,
@@ -607,6 +608,8 @@ describe("search write settings helpers (#9359)", () => {
     expect(SEARCH_DEFAULT_MAX_RESULTS).toBe(100);
     expect(normalizeSearchMaxResults(null)).toBe("");
     expect(normalizeSearchMaxResults(undefined)).toBe("");
+    expect(normalizeSearchMaxResults(0)).toBe("");
+    expect(normalizeSearchMaxResults(" 0 ")).toBe("");
     expect(normalizeSearchMaxResults(50)).toBe("50");
     expect(isValidSearchMaxResultsText("")).toBe(true);
     expect(isValidSearchMaxResultsText("   ")).toBe(true);
@@ -616,6 +619,10 @@ describe("search write settings helpers (#9359)", () => {
     expect(isValidSearchMaxResultsText("-2")).toBe(false);
     expect(isValidSearchMaxResultsText("abc")).toBe(false);
     expect(isValidSearchMaxResultsText("1.5")).toBe(false);
+    expect(SEARCH_MAX_RESULTS_LIMIT).toBe(2_147_483_647);
+    expect(isValidSearchMaxResultsText("2147483647")).toBe(true);
+    expect(isValidSearchMaxResultsText("2147483648")).toBe(false);
+    expect(isValidSearchMaxResultsText("999999999999999999999")).toBe(false);
     expect(parseSearchMaxResultsText("")).toBeUndefined();
     expect(parseSearchMaxResultsText("250")).toBe(250);
     expect(parseSearchMaxResultsText("-1")).toBe(-1);

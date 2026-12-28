@@ -314,22 +314,33 @@ export const SEARCH_UNLIMITED_MAX_RESULTS = -1;
 /** {@code PSSearch.DEFAULT_MAX}: product default when the design max is unset. */
 export const SEARCH_DEFAULT_MAX_RESULTS = 100;
 
-/** Normalize a wire/input maximumResultSize to trimmed text ("" when absent). */
+/** Java {@code int} upper bound for the wire {@code maximumResultSize}. */
+export const SEARCH_MAX_RESULTS_LIMIT = 2_147_483_647;
+
+/**
+ * Normalize a wire/input maximumResultSize to trimmed text ("" when absent).
+ * A stored {@code 0} is the wire "omitted/unset" sentinel (the domain also treats
+ * {@code <= 0} as unset at execute time), so it maps to "" and never blocks an
+ * unrelated save with a client-side validation error.
+ */
 export function normalizeSearchMaxResults(raw: unknown): string {
   if (raw == null) return "";
-  return String(raw).trim();
+  const text = String(raw).trim();
+  return text === "0" ? "" : text;
 }
 
 /**
  * True when the text is blank (omitted) or a legacy-valid maximum result size:
- * {@code -1} (unlimited) or a positive whole number. Zero, -2, and non-numeric
- * text are rejected client-side before save.
+ * {@code -1} (unlimited) or a positive whole number that fits the server's Java
+ * {@code int}. Zero, -2, out-of-range values, and non-numeric text are rejected
+ * client-side before save.
  */
 export function isValidSearchMaxResultsText(raw: string | undefined | null): boolean {
-  const text = normalizeSearchMaxResults(raw);
+  const text = raw == null ? "" : String(raw).trim();
   if (!text) return true;
   if (!/^-?\d+$/.test(text)) return false;
   const value = Number(text);
+  if (!Number.isSafeInteger(value) || value > SEARCH_MAX_RESULTS_LIMIT) return false;
   return value === SEARCH_UNLIMITED_MAX_RESULTS || value >= 1;
 }
 
