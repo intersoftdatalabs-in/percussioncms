@@ -1343,8 +1343,13 @@ public class SitesAdaptor implements ISiteAdaptor {
   /**
    * Apply Developer-catalog writable fields. On create, missing optionals stay unset; on update,
    * a non-null field replaces the stored value (empty string clears description, baseUrl, and
-   * additional head content). Omitted additional head content is left unchanged so a description
-   * or base URL PUT does not wipe it. Markup is stored as text and is not executed here.
+   * the additional/after-body-open/before-body-close head/body content fields). Omitted body
+   * content is left unchanged so a description or base URL PUT does not wipe it. The jQuery
+   * override flags and {@code siteProtocol}/{@code defaultDocument}/{@code defaultFileExtention}
+   * apply on update only when the client actually sent them ({@code *Specified} markers, #9407);
+   * on create an omitted property keeps the DTO default ({@code https} / {@code index.html}),
+   * matching the pre-#9407 create semantics. An explicit blank {@code defaultFileExtention}
+   * clears it. Markup is stored as text and is not executed here.
    */
   static void applyWritableFields(IPSSite target, Site request, boolean create) {
     if (request.getDescription() != null) {
@@ -1355,19 +1360,9 @@ public class SitesAdaptor implements ISiteAdaptor {
     if (request.getBaseUrl() != null) {
       target.setBaseUrl(request.getBaseUrl().trim());
     }
-    if (request.getSiteAdditionalHeadContent() != null) {
-      String head = request.getSiteAdditionalHeadContent().trim();
-      target.setSiteAdditionalHeadContent(head);
-    }
-    if (StringUtils.isNotBlank(request.getSiteProtocol())) {
-      target.setSiteProtocol(request.getSiteProtocol().trim());
-    }
-    if (StringUtils.isNotBlank(request.getDefaultDocument())) {
-      target.setDefaultDocument(request.getDefaultDocument().trim());
-    }
-    if (StringUtils.isNotBlank(request.getDefaultFileExtention())) {
-      target.setDefaultFileExtension(request.getDefaultFileExtention().trim());
-    }
+    applyBodyContentFields(target, request);
+    applyJQueryOverrideFields(target, request, create);
+    applyProtocolAndDocumentFields(target, request, create);
     if (request.getFolderRoot() != null) {
       target.setFolderRoot(normalizeFolderRoot(request.getFolderRoot()));
     }
@@ -1379,6 +1374,54 @@ public class SitesAdaptor implements ISiteAdaptor {
     }
     if (request.isPageBasedSiteSpecified()) {
       target.setPageBased(request.isPageBasedSite());
+    }
+  }
+
+  /** Non-null body-content fields replace the stored markup (trimmed); omitted preserves. */
+  private static void applyBodyContentFields(IPSSite target, Site request) {
+    if (request.getSiteAdditionalHeadContent() != null) {
+      target.setSiteAdditionalHeadContent(request.getSiteAdditionalHeadContent().trim());
+    }
+    if (request.getSiteAfterBodyOpenContent() != null) {
+      target.setSiteAfterBodyOpenContent(request.getSiteAfterBodyOpenContent().trim());
+    }
+    if (request.getSiteBeforeBodyCloseContent() != null) {
+      target.setSiteBeforeBodyCloseContent(request.getSiteBeforeBodyCloseContent().trim());
+    }
+  }
+
+  /** jQuery override flags apply when specified; on create the DTO default (false) applies. */
+  private static void applyJQueryOverrideFields(IPSSite target, Site request, boolean create) {
+    if (request.isOverrideSystemJQuerySpecified() || create) {
+      target.setOverrideSystemJQuery(request.isOverrideSystemJQuery());
+    }
+    if (request.isOverrideSystemJQueryUISpecified() || create) {
+      target.setOverrideSystemJQueryUI(request.isOverrideSystemJQueryUI());
+    }
+  }
+
+  /**
+   * Protocol/default-document/extension apply when specified (validated); on create an omitted
+   * property keeps the DTO default ({@code https} / {@code index.html}), matching the pre-#9407
+   * create semantics, while update omission preserves the stored value.
+   */
+  private static void applyProtocolAndDocumentFields(
+      IPSSite target, Site request, boolean create) {
+    if (request.isSiteProtocolSpecified()) {
+      target.setSiteProtocol(normalizeSiteProtocol(request.getSiteProtocol()));
+    } else if (create) {
+      target.setSiteProtocol(request.getSiteProtocol());
+    }
+    if (request.isDefaultDocumentSpecified()) {
+      target.setDefaultDocument(normalizeDefaultDocument(request.getDefaultDocument()));
+    } else if (create) {
+      target.setDefaultDocument(request.getDefaultDocument());
+    }
+    if (request.isDefaultFileExtentionSpecified()) {
+      target.setDefaultFileExtension(
+          normalizeDefaultFileExtention(request.getDefaultFileExtention()));
+    } else if (create) {
+      target.setDefaultFileExtension(request.getDefaultFileExtention());
     }
   }
 
@@ -1482,6 +1525,76 @@ public class SitesAdaptor implements ISiteAdaptor {
           "canonicalDist must be pages or sections", Response.Status.BAD_REQUEST);
     }
     return value;
+  }
+
+  /**
+   * Site protocol is only {@code http} or {@code https} (the documented canonical-tag values).
+   * Blank and any other value are rejected; the stored value is the lowercase token (#9407).
+   */
+  static String normalizeSiteProtocol(String raw) {
+    if (StringUtils.isBlank(raw)) {
+      throw new WebApplicationException(
+          "siteProtocol must be http or https", Response.Status.BAD_REQUEST);
+    }
+    String value = raw.trim().toLowerCase(Locale.ROOT);
+    if (!"http".equals(value) && !"https".equals(value)) {
+      throw new WebApplicationException(
+          "siteProtocol must be http or https", Response.Status.BAD_REQUEST);
+    }
+    return value;
+  }
+
+  /**
+   * Default document is a single file name such as {@code index.html}. Blank values, path
+   * separators, control characters, and dot-only names are rejected so the stored value can
+   * never turn into a path when canonical/section URLs are rendered (#9407).
+   */
+  static String normalizeDefaultDocument(String raw) {
+    if (StringUtils.isBlank(raw)) {
+      throw new WebApplicationException(
+          "defaultDocument must be a file name such as index.html", Response.Status.BAD_REQUEST);
+    }
+    String value = raw.trim();
+    if (value.length() > 1024
+        || value.indexOf('/') >= 0
+        || value.indexOf('\\') >= 0
+        || ".".equals(value)
+        || "..".equals(value)
+        || value.startsWith(".")
+        || hasControlChar(value)) {
+      throw new WebApplicationException(
+          "defaultDocument must be a file name such as index.html without path separators",
+          Response.Status.BAD_REQUEST);
+    }
+    return value;
+  }
+
+  /**
+   * Default file extension is a single alphanumeric token appended after a dot by consumers
+   * (for example {@code html}). An explicit blank clears it; a leading dot, separators,
+   * whitespace, or any other character is rejected (#9407).
+   */
+  static String normalizeDefaultFileExtention(String raw) {
+    if (raw == null || raw.trim().isEmpty()) {
+      return "";
+    }
+    String value = raw.trim();
+    if (!value.matches("[A-Za-z0-9]+")) {
+      throw new WebApplicationException(
+          "defaultFileExtention must be letters or digits without a leading dot, or blank",
+          Response.Status.BAD_REQUEST);
+    }
+    return value;
+  }
+
+  private static boolean hasControlChar(String value) {
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (c < 0x20 || c == 0x7f) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

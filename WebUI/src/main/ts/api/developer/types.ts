@@ -2092,6 +2092,14 @@ export interface SiteDef {
    * must not insert it into the document.
    */
   siteAdditionalHeadContent?: string;
+  /** Extra markup stored for just after the opening body tag. Text only (#9407). */
+  siteAfterBodyOpenContent?: string;
+  /** Extra markup stored before the closing body tag. Text only (#9407). */
+  siteBeforeBodyCloseContent?: string;
+  /** When true, the site overrides the system jQuery library (#9407). */
+  overrideSystemJQuery?: boolean;
+  /** When true, the site overrides the system jQuery UI library (#9407). */
+  overrideSystemJQueryUI?: boolean;
   /** Canonical URL destination ({@code pages} or {@code sections}). */
   canonicalDist?: string;
   /** When true, canonical URLs replace the rendered location. */

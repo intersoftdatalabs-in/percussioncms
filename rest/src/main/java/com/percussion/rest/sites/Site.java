@@ -57,7 +57,20 @@ public class Site {
   private String defaultFileExtention;
   private boolean isCanonical = true;
   private boolean overrideSystemJQuery = false;
+
+  /**
+   * True only when {@link #setOverrideSystemJQuery(boolean)} ran. The field initializer is {@code
+   * false}, so an omitted JSON property must not be treated as an explicit write (partial site
+   * PUT would otherwise reset the stored flag on every unrelated save, #9407).
+   */
+  private transient boolean overrideSystemJQuerySpecified;
+
   private boolean overrideSystemJQueryUI = false;
+
+  /** True only when {@link #setOverrideSystemJQueryUI(boolean)} ran; see {@link
+   * #overrideSystemJQuerySpecified}. */
+  private transient boolean overrideSystemJQueryUISpecified;
+
   private String siteAdditionalHeadContent;
   private String siteBeforeBodyCloseContent;
   private String siteAfterBodyOpenContent;
@@ -66,9 +79,27 @@ public class Site {
   private String siteProtocol = "https";
 
   /**
+   * True only when {@link #setSiteProtocol(String)} ran. The field initializer is {@code https},
+   * so an omitted JSON property must not be treated as an explicit protocol write (partial site
+   * PUT would otherwise reset the stored protocol to https, #9407).
+   */
+  private transient boolean siteProtocolSpecified;
+
+  /**
    * Determines the site's default document (like "index.html") used when rendering canonical tags.
    */
   private String defaultDocument = "index.html";
+
+  /**
+   * True only when {@link #setDefaultDocument(String)} ran; see {@link #siteProtocolSpecified}.
+   */
+  private transient boolean defaultDocumentSpecified;
+
+  /**
+   * True only when {@link #setDefaultFileExtention(String)} ran. An explicit blank value clears
+   * the stored extension; an omitted property leaves it unchanged (#9407).
+   */
+  private transient boolean defaultFileExtentionSpecified;
 
   private String canonicalDist = "pages";
 
@@ -185,6 +216,14 @@ public class Site {
 
   public void setDefaultFileExtention(String defaultFileExtention) {
     this.defaultFileExtention = defaultFileExtention;
+    this.defaultFileExtentionSpecified = true;
+  }
+
+  /** Whether the client included {@code defaultFileExtention} (setter), not the Java default. */
+  @JsonIgnore
+  @XmlTransient
+  public boolean isDefaultFileExtentionSpecified() {
+    return defaultFileExtentionSpecified;
   }
 
   public boolean isCanonical() {
@@ -201,6 +240,14 @@ public class Site {
 
   public void setOverrideSystemJQuery(boolean overrideSystemJQuery) {
     this.overrideSystemJQuery = overrideSystemJQuery;
+    this.overrideSystemJQuerySpecified = true;
+  }
+
+  /** Whether the client included {@code overrideSystemJQuery} (setter), not the Java default. */
+  @JsonIgnore
+  @XmlTransient
+  public boolean isOverrideSystemJQuerySpecified() {
+    return overrideSystemJQuerySpecified;
   }
 
   public boolean isOverrideSystemJQueryUI() {
@@ -209,6 +256,14 @@ public class Site {
 
   public void setOverrideSystemJQueryUI(boolean overrideSystemJQueryUI) {
     this.overrideSystemJQueryUI = overrideSystemJQueryUI;
+    this.overrideSystemJQueryUISpecified = true;
+  }
+
+  /** Whether the client included {@code overrideSystemJQueryUI} (setter), not the Java default. */
+  @JsonIgnore
+  @XmlTransient
+  public boolean isOverrideSystemJQueryUISpecified() {
+    return overrideSystemJQueryUISpecified;
   }
 
   public String getSiteAdditionalHeadContent() {
@@ -241,6 +296,14 @@ public class Site {
 
   public void setSiteProtocol(String siteProtocol) {
     this.siteProtocol = siteProtocol;
+    this.siteProtocolSpecified = true;
+  }
+
+  /** Whether the client included {@code siteProtocol} (setter), not the Java default. */
+  @JsonIgnore
+  @XmlTransient
+  public boolean isSiteProtocolSpecified() {
+    return siteProtocolSpecified;
   }
 
   public String getDefaultDocument() {
@@ -249,6 +312,14 @@ public class Site {
 
   public void setDefaultDocument(String defaultDocument) {
     this.defaultDocument = defaultDocument;
+    this.defaultDocumentSpecified = true;
+  }
+
+  /** Whether the client included {@code defaultDocument} (setter), not the Java default. */
+  @JsonIgnore
+  @XmlTransient
+  public boolean isDefaultDocumentSpecified() {
+    return defaultDocumentSpecified;
   }
 
   /**

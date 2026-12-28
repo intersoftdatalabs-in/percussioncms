@@ -62,6 +62,50 @@ export function isSiteCreateReady(opts: { name: string }): boolean {
   return isValidSiteName(opts.name);
 }
 
+/**
+ * Site protocol mirrors the SitesAdaptor allow-list (#9407): only {@code http} or
+ * {@code https} (case-insensitive, trimmed).
+ */
+export function isValidSiteProtocol(raw: string): boolean {
+  const value = raw.trim().toLowerCase();
+  return value === "http" || value === "https";
+}
+
+/**
+ * Default document is a single file name such as {@code index.html}: non-blank, no path
+ * separators, no leading dot, no control characters (mirrors the SitesAdaptor rule).
+ */
+export function isValidSiteDefaultDocument(raw: string): boolean {
+  const value = raw.trim();
+  if (
+    !value ||
+    value.length > 1024 ||
+    value.includes("/") ||
+    value.includes("\\") ||
+    value === "." ||
+    value === ".." ||
+    value.startsWith(".")
+  ) {
+    return false;
+  }
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code < 0x20 || code === 0x7f) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Default file extension is blank (clears) or a single alphanumeric token without a
+ * leading dot (mirrors the SitesAdaptor rule).
+ */
+export function isValidSiteDefaultFileExtention(raw: string): boolean {
+  const value = raw.trim();
+  return value === "" || /^[A-Za-z0-9]+$/.test(value);
+}
+
 export type SiteWriteBody = {
   name: string;
   description?: string;
@@ -89,6 +133,14 @@ export type SiteWriteBody = {
    * Empty string clears it. The Publishing shell does not execute this markup.
    */
   siteAdditionalHeadContent?: string;
+  /** Markup stored after the opening body tag. Omit to preserve; empty clears (#9407). */
+  siteAfterBodyOpenContent?: string;
+  /** Markup stored before the closing body tag. Omit to preserve; empty clears (#9407). */
+  siteBeforeBodyCloseContent?: string;
+  /** Site-level jQuery override flag. Omit to preserve the stored flag (#9407). */
+  overrideSystemJQuery?: boolean;
+  /** Site-level jQuery UI override flag. Omit to preserve the stored flag (#9407). */
+  overrideSystemJQueryUI?: boolean;
 };
 
 export const SITE_WIRE_ROOT = "Site";
@@ -284,6 +336,11 @@ const SITE_SIGNAL_KEYS = [
   "description",
   "defaultFileExtention",
   "folderRoot",
+  "siteAdditionalHeadContent",
+  "siteAfterBodyOpenContent",
+  "siteBeforeBodyCloseContent",
+  "overrideSystemJQuery",
+  "overrideSystemJQueryUI",
 ] as const;
 
 const NAME_ONLY_KEYS = new Set(["name", "label", "id"]);
@@ -678,7 +735,7 @@ export async function renameSite(nameOrId: string, newName: string): Promise<Sit
   return unwrapSitePayload(payload);
 }
 
-/** PUT /services/sites/{nameOrId} — Admin. Updates description, base URL, additional head content, optional workflowName, and optional associatedTemplates (present list replaces, empty clears). */
+/** PUT /services/sites/{nameOrId} — Admin. Updates description, base URL, site protocol/default document/extension, HTML injection and jQuery override fields, head/body content, optional workflowName, and optional associatedTemplates (present list replaces, empty clears). Omitted fields preserve stored values (#9407). */
 export async function updateSite(
   nameOrId: string,
   body: SiteWriteBody,

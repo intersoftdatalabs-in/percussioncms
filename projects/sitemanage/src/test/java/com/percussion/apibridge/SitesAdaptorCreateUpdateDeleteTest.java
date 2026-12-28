@@ -306,6 +306,213 @@ class SitesAdaptorCreateUpdateDeleteTest {
   }
 
   @Test
+  void update_omittedInjectionFields_leaveStoredValues() throws PSNotFoundException {
+    PSSite existing = new PSSite();
+    existing.setName("NightlySite");
+    existing.setGUID(new PSGuid(PSTypeEnum.SITE, 42));
+    existing.setSiteProtocol("http");
+    existing.setDefaultDocument("home.html");
+    existing.setDefaultFileExtension("htm");
+    existing.setOverrideSystemJQuery(true);
+    existing.setOverrideSystemJQueryUI(true);
+    existing.setSiteAdditionalHeadContent("<meta name=\"head\">");
+    existing.setSiteAfterBodyOpenContent("<div id=\"after-open\">");
+    existing.setSiteBeforeBodyCloseContent("<script src=\"/foot.js\"></script>");
+    when(siteManager.findSite("NightlySite")).thenReturn(existing);
+    when(siteManager.loadSiteModifiable(existing.getGUID())).thenReturn(existing);
+
+    Site req = body("NightlySite", "new desc", null);
+    Site out = adaptor.updateSite("NightlySite", req);
+
+    assertEquals("http", existing.getSiteProtocol());
+    assertEquals("home.html", existing.getDefaultDocument());
+    assertEquals("htm", existing.getDefaultFileExtension());
+    assertTrue(existing.isOverrideSystemJQuery());
+    assertTrue(existing.isOverrideSystemJQueryUI());
+    assertEquals("<meta name=\"head\">", existing.getSiteAdditionalHeadContent());
+    assertEquals("<div id=\"after-open\">", existing.getSiteAfterBodyOpenContent());
+    assertEquals("<script src=\"/foot.js\"></script>", existing.getSiteBeforeBodyCloseContent());
+    assertEquals("http", out.getSiteProtocol());
+    assertFalse(req.isSiteProtocolSpecified());
+    assertFalse(req.isDefaultDocumentSpecified());
+    assertFalse(req.isDefaultFileExtentionSpecified());
+    assertFalse(req.isOverrideSystemJQuerySpecified());
+    assertFalse(req.isOverrideSystemJQueryUISpecified());
+  }
+
+  @Test
+  void update_injectionFields_persistTrimmedAndNormalized() throws PSNotFoundException {
+    PSSite existing = new PSSite();
+    existing.setName("NightlySite");
+    existing.setGUID(new PSGuid(PSTypeEnum.SITE, 42));
+    existing.setSiteProtocol("https");
+    existing.setDefaultDocument("index.html");
+    existing.setDefaultFileExtension("html");
+    existing.setOverrideSystemJQuery(true);
+    existing.setOverrideSystemJQueryUI(false);
+    existing.setSiteAdditionalHeadContent("old-head");
+    existing.setSiteAfterBodyOpenContent("old-after");
+    existing.setSiteBeforeBodyCloseContent("old-before");
+    when(siteManager.findSite("NightlySite")).thenReturn(existing);
+    when(siteManager.loadSiteModifiable(existing.getGUID())).thenReturn(existing);
+
+    Site req = body("NightlySite", null, null);
+    req.setSiteProtocol(" HTTP ");
+    req.setDefaultDocument(" home.html ");
+    req.setDefaultFileExtention("htm");
+    req.setOverrideSystemJQuery(false);
+    req.setOverrideSystemJQueryUI(true);
+    req.setSiteAdditionalHeadContent("  <meta name=\"new\">  ");
+    req.setSiteAfterBodyOpenContent("  <div id=\"banner\">  ");
+    req.setSiteBeforeBodyCloseContent("  <script src=\"/late.js\"></script>  ");
+    Site out = adaptor.updateSite("NightlySite", req);
+
+    assertEquals("http", existing.getSiteProtocol());
+    assertEquals("home.html", existing.getDefaultDocument());
+    assertEquals("htm", existing.getDefaultFileExtension());
+    assertFalse(existing.isOverrideSystemJQuery());
+    assertTrue(existing.isOverrideSystemJQueryUI());
+    assertEquals("<meta name=\"new\">", existing.getSiteAdditionalHeadContent());
+    assertEquals("<div id=\"banner\">", existing.getSiteAfterBodyOpenContent());
+    assertEquals("<script src=\"/late.js\"></script>", existing.getSiteBeforeBodyCloseContent());
+    assertEquals("http", out.getSiteProtocol());
+    assertEquals("home.html", out.getDefaultDocument());
+    assertEquals("htm", out.getDefaultFileExtention());
+    assertFalse(out.isOverrideSystemJQuery());
+    assertTrue(out.isOverrideSystemJQueryUI());
+    verify(siteManager).saveSite(existing);
+
+    Site clearBody = body("NightlySite", null, null);
+    clearBody.setSiteAfterBodyOpenContent("   ");
+    clearBody.setSiteBeforeBodyCloseContent("");
+    adaptor.updateSite("NightlySite", clearBody);
+    assertEquals("", existing.getSiteAfterBodyOpenContent());
+    assertEquals("", existing.getSiteBeforeBodyCloseContent());
+  }
+
+  @Test
+  void update_invalidProtocolOrDefaultDocument_400() throws PSNotFoundException {
+    PSSite existing = new PSSite();
+    existing.setName("NightlySite");
+    existing.setGUID(new PSGuid(PSTypeEnum.SITE, 42));
+    existing.setSiteProtocol("https");
+    existing.setDefaultDocument("index.html");
+    when(siteManager.findSite("NightlySite")).thenReturn(existing);
+    when(siteManager.loadSiteModifiable(existing.getGUID())).thenReturn(existing);
+
+    Site blankProtocol = body("NightlySite", null, null);
+    blankProtocol.setSiteProtocol("  ");
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> adaptor.updateSite("NightlySite", blankProtocol))
+            .getResponse()
+            .getStatus());
+
+    Site unknownProtocol = body("NightlySite", null, null);
+    unknownProtocol.setSiteProtocol("ftp");
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class, () -> adaptor.updateSite("NightlySite", unknownProtocol))
+            .getResponse()
+            .getStatus());
+
+    Site blankDocument = body("NightlySite", null, null);
+    blankDocument.setDefaultDocument(" ");
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> adaptor.updateSite("NightlySite", blankDocument))
+            .getResponse()
+            .getStatus());
+
+    Site pathDocument = body("NightlySite", null, null);
+    pathDocument.setDefaultDocument("pages/index.html");
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> adaptor.updateSite("NightlySite", pathDocument))
+            .getResponse()
+            .getStatus());
+
+    Site dottedDocument = body("NightlySite", null, null);
+    dottedDocument.setDefaultDocument("..");
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> adaptor.updateSite("NightlySite", dottedDocument))
+            .getResponse()
+            .getStatus());
+
+    assertEquals("https", existing.getSiteProtocol());
+    assertEquals("index.html", existing.getDefaultDocument());
+    verify(siteManager, never()).saveSite(any());
+  }
+
+  @Test
+  void update_defaultFileExtention_blankClearsAndDotted_400() throws PSNotFoundException {
+    PSSite existing = new PSSite();
+    existing.setName("NightlySite");
+    existing.setGUID(new PSGuid(PSTypeEnum.SITE, 42));
+    existing.setDefaultFileExtension("html");
+    when(siteManager.findSite("NightlySite")).thenReturn(existing);
+    when(siteManager.loadSiteModifiable(existing.getGUID())).thenReturn(existing);
+
+    Site dotted = body("NightlySite", null, null);
+    dotted.setDefaultFileExtention(".html");
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> adaptor.updateSite("NightlySite", dotted))
+            .getResponse()
+            .getStatus());
+    assertEquals("html", existing.getDefaultFileExtension());
+    verify(siteManager, never()).saveSite(any());
+
+    Site blank = body("NightlySite", null, null);
+    blank.setDefaultFileExtention("  ");
+    Site out = adaptor.updateSite("NightlySite", blank);
+    assertEquals("", existing.getDefaultFileExtension());
+    assertEquals("", out.getDefaultFileExtention());
+  }
+
+  @Test
+  void create_omittedSettings_applyDtoDefaults() {
+    when(siteManager.findSite("NightlySite")).thenReturn(null);
+    PSSite created = new PSSite();
+    when(siteManager.createSite()).thenReturn(created);
+
+    Site out = adaptor.createSiteFromRequest(body("NightlySite", "Docs", null));
+
+    assertEquals("https", created.getSiteProtocol());
+    assertEquals("index.html", created.getDefaultDocument());
+    assertEquals("https", out.getSiteProtocol());
+    assertEquals("index.html", out.getDefaultDocument());
+    verify(siteManager).saveSite(created);
+  }
+
+  @Test
+  void create_injectionFields_persist() {
+    when(siteManager.findSite("NightlySite")).thenReturn(null);
+    PSSite created = new PSSite();
+    when(siteManager.createSite()).thenReturn(created);
+
+    Site req = body("NightlySite", "Docs", null);
+    req.setSiteProtocol("http");
+    req.setDefaultDocument("start.html");
+    req.setDefaultFileExtention("html");
+    req.setOverrideSystemJQuery(true);
+    req.setSiteAfterBodyOpenContent("<div id=\"open\">");
+    req.setSiteBeforeBodyCloseContent("<div id=\"close\">");
+    Site out = adaptor.createSiteFromRequest(req);
+
+    assertEquals("http", created.getSiteProtocol());
+    assertEquals("start.html", created.getDefaultDocument());
+    assertEquals("html", created.getDefaultFileExtension());
+    assertTrue(created.isOverrideSystemJQuery());
+    assertEquals("<div id=\"open\">", created.getSiteAfterBodyOpenContent());
+    assertEquals("<div id=\"close\">", created.getSiteBeforeBodyCloseContent());
+    assertEquals("http", out.getSiteProtocol());
+    verify(siteManager).saveSite(created);
+  }
+
+  @Test
   void update_folderRoot_persistsNormalizedPath() throws PSNotFoundException {
     PSSite existing = new PSSite();
     existing.setName("NightlySite");

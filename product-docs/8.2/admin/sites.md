@@ -106,10 +106,13 @@ When a site is opened, the detail view uses a Workbench-style multi-tab editor
 with a sticky header, sticky **Edit / Save / Cancel** toolbar with an interactive
 lock-status icon (hover for lock user and time, click for a toast with lock user,
 lock time, and last save) plus **Delete**, and four tabs:
-- **General** — Site metadata, description, base URL, workflow, and design
-  gaps. Click **Edit** to unlock **Description**, **Base URL**, and **Workflow**
-  for editing, **Save** to persist changes and return to read-only, or **Cancel**
-  to discard unsaved edits.
+- **General** — Site metadata, description, base URL, protocol, default
+  document, default file extension, HTML injection and jQuery overrides,
+  workflow, and design gaps. Click **Edit** to unlock **Description**,
+  **Base URL**, **Protocol**, **Default document**, **Default file extension**,
+  the jQuery override checkboxes, the head/body content fields, and
+  **Workflow** for editing, **Save** to persist changes and return to
+  read-only, or **Cancel** to discard unsaved edits.
 - **Source & Nav** — Virtual Site source settings and navigation sections.
 - **Templates** — Templates publishing through this site (name and GUID).
   Click **Edit**, then **Add template** (template name or GUID) or **Remove** a
@@ -146,6 +149,32 @@ Empty state (**No sites returned**) appears only when **every** list source has 
 named Sites. A successful HTTP 200 with Site entries — including `SiteList`, nested
 `Site`/`sites`/`item` wraps, or `SiteSummary` — must populate the table (never a silent
 blank). Load failures show **Could not load sites** rather than the empty state.
+
+### Edit site HTML injection, jQuery, protocol, and default document
+
+On **Developer → Sites**, open a site and click **Edit** on the **General** tab to change
+the site-level publishing settings that were previously read-only or missing:
+
+- **Protocol** (`siteProtocol`) — only `http` or `https` is accepted.
+- **Default document** (`defaultDocument`) — a single file name such as `index.html`;
+  path separators are rejected.
+- **Default file extension** (`defaultFileExtention`) — letters or digits without a
+  leading dot (for example `html`); blank clears the stored extension.
+- **Override system jQuery** and **Override system jQuery UI** — checkboxes that store
+  the site-level overrides instead of the system libraries.
+- **Additional head content** (`siteAdditionalHeadContent`), **After body open content**
+  (`siteAfterBodyOpenContent`), and **Before body close content**
+  (`siteBeforeBodyCloseContent`) — markup stored as text and inserted into published
+  pages at the matching location. Blank clears the stored markup on save; untouched
+  fields keep their stored values.
+
+Invalid protocol, default-document, or extension values are flagged on the field and
+**Save** does not call the server until they are corrected; the REST API
+(`PUT /services/sites/{nameOrId}`) rejects the same values with **400**. The REST write
+is partial: a field that is omitted (including the jQuery override flags, protocol,
+default document, and default file extension) preserves the stored value, so saving a
+description-only change never resets the other settings. **Cancel** restores every field
+to the last saved values.
 
 ### Create a site (two-step wizard)
 

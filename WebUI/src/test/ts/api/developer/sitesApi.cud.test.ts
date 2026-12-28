@@ -20,7 +20,10 @@ import * as client from "../../../../main/ts/api/client";
 import {
   createSite,
   deleteSite,
+  isValidSiteDefaultDocument,
+  isValidSiteDefaultFileExtention,
   isValidSiteName,
+  isValidSiteProtocol,
   updateSite,
   wrapSiteForWire,
 } from "../../../../main/ts/api/developer/sitesApi";
@@ -47,6 +50,25 @@ describe("sitesApi CUD", () => {
     expect(isValidSiteName("NightlySite")).toBe(true);
     expect(isValidSiteName("bad/name")).toBe(false);
     expect(isValidSiteName("")).toBe(false);
+  });
+
+  it("validates protocol, default document, and extension (#9407)", () => {
+    expect(isValidSiteProtocol("https")).toBe(true);
+    expect(isValidSiteProtocol(" HTTP ")).toBe(true);
+    expect(isValidSiteProtocol("ftp")).toBe(false);
+    expect(isValidSiteProtocol("")).toBe(false);
+
+    expect(isValidSiteDefaultDocument("index.html")).toBe(true);
+    expect(isValidSiteDefaultDocument("home")).toBe(true);
+    expect(isValidSiteDefaultDocument("pages/index.html")).toBe(false);
+    expect(isValidSiteDefaultDocument("..\\index.html")).toBe(false);
+    expect(isValidSiteDefaultDocument(".html")).toBe(false);
+    expect(isValidSiteDefaultDocument("  ")).toBe(false);
+
+    expect(isValidSiteDefaultFileExtention("html")).toBe(true);
+    expect(isValidSiteDefaultFileExtention("")).toBe(true);
+    expect(isValidSiteDefaultFileExtention(".html")).toBe(false);
+    expect(isValidSiteDefaultFileExtention("tar.gz")).toBe(false);
   });
 
   it("wraps Site root for Jackson", () => {

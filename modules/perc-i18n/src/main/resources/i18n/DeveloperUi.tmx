@@ -66904,5 +66904,113 @@
       <tuv xml:lang="zh-cn"><seg>使用外部搜索</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>使用外部搜尋</seg></tuv>
     </tu>
+    <tu tuid="perc.ui.developer@Override system jQuery">
+      <tuv xml:lang="en-us"><seg>Override system jQuery</seg></tuv>
+      <tuv xml:lang="ar"><seg>تجاوز jQuery الخاص بالنظام</seg></tuv>
+      <tuv xml:lang="bn"><seg>সিস্টেম jQuery ওভাররাইড করুন</seg></tuv>
+      <tuv xml:lang="es"><seg>Anular jQuery del sistema</seg></tuv>
+      <tuv xml:lang="fr"><seg>Remplacer le jQuery système</seg></tuv>
+      <tuv xml:lang="hi"><seg>सिस्टम jQuery को ओवरराइड करें</seg></tuv>
+      <tuv xml:lang="it"><seg>Sostituisci jQuery di sistema</seg></tuv>
+      <tuv xml:lang="nl"><seg>Systeem-jQuery overschrijven</seg></tuv>
+      <tuv xml:lang="te"><seg>సిస్టమ్ jQueryను అధిగమించండి</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>覆寫系統 jQuery</seg></tuv>
+    <tuv xml:lang="ru"><seg>Переопределить системный jQuery</seg></tuv><tuv xml:lang="he"><seg>החלפת jQuery של המערכת</seg></tuv><tuv xml:lang="uk"><seg>Перевизначити системний jQuery</seg></tuv><tuv xml:lang="lou"><seg>Override system jQuery</seg></tuv><tuv xml:lang="pl"><seg>Nadpisz systemowe jQuery</seg></tuv><tuv xml:lang="tr"><seg>Sistem jQuery'sini geçersiz kıl</seg></tuv><tuv xml:lang="de"><seg>System-jQuery überschreiben</seg></tuv><tuv xml:lang="zh-cn"><seg>覆盖系统 jQuery</seg></tuv><tuv xml:lang="ja-jp"><seg>システム jQuery を上書きする</seg></tuv><tuv xml:lang="nb"><seg>Overstyr system-jQuery</seg></tuv><tuv xml:lang="pt"><seg>Substituir o jQuery do sistema</seg></tuv><tuv xml:lang="sv"><seg>Åsidosätt system-jQuery</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Override system jQuery UI">
+      <tuv xml:lang="en-us"><seg>Override system jQuery UI</seg></tuv>
+      <tuv xml:lang="ar"><seg>تجاوز jQuery UI الخاص بالنظام</seg></tuv>
+      <tuv xml:lang="bn"><seg>সিস্টেম jQuery UI ওভাররাইড করুন</seg></tuv>
+      <tuv xml:lang="es"><seg>Anular jQuery UI del sistema</seg></tuv>
+      <tuv xml:lang="fr"><seg>Remplacer le jQuery UI système</seg></tuv>
+      <tuv xml:lang="hi"><seg>सिस्टम jQuery UI को ओवरराइड करें</seg></tuv>
+      <tuv xml:lang="it"><seg>Sostituisci jQuery UI di sistema</seg></tuv>
+      <tuv xml:lang="nl"><seg>Systeem-jQuery UI overschrijven</seg></tuv>
+      <tuv xml:lang="te"><seg>సిస్టమ్ jQuery UIను అధిగమించండి</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>覆寫系統 jQuery UI</seg></tuv>
+    <tuv xml:lang="ru"><seg>Переопределить системный jQuery UI</seg></tuv><tuv xml:lang="he"><seg>החלפת jQuery UI של המערכת</seg></tuv><tuv xml:lang="uk"><seg>Перевизначити системний jQuery UI</seg></tuv><tuv xml:lang="lou"><seg>Override system jQuery UI</seg></tuv><tuv xml:lang="pl"><seg>Nadpisz systemowe jQuery UI</seg></tuv><tuv xml:lang="tr"><seg>Sistem jQuery UI'sini geçersiz kıl</seg></tuv><tuv xml:lang="de"><seg>System-jQuery-UI überschreiben</seg></tuv><tuv xml:lang="zh-cn"><seg>覆盖系统 jQuery UI</seg></tuv><tuv xml:lang="ja-jp"><seg>システム jQuery UI を上書きする</seg></tuv><tuv xml:lang="nb"><seg>Overstyr system-jQuery UI</seg></tuv><tuv xml:lang="pt"><seg>Substituir o jQuery UI do sistema</seg></tuv><tuv xml:lang="sv"><seg>Åsidosätt system-jQuery UI</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Additional head content">
+      <tuv xml:lang="en-us"><seg>Additional head content</seg></tuv>
+      <tuv xml:lang="ar"><seg>محتوى الرأس الإضافي</seg></tuv>
+      <tuv xml:lang="bn"><seg>অতিরিক্ত হেড কন্টেন্ট</seg></tuv>
+      <tuv xml:lang="es"><seg>contenido de encabezado adicional</seg></tuv>
+      <tuv xml:lang="fr"><seg>contenu d'en-tête supplémentaire</seg></tuv>
+      <tuv xml:lang="hi"><seg>अतिरिक्त हेड सामग्री</seg></tuv>
+      <tuv xml:lang="it"><seg>contenuto dell'intestazione aggiuntivo</seg></tuv>
+      <tuv xml:lang="nl"><seg>Extra head-inhoud</seg></tuv>
+      <tuv xml:lang="te"><seg>అదనపు హెడ్ కంటెంట్</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>額外頭部內容</seg></tuv>
+    <tuv xml:lang="ru"><seg>Дополнительный контент заголовка</seg></tuv><tuv xml:lang="he"><seg>תוכן כותרת נוסף</seg></tuv><tuv xml:lang="uk"><seg>Додатковий контент заголовка</seg></tuv><tuv xml:lang="lou"><seg>Additional head kontni</seg></tuv><tuv xml:lang="pl"><seg>Dodatkowa zawartość nagłówka</seg></tuv><tuv xml:lang="tr"><seg>Ek başlık içeriği</seg></tuv><tuv xml:lang="de"><seg>Zusätzlicher Head-Inhalt</seg></tuv><tuv xml:lang="zh-cn"><seg>额外头部内容</seg></tuv><tuv xml:lang="ja-jp"><seg>追加のヘッド コンテンツ</seg></tuv><tuv xml:lang="nb"><seg>Ytterligere head-innhold</seg></tuv><tuv xml:lang="pt"><seg>Conteúdo adicional do cabeçalho</seg></tuv><tuv xml:lang="sv"><seg>Ytterligare head-innehåll</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@After body open content">
+      <tuv xml:lang="en-us"><seg>After body open content</seg></tuv>
+      <tuv xml:lang="ar"><seg>محتوى بعد وسم فتح الجسم</seg></tuv>
+      <tuv xml:lang="bn"><seg>বডি খোলার পরের সামগ্রী</seg></tuv>
+      <tuv xml:lang="es"><seg>Contenido después de la apertura del body</seg></tuv>
+      <tuv xml:lang="fr"><seg>Contenu après l'ouverture du body</seg></tuv>
+      <tuv xml:lang="hi"><seg>बॉडी खुलने के बाद की सामग्री</seg></tuv>
+      <tuv xml:lang="it"><seg>Contenuto dopo l'apertura del body</seg></tuv>
+      <tuv xml:lang="nl"><seg>Inhoud na body-openingstag</seg></tuv>
+      <tuv xml:lang="te"><seg>body తెరవడం తర్వాతి కంటెంట్</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>body 開始標籤後的內容</seg></tuv>
+    <tuv xml:lang="ru"><seg>Содержимое после открывающего тега body</seg></tuv><tuv xml:lang="he"><seg>תוכן אחרי תג פתיחת ה-body</seg></tuv><tuv xml:lang="uk"><seg>Вміст після тега відкриття body</seg></tuv><tuv xml:lang="lou"><seg>After body open content</seg></tuv><tuv xml:lang="pl"><seg>Zawartość po tagu otwierającym body</seg></tuv><tuv xml:lang="tr"><seg>Body açılış etiketinden sonraki içerik</seg></tuv><tuv xml:lang="de"><seg>Inhalt nach dem öffnenden Body-Tag</seg></tuv><tuv xml:lang="zh-cn"><seg>body 开始标签后的内容</seg></tuv><tuv xml:lang="ja-jp"><seg>body 開始タグの後のコンテンツ</seg></tuv><tuv xml:lang="nb"><seg>Innhold etter body-åpningstagg</seg></tuv><tuv xml:lang="pt"><seg>Conteúdo após a abertura do body</seg></tuv><tuv xml:lang="sv"><seg>Innehåll efter öppnande body-tagg</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Before body close content">
+      <tuv xml:lang="en-us"><seg>Before body close content</seg></tuv>
+      <tuv xml:lang="ar"><seg>محتوى قبل وسم إغلاق الجسم</seg></tuv>
+      <tuv xml:lang="bn"><seg>বডি বন্ধের আগের সামগ্রী</seg></tuv>
+      <tuv xml:lang="es"><seg>Contenido antes del cierre del body</seg></tuv>
+      <tuv xml:lang="fr"><seg>Contenu avant la fermeture du body</seg></tuv>
+      <tuv xml:lang="hi"><seg>बॉडी बंद होने से पहले की सामग्री</seg></tuv>
+      <tuv xml:lang="it"><seg>Contenuto prima della chiusura del body</seg></tuv>
+      <tuv xml:lang="nl"><seg>Inhoud vóór body-sluitingstag</seg></tuv>
+      <tuv xml:lang="te"><seg>body మూసే ముందు కంటెంట్</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>body 結束標籤前的內容</seg></tuv>
+    <tuv xml:lang="ru"><seg>Содержимое перед закрывающим тегом body</seg></tuv><tuv xml:lang="he"><seg>תוכן לפני תג סגירת ה-body</seg></tuv><tuv xml:lang="uk"><seg>Вміст перед тегом закриття body</seg></tuv><tuv xml:lang="lou"><seg>Before body close content</seg></tuv><tuv xml:lang="pl"><seg>Zawartość przed tagiem zamykającym body</seg></tuv><tuv xml:lang="tr"><seg>Body kapanış etiketinden önceki içerik</seg></tuv><tuv xml:lang="de"><seg>Inhalt vor dem schließenden Body-Tag</seg></tuv><tuv xml:lang="zh-cn"><seg>body 结束标签前的内容</seg></tuv><tuv xml:lang="ja-jp"><seg>body 終了タグの前のコンテンツ</seg></tuv><tuv xml:lang="nb"><seg>Innhold før body-lukketagg</seg></tuv><tuv xml:lang="pt"><seg>Conteúdo antes do fechamento do body</seg></tuv><tuv xml:lang="sv"><seg>Innehåll före stängande body-tagg</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Stored as text and inserted into published pages at the matching location. Blank clears the stored markup on save.">
+      <tuv xml:lang="en-us"><seg>Stored as text and inserted into published pages at the matching location. Blank clears the stored markup on save.</seg></tuv>
+      <tuv xml:lang="ar"><seg>يُخزّن كنص ويُدرج في الصفحات المنشورة في الموضع المطابق. يمسح الحقل الفارغ الترميز المحفوظ عند الحفظ.</seg></tuv>
+      <tuv xml:lang="bn"><seg>টেক্সট হিসেবে সংরক্ষিত এবং মিলে যাওয়া অবস্থানে প্রকাশিত পৃষ্ঠায় ঢোকানো হয়। ফাঁকা রাখলে সেভ করার সময় সংরক্ষিত মার্কআপ মুছে যায়।</seg></tuv>
+      <tuv xml:lang="es"><seg>Se almacena como texto y se inserta en las páginas publicadas en la ubicación correspondiente. Dejarlo en blanco borra el marcado almacenado al guardar.</seg></tuv>
+      <tuv xml:lang="fr"><seg>Stocké sous forme de texte et inséré dans les pages publiées à l'emplacement correspondant. Laisser vide efface le balisage stocké lors de l'enregistrement.</seg></tuv>
+      <tuv xml:lang="hi"><seg>टेक्स्ट के रूप में संग्रहीत और प्रकाशित पृष्ठों में मेल खाते स्थान पर डाला जाता है। खाली छोड़ने पर सहेजते समय संग्रहीत मार्कअप साफ़ हो जाता है।</seg></tuv>
+      <tuv xml:lang="it"><seg>Memorizzato come testo e inserito nelle pagine pubblicate nella posizione corrispondente. Lasciarlo vuoto cancella il markup memorizzato al salvataggio.</seg></tuv>
+      <tuv xml:lang="nl"><seg>Wordt als tekst opgeslagen en op de bijbehorende locatie in gepubliceerde pagina's ingevoegd. Leeg laten wist de opgeslagen markup bij opslaan.</seg></tuv>
+      <tuv xml:lang="te"><seg>టెక్స్ట్‌గా నిల్వ చేయబడి ప్రచురించిన పేజీలలో సరిపోయే స్థానంలో చేర్చబడుతుంది. ఖాళీగా వదిలితే సేవ్ చేసినప్పుడు నిల్వ చేసిన మార్కప్ తుడిచిపోతుంది.</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>以文字形式儲存，並插入已發佈頁面中的對應位置。留白會在儲存時清除已儲存的標記。</seg></tuv>
+    <tuv xml:lang="ru"><seg>Сохраняется как текст и вставляется в опубликованные страницы в соответствующем месте. Пустое значение очищает сохранённую разметку при сохранении.</seg></tuv><tuv xml:lang="he"><seg>נשמר כטקסט ומוכנס לדפים המתפרסמים במיקום המתאים. השארתו ריק מנקה את הסימון השמור בעת השמירה.</seg></tuv><tuv xml:lang="uk"><seg>Зберігається як текст і вставляється в опубліковані сторінки у відповідному місці. Порожнє значення очищає збережену розмітку під час збереження.</seg></tuv><tuv xml:lang="lou"><seg>Stored as text and inserted into published pages at the matching location. Blank clears the stored markup on save.</seg></tuv><tuv xml:lang="pl"><seg>Zapisywane jako tekst i wstawiane do opublikowanych stron w odpowiednim miejscu. Pozostawienie pustego pola czyści zapisany markup podczas zapisywania.</seg></tuv><tuv xml:lang="tr"><seg>Metin olarak saklanır ve yayınlanan sayfalara uygun konumda eklenir. Boş bırakmak, kaydederken saklanan işaretlemeyi temizler.</seg></tuv><tuv xml:lang="de"><seg>Wird als Text gespeichert und an der entsprechenden Stelle in veröffentlichte Seiten eingefügt. Leer lassen löscht das gespeicherte Markup beim Speichern.</seg></tuv><tuv xml:lang="zh-cn"><seg>以文本形式存储，并插入到已发布页面中相应的位置。留空将在保存时清除已存储的标记。</seg></tuv><tuv xml:lang="ja-jp"><seg>テキストとして保存され、対応する位置で公開ページに挿入されます。空白のままにすると保存時に保存済みのマークアップが消去されます。</seg></tuv><tuv xml:lang="nb"><seg>Lagres som tekst og settes inn i publiserte sider på tilsvarende sted. Tomt felt sletter lagret markup ved lagring.</seg></tuv><tuv xml:lang="pt"><seg>Armazenado como texto e inserido nas páginas publicadas no local correspondente. Deixar em branco limpa a marcação armazenada ao salvar.</seg></tuv><tuv xml:lang="sv"><seg>Lagras som text och infogas i publicerade sidor på motsvarande plats. Om det lämnas tomt rensas den lagrade markeringen vid spara.</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Protocol must be http or https.">
+      <tuv xml:lang="en-us"><seg>Protocol must be http or https.</seg></tuv>
+      <tuv xml:lang="ar"><seg>يجب أن يكون البروتوكول http أو https.</seg></tuv>
+      <tuv xml:lang="bn"><seg>প্রোটোকল অবশ্যই http বা https হতে হবে।</seg></tuv>
+      <tuv xml:lang="es"><seg>El protocolo debe ser http o https.</seg></tuv>
+      <tuv xml:lang="fr"><seg>Le protocole doit être http ou https.</seg></tuv>
+      <tuv xml:lang="hi"><seg>प्रोटोकॉल http या https होना चाहिए।</seg></tuv>
+      <tuv xml:lang="it"><seg>Il protocollo deve essere http o https.</seg></tuv>
+      <tuv xml:lang="nl"><seg>Het protocol moet http of https zijn.</seg></tuv>
+      <tuv xml:lang="te"><seg>ప్రోటోకాల్ http లేదా https అయి ఉండాలి.</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>通訊協定必須是 http 或 https。</seg></tuv>
+    <tuv xml:lang="ru"><seg>Протокол должен быть http или https.</seg></tuv><tuv xml:lang="he"><seg>הפרוטוקול חייב להיות http או https.</seg></tuv><tuv xml:lang="uk"><seg>Протокол має бути http або https.</seg></tuv><tuv xml:lang="lou"><seg>Protocol must be http or https.</seg></tuv><tuv xml:lang="pl"><seg>Protokół musi być http lub https.</seg></tuv><tuv xml:lang="tr"><seg>Protokol http veya https olmalıdır.</seg></tuv><tuv xml:lang="de"><seg>Das Protokoll muss http oder https sein.</seg></tuv><tuv xml:lang="zh-cn"><seg>协议必须是 http 或 https。</seg></tuv><tuv xml:lang="ja-jp"><seg>プロトコルは http または https である必要があります。</seg></tuv><tuv xml:lang="nb"><seg>Protokollen må være http eller https.</seg></tuv><tuv xml:lang="pt"><seg>O protocolo deve ser http ou https.</seg></tuv><tuv xml:lang="sv"><seg>Protokollet måste vara http eller https.</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Default document must be a file name such as index.html, without path separators.">
+      <tuv xml:lang="en-us"><seg>Default document must be a file name such as index.html, without path separators.</seg></tuv>
+      <tuv xml:lang="ar"><seg>يجب أن يكون المستند الافتراضي اسم ملف مثل index.html دون فواصل مسارات.</seg></tuv>
+      <tuv xml:lang="bn"><seg>ডিফল্ট নথি অবশ্যই index.html-এর মতো ফাইলের নাম হতে হবে, পথ বিভাজক ছাড়া।</seg></tuv>
+      <tuv xml:lang="es"><seg>El documento predeterminado debe ser un nombre de archivo como index.html, sin separadores de ruta.</seg></tuv>
+      <tuv xml:lang="fr"><seg>Le document par défaut doit être un nom de fichier tel que index.html, sans séparateur de chemin.</seg></tuv>
+      <tuv xml:lang="hi"><seg>डिफ़ॉल्ट दस्तावेज़ index.html जैसा फ़ाइल नाम होना चाहिए, बिना पथ विभाजकों के।</seg></tuv>
+      <tuv xml:lang="it"><seg>Il documento predefinito deve essere un nome file come index.html, senza separatori di percorso.</seg></tuv>
+      <tuv xml:lang="nl"><seg>Het standaarddocument moet een bestandsnaam zijn zoals index.html, zonder pad-scheidingstekens.</seg></tuv>
+      <tuv xml:lang="te"><seg>డిఫాల్ట్ పత్రం index.html వంటి ఫైల్ పేరు అయి ఉండాలి, దారి విభజకాలు లేకుండా.</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>預設文件必須是類似 index.html 的檔案名稱，不含路徑分隔符。</seg></tuv>
+    <tuv xml:lang="ru"><seg>Документ по умолчанию должен быть именем файла, например index.html, без разделителей пути.</seg></tuv><tuv xml:lang="he"><seg>מסמך ברירת המחדל חייב להיות שם קובץ כגון index.html, ללא מפרדי נתיבים.</seg></tuv><tuv xml:lang="uk"><seg>Документ за замовчуванням має бути ім'ям файлу, наприклад index.html, без розділювачів шляху.</seg></tuv><tuv xml:lang="lou"><seg>Default document must be a file name such as index.html, without path separators.</seg></tuv><tuv xml:lang="pl"><seg>Dokument domyślny musi być nazwą pliku taką jak index.html, bez separatorów ścieżki.</seg></tuv><tuv xml:lang="tr"><seg>Varsayılan belge, yol ayırıcıları olmadan index.html gibi bir dosya adı olmalıdır.</seg></tuv><tuv xml:lang="de"><seg>Das Standarddokument muss ein Dateiname wie index.html ohne Pfadtrennzeichen sein.</seg></tuv><tuv xml:lang="zh-cn"><seg>默认文档必须是类似 index.html 的文件名，不带路径分隔符。</seg></tuv><tuv xml:lang="ja-jp"><seg>デフォルトドキュメントは index.html のようなファイル名で、パス区切り文字を含まない必要があります。</seg></tuv><tuv xml:lang="nb"><seg>Standarddokumentet må være et filnavn som index.html, uten baneskilletegn.</seg></tuv><tuv xml:lang="pt"><seg>O documento padrão deve ser um nome de arquivo como index.html, sem separadores de caminho.</seg></tuv><tuv xml:lang="sv"><seg>Standarddokumentet måste vara ett filnamn som index.html, utan filsökvägavgränsare.</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Default file extension must be letters or digits without a leading dot, or blank.">
+      <tuv xml:lang="en-us"><seg>Default file extension must be letters or digits without a leading dot, or blank.</seg></tuv>
+      <tuv xml:lang="ar"><seg>يجب أن يكون امتداد الملف الافتراضي أحرفًا أو أرقامًا دون نقطة بادئة، أو فارغًا.</seg></tuv>
+      <tuv xml:lang="bn"><seg>ডিফল্ট ফাইল এক্সটেনশন অবশ্যই অক্ষর বা সংখ্যা হতে হবে, শুরুতে ডট ছাড়া, অথবা ফাঁকা।</seg></tuv>
+      <tuv xml:lang="es"><seg>La extensión de archivo predeterminada debe ser letras o dígitos sin un punto inicial, o estar en blanco.</seg></tuv>
+      <tuv xml:lang="fr"><seg>L'extension de fichier par défaut doit être composée de lettres ou de chiffres sans point initial, ou être vide.</seg></tuv>
+      <tuv xml:lang="hi"><seg>डिफ़ॉल्ट फ़ाइल एक्सटेंशन अग्रणी डॉट के बिना अक्षर या अंक होना चाहिए, या खाली होना चाहिए।</seg></tuv>
+      <tuv xml:lang="it"><seg>L'estensione di file predefinita deve essere lettere o cifre senza un punto iniziale, oppure vuota.</seg></tuv>
+      <tuv xml:lang="nl"><seg>De standaardextensie van het bestand moet letters of cijfers zijn zonder een voorafgaande punt, of leeg.</seg></tuv>
+      <tuv xml:lang="te"><seg>డిఫాల్ట్ ఫైల్ పొడిగింపు ముందు చుక్క లేకుండా అక్షరాలు లేదా అంకెలు మాత్రమే ఉండాలి, లేదా ఖాళీగా ఉండాలి.</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>預設副檔名必須是不帶前置句點的字母或數字，或留白。</seg></tuv>
+    <tuv xml:lang="ru"><seg>Расширение файла по умолчанию должно состоять из букв или цифр без начальной точки или быть пустым.</seg></tuv><tuv xml:lang="he"><seg>סיומת קובץ ברירת המחדל חייבת לכלול אותיות או ספרות בלבד ללא נקודה מובילה, או להיות ריקה.</seg></tuv><tuv xml:lang="uk"><seg>Розширення файлу за замовчуванням має складатися з літер або цифр без початкової крапки або бути порожнім.</seg></tuv><tuv xml:lang="lou"><seg>Default file extension must be letters or digits without a leading dot, or blank.</seg></tuv><tuv xml:lang="pl"><seg>Domyślne rozszerzenie pliku musi składać się z liter lub cyfr bez kropki na początku albo być puste.</seg></tuv><tuv xml:lang="tr"><seg>Varsayılan dosya uzantısı, başında nokta olmadan harf veya rakamlardan oluşmalı ya da boş olmalıdır.</seg></tuv><tuv xml:lang="de"><seg>Die Standard-Dateierweiterung muss aus Buchstaben oder Ziffern ohne führenden Punkt bestehen oder leer sein.</seg></tuv><tuv xml:lang="zh-cn"><seg>默认文件扩展名必须是不带前导点的字母或数字，或者为空。</seg></tuv><tuv xml:lang="ja-jp"><seg>デフォルトのファイル拡張子は、先行ドットなしの英字または数字のみか、空白である必要があります。</seg></tuv><tuv xml:lang="nb"><seg>Standard filendelse må være bokstaver eller tall uten ledende punktum, eller blank.</seg></tuv><tuv xml:lang="pt"><seg>A extensão de arquivo padrão deve ser letras ou dígitos sem um ponto inicial, ou estar em branco.</seg></tuv><tuv xml:lang="sv"><seg>Standardfiländelsen måste vara bokstäver eller siffror utan en inledande punkt, eller tom.</seg></tuv></tu>
   </body>
 </tmx>
