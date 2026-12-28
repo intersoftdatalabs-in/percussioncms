@@ -2216,6 +2216,116 @@ class SsoIdpConfigAdaptorTest {
     assertNull(stored.getMetadataLastRefreshError());
   }
 
+  /** Nonempty claim mappings for the #9444 snapshot-guard regressions (fresh instances per read). */
+  private static List<ClaimRoleMapping> samlClaimMappings() {
+    return List.of(
+        new ClaimRoleMapping("groups", "cms-editors", "Editor"),
+        new ClaimRoleMapping("groups", "cms-viewers", "Viewer"));
+  }
+
+  @Test
+  void scheduledMetadataRefreshAppliesWithClaimRoleMappingsWhenUnchangedDuringFetch()
+      throws Exception {
+    // Erlang P1 (#9444): ClaimRoleMapping had no value equality and every registry read
+    // constructs fresh instances, so the pre-fetch StoredIdp snapshot never equaled the stored
+    // provider for nonempty mappings and a good scheduled refresh was silently discarded.
+    SsoIdpConfig body = samlBody();
+    body.setClaimRoleMappings(samlClaimMappings());
+    body.setMetadataUrl("https://idp.example.com/metadata.xml");
+    body.setMetadataRefreshIntervalHours(24);
+    adaptor.saveConfig("adfs", body);
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfigAdaptor fetching = fetchingAdaptor(metadataXml(key.certificateBase64()), null);
+
+    Instant now = Instant.parse("2026-12-28T12:00:00Z");
+    assertTrue(
+        fetching.refreshSamlMetadataInBackground("adfs", now),
+        "an undisrupted scheduled refresh must apply even with nonempty claim mappings");
+    SsoIdpConfig stored = adaptor.getConfig("adfs");
+    assertEquals(key.certificateBase64(), stored.getIdpCertificate());
+    assertEquals(now.toString(), stored.getMetadataLastRefreshedAt());
+    assertNull(stored.getMetadataLastRefreshError());
+    assertEquals(samlClaimMappings(), stored.getClaimRoleMappings());
+  }
+
+  @Test
+  void scheduledMetadataRefreshWithClaimRoleMappingsDiscardedWhenManualRotationDuringFetch()
+      throws Exception {
+    // The discard leg must survive the value-equality fix: a same-URL manual rotation landing
+    // mid-fetch still supersedes the in-flight scheduled result (cert + stamp changed).
+    SsoIdpConfig body = samlBody();
+    body.setClaimRoleMappings(samlClaimMappings());
+    String url = "https://idp.example.com/metadata.xml";
+    body.setMetadataUrl(url);
+    body.setMetadataRefreshIntervalHours(24);
+    adaptor.saveConfig("adfs", body);
+    var staleKey = SsoSamlTestSupport.newKeyMaterial();
+    var manualKey = SsoSamlTestSupport.newKeyMaterial();
+    String staleXml = metadataXml(staleKey.certificateBase64());
+    String manualXml = metadataXml(manualKey.certificateBase64());
+    AtomicInteger calls = new AtomicInteger();
+    AtomicReference<SsoIdpConfig> manual = new AtomicReference<>();
+    AtomicReference<SsoIdpConfigAdaptor> self = new AtomicReference<>();
+    SsoIdpConfigAdaptor fetching =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            (fetchUrl, accept) -> {
+              if (calls.incrementAndGet() == 1) {
+                manual.set(self.get().refreshSamlMetadata("adfs", url));
+                return new SsoLiveIdpProbe.FetchOutcome(
+                    200, staleXml.getBytes(StandardCharsets.UTF_8));
+              }
+              return new SsoLiveIdpProbe.FetchOutcome(
+                  200, manualXml.getBytes(StandardCharsets.UTF_8));
+            });
+    self.set(fetching);
+
+    Instant now = Instant.parse("2026-12-28T12:00:00Z");
+    assertFalse(
+        fetching.refreshSamlMetadataInBackground("adfs", now),
+        "the stale scheduled result must not overwrite the manual rotation");
+    assertNotNull(manual.get(), "the interleaved manual refresh must have completed");
+    SsoIdpConfig stored = adaptor.getConfig("adfs");
+    assertEquals(manualKey.certificateBase64(), stored.getIdpCertificate());
+    assertEquals(manual.get().getMetadataLastRefreshedAt(), stored.getMetadataLastRefreshedAt());
+    assertNull(stored.getMetadataLastRefreshError());
+    assertEquals(samlClaimMappings(), stored.getClaimRoleMappings());
+  }
+
+  @Test
+  void scheduledMetadataRefreshFailurePersistedWithClaimRoleMappingsWhenUnchanged()
+      throws Exception {
+    // Failure twin of the P1: with nonempty mappings an unchanged scheduled failure was
+    // discarded before (never persisted, never audited). Persisting the sanitized error proves
+    // the record path ran — the same {@code record} flag gates the SSO-2010 audit emission in
+    // {@code recordMetadataRefreshFailure}.
+    SsoIdpConfig body = samlBody();
+    body.setClaimRoleMappings(samlClaimMappings());
+    body.setMetadataUrl("https://idp.example.com/metadata.xml");
+    body.setMetadataRefreshIntervalHours(24);
+    adaptor.saveConfig("adfs", body);
+    SsoIdpConfigAdaptor failing =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            (url, accept) -> {
+              throw new IOException("connection refused");
+            });
+
+    Instant now = Instant.parse("2026-12-28T12:00:00Z");
+    assertFalse(failing.refreshSamlMetadataInBackground("adfs", now));
+    SsoIdpConfig stored = adaptor.getConfig("adfs");
+    assertEquals("MIICertIdp", stored.getIdpCertificate());
+    assertNull(stored.getMetadataLastRefreshedAt());
+    assertNotNull(
+        stored.getMetadataLastRefreshError(),
+        "an unchanged scheduled failure must be persisted (and audited via the same record gate)");
+    assertEquals(samlClaimMappings(), stored.getClaimRoleMappings());
+  }
+
   @Test
   void metadataRefreshDueLogicSkipsManualOnlyUnsafeOidcAndFreshProviders() {
     String text =

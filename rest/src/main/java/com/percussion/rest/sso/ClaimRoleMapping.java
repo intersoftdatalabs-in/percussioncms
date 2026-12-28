@@ -19,6 +19,7 @@ package com.percussion.rest.sso;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import java.util.Objects;
 
 /**
  * One external claim/attribute-to-role rule (#8978).
@@ -72,5 +73,31 @@ public class ClaimRoleMapping {
 
   public void setRoleName(String roleName) {
     this.roleName = roleName;
+  }
+
+  /**
+   * Value equality over all three fields (#9444): registry reads construct fresh instances on
+   * every parse, and the sitemanage scheduled-refresh snapshot guard compares stored providers
+   * (whose mapping lists compare element-wise) across those reads. Identity equality made that
+   * guard never match for providers with nonempty mappings, silently discarding scheduled
+   * refreshes. No caller relies on identity semantics for this DTO (no hash-collection or
+   * identity-map use); equality is by field values, consistent with {@link #hashCode()}.
+   */
+  @Override
+  public boolean equals(Object o) {
+    if (this == o) {
+      return true;
+    }
+    if (!(o instanceof ClaimRoleMapping other)) {
+      return false;
+    }
+    return Objects.equals(sourceClaim, other.sourceClaim)
+        && Objects.equals(externalValue, other.externalValue)
+        && Objects.equals(roleName, other.roleName);
+  }
+
+  @Override
+  public int hashCode() {
+    return Objects.hash(sourceClaim, externalValue, roleName);
   }
 }
