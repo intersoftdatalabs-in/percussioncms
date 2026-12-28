@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AssemblyHost, type PageOverrideContext } from "../../../main/ts/assembly/AssemblyHost";
 import type {
@@ -146,6 +146,25 @@ async function openLayoutTab(): Promise<void> {
   fireEvent.click(screen.getByTestId("assembly-mode-tab-layout"));
   await waitFor(() => {
     expect(screen.getByTestId("assembly-page-regions")).toBeTruthy();
+  });
+}
+
+function NavProbe(): React.ReactElement {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      data-testid="nav-probe"
+      onClick={() => navigate("/assembly?contentId=43&templateId=7")}
+    >
+      Navigate to another item
+    </button>
+  );
+}
+
+async function flushAsync(): Promise<void> {
+  await act(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
   });
 }
 
@@ -674,6 +693,261 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
         /detached/i,
       );
     });
+  });
+
+  it("drops an asset-scope reload that resolves after navigating to another item (#9423)", async () => {
+    const page42 = pageDocument();
+    const main42 = page42.body?.find((region) => region.name === "Main");
+    if (main42) {
+      main42.widgets = [
+        {
+          id: "w2",
+          name: "Hero",
+          type: "hero",
+          editable: true,
+          scope: "shared",
+          asset: { id: "99", name: "shared-hero", folderPath: "Assets/SiteA" },
+        },
+      ];
+    }
+    const about43 = pageDocument();
+    about43.id = "43";
+    about43.name = "About";
+    about43.body = [
+      {
+        name: "Main",
+        type: "PAGE",
+        editable: true,
+        widgets: [{ id: "w43", name: "AboutOnly", type: "hero", editable: true }],
+      },
+    ];
+    const staleReload = pageDocument();
+    staleReload.id = "42";
+    staleReload.body = [
+      {
+        name: "Main",
+        type: "PAGE",
+        editable: true,
+        widgets: [
+          { id: "stale", name: "Stale42Reload", type: "hero", editable: true },
+        ],
+      },
+    ];
+
+    let resolveDetach: ((value: { assetId: string; scope: string }) => void) | null =
+      null;
+    const detachWidgetAsset = vi.fn(
+      () =>
+        new Promise<{ assetId: string; scope: string }>((resolve) => {
+          resolveDetach = resolve;
+        }),
+    );
+    let resolve43Read: ((ctx: PageOverrideContext) => void) | null = null;
+    const overrideCalls: string[] = [];
+    let calls42 = 0;
+    const loadPageOverrides = vi.fn((pageId: number) => {
+      overrideCalls.push(String(pageId));
+      if (pageId === 43) {
+        return new Promise<PageOverrideContext>((resolve) => {
+          resolve43Read = resolve;
+        });
+      }
+      calls42 += 1;
+      return Promise.resolve({
+        page: calls42 === 1 ? page42 : staleReload,
+        theme: "perc-default",
+      });
+    });
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields,
+      contentId: id,
+      name: id === "43" ? "About" : "Home",
+    }));
+
+    render(
+      <MemoryRouter initialEntries={["/assembly?contentId=42&templateId=7"]}>
+        <Routes>
+          <Route
+            path="/assembly"
+            element={
+              <>
+                <AssemblyHost
+                  {...baseProps({
+                    loadPageOverrides,
+                    detachWidgetAsset,
+                    loadFields,
+                  })}
+                />
+                <NavProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-asset-detach-Main-0"),
+    );
+    await waitFor(() => {
+      expect(detachWidgetAsset).toHaveBeenCalledWith(42, "w2", "hero");
+    });
+
+    fireEvent.click(screen.getByTestId("nav-probe"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-content-id").textContent).toContain(
+        "43",
+      );
+    });
+    await waitFor(() => {
+      expect(overrideCalls).toContain("43");
+    });
+
+    await act(async () => {
+      resolveDetach?.({ assetId: "100", scope: "local" });
+    });
+    await flushAsync();
+
+    // The stale detach never starts a reload for item 42 and never paints
+    // its success notice on item 43.
+    expect(overrideCalls.filter((id) => id === "42")).toHaveLength(1);
+    expect(screen.queryByTestId("assembly-layout-override-notice")).toBeNull();
+
+    // Item 43's pending mount read still owns its generation and installs
+    // its own regions — no 42 contamination survives.
+    await act(async () => {
+      resolve43Read?.({ page: about43, theme: "perc-default" });
+    });
+    await flushAsync();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Main-0").textContent,
+      ).toMatch(/AboutOnly/);
+    });
+    expect(screen.queryByTestId("assembly-region-widget-Main-1")).toBeNull();
+    expect(screen.queryByText(/Stale42Reload/)).toBeNull();
+    expect(screen.queryByTestId("assembly-layout-override-notice")).toBeNull();
+  });
+
+  it("drops an in-flight asset reload that resolves after navigating to another item (#9423)", async () => {
+    const page42 = pageDocument();
+    const main42 = page42.body?.find((region) => region.name === "Main");
+    if (main42) {
+      main42.widgets = [
+        {
+          id: "w2",
+          name: "Hero",
+          type: "hero",
+          editable: true,
+          scope: "shared",
+          asset: { id: "99", name: "shared-hero", folderPath: "Assets/SiteA" },
+        },
+      ];
+    }
+    const about43 = pageDocument();
+    about43.id = "43";
+    about43.name = "About";
+    about43.body = [
+      {
+        name: "Main",
+        type: "PAGE",
+        editable: true,
+        widgets: [{ id: "w43", name: "AboutOnly", type: "hero", editable: true }],
+      },
+    ];
+    const staleReload = pageDocument();
+    staleReload.id = "42";
+    staleReload.body = [
+      {
+        name: "Main",
+        type: "PAGE",
+        editable: true,
+        widgets: [
+          { id: "stale", name: "Stale42Reload", type: "hero", editable: true },
+        ],
+      },
+    ];
+
+    const detachWidgetAsset = vi
+      .fn()
+      .mockResolvedValue({ assetId: "100", scope: "local" });
+    let resolveReload42: ((ctx: PageOverrideContext) => void) | null = null;
+    const overrideCalls: string[] = [];
+    const loadPageOverrides = vi.fn((pageId: number) => {
+      overrideCalls.push(String(pageId));
+      if (pageId === 43) {
+        return Promise.resolve({ page: about43, theme: "perc-default" });
+      }
+      if (overrideCalls.filter((id) => id === "42").length === 1) {
+        return Promise.resolve({ page: page42, theme: "perc-default" });
+      }
+      return new Promise<PageOverrideContext>((resolve) => {
+        resolveReload42 = resolve;
+      });
+    });
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields,
+      contentId: id,
+      name: id === "43" ? "About" : "Home",
+    }));
+
+    render(
+      <MemoryRouter initialEntries={["/assembly?contentId=42&templateId=7"]}>
+        <Routes>
+          <Route
+            path="/assembly"
+            element={
+              <>
+                <AssemblyHost
+                  {...baseProps({
+                    loadPageOverrides,
+                    detachWidgetAsset,
+                    loadFields,
+                  })}
+                />
+                <NavProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-asset-detach-Main-0"),
+    );
+    await waitFor(() => {
+      expect(overrideCalls.filter((id) => id === "42")).toHaveLength(2);
+    });
+
+    fireEvent.click(screen.getByTestId("nav-probe"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-content-id").textContent).toContain(
+        "43",
+      );
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Main-0").textContent,
+      ).toMatch(/AboutOnly/);
+    });
+
+    await act(async () => {
+      resolveReload42?.({ page: staleReload, theme: "perc-default" });
+    });
+    await flushAsync();
+
+    // The in-flight 42 reload drops: item 43 keeps its own regions and no
+    // stale notice is painted on it.
+    expect(
+      screen.getByTestId("assembly-region-widget-Main-0").textContent,
+    ).toMatch(/AboutOnly/);
+    expect(screen.queryByText(/Stale42Reload/)).toBeNull();
+    expect(screen.queryByTestId("assembly-layout-override-notice")).toBeNull();
   });
 
   it("places a dropped shared asset into an unlocked region (#8969 T020)", async () => {

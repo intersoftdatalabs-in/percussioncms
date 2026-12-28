@@ -1327,6 +1327,13 @@ export function AssemblyHost({
   );
   /** Bumped per item so late lifecycle responses never land on the next item. */
   const lifecycleGenRef = useRef(0);
+  /**
+   * Page-override read ownership epoch (#9423): the item-switch reset, the
+   * mount read, and the post-asset-change reload all move this epoch so a
+   * late reload from the previous item can never install its Layout/Style
+   * document on (or invalidate the read for) the item the author moved to.
+   */
+  const pageOverridesGenRef = useRef(0);
   const renameSyncedForRef = useRef<string | null>(null);
   const copyToFolderButtonRef = useRef<HTMLButtonElement | null>(null);
   const recycleErrorRef = useRef<HTMLDivElement | null>(null);
@@ -1971,6 +1978,10 @@ export function AssemblyHost({
     // recycle in flight for the previous item never leaks its notices or
     // dialog into the next one.
     lifecycleGenRef.current += 1;
+    // A pending asset-scope reload from the previous item never crosses
+    // items (#9423): bump the page-override epoch and release the busy key.
+    pageOverridesGenRef.current += 1;
+    setAssetActionBusyKey(null);
     renameSyncedForRef.current = null;
     setItemPath("");
     setRenameName("");
@@ -2830,6 +2841,8 @@ export function AssemblyHost({
       return;
     }
     let cancelled = false;
+    const ownerId = String(contentId);
+    const gen = ++pageOverridesGenRef.current;
     setPageOverrideContext(null);
     setPageRegions([]);
     setPageRegionsBaseline([]);
@@ -2842,7 +2855,11 @@ export function AssemblyHost({
     void (async () => {
       try {
         const context = await loadPageOverrides(contentId);
-        if (cancelled) {
+        if (
+          cancelled ||
+          gen !== pageOverridesGenRef.current ||
+          activeContentIdRef.current !== ownerId
+        ) {
           return;
         }
         setPageOverrideContext(context);
@@ -2855,7 +2872,11 @@ export function AssemblyHost({
         setPageCssOverrideBaseline(css);
         resetStyleOverrideHistory(css);
       } catch {
-        if (!cancelled) {
+        if (
+          !cancelled &&
+          gen === pageOverridesGenRef.current &&
+          activeContentIdRef.current === ownerId
+        ) {
           setPageOverrideContext(null);
         }
       }
@@ -5089,12 +5110,14 @@ export function AssemblyHost({
    * failed re-load aborts the save — the scoped PUT never carries stale
    * locked-region work.
    */
-  async function freshOverrideContextForSave(): Promise<PageOverrideContext | null> {
-    if (contentId == null) {
+  async function freshOverrideContextForSave(
+    forContentId: number | null = contentId,
+  ): Promise<PageOverrideContext | null> {
+    if (forContentId == null) {
       return null;
     }
     try {
-      return await loadPageOverrides(contentId);
+      return await loadPageOverrides(forContentId);
     } catch {
       return null;
     }
@@ -5300,8 +5323,26 @@ export function AssemblyHost({
    * both baseline and working copy; unsaved Style work keeps its working
    * CSS unless clean, mirroring the override save adoption.
    */
-  async function reloadPageOverridesAfterAssetChange(): Promise<boolean> {
-    const fresh = await freshOverrideContextForSave();
+  async function reloadPageOverridesAfterAssetChange(
+    ownerContentId: number,
+    ownerId: string,
+  ): Promise<boolean> {
+    // Owner/generation guard (#9423): the asset action captured the item it
+    // belongs to. If the author already navigated away, do not start a
+    // reload or claim the page-override generation — a stale reload must
+    // neither install the old item's document on the new item nor
+    // invalidate the new item's pending mount read.
+    if (activeContentIdRef.current !== ownerId) {
+      return false;
+    }
+    const gen = ++pageOverridesGenRef.current;
+    const fresh = await freshOverrideContextForSave(ownerContentId);
+    if (
+      gen !== pageOverridesGenRef.current ||
+      activeContentIdRef.current !== ownerId
+    ) {
+      return false;
+    }
     if (fresh == null) {
       return false;
     }
@@ -5357,6 +5398,17 @@ export function AssemblyHost({
       setLayoutOverrideNotice(message(failedKey));
       return;
     }
+    // Capture the item and its reset epoch this action owns (#9423): a
+    // promote/detach continuation that resolves after the author navigated
+    // must drop silently instead of reloading the old item's overrides,
+    // reporting its success/failure notice on the new item, or clearing a
+    // newer item's busy key.
+    const assetOwnerContentId = contentId;
+    const assetOwnerId = String(assetOwnerContentId);
+    const assetOwnerEpoch = lifecycleGenRef.current;
+    const staleAssetOwner = (): boolean =>
+      assetOwnerEpoch !== lifecycleGenRef.current ||
+      activeContentIdRef.current !== assetOwnerId;
     setAssetActionBusyKey(`${regionName}:${widgetIndex}`);
     setLayoutOverrideNotice(null);
     try {
@@ -5369,7 +5421,17 @@ export function AssemblyHost({
       } else {
         await detachWidgetAsset(contentId, widgetId, widgetType);
       }
-      if (!(await reloadPageOverridesAfterAssetChange())) {
+      if (staleAssetOwner()) {
+        return;
+      }
+      const reloaded = await reloadPageOverridesAfterAssetChange(
+        assetOwnerContentId,
+        assetOwnerId,
+      );
+      if (staleAssetOwner()) {
+        return;
+      }
+      if (!reloaded) {
         throw new Error("Page reload after asset scope change failed");
       }
       setLayoutOverrideNoticeRole("status");
@@ -5381,10 +5443,15 @@ export function AssemblyHost({
         ),
       );
     } catch {
+      if (staleAssetOwner()) {
+        return;
+      }
       setLayoutOverrideNoticeRole("alert");
       setLayoutOverrideNotice(message(failedKey));
     } finally {
-      setAssetActionBusyKey(null);
+      if (!staleAssetOwner()) {
+        setAssetActionBusyKey(null);
+      }
     }
   }
 
