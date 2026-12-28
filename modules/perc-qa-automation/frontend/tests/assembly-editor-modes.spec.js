@@ -76,6 +76,10 @@
  * new-id landing, and recycle to the Explorer folder, all behind the
  * unsaved-changes confirm and hidden in Preview only.</p>
  *
+ * <p>#9423 asserts a pending widget-asset detach that completes after an
+ * in-app item switch neither reloads the previous item's layout overrides
+ * nor paints its result notice on the new item.</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -168,6 +172,12 @@ async function installAssemblyRoutes(page) {
   const binaryState = { failNext: false };
   let previewRenders = 0;
   const assetState = { promoted: false, detached: false };
+  // #9423: item 43 override reads and an optional hold on the item 42
+  // detach response so a test can navigate away while the mutation is
+  // still in flight.
+  const overrideGets43 = [];
+  let detachHold = null;
+  let releaseDetach = null;
   function pageBody() {
     return [
       {
@@ -317,6 +327,18 @@ async function installAssemblyRoutes(page) {
       });
       return;
     }
+    if (/\/fields\/43(?:$|[?#])/.test(url)) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ...fieldsBody(),
+          contentId: "43",
+          name: "About",
+        }),
+      });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -418,6 +440,36 @@ async function installAssemblyRoutes(page) {
       body: JSON.stringify({ message: "Administrator permission required" }),
     });
   });
+  await page.route("**/rest/pages/43/layout-style-overrides", async (route) => {
+    overrideGets43.push(route.request().url());
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        id: "43",
+        name: "About",
+        siteName: "SiteA",
+        folderPath: "/About/",
+        templateName: "Generic",
+        body: [
+          {
+            name: "Main",
+            type: "PAGE",
+            editable: true,
+            widgets: [
+              {
+                id: "w43",
+                name: "AboutOnly",
+                type: "hero",
+                editable: true,
+              },
+            ],
+          },
+        ],
+        head: "",
+      }),
+    });
+  });
   await page.route("**/rest/pages/42/layout-style-overrides", async (route) => {
     if (route.request().method() === "GET") {
       overrideGets.push(route.request().url());
@@ -492,6 +544,9 @@ async function installAssemblyRoutes(page) {
   });
   await page.route("**/rest/pages/42/widgets/w3/asset/detach", async (route) => {
     detachUrls.push(route.request().url());
+    if (detachHold) {
+      await detachHold;
+    }
     assetState.detached = true;
     await route.fulfill({
       status: 200,
@@ -724,6 +779,7 @@ async function installAssemblyRoutes(page) {
     fieldPuts: puts,
     pagePuts,
     overrideGets,
+    overrideGets43,
     adminPageRequests,
     workflowTransitions,
     publishes,
@@ -736,6 +792,18 @@ async function installAssemblyRoutes(page) {
     binaryRequests,
     binaryState,
     previewRenders: () => previewRenders,
+    holdDetach() {
+      detachHold = new Promise((resolve) => {
+        releaseDetach = resolve;
+      });
+    },
+    releaseDetach() {
+      if (releaseDetach) {
+        const release = releaseDetach;
+        releaseDetach = null;
+        release();
+      }
+    },
   };
 }
 
@@ -2698,6 +2766,87 @@ test.describe("assembly host author layout/style overrides (non-admin)", () => {
         /DELETE .*\/rest\/folders\/item\/.*Sites.*Other.*Home(%20|\s)Renamed/,
       );
       await expect(page).toHaveURL(/\/explorer\?path=%2FSites%2FOther/);
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "drops a late widget-asset reload after navigating to another item (#9423)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      test.setTimeout(90_000);
+      const consoleErrors = watchConsole(page);
+      const {
+        overrideGets,
+        overrideGets43,
+        detachUrls,
+        holdDetach,
+        releaseDetach,
+      } = await installAssemblyRoutes(page);
+      holdDetach();
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-overlay-field-displaytitle"]'),
+      ).toBeVisible({ timeout: 15_000 });
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await expect(page.locator('[data-testid="assembly-layout-panel"]')).toBeVisible();
+
+      // Detach the shared Text asset; the route mock holds the mutation open.
+      await page
+        .locator('[data-testid="assembly-region-widget-asset-detach-Main-1"]')
+        .click();
+      await expect.poll(() => detachUrls.length).toBe(1);
+      expect(overrideGets).toHaveLength(1);
+
+      // Switch items in-app (SPA history navigation, no reload) while the
+      // detach request is still pending.
+      await page.evaluate(() => {
+        const url = new URL(window.location.href);
+        url.searchParams.set("contentId", "43");
+        url.searchParams.set("templateId", "7");
+        window.history.pushState({}, "", url.toString());
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await expect(
+        page.locator('[data-testid="assembly-content-id"]'),
+      ).toContainText("43", { timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("AboutOnly", { timeout: 10_000 });
+      expect(overrideGets43).toHaveLength(1);
+
+      // The held detach now completes; the stale continuation must not
+      // reload item 42's overrides or paint its notice on item 43.
+      const detachResponse = page.waitForResponse((res) =>
+        res.url().includes("/rest/pages/42/widgets/w3/asset/detach"),
+      );
+      releaseDetach();
+      await detachResponse;
+      await page.waitForTimeout(500);
+
+      expect(overrideGets).toHaveLength(1);
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("AboutOnly");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-1"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="assembly-content-id"]'),
+      ).toContainText("43");
+
+      // C5 Live Proof (#9423): committed copy under
+      // docs/ai-generated/proofs/issue-9423-assembly-asset-reload-owner.png
+      await page.screenshot({
+        path: "test-results/live-proof-9423-asset-reload-owner.png",
+        fullPage: true,
+      });
       assertQuietConsole(consoleErrors);
     },
   );

@@ -173,6 +173,11 @@ and ask you to save or discard unsaved Layout edits first:
   to a new local asset for this widget only. The shared original is left
   untouched for every other page that uses it.
 
+When a promote or detach completes, the page's Layout and Style overrides
+reload with the new asset scope. If you switch to another item before the
+request completes, that late reload is ignored: the item you moved to keeps
+its own overrides and the previous item's result notice is not shown there.
+
 To place an existing shared asset on the page, drag it from the Content
 Browser / Explorer (rows under `Assets/`) onto an unlocked region, or use
 **Browse shared assets** in the region's add row and pick the asset — the
