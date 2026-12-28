@@ -871,6 +871,111 @@ class SsoOidcLoginServiceTest {
   }
 
   @Test
+  void linkedOpaqueSubjectResolvesToLinkedUserAndExposesSubject() throws Exception {
+    // #9417: OIDC subs are opaque pairwise identifiers and need not be CMS user names. A
+    // bounded opaque sub (here with base64 '=' padding, outside the CMS user-name pattern)
+    // resolves through its explicit account link — mirroring the SAML #9354 fix — and wins
+    // over the claim-derived preferred name. JIT is off, so only the link admits sign-in.
+    String opaqueSubject = "YWxpY2U=";
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    links.link("corp", "OIDC", opaqueSubject, "linked-user");
+    directory.roles.put("linked-user", new LinkedHashSet<>(List.of("Editor")));
+    directory.roles.put("oidc-editor", new LinkedHashSet<>(List.of("Contributor")));
+    idp.extraClaims = new LinkedHashMap<>(Map.of("sub", opaqueSubject));
+    saveProvider("corp", oidcBody(false));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("linked-user", result.userName());
+    assertEquals(opaqueSubject, result.subject());
+    assertEquals(List.of("Editor"), result.roles());
+  }
+
+  @Test
+  void unlinkedOpaqueSubjectIsRejectedWithoutJitProvisioning() throws Exception {
+    // #9417: with no account link, no linking handshake, and no other usable claim naming a
+    // CMS user (preferred_username unusable, email unverified), the opaque sub must not
+    // become a JIT account name even when JIT provisioning is enabled — sign-in is denied
+    // cleanly before any provisioning or linking occurs.
+    String opaqueSubject = "YWxpY2U=";
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("sub", opaqueSubject);
+    idp.extraClaims.put("preferred_username", "bad name with spaces");
+    idp.extraClaims.put("email", "oidc-editor@example.com");
+    idp.extraClaims.put("email_verified", Boolean.FALSE);
+    saveProvider(
+        "corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+
+    assertEquals(ErrorCode.PROVISIONING_DENIED, ex.getErrorCode());
+    assertEquals(0, directory.setRolesCalls);
+    assertFalse(directory.roles.containsKey(opaqueSubject));
+    assertTrue(links.findLink("corp", opaqueSubject).isEmpty());
+  }
+
+  @Test
+  void linkingHandshakeResolvesOpaqueSubjectToLinkingUserAndEnrollsLink() throws Exception {
+    // #9417: profile linking is how an opaque sub first becomes linked — the pending state
+    // carries the already-authenticated CMS user, so the validated opaque subject resolves
+    // to that user and completion records the link. email_verified is false here, proving
+    // enrollment comes from the linking handshake, not the verified-email auto-link path;
+    // JIT is off for the plain-login path, so the linking state — not provisioning and not
+    // the claim-mapped preferred_username account (which has no CMS roles) — admits sign-in.
+    String opaqueSubject = "YWxpY2U=";
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    directory.roles.put("linked-user", new LinkedHashSet<>(List.of("Editor")));
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("sub", opaqueSubject);
+    idp.extraClaims.put("email_verified", Boolean.FALSE);
+    saveProvider("corp", oidcBody(false));
+
+    PSSsoLoginStart start =
+        service.startLogin("corp", REDIRECT_URI, "/cm/app/", "en-us", "linked-user");
+    idp.expectedNonce = start.state().nonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("linked-user", result.userName());
+    assertEquals(opaqueSubject, result.subject());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals("linked-user", links.resolveLinkedUserName("corp", opaqueSubject).orElseThrow());
+  }
+
+  @Test
+  void opaqueSubjectIsPreservedAndAutoLinkedOnVerifiedEmailSignIn() throws Exception {
+    // #9417: an unlinked opaque sub still signs in through the normal claim chain when a
+    // usable preferred name / verified email selects the account; the bounded opaque subject
+    // is exposed on the result (back-channel logout / SLO identity) and auto-linked on the
+    // verified-email path instead of being dropped as unusable.
+    String opaqueSubject = "YWxpY2U=";
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    directory.roles.put("oidc-editor", new LinkedHashSet<>(List.of("Editor")));
+    idp.extraClaims = new LinkedHashMap<>(Map.of("sub", opaqueSubject));
+    saveProvider("corp", oidcBody(false));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals(opaqueSubject, result.subject());
+    assertEquals("oidc-editor", links.resolveLinkedUserName("corp", opaqueSubject).orElseThrow());
+  }
+
+  @Test
   void unverifiedEmailClaimDoesNotMatchExistingAccountAndFallsThroughToSub() throws Exception {
     // Regression (#8979 Erlang P1): an unverified email naming a pre-provisioned account must not
     // authenticate as that account (even with JIT off); the login falls through to sub.

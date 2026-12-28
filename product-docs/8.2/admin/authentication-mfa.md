@@ -569,7 +569,14 @@ Selecting one starts an OpenID Connect Authorization Code flow with PKCE (`S256`
 4. Claims map to a CMS account in this order: the provider's optional **Username Claim** when
    configured, then `preferred_username`, then a valid email address from the provider's optional
    **Email Claim** (or `email` when blank) whose `email_verified` claim is boolean `true`, then
-   `sub`. Leaving the claim overrides blank preserves exactly this default chain. An email claim
+   `sub`. Leaving the claim overrides blank preserves exactly this default chain. The `sub` step
+   applies only when the subject is itself a usable CMS user name: OIDC `sub` values are opaque
+   pairwise identifiers and commonly are not CMS user names, so sign-in carries the bounded
+   opaque subject through account linking (an explicit link, or the authenticated user from a
+   profile-linking handshake, resolves before this claim chain) and validates the resulting CMS
+   user name separately. A linked opaque subject therefore signs in as its linked CMS account,
+   while an unlinked opaque subject with no other usable claim is rejected at sign-in and is
+   never just-in-time provisioned as a CMS account under the opaque value. An email claim
    with a missing or false `email_verified` is never used to match an existing CMS account
    (sign-in falls through to `sub` instead) and is not stored on a JIT account. Claim-role mappings (for example
    `groups` containing `cms-editors` → CMS role `Editor`; an empty external value matches any
@@ -808,7 +815,11 @@ to hybrid behavior so administrators are never locked out by an IdP misconfigura
 the signed-in profile session: the server links the validated subject to that CMS account
 and returns to the profile; no new session is issued for a claim-mapped account. A subject
 already linked to a different CMS account cannot be re-linked. At SSO sign-in, a linked
-subject resolves to its linked CMS account. A link is also recorded automatically when an
+subject resolves to its linked CMS account. This applies to opaque subjects on both protocols:
+OIDC `sub` values and SAML `persistent` NameIDs need not look like CMS user names (they
+commonly contain characters such as `=` padding or `/`); the bounded subject is carried
+through link resolution and only the resulting CMS user name is validated. A link is also
+recorded automatically when an
 OIDC sign-in carries a **verified** email (`email_verified=true`); an unverified email
 claim never creates a link and never selects an existing account. Unlinking is available
 from the same profile section (with confirmation) and affects only the signed-in user's

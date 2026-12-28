@@ -42,7 +42,11 @@ import org.apache.commons.lang3.StringUtils;
  * then the email claim ({@code emailClaim} override or {@code email}) — but only when {@code
  * email_verified} is JSON boolean {@code true} and the address is well-formed (fail-closed: an
  * unverified email never selects an account) — then {@code sub}. The resolved email follows the
- * same email-claim + verified rule that sign-in uses for JIT account email storage.
+ * same email-claim + verified rule that sign-in uses for JIT account email storage. The {@code
+ * sub} step applies only when the subject is itself a usable CMS user name (#9417): opaque
+ * subjects never resolve to a user name here (so they can never become a JIT account name) —
+ * at sign-in they are carried through account-link/linking resolution in {@code
+ * SsoOidcLoginService} instead, which validates only the effective CMS user name.
  */
 final class SsoOidcClaimResolution {
 
