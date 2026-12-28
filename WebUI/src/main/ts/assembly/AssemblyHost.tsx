@@ -2051,6 +2051,17 @@ export function AssemblyHost({
     };
   }, [contentId, checkout, loadFields, loadType]);
 
+  /**
+   * Invalidate in-flight lifecycle continuations when the host unmounts
+   * (#9368 Codex P2): a late copy landing or recycle navigation must never
+   * override navigation the author already made away from the visual editor.
+   */
+  useEffect(() => {
+    return () => {
+      lifecycleGenRef.current += 1;
+    };
+  }, []);
+
   useEffect(() => {
     const hasKeyword = schemaFields.some(
       (field) => classifyEditorControl(field, field.name ?? "") === "keyword",
@@ -6099,8 +6110,27 @@ export function AssemblyHost({
         setRecycleErrorDetail("");
         return;
       }
+      // Edits made after the recycle confirmation while the lookup ran
+      // (#9368 Codex P2): reconfirm before the destructive DELETE.
+      if (
+        !(await confirmDiscardForLeave()) ||
+        lifecycleRequestStale(gen, itemId)
+      ) {
+        return;
+      }
       await recycleItem(resolved.path);
       if (lifecycleRequestStale(gen, itemId)) {
+        return;
+      }
+      // Protect edits made during the DELETE window: if the author keeps a
+      // newer draft, stay on the page rather than navigating and dropping it.
+      if (
+        !(await confirmDiscardForLeave()) ||
+        lifecycleRequestStale(gen, itemId)
+      ) {
+        if (!lifecycleRequestStale(gen, itemId)) {
+          setRecycledContentId(Number(itemId));
+        }
         return;
       }
       setRecycledContentId(Number(itemId));
@@ -6428,7 +6458,7 @@ export function AssemblyHost({
             className={styles.metadataInput}
             data-testid={`assembly-metadata-field-${row.name}`}
             value={value}
-            disabled={row.readOnly}
+            disabled={row.readOnly || recycleBusy}
             aria-label={row.label}
             aria-required={row.required ? true : undefined}
             aria-invalid={error ? true : undefined}
@@ -6455,7 +6485,7 @@ export function AssemblyHost({
             rows={3}
             data-testid={`assembly-metadata-field-${row.name}`}
             value={value}
-            disabled={row.readOnly}
+            disabled={row.readOnly || recycleBusy}
             aria-label={row.label}
             aria-required={row.required ? true : undefined}
             aria-invalid={error ? true : undefined}
@@ -6478,7 +6508,7 @@ export function AssemblyHost({
           type="text"
           data-testid={`assembly-metadata-field-${row.name}`}
           value={value}
-          disabled={row.readOnly}
+          disabled={row.readOnly || recycleBusy}
           aria-label={row.label}
           aria-required={row.required ? true : undefined}
           aria-invalid={error ? true : undefined}
@@ -7923,6 +7953,7 @@ export function AssemblyHost({
                       data-assembly-value="html"
                       data-assembly-required={field.required ? "true" : undefined}
                       data-testid={`assembly-overlay-field-${field.name}`}
+                      disabled={recycleBusy}
                       aria-label={field.label}
                       aria-required={field.required ? true : undefined}
                       aria-invalid={fieldErrors[field.name] ? true : undefined}
@@ -7937,6 +7968,7 @@ export function AssemblyHost({
                       data-assembly-value="text"
                       data-assembly-required={field.required ? "true" : undefined}
                       data-testid={`assembly-overlay-field-${field.name}`}
+                      disabled={recycleBusy}
                       aria-label={field.label}
                       aria-required={field.required ? true : undefined}
                       aria-invalid={fieldErrors[field.name] ? true : undefined}
@@ -7953,6 +7985,7 @@ export function AssemblyHost({
                       data-assembly-value="link"
                       data-assembly-required={field.required ? "true" : undefined}
                       data-testid={`assembly-overlay-field-${field.name}`}
+                      disabled={recycleBusy}
                       aria-label={field.label}
                       aria-required={field.required ? true : undefined}
                       aria-invalid={fieldErrors[field.name] ? true : undefined}
@@ -7971,6 +8004,7 @@ export function AssemblyHost({
                       data-assembly-number={field.numericFloat ? "float" : undefined}
                       data-assembly-required={field.required ? "true" : undefined}
                       data-testid={`assembly-overlay-field-${field.name}`}
+                      disabled={recycleBusy}
                       aria-label={field.label}
                       aria-required={field.required ? true : undefined}
                       aria-invalid={fieldErrors[field.name] ? true : undefined}
@@ -7987,6 +8021,7 @@ export function AssemblyHost({
                       data-assembly-value="date"
                       data-assembly-required={field.required ? "true" : undefined}
                       data-testid={`assembly-overlay-field-${field.name}`}
+                      disabled={recycleBusy}
                       aria-label={field.label}
                       aria-required={field.required ? true : undefined}
                       aria-invalid={fieldErrors[field.name] ? true : undefined}
@@ -8001,6 +8036,7 @@ export function AssemblyHost({
                       data-assembly-value="datetime"
                       data-assembly-required={field.required ? "true" : undefined}
                       data-testid={`assembly-overlay-field-${field.name}`}
+                      disabled={recycleBusy}
                       aria-label={field.label}
                       aria-required={field.required ? true : undefined}
                       aria-invalid={fieldErrors[field.name] ? true : undefined}
@@ -8014,6 +8050,7 @@ export function AssemblyHost({
                       data-assembly-value="keyword"
                       data-assembly-required={field.required ? "true" : undefined}
                       data-testid={`assembly-overlay-field-${field.name}`}
+                      disabled={recycleBusy}
                       aria-label={field.label}
                       aria-required={field.required ? true : undefined}
                       aria-invalid={fieldErrors[field.name] ? true : undefined}
@@ -8040,6 +8077,7 @@ export function AssemblyHost({
                       data-assembly-value="yesno"
                       data-assembly-required={field.required ? "true" : undefined}
                       data-testid={`assembly-overlay-field-${field.name}`}
+                      disabled={recycleBusy}
                       aria-label={field.label}
                       aria-required={field.required ? true : undefined}
                       aria-invalid={fieldErrors[field.name] ? true : undefined}
@@ -8068,6 +8106,7 @@ export function AssemblyHost({
                       data-assembly-image-field={field.imageFieldName ?? ""}
                       data-assembly-required={field.required ? "true" : undefined}
                       data-testid={`assembly-overlay-field-${field.name}`}
+                      disabled={recycleBusy}
                       aria-label={field.label}
                       aria-required={field.required ? true : undefined}
                       aria-invalid={fieldErrors[field.name] ? true : undefined}
@@ -8090,7 +8129,7 @@ export function AssemblyHost({
                         !Object.prototype.hasOwnProperty.call(
                           choiceCatalogs,
                           field.name,
-                        )
+                        ) || recycleBusy
                       }
                       data-catalog-ready={
                         Object.prototype.hasOwnProperty.call(
@@ -8136,7 +8175,7 @@ export function AssemblyHost({
                         !Object.prototype.hasOwnProperty.call(
                           choiceCatalogs,
                           field.name,
-                        )
+                        ) || recycleBusy
                       }
                       data-catalog-ready={
                         Object.prototype.hasOwnProperty.call(
@@ -8187,6 +8226,7 @@ export function AssemblyHost({
                       data-assembly-content-id={String(contentId ?? "")}
                       data-assembly-value={ASSEMBLY_VALUE_LONGTEXT}
                       data-testid={`assembly-overlay-field-${field.name}`}
+                      disabled={recycleBusy}
                       aria-label={field.label}
                       spellCheck={false}
                     />

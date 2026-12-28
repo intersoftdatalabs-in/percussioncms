@@ -141,8 +141,8 @@ function renderHost(
   search: string,
   props: React.ComponentProps<typeof AssemblyHost>,
   navTo = "/assembly?contentId=99&templateId=7",
-): void {
-  render(
+): ReturnType<typeof render> {
+  return render(
     <MemoryRouter initialEntries={[`/assembly${search}`]}>
       <Routes>
         <Route
@@ -846,6 +846,99 @@ describe("AssemblyHost item lifecycle actions (#9368)", () => {
       expect(recycleItem).not.toHaveBeenCalled();
     },
   );
+
+  it("invalidates a pending recycle request when the host unmounts (#9368 Codex P2)", async () => {
+    let resolveTarget:
+      | ((value: { path: string; type: string }) => void)
+      | undefined;
+    const resolveRecycleTarget = vi.fn(
+      () =>
+        new Promise<{ path: string; type: string }>((resolve) => {
+          resolveTarget = resolve;
+        }),
+    );
+    const recycleItem = vi.fn().mockResolvedValue(undefined);
+    const openExplorer = vi.fn();
+    const { unmount } = renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ recycleItem, resolveRecycleTarget, openExplorer }),
+    );
+    await awaitLifecycleReady();
+    fireEvent.click(screen.getByTestId("editor-recycle"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-lifecycle-confirm")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-lifecycle-confirm-ok"));
+    await waitFor(() => {
+      expect(resolveRecycleTarget).toHaveBeenCalledWith("42");
+    });
+    unmount();
+    act(() => {
+      resolveTarget?.({ path: "//Sites/Demo/Home", type: "percPage" });
+    });
+    await act(async () => {});
+    expect(recycleItem).not.toHaveBeenCalled();
+    expect(openExplorer).not.toHaveBeenCalled();
+  });
+
+  it("locks editing while recycle is pending and rechecks drafts before deleting (#9368 Codex P2)", async () => {
+    let resolveTarget:
+      | ((value: { path: string; type: string }) => void)
+      | undefined;
+    const resolveRecycleTarget = vi.fn(
+      () =>
+        new Promise<{ path: string; type: string }>((resolve) => {
+          resolveTarget = resolve;
+        }),
+    );
+    const recycleItem = vi.fn().mockResolvedValue(undefined);
+    const openExplorer = vi.fn();
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ recycleItem, resolveRecycleTarget, openExplorer }),
+    );
+    await awaitLifecycleReady();
+    fireEvent.click(screen.getByTestId("editor-recycle"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-lifecycle-confirm")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-lifecycle-confirm-ok"));
+    await waitFor(() => {
+      expect(resolveRecycleTarget).toHaveBeenCalledWith("42");
+    });
+    fireEvent.click(screen.getByTestId("assembly-metadata-toggle"));
+    fireEvent.click(screen.getByTestId("editor-metadata-group-toggle-seo"));
+    const titleInput = screen.getByTestId(
+      "assembly-metadata-field-page_title",
+    ) as HTMLInputElement;
+    expect(titleInput.disabled).toBe(true);
+    fireEvent.change(titleInput, {
+      target: { value: "Edited during recycle" },
+    });
+    const becameDirty = screen.queryByTestId("assembly-session-dirty") != null;
+    act(() => {
+      resolveTarget?.({ path: "//Sites/Demo/Home", type: "percPage" });
+    });
+    if (becameDirty) {
+      await waitFor(() => {
+        expect(screen.getByTestId("assembly-lifecycle-confirm")).toBeTruthy();
+      });
+      expect(recycleItem).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId("assembly-lifecycle-confirm-cancel"));
+      await waitFor(() => {
+        expect(screen.queryByTestId("assembly-lifecycle-confirm")).toBeNull();
+      });
+      // Cancel keeps the draft and aborts before the DELETE.
+      expect(recycleItem).not.toHaveBeenCalled();
+      expect(openExplorer).not.toHaveBeenCalled();
+      expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+    } else {
+      await waitFor(() => {
+        expect(recycleItem).toHaveBeenCalledWith("//Sites/Demo/Home");
+      });
+      expect(openExplorer).toHaveBeenCalledWith("/explorer?path=%2FSites%2FDemo");
+    }
+  });
 
   it("drops a late rename response after the host switches items", async () => {
     let resolveRename: (() => void) | undefined;

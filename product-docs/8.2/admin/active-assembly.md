@@ -445,6 +445,10 @@ that reloads or leaves the item; **Cancel** keeps the draft and sends
 nothing, **OK** discards the draft and continues. The server repeats every
 permission and checkout check, so another user's checkout or a missing right
 is reported as the matching forbidden/conflict error instead of success.
+While a recycle is being processed the field controls lock and a newer draft
+is rechecked before deletion, so an edit made during the request is never
+dropped silently; leaving the visual editor cancels any in-flight lifecycle
+continuation's navigation.
 
 ## Scheduled transitions
 
