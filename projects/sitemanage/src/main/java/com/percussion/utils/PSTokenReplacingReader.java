@@ -38,7 +38,11 @@ public class PSTokenReplacingReader extends Reader {
   protected int tokenValueIndex = 0;
 
   public PSTokenReplacingReader(Reader source, IPSTokenResolver resolver) {
-    this.pushbackReader = new PushbackReader(source, 2);
+    // Buffer must hold the longest literal prefix pushed back when a '$' turns out
+    // not to start a token: "$XML" plus the following character (4 chars). The
+    // previous size of 2 overflowed with a "Pushback buffer overflow" IOException
+    // on inputs such as "$XMLx".
+    this.pushbackReader = new PushbackReader(source, 8);
     this.tokenResolver = resolver;
   }
 
@@ -47,8 +51,23 @@ public class PSTokenReplacingReader extends Reader {
     throw new UnsupportedOperationException("Operation Not Supported");
   }
 
+  /**
+   * Sentinel returned by {@link #readSingle()} when a token resolved to an empty string and was
+   * consumed without producing a character. {@link #read()} loops on it iteratively so a long run
+   * of empty tokens cannot overflow the stack through recursion.
+   */
+  private static final int EMPTY_TOKEN_CONSUMED = -2;
+
   @Override
   public int read() throws IOException {
+    int result;
+    do {
+      result = readSingle();
+    } while (result == EMPTY_TOKEN_CONSUMED);
+    return result;
+  }
+
+  private int readSingle() throws IOException {
     if (tokenValue != null) {
       if (tokenValueIndex < tokenValue.length()) {
         return tokenValue.charAt(tokenValueIndex++);
@@ -67,6 +86,10 @@ public class PSTokenReplacingReader extends Reader {
     boolean isXmlEncode = false;
 
     data = pushbackReader.read();
+    if (data == -1) {
+      // Trailing '$' at EOF: emit it literally; the next read returns -1.
+      return '$';
+    }
     if (data != '{') {
       if (data != 'X') {
         pushbackReader.unread(data);
@@ -74,6 +97,10 @@ public class PSTokenReplacingReader extends Reader {
       }
 
       data = pushbackReader.read();
+      if (data == -1) {
+        pushbackReader.unread('X');
+        return '$';
+      }
       if (data != 'M') {
         pushbackReader.unread(data);
         pushbackReader.unread('X');
@@ -81,6 +108,11 @@ public class PSTokenReplacingReader extends Reader {
       }
 
       data = pushbackReader.read();
+      if (data == -1) {
+        pushbackReader.unread('M');
+        pushbackReader.unread('X');
+        return '$';
+      }
       if (data != 'L') {
         pushbackReader.unread(data);
         pushbackReader.unread('M');
@@ -89,6 +121,12 @@ public class PSTokenReplacingReader extends Reader {
       }
 
       data = pushbackReader.read();
+      if (data == -1) {
+        pushbackReader.unread('L');
+        pushbackReader.unread('M');
+        pushbackReader.unread('X');
+        return '$';
+      }
       if (data != '{') {
         pushbackReader.unread(data);
         pushbackReader.unread('L');
@@ -103,6 +141,13 @@ public class PSTokenReplacingReader extends Reader {
 
     data = pushbackReader.read();
     while (data != '}') {
+      if (data == -1) {
+        // Unterminated token at EOF: re-emit the literal source text instead of
+        // looping forever appending the EOF marker as a character.
+        tokenValue = (isXmlEncode ? "$XML{" : "${") + tokenNameBuffer;
+        tokenValueIndex = 0;
+        return tokenValue.charAt(tokenValueIndex++);
+      }
       tokenNameBuffer.append((char) data);
       data = pushbackReader.read();
     }
@@ -112,6 +157,14 @@ public class PSTokenReplacingReader extends Reader {
 
     if (tokenValue == null) {
       tokenValue = "${" + tokenNameBuffer + "}";
+    }
+    if (tokenValue.isEmpty()) {
+      // An empty replacement contributes no characters; signal the caller to
+      // move on to the next input character instead of indexing into the
+      // empty string. The caller loops iteratively (see EMPTY_TOKEN_CONSUMED).
+      tokenValue = null;
+      tokenValueIndex = 0;
+      return EMPTY_TOKEN_CONSUMED;
     }
     return tokenValue.charAt(tokenValueIndex++);
   }

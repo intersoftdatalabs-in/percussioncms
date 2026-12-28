@@ -19,7 +19,10 @@ package com.percussion.utils;
 
 import static com.percussion.test.TestAssertions.*;
 
-import org.junit.jupiter.api.Disabled;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 /** Tests for PSNamedLockManager. */
@@ -62,92 +65,94 @@ public class PSNamedLockManagerTest {
     assertFalse(mgr.releaseLock(name1));
   }
 
-  @Disabled("Multi-threaded lock test is unstable and for manual verification only.")
+  /**
+   * Deterministic multi-threaded replacement for the former sleep-polling manual test (Batch G,
+   * #9327). CountDownLatch hand-offs replace all correctness-relevant sleeps: thread A holds the
+   * lock until thread B's timed attempt has provably failed, then releases so B can acquire it.
+   */
+  @Test
   public void testMultipleThreads() throws Exception {
-    var mgr = new PSNamedLockManager(5);
+    var mgr = new PSNamedLockManager(250);
     var name1 = "name1";
 
-    var locker1 = new Locker("locker1", mgr);
-    var locker2 = new Locker("locker2", mgr);
+    var holderAcquired = new CountDownLatch(1);
+    var contenderAttempted = new CountDownLatch(1);
+    var releaseHolder = new CountDownLatch(1);
+    var contenderFinished = new CountDownLatch(1);
+    var holderGotLock = new AtomicBoolean(false);
+    var contenderFirstAttempt = new AtomicBoolean(true);
+    var contenderSecondAttempt = new AtomicBoolean(false);
+    var failure = new AtomicReference<Throwable>();
 
-    locker1.start();
-    locker2.start();
+    var holder =
+        new Thread(
+            () -> {
+              try {
+                holderGotLock.set(mgr.getLock(name1));
+                holderAcquired.countDown();
+                if (!releaseHolder.await(10, TimeUnit.SECONDS)) {
+                  failure.compareAndSet(null, new AssertionError("holder release never signalled"));
+                  return;
+                }
+                mgr.releaseLock(name1);
+              } catch (Throwable t) {
+                failure.compareAndSet(null, t);
+              }
+            },
+            "lock-holder");
+    holder.setDaemon(true);
 
-    locker1.setLock(name1);
-    Thread.sleep(20);
+    var contender =
+        new Thread(
+            () -> {
+              try {
+                if (!holderAcquired.await(10, TimeUnit.SECONDS)) {
+                  failure.compareAndSet(null, new AssertionError("holder never acquired"));
+                  return;
+                }
+                // Times out after the manager's 250ms wait because the holder still owns it.
+                contenderFirstAttempt.set(mgr.getLock(name1));
+                contenderAttempted.countDown();
+                // Retry until the holder releases; the manager wait makes each attempt bounded.
+                boolean acquired = false;
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (!acquired && System.nanoTime() < deadline) {
+                  acquired = mgr.getLock(name1);
+                  if (!acquired && releaseHolder.getCount() > 0) {
+                    // Holder has not been told to release yet; avoid a busy spin.
+                    Thread.sleep(10);
+                  }
+                }
+                contenderSecondAttempt.set(acquired);
+                if (acquired) {
+                  mgr.releaseLock(name1);
+                }
+              } catch (Throwable t) {
+                failure.compareAndSet(null, t);
+              } finally {
+                contenderFinished.countDown();
+              }
+            },
+            "lock-contender");
+    contender.setDaemon(true);
+
+    holder.start();
+    contender.start();
+
+    assertTrue(holderAcquired.await(10, TimeUnit.SECONDS), "holder did not acquire the lock");
+    assertTrue(contenderAttempted.await(10, TimeUnit.SECONDS), "contender did not attempt");
+    assertTrue(holderGotLock.get());
+    assertFalse(contenderFirstAttempt.get(), "contender must not acquire a held lock");
     assertTrue(mgr.isLocked(name1));
-    locker2.setLock(name1);
-    Thread.sleep(20);
+    assertFalse(mgr.haveLock(name1), "main thread never held the lock");
 
-    assertTrue(locker1.didLock(name1));
-    assertFalse(locker2.didLock(name1));
+    releaseHolder.countDown();
+    assertTrue(contenderFinished.await(10, TimeUnit.SECONDS), "contender did not finish");
+    holder.join(TimeUnit.SECONDS.toMillis(10));
+    contender.join(TimeUnit.SECONDS.toMillis(10));
 
-    locker1.releaseLock(name1);
-    Thread.sleep(20);
+    assertEquals((Object) null, failure.get(), "worker thread failure");
+    assertTrue(contenderSecondAttempt.get(), "contender must acquire after holder release");
     assertFalse(mgr.isLocked(name1));
-
-    locker2.setLock(name1);
-    Thread.sleep(20);
-    assertTrue(mgr.isLocked(name1));
-    assertTrue(locker2.didLock(name1));
-    locker2.releaseLock(name1);
-    Thread.sleep(20);
-    assertFalse(mgr.isLocked(name1));
-  }
-
-  private static class Locker extends Thread {
-    private volatile String lockName = null;
-    private volatile String lastLock = null;
-    private volatile String releaseLock = null;
-    private final PSNamedLockManager lockMgr;
-
-    public Locker(String name, PSNamedLockManager lockMgr) {
-      super(name);
-      setDaemon(true);
-      this.lockMgr = lockMgr;
-    }
-
-    @Override
-    public void run() {
-      while (true) {
-        if (lockName != null) {
-          boolean didLock = lockMgr.getLock(lockName);
-          if (didLock && lockMgr.haveLock(lockName)) {
-            lastLock = lockName;
-          }
-          lockName = null;
-        }
-
-        if (releaseLock != null) {
-          lockMgr.releaseLock(releaseLock);
-          releaseLock = null;
-        }
-
-        try {
-          sleep(5);
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-        }
-      }
-    }
-
-    public void setLock(String name) {
-      lockName = name;
-    }
-
-    public boolean didLock(String name) {
-      boolean didLock = name.equals(lastLock);
-      if (didLock) {
-        lastLock = null;
-      }
-      return didLock;
-    }
-
-    public void releaseLock(String name) {
-      if (releaseLock != null) {
-        throw new IllegalStateException("Still waiting to release lock: " + releaseLock);
-      }
-      releaseLock = name;
-    }
   }
 }
