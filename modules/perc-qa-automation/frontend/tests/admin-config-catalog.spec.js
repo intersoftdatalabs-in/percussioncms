@@ -546,6 +546,78 @@ const CONTENT_CONNECTOR_SECRET_ENTRY = {
   readOnly: true,
 };
 
+// Read-only CMS Jetty runtime domain samples (#9398): Artemis broker/MQ, rewrite, JAAS, perc-logging.
+const BROKER_ENTRY = {
+  key: "artemisBroker.persistenceEnabled",
+  displayName: "Artemis broker persistence-enabled",
+  category: "Messaging",
+  sourceFile: "broker.xml",
+  dataType: "boolean",
+  currentValue: "false",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const PERC_MQ_ENTRY = {
+  key: "percMq.ConnectionFactory.arg.1",
+  displayName: "Jetty bean ConnectionFactory argument 1",
+  category: "Messaging",
+  sourceFile: "perc-mq.xml",
+  dataType: "string",
+  currentValue: "java:/ConnectionFactory",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const JETTY_REWRITE_ENTRY = {
+  key: "rewrite.set.handler.Rewrite.call.addRule.arg.0.set.pattern",
+  displayName:
+    "Jetty configuration set handler Rewrite call addRule argument 0 set pattern",
+  category: "HTTP/TLS",
+  sourceFile: "jetty-rewrite.xml",
+  dataType: "string",
+  currentValue: "/cm/packages",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const JAAS_LOGIN_ENTRY = {
+  key: "jaasLogin.rx.policy.module.0.class",
+  displayName: "JAAS login module 0 for application rx.policy class",
+  category: "Auth",
+  sourceFile: "login.conf",
+  dataType: "string",
+  currentValue: "com.percussion.services.security.loginmods.PSRxLoginModule",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const PERC_LOGGING_ENTRY = {
+  key: "percLogging.module.perc-logging",
+  displayName: "Percussion logging Jetty module: perc-logging",
+  category: "Logging",
+  sourceFile: "perc-logging.ini",
+  dataType: "string",
+  currentValue: "perc-logging",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
 test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   test("Admin can search the live catalog and inspect the restart flag", async ({
     page,
@@ -3624,6 +3696,172 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       expect(relType.category).toBe("Server");
       expect(relType.currentValue).toBe("Translation");
     }
+  });
+
+  test("CMS Jetty runtime files render read-only with filters (#9398)", async ({ page }) => {
+    // Deterministic intercept: broker/perc-mq/rewrite/JAAS/perc-logging entries must show the
+    // Read-only badge, the Admin visibility, and the new source-file + Messaging category filters.
+    const consoleErrors = watchConsole(page);
+    const entries = [
+      BROKER_ENTRY,
+      PERC_MQ_ENTRY,
+      JETTY_REWRITE_ENTRY,
+      JAAS_LOGIN_ENTRY,
+      PERC_LOGGING_ENTRY,
+    ];
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(entries),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    for (const entry of entries) {
+      await expect(page.getByTestId(`config-readonly-${entry.key}`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId(`config-visibility-${entry.key}`)).toContainText("Admin");
+    }
+    await expect(
+      page.getByTestId("config-current-artemisBroker.persistenceEnabled"),
+    ).toContainText("false");
+    await expect(
+      page.getByTestId(`config-current-${JAAS_LOGIN_ENTRY.key}`),
+    ).toContainText("PSRxLoginModule");
+
+    for (const source of [
+      "broker.xml",
+      "perc-mq.xml",
+      "jetty-rewrite.xml",
+      "login.conf",
+      "perc-logging.ini",
+    ]) {
+      await expect(
+        page.locator(`#perc-config-source option[value="${source}"]`),
+      ).toHaveCount(1);
+    }
+    await expect(
+      page.locator('#perc-config-category option[value="Messaging"]'),
+    ).toHaveCount(1);
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9398-config-jetty-runtime-readonly.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live CMS Jetty runtime files are discovered read-only (#9398)", async ({ page }) => {
+    await loginAsAdmin(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+
+    const summary = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const fetchEntries = async (sourceFile) => {
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers },
+        );
+        if (!response.ok) {
+          throw new Error(
+            `configcatalog fetch failed for ${sourceFile}: HTTP ${response.status}`,
+          );
+        }
+        const body = JSON.parse(await response.text());
+        const entries = Array.isArray(body)
+          ? body
+          : body.ConfigurationCatalogEntry || body.entries;
+        if (!Array.isArray(entries)) {
+          throw new Error(`configcatalog response for ${sourceFile} is not an entry list`);
+        }
+        return entries;
+      };
+      const sources = [
+        "broker.xml",
+        "perc-mq.xml",
+        "jetty-rewrite.xml",
+        "login.conf",
+        "perc-logging.ini",
+      ];
+      const bySource = {};
+      for (const sourceFile of sources) {
+        bySource[sourceFile] = await fetchEntries(sourceFile);
+      }
+      return bySource;
+    }, BASE_URL);
+
+    const all = Object.values(summary).flat();
+    test.skip(all.length === 0, "no CMS Jetty runtime files discovered on this cell layout");
+    for (const [sourceFile, entries] of Object.entries(summary)) {
+      for (const entry of entries) {
+        expect(entry.readOnly).toBe(true);
+        expect(entry.visibility).toBe("ADMIN");
+        expect(entry.sourceFile).toBe(sourceFile);
+      }
+    }
+    const persistence = (summary["broker.xml"] || []).find(
+      (e) => e.key === "artemisBroker.persistenceEnabled",
+    );
+    if (persistence) {
+      expect(persistence.category).toBe("Messaging");
+      // Boolean-typed entries serialize as JSON booleans, not strings.
+      expect(String(persistence.currentValue)).toBe("false");
+    }
+    const jndi = (summary["perc-mq.xml"] || []).find(
+      (e) => e.key === "percMq.ConnectionFactory.arg.1",
+    );
+    if (jndi) {
+      expect(jndi.category).toBe("Messaging");
+      expect(jndi.currentValue).toBe("java:/ConnectionFactory");
+    }
+    const pattern = (summary["jetty-rewrite.xml"] || []).find(
+      (e) => e.key === "rewrite.set.handler.Rewrite.call.addRule.arg.0.set.pattern",
+    );
+    if (pattern) {
+      expect(pattern.category).toBe("HTTP/TLS");
+      expect(pattern.currentValue).toBe("/cm/packages");
+    }
+    const jaasClass = (summary["login.conf"] || []).find(
+      (e) => e.key === "jaasLogin.rx.policy.module.0.class",
+    );
+    if (jaasClass) {
+      expect(jaasClass.category).toBe("Auth");
+      expect(jaasClass.currentValue).toContain("PSRxLoginModule");
+    }
+    const loggingEntries = summary["perc-logging.ini"] || [];
+    const loggingModule = loggingEntries.find(
+      (e) => e.key === "percLogging.module.perc-logging",
+    );
+    if (loggingModule) {
+      expect(loggingModule.category).toBe("Logging");
+      expect(loggingModule.currentValue).toBe("perc-logging");
+    }
+    // The shipped commented-out console-capture module is not reported as enabled.
+    expect(
+      loggingEntries.some((e) => e.key.includes("console-capture")),
+    ).toBe(false);
   });
 
   test("non-Admin never mounts the configuration tab", async ({ page }) => {

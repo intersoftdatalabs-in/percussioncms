@@ -57,7 +57,8 @@ import { ADMIN_MSG } from "../messages";
  * the #9268 remaining static categories, so every catalog category and all 152 static keys
  * are reachable from the filter; Audit, ObjectStore and Auth are the read-only
  * system/config operational domains, #9270; Tomcat is the read-only DTS Tomcat 11
- * configuration domain, #9271).
+ * configuration domain, #9271; Messaging is the read-only CMS Jetty Artemis MQ domain,
+ * #9398).
  */
 const CATEGORIES = [
   "Server",
@@ -81,6 +82,7 @@ const CATEGORIES = [
   "ObjectStore",
   "Auth",
   "Tomcat",
+  "Messaging",
 ] as const;
 
 const VISIBILITY_OPTIONS = ["", "ADMIN", "DEVELOPER"] as const;
@@ -149,7 +151,8 @@ function visibilityLabel(visibility: string | undefined): string {
  * context.xml, server.xml, and log4j2-tomcat.xml; #9314: rxrepository.properties and
  * startupProcessManager.properties; #9357: tika-config.xml, featureset.xml,
  * stylesheetCleanupFilter.xml, sys_createTranslations.properties and
- * contentconnector.xml).
+ * contentconnector.xml; #9398: broker.xml, perc-mq.xml, jetty-rewrite.xml,
+ * login.conf and perc-logging.ini).
  */
 const SOURCE_FILES = [
   "server.properties",
@@ -193,6 +196,11 @@ const SOURCE_FILES = [
   "stylesheetCleanupFilter.xml",
   "sys_createTranslations.properties",
   "contentconnector.xml",
+  "broker.xml",
+  "perc-mq.xml",
+  "jetty-rewrite.xml",
+  "login.conf",
+  "perc-logging.ini",
 ] as const;
 
 const inputStyle: React.CSSProperties = {

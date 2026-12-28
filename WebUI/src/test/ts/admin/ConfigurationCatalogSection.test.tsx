@@ -164,6 +164,47 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
   });
 
+  it("offers the CMS Jetty runtime source files and Messaging category filters (#9398)", async () => {
+    mockedList.mockResolvedValue([]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-source-filter");
+
+    for (const source of [
+      "broker.xml",
+      "perc-mq.xml",
+      "jetty-rewrite.xml",
+      "login.conf",
+      "perc-logging.ini",
+    ]) {
+      expect(
+        screen
+          .getByTestId("config-source-filter")
+          .querySelector(`option[value="${source}"]`),
+      ).not.toBeNull();
+    }
+    expect(
+      screen
+        .getByTestId("config-category-filter")
+        .querySelector('option[value="Messaging"]'),
+    ).not.toBeNull();
+
+    fireEvent.change(screen.getByTestId("config-category-filter"), {
+      target: { value: "Messaging" },
+    });
+    fireEvent.change(screen.getByTestId("config-source-filter"), {
+      target: { value: "broker.xml" },
+    });
+    fireEvent.click(screen.getByTestId("config-refresh"));
+
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith({
+        query: "",
+        category: "Messaging",
+        sourceFile: "broker.xml",
+      }),
+    );
+  });
+
   it("modified-from-default filter narrows visible rows client-side", async () => {
     mockedList.mockResolvedValue([
       PORT,
