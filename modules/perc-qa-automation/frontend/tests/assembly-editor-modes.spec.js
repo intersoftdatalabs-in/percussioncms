@@ -771,16 +771,6 @@ async function installAssemblyLifecycleRoutes(page) {
     });
   });
   await page.route("**/itemmanagement/item/fields/**", async (route) => {
-    const flow = [
-      {
-        name: "displaytitle",
-        value: "Welcome",
-      },
-      { name: "sys_title", value: lifecycle.title },
-      { name: "page_title", value: "Home page" },
-      { name: "page_description", value: "Welcome to the home page" },
-      { name: "page_noindex", value: "no" },
-    ];
     const match = route.request().url().match(/\/fields\/([^/?]+)/);
     const id = decodeURIComponent(match ? match[1] : "42");
     const name =
@@ -794,7 +784,7 @@ async function installAssemblyLifecycleRoutes(page) {
         name,
         checkoutUser: "Admin",
         revision: 1,
-        fields: flow.map((field) =>
+        fields: fieldsBody().fields.map((field) =>
           field.name === "sys_title" ? { ...field, value: name } : field,
         ),
       }),
