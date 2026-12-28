@@ -258,6 +258,32 @@ class PSSsoSamlAuthServletTest {
   }
 
   @Test
+  void acsCallbackStampsAssertionNameIdFormatOnSessionIdentity() throws Exception {
+    startLogin();
+    when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(state()), anyString()))
+        .thenReturn(
+            new PSSsoSamlLoginResult(
+                "alice",
+                List.of("Editor"),
+                "alice@idp",
+                "sess-9",
+                "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent"));
+    MockHttpServletRequest req = acsRequest("/saml/corp/acs", RELAY_STATE, "SAML-RESPONSE");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doPost(req, res);
+
+    assertEquals(302, res.getStatus());
+    assertNotNull(req.getSession(false), "ACS success must stamp a session identity");
+    Object stamped = req.getSession(false).getAttribute(PSSsoSessionAttributes.ATTR_IDENTITY);
+    assertTrue(stamped instanceof PSSsoSessionIdentity, "stamped identity: " + stamped);
+    PSSsoSessionIdentity identity = (PSSsoSessionIdentity) stamped;
+    assertEquals("alice@idp", identity.subject());
+    assertEquals("sess-9", identity.sessionIndex());
+    assertEquals("urn:oasis:names:tc:SAML:2.0:nameid-format:persistent", identity.nameIdFormat());
+  }
+
+  @Test
   void acsCallbackHandsOffToMfaChallengeWhenPolicyRequiresIt() throws Exception {
     startLogin();
     policyDecision = PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE;

@@ -408,7 +408,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         resolveAssertion(doc, response, cfg, idpCerts);
 
     validateIssuer(response, assertion, cfg.getEntityId());
-    String userName = extractNameId(assertion);
+    NameIdExtraction nameIdExtraction = extractNameId(assertion);
+    String userName = nameIdExtraction.nameId();
     long assertionExpiryMs =
         validateSubjectConfirmations(assertion, endpoints, pendingState, now);
     long conditionsExpiryMs = validateConditions(assertion, endpoints, now);
@@ -428,7 +429,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     // when the NameID itself is not a CMS user name. Email attributes never select a user.
     String linkedUserName = resolveLinkedUserName(cfg, userName);
     String effectiveUserName = linkedUserName != null ? linkedUserName : userName;
-    return mapIdentity(cfg, effectiveUserName, attributes, userName, sessionIndex);
+    return mapIdentity(
+        cfg, effectiveUserName, attributes, userName, sessionIndex, nameIdExtraction.nameIdFormat());
   }
 
   private static void requireMatchingPendingState(
@@ -1096,7 +1098,14 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     }
   }
 
-  private static String extractNameId(Element assertion) throws PSSsoSamlException {
+  /**
+   * Assertion NameID value plus its {@code Format} attribute (#9354): the format is preserved
+   * into the login result/session identity so Single Logout emits the same format the IdP
+   * asserted instead of a hardcoded {@code unspecified}.
+   */
+  private record NameIdExtraction(String nameId, String nameIdFormat) {}
+
+  private static NameIdExtraction extractNameId(Element assertion) throws PSSsoSamlException {
     List<Element> subjects = childElements(assertion, NS_SAML_ASSERTION, "Subject");
     if (subjects.isEmpty()) {
       throw new PSSsoSamlException(ErrorCode.INVALID_NAME_ID, "SAML Subject is missing");
@@ -1109,7 +1118,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     if (!USER_NAME.matcher(nameId).matches()) {
       throw new PSSsoSamlException(ErrorCode.INVALID_NAME_ID, "SAML NameID is not usable");
     }
-    return nameId;
+    String nameIdFormat = StringUtils.trimToNull(nameIds.get(0).getAttribute("Format"));
+    return new NameIdExtraction(nameId, nameIdFormat);
   }
 
   private static long validateSubjectConfirmations(
@@ -1270,7 +1280,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       String userName,
       Map<String, List<String>> attributes,
       String subject,
-      String sessionIndex)
+      String sessionIndex,
+      String nameIdFormat)
       throws PSSsoSamlException {
     List<String> allRoles;
     List<String> existingRoles;
@@ -1355,7 +1366,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     // subject itself — resolution never used the email attribute — so this is bookkeeping
     // for a subject-proven sign-in, not an email-collision link.
     maybeAutoLink(cfg, subject, userName);
-    return new PSSsoSamlLoginResult(userName, finalRoles, subject, sessionIndex);
+    return new PSSsoSamlLoginResult(userName, finalRoles, subject, sessionIndex, nameIdFormat);
   }
 
   /**

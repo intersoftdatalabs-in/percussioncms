@@ -394,6 +394,64 @@ class SsoSingleLogoutServiceTest {
   }
 
   @Test
+  void samlLogoutRequestEmitsPreservedAssertionNameIdFormat() throws Exception {
+    saveSaml("corp", "https://idp.example.com/saml/slo");
+
+    Optional<String> redirect =
+        service.buildLogoutRedirect(
+            new PSSsoSessionIdentity(
+                "corp",
+                "SAML",
+                "alice@idp",
+                "sess-9",
+                null,
+                "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent"),
+            POST_LOGOUT);
+
+    assertTrue(redirect.isPresent());
+    String xml = inflateBase64(queryParam(redirect.get(), "SAMLRequest"));
+    assertTrue(
+        xml.contains(
+            "<saml:NameID Format=\"urn:oasis:names:tc:SAML:2.0:nameid-format:persistent\">alice@idp</saml:NameID>"),
+        xml);
+    assertFalse(xml.contains("nameid-format:unspecified"), xml);
+  }
+
+  @Test
+  void samlLogoutRequestFallsBackToConfiguredFormatForLegacySession() throws Exception {
+    // Sessions stamped before the format was preserved (null) use the provider's effective
+    // format; an unconfigured provider keeps the historical unspecified default.
+    SsoIdpConfig body = samlBody("https://idp.example.com/saml/slo");
+    body.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT);
+    adaptor.saveConfig("corp", body);
+    String configured =
+        inflateBase64(
+            queryParam(
+                service
+                    .buildLogoutRedirect(
+                        new PSSsoSessionIdentity("corp", "SAML", "alice@idp", "sess-9", null),
+                        POST_LOGOUT)
+                    .orElseThrow(),
+                "SAMLRequest"));
+    assertTrue(
+        configured.contains("Format=\"urn:oasis:names:tc:SAML:2.0:nameid-format:persistent\""),
+        configured);
+
+    saveSaml("plain-corp", "https://idp.example.com/saml/slo");
+    String plain =
+        inflateBase64(
+            queryParam(
+                service
+                    .buildLogoutRedirect(
+                        new PSSsoSessionIdentity("plain-corp", "SAML", "alice@idp", "sess-9", null),
+                        POST_LOGOUT)
+                    .orElseThrow(),
+                "SAMLRequest"));
+    assertTrue(
+        plain.contains("Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified\""), plain);
+  }
+
+  @Test
   void samlPostBindingSloYieldsPostFormStartAndNoRedirect() throws Exception {
     // #9219 follow-up: the stored SLO Location belongs to the POST binding (POST/Redirect
     // Locations differ), so buildLogoutStart honors it with a POST form and the redirect-only
@@ -497,6 +555,35 @@ class SsoSingleLogoutServiceTest {
     assertEquals("corp", identity.get().providerId());
     assertEquals("alice@idp", identity.get().nameId());
     assertEquals("sess-9", identity.get().sessionIndex());
+  }
+
+  @Test
+  void verifySamlLogoutRequestPreservesNameIdFormat() throws Exception {
+    KeyMaterial idpKey = SsoSamlTestSupport.newKeyMaterial();
+    saveSamlWithIdpCertificate("corp", "https://idp.example.com/saml/slo", idpKey.certificatePem());
+    String sloUrl = "https://cms.example.com/Rhythmyx/auth/saml/corp/slo";
+    String xml =
+        SsoSingleLogoutService.buildSamlLogoutRequestXml(
+            "_logout1234567890abcdefgh",
+            "2026-12-25T00:00:00Z",
+            sloUrl,
+            "https://idp.example.com/saml",
+            "alice@idp",
+            "sess-9",
+            "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent");
+    String baseQuery =
+        "SAMLRequest="
+            + urlEncode(SsoSingleLogoutService.deflateAndBase64(xml))
+            + "&RelayState=relay-state";
+    String signedQuery = signIdpRedirectQuery(idpKey, baseQuery);
+
+    Optional<PSSsoSamlLogoutIdentity> identity =
+        service.verifySamlLogoutRequest("corp", null, signedQuery, "https://cms.example.com/Rhythmyx");
+
+    assertTrue(identity.isPresent());
+    assertEquals("alice@idp", identity.get().nameId());
+    assertEquals(
+        "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent", identity.get().nameIdFormat());
   }
 
   @Test
@@ -651,6 +738,50 @@ class SsoSingleLogoutServiceTest {
             .verifySamlLogoutRequest("corp", base64, null, "https://cms.example.com/Rhythmyx")
             .isEmpty(),
         "signature over a non-root element must not verify");
+  }
+
+  @Test
+  void logoutRequestXmlEmitsNameIdFormatAndEscapesIt() {
+    String persistent =
+        SsoSingleLogoutService.buildSamlLogoutRequestXml(
+            "_id1",
+            "2026-12-24T15:00:00Z",
+            "https://idp.example.com/slo",
+            "sp-entity",
+            "alice@idp",
+            null,
+            "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent");
+    assertTrue(
+        persistent.contains(
+            "<saml:NameID Format=\"urn:oasis:names:tc:SAML:2.0:nameid-format:persistent\">"),
+        persistent);
+
+    String blankFormat =
+        SsoSingleLogoutService.buildSamlLogoutRequestXml(
+            "_id1",
+            "2026-12-24T15:00:00Z",
+            "https://idp.example.com/slo",
+            "sp-entity",
+            "alice@idp",
+            null,
+            "  ");
+    assertTrue(
+        blankFormat.contains(
+            "<saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified\">"),
+        blankFormat);
+
+    // The format is asserted data: XML-breaking chars must be escaped, never break out.
+    String hostile =
+        SsoSingleLogoutService.buildSamlLogoutRequestXml(
+            "_id1",
+            "2026-12-24T15:00:00Z",
+            "https://idp.example.com/slo",
+            "sp-entity",
+            "alice@idp",
+            null,
+            "x\"&<break>");
+    assertTrue(hostile.contains("Format=\"x&quot;&amp;&lt;break&gt;\""), hostile);
+    assertFalse(hostile.contains("x\"&<break>"), hostile);
   }
 
   @Test

@@ -464,6 +464,43 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void samlNameIdFormatAllowlistAcceptsStandardUrnsAndRejectsNonStandardVariants() {
+    // Standard URNs pinned literally (#9354): encrypted/kerberos are SAML 2.0 formats, and
+    // X509SubjectName / WindowsDomainQualifiedName keep their SAML 1.1 URNs with X/W casing.
+    String[] standard = {
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified",
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:encrypted",
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:kerberos",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:X509SubjectName",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:WindowsDomainQualifiedName",
+    };
+    for (int i = 0; i < standard.length; i++) {
+      SsoIdpConfig body = samlBody();
+      body.setNameIdFormat(standard[i]);
+      assertEquals(standard[i], adaptor.saveConfig("fmt" + i, body).getNameIdFormat(), standard[i]);
+    }
+
+    // The non-standard variants the pre-fix allowlist wrongly accepted must now be rejected.
+    String[] nonStandard = {
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:encrypted",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:kerberos",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:x509SubjectName",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:windowsDomainQualifiedName",
+    };
+    for (String bad : nonStandard) {
+      SsoIdpConfig body = samlBody();
+      body.setNameIdFormat(bad);
+      IllegalArgumentException ex =
+          assertThrows(
+              IllegalArgumentException.class, () -> adaptor.saveConfig("badfmt", body), bad);
+      assertTrue(ex.getMessage().contains("nameIdFormat"), bad + " -> " + ex.getMessage());
+    }
+  }
+
+  @Test
   void secondaryPairsRoundTripEncryptedBlankKeepsAndClearRemoves() throws Exception {
     SsoIdpConfig create = samlBody();
     create.setSigningCertificate("MIICertSp");

@@ -397,9 +397,21 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
     }
     String requestId = "_" + randomToken(24);
     recordPendingLogout(cfg.getId().trim(), requestId);
+    // #9354: emit the assertion NameID format preserved at sign-in; sessions stamped before
+    // that field existed fall back to the provider's effective (configured) format, which is
+    // still the historical unspecified default when none is configured.
+    String nameIdFormat =
+        StringUtils.defaultIfBlank(
+            StringUtils.trimToNull(identity.nameIdFormat()), cfg.effectiveNameIdFormat());
     String xml =
         buildSamlLogoutRequestXml(
-            requestId, clock.instant().toString(), sloUrl, endpoints.entityId(), subject, sessionIndex);
+            requestId,
+            clock.instant().toString(),
+            sloUrl,
+            endpoints.entityId(),
+            subject,
+            sessionIndex,
+            nameIdFormat);
     SamlSpSigner spSigner;
     try {
       spSigner = SamlSpSigner.resolveForProvider(cfg, configAdaptor);
@@ -539,11 +551,12 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
       return Optional.empty();
     }
     String nameId = firstChildText(root, NS_SAML_ASSERTION, "NameID");
+    String nameIdFormat = firstChildAttribute(root, NS_SAML_ASSERTION, "NameID", "Format");
     String sessionIndex = firstChildText(root, NS_SAML_PROTOCOL, "SessionIndex");
     if (StringUtils.isBlank(nameId) && StringUtils.isBlank(sessionIndex)) {
       return Optional.empty();
     }
-    return Optional.of(new PSSsoSamlLogoutIdentity(id, nameId, sessionIndex));
+    return Optional.of(new PSSsoSamlLogoutIdentity(id, nameId, sessionIndex, nameIdFormat));
   }
 
   // ---------------------------------------------------------- LogoutResponse (#9193)
@@ -755,6 +768,15 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
       return null;
     }
     return StringUtils.trimToNull(matches.get(0).getTextContent());
+  }
+
+  private static String firstChildAttribute(
+      Element parent, String ns, String localName, String attribute) {
+    List<Element> matches = childElements(parent, ns, localName);
+    if (matches.isEmpty()) {
+      return null;
+    }
+    return StringUtils.trimToNull(matches.get(0).getAttribute(attribute));
   }
 
   private static List<Element> childElements(Element parent, String ns, String localName) {
@@ -1120,6 +1142,23 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
       String issuerEntityId,
       String nameId,
       String sessionIndex) {
+    return buildSamlLogoutRequestXml(
+        requestId, issueInstant, destination, issuerEntityId, nameId, sessionIndex, null);
+  }
+
+  /**
+   * LogoutRequest carrying the assertion NameID format (#9354): {@code nameIdFormat} is the
+   * format preserved at sign-in; blank/null keeps the historical {@code unspecified} default.
+   * The format value is IdP-asserted data, so it is XML-escaped like every other value here.
+   */
+  static String buildSamlLogoutRequestXml(
+      String requestId,
+      String issueInstant,
+      String destination,
+      String issuerEntityId,
+      String nameId,
+      String sessionIndex,
+      String nameIdFormat) {
     StringBuilder sb = new StringBuilder();
     sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
     sb.append("<samlp:LogoutRequest xmlns:samlp=\"")
@@ -1135,8 +1174,9 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
         .append("\">");
     sb.append("<saml:Issuer>").append(escapeXml(issuerEntityId)).append("</saml:Issuer>");
     if (StringUtils.isNotBlank(nameId)) {
+      String format = StringUtils.defaultIfBlank(StringUtils.trimToNull(nameIdFormat), NAMEID_UNSPECIFIED);
       sb.append("<saml:NameID Format=\"")
-          .append(NAMEID_UNSPECIFIED)
+          .append(escapeXml(format))
           .append("\">")
           .append(escapeXml(nameId.trim()))
           .append("</saml:NameID>");

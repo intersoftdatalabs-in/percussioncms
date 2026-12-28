@@ -28,11 +28,22 @@ import java.io.Serializable;
  * @param sessionIndex SAML SessionIndex when asserted, may be {@code null}
  * @param idTokenHint OIDC ID token for {@code id_token_hint} logout, may be {@code null};
  *     server-side session only, never rendered
+ * @param nameIdFormat SAML assertion NameID {@code Format} (#9354), may be {@code null}
+ *     (SAML sessions stamped before this field existed, or assertions with no Format — Single
+ *     Logout then falls back to the provider's effective format)
  */
 public record PSSsoSessionIdentity(
     String providerId,
     String providerType,
     String subject,
     String sessionIndex,
-    String idTokenHint)
-    implements Serializable {}
+    String idTokenHint,
+    String nameIdFormat)
+    implements Serializable {
+
+  /** Back-compat constructor for callers predating the assertion NameID format (#9354). */
+  public PSSsoSessionIdentity(
+      String providerId, String providerType, String subject, String sessionIndex, String idTokenHint) {
+    this(providerId, providerType, subject, sessionIndex, idTokenHint, null);
+  }
+}

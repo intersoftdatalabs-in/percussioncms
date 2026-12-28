@@ -157,10 +157,12 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           SsoIdpConfig.NAMEID_FORMAT_TRANSIENT,
           SsoIdpConfig.NAMEID_FORMAT_PERSISTENT,
           SsoIdpConfig.NAMEID_FORMAT_EMAIL,
-          "urn:oasis:names:tc:SAML:1.1:nameid-format:encrypted",
-          "urn:oasis:names:tc:SAML:1.1:nameid-format:kerberos",
-          "urn:oasis:names:tc:SAML:1.1:nameid-format:x509SubjectName",
-          "urn:oasis:names:tc:SAML:1.1:nameid-format:windowsDomainQualifiedName");
+          // encrypted/kerberos are SAML 2.0 URNs; the x509/windows entries keep their SAML 1.1
+          // URNs with standard X/W casing (SAML 2.0 Core §8.3.3/§8.3.4).
+          SsoIdpConfig.NAMEID_FORMAT_ENCRYPTED,
+          SsoIdpConfig.NAMEID_FORMAT_KERBEROS,
+          SsoIdpConfig.NAMEID_FORMAT_X509_SUBJECT_NAME,
+          SsoIdpConfig.NAMEID_FORMAT_WINDOWS_DOMAIN_QUALIFIED_NAME);
 
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 

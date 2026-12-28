@@ -250,6 +250,26 @@ class SsoSamlLoginServiceTest {
             .getLength());
   }
 
+  // ------------------------------------------------ assertion NameID format preservation (#9354)
+
+  @Test
+  void completeLoginPreservesAssertionNameIdFormat() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "editor")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameIdFormat = SsoIdpConfig.NAMEID_FORMAT_PERSISTENT;
+    PSSsoSamlLoginResult result = complete(sign(spec));
+    assertEquals("alice", result.subject());
+    assertEquals(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT, result.nameIdFormat());
+  }
+
+  @Test
+  void completeLoginWithoutAssertionNameIdFormatLeavesItNull() throws Exception {
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "editor")));
+    PSSsoSamlLoginResult result = complete(sign(validSpec(REQUEST_ID)));
+    assertEquals("alice", result.subject());
+    assertNull(result.nameIdFormat(), "no Format attribute must stay null (logout falls back)");
+  }
+
   // ------------------------------------------------ encrypted assertions (#9272)
 
   private KeyMaterial configureEncryptionProvider(String provider) throws Exception {

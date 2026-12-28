@@ -78,6 +78,28 @@ public class SsoIdpConfig {
   public static final String NAMEID_FORMAT_EMAIL =
       "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress";
 
+  /** SAML NameID format: encrypted (#9317) — a SAML 2.0 URN, not SAML 1.1. */
+  public static final String NAMEID_FORMAT_ENCRYPTED =
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:encrypted";
+
+  /** SAML NameID format: Kerberos principal name (#9317) — a SAML 2.0 URN, not SAML 1.1. */
+  public static final String NAMEID_FORMAT_KERBEROS =
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:kerberos";
+
+  /**
+   * SAML NameID format: X.509 subject name (#9317). Standard casing is {@code X509SubjectName}
+   * (capital X) in the SAML 1.1 URN (SAML 2.0 Core §8.3.3).
+   */
+  public static final String NAMEID_FORMAT_X509_SUBJECT_NAME =
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:X509SubjectName";
+
+  /**
+   * SAML NameID format: Windows domain qualified name (#9317). Standard casing is {@code
+   * WindowsDomainQualifiedName} (capital W) in the SAML 1.1 URN (SAML 2.0 Core §8.3.4).
+   */
+  public static final String NAMEID_FORMAT_WINDOWS_DOMAIN_QUALIFIED_NAME =
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:WindowsDomainQualifiedName";
+
   private String id;
   private String displayName;
   private SsoProviderType type;

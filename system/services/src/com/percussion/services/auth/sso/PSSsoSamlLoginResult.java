@@ -29,8 +29,12 @@ import java.util.List;
  * @param subject SAML NameID (stable IdP subject), or {@code null} when unavailable
  * @param sessionIndex SAML {@code AuthnStatement/@SessionIndex} when the IdP asserted one
  *     (used by Single Logout), or {@code null}
+ * @param nameIdFormat SAML assertion NameID {@code Format} when the IdP asserted one (used
+ *     by Single Logout so the LogoutRequest NameID carries the assertion format, #9354), or
+ *     {@code null}
  */
-public record PSSsoSamlLoginResult(String userName, List<String> roles, String subject, String sessionIndex) {
+public record PSSsoSamlLoginResult(
+    String userName, List<String> roles, String subject, String sessionIndex, String nameIdFormat) {
 
   public PSSsoSamlLoginResult {
     roles = roles == null ? List.of() : List.copyOf(roles);
@@ -38,6 +42,11 @@ public record PSSsoSamlLoginResult(String userName, List<String> roles, String s
 
   /** Back-compat constructor for callers/tests predating linking/SLO fields (#8981). */
   public PSSsoSamlLoginResult(String userName, List<String> roles) {
-    this(userName, roles, null, null);
+    this(userName, roles, null, null, null);
+  }
+
+  /** Back-compat constructor for callers/tests predating the assertion NameID format (#9354). */
+  public PSSsoSamlLoginResult(String userName, List<String> roles, String subject, String sessionIndex) {
+    this(userName, roles, subject, sessionIndex, null);
   }
 }
