@@ -1,7 +1,7 @@
 ---
 id: admin-active-assembly
 title: Active Assembly
-description: React Active Assembly — preview-first page assembly with Content/Layout/Style modes over one editing session, in-canvas slot selection, drag-and-drop reordering, inline field editing (including image alt text and choice fields), page metadata/SEO chrome, workflow transitions, scheduled transitions, autosave draft recovery, RichTextToolbar, preview-only mode, embedded Assembly Compare, and Publish Now
+description: React Active Assembly — preview-first page assembly with Content/Layout/Style modes over one editing session, in-canvas slot selection, drag-and-drop reordering, inline field editing (including image alt text and choice fields), page metadata/SEO chrome, workflow transitions, scheduled transitions, autosave draft recovery, RichTextToolbar, preview-only mode, embedded Assembly Compare, Publish Now, Stage, Remove from staging, Take down, and Publishing history
 version: "8.2"
 order: 43
 tags: [admin, active assembly, assembling, slots, ui, preview]
@@ -490,6 +490,51 @@ to **Save fields** and **Cancel**:
   claiming success. **Publish Now** is offered for saved pages and assets —
   not templates, folders, or unsaved items — and is unavailable while a
   field save is in flight.
+
+## Stage, Remove from staging, Take down, and Publishing history
+
+The session strip also carries the same item-level publishing actions the
+[Content Editor](id:admin-content-editor) offers for the open item, reusing
+the shared publish handlers and the Publishing history dialog. Each action
+confirms through the in-app dialog (**Cancel** or **Escape** sends nothing)
+and never reloads or clears your field edits, so unsaved Content, Layout,
+and Style drafts — and the close-tab / **Check In** dirty guards — survive:
+
+- **Stage** asks first, then copies the open page or asset to staging
+  (`GET /services/sitemanage/publish/page/staging/{id}` or
+  `/resource/staging/{id}`). Success announces **Item staged.**; HTTP
+  **400** / **403** and application-level `FORBIDDEN` / `BADCONFIG` /
+  `INVALID` responses stay on the host as failures (**Could not stage
+  this item.**) and never claim success. Stage does not publish live.
+- **Remove from staging** asks first, then removes the open page or asset
+  from staging (`GET
+  /services/sitemanage/publish/takedown/page/staging/{id}` or
+  `/takedown/resource/staging/{id}`). Success announces **Item removed
+  from staging.**; HTTP failures stay on the host. It does not unpublish
+  the live site or delete the CMS item.
+- **Take down** (unpublish) asks first; the confirm lists the pages that
+  link to the item (`GET
+  /services/itemmanagement/item/findLinkedItems/{id}`, up to ten), then
+  calls `GET /services/sitemanage/publish/takedown/page/{id}` or
+  `/takedown/resource/{id}` (or `PUT` of the linked-page list when that
+  list is non-empty). Success announces **Item taken down.**; HTTP
+  **400** / **403** and application-level refusals stay on the host and
+  never claim success. Take down does not delete the CMS item.
+- **Publishing history** opens the read-only item history dialog (`GET
+  /services/itemmanagement/item/pubhistory/{id}`) listing server,
+  location, revision, date, operation, and status rows newest first. It
+  never publishes or takes down; an item that has never been published
+  shows an empty-history message, and HTTP **404** / **403** are errors in
+  the dialog rather than empty success. **Close** (or **Escape**) closes it
+  and returns focus to the button that opened it.
+
+**Stage**, **Remove from staging**, and **Take down** are offered for saved
+pages and assets — not templates, folders, or unsaved items — and only in
+the edit session (**Preview only** hides them, while **Publishing history**
+stays readable in both edit and **Preview only**). The buttons are disabled
+while a field or override save is in flight or an item-level publish action
+is already running, and a refresh after switching to another item clears
+in-flight completion/error notices and closes the history dialog.
 
 ## Assembly Compare
 
