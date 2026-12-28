@@ -57,10 +57,12 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
 
   private static final String RAW_REALM_PASSWORD = "realm-password-secret";
   private static final String RAW_REALM_AUDITOR_PASSWORD = "realm-auditor-secret";
+  private static final String RAW_REALM_ALICE_PASSWORD = "Example987!";
   private static final String RAW_REALM_TOKEN = "realm-fallback-token-secret";
   private static final String RAW_REALM_XML_PASSWORD = "realm-xml-secret";
   private static final String RAW_TOMCAT_USER_PASSWORD = "tomcat-user-secret";
   private static final String RAW_TOMCAT_ADMIN_PASSWORD = "tomcat-admin-secret";
+  private static final String RAW_PROCESS_PASSWORD = "process-env-password-secret";
 
   private static final String DTS_REALM_PROPERTIES =
       "# Jetty HashLoginService realm (username: password[,roles...])\n"
@@ -69,6 +71,9 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
           + ",deliverymanager,admin\n"
           + "auditor: "
           + RAW_REALM_AUDITOR_PASSWORD
+          + ",viewer\n"
+          + "alice="
+          + RAW_REALM_ALICE_PASSWORD
           + ",viewer\n"
           + "fallbackSecretToken="
           + RAW_REALM_TOKEN
@@ -164,6 +169,7 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
   private static final String COMPARE_XML =
       """
       <?xml version="1.0" encoding="UTF-8"?>
+      <!DOCTYPE Compare SYSTEM "sys_Compare.dtd">
       <Compare version="1.0">
         <options>
           <option name="dcGranularity">20</option>
@@ -207,6 +213,7 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
   private static final String STORED_ACTIONS_XML =
       """
       <?xml version="1.0" encoding="UTF-8"?>
+      <!DOCTYPE StoredActions SYSTEM "sys_StoredActions.dtd">
       <StoredActions>
         <ActionSet name="checkoutedit">
           <Action name="checkout" ignoreError="yes" />
@@ -299,6 +306,7 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
             </params>
             <env>
               <PSXParam name="EXEC_PORT" value="8080" />
+              <PSXParam name="PASSWORD" value="@@PROCESS_PASSWORD@@" />
             </env>
           </PSXProcessDef>
           <PSXProcessDef os="linux">
@@ -306,7 +314,8 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
           </PSXProcessDef>
         </PSXProcess>
       </Processes>
-      """;
+      """
+          .replace("@@PROCESS_PASSWORD@@", RAW_PROCESS_PASSWORD);
 
   private static final String SYS_PROCESSES_XML =
       """
@@ -464,8 +473,14 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
         entry(adaptor, "dtsRealm.user.auditor.password");
     assertTrue(auditorPassword.getSecret());
     assertEquals("********", auditorPassword.getCurrentValue());
+    ConfigurationCatalogEntry realmAlicePassword =
+        entry(adaptor, "dtsRealm.user.alice.password");
+    assertTrue(realmAlicePassword.getSecret());
+    assertEquals("********", realmAlicePassword.getCurrentValue());
+    assertEquals(
+        "viewer", entry(adaptor, "dtsRealm.user.alice.roles").getCurrentValue());
     ConfigurationCatalogEntry realmToken =
-        entry(adaptor, "dtsRealm.setting.fallbackSecretToken");
+        entry(adaptor, "dtsRealm.user.fallbackSecretToken.password");
     assertTrue(realmToken.getSecret());
     assertEquals("********", realmToken.getCurrentValue());
 
@@ -716,6 +731,14 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
         "EXEC_PORT",
         entry(adaptor, "rwProcesses.process.start.processDef.0.env.0.name")
             .getCurrentValue());
+    ConfigurationCatalogEntry processEnvPassword =
+        entry(adaptor, "rwProcesses.process.start.processDef.0.env.1.value");
+    assertTrue(processEnvPassword.getSecret());
+    assertEquals("********", processEnvPassword.getCurrentValue());
+    assertEquals(
+        "PASSWORD",
+        entry(adaptor, "rwProcesses.process.start.processDef.0.env.1.name")
+            .getCurrentValue());
     assertEquals(
         "execd.bin",
         entry(adaptor, "rwProcesses.process.start.processDef.1.executable.value")
@@ -757,19 +780,23 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
         assertEquals("ADMIN", e.getVisibility(), e.getKey());
         assertNoFieldContains(e, RAW_REALM_PASSWORD);
         assertNoFieldContains(e, RAW_REALM_AUDITOR_PASSWORD);
+        assertNoFieldContains(e, RAW_REALM_ALICE_PASSWORD);
         assertNoFieldContains(e, RAW_REALM_TOKEN);
         assertNoFieldContains(e, RAW_REALM_XML_PASSWORD);
         assertNoFieldContains(e, RAW_TOMCAT_USER_PASSWORD);
         assertNoFieldContains(e, RAW_TOMCAT_ADMIN_PASSWORD);
+        assertNoFieldContains(e, RAW_PROCESS_PASSWORD);
       }
     }
     for (ConfigurationCatalogEntry e : adaptor.exportEntries(null, null, null).getEntries()) {
       assertNoFieldContains(e, RAW_REALM_PASSWORD);
       assertNoFieldContains(e, RAW_REALM_AUDITOR_PASSWORD);
+      assertNoFieldContains(e, RAW_REALM_ALICE_PASSWORD);
       assertNoFieldContains(e, RAW_REALM_TOKEN);
       assertNoFieldContains(e, RAW_REALM_XML_PASSWORD);
       assertNoFieldContains(e, RAW_TOMCAT_USER_PASSWORD);
       assertNoFieldContains(e, RAW_TOMCAT_ADMIN_PASSWORD);
+      assertNoFieldContains(e, RAW_PROCESS_PASSWORD);
     }
     for (String source : sources) {
       List<ConfigurationCatalogEntry> filtered = adaptor.listEntries(null, null, source);
@@ -891,6 +918,11 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
                 ReadOnlyConfigDomains.SOURCE_TOMCAT_USERS_XML)));
     assertTrue(dtsXxe.definitions().isEmpty());
 
+    String xxeCompare =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            + "<!DOCTYPE Compare [ <!ENTITY xxe SYSTEM \"file:///etc/passwd\"> ]>\n"
+            + "<Compare version=\"&xxe;\"><options><option name=\"dcGranularity\">&xxe;"
+            + "</option></options></Compare>\n";
     Path badConfigDir = Files.createDirectories(tempDir.resolve("xxe-routing"));
     Path sysLibrary = write(
         badConfigDir,
@@ -901,7 +933,9 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
             ReadOnlyConfigDomains.SystemConfigRoutingFiles.of(
                 null,
                 write(badConfigDir, "bad-request-handlers.xml", "<RequestHandlerDefs>"),
-                List.of(write(badConfigDir, "storedActions.xml", "<StoredActions>")),
+                List.of(
+                    write(badConfigDir, "storedActions.xml", "<StoredActions>"),
+                    write(badConfigDir, "compare.xml", xxeCompare)),
                 null,
                 write(badConfigDir, "bad-package.xml", xxe.replace("root", "PSXPackageConfiguration")),
                 write(badConfigDir, "bad-dependency.xml", xxe.replace("root", "PSXDependencyMap")),
@@ -921,7 +955,8 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
                         || ReadOnlyConfigDomains.SOURCE_CSMAPS_XML.equals(d.sourceFile())
                         || ReadOnlyConfigDomains.SOURCE_RW_PROCESSES_XML.equals(d.sourceFile())
                         || ReadOnlyConfigDomains.SOURCE_SYS_PROCESSES_XML.equals(d.sourceFile())
-                        || "storedActions.xml".equals(d.sourceFile())),
+                        || "storedActions.xml".equals(d.sourceFile())
+                        || "compare.xml".equals(d.sourceFile())),
         routingXxe.definitions().toString());
 
     // A bad XML file does not suppress valid sibling files.

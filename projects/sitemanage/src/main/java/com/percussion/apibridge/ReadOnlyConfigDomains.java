@@ -5714,57 +5714,28 @@ final class ReadOnlyConfigDomains {
   }
 
   /**
-   * Parse a Jetty HashLoginService realm file ({@code username: password[,roles...]} per line).
-   * Passwords are always masked (secret raw values, never returned raw). A {@code key=value}
-   * line without a colon is treated as a generic realm setting through the shared classifier so
-   * secret-named settings are still masked; comment and blank lines are ignored.
+   * Parse a Jetty HashLoginService realm file using Java properties semantics (both {@code :}
+   * and {@code =} delimiters, as Jetty's {@code PropertyUserStore} loads it via {@code
+   * Properties.load}). Each property is {@code username=password[,roles...]} or {@code
+   * username: password[,roles...]}; the password portion is always masked (secret raw value,
+   * never returned raw) and any roles are read-only. Comment and blank lines are ignored.
    */
   private static void parseDtsRealmProperties(Path path, Accumulator acc) {
-    List<String> lines;
-    try {
-      lines = Files.readAllLines(path, StandardCharsets.UTF_8);
-    } catch (IOException | RuntimeException e) {
-      log.debug(
-          "Unable to read {} for read-only catalog discovery: {}",
-          path.getFileName(),
-          e.getMessage());
-      return;
-    }
+    Map<String, String> entries = parseOrderedProperties(path);
     Set<String> used = new LinkedHashSet<>();
     int index = 0;
-    for (String rawLine : lines) {
-      String line = rawLine.trim();
-      if (line.isEmpty() || line.startsWith("#") || line.startsWith("!")) {
-        continue;
+    for (Map.Entry<String, String> entry : entries.entrySet()) {
+      String username = StringUtils.trimToNull(entry.getKey());
+      if (username != null) {
+        addDtsRealmUserEntry(username, entry.getValue(), index, used, acc);
       }
-      int colon = line.indexOf(':');
-      int equals = line.indexOf('=');
-      if (colon > 0 && (equals < 0 || colon < equals)) {
-        addDtsRealmUserEntry(line, colon, index++, used, acc);
-        continue;
-      }
-      if (equals > 0) {
-        String settingKey = line.substring(0, equals).trim();
-        String settingValue = line.substring(equals + 1).trim();
-        addOperationalXmlValue(
-            acc,
-            "dtsRealm.setting." + keyToken(settingKey, "setting-" + index),
-            "DTS realm setting '" + settingKey + "'",
-            CATEGORY_AUTH,
-            SOURCE_DTS_REALM_PROPERTIES,
-            settingValue);
-        index++;
-      }
+      index++;
     }
   }
 
   private static void addDtsRealmUserEntry(
-      String line, int colon, int index, Set<String> used, Accumulator acc) {
-    String username = line.substring(0, colon).trim();
-    if (username.isEmpty()) {
-      return;
-    }
-    String rest = line.substring(colon + 1).trim();
+      String username, String rawValue, int index, Set<String> used, Accumulator acc) {
+    String rest = rawValue == null ? "" : rawValue.trim();
     String identity = uniqueIdentity(keyToken(username, "user-" + index), index, used);
     String base = "dtsRealm.user." + identity;
     int comma = rest.indexOf(',');
@@ -6044,7 +6015,7 @@ final class ReadOnlyConfigDomains {
    * {@code RequestRoots/RequestRoot} ({@code baseName}) with indexed {@code RequestType} texts.
    */
   private static void parseRequestHandlersXml(Path path, Accumulator acc) {
-    Document doc = parseXmlQuietly(path, SOURCE_REQUEST_HANDLERS_XML);
+    Document doc = parseXmlQuietly(path, SOURCE_REQUEST_HANDLERS_XML, DTD_SAFE_OPTIONS);
     if (doc == null) {
       return;
     }
@@ -6107,7 +6078,7 @@ final class ReadOnlyConfigDomains {
    */
   private static void parseRequestHandlerConfigFile(
       Path path, String fileName, Accumulator acc) {
-    Document doc = parseXmlQuietly(path, fileName);
+    Document doc = parseXmlQuietly(path, fileName, DTD_SAFE_OPTIONS);
     if (doc == null) {
       return;
     }
@@ -6637,14 +6608,31 @@ final class ReadOnlyConfigDomains {
       Element params, String base, String label, String sourceFile, Accumulator acc) {
     int index = 0;
     for (Element param : childElements(params)) {
-      String paramBase = base + "." + index++;
-      addXmlAttributes(
-          acc, param, paramBase, label + " parameter", CATEGORY_SERVER, sourceFile);
-      String text = StringUtils.trimToNull(param.getTextContent());
-      if (text != null) {
-        addOperationalXmlValue(
-            acc, paramBase, label + " parameter", CATEGORY_SERVER, sourceFile, text);
-      }
+      addProcessParam(param, base + "." + index++, label, sourceFile, acc);
+    }
+  }
+
+  private static void addProcessParam(
+      Element param, String paramBase, String label, String sourceFile, Accumulator acc) {
+    String paramName = StringUtils.trimToNull(param.getAttribute("name"));
+    boolean paramSecret = paramName != null && looksSecretKey(paramName);
+    for (String attr : sortedAttributeNames(param)) {
+      boolean forceSecret =
+          paramSecret
+              && ("value".equalsIgnoreCase(attr) || "defaultValue".equalsIgnoreCase(attr));
+      addOperationalXmlValue(
+          acc,
+          paramBase + "." + keyToken(attr, attr),
+          label + " parameter " + attr,
+          CATEGORY_SERVER,
+          sourceFile,
+          param.getAttribute(attr),
+          forceSecret);
+    }
+    String text = StringUtils.trimToNull(param.getTextContent());
+    if (text != null) {
+      addOperationalXmlValue(
+          acc, paramBase, label + " parameter", CATEGORY_SERVER, sourceFile, text, paramSecret);
     }
   }
 

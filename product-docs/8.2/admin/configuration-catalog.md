@@ -724,15 +724,15 @@ All resolution uses portable path joins.
 **DTS realm and Tomcat users (category `Auth`)** — resolved under the deployed
 DTS `Deployment/Server` (or `Staging/Deployment/Server`) layout:
 
-- **Jetty realm properties (`etc/dts-realm.properties`)** — each
-  `username: password[,roles…]` line contributes
+- **Jetty realm properties (`etc/dts-realm.properties`)** — parsed with Java
+  properties semantics (both `username: password[,roles…]` and
+  `username=password[,roles…]` delimiters are accepted, matching Jetty's
+  `PropertyUserStore`); each entry contributes
   `dtsRealm.user.<user>.password` and (when present)
   `dtsRealm.user.<user>.roles`. The password entry is **always masked** and is
-  never returned raw (export shows `********` when configured). The shipped
-  file is locked (no committed user entry); an operator-supplied realm masks
-  every password the same way. A `key=value` line without a colon is treated as
-  a realm setting through the shared classifier, so secret-named settings are
-  masked too.
+  never returned raw (export shows `********` when configured), regardless of
+  delimiter. The shipped file is locked (no committed user entry); an
+  operator-supplied realm masks every password the same way.
 - **Jetty realm wiring (`etc/dts-realm.xml`)** — each HashLoginService
   `<New>` bean keyed by bean id (`dtsRealm.metadataLogin…`), with its class and
   `<Set name=…>` values (`set.name`, `set.hotReload`, …). A credential-named
@@ -783,7 +783,8 @@ directories, or the source `system/config` layout:
   `Server`)** — per process (`<keyPrefix>.process.<name>.name`/`.type`), each
   OS process definition (`processDef.<n>.os`) with its `dir`/`executable`
   attributes, `params` (`params.<m>.name`/`.value`/`.resolver`) and `env`
-  entries.
+  entries. A credential-named parameter or environment variable (for example
+  `PASSWORD`) masks its value; the parameter name itself stays visible.
 
 To change any of these values, edit the originating file and restart the
 affected server (CMS or Delivery Tier) to apply it; the catalog never writes
