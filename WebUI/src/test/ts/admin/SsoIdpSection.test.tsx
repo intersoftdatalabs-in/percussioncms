@@ -1223,7 +1223,7 @@ describe("SsoIdpSection", () => {
     vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
       {
         ...sampleSamlConfig(),
-        nameIdFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
+        nameIdFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
         forceAuthn: true,
         authnContextClassRef:
           "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
@@ -1238,7 +1238,7 @@ describe("SsoIdpSection", () => {
 
     expect(
       (screen.getByTestId("sso-idp-nameid-format") as HTMLSelectElement).value,
-    ).toBe("urn:oasis:names:tc:SAML:2.0:nameid-format:transient");
+    ).toBe("urn:oasis:names:tc:SAML:2.0:nameid-format:persistent");
     expect(
       (screen.getByTestId("sso-idp-force-authn") as HTMLInputElement).checked,
     ).toBe(true);
@@ -1269,7 +1269,7 @@ describe("SsoIdpSection", () => {
     await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
     let payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
     expect(payload.nameIdFormat).toBe(
-      "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
     );
     expect(payload.forceAuthn).toBe(true);
     expect(payload.secondarySigningCertificate).toBe("MIICertSp2");

@@ -66,7 +66,13 @@ public class SsoIdpConfig {
   public static final String NAMEID_FORMAT_UNSPECIFIED =
       "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified";
 
-  /** SAML NameID format: transient (#9317). */
+  /**
+   * SAML NameID format: transient (#9317). Retained with its correct SAML 2.0 URN, but not
+   * accepted on save (#9354 round 3): transient identifiers are ephemeral per login while
+   * sign-in uses the NameID itself as the CMS username/account-link key, so an honoring IdP
+   * would break returning users until account selection can use a stable authenticated
+   * attribute independent of the NameID.
+   */
   public static final String NAMEID_FORMAT_TRANSIENT =
       "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
 
@@ -872,11 +878,14 @@ public class SsoIdpConfig {
   @Schema(
       description =
           "SAML NameID format requested in the AuthnRequest and advertised in SP metadata."
-              + " Supported values are the unspecified, transient, persistent, and"
-              + " emailAddress nameid-format URNs — the formats the assertion parser can"
-              + " consume; other standard formats (encrypted, kerberos, X509SubjectName,"
-              + " WindowsDomainQualifiedName) are rejected on save until subject handling for"
-              + " them exists. Blank uses unspecified, the historical default (#9317).")
+              + " Supported values are the unspecified, persistent, and emailAddress"
+              + " nameid-format URNs — the stable formats the assertion parser can consume;"
+              + " transient is rejected on save because its ephemeral per-login identifiers"
+              + " cannot identify a returning user (the NameID is used as the CMS"
+              + " username/account-link key), and other standard formats (encrypted,"
+              + " kerberos, X509SubjectName, WindowsDomainQualifiedName) are rejected until"
+              + " subject handling for them exists. Blank uses unspecified, the historical"
+              + " default (#9317).")
   public String getNameIdFormat() {
     return nameIdFormat;
   }

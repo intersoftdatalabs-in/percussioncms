@@ -54,13 +54,14 @@ const ID_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 /**
  * SAML NameID formats offered in the provider form (#9317). Option labels are the format
  * URNs themselves (technical identifiers administrators copy); the empty value keeps the
- * server-side unspecified default.
+ * server-side unspecified default. `transient` is deliberately not offered (#9354 round 3):
+ * its ephemeral per-login identifiers cannot identify a returning user because sign-in uses
+ * the NameID itself as the CMS username/account-link key, and the server rejects it on save.
  */
 const NAMEID_FORMAT_UNSPECIFIED =
   "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified";
 const NAMEID_FORMAT_OPTIONS: string[] = [
   "",
-  "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
   "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
   "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
 ];

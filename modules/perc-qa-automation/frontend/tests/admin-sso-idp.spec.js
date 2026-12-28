@@ -462,6 +462,12 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await expect(page.getByTestId("sso-idp-max-age")).toHaveCount(0);
     // SAML protocol options and staged rollover fields (#9317) render with SAML.
     await expect(page.getByTestId("sso-idp-nameid-format")).toBeVisible();
+    // Transient is not offered (#9354): ephemeral per-login IDs cannot identify a
+    // returning user (NameID is the CMS username/link key). Options are blank
+    // (unspecified default), persistent, and emailAddress only.
+    await expect(
+      page.getByTestId("sso-idp-nameid-format").locator("option"),
+    ).toHaveCount(3);
     await expect(page.getByTestId("sso-idp-force-authn")).toBeVisible();
     await expect(page.getByTestId("sso-idp-authn-context")).toBeVisible();
     await expect(page.getByTestId("sso-idp-secondary-signing-cert")).toBeVisible();

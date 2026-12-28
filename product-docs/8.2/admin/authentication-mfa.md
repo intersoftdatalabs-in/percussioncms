@@ -690,10 +690,15 @@ signing pair: either, both, or neither may be configured.
 sign-in request and its verification. **NameID Format** emits the chosen standard
 nameid-format URN as the `NameIDPolicy` `Format` in the AuthnRequest and as the SP metadata
 `NameIDFormat` (blank keeps the historical `unspecified` format). Supported values are
-`unspecified`, `transient`, `persistent`, and `emailAddress` — the formats the assertion
-parser can consume; a `transient` request omits the `AllowCreate` attribute as SAML 2.0
-requires, and the other standard formats (`encrypted`, `kerberos`, `X509SubjectName`,
-`WindowsDomainQualifiedName`) are rejected on save until subject handling for them exists.
+`unspecified`, `persistent`, and `emailAddress` — the stable formats the assertion parser
+can consume. `transient` is rejected on save: transient identifiers are ephemeral per
+login, but sign-in uses the NameID itself as the CMS username/account-link key, so an IdP
+honoring `transient` would break returning users (sign-in denied with just-in-time
+provisioning off, or a freshly provisioned account per login with it on) until account
+selection can use a stable authenticated attribute independent of the NameID. The other
+standard formats (`encrypted`, `kerberos`, `X509SubjectName`,
+`WindowsDomainQualifiedName`) are likewise rejected on save until subject handling for
+them exists.
 **Force authentication**
 emits `ForceAuthn="true"` on the AuthnRequest, requiring the IdP to re-authenticate the user
 even when an IdP session exists (blank/off emits nothing). **Required AuthnContext ClassRef**

@@ -781,7 +781,10 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         .append("\"");
     // SAML 2.0 Errata E14 (§3.4.1.1): AllowCreate MUST NOT be used with the transient
     // NameID format (a conforming IdP may reject it with InvalidNameIDPolicy), so it is
-    // omitted for transient and emitted as true for every other format.
+    // omitted for transient and emitted as true for every other format. Transient is no
+    // longer accepted on save (#9354 round 3 — ephemeral IDs cannot identify a returning
+    // user); this branch remains protocol-correct defense for legacy/hand-edited stored
+    // entries that still carry the transient format.
     if (!SsoIdpConfig.NAMEID_FORMAT_TRANSIENT.equals(nameIdFormat)) {
       sb.append(" AllowCreate=\"true\"");
     }

@@ -465,12 +465,11 @@ class SsoIdpConfigAdaptorTest {
 
   @Test
   void samlNameIdFormatAllowlistAcceptsOnlyConsumableFormats() {
-    // Consumable standard URNs pinned literally (#9354): the formats the assertion parser
-    // can consume (direct NameID values matching its USER_NAME pattern), matching the
-    // admin UI options.
+    // Consumable standard URNs pinned literally (#9354): the stable formats the assertion
+    // parser can consume (direct NameID values matching its USER_NAME pattern), matching
+    // the admin UI options.
     String[] consumable = {
       "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified",
-      "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
       "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
       "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
     };
@@ -481,13 +480,28 @@ class SsoIdpConfigAdaptorTest {
           consumable[i], adaptor.saveConfig("fmt" + i, body).getNameIdFormat(), consumable[i]);
     }
 
+    // Transient must be rejected on save with a clear 400 (#9354 round 3): its identifiers
+    // are ephemeral per login, but sign-in uses the NameID itself as the CMS
+    // username/account-link key, so a returning user would be denied (JIT off) or freshly
+    // JIT-provisioned per login (JIT on).
+    SsoIdpConfig transientBody = samlBody();
+    transientBody.setNameIdFormat("urn:oasis:names:tc:SAML:2.0:nameid-format:transient");
+    IllegalArgumentException transientEx =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> adaptor.saveConfig("badfmt-transient", transientBody));
+    assertTrue(transientEx.getMessage().contains("nameIdFormat"), transientEx.getMessage());
+    assertTrue(transientEx.getMessage().contains("transient"), transientEx.getMessage());
+    assertTrue(transientEx.getMessage().contains("ephemeral"), transientEx.getMessage());
+    assertNull(adaptor.getConfig("badfmt-transient"), "rejected saves must not persist");
+
     // Standard-but-unconsumable formats must be rejected on save (#9354 round 2): a
     // conforming IdP response for encrypted carries EncryptedID (only EncryptedAssertion
     // decryption exists), and kerberos (name/instance@REALM), X509SubjectName (DN values),
     // and WindowsDomainQualifiedName (DOMAIN-backslash-user) values fail the parser's USER_NAME
     // pattern — saving them would guarantee sign-in failure. Their URNs stay pinned here
     // so the constants in SsoIdpConfig keep the correct standard spellings: encrypted/
-    // kerberos are SAML 2.0 formats, X509/Windows keep SAML 1.1 URNs with X/W casing.
+    // kerberos/transient are SAML 2.0 formats, X509/Windows keep SAML 1.1 URNs with X/W casing.
     String[] unsupportedStandard = {
       "urn:oasis:names:tc:SAML:2.0:nameid-format:encrypted",
       "urn:oasis:names:tc:SAML:2.0:nameid-format:kerberos",
@@ -541,6 +555,29 @@ class SsoIdpConfigAdaptorTest {
     assertEquals(Boolean.FALSE, result.getValid());
     assertTrue(
         result.getMessages().stream().anyMatch(m -> m.contains("nameIdFormat")),
+        String.valueOf(result.getMessages()));
+  }
+
+  @Test
+  void testConfigFlagsStoredTransientNameIdFormat() throws Exception {
+    // A legacy/hand-edited registry entry carrying transient (#9354 round 3) must be
+    // flagged by testConfig with the ephemeral-identity reason instead of reported
+    // complete: NameID is the username/link key, so ephemeral IDs break returning users.
+    Files.createDirectories(registryFile.get().getParent());
+    Files.writeString(
+        registryFile.get(),
+        "{\"providers\":{\"legacy-transient\":{\"type\":\"SAML\",\"enabled\":true,"
+            + "\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\","
+            + "\"idpCertificate\":\"MIICertIdp\","
+            + "\"nameIdFormat\":\"urn:oasis:names:tc:SAML:2.0:nameid-format:transient\"}}}",
+        StandardCharsets.UTF_8);
+
+    SsoIdpConfigTestResult result = adaptor.testConfig("legacy-transient");
+    assertEquals(Boolean.FALSE, result.getValid());
+    assertTrue(
+        result.getMessages().stream()
+            .anyMatch(m -> m.contains("nameIdFormat") && m.contains("transient")),
         String.valueOf(result.getMessages()));
   }
 

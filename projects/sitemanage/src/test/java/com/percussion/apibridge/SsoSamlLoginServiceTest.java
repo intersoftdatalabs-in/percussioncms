@@ -41,6 +41,7 @@ import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.Signature;
 import java.time.Clock;
@@ -670,12 +671,22 @@ class SsoSamlLoginServiceTest {
   }
 
   @Test
-  void transientAuthnRequestOmitsAllowCreate() throws Exception {
+  void legacyStoredTransientAuthnRequestOmitsAllowCreate() throws Exception {
     // SAML 2.0 Errata E14 (§3.4.1.1): AllowCreate MUST NOT be used with the transient
     // format, so the emitted NameIDPolicy carries Format only — no AllowCreate attribute.
+    // Transient is no longer accepted on save (#9354 round 3 — ephemeral IDs cannot
+    // identify a returning user), so this seeds a legacy stored entry by rewriting the
+    // registry file directly and pins the protocol-correct legacy behavior.
     SsoIdpConfig body = samlBody(false, List.of());
-    body.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_TRANSIENT);
+    body.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT);
     adaptor.saveConfig("corp-transient", body);
+    String registry = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertTrue(registry.contains(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT), registry);
+    Files.writeString(
+        registryFile.get(),
+        registry.replace(
+            SsoIdpConfig.NAMEID_FORMAT_PERSISTENT, SsoIdpConfig.NAMEID_FORMAT_TRANSIENT),
+        StandardCharsets.UTF_8);
 
     PSSsoSamlLoginStart start = service.startLogin("corp-transient", BASE_URL, null, null, null);
     String requestXml = inflateRedirectRequest(start.redirectUrl());
