@@ -21,7 +21,10 @@ import {
   disableMyTotp,
   getMyMfaStatus,
   isStepUpRequiredError,
+  listMyTrustedDevices,
   regenerateMyRecoveryCodes,
+  revokeAllMyTrustedDevices,
+  revokeMyTrustedDevice,
   startMyTotpEnrollment,
   verifyMfaStepUp,
   type MfaActionResult,
@@ -30,6 +33,8 @@ import {
   type RecoveryCodesRegenerateResponse,
   type TotpEnrollConfirmResponse,
   type TotpEnrollStartResponse,
+  type TrustedDeviceListResponse,
+  type TrustedDeviceSummary,
 } from "../api/auth";
 import { formatApiError, isSessionRedirectError } from "../api/client";
 import {
@@ -46,7 +51,28 @@ import {
 } from "./PasskeysSection";
 import styles from "./MfaSecurityPanel.module.css";
 
-type PendingStepUpAction = "start" | "disable" | "regen" | null;
+type PendingStepUpAction =
+  | "start"
+  | "disable"
+  | "regen"
+  | "revoke-device"
+  | "revoke-all-devices"
+  | null;
+
+function formatTrustedDeviceDate(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return iso;
+  }
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(parsed);
+  } catch {
+    return parsed.toISOString();
+  }
+}
 
 type PanelLoadState =
   | { kind: "loading" }
@@ -66,6 +92,9 @@ export interface MfaSecurityPanelProps {
   ) => Promise<TotpEnrollConfirmResponse>;
   disableTotp?: () => Promise<MfaActionResult>;
   regenerateRecoveryCodes?: () => Promise<RecoveryCodesRegenerateResponse>;
+  listTrustedDevices?: () => Promise<TrustedDeviceListResponse>;
+  revokeTrustedDevice?: (deviceId: string) => Promise<MfaActionResult>;
+  revokeAllTrustedDevices?: () => Promise<MfaActionResult>;
   passkeysProps?: PasskeysSectionProps;
 }
 
@@ -242,6 +271,9 @@ export function MfaSecurityPanel({
   confirmTotpEnrollment = confirmMyTotpEnrollment,
   disableTotp = disableMyTotp,
   regenerateRecoveryCodes = regenerateMyRecoveryCodes,
+  listTrustedDevices = listMyTrustedDevices,
+  revokeTrustedDevice = revokeMyTrustedDevice,
+  revokeAllTrustedDevices = revokeAllMyTrustedDevices,
   passkeysProps,
 }: MfaSecurityPanelProps = {}): React.ReactElement {
   const [loadState, setLoadState] = useState<PanelLoadState>({ kind: "loading" });
@@ -254,6 +286,16 @@ export function MfaSecurityPanel({
   const [busy, setBusy] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // #9320 trusted devices: null = not loaded / unavailable (section hidden).
+  const [trustedDevices, setTrustedDevices] =
+    useState<TrustedDeviceSummary[] | null>(null);
+  const [confirmingRevokeId, setConfirmingRevokeId] = useState<string | null>(
+    null,
+  );
+  const [confirmingRevokeAll, setConfirmingRevokeAll] = useState(false);
+  const [pendingRevokeDeviceId, setPendingRevokeDeviceId] = useState<
+    string | null
+  >(null);
 
   const refreshStatus = useCallback(async (): Promise<void> => {
     try {
@@ -269,6 +311,21 @@ export function MfaSecurityPanel({
   useEffect(() => {
     void refreshStatus();
   }, [refreshStatus]);
+
+  const refreshTrustedDevices = useCallback(async (): Promise<void> => {
+    try {
+      const res = await listTrustedDevices();
+      setTrustedDevices(res.trustedDevices);
+    } catch (err) {
+      if (!isSessionRedirectError(err)) {
+        setTrustedDevices(null);
+      }
+    }
+  }, [listTrustedDevices]);
+
+  useEffect(() => {
+    void refreshTrustedDevices();
+  }, [refreshTrustedDevices]);
 
   const runAction = async (
     actionKind: Exclude<PendingStepUpAction, null>,
@@ -316,6 +373,27 @@ export function MfaSecurityPanel({
       await refreshStatus();
     });
 
+  const executeRevokeTrustedDevice = (deviceId: string): Promise<void> => {
+    setPendingRevokeDeviceId(deviceId);
+    return runAction("revoke-device", async () => {
+      await revokeTrustedDevice(deviceId);
+      // Localized TMX feedback (WebUI/AGENTS.md): the server message is always
+      // English, so it must not shadow the translated string (#9320 Codex r4 P2).
+      setSuccessMsg(message(PROFILE_MSG.MFA_TRUSTED_DEVICE_REVOKED_SUCCESS));
+      setConfirmingRevokeId(null);
+      setPendingRevokeDeviceId(null);
+      await refreshTrustedDevices();
+    });
+  };
+
+  const executeRevokeAllTrustedDevices = (): Promise<void> =>
+    runAction("revoke-all-devices", async () => {
+      await revokeAllTrustedDevices();
+      setSuccessMsg(message(PROFILE_MSG.MFA_TRUSTED_DEVICES_REVOKED_ALL_SUCCESS));
+      setConfirmingRevokeAll(false);
+      await refreshTrustedDevices();
+    });
+
   const onStepUpVerified = async (): Promise<void> => {
     const action = pendingStepUp;
     setPendingStepUp(null);
@@ -325,6 +403,10 @@ export function MfaSecurityPanel({
       await executeDisableTotp();
     } else if (action === "regen") {
       await executeRegenerate();
+    } else if (action === "revoke-device" && pendingRevokeDeviceId) {
+      await executeRevokeTrustedDevice(pendingRevokeDeviceId);
+    } else if (action === "revoke-all-devices") {
+      await executeRevokeAllTrustedDevices();
     }
   };
 
@@ -474,6 +556,146 @@ export function MfaSecurityPanel({
               await refreshStatus();
             }}
           />
+
+          {trustedDevices !== null && (
+            <div
+              className={styles.passkeysSection}
+              data-testid="perc-profile-mfa-trusted-devices"
+            >
+              <h4
+                className={styles.passkeysHeading}
+                {...i18nKeyAttr(PROFILE_MSG.MFA_TRUSTED_DEVICES_TITLE)}
+              >
+                {message(PROFILE_MSG.MFA_TRUSTED_DEVICES_TITLE)}
+              </h4>
+              <p
+                className={styles.hint}
+                {...i18nKeyAttr(PROFILE_MSG.MFA_TRUSTED_DEVICES_BODY)}
+              >
+                {message(PROFILE_MSG.MFA_TRUSTED_DEVICES_BODY)}
+              </p>
+              {trustedDevices.length === 0 ? (
+                <p
+                  className={styles.muted}
+                  data-testid="perc-profile-mfa-trusted-devices-empty"
+                >
+                  {message(PROFILE_MSG.MFA_TRUSTED_DEVICES_EMPTY)}
+                </p>
+              ) : (
+                <>
+                  <ul className={styles.passkeysList}>
+                    {trustedDevices.map((device) => (
+                      <li
+                        key={device.deviceId}
+                        className={styles.passkeyItem}
+                        data-testid="perc-profile-mfa-trusted-device-item"
+                      >
+                        <div className={styles.passkeyMeta}>
+                          <span className={styles.passkeyLabel}>
+                            {device.label}
+                          </span>
+                          {device.createdAt && (
+                            <span>
+                              {message(PROFILE_MSG.MFA_TRUSTED_DEVICE_CREATED, [
+                                formatTrustedDeviceDate(device.createdAt),
+                              ])}
+                            </span>
+                          )}
+                          {device.expiresAt && (
+                            <span>
+                              {message(PROFILE_MSG.MFA_TRUSTED_DEVICE_EXPIRES, [
+                                formatTrustedDeviceDate(device.expiresAt),
+                              ])}
+                            </span>
+                          )}
+                        </div>
+                        {confirmingRevokeId === device.deviceId ? (
+                          <div className={styles.stepUpRow}>
+                            <span className={styles.hint}>
+                              {message(
+                                PROFILE_MSG.MFA_TRUSTED_DEVICE_REVOKE_CONFIRM,
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              className={styles.dangerButton}
+                              disabled={busy}
+                              onClick={() =>
+                                void executeRevokeTrustedDevice(device.deviceId)
+                              }
+                              data-testid="perc-profile-mfa-trusted-device-revoke-confirm"
+                            >
+                              {message(PROFILE_MSG.MFA_TRUSTED_DEVICE_REVOKE)}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.secondaryButton}
+                              disabled={busy}
+                              onClick={() => setConfirmingRevokeId(null)}
+                            >
+                              {message(PROFILE_MSG.PASSKEYS_CANCEL)}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className={styles.secondaryButton}
+                            disabled={busy}
+                            onClick={() => {
+                              setConfirmingRevokeAll(false);
+                              setConfirmingRevokeId(device.deviceId);
+                            }}
+                            data-testid="perc-profile-mfa-trusted-device-revoke"
+                          >
+                            {message(PROFILE_MSG.MFA_TRUSTED_DEVICE_REVOKE)}
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                  {confirmingRevokeAll ? (
+                    <div className={styles.stepUpRow}>
+                      <span className={styles.hint}>
+                        {message(
+                          PROFILE_MSG.MFA_TRUSTED_DEVICE_REVOKE_ALL_CONFIRM,
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        className={styles.dangerButton}
+                        disabled={busy}
+                        onClick={() => void executeRevokeAllTrustedDevices()}
+                        data-testid="perc-profile-mfa-trusted-devices-revoke-all-confirm"
+                      >
+                        {message(PROFILE_MSG.MFA_TRUSTED_DEVICE_REVOKE_ALL)}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.secondaryButton}
+                        disabled={busy}
+                        onClick={() => setConfirmingRevokeAll(false)}
+                      >
+                        {message(PROFILE_MSG.PASSKEYS_CANCEL)}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className={styles.dangerButton}
+                      disabled={busy}
+                      onClick={() => {
+                        setConfirmingRevokeId(null);
+                        setConfirmingRevokeAll(true);
+                      }}
+                      data-testid="perc-profile-mfa-trusted-devices-revoke-all"
+                    >
+                      {message(PROFILE_MSG.MFA_TRUSTED_DEVICE_REVOKE_ALL)}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
 
           {successMsg && (
             <p

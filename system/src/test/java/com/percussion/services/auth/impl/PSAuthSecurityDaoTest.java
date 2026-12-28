@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -32,6 +33,7 @@ import com.percussion.services.auth.data.PSAuthToken;
 import com.percussion.services.auth.data.PSMfaPasskey;
 import com.percussion.services.auth.data.PSMfaRecoveryCode;
 import com.percussion.services.auth.data.PSMfaTotp;
+import com.percussion.services.auth.data.PSMfaTrustedDevice;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
 import jakarta.persistence.TypedQuery;
@@ -184,7 +186,8 @@ class PSAuthSecurityDaoTest {
     PSAuthSecurityDao dao = createDao(em);
     Map<String, Boolean> status = dao.checkSchemaTablesPresent();
 
-    assertEquals(6, status.size());
+    assertEquals(7, status.size());
+    assertTrue(status.get("PSX_MFA_TRUSTED_DEVICE"));
     assertTrue(status.get("PSX_ACCOUNT_SECURITY"));
     assertTrue(status.get("PSX_MFA_TOTP"));
     assertFalse(status.get("PSX_MFA_PASSKEY"));
@@ -365,5 +368,50 @@ class PSAuthSecurityDaoTest {
     assertEquals(6L, dao.recordPasswordChangeAndBumpSessionVersion("Alice", changedAt));
     assertEquals(changedAt, existing.getPasswordChangedAt());
     assertEquals(2L, dao.recordPasswordChangeAndBumpSessionVersion("newuser", changedAt));
+  }
+
+  @Test
+  void trustedDevicePersistenceRevokeAndSessionBumpRevocationWork() {
+    EntityManager em = mock(EntityManager.class);
+    Query updateQuery = mock(Query.class);
+    @SuppressWarnings("unchecked")
+    TypedQuery<PSMfaTrustedDevice> typedQuery = mock(TypedQuery.class);
+    when(em.createQuery(anyString())).thenReturn(updateQuery);
+    when(updateQuery.setParameter(anyString(), any())).thenReturn(updateQuery);
+    when(updateQuery.executeUpdate()).thenReturn(1);
+    when(em.createQuery(anyString(), eq(PSMfaTrustedDevice.class))).thenReturn(typedQuery);
+    when(typedQuery.setParameter(anyString(), any())).thenReturn(typedQuery);
+    when(typedQuery.setMaxResults(1)).thenReturn(typedQuery);
+    when(em.merge(any(PSMfaTrustedDevice.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(em.merge(any(PSAccountSecurity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+    PSMfaTrustedDevice device = new PSMfaTrustedDevice();
+    device.setDeviceId("td-1");
+    device.setUserName("alice");
+    device.setTokenHash("hash-1");
+    device.setLabel("MacBook Browser");
+    device.setSessionVersion(3L);
+    device.setExpiresAt(new Date(1_800_000_000_000L));
+    when(typedQuery.getResultList()).thenReturn(List.of(device));
+
+    PSAccountSecurity existing = new PSAccountSecurity();
+    existing.setUserName("alice");
+    existing.setSessionVersion(3L);
+    when(em.find(PSAccountSecurity.class, "alice")).thenReturn(existing);
+
+    PSAuthSecurityDao dao = createDao(em);
+    assertEquals("td-1", dao.saveTrustedDevice(device).getDeviceId());
+    assertTrue(dao.findTrustedDeviceByHash("hash-1").isPresent());
+    assertTrue(dao.findTrustedDeviceByHash(" ").isEmpty());
+    assertEquals(1, dao.findActiveTrustedDevicesByUser("alice").size());
+    assertEquals(1, dao.revokeTrustedDevice("td-1", "alice"));
+    assertEquals(1, dao.revokeAllTrustedDevicesByUser("alice"));
+    assertEquals(1, dao.touchTrustedDevice("td-1", new Date()));
+    assertEquals(1, dao.purgeExpiredTrustedDevices(Instant.parse("2027-01-01T00:00:00Z")));
+
+    // Session bump revokes trusted devices in the same write transaction (#9320).
+    assertEquals(4L, dao.incrementSessionVersion("alice"));
+    verify(em, org.mockito.Mockito.atLeastOnce())
+        .createQuery(contains("UPDATE PSMfaTrustedDevice"));
   }
 }

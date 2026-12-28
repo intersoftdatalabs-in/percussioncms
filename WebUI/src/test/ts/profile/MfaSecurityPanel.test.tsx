@@ -228,4 +228,95 @@ describe("MfaSecurityPanel", () => {
       ).toContain("NEW11-CODE2");
     });
   });
+
+  it("lists trusted devices and revokes one after confirmation (#9320)", async () => {
+    const device = (id: string, label: string) => ({
+      deviceId: id,
+      label,
+      createdAt: "2026-11-18T12:00:00Z",
+      expiresAt: "2026-12-18T12:00:00Z",
+      lastUsedAt: null,
+    });
+    const listTrustedDevices = vi
+      .fn()
+      .mockResolvedValueOnce({
+        trustedDevices: [device("td-1", "MacBook Browser"), device("td-2", "Work Laptop")],
+        rememberDeviceDays: 30,
+      })
+      .mockResolvedValueOnce({
+        trustedDevices: [device("td-2", "Work Laptop")],
+        rememberDeviceDays: 30,
+      });
+    const revokeTrustedDevice = vi.fn().mockResolvedValue({
+      success: true,
+      message: "Trusted device revoked.",
+    });
+    const loadMfaStatus = vi
+      .fn()
+      .mockResolvedValue(makeStatus({ totpEnabled: true, canDisableTotp: true }));
+
+    render(
+      <MfaSecurityPanel
+        loadMfaStatus={loadMfaStatus}
+        listTrustedDevices={listTrustedDevices}
+        revokeTrustedDevice={revokeTrustedDevice}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("perc-profile-mfa-trusted-devices"),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.getAllByTestId("perc-profile-mfa-trusted-device-item"),
+    ).toHaveLength(2);
+    expect(
+      screen.getByTestId("perc-profile-mfa-trusted-devices").textContent,
+    ).toContain("MacBook Browser");
+    expect(
+      screen.getByTestId("perc-profile-mfa-trusted-devices").textContent,
+    ).toMatch(/Expires/);
+
+    // First click only arms the inline confirmation.
+    fireEvent.click(
+      screen.getAllByTestId("perc-profile-mfa-trusted-device-revoke")[0],
+    );
+    expect(revokeTrustedDevice).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByTestId("perc-profile-mfa-trusted-device-revoke-confirm"),
+    );
+
+    await waitFor(() => {
+      expect(revokeTrustedDevice).toHaveBeenCalledWith("td-1");
+      expect(
+        screen.getByTestId("perc-profile-mfa-success").textContent,
+      ).toContain("Trusted device revoked.");
+      expect(
+        screen.getAllByTestId("perc-profile-mfa-trusted-device-item"),
+      ).toHaveLength(1);
+    });
+  });
+
+  it("shows the empty trusted-devices state when none are remembered (#9320)", async () => {
+    const listTrustedDevices = vi.fn().mockResolvedValue({
+      trustedDevices: [],
+      rememberDeviceDays: 0,
+    });
+    const loadMfaStatus = vi.fn().mockResolvedValue(makeStatus());
+
+    render(
+      <MfaSecurityPanel
+        loadMfaStatus={loadMfaStatus}
+        listTrustedDevices={listTrustedDevices}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("perc-profile-mfa-trusted-devices-empty")
+          .textContent,
+      ).toContain("No trusted devices yet.");
+    });
+  });
 });

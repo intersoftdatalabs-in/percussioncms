@@ -38,6 +38,7 @@ import com.percussion.rest.auth.TotpEnrollConfirmRequest;
 import com.percussion.rest.auth.TotpEnrollConfirmResponse;
 import com.percussion.rest.auth.TotpEnrollStartRequest;
 import com.percussion.rest.auth.TotpEnrollStartResponse;
+import com.percussion.rest.auth.TrustedDeviceListResponse;
 import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.mfa.PSPasskeyOptions;
 import com.percussion.services.auth.mfa.PSPasskeyRegisterOutcome;
@@ -46,6 +47,7 @@ import com.percussion.services.auth.mfa.PSProfileMfaStatus;
 import com.percussion.services.auth.mfa.PSStepUpRequiredException;
 import com.percussion.services.auth.mfa.PSTotpConfirmOutcome;
 import com.percussion.services.auth.mfa.PSTotpEnrollmentStart;
+import com.percussion.services.auth.mfa.PSTrustedDeviceSummary;
 import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.data.PSUserProviderType;
 import com.percussion.user.service.IPSUserService;
@@ -180,5 +182,50 @@ class AuthMfaAdaptorTest {
     MfaStepUpResponse suRes =
         adaptor.verifyPasskeyStepUp(new PasskeyStepUpVerifyRequest("su-1", "{}"));
     assertTrue(suRes.isVerified());
+  }
+
+  @Test
+  void delegatesTrustedDeviceListAndRevokeScopedToSessionUser() throws Exception {
+    IPSUserService userService = mock(IPSUserService.class);
+    IPSMfaService mfaService = mock(IPSMfaService.class);
+    MockHttpSession session = new MockHttpSession();
+    AuthMfaAdaptor adaptor =
+        new AuthMfaAdaptor(userService, mfaService, () -> session, () -> "203.0.113.9");
+    when(userService.getCurrentUser()).thenReturn(makeCurrent("editor1"));
+
+    when(mfaService.listProfileTrustedDevices("editor1"))
+        .thenReturn(
+            List.of(
+                new PSTrustedDeviceSummary(
+                    "td-1",
+                    "MacBook Browser",
+                    Instant.parse("2026-11-18T12:00:00Z"),
+                    Instant.parse("2026-12-18T12:00:00Z"),
+                    null)));
+    when(mfaService.getRememberDeviceDays()).thenReturn(30);
+
+    TrustedDeviceListResponse listed = adaptor.listTrustedDevices();
+    assertEquals(30, listed.getRememberDeviceDays());
+    assertEquals(1, listed.getTrustedDevices().size());
+    assertEquals("td-1", listed.getTrustedDevices().get(0).getDeviceId());
+    assertEquals("MacBook Browser", listed.getTrustedDevices().get(0).getLabel());
+    // DTO timestamps are ISO-8601 strings (Instant serializes as "" on the CXF wire).
+    assertEquals(
+        "2026-11-18T12:00:00Z", listed.getTrustedDevices().get(0).getCreatedAt());
+    assertEquals(
+        "2026-12-18T12:00:00Z", listed.getTrustedDevices().get(0).getExpiresAt());
+    assertEquals(null, listed.getTrustedDevices().get(0).getLastUsedAt());
+
+    when(mfaService.revokeProfileTrustedDevice("editor1", "td-1", session)).thenReturn(true);
+    assertTrue(adaptor.revokeTrustedDevice("td-1").isSuccess());
+
+    when(mfaService.revokeProfileTrustedDevice("editor1", "td-x", session)).thenReturn(false);
+    assertThrows(IllegalArgumentException.class, () -> adaptor.revokeTrustedDevice("td-x"));
+    assertThrows(IllegalArgumentException.class, () -> adaptor.revokeTrustedDevice(" "));
+
+    doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(mfaService)
+        .revokeAllProfileTrustedDevices("editor1", session);
+    assertThrows(PSStepUpRequiredException.class, adaptor::revokeAllTrustedDevices);
   }
 }

@@ -393,6 +393,9 @@ public class PSAccountRecoveryService implements IPSAccountRecoveryService {
     authSecurityDao.revokeTotpByUser(targetUser, PSMfaTotp.STATUS_ACTIVE);
     authSecurityDao.revokeTotpByUser(targetUser, PSMfaTotp.STATUS_PENDING);
     authSecurityDao.revokeAllPasskeysByUser(targetUser);
+    // #9320: admin MFA recovery also revokes every trusted device (the subsequent
+    // SESSION_VERSION bump in the DAO revokes again idempotently).
+    authSecurityDao.revokeAllTrustedDevicesByUser(targetUser);
     authSecurityDao.invalidateUnusedRecoveryCodesByUser(targetUser, now);
 
     PSAccountSecurity sec =

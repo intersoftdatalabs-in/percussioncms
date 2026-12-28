@@ -335,6 +335,10 @@ final class ConfigurationCatalog {
           def("auth.mfa.stepUpWindowMinutes", "MFA step-up window (minutes)",
               "Minutes a verified MFA step-up stays valid before re-verification is required.",
               "Security", SOURCE_SERVER_PROPERTIES, "integer", "5", false, false, VISIBILITY_ADMIN),
+          def("auth.mfa.rememberDeviceDays", "MFA trusted device days",
+              "Days a trusted device may skip the MFA challenge after password sign-in (#9320);"
+                  + " 0 disables trusted devices (default), maximum 90.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "0", false, false, VISIBILITY_ADMIN),
           // --- server.properties: auth token lifetimes (#9119) ---
           def("auth.token.adminBreakGlassTtlMinutes", "Admin break-glass token TTL (minutes)",
               "Minutes an admin break-glass sign-in token stays valid; must be at least 1.",
@@ -817,6 +821,11 @@ final class ConfigurationCatalog {
           "auth.rateLimit.passwordResetPerIpPerHour" -> {
         if (parsed < 1) {
           throw invalid(key, "must be at least 1");
+        }
+      }
+      case "auth.mfa.rememberDeviceDays" -> {
+        if (parsed < 0 || parsed > 90) {
+          throw invalid(key, "must be 0 (disabled) to 90 days");
         }
       }
       case "responseCloseDelay" -> {

@@ -67,11 +67,15 @@ export function MfaChallengePage({
   const mfaState = bootstrap.mfaState;
   const hasValidTx = Boolean(mfaState?.hasValidTx);
   const recoveryAvailable = mfaState?.recoveryCodeAvailable ?? true;
+  // #9320: trusted-device opt-in only when the server policy enables it (> 0 days).
+  const rememberDeviceDays = mfaState?.rememberDeviceDays ?? 0;
+  const showTrustDeviceOption = rememberDeviceDays > 0;
   const showPasskeyOption = Boolean(mfaState?.passkeyAvailable) && supportsWebAuthn;
   const defaultUseRecovery =
     mfaState?.totpAvailable === false && Boolean(mfaState?.recoveryCodeAvailable);
 
   const [useRecovery, setUseRecovery] = useState(defaultUseRecovery);
+  const [trustDevice, setTrustDevice] = useState(false);
   const [code, setCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
@@ -98,6 +102,7 @@ export function MfaChallengePage({
         {
           challengeTxId: opts.challengeTxId,
           credentialJson: JSON.stringify(assertion),
+          rememberDevice: showTrustDeviceOption && trustDevice,
         },
         bootstrap,
       );
@@ -131,7 +136,10 @@ export function MfaChallengePage({
       const subPath = useRecovery ? "/challenge/recovery-code" : "/challenge/totp";
       const res = await postAuthJson<MfaChallengeResponse>(
         resolveAuthEndpoint(bootstrap, subPath),
-        { code: cleanCode },
+        {
+          code: cleanCode,
+          rememberDevice: showTrustDeviceOption && trustDevice,
+        },
         bootstrap,
       );
       if (res.authenticated) {
@@ -218,6 +226,26 @@ export function MfaChallengePage({
       <p className={styles.subtitle} {...i18nKeyAttr(subtitleKey)}>
         {message(subtitleKey)}
       </p>
+
+      {showTrustDeviceOption && (
+        <div className={styles.formGroup}>
+          <label className={styles.label} htmlFor="perc-auth-mfa-trust-device">
+            <input
+              id="perc-auth-mfa-trust-device"
+              type="checkbox"
+              checked={trustDevice}
+              disabled={submitting || passkeyBusy}
+              onChange={(e) => setTrustDevice(e.target.checked)}
+              data-testid="perc-auth-mfa-trust-device"
+            />{" "}
+            <span {...i18nKeyAttr(AUTH_MSG.MFA_CHALLENGE_TRUST_DEVICE)}>
+              {message(AUTH_MSG.MFA_CHALLENGE_TRUST_DEVICE, [
+                String(rememberDeviceDays),
+              ])}
+            </span>
+          </label>
+        </div>
+      )}
 
       {showPasskeyOption && (
         <div className={styles.passkeyWrap}>

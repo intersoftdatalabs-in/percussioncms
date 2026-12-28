@@ -106,10 +106,11 @@ public class PSAssemblyAuthMessagesTmxParityTest {
         "perc.ui.assembly* TU count changed (#8833/#9017/#9048/#9197/#9244 scope; 187 -> 194"
             + " with #9197 widget-asset binary keys, 196 with #9244 viewport undo/redo keys)");
     assertEquals(
-        80,
+        81,
         authCount,
         "perc.ui.auth* TU count changed (#8833 scope; 78 -> 79 with #9203 setup code"
-            + " placeholder; 79 -> 80 with #9225 recovery-code placeholder)");
+            + " placeholder; 79 -> 80 with #9225 recovery-code placeholder; 80 -> 81 with"
+            + " #9320 trust-this-device challenge label)");
   }
 
   @Test

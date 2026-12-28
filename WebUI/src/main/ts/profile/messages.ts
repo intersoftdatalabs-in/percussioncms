@@ -278,4 +278,22 @@ export const PROFILE_MSG = {
     "perc.ui.profile.modern@Two-step verification is required for your account. Add an authenticator app or another passkey before removing your last passkey.",
   PASSKEYS_ABORTED:
     "perc.ui.profile.modern@Passkey ceremony was cancelled or failed. Try again.",
+
+  // Trusted (remembered) devices (#9320)
+  MFA_TRUSTED_DEVICES_TITLE: "perc.ui.profile.modern@Trusted devices",
+  MFA_TRUSTED_DEVICES_BODY:
+    "perc.ui.profile.modern@Devices that can skip two-step verification after you sign in with your password. Revoke a device to require verification on it again.",
+  MFA_TRUSTED_DEVICES_EMPTY: "perc.ui.profile.modern@No trusted devices yet.",
+  MFA_TRUSTED_DEVICE_CREATED: "perc.ui.profile.modern@Trusted since {0}",
+  MFA_TRUSTED_DEVICE_EXPIRES: "perc.ui.profile.modern@Expires {0}",
+  MFA_TRUSTED_DEVICE_REVOKE: "perc.ui.profile.modern@Revoke",
+  MFA_TRUSTED_DEVICE_REVOKE_ALL: "perc.ui.profile.modern@Revoke all",
+  MFA_TRUSTED_DEVICE_REVOKE_CONFIRM:
+    "perc.ui.profile.modern@Revoke this trusted device? You will need two-step verification on it again.",
+  MFA_TRUSTED_DEVICE_REVOKE_ALL_CONFIRM:
+    "perc.ui.profile.modern@Revoke all trusted devices? You will need two-step verification on every device again.",
+  MFA_TRUSTED_DEVICE_REVOKED_SUCCESS:
+    "perc.ui.profile.modern@Trusted device revoked.",
+  MFA_TRUSTED_DEVICES_REVOKED_ALL_SUCCESS:
+    "perc.ui.profile.modern@All trusted devices revoked.",
 } as const;

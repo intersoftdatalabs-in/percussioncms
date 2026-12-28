@@ -256,6 +256,7 @@ class ConfigurationCatalogAdaptorTest {
           {"auth.mfa.lockoutMinutes", "integer", "15", "false"},
           {"auth.mfa.challengeTtlMinutes", "integer", "10", "false"},
           {"auth.mfa.stepUpWindowMinutes", "integer", "5", "false"},
+          {"auth.mfa.rememberDeviceDays", "integer", "0", "false"},
           {"auth.token.adminBreakGlassTtlMinutes", "integer", "60", "false"},
           {"auth.token.emailVerifyTtlMinutes", "integer", "30", "false"},
           {"auth.token.passwordResetTtlMinutes", "integer", "20", "false"},

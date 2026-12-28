@@ -33,6 +33,8 @@ import com.percussion.rest.auth.TotpEnrollConfirmRequest;
 import com.percussion.rest.auth.TotpEnrollConfirmResponse;
 import com.percussion.rest.auth.TotpEnrollStartRequest;
 import com.percussion.rest.auth.TotpEnrollStartResponse;
+import com.percussion.rest.auth.TrustedDeviceListResponse;
+import com.percussion.rest.auth.TrustedDeviceSummary;
 import java.util.List;
 import org.springframework.stereotype.Component;
 
@@ -133,5 +135,28 @@ public class TestAuthMfaAdaptor implements IAuthMfaAdaptor {
   @Override
   public MfaStepUpResponse verifyPasskeyStepUp(PasskeyStepUpVerifyRequest request) {
     return new MfaStepUpResponse(true, System.currentTimeMillis() + 300_000L, "Verified");
+  }
+
+  @Override
+  public TrustedDeviceListResponse listTrustedDevices() {
+    return new TrustedDeviceListResponse(
+        List.of(
+            new TrustedDeviceSummary(
+                "td-stub-1",
+                "Stub Browser",
+                "2026-11-19T00:00:00Z",
+                "2026-12-19T00:00:00Z",
+                null)),
+        30);
+  }
+
+  @Override
+  public MfaActionResult revokeTrustedDevice(String deviceId) {
+    return new MfaActionResult(true, "Trusted device revoked");
+  }
+
+  @Override
+  public MfaActionResult revokeAllTrustedDevices() {
+    return new MfaActionResult(true, "All trusted devices revoked");
   }
 }

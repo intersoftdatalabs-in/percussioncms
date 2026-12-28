@@ -62,6 +62,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletRequestWrapper;
 import jakarta.servlet.ServletResponse;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -285,6 +286,18 @@ public class PSSecurityFilter implements Filter {
   public static final String ATTR_PENDING_MFA_TX = "RX_PENDING_MFA_TX";
 
   public static final String AUTH_TX_COOKIE_NAME = "PERC_AUTH_TX";
+
+  /** Trusted-device cookie (#9320): opaque token, HttpOnly; only its SHA-256 hash is stored. */
+  public static final String TRUSTED_DEVICE_COOKIE_NAME = "PERC_MFA_TRUSTED";
+
+  /**
+   * Request attribute carrying the trusted device's validated {@code SESSION_VERSION} from
+   * {@link #evaluateInteractivePolicy} to {@link #finalizeAuthenticatedSession} (#9320 Codex
+   * round-2 P1): if a revocation bump lands between validation and finalization, completion
+   * is rejected instead of adopting the newer version.
+   */
+  public static final String ATTR_TRUSTED_DEVICE_SESSION_VERSION =
+      "RX_TRUSTED_DEVICE_SESSION_VERSION";
 
   @FunctionalInterface
   interface LoginVerifier {
@@ -1640,6 +1653,16 @@ public class PSSecurityFilter implements Filter {
     String userName = extractSubjectUserName(wrappedReq, sub);
     long sessionVersion = sessionVersionResolver.apply(userName);
 
+    // #9320 Codex round-2 P1: a trusted-device bypass validated against an earlier
+    // SESSION_VERSION must not survive a revocation bump that landed between
+    // validation (evaluateInteractivePolicy) and finalization. Fail closed.
+    Object trustedVersionAttr = request.getAttribute(ATTR_TRUSTED_DEVICE_SESSION_VERSION);
+    if (trustedVersionAttr instanceof Number trustedValidatedVersion
+        && trustedValidatedVersion.longValue() != sessionVersion) {
+      throw new LoginException(
+          "Trusted device was revoked during sign-in. Please sign in again.");
+    }
+
     sess.setAttribute(SUBJECT, sub);
     sess.setAttribute(ATTR_SESSION_VERSION, sessionVersion);
 
@@ -1712,7 +1735,82 @@ public class PSSecurityFilter implements Filter {
     if (policy == null) {
       return PSLoginPolicyDecision.ALLOW_DIRECT_SESSION;
     }
-    return policy.evaluateInteractiveLogin(userName, wrappedReq.getRoles(), isExternalSso);
+    PSLoginPolicyDecision decision =
+        policy.evaluateInteractiveLogin(userName, wrappedReq.getRoles(), isExternalSso);
+    // #9320: a valid trusted-device cookie skips only the MFA challenge (the user
+    // already has an active factor and just proved the first factor). Enrollment is
+    // never bypassed, and any validation error fails closed to the challenge.
+    if (decision == PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE) {
+      long validatedVersion = validateTrustedDeviceCookie(wrappedReq, userName);
+      if (validatedVersion > 0) {
+        wrappedReq.setAttribute(ATTR_TRUSTED_DEVICE_SESSION_VERSION, validatedVersion);
+        return PSLoginPolicyDecision.ALLOW_DIRECT_SESSION;
+      }
+    }
+    return decision;
+  }
+
+  /**
+   * Package-visible for tests: true only when the request carries a trusted-device cookie that
+   * {@link IPSMfaService#isTrustedDeviceValid} accepts for the user.
+   */
+  static boolean hasValidTrustedDeviceCookie(HttpServletRequest request, String userName) {
+    return validateTrustedDeviceCookie(request, userName) > 0;
+  }
+
+  /**
+   * Returns the validated trusted device's stamped {@code SESSION_VERSION}, or {@code -1} when
+   * the request carries no acceptable trusted-device cookie. Fail-closed on any error.
+   */
+  static long validateTrustedDeviceCookie(HttpServletRequest request, String userName) {
+    try {
+      String rawToken = extractTrustedDeviceCookie(request);
+      if (StringUtils.isBlank(rawToken)) {
+        return -1L;
+      }
+      IPSMfaService mfaService = resolveMfaService();
+      return mfaService != null ? mfaService.validateTrustedDevice(userName, rawToken) : -1L;
+    } catch (RuntimeException ex) {
+      ms_log.debug("Trusted device validation skipped: {}", ex.getMessage());
+      return -1L;
+    }
+  }
+
+  public static String extractTrustedDeviceCookie(HttpServletRequest request) {
+    if (request == null) {
+      return null;
+    }
+    Cookie[] cookies = request.getCookies();
+    if (cookies == null) {
+      return null;
+    }
+    for (Cookie cookie : cookies) {
+      if (TRUSTED_DEVICE_COOKIE_NAME.equals(cookie.getName())) {
+        return cookie.getValue();
+      }
+    }
+    return null;
+  }
+
+  /** Emits (or, with maxAge 0, clears) the trusted-device cookie (#9320). */
+  public static void setTrustedDeviceCookie(
+      HttpServletRequest request, HttpServletResponse response, String rawToken, int maxAgeSeconds) {
+    String secure = isSecureTransport(request) ? " Secure;" : "";
+    String sameSite =
+        PSServer.getServerProps() != null
+            ? PSServer.getProperty("sameSiteCookieMode", "Lax")
+            : "Lax";
+    response.addHeader(
+        "Set-Cookie",
+        TRUSTED_DEVICE_COOKIE_NAME
+            + "="
+            + StringUtils.defaultString(rawToken)
+            + ";Path=/;Max-Age="
+            + maxAgeSeconds
+            + ";"
+            + secure
+            + " HttpOnly; SameSite="
+            + sameSite);
   }
 
   public static boolean isSoapPasswordLoginAllowed(

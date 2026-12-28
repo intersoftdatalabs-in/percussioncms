@@ -34,6 +34,7 @@ import com.percussion.services.auth.mfa.PSPasskeyLoginOutcome;
 import com.percussion.services.auth.mfa.PSPasskeyOptions;
 import com.percussion.services.auth.mfa.PSTotpConfirmOutcome;
 import com.percussion.services.auth.mfa.PSTotpEnrollmentStart;
+import com.percussion.services.auth.mfa.PSTrustedDeviceIssued;
 import com.percussion.services.auth.ratelimit.PSAuthRateLimitException;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
 import com.percussion.services.auth.recovery.PSAdminRecoveryRedeemResult;
@@ -57,6 +58,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import javax.security.auth.Subject;
 import javax.security.auth.login.LoginException;
@@ -274,9 +276,9 @@ public class PSAuthServlet extends HttpServlet {
       case PATH_ADMIN_RECOVERY ->
           handleAdminRecoveryPost(request, params, resolveClientIp(request), response);
       case PATH_CHALLENGE_TOTP ->
-          handleChallengePost(request, response, params.get("code"), false);
+          handleChallengePost(request, response, params.get("code"), false, params.get("rememberDevice"));
       case PATH_CHALLENGE_RECOVERY ->
-          handleChallengePost(request, response, params.get("code"), true);
+          handleChallengePost(request, response, params.get("code"), true, params.get("rememberDevice"));
       case PATH_CHALLENGE_PASSKEY_OPTIONS -> handleChallengePasskeyOptionsPost(request, response);
       case PATH_CHALLENGE_PASSKEY_VERIFY ->
           handleChallengePasskeyVerifyPost(request, response, params);
@@ -331,6 +333,8 @@ public class PSAuthServlet extends HttpServlet {
     meta.put("totpAvailable", tx.hasTotp());
     meta.put("passkeyAvailable", tx.hasPasskey());
     meta.put("recoveryCodeAvailable", tx.recoveryCodesRemaining() > 0);
+    // #9320: 0 = trusted devices disabled (no checkbox, no cookie issued).
+    meta.put("rememberDeviceDays", resolveMfaService().getRememberDeviceDays());
     return JSON.writeValueAsString(meta);
   }
 
@@ -426,7 +430,11 @@ public class PSAuthServlet extends HttpServlet {
   }
 
   private void handleChallengePost(
-      HttpServletRequest request, HttpServletResponse response, String code, boolean recoveryCode)
+      HttpServletRequest request,
+      HttpServletResponse response,
+      String code,
+      boolean recoveryCode,
+      String rememberDevice)
       throws IOException {
     String txId = extractAuthTxCookie(request);
     if (StringUtils.isBlank(txId)) {
@@ -464,7 +472,8 @@ public class PSAuthServlet extends HttpServlet {
               outcome.userName(),
               outcome.roles(),
               outcome.redirectUrl(),
-              outcome.locale());
+              outcome.locale(),
+              rememberDevice);
       Map<String, Object> body = new LinkedHashMap<>();
       body.put("authenticated", true);
       body.put("redirectUrl", redirectUrl);
@@ -550,7 +559,8 @@ public class PSAuthServlet extends HttpServlet {
               outcome.userName(),
               outcome.roles(),
               outcome.redirectUrl(),
-              outcome.locale());
+              outcome.locale(),
+              params.get("rememberDevice"));
       Map<String, Object> body = new LinkedHashMap<>();
       body.put("authenticated", true);
       body.put("redirectUrl", redirectUrl);
@@ -814,7 +824,8 @@ public class PSAuthServlet extends HttpServlet {
               outcome.userName(),
               outcome.roles(),
               outcome.redirectUrl(),
-              outcome.locale());
+              outcome.locale(),
+              null);
       Map<String, Object> body = new LinkedHashMap<>();
       body.put("enrolled", true);
       body.put("recoveryCodes", outcome.recoveryCodes());
@@ -895,7 +906,8 @@ public class PSAuthServlet extends HttpServlet {
               outcome.userName(),
               outcome.roles(),
               outcome.redirectUrl(),
-              outcome.locale());
+              outcome.locale(),
+              null);
       Map<String, Object> body = new LinkedHashMap<>();
       body.put("enrolled", true);
       body.put("recoveryCodes", outcome.recoveryCodes());
@@ -949,17 +961,23 @@ public class PSAuthServlet extends HttpServlet {
       String userName,
       List<String> roles,
       String rawRedirect,
-      String locale)
+      String locale,
+      String rememberDevice)
       throws LoginException {
     if (mfaSession == null) {
-      return finalizeMfaSession(request, response, txId, userName, roles, rawRedirect, locale);
+      return finalizeMfaSession(
+          request, response, txId, userName, roles, rawRedirect, locale, rememberDevice);
     }
     synchronized (mfaSession) {
       if (PSSsoOidcSessionRegistry.wasLoggedOut(mfaSession)
           || request.getSession(false) != mfaSession) {
         throw new LoginException("MFA sign-in session was revoked by back-channel logout");
       }
-      return finalizeMfaSession(request, response, txId, userName, roles, rawRedirect, locale);
+      // Trusted-device issuance stays inside this lock (in finalizeMfaSession) so a
+      // concurrent back-channel logout either aborts completion above or runs after
+      // issuance and revokes the device via its SESSION_VERSION bump (#9320 Codex P1).
+      return finalizeMfaSession(
+          request, response, txId, userName, roles, rawRedirect, locale, rememberDevice);
     }
   }
 
@@ -970,12 +988,14 @@ public class PSAuthServlet extends HttpServlet {
       String userName,
       List<String> roles,
       String rawRedirect,
-      String locale)
+      String locale,
+      String rememberDevice)
       throws LoginException {
     Subject subject = resolveSubjectForTx(request, txId, userName, roles);
     HttpServletRequest authReq =
         sessionFinalizer.finalizeSession(request, response, subject, locale);
     PSSecurityFilter.setAuthTxCookie(request, response, "", 0);
+    issueTrustedDeviceCookieIfRequested(request, response, userName, rememberDevice, authReq);
     try {
       PSSystemAuditLogger.loginSuccess(authReq, userName);
     } catch (RuntimeException ex) {
@@ -1011,6 +1031,53 @@ public class PSAuthServlet extends HttpServlet {
             : roles.stream().map(role -> new PSRoleEntry(role, 0)).toArray(PSRoleEntry[]::new);
     PSUserEntry entry = new PSUserEntry(userName, 0, null, roleEntries, null, null);
     return PSJaasUtils.userEntryToSubject(entry, null);
+  }
+
+  /**
+   * #9320: when the challenge form asked to trust this device, issue the HttpOnly cookie. A
+   * failure (or disabled policy) never fails an otherwise successful sign-in — the user simply
+   * is not remembered on this device.
+   */
+  private void issueTrustedDeviceCookieIfRequested(
+      HttpServletRequest request,
+      HttpServletResponse response,
+      String userName,
+      String rememberDevice,
+      HttpServletRequest authReq) {
+    if (!isRememberDeviceRequested(rememberDevice)) {
+      return;
+    }
+    try {
+      IPSMfaService mfaService = resolveMfaService();
+      if (mfaService == null) {
+        return;
+      }
+      // Bind issuance to the finalized session's SESSION_VERSION stamp: if a concurrent
+      // back-channel logout bumped the account version during finalization, the stamped
+      // device carries the stale version and validation will reject it (#9320 Codex P1).
+      HttpSession authSession = authReq != null ? authReq.getSession(false) : null;
+      Object stamped =
+          authSession != null ? authSession.getAttribute(PSSecurityFilter.ATTR_SESSION_VERSION) : null;
+      if (!(stamped instanceof Number stampedVersion)) {
+        return;
+      }
+      Optional<PSTrustedDeviceIssued> issued =
+          mfaService.issueTrustedDevice(
+              userName, request.getHeader("User-Agent"), stampedVersion.longValue());
+      if (issued == null || issued.isEmpty()) {
+        return;
+      }
+      PSTrustedDeviceIssued device = issued.get();
+      PSSecurityFilter.setTrustedDeviceCookie(
+          request, response, device.rawToken(), device.maxAgeSeconds());
+    } catch (RuntimeException ex) {
+      log.debug("Trusted device issuance skipped after MFA challenge: {}", ex.getMessage());
+    }
+  }
+
+  private static boolean isRememberDeviceRequested(String rememberDevice) {
+    return "true".equalsIgnoreCase(StringUtils.trimToEmpty(rememberDevice))
+        || "1".equals(StringUtils.trimToEmpty(rememberDevice));
   }
 
   private static String extractAuthTxCookie(HttpServletRequest request) {
@@ -1066,6 +1133,7 @@ public class PSAuthServlet extends HttpServlet {
     copyParamIfPresent(request, out, "code");
     copyParamIfPresent(request, out, "totpId");
     copyParamIfPresent(request, out, "label");
+    copyParamIfPresent(request, out, "rememberDevice");
     copyParamIfPresent(request, out, "challengeTxId");
     copyParamIfPresent(request, out, "credentialJson");
     copyParamIfPresent(request, out, "sys_redirect");
@@ -1090,6 +1158,10 @@ public class PSAuthServlet extends HttpServlet {
           out.put(entry.getKey(), str);
         } else if (val instanceof Map || val instanceof List) {
           out.put(entry.getKey(), JSON.writeValueAsString(val));
+        } else if (val != null) {
+          // Scalar JSON values (e.g. boolean rememberDevice, #9320) — stringify so
+          // form-style params see them just like request parameters.
+          out.put(entry.getKey(), String.valueOf(val));
         }
       }
     } catch (RuntimeException ex) {
