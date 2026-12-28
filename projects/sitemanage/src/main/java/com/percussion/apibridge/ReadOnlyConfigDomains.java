@@ -5419,12 +5419,18 @@ final class ReadOnlyConfigDomains {
    * comments-only (locked, #8220) and contributes no entries.
    */
   private static void addDtsRealmProperties(Path path, Accumulator acc) {
+    Set<String> usedUsernames = new LinkedHashSet<>();
+    int userIndex = 0;
     for (Map.Entry<String, String> entry : parseOrderedProperties(path).entrySet()) {
       String username = entry.getKey();
       String value = entry.getValue() == null ? "" : entry.getValue();
+      // Codex P2 (#9399): distinct usernames that normalize to the same token (first.last vs
+      // first-last) must not silently collide — disambiguate like the broker/Jetty parsers.
+      String userToken =
+          uniqueIdentity(identityToken(username, "user"), userIndex++, usedUsernames);
       acc.add(
           readOnlyDef(
-              "dts.realm.properties." + identityToken(username, "user"),
+              "dts.realm.properties." + userToken,
               "DTS realm user: " + username,
               "DTS realm credential for user '"
                   + username
@@ -5480,12 +5486,23 @@ final class ReadOnlyConfigDomains {
               SOURCE_DTS_REALM_XML, text, forceSecret);
         }
         for (Element property : childElementsNamed(set, "SystemProperty")) {
-          addRoutingValue(acc, setBase + ".systemProperty.name",
-              setLabel + " system property name", CATEGORY_SECURITY, SOURCE_DTS_REALM_XML,
-              attrValue(property, "name"));
-          addRoutingValue(acc, setBase + ".systemProperty.default",
-              setLabel + " system property default", CATEGORY_SECURITY, SOURCE_DTS_REALM_XML,
-              attrValue(property, "default"));
+          // Codex P1 (#9399): a credential-named set (or a credential-named property name)
+          // carries its secret context to the nested name/default values — the generated
+          // keys end in .name/.default, so the leaf classifier alone would miss them.
+          String propertyName = attrValue(property, "name");
+          boolean propertySecret =
+              forceSecret || (propertyName != null && looksSecretKey(propertyName));
+          if (propertyName != null) {
+            addOperationalXmlValue(acc, setBase + ".systemProperty.name",
+                setLabel + " system property name", CATEGORY_SECURITY, SOURCE_DTS_REALM_XML,
+                propertyName, propertySecret);
+          }
+          String propertyDefault = attrValue(property, "default");
+          if (propertyDefault != null) {
+            addOperationalXmlValue(acc, setBase + ".systemProperty.default",
+                setLabel + " system property default", CATEGORY_SECURITY, SOURCE_DTS_REALM_XML,
+                propertyDefault, propertySecret);
+          }
         }
       }
     }
@@ -6482,12 +6499,31 @@ final class ReadOnlyConfigDomains {
                 List.of("conf", "perc", SOURCE_TOMCAT_USERS_XML))));
   }
 
-  /** First existing file under any root for any of the segment layouts, in layout order. */
-  private static Path firstExistingUnderAny(List<Path> roots, List<List<String>> layouts) {
-    for (List<String> segments : layouts) {
-      Path found = firstExistingUnder(roots, segments.toArray(new String[0]));
+  /**
+   * First existing file trying each root (in production-first order) across every supported
+   * layout before moving to the next root (Codex P2, #9399: layout-major iteration would let a
+   * staging {@code etc/} file beat the production {@code resources/etc/} file). Package-visible
+   * for the precedence regression test.
+   */
+  static Path firstExistingUnderAny(List<Path> roots, List<List<String>> layouts) {
+    for (Path root : roots) {
+      Path found = firstExistingUnder(root, layouts);
       if (found != null) {
         return found;
+      }
+    }
+    return null;
+  }
+
+  /** First existing file under one root for any of the segment layouts, in layout order. */
+  private static Path firstExistingUnder(Path root, List<List<String>> layouts) {
+    for (List<String> segments : layouts) {
+      Path candidate = root;
+      for (String segment : segments) {
+        candidate = candidate.resolve(segment);
+      }
+      if (Files.isRegularFile(candidate)) {
+        return candidate;
       }
     }
     return null;

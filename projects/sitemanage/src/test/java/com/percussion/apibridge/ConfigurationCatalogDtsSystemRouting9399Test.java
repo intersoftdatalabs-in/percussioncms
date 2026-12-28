@@ -56,6 +56,9 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
 
   private static final String RAW_REALM_PWD = "realm-line-secret";
   private static final String RAW_REALM_PWD2 = "auditor-line-secret";
+  private static final String RAW_REALM_PWD3 = "dotted-user-secret";
+  private static final String RAW_REALM_PWD4 = "dashed-user-secret";
+  private static final String RAW_PROP_PWD = "property-default-secret";
   private static final String RAW_XML_PWD = "realm-set-secret";
   private static final String RAW_XML_APIKEY = "realm-apikey-secret";
   private static final String RAW_TOMCAT_PWD = "tomcat-user-secret";
@@ -76,6 +79,14 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
           + RAW_REALM_PWD2
           + """
       ,reader
+      first.last:"""
+          + RAW_REALM_PWD3
+          + """
+      ,reader
+      first-last:"""
+          + RAW_REALM_PWD4
+          + """
+      ,reader
       """;
 
   private static final String DTS_REALM_XML =
@@ -93,6 +104,12 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
               <Set name="name">caching</Set>
               <Set name="config"><SystemProperty name="config.home" default="." />dts-realm.properties</Set>
               <Set name="hotReload">false</Set>
+            </New>
+            <New id="pwProbe" class="com.example.PwProbe">
+              <Set name="pw"><SystemProperty name="example.login" default=\""""
+          + RAW_PROP_PWD
+          + """
+      " /></Set>
             </New>
             <New id="secretProbe" class="com.example.SecretProbe">
               <Set name="password">"""
@@ -516,9 +533,18 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
     assertNull(
         adaptor.findEntryByKey("dts.realm.properties.-Locked-shipped-realm--8220--no-active-user"));
     assertEquals(
-        2,
+        4,
         adaptor.listEntries(null, null, "dts-realm.properties").size(),
-        "only the two active operator user lines are discovered");
+        "only the four active operator user lines are discovered");
+    // Codex P2 (#9399): first.last and first-last normalize to the same token — both accounts
+    // must survive discovery (second is disambiguated) instead of silently colliding.
+    ConfigurationCatalogEntry dashed = entry(adaptor, "dts.realm.properties.first-last");
+    ConfigurationCatalogEntry dottedCollided =
+        entry(adaptor, "dts.realm.properties.first-last-2");
+    assertTrue(dashed.getSecret());
+    assertTrue(dottedCollided.getSecret());
+    assertEquals("********", dashed.getCurrentValue());
+    assertEquals("********", dottedCollided.getCurrentValue());
 
     // --- dts-realm.xml: HashLoginService beans ---
     assertEquals(
@@ -549,6 +575,13 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
     ConfigurationCatalogEntry xmlKey = entry(adaptor, "dts.realm.secretProbe.set.apiKey");
     assertTrue(xmlKey.getSecret());
     assertEquals("********", xmlKey.getCurrentValue());
+    // Codex P1 (#9399): a credential-named set carries secret context to its nested
+    // <SystemProperty> default (key ends .default, so leaf classification alone would leak it).
+    ConfigurationCatalogEntry propDefault =
+        entry(adaptor, "dts.realm.pwProbe.set.pw.systemProperty.default");
+    assertTrue(propDefault.getSecret());
+    assertEquals("********", propDefault.getCurrentValue());
+    assertTrue(propDefault.getSecretConfigured());
 
     // --- tomcat-users.xml: roles/names visible, passwords/digests always masked ---
     assertEquals(
@@ -580,8 +613,8 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
         adaptor,
         List.of("dts-realm.properties", "dts-realm.xml", "tomcat-users.xml"),
         List.of(
-            RAW_REALM_PWD, RAW_REALM_PWD2, RAW_XML_PWD, RAW_XML_APIKEY, RAW_TOMCAT_PWD,
-            RAW_TOMCAT_DIGEST));
+            RAW_REALM_PWD, RAW_REALM_PWD2, RAW_REALM_PWD3, RAW_REALM_PWD4, RAW_PROP_PWD,
+            RAW_XML_PWD, RAW_XML_APIKEY, RAW_TOMCAT_PWD, RAW_TOMCAT_DIGEST));
     assertDesignerAndWritesBlocked(
         adaptor,
         designer,
@@ -884,5 +917,37 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
         ReadOnlyConfigDomains.discoverDts(ReadOnlyConfigDomains.DtsConfigFiles.none())
             .rawValues()
             .isEmpty());
+  }
+
+  @Test
+  void dtsRootPrecedenceWinsOverAlternativeLayouts() throws Exception {
+    // Codex P2 (#9399): production roots are tried across every supported layout before
+    // staging roots, so staging's etc/ file never beats production's resources/etc/ file.
+    Path production = tempDir.resolve("prod");
+    Path staging = tempDir.resolve("staging");
+    Path prodRealm = production.resolve("resources").resolve("etc").resolve("dts-realm.xml");
+    Path stagingRealm = staging.resolve("etc").resolve("dts-realm.xml");
+    Files.createDirectories(prodRealm.getParent());
+    Files.createDirectories(stagingRealm.getParent());
+    Files.writeString(prodRealm, "<prod/>");
+    Files.writeString(stagingRealm, "<staging/>");
+
+    Path found =
+        ReadOnlyConfigDomains.firstExistingUnderAny(
+            List.of(production, staging),
+            List.of(
+                List.of("etc", "dts-realm.xml"),
+                List.of("resources", "etc", "dts-realm.xml")));
+    assertEquals(prodRealm, found);
+
+    // With no production file at all, the staging layout is still found.
+    Files.delete(prodRealm);
+    assertEquals(
+        stagingRealm,
+        ReadOnlyConfigDomains.firstExistingUnderAny(
+            List.of(production, staging),
+            List.of(
+                List.of("etc", "dts-realm.xml"),
+                List.of("resources", "etc", "dts-realm.xml"))));
   }
 }
