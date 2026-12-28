@@ -504,16 +504,29 @@ describe("AssemblyHost item lifecycle actions (#9368)", () => {
     expect(screen.getByTestId("explorer-copy-dest-picker")).toBeTruthy();
   });
 
-  it("creates a new copy after in-app confirm and lands on the new item id", async () => {
+  it("creates a new copy after in-app confirm and lands on a clean new item id", async () => {
     const copyItem = vi.fn().mockResolvedValue({
       itemId: "99",
       folderPath: "//Sites/Demo",
       promotable: false,
     });
     const copyPromotable = vi.fn();
+    const loadFields = vi.fn((id: string) =>
+      Promise.resolve({
+        ...pageFields,
+        contentId: id,
+        name: id === "42" ? "Home" : "Home Copy",
+        fields: pageFields.fields.map((field) =>
+          field.name === "sys_title"
+            ? { ...field, value: id === "42" ? "Home" : "Home Copy" }
+            : field,
+        ),
+      }),
+    );
+    const checkInPage = vi.fn().mockResolvedValue(undefined);
     renderHost(
       "?contentId=42&templateId=7&mode=layout&warningMessage=old",
-      baseProps({ copyItem, copyPromotable }),
+      baseProps({ copyItem, copyPromotable, loadFields, checkInPage }),
     );
     await awaitLifecycleReady();
     fireEvent.click(screen.getByTestId("editor-new-copy"));
@@ -534,6 +547,15 @@ describe("AssemblyHost item lifecycle actions (#9368)", () => {
     expect(probe).toContain("contentId=99");
     expect(probe).toContain("mode=layout");
     expect(probe).not.toContain("warningMessage");
+    // The new copy starts clean: bar fields are not misclassified as edits
+    // (stale baseline, Codex P2) and Check In is not blocked.
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-session-clean")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-checkin"));
+    await waitFor(() => {
+      expect(checkInPage).toHaveBeenCalledWith("99");
+    });
   });
 
   it("creates a promotable version and lands on its numeric id", async () => {

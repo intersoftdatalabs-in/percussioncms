@@ -1999,6 +1999,10 @@ export function AssemblyHost({
     setSchemaReady(false);
     previewPaintedRef.current = false;
     lastVisibleValuesRef.current = new Map();
+    // Field baselines are keyed by content id (#9368 Codex P2): drop the
+    // previous item's snapshot so a copy landing rebuilds a clean baseline
+    // for the new item instead of flagging every bar field as edited.
+    fieldBaselineRef.current = new Map();
     clearMetadataDraft();
     setPublishNotice(null);
     setPublishServerError(null);
