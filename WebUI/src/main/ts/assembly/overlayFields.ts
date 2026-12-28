@@ -2323,6 +2323,55 @@ function writeNodeValue(el: Element, value: string): void {
   el.textContent = value;
 }
 
+/**
+ * Data type attached to an item field save for one overlay field kind,
+ * mirroring {@link readOverlayEdits} for inline canvas commits.
+ */
+export function overlayEditDataType(
+  field: Pick<OverlayField, "kind" | "numericFloat">,
+): string | undefined {
+  switch (field.kind) {
+    case "link":
+      return "link";
+    case "number":
+      return field.numericFloat === true ? "float" : "integer";
+    case "date":
+      return "date";
+    case "datetime":
+      return "datetime";
+    case "keyword":
+      return "keyword";
+    case "yesno":
+      return "boolean";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Normalize a raw inline field commit value by field kind using the same
+ * canonical rules the preview overlay reads (single-line collapse, long
+ * text line endings, CMS datetime, yes/no).
+ */
+export function normalizeOverlayFieldValue(
+  field: Pick<OverlayField, "kind">,
+  raw: string,
+): string {
+  const text = typeof raw === "string" ? raw : "";
+  switch (field.kind) {
+    case "text":
+      return singleLineText(text);
+    case "longtext":
+      return longTextValue(text);
+    case "datetime":
+      return assemblyDatetimeValue(text);
+    case "yesno":
+      return yesNoText(text) ?? text.trim();
+    default:
+      return text.trim();
+  }
+}
+
 export function readOverlayEdits(
   root: ParentNode,
   fallbackOwnerId: string,

@@ -185,6 +185,9 @@ export function buildCanvasSenderBridgeScript(
 
   var listeners = [];
   var lastHoverKey = "";
+  var lastInlineKeys = {};
+  var inlineFocusValues = {};
+  var lastDropTargetKey = "";
   var handle = null;
 
   function listen(target, type, handler, capture) {
@@ -198,6 +201,8 @@ export function buildCanvasSenderBridgeScript(
       lastHoverKey = "";
       post("canvas/hover", { target: null });
     }
+    lastDropTargetKey = "";
+    removeInlineAck();
     while (listeners.length > 0) {
       var entry = listeners.pop();
       // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #9322; precedent #8957) — listener teardown is best-effort during iframe document unload/dispose; each listener removal is independent.
@@ -416,6 +421,277 @@ export function buildCanvasSenderBridgeScript(
     return null;
   }
 
+  function isFormValueElement(el) {
+    return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT";
+  }
+
+  function inlineKindFor(el) {
+    var kind = attr(el, "data-assembly-value");
+    if (
+      kind === "text" ||
+      kind === "longtext" ||
+      kind === "html" ||
+      kind === "link" ||
+      kind === "number" ||
+      kind === "date" ||
+      kind === "datetime" ||
+      kind === "keyword" ||
+      kind === "yesno"
+    ) {
+      return kind;
+    }
+    return null;
+  }
+
+  function resolveInlineField(node) {
+    var el = asElement(node);
+    if (!el) return null;
+    var fieldEl = closest(
+      el,
+      "[data-assembly-field],[data-perc-field],[data-field-name],[data-field]"
+    );
+    if (!fieldEl) return null;
+    var fieldName =
+      attr(fieldEl, "data-assembly-field") ||
+      attr(fieldEl, "data-perc-field") ||
+      attr(fieldEl, "data-field-name") ||
+      attr(fieldEl, "data-field");
+    if (!fieldName) return null;
+    return { el: fieldEl, fieldName: fieldName };
+  }
+
+  function readInlineFieldValue(fieldEl) {
+    if (isFormValueElement(fieldEl)) {
+      return String(fieldEl.value == null ? "" : fieldEl.value);
+    }
+    var kind = attr(fieldEl, "data-assembly-value");
+    if (kind === "html") {
+      return String(fieldEl.innerHTML == null ? "" : fieldEl.innerHTML).trim();
+    }
+    return String(fieldEl.textContent == null ? "" : fieldEl.textContent).trim();
+  }
+
+  function postInlineCommit(fieldName, value, kind) {
+    var payload = { fieldName: fieldName, value: value };
+    if (kind != null) payload.kind = kind;
+    post("canvas/inline-commit", payload);
+  }
+
+  function commitInline(event, checkFocusBaseline) {
+    var resolved = resolveInlineField(event ? event.target : null);
+    if (!resolved) return;
+    var value = readInlineFieldValue(resolved.el);
+    if (
+      checkFocusBaseline &&
+      inlineFocusValues[resolved.fieldName] !== undefined &&
+      inlineFocusValues[resolved.fieldName] === value
+    ) {
+      return;
+    }
+    if (lastInlineKeys[resolved.fieldName] === value) return;
+    lastInlineKeys[resolved.fieldName] = value;
+    postInlineCommit(resolved.fieldName, value, inlineKindFor(resolved.el));
+  }
+
+  function onFieldFocusIn(event) {
+    var resolved = resolveInlineField(event ? event.target : null);
+    if (!resolved) return;
+    if (inlineFocusValues[resolved.fieldName] === undefined) {
+      inlineFocusValues[resolved.fieldName] = readInlineFieldValue(resolved.el);
+    }
+  }
+
+  function onFieldChange(event) {
+    commitInline(event, false);
+  }
+
+  function onFieldFocusOut(event) {
+    commitInline(event, true);
+  }
+
+  function readDragData(event, mime) {
+    try {
+      var dt = event ? event.dataTransfer : null;
+      if (!dt || typeof dt.getData !== "function") return "";
+      return dt.getData(mime) || "";
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function dragMimeTypes(event) {
+    try {
+      var dt = event ? event.dataTransfer : null;
+      if (!dt || !dt.types) return [];
+      var out = [];
+      for (var i = 0; i < dt.types.length; i++) out.push(String(dt.types[i]));
+      return out;
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function resolveDragItem(event) {
+    var types = dragMimeTypes(event);
+    if (types.indexOf("application/x-perc-canvas-drag") >= 0) {
+      var raw = readDragData(event, "application/x-perc-canvas-drag");
+      if (!raw) return null;
+      try {
+        var parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || typeof parsed.kind !== "string") {
+          return null;
+        }
+        return parsed;
+      } catch (e) {
+        return null;
+      }
+    }
+    if (types.indexOf("application/x-perc-shared-asset") >= 0) {
+      var rawAsset = readDragData(event, "application/x-perc-shared-asset");
+      if (!rawAsset) return null;
+      try {
+        var asset = JSON.parse(rawAsset);
+        if (!asset || typeof asset !== "object") return null;
+        var assetPath = String(asset.assetPath || "").trim();
+        if (!assetPath) return null;
+        var assetName = String(asset.name || "").trim();
+        var item = { kind: "asset", path: assetPath.replace(/\\\\/g, "/").replace(/^\\/+/, "") };
+        if (assetName) item.name = assetName;
+        return item;
+      } catch (e) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  function dropPositionFor(target, event) {
+    if (!target) return null;
+    if (target.kind === "widget") {
+      var widgetEl = event && event.target
+        ? closest(asElement(event.target), "[data-widget-id]")
+        : null;
+      if (
+        widgetEl &&
+        typeof widgetEl.getBoundingClientRect === "function" &&
+        event &&
+        typeof event.clientY === "number"
+      ) {
+        try {
+          var rect = widgetEl.getBoundingClientRect();
+          if (rect && rect.height > 0) {
+            return event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+          }
+        } catch (e) {
+          return "inside";
+        }
+      }
+      return "inside";
+    }
+    return "inside";
+  }
+
+  function postDropTarget(target, position) {
+    var payload = { target: target };
+    if (target != null && position != null) payload.position = position;
+    var key = targetKey(payload);
+    if (key === lastDropTargetKey) return;
+    lastDropTargetKey = key;
+    post("canvas/drop-target", payload);
+  }
+
+  function onDragOver(event) {
+    var target = resolveTarget(event ? event.target : null);
+    if (target == null) {
+      postDropTarget(null, null);
+      return;
+    }
+    if (event && typeof event.preventDefault === "function") event.preventDefault();
+    postDropTarget(target, dropPositionFor(target, event));
+  }
+
+  function onDragLeave(event) {
+    if (event && event.relatedTarget) return;
+    postDropTarget(null, null);
+  }
+
+  function onDrop(event) {
+    var target = resolveTarget(event ? event.target : null);
+    if (target == null) {
+      postDropTarget(null, null);
+      return;
+    }
+    var item = resolveDragItem(event);
+    if (item == null) {
+      postDropTarget(null, null);
+      return;
+    }
+    if (event && typeof event.preventDefault === "function") event.preventDefault();
+    postDropTarget(null, null);
+    post("canvas/drop", {
+      target: target,
+      position: dropPositionFor(target, event),
+      item: item
+    });
+  }
+
+  function removeInlineAck() {
+    var doc = window.document;
+    if (!doc || typeof doc.querySelector !== "function") return;
+    var existing = doc.querySelector("[data-perc-inline-ack]");
+    if (existing && existing.parentNode) {
+      try {
+        existing.parentNode.removeChild(existing);
+      } catch (e) {
+        return;
+      }
+    }
+  }
+
+  function showInlineAck(payload) {
+    var doc = window.document;
+    if (!doc || typeof doc.createElement !== "function") return;
+    removeInlineAck();
+    var node = doc.createElement("div");
+    node.setAttribute("data-perc-inline-ack", payload.status);
+    node.setAttribute("data-testid", "assembly-inline-ack");
+    node.setAttribute("role", payload.status === "rejected" ? "alert" : "status");
+    var color = payload.status === "saved" ? "#166534" : "#b91c1c";
+    node.setAttribute(
+      "style",
+      "position:fixed;right:12px;bottom:12px;z-index:2147483647;padding:6px 10px;" +
+        "border-radius:4px;font:12px/1.4 sans-serif;color:#fff;background:" +
+        color +
+        ";box-shadow:0 1px 4px rgba(0,0,0,0.3);"
+    );
+    node.textContent = payload.message || payload.fieldName + ": " + payload.status;
+    var mount = doc.body || doc.documentElement;
+    if (mount && typeof mount.appendChild === "function") {
+      try {
+        mount.appendChild(node);
+      } catch (e) {
+        return;
+      }
+    }
+  }
+
+  function onHostMessage(event) {
+    if (!event) return;
+    if (event.origin !== config.targetOrigin) return;
+    if (event.source !== host) return;
+    var data = event.data;
+    if (!data || typeof data !== "object") return;
+    if (data.channel !== config.channel || data.version !== config.version) return;
+    if (data.direction !== "host->canvas") return;
+    if (data.type !== "host/inline-ack") return;
+    var payload = data.payload;
+    if (!payload || typeof payload !== "object") return;
+    if (typeof payload.fieldName !== "string" || !payload.fieldName) return;
+    if (payload.status !== "saved" && payload.status !== "rejected") return;
+    if (payload.message !== undefined && typeof payload.message !== "string") return;
+    showInlineAck(payload);
+  }
+
   function post(type, payload) {
     var envelope = {
       channel: config.channel,
@@ -464,6 +740,14 @@ export function buildCanvasSenderBridgeScript(
   listen(doc, "click", onClick, true);
   listen(doc, "mouseover", onMouseOver, true);
   listen(doc, "mouseout", onMouseOut, true);
+  listen(doc, "change", onFieldChange, true);
+  listen(doc, "focusin", onFieldFocusIn, true);
+  listen(doc, "focusout", onFieldFocusOut, true);
+  listen(doc, "dragenter", onDragOver, true);
+  listen(doc, "dragover", onDragOver, true);
+  listen(doc, "dragleave", onDragLeave, true);
+  listen(doc, "drop", onDrop, true);
+  listen(window, "message", onHostMessage, false);
   if (doc.documentElement) {
     listen(doc.documentElement, "mouseleave", onMouseLeave, false);
   }

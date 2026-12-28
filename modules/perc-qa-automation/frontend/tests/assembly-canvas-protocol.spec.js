@@ -1,0 +1,408 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Assembly host — preview canvas protocol inline-commit/ack and drop wiring
+ * (#9405, parent #8960).
+ *
+ * <p>Tags: {@code @assembly-canvas-protocol} {@code @explorer-active-assembly}</p>
+ *
+ * <p>Run (QA mode after {@code perc-devctl qa-up}):
+ * {@code npm run test:surface -- --path tests/assembly-canvas-protocol.spec.js}
+ * from {@code modules/perc-qa-automation/frontend}.</p>
+ */
+
+const { test, expect } = require("@playwright/test");
+const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+
+const OLD_TEXT = "Welcome";
+const NEW_TEXT = "Updated via inline commit";
+
+function assemblySpaUrl(baseUrl, query = "") {
+  const root = String(baseUrl || "").replace(/\/$/, "");
+  const q = query.startsWith("?") ? query : query ? `?${query}` : "";
+  const params = new URLSearchParams(q.startsWith("?") ? q.slice(1) : q);
+  params.set("entry", "assembly");
+  return `${root}/Rhythmyx/cm/app/spa.jsp?${params.toString()}`;
+}
+
+function fieldsBody(title) {
+  return {
+    contentId: "42",
+    contentType: "percPage",
+    name: "Home",
+    checkoutUser: "Admin",
+    revision: 1,
+    fields: [{ name: "displaytitle", value: title }],
+  };
+}
+
+function previewHtml(title) {
+  return `<!DOCTYPE html><html><body>
+    <h1 data-perc-field="displaytitle">${title}</h1>
+    <div data-region-id="Main" data-testid="canvas-region-main">
+      <div data-widget-id="w2" data-testid="canvas-widget-w2">Hero</div>
+      <div data-widget-id="w3" data-testid="canvas-widget-w3">Text</div>
+    </div>
+    <div data-region-id="Header" data-testid="canvas-region-header">
+      <div data-widget-id="w1" data-testid="canvas-widget-w1">Template banner</div>
+    </div>
+  </body></html>`;
+}
+
+function pageRegionsBody() {
+  return [
+    {
+      name: "Main",
+      type: "PAGE",
+      editable: true,
+      widgets: [
+        { id: "w2", name: "Hero", type: "hero", editable: true },
+        { id: "w3", name: "Text", type: "text", editable: true },
+      ],
+    },
+    {
+      name: "Header",
+      type: "PAGE",
+      editable: false,
+      widgets: [
+        { id: "w1", name: "Template banner", type: "banner", editable: false },
+      ],
+    },
+  ];
+}
+
+function fieldValue(rows, name) {
+  const row = rows.find((item) => (item.name || item.Name) === name);
+  return row ? String(row.value ?? row.Value ?? "") : undefined;
+}
+
+async function installAssemblyRoutes(page, options = {}) {
+  const titleState = options.title || { current: OLD_TEXT };
+  const puts = [];
+  await page.route("**/services/actions/find/templates/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ActionMenuList: [
+          {
+            name: "rffPgGeneric",
+            label: "Generic Page",
+            url: "../assembler/render?sys_template=7",
+            sortRank: 0,
+            type: "MENUITEM",
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/services/assembly/preview-location**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+        contentId: 42,
+        templateId: 7,
+        revision: 1,
+      }),
+    });
+  });
+  await page.route("**/services/assembly/slot-relationships/canvas**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ownerId: 42, templateId: 7, slots: [] }),
+    });
+  });
+  await page.route("**/itemmanagement/workflow/checkOut/**", async (route) => {
+    await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+  });
+  await page.route("**/rest/editor/items/**/checkout", async (route) => {
+    await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+  });
+  await page.route("**/itemmanagement/item/fields/**", async (route) => {
+    if (route.request().method() === "PUT") {
+      puts.push(route.request().postData() || "");
+      if (options.putStatus) {
+        await route.fulfill({
+          status: options.putStatus,
+          contentType: "application/json",
+          body: JSON.stringify({ message: "rejected" }),
+        });
+        return;
+      }
+      try {
+        const parsed = JSON.parse(route.request().postData() || "{}");
+        const rows = parsed.fields || parsed.Fields || [];
+        const title = rows.find((row) => (row.name || row.Name) === "displaytitle");
+        if (title) {
+          titleState.current = String(title.value ?? title.Value ?? titleState.current);
+        }
+      } catch {
+        // Keep the previous text when the body cannot be read.
+      }
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(fieldsBody(titleState.current)),
+    });
+  });
+  await page.route("**/services/contenttypes/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        name: "percPage",
+        fields: [
+          {
+            name: "displaytitle",
+            label: "Display title",
+            control: "sys_EditBox",
+            required: true,
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/rest/pages/42/layout-style-overrides", async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          id: "42",
+          name: "Home",
+          siteName: "SiteA",
+          folderPath: "/About/",
+          templateName: "Generic",
+          body: pageRegionsBody(),
+          head: '<meta name="generator" content="perc">',
+        }),
+      });
+      return;
+    }
+    const raw = route.request().postData() || "";
+    let payload = {};
+    try {
+      const parsed = JSON.parse(raw);
+      payload = parsed?.PageLayoutStyleOverrides || parsed;
+    } catch {
+      payload = {};
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        id: "42",
+        name: "Home",
+        siteName: "SiteA",
+        folderPath: "/About/",
+        templateName: "Generic",
+        body: Array.isArray(payload.body) ? payload.body : pageRegionsBody(),
+        head: '<meta name="generator" content="perc">',
+      }),
+    });
+  });
+  await page.route("**/pagemanagement/template/Generic**", async (route) => {
+    await route.fulfill({ status: 404, body: "{}" });
+  });
+  await page.route("**/pagemanagement/widget**", async (route) => {
+    await route.fulfill({ status: 404, body: "{}" });
+  });
+  await page.route("**/assembler/render**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: previewHtml(titleState.current),
+    });
+  });
+  return puts;
+}
+
+function watchNoise(page) {
+  const consoleErrors = [];
+  page.on("pageerror", (err) => consoleErrors.push(String(err)));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      consoleErrors.push(msg.text());
+    }
+  });
+  return consoleErrors;
+}
+
+function assertQuiet(consoleErrors) {
+  const serious = consoleErrors.filter(
+    (t) =>
+      !/favicon|ResizeObserver|net::ERR|404 \(Not Found\)|status of 400|status of 403|status of 409/i.test(
+        t,
+      ),
+  );
+  expect(serious, `JS console errors: ${serious.join(" | ")}`).toEqual([]);
+}
+
+test.describe("assembly host canvas protocol messages", () => {
+  test.beforeEach(async ({ page }) => {
+    test.setTimeout(90_000);
+    await loginAsAdmin(page);
+  });
+
+  test(
+    "inline commit saves through the host, answers with an in-frame ack, and rejects a blank required field",
+    { tag: ["@assembly-canvas-protocol", "@explorer-active-assembly", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchNoise(page);
+      const title = { current: OLD_TEXT };
+      const puts = await installAssemblyRoutes(page, { title });
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const frame = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      const titleField = frame.locator(
+        '[data-testid="assembly-inline-field-displaytitle"]',
+      );
+      await expect(titleField).toBeVisible({ timeout: 15_000 });
+      await expect(titleField).toHaveText(OLD_TEXT);
+
+      await titleField.fill(NEW_TEXT);
+      await frame.locator('[data-testid="canvas-region-main"]').click();
+      await expect(frame.locator('[data-testid="assembly-inline-ack"]')).toContainText(
+        /Fields saved/i,
+        { timeout: 15_000 },
+      );
+      await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(
+        /Fields saved/i,
+      );
+      expect(puts.length).toBeGreaterThan(0);
+      const saved = JSON.parse(puts[puts.length - 1]);
+      const rows = saved.fields || saved.Fields || [];
+      expect(fieldValue(rows, "displaytitle")).toBe(NEW_TEXT);
+
+      // Blank a required field: rejected ack in-frame, no extra PUT.
+      const putCount = puts.length;
+      await titleField.fill("");
+      await frame.locator('[data-testid="canvas-region-main"]').click();
+      await expect(frame.locator('[data-testid="assembly-inline-ack"]')).toHaveAttribute(
+        "data-perc-inline-ack",
+        "rejected",
+        { timeout: 15_000 },
+      );
+      await expect(frame.locator('[data-testid="assembly-inline-ack"]')).toContainText(
+        /required/i,
+      );
+      expect(puts.length).toBe(putCount);
+      assertQuiet(consoleErrors);
+    },
+  );
+
+  test(
+    "drop on an unlocked preview region adds a widget while a locked region rejects the drop",
+    { tag: ["@assembly-canvas-protocol", "@explorer-active-assembly", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchNoise(page);
+      await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await expect(page.locator('[data-testid="assembly-page-regions"]')).toBeVisible({
+        timeout: 15_000,
+      });
+      await expect(page.locator('[data-testid="assembly-region-Main"]')).toBeVisible();
+      const frame = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      await expect(frame.locator('[data-testid="canvas-region-main"]')).toBeVisible({
+        timeout: 15_000,
+      });
+
+      await page.evaluate(() => {
+        const iframe = document.querySelector(
+          '[data-testid="assembly-preview-frame"]',
+        );
+        const doc = iframe.contentDocument;
+        const region = doc.querySelector('[data-testid="canvas-region-main"]');
+        const dt = new DataTransfer();
+        dt.setData(
+          "application/x-perc-canvas-drag",
+          JSON.stringify({
+            kind: "widget",
+            definitionId: "quote-def",
+            name: "Quote",
+          }),
+        );
+        region.dispatchEvent(
+          new DragEvent("dragover", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: dt,
+          }),
+        );
+        region.dispatchEvent(
+          new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: dt,
+          }),
+        );
+      });
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-2"]'),
+      ).toContainText("Quote", { timeout: 15_000 });
+
+      await page.evaluate(() => {
+        const iframe = document.querySelector(
+          '[data-testid="assembly-preview-frame"]',
+        );
+        const doc = iframe.contentDocument;
+        const region = doc.querySelector('[data-testid="canvas-region-header"]');
+        const dt = new DataTransfer();
+        dt.setData(
+          "application/x-perc-canvas-drag",
+          JSON.stringify({
+            kind: "widget",
+            definitionId: "quote-def",
+            name: "Quote",
+          }),
+        );
+        region.dispatchEvent(
+          new DragEvent("dragover", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: dt,
+          }),
+        );
+        region.dispatchEvent(
+          new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: dt,
+          }),
+        );
+      });
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText(/Locked by the page template/, { timeout: 15_000 });
+      await expect(
+        page.locator('[data-testid^="assembly-region-widget-Header-"]'),
+      ).toHaveCount(1);
+      assertQuiet(consoleErrors);
+    },
+  );
+});

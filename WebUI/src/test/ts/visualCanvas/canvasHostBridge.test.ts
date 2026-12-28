@@ -141,6 +141,70 @@ describe("canvasHostBridge — host message resolution (#9385)", () => {
       ),
     ).toEqual({ kind: "ignore" });
   });
+
+  it("resolves canvas/drop-target, canvas/drop, and canvas/inline-commit (#9405)", () => {
+    expect(
+      resolveCanvasHostMessage(
+        createCanvasMessage("canvas/drop-target", {
+          target: { kind: "region", regionId: "Main" },
+          position: "inside",
+        }),
+        SLOTS,
+      ),
+    ).toEqual({
+      kind: "drop-target",
+      target: { kind: "region", regionId: "Main" },
+      position: "inside",
+      index: null,
+    });
+    expect(
+      resolveCanvasHostMessage(
+        createCanvasMessage("canvas/drop-target", { target: null }),
+        SLOTS,
+      ),
+    ).toEqual({
+      kind: "drop-target",
+      target: null,
+      position: null,
+      index: null,
+    });
+    expect(
+      resolveCanvasHostMessage(
+        createCanvasMessage("canvas/drop", {
+          target: { kind: "widget", regionId: "Main", widgetId: "w1" },
+          position: "before",
+          index: 1,
+          item: { kind: "asset", path: "Assets/SiteA/hero.jpg", name: "hero.jpg" },
+        }),
+        SLOTS,
+      ),
+    ).toEqual({
+      kind: "drop",
+      target: { kind: "widget", regionId: "Main", widgetId: "w1" },
+      position: "before",
+      index: 1,
+      item: {
+        kind: "asset",
+        path: "Assets/SiteA/hero.jpg",
+        name: "hero.jpg",
+      },
+    });
+    expect(
+      resolveCanvasHostMessage(
+        createCanvasMessage("canvas/inline-commit", {
+          fieldName: "displaytitle",
+          value: "Updated",
+          kind: "text",
+        }),
+        SLOTS,
+      ),
+    ).toEqual({
+      kind: "inline-commit",
+      fieldName: "displaytitle",
+      value: "Updated",
+      kindHint: "text",
+    });
+  });
 });
 
 describe("canvasHostBridge — host subscription (#9385)", () => {
@@ -225,6 +289,111 @@ describe("canvasHostBridge — host subscription (#9385)", () => {
     emit(ORIGIN, source, canvasHover({ kind: "slot", slotId: 6 }));
     expect(onHover).toHaveBeenCalledTimes(2);
 
+    unsubscribe();
+    expect(listeners.size).toBe(0);
+  });
+
+  it("maps drop-target, drop, and inline-commit callbacks with origin/source rejection (#9405)", () => {
+    const listeners = new Set<(event: MessageEvent) => void>();
+    const targetWindow: CanvasMessageEventTarget = {
+      addEventListener: (type, listener) => {
+        if (type === "message") listeners.add(listener);
+      },
+      removeEventListener: (type, listener) => {
+        if (type === "message") listeners.delete(listener);
+      },
+    };
+    const source = { name: "preview-iframe" } as unknown as Window;
+    const onSelect = vi.fn();
+    const onHover = vi.fn();
+    const onDropTarget = vi.fn();
+    const onDrop = vi.fn();
+    const onInlineCommit = vi.fn();
+    const unsubscribe = subscribeCanvasHostSelection({
+      targetWindow,
+      origin: ORIGIN,
+      source,
+      slots: SLOTS,
+      onSelect,
+      onHover,
+      onDropTarget,
+      onDrop,
+      onInlineCommit,
+    });
+    const emit = (origin: string, eventSource: unknown, data: unknown): void => {
+      const event = { origin, source: eventSource, data } as unknown as MessageEvent;
+      listeners.forEach((listener) => listener(event));
+    };
+
+    emit(
+      ORIGIN,
+      source,
+      createCanvasMessage("canvas/drop-target", {
+        target: { kind: "region", regionId: "Main" },
+        position: "inside",
+      }),
+    );
+    expect(onDropTarget).toHaveBeenLastCalledWith(
+      { kind: "region", regionId: "Main" },
+      "inside",
+      null,
+    );
+
+    emit(
+      ORIGIN,
+      source,
+      createCanvasMessage("canvas/drop", {
+        target: { kind: "region", regionId: "Main" },
+        item: { kind: "widget", definitionId: "quote-def", name: "Quote" },
+      }),
+    );
+    expect(onDrop).toHaveBeenLastCalledWith(
+      { kind: "region", regionId: "Main" },
+      { kind: "widget", definitionId: "quote-def", name: "Quote" },
+      null,
+      null,
+    );
+
+    emit(
+      ORIGIN,
+      source,
+      createCanvasMessage("canvas/inline-commit", {
+        fieldName: "displaytitle",
+        value: "Updated",
+      }),
+    );
+    expect(onInlineCommit).toHaveBeenLastCalledWith(
+      "displaytitle",
+      "Updated",
+      null,
+    );
+
+    // Wrong origin, wrong source, and invalid schema never reach callbacks.
+    emit(
+      "https://evil.example.com",
+      source,
+      createCanvasMessage("canvas/inline-commit", {
+        fieldName: "displaytitle",
+        value: "Evil",
+      }),
+    );
+    emit(
+      ORIGIN,
+      { name: "other" },
+      createCanvasMessage("canvas/drop", {
+        target: { kind: "region", regionId: "Main" },
+        item: { kind: "widget", definitionId: "quote-def" },
+      }),
+    );
+    emit(ORIGIN, source, {
+      channel: "percussion.visual-canvas",
+      version: 1,
+      direction: "canvas->host",
+      type: "canvas/drop",
+      payload: { target: { kind: "region", regionId: "Main" } },
+    });
+    expect(onInlineCommit).toHaveBeenCalledTimes(1);
+    expect(onDrop).toHaveBeenCalledTimes(1);
     unsubscribe();
     expect(listeners.size).toBe(0);
   });

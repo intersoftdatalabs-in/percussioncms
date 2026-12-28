@@ -18,6 +18,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildCanvasSenderBridgeScript,
+  createCanvasMessage,
   injectCanvasSenderBridge,
   parseCanvasMessage,
   type CanvasMessage,
@@ -45,9 +46,15 @@ function snippetObjectId(slotId: number, relationshipId: number): string {
 
 interface BridgeHarness {
   readonly frameWindow: Record<string, unknown>;
+  readonly hostWindow: FakeHostWindow;
   readonly posted: PostedMessage[];
   execute: (scriptSource: string) => void;
   dispose: () => void;
+  dispatchMessage: (event: {
+    origin: string;
+    source: unknown;
+    data: unknown;
+  }) => void;
 }
 
 function makeHarness(
@@ -65,9 +72,25 @@ function makeHarness(
       });
     },
   };
+  const listeners = new Map<
+    string,
+    Array<(event: unknown) => void>
+  >();
   const frameWindow: Record<string, unknown> = {
     document: previewDoc,
     parent: hostWindow,
+    addEventListener: (type: string, handler: (event: unknown) => void) => {
+      const list = listeners.get(type) ?? [];
+      list.push(handler);
+      listeners.set(type, list);
+    },
+    removeEventListener: (type: string, handler: (event: unknown) => void) => {
+      const list = listeners.get(type) ?? [];
+      listeners.set(
+        type,
+        list.filter((entry) => entry !== handler),
+      );
+    },
   };
   const execute = (scriptSource: string): void => {
     const run = new Function("window", "document", scriptSource) as (
@@ -78,6 +101,7 @@ function makeHarness(
   };
   return {
     frameWindow,
+    hostWindow,
     posted,
     execute,
     dispose: () => {
@@ -85,6 +109,11 @@ function makeHarness(
         | { dispose?: () => void }
         | undefined;
       handle?.dispose?.();
+    },
+    dispatchMessage: (event) => {
+      for (const handler of listeners.get("message") ?? []) {
+        handler(event);
+      }
     },
   };
 }
@@ -494,6 +523,230 @@ describe("visualCanvas sender bridge (#9322)", () => {
     } as unknown as Document;
     expect(
       injectCanvasSenderBridge(foreignDoc, "https://host.example"),
+    ).toBe(false);
+  });
+
+  it("posts canvas/inline-commit on inline field change/blur and renders host/inline-ack feedback", () => {
+    const previewDoc = createPreviewDoc(
+      `<h1 data-perc-field="displaytitle" data-assembly-field="displaytitle" ` +
+        `data-assembly-value="text" contenteditable="true">Welcome</h1>` +
+        `<input data-testid="link" data-assembly-field="pagelink" ` +
+        `data-assembly-value="link" value="//Sites/Example/index" />`,
+    );
+    const origin = "http://localhost:3000";
+    const script = buildCanvasSenderBridgeScript(origin)!;
+    const harness = runBridge(previewDoc, script, origin);
+    const title = previewDoc.querySelector(
+      '[data-assembly-field="displaytitle"]',
+    ) as HTMLElement;
+    title.textContent = "Updated welcome";
+    title.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(harness.posted).toHaveLength(1);
+    expect(harness.posted[0].targetOrigin).toBe(origin);
+    expect(lastCanvasMessage(harness.posted)).toMatchObject({
+      channel: "percussion.visual-canvas",
+      version: 1,
+      direction: "canvas->host",
+      type: "canvas/inline-commit",
+      payload: {
+        fieldName: "displaytitle",
+        value: "Updated welcome",
+        kind: "text",
+      },
+    });
+
+    // A change followed by blur of the same value posts once (dedupe).
+    title.dispatchEvent(new Event("focusin", { bubbles: true }));
+    title.textContent = "Second edit";
+    title.dispatchEvent(new Event("change", { bubbles: true }));
+    title.dispatchEvent(new Event("focusout", { bubbles: true }));
+    expect(harness.posted).toHaveLength(2);
+    expect(lastCanvasMessage(harness.posted)).toMatchObject({
+      type: "canvas/inline-commit",
+      payload: { fieldName: "displaytitle", value: "Second edit" },
+    });
+
+    // Form controls post their value on change.
+    const link = previewDoc.querySelector(
+      '[data-assembly-field="pagelink"]',
+    ) as HTMLInputElement;
+    link.value = "//Sites/Example/contact";
+    link.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(harness.posted).toHaveLength(3);
+    expect(lastCanvasMessage(harness.posted)).toMatchObject({
+      type: "canvas/inline-commit",
+      payload: {
+        fieldName: "pagelink",
+        value: "//Sites/Example/contact",
+        kind: "link",
+      },
+    });
+
+    // host/inline-ack from a wrong origin or source is ignored.
+    const ack = createCanvasMessage("host/inline-ack", {
+      fieldName: "displaytitle",
+      status: "saved",
+      message: "Fields saved",
+    });
+    harness.dispatchMessage({
+      origin: "https://evil.example",
+      source: harness.hostWindow,
+      data: ack,
+    });
+    harness.dispatchMessage({
+      origin: origin,
+      source: {},
+      data: ack,
+    });
+    expect(previewDoc.querySelector('[data-testid="assembly-inline-ack"]')).toBeNull();
+
+    harness.dispatchMessage({
+      origin: origin,
+      source: harness.hostWindow,
+      data: ack,
+    });
+    let feedback = previewDoc.querySelector(
+      '[data-testid="assembly-inline-ack"]',
+    );
+    expect(feedback).toBeTruthy();
+    expect(feedback?.getAttribute("data-perc-inline-ack")).toBe("saved");
+    expect(feedback?.textContent).toBe("Fields saved");
+    expect(feedback?.getAttribute("role")).toBe("status");
+
+    const rejected = createCanvasMessage("host/inline-ack", {
+      fieldName: "displaytitle",
+      status: "rejected",
+      message: "This field is required.",
+    });
+    harness.dispatchMessage({
+      origin: origin,
+      source: harness.hostWindow,
+      data: rejected,
+    });
+    feedback = previewDoc.querySelector(
+      '[data-testid="assembly-inline-ack"]',
+    );
+    expect(feedback?.getAttribute("data-perc-inline-ack")).toBe("rejected");
+    expect(feedback?.getAttribute("role")).toBe("alert");
+    expect(feedback?.textContent).toBe("This field is required.");
+
+    harness.dispose();
+    expect(previewDoc.querySelector('[data-testid="assembly-inline-ack"]')).toBeNull();
+  });
+
+  it("posts canvas/drop-target and canvas/drop for annotated canvas targets", () => {
+    const previewDoc = createPreviewDoc(
+      `<div data-region-id="Main" data-testid="region">` +
+        `<div data-widget-id="w1" data-testid="widget"><p data-testid="widget-body">Hero</p></div>` +
+        `</div>`,
+    );
+    const origin = "http://localhost:3000";
+    const script = buildCanvasSenderBridgeScript(origin)!;
+    const harness = runBridge(previewDoc, script, origin);
+    const region = previewDoc.querySelector(
+      '[data-testid="region"]',
+    ) as HTMLElement;
+    const widgetBody = previewDoc.querySelector(
+      '[data-testid="widget-body"]',
+    ) as HTMLElement;
+
+    const sharedAssetDt = {
+      types: ["application/x-perc-shared-asset"],
+      getData: (mime: string) =>
+        mime === "application/x-perc-shared-asset"
+          ? JSON.stringify({
+              assetPath: "Assets/SiteA/hero.jpg",
+              name: "hero.jpg",
+            })
+          : "",
+    };
+    const dragOver = new Event("dragover", {
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(dragOver, "dataTransfer", { value: sharedAssetDt });
+    region.dispatchEvent(dragOver);
+    region.dispatchEvent(dragOver);
+    expect(harness.posted).toHaveLength(1);
+    expect(lastCanvasMessage(harness.posted)).toMatchObject({
+      type: "canvas/drop-target",
+      payload: {
+        target: { kind: "region", regionId: "Main" },
+        position: "inside",
+      },
+    });
+
+    // Widget drag position resolves before/after from the pointer.
+    const widgetEl = previewDoc.querySelector(
+      '[data-widget-id="w1"]',
+    ) as HTMLElement;
+    Object.defineProperty(widgetEl, "getBoundingClientRect", {
+      value: () => ({
+        top: 10,
+        bottom: 50,
+        height: 40,
+        left: 0,
+        right: 100,
+        width: 100,
+        x: 0,
+        y: 10,
+        toJSON: () => ({}),
+      }),
+    });
+    const widgetDt = {
+      types: ["application/x-perc-canvas-drag"],
+      getData: (mime: string) =>
+        mime === "application/x-perc-canvas-drag"
+          ? JSON.stringify({
+              kind: "widget",
+              definitionId: "quote-def",
+              name: "Quote",
+            })
+          : "",
+    };
+    const widgetDragOver = new Event("dragover", {
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(widgetDragOver, "dataTransfer", { value: widgetDt });
+    Object.defineProperty(widgetDragOver, "clientY", { value: 0 });
+    widgetBody.dispatchEvent(widgetDragOver);
+    expect(lastCanvasMessage(harness.posted)).toMatchObject({
+      type: "canvas/drop-target",
+      payload: {
+        target: { kind: "widget", regionId: "Main", widgetId: "w1" },
+        position: "before",
+      },
+    });
+
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: sharedAssetDt });
+    region.dispatchEvent(drop);
+    const dropMessage = lastCanvasMessage(harness.posted);
+    expect(dropMessage).toMatchObject({
+      type: "canvas/drop",
+      payload: {
+        target: { kind: "region", regionId: "Main" },
+        position: "inside",
+        item: {
+          kind: "asset",
+          path: "Assets/SiteA/hero.jpg",
+          name: "hero.jpg",
+        },
+      },
+    });
+    expect(drop.defaultPrevented).toBe(true);
+
+    // A drop without a recognized payload never posts canvas/drop.
+    const countBefore = harness.posted.length;
+    const foreignDrop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(foreignDrop, "dataTransfer", {
+      value: { types: ["text/plain"], getData: () => "foreign" },
+    });
+    region.dispatchEvent(foreignDrop);
+    const after = harness.posted.slice(countBefore);
+    expect(
+      after.some((entry) => (entry.message as { type?: string }).type === "canvas/drop"),
     ).toBe(false);
   });
 });
