@@ -62,6 +62,9 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
   private static final String RAW_XML_PWD = "realm-set-secret";
   private static final String RAW_XML_APIKEY = "realm-apikey-secret";
   private static final String RAW_TOMCAT_PWD = "tomcat-user-secret";
+  private static final String RAW_TOMCAT_STD_PWD = "tomcat-standard-secret";
+  private static final String RAW_NESTED_POOL_PWD = "nested-pool-secret";
+  private static final String RAW_NESTED_PROP_PWD = "nested-prop-secret";
   private static final String RAW_TOMCAT_DIGEST = "0123456789abcdef0123456789abcdef01234567";
   private static final String RAW_COMPARE_SECRET = "compare-token-secret";
   private static final String RAW_JOB_PWD = "job-param-secret";
@@ -122,6 +125,15 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
           + """
       </Set>
             </New>
+            <New id="svcDb" class="com.example.SvcDb">
+              <Set name="dataSource">jdbc:postgresql://db.internal:5432/app<New id="pool" class="com.example.Pool"><Set name="url">jdbc:postgresql://db.internal:5432/app2</Set><Set name="password">"""
+          + RAW_NESTED_POOL_PWD
+          + """
+      </Set><Set name="apiToken"><SystemProperty name="svc.token" default=\""""
+          + RAW_NESTED_PROP_PWD
+          + """
+      " /></Set></New></Set>
+            </New>
           </Arg>
         </Call>
       </Configure>
@@ -140,6 +152,10 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
         <user name="admin" password="" roles="manager-script"/>
         <user name="svc" digest=\""""
           + RAW_TOMCAT_DIGEST
+          + """
+      " roles="reader"/>
+        <user username="standardSvc" password=\""""
+          + RAW_TOMCAT_STD_PWD
           + """
       " roles="reader"/>
       </tomcat-users>
@@ -590,6 +606,34 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
     assertTrue(propDefault.getSecret());
     assertEquals("********", propDefault.getCurrentValue());
     assertTrue(propDefault.getSecretConfigured());
+    // Erlang P1 (#9442): a credential nested under a Set bean (dataSource > New pool >
+    // password/apiToken) must not flatten into the non-secret parent set entry; the
+    // parent direct text is masked too and every nested credential entry is masked.
+    ConfigurationCatalogEntry dataSourceParent =
+        entry(adaptor, "dts.realm.svcDb.set.dataSource");
+    assertTrue(dataSourceParent.getSecret());
+    assertTrue(dataSourceParent.getSecretConfigured());
+    assertEquals("********", dataSourceParent.getCurrentValue());
+    assertNoFieldContains(dataSourceParent, RAW_NESTED_POOL_PWD);
+    assertNoFieldContains(dataSourceParent, RAW_NESTED_PROP_PWD);
+    ConfigurationCatalogEntry nestedPwd =
+        entry(adaptor, "dts.realm.svcDb.set.dataSource.new.pool.set.password");
+    assertTrue(nestedPwd.getSecret());
+    assertEquals("********", nestedPwd.getCurrentValue());
+    assertTrue(nestedPwd.getSecretConfigured());
+    ConfigurationCatalogEntry nestedProp =
+        entry(
+            adaptor,
+            "dts.realm.svcDb.set.dataSource.new.pool.set.apiToken.systemProperty.default");
+    assertTrue(nestedProp.getSecret());
+    assertEquals("********", nestedProp.getCurrentValue());
+    assertNoFieldContains(nestedPwd, RAW_NESTED_POOL_PWD);
+    assertNoFieldContains(nestedProp, RAW_NESTED_PROP_PWD);
+    // The nested bean is also discovered as its own realm bean (global New walk); that
+    // emitted key must be masked as well.
+    ConfigurationCatalogEntry poolPwd = entry(adaptor, "dts.realm.pool.set.password");
+    assertTrue(poolPwd.getSecret());
+    assertEquals("********", poolPwd.getCurrentValue());
 
     // --- tomcat-users.xml: roles/names visible, passwords/digests always masked ---
     assertEquals(
@@ -616,13 +660,32 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
     ConfigurationCatalogEntry digest = entry(adaptor, "dts.tomcatUsers.user.2.digest");
     assertTrue(digest.getSecret());
     assertEquals("********", digest.getCurrentValue());
+    // Erlang P2 (#9442): the standard Tomcat username= identity stays visible (not the
+    // generic exact-token classifier) and names the entry; its password stays masked.
+    ConfigurationCatalogEntry standardUser =
+        entry(adaptor, "dts.tomcatUsers.user.3.username");
+    assertFalse(standardUser.getSecret());
+    assertEquals("standardSvc", standardUser.getCurrentValue());
+    assertTrue(
+        standardUser.getDisplayName().contains("standardSvc"), standardUser.getDisplayName());
+    assertEquals(
+        "reader", entry(adaptor, "dts.tomcatUsers.user.3.roles").getCurrentValue());
+    ConfigurationCatalogEntry standardPwd =
+        entry(adaptor, "dts.tomcatUsers.user.3.password");
+    assertTrue(standardPwd.getSecret());
+    assertTrue(standardPwd.getSecretConfigured());
+    assertEquals("********", standardPwd.getCurrentValue());
+    assertTrue(
+        standardPwd.getDisplayName().contains("standardSvc"), standardPwd.getDisplayName());
+    assertNoFieldContains(standardPwd, RAW_TOMCAT_STD_PWD);
 
     assertAllReadOnlyAdminMasked(
         adaptor,
         List.of("dts-realm.properties", "dts-realm.xml", "tomcat-users.xml"),
         List.of(
             RAW_REALM_PWD, RAW_REALM_PWD2, RAW_REALM_PWD3, RAW_REALM_PWD4, RAW_PROP_PWD,
-            RAW_XML_PWD, RAW_XML_APIKEY, RAW_TOMCAT_PWD, RAW_TOMCAT_DIGEST));
+            RAW_XML_PWD, RAW_XML_APIKEY, RAW_TOMCAT_PWD, RAW_TOMCAT_DIGEST, RAW_TOMCAT_STD_PWD,
+            RAW_NESTED_POOL_PWD, RAW_NESTED_PROP_PWD));
     assertDesignerAndWritesBlocked(
         adaptor,
         designer,
@@ -1105,5 +1168,70 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
     assertEquals(
         "deploy",
         entry(rootAdaptor, "requestHandler.jobhandler.category.0.name").getCurrentValue());
+  }
+
+  @Test
+  void nestedRealmCredentialUnderSetBeanIsMaskedInAllEmittedKeys() throws Exception {
+    // Erlang P1 (#9442): getTextContent() on a <Set> holding a nested bean flattened the
+    // nested password into the non-secret parent entry (set.dataSource). Every emitted
+    // key carrying a nested realm credential must now be masked, in list and export.
+    ConfigurationCatalogAdaptor nestedAdaptor =
+        adaptor(true, ReadOnlyConfigDomains.discoverDts(dtsRealmFiles()));
+    ConfigurationCatalogEntry parent = entry(nestedAdaptor, "dts.realm.svcDb.set.dataSource");
+    assertTrue(parent.getSecret(), parent.getKey());
+    assertEquals("********", parent.getCurrentValue(), parent.getKey());
+    for (String key :
+        List.of(
+            "dts.realm.svcDb.set.dataSource.new.pool.set.password",
+            "dts.realm.svcDb.set.dataSource.new.pool.set.apiToken.systemProperty.default",
+            "dts.realm.pool.set.password",
+            "dts.realm.pool.set.apiToken.systemProperty.default")) {
+      ConfigurationCatalogEntry nested = entry(nestedAdaptor, key);
+      assertTrue(nested.getSecret(), key);
+      assertTrue(nested.getSecretConfigured(), key);
+      assertEquals("********", nested.getCurrentValue(), key);
+    }
+    for (ConfigurationCatalogEntry emitted :
+        nestedAdaptor.listEntries(null, null, "dts-realm.xml")) {
+      assertNoFieldContains(emitted, RAW_NESTED_POOL_PWD);
+      assertNoFieldContains(emitted, RAW_NESTED_PROP_PWD);
+    }
+    for (ConfigurationCatalogEntry exported :
+        nestedAdaptor.exportEntries(null, null, "dts-realm.xml").getEntries()) {
+      assertNoFieldContains(exported, RAW_NESTED_POOL_PWD);
+      assertNoFieldContains(exported, RAW_NESTED_PROP_PWD);
+    }
+    // Non-credential nested values are still discovered (recursion, not suppression).
+    assertNotNull(
+        nestedAdaptor.findEntryByKey(
+            "dts.realm.svcDb.set.dataSource.new.pool.set.url"));
+  }
+
+  @Test
+  void tomcatStandardUsernameAttributeIsVisibleWhilePasswordMasked() throws Exception {
+    // Erlang P2 (#9442): standard Tomcat <user username=...> must stay visible per the
+    // documented tomcat-users contract (the shipped DTS file's name= already was), with
+    // the user name as the stable label; the password remains force-secret.
+    ConfigurationCatalogAdaptor tomcatAdaptor =
+        adaptor(true, ReadOnlyConfigDomains.discoverDts(dtsRealmFiles()));
+    ConfigurationCatalogEntry username =
+        entry(tomcatAdaptor, "dts.tomcatUsers.user.3.username");
+    assertFalse(username.getSecret());
+    assertEquals("standardSvc", username.getCurrentValue());
+    assertTrue(username.getDisplayName().contains("standardSvc"), username.getDisplayName());
+    ConfigurationCatalogEntry password =
+        entry(tomcatAdaptor, "dts.tomcatUsers.user.3.password");
+    assertTrue(password.getSecret());
+    assertTrue(password.getSecretConfigured());
+    assertEquals("********", password.getCurrentValue());
+    assertTrue(password.getDisplayName().contains("standardSvc"), password.getDisplayName());
+    assertNoFieldContains(password, RAW_TOMCAT_STD_PWD);
+    assertEquals(
+        "reader", entry(tomcatAdaptor, "dts.tomcatUsers.user.3.roles").getCurrentValue());
+    // The legacy name= identity remains visible as before.
+    ConfigurationCatalogEntry legacy =
+        entry(tomcatAdaptor, "dts.tomcatUsers.user.0.name");
+    assertFalse(legacy.getSecret());
+    assertEquals("ps_manager", legacy.getCurrentValue());
   }
 }

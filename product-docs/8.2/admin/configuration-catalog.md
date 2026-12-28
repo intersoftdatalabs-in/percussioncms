@@ -723,10 +723,14 @@ error. All resolution uses portable path joins:
   `dts.realm.metadataLogin.set.config` (the `dts-realm.properties` file
   name, with its `config.home` system property shown separately), and
   `dts.realm.metadataLogin.set.hotReload`. A credential-named set (such as
-  `password`) is always masked.
+  `password`) is always masked. A `<Set>` holding a nested bean (for example a
+  datasource bean) is not flattened into the parent set entry; credential
+  values nested under it are masked wherever they are emitted.
 - **Tomcat users (`conf/tomcat-users.xml`, category `Security`)** — role
   names (`dts.tomcatUsers.role.<n>.rolename`) and user names/roles stay
-  visible; every `password` (and `digest`) attribute is **always masked**,
+  visible (the user name comes from the standard `username` attribute or the
+  shipped legacy `name` attribute); every `password` (and `digest`) attribute
+  is **always masked**,
   including the shipped `${dts.deliverymanager.password.digest}`
   placeholder and empty passwords (shown as secret-but-not-configured).
 - **Thumbnail URL mappings (`addThumbnailURL.properties`, category

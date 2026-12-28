@@ -5538,7 +5538,9 @@ final class ReadOnlyConfigDomains {
    * document order), its class plus each {@code <Set>} value keyed by the set name — the {@code
    * config} set value is the realm file name ({@code dts-realm.properties}) with its nested
    * {@code <SystemProperty>} name/default surfaced separately. Credential-named sets (for
-   * example {@code password}) are force-masked (category {@code Security}).
+   * example {@code password}) are force-masked (category {@code Security}), and a set holding a
+   * nested bean recurses into that bean's values instead of flattening their text into the
+   * parent set entry (Erlang P1, #9442).
    */
   private static void parseDtsRealmXml(Path path, Accumulator acc) {
     Document doc = parseXmlQuietly(path, SOURCE_DTS_REALM_XML, DTD_SAFE_OPTIONS);
@@ -5562,7 +5564,15 @@ final class ReadOnlyConfigDomains {
     }
   }
 
-  /** Emit one realm bean {@code <Set>}: its text value plus nested system-property values. */
+  /**
+   * Emit one realm bean {@code <Set>}: its direct text value plus nested values. Erlang P1
+   * (#9442): never emit {@code getTextContent()} for a set with element children — that
+   * flattens nested bean credentials (for example a nested {@code password} set under a
+   * {@code dataSource} set) into the non-secret parent entry ({@code
+   * dts.realm.<bean>.set.dataSource}). Only direct text nodes belong to the parent entry;
+   * when any descendant is credential-named the parent entry is force-masked as well, and
+   * element children are recursed with credential context propagated to their values.
+   */
   private static void addDtsRealmSet(
       Element set, String beanBase, String beanLabel, int setIndex, Accumulator acc) {
     String setName = attrValue(set, "name");
@@ -5570,15 +5580,150 @@ final class ReadOnlyConfigDomains {
     String setBase = beanBase + ".set." + setToken;
     String setLabel = beanLabel + " set " + (setName != null ? setName : setToken);
     boolean forceSecret = setName != null && looksSecretKey(setName);
-    // getTextContent flattens the nested <SystemProperty/> (empty element) away, leaving
-    // the trailing file-name text of the config set; a credential-named set masks whole.
-    String text = StringUtils.trimToNull(set.getTextContent());
+    List<Element> children = childElements(set);
+    // Direct text only: for the shipped config set this keeps the trailing realm file name
+    // (the nested <SystemProperty/> is empty), while nested element text never reaches the
+    // parent entry. A credential-named descendant masks the parent entry too.
+    String text = StringUtils.trimToNull(directTextContent(set));
     if (text != null) {
+      boolean parentSecret = forceSecret || (!children.isEmpty() && hasCredentialDescendant(set));
       addOperationalXmlValue(acc, setBase, setLabel, CATEGORY_SECURITY,
-          SOURCE_DTS_REALM_XML, text, forceSecret);
+          SOURCE_DTS_REALM_XML, text, parentSecret);
     }
-    for (Element property : childElementsNamed(set, "SystemProperty")) {
-      addDtsRealmProperty(property, setBase, setLabel, forceSecret, acc);
+    Set<String> usedSegments = new LinkedHashSet<>();
+    for (int i = 0; i < children.size(); i++) {
+      Element child = children.get(i);
+      if ("SystemProperty".equals(localTag(child))) {
+        addDtsRealmProperty(child, setBase, setLabel, forceSecret, acc);
+      } else {
+        addDtsRealmNestedElement(child, setBase, setLabel, forceSecret, i, usedSegments, acc);
+      }
+    }
+  }
+
+  /** Concatenated direct text/CDATA child nodes of an element (descendant text excluded). */
+  private static String directTextContent(Element element) {
+    StringBuilder text = new StringBuilder();
+    for (Node node = element.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (node.getNodeType() == Node.TEXT_NODE || node.getNodeType() == Node.CDATA_SECTION_NODE) {
+        String value = node.getNodeValue();
+        if (value != null) {
+          text.append(value);
+        }
+      }
+    }
+    return text.toString();
+  }
+
+  /**
+   * True when any descendant element is credential-named — by tag, by {@code name}
+   * attribute, or by a credential-named attribute — so a flattened parent entry would
+   * carry a nested credential and must be masked (Erlang P1, #9442).
+   */
+  private static boolean hasCredentialDescendant(Element element) {
+    for (Element child : childElements(element)) {
+      String name = attrValue(child, "name");
+      if (looksSecretKey(localTag(child)) || (name != null && looksSecretKey(name))) {
+        return true;
+      }
+      for (String attribute : sortedAttributeNames(child)) {
+        if (looksSecretKey(attribute)) {
+          return true;
+        }
+      }
+      if (hasCredentialDescendant(child)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Recurse one non-{@code SystemProperty} element nested under a realm {@code <Set>} (for
+   * example a nested {@code <New>} datasource bean holding its own {@code <Set>} values):
+   * attributes become {@code .<attribute>} entries, leaf direct text becomes the element
+   * entry, and element children recurse. Credential context propagates from the parent set
+   * and from credential-named tags/names/segments to nested values (the masking pattern of
+   * {@code addJettySet}/{@code addJettyGeneric} and the name-tokenized {@code PSXParam}
+   * values in {@code addProcessDef}: a credential-named element masks its {@code value}/
+   * {@code default}/text, never the flattened text of its parent).
+   */
+  private static void addDtsRealmNestedElement(
+      Element element,
+      String parentBase,
+      String parentLabel,
+      boolean inheritedSecret,
+      int siblingIndex,
+      Set<String> usedSegments,
+      Accumulator acc) {
+    String tag = localTag(element);
+    String nameAttr = attrValue(element, "name");
+    String candidate;
+    String elementLabel;
+    if ("Set".equals(tag)) {
+      String token = identityToken(nameAttr, "set-" + siblingIndex);
+      candidate = "set." + token;
+      elementLabel = parentLabel + " set " + (nameAttr != null ? nameAttr : token);
+    } else if ("New".equals(tag)) {
+      String rawId = attrValue(element, "id");
+      String rawClass = attrValue(element, "class");
+      String token = identityToken(rawId != null ? rawId : rawClass, "new-" + siblingIndex);
+      candidate = "new." + token;
+      elementLabel = parentLabel + " new " + token;
+    } else if ("Arg".equals(tag)) {
+      candidate = "arg." + siblingIndex;
+      elementLabel = parentLabel + " argument " + siblingIndex;
+    } else {
+      candidate = camelToken(tag, tag);
+      elementLabel = parentLabel + " " + (nameAttr != null ? nameAttr : tag);
+    }
+    String segment = uniqueIdentity(candidate, siblingIndex, usedSegments);
+    String elementBase = parentBase + "." + segment;
+    boolean ownSecret =
+        inheritedSecret
+            || looksSecretKey(tag)
+            || (nameAttr != null && looksSecretKey(nameAttr))
+            || looksSecretKey(segment);
+    for (String attribute : sortedAttributeNames(element)) {
+      if ("Set".equals(tag) && "name".equals(attribute)) {
+        continue; // The set name is already the key segment.
+      }
+      String value = attrValue(element, attribute);
+      if (value == null) {
+        continue;
+      }
+      // A credential-named element name carries secret context to value/default
+      // attributes (PSProcessDef/SystemProperty tokenization); ownSecret already
+      // includes it, and a credential-named attribute masks on its own.
+      boolean attributeSecret = ownSecret || looksSecretKey(attribute);
+      addOperationalXmlValue(
+          acc,
+          elementBase + "." + camelToken(attribute, attribute),
+          elementLabel + " " + attribute,
+          CATEGORY_SECURITY,
+          SOURCE_DTS_REALM_XML,
+          value,
+          attributeSecret);
+    }
+    List<Element> children = childElements(element);
+    String text = StringUtils.trimToNull(directTextContent(element));
+    if (text != null) {
+      // With element children this is direct text only (never flattened descendant
+      // text); a credential-named descendant masks this entry too.
+      boolean textSecret = ownSecret || (!children.isEmpty() && hasCredentialDescendant(element));
+      addOperationalXmlValue(
+          acc, elementBase, elementLabel, CATEGORY_SECURITY, SOURCE_DTS_REALM_XML, text,
+          textSecret);
+    }
+    Set<String> usedChildSegments = new LinkedHashSet<>();
+    for (int i = 0; i < children.size(); i++) {
+      Element child = children.get(i);
+      if ("SystemProperty".equals(localTag(child))) {
+        addDtsRealmProperty(child, elementBase, elementLabel, ownSecret, acc);
+      } else {
+        addDtsRealmNestedElement(
+            child, elementBase, elementLabel, ownSecret, i, usedChildSegments, acc);
+      }
     }
   }
 
@@ -5611,7 +5756,11 @@ final class ReadOnlyConfigDomains {
    * every {@code password} attribute is force-secret (masked even when it carries the shipped
    * {@code ${...digest}} placeholder or is empty) (category {@code Security}). A user element
    * with a {@code password} attribute always emits its password entry so the shipped locked
-   * accounts are still discoverable as configured-or-not secrets.
+   * accounts are still discoverable as configured-or-not secrets. The standard Tomcat identity
+   * attribute is {@code username} (the shipped DTS file uses the legacy {@code name}); both are
+   * visible per the documented contract (Erlang P2, #9442) — the generic classifier would mask
+   * {@code username} as an exact credential token, so the identity attributes are emitted
+   * explicitly non-secret here and the entry label is the user name, not the sibling index.
    */
   private static void parseTomcatUsersXml(Path path, Accumulator acc) {
     Document doc = parseXmlQuietly(path, SOURCE_TOMCAT_USERS_XML, DTD_SAFE_OPTIONS);
@@ -5629,7 +5778,9 @@ final class ReadOnlyConfigDomains {
     for (int i = 0; i < users.size(); i++) {
       Element user = users.get(i);
       String base = "dts.tomcatUsers.user." + i;
-      String userName = attrValue(user, "name");
+      // Standard Tomcat uses username=, the shipped DTS file uses name=; either identity
+      // names the user (stable label) instead of falling back to the sibling index.
+      String userName = firstNonBlank(attrValue(user, "username"), attrValue(user, "name"));
       String label = "DTS Tomcat user " + (userName != null ? userName : String.valueOf(i));
       for (String attribute : sortedAttributeNames(user)) {
         String key = base + "." + camelToken(attribute, attribute);
@@ -5652,6 +5803,28 @@ final class ReadOnlyConfigDomains {
                   true,
                   ConfigurationCatalog.VISIBILITY_ADMIN),
               value == null ? "" : value);
+        } else if ("username".equalsIgnoreCase(attribute) || "name".equalsIgnoreCase(attribute)) {
+          // Visible user-name contract: bypass the generic classifier, which would mask
+          // the exact-token leaf "username" (Erlang P2, #9442). Passwords stay secret.
+          String value = attrValue(user, attribute);
+          if (value != null) {
+            acc.add(
+                readOnlyDef(
+                    key,
+                    label + " " + attribute,
+                    "Read-only DTS Tomcat user name discovered from "
+                        + SOURCE_TOMCAT_USERS_XML
+                        + " (visible per the tomcat-users contract; edit "
+                        + SOURCE_TOMCAT_USERS_XML
+                        + " and restart the Delivery Tier to change).",
+                    CATEGORY_SECURITY,
+                    SOURCE_TOMCAT_USERS_XML,
+                    dataTypeFor(value),
+                    false,
+                    true,
+                    ConfigurationCatalog.VISIBILITY_ADMIN),
+                value);
+          }
         } else {
           addRoutingValue(acc, key, label + " " + attribute, CATEGORY_SECURITY,
               SOURCE_TOMCAT_USERS_XML, attrValue(user, attribute));
