@@ -106,7 +106,15 @@ detail panel repeats it, so you can see at a glance who can see a key.
   category — including **Assembly**, **Import**, and **Licensing** (#9268) —
   so all 152 static Server/JVM keys are reachable by category as well as
   search. **Modified from default only** shows only keys whose live value
-  differs from the shipped default.
+  differs from the shipped default. The **Show** pills (**All** /
+  **Writable** / **Read-only**, #9358) isolate editable keys from the
+  read-only discovery rows, and **Pending restart only** shows just the
+  keys that were edited for a restart and have not taken effect yet; like
+  **Visibility**, both work over the rows the server returned for your
+  role. **Clear filters** resets the search text, category, source file,
+  visibility, modified, access, and pending-restart filters and reloads
+  the full catalog — it is also offered from the empty-results message
+  when no rows match the current filters.
 - Select a key to inspect its detail: current and default values, data
   type, visibility, restart behavior, and secret state, and to edit it.
 - The **Restart** column flags each key as *Restart required* or *No
@@ -251,8 +259,9 @@ environment diffing, without leaving the screen:
   same typed metadata shown in the table.
 - The export honors the current **search text**, **category**, and **source file** filters, and
   the same server-side rules as browsing: Admin or Designer role is required, and Designer-only
-  callers receive only Developer-visible entries. The client-side *Visibility* and *Modified from
-  default only* browse filters do not narrow the export.
+  callers receive only Developer-visible entries. The client-side *Visibility*, *Modified from
+  default only*, *Show* (All / Writable / Read-only), and *Pending restart only* browse filters
+  do not narrow the export.
 - **Secrets are redacted in the export exactly as on screen**: a configured secret appears only
   as `********` (an unset secret is `null`); the real value is never included in the file.
 - The API response is sent with `Content-Disposition: attachment` and

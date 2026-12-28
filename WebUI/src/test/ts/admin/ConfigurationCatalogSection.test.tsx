@@ -184,6 +184,119 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.queryByTestId("config-catalog-error")).toBeNull();
   });
 
+  it("Show access pills narrow rows to read-only or writable entries (#9358)", async () => {
+    const readonlyProbe = { ...PORT, key: "readonlyProbe", readOnly: true };
+    const pendingProbe = { ...PORT, key: "pendingProbe", pendingRestart: true };
+    mockedList.mockResolvedValue([PORT, readonlyProbe, pendingProbe]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-readonlyProbe");
+
+    // All is the default pressed pill and every row shows.
+    expect(screen.getByTestId("config-access-all").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("config-row-bindPort")).toBeDefined();
+
+    fireEvent.click(screen.getByTestId("config-access-readonly"));
+    expect(screen.getByTestId("config-access-readonly").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("config-access-all").getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByTestId("config-row-readonlyProbe")).toBeDefined();
+    expect(screen.queryByTestId("config-row-bindPort")).toBeNull();
+    expect(screen.queryByTestId("config-row-pendingProbe")).toBeNull();
+
+    // Writable keeps editable rows (absent readOnly counts as writable).
+    fireEvent.click(screen.getByTestId("config-access-writable"));
+    expect(screen.getByTestId("config-row-bindPort")).toBeDefined();
+    expect(screen.getByTestId("config-row-pendingProbe")).toBeDefined();
+    expect(screen.queryByTestId("config-row-readonlyProbe")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("config-access-all"));
+    expect(screen.getByTestId("config-row-readonlyProbe")).toBeDefined();
+    expect(screen.getByTestId("config-row-bindPort")).toBeDefined();
+  });
+
+  it("pending-restart-only toggle narrows rows to pending-restart entries (#9358)", async () => {
+    const pendingProbe = { ...PORT, key: "pendingProbe", pendingRestart: true };
+    mockedList.mockResolvedValue([PORT, pendingProbe]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-pendingProbe");
+
+    fireEvent.click(screen.getByTestId("config-pending-restart-only"));
+    expect(screen.getByTestId("config-row-pendingProbe")).toBeDefined();
+    expect(screen.queryByTestId("config-row-bindPort")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("config-pending-restart-only"));
+    expect(screen.getByTestId("config-row-bindPort")).toBeDefined();
+  });
+
+  it("clear filters from the empty state resets every filter and reloads (#9358)", async () => {
+    const readonlyProbe = { ...PORT, key: "readonlyProbe", readOnly: true };
+    mockedList.mockResolvedValue([PORT, readonlyProbe]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-readonlyProbe");
+
+    // Read-only pill + pending-restart-only leaves no rows: empty state offers clear.
+    fireEvent.click(screen.getByTestId("config-access-readonly"));
+    fireEvent.click(screen.getByTestId("config-pending-restart-only"));
+    expect(await screen.findByTestId("config-catalog-empty")).toBeDefined();
+    expect(screen.queryByTestId("config-row-readonlyProbe")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("config-empty-clear-filters"));
+    await waitFor(() => expect(screen.getByTestId("config-row-bindPort")).toBeDefined());
+    expect(screen.getByTestId("config-row-readonlyProbe")).toBeDefined();
+    expect(screen.getByTestId("config-access-all").getAttribute("aria-pressed")).toBe("true");
+    expect(
+      (screen.getByTestId("config-pending-restart-only") as HTMLInputElement).checked,
+    ).toBe(false);
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith({
+        query: "",
+        category: undefined,
+        sourceFile: undefined,
+      }),
+    );
+  });
+
+  it("toolbar clear filters resets draft server filters and client filters (#9358)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    fireEvent.change(screen.getByTestId("config-search-input"), {
+      target: { value: "bind" },
+    });
+    fireEvent.change(screen.getByTestId("config-category-filter"), {
+      target: { value: "Server" },
+    });
+    fireEvent.change(screen.getByTestId("config-visibility-filter"), {
+      target: { value: "ADMIN" },
+    });
+    fireEvent.click(screen.getByTestId("config-modified-only"));
+    fireEvent.click(screen.getByTestId("config-access-writable"));
+    fireEvent.click(screen.getByTestId("config-pending-restart-only"));
+
+    fireEvent.click(screen.getByTestId("config-clear-filters"));
+
+    await waitFor(() =>
+      expect((screen.getByTestId("config-search-input") as HTMLInputElement).value).toBe(""),
+    );
+    expect((screen.getByTestId("config-category-filter") as HTMLSelectElement).value).toBe("");
+    expect((screen.getByTestId("config-visibility-filter") as HTMLSelectElement).value).toBe("");
+    expect((screen.getByTestId("config-modified-only") as HTMLInputElement).checked).toBe(false);
+    expect(
+      (screen.getByTestId("config-pending-restart-only") as HTMLInputElement).checked,
+    ).toBe(false);
+    expect(screen.getByTestId("config-access-all").getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(screen.getByTestId("config-row-bindPort")).toBeDefined());
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith({
+        query: "",
+        category: undefined,
+        sourceFile: undefined,
+      }),
+    );
+  });
+
   it("saving a typed edit updates the detail and raises the pending-restart banner (#9062)", async () => {
     mockedList.mockResolvedValue([PORT]);
     mockedGet.mockResolvedValue(PORT);

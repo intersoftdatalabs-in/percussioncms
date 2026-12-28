@@ -103,9 +103,11 @@ public class PSAdminMessagesTmxParityTest {
    * ({@code perc.ui.admin.configcatalog@2026-01-01T00:00:00Z} and
    * {@code @2026-12-31T23:59:59Z} ISO-8601 audit-filter placeholder examples, full 21-locale
    * parity pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 19 added by #9240
-   * ({@code perc.ui.admin.authreadiness@*} factor-inspector strings).
+   * ({@code perc.ui.admin.authreadiness@*} factor-inspector strings), plus 5 added by #9358
+   * ({@code perc.ui.admin.configcatalog@*} browse-filter keys, full 21-locale parity pinned
+   * by PSAdminConfigCatalogMessagesTmxParityTest).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 493;
+  private static final int EXPECTED_TOTAL_COUNT = 498;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
