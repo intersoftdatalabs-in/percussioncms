@@ -1337,6 +1337,48 @@ class DisplayFormatAdaptorWriteTest {
     assertTrue(ex.getMessage().contains("groupingType"));
   }
 
+  @Test
+  void apply_columns_grouping_precedence_lets_either_field_clear_or_set() throws Exception {
+    // GET returns categorized + groupingType in sync; editing either field
+    // alone (the changed field vs the stored column) must win, in both
+    // directions (#9410 codex review).
+    assertFalse(appliedCategorized(true, false, PSDisplayColumn.GROUPING_CATEGORY));
+    assertFalse(appliedCategorized(true, true, PSDisplayColumn.GROUPING_FLAT));
+    assertTrue(appliedCategorized(false, false, PSDisplayColumn.GROUPING_CATEGORY));
+    assertTrue(appliedCategorized(false, true, PSDisplayColumn.GROUPING_FLAT));
+    assertTrue(appliedCategorized(true, true, PSDisplayColumn.GROUPING_CATEGORY));
+    assertFalse(appliedCategorized(false, false, PSDisplayColumn.GROUPING_FLAT));
+  }
+
+  private static boolean appliedCategorized(
+      boolean storedCategorized, boolean dtoCategorized, int dtoGroupingType) throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    int displayId = nativeDf.getDisplayId();
+    PSKey storedKey = PSDisplayColumn.createKey("sys_title", displayId, false);
+    PSDisplayColumn stored = new PSDisplayColumn(storedKey);
+    stored.setDisplayName("Title");
+    stored.setDescription("");
+    stored.setGroupingType(
+        storedCategorized
+            ? PSDisplayColumn.GROUPING_CATEGORY
+            : PSDisplayColumn.GROUPING_FLAT);
+    stored.setRenderType(PSDisplayColumn.DATATYPE_TEXT);
+    stored.setPosition(0);
+    nativeDf.getColumnContainer().add(stored);
+
+    DisplayFormatColumnList cols = new DisplayFormatColumnList();
+    DisplayFormatColumn dto = new DisplayFormatColumn();
+    dto.setSource("sys_title");
+    dto.setCategorized(dtoCategorized);
+    dto.setGroupingType(dtoGroupingType);
+    cols.add(dto);
+
+    DisplayFormatAdaptor.applyColumns(nativeDf, cols);
+    PSDisplayColumn persisted =
+        (PSDisplayColumn) nativeDf.getColumnContainer().get(0);
+    return persisted.isCategorized();
+  }
+
   private PSErrorResultsException lockResultsException() {
     PSErrorResultsException e = new PSErrorResultsException();
     e.addError(guid, new PSErrorException("Object is locked by another user"));
