@@ -44,7 +44,6 @@ import {
   normalizeViewMaxResults,
   normalizeViewName,
   normalizeViewUrl,
-  parseViewMaxResultsText,
   parseViewParentCategory,
   saveView,
   type ViewParentCategoryValue,
@@ -92,10 +91,11 @@ import {
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { panelErrMsg } from "./errors";
 import { FieldSourcePicker } from "./FieldSourcePicker";
-import { applyFtsOptions, ftsText } from "./ftsOptions";
+import { ftsText } from "./ftsOptions";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
 import { ViewRenameSection } from "./ViewRenameSection";
+import { buildViewWriteBody } from "./viewWriteBody";
 
 const fieldStyle: React.CSSProperties = {
   display: "flex",
@@ -390,47 +390,40 @@ export function ViewDetailPanel({
   const canExecute = !isNew && Boolean(writeKey) && customUrl && !busy && !loading;
 
   function writeBody(): ViewWriteBody {
-    const df = displayFormatId == null ? "" : String(displayFormatId);
-    const body: ViewWriteBody = {
-      name: isNew ? normalizeViewName(name) : detail?.name || normalizeViewName(name),
-      label: label == null ? "" : String(label),
-      description: description == null ? "" : String(description),
-      type: canonicalViewType(type),
+    return buildViewWriteBody({
+      isNew,
+      name,
+      detailName: detail?.name,
+      label,
+      description,
+      type,
       parentCategory,
-    };
-    if (df.trim()) {
-      body.displayFormatId = df.trim();
-    }
-    const maxResults = parseViewMaxResultsText(maxResultsText);
-    if (maxResults !== undefined && (isNew || maxResultsDirty)) {
-      body.maximumResultSize = maxResults;
-    }
-    if (isNew || caseSensitive !== loadedCaseSensitive) {
-      body.caseSensitive = caseSensitive;
-    }
-    if (isNew || userCustomizable !== loadedUserCustomizable) {
-      body.userCustomizable = userCustomizable;
-    }
-    if (!customUrl && (isNew || useExternalSearch !== loadedUseExternalSearch)) {
-      body.useExternalSearch = useExternalSearch;
-    }
-    applyFtsOptions(body, optionsDirty, {
-      searchEngineType,
-      searchMode,
-      fullTextQuery,
-      queryType,
-      expansionLevel,
-      bodyFilter,
-      folderPath,
-      includeSubFolders,
+      displayFormatId,
+      maxResultsText,
+      maxResultsDirty,
+      caseSensitive,
+      loadedCaseSensitive,
+      userCustomizable,
+      loadedUserCustomizable,
+      useExternalSearch,
+      loadedUseExternalSearch,
+      customUrl,
+      optionsDirty,
+      ftsOptions: {
+        searchEngineType,
+        searchMode,
+        fullTextQuery,
+        queryType,
+        expansionLevel,
+        bodyFilter,
+        folderPath,
+        includeSubFolders,
+      },
+      url,
+      hideFieldEditor,
+      fieldsDirty,
+      draftFields,
     });
-    if (isCustomViewType(type)) {
-      body.customView = true;
-      body.url = normalizeViewUrl(url);
-    } else if (!isNew && !hideFieldEditor && fieldsDirty) {
-      body.fields = draftFields;
-    }
-    return body;
   }
 
   function saveFallback(err: unknown): string {
