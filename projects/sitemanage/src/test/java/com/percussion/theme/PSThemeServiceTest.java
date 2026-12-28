@@ -163,7 +163,8 @@ class PSThemeServiceTest {
   @Test
   void themeRootUrlsAndDirectoriesAreDerivedFromConfiguration() throws Exception {
     assertEquals("/web_resources/themes/MyTheme", service.getThemeRootUrl("MyTheme"));
-    assertEquals(themesRoot.toString() + "/MyTheme", service.getThemeRootDirectory("MyTheme"));
+    // Filesystem directory: portable NIO expectation (no hardcoded '/' join, #9412).
+    assertEquals(themesRoot.resolve("MyTheme").toString(), service.getThemeRootDirectory("MyTheme"));
   }
 
   @Test

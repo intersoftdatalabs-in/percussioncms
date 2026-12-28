@@ -145,6 +145,10 @@ public class PSXhtmlValidator {
     }
 
     private String pathToDtd(final String systemId) {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #9412; same as
+      // #6325/#5898/#5910/#5927) — "/" joins a classpath resource name for
+      // getResourceAsStream (DTD_ROOT is "/<package>/dtds"); classpath separators
+      // are always '/', never OS filesystem separators.
       return DTD_ROOT + "/" + dtdFilename(systemId);
     }
 
