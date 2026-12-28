@@ -2434,6 +2434,39 @@ export function restoreOverlayValues(
 }
 
 /**
+ * Owner-keyed counterpart to {@link restoreOverlayValues}: only nodes whose
+ * {@code data-assembly-content-id} marker is exactly {@code ownerId} take the
+ * given values. A same-named field painted for another item (page vs snippet)
+ * is never overwritten with this owner's value, matching the owner-keyed
+ * invariant of {@link repaintFieldOverlay} and {@code applyOverlayDraft}
+ * (#9439 round 2). Nodes without an owner marker are left untouched rather
+ * than guessed by name.
+ */
+export function restoreOverlayValuesForOwner(
+  root: ParentNode,
+  fields: readonly { name: string; value: string }[],
+  ownerId: string,
+): void {
+  if (!ownerId) {
+    return;
+  }
+  const byName = new Map(fields.map((field) => [field.name, field]));
+  root.querySelectorAll("[data-assembly-field]").forEach((el) => {
+    const nodeOwnerId =
+      el.getAttribute("data-assembly-content-id")?.trim() ?? "";
+    if (nodeOwnerId !== ownerId) {
+      return;
+    }
+    const name = el.getAttribute("data-assembly-field")?.trim() ?? "";
+    const field = byName.get(name);
+    if (!field) {
+      return;
+    }
+    writeNodeValue(el, field.value);
+  });
+}
+
+/**
  * Write a stored autosave draft into painted overlay nodes across the
  * given roots (spec 998 T011). Draft keys carry content-id identity
  * ({@code contentId\nname}, see {@code overlayDraftFromEdits}): a node

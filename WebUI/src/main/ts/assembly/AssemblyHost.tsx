@@ -428,6 +428,7 @@ import {
   readOverlayEdits,
   repaintFieldOverlay,
   restoreOverlayValues,
+  restoreOverlayValuesForOwner,
   setPreviewOnly,
   type OverlayField,
   type OverlayFieldEdit,
@@ -6377,7 +6378,36 @@ export function AssemblyHost({
       postCanvasInlineAck(fieldName, "rejected", detail, ownerId || undefined);
       return;
     }
-    const field = overlayFields.find((row) => row.name === fieldName);
+    // Resolve, normalize, and validate against the commit OWNER's field
+    // set, not the page's: a snippet field may be absent from the page
+    // fields entirely, and a same-named snippet field can differ in
+    // kind/read-only/required from the page field. Loading the owner
+    // (snippet) payload and its content-type schema mirrors how
+    // persistOverlayEdits loads and saves the snippet item below
+    // (#9439 round 2).
+    let ownerFields = overlayFields;
+    if (ownerId !== pageOwnerId) {
+      try {
+        const ownerPayload = await loadFields(ownerId);
+        let ownerSchemaFields: ContentTypeFieldSummary[] = [];
+        if (ownerPayload.contentType) {
+          try {
+            ownerSchemaFields =
+              (await loadType(ownerPayload.contentType)).fields ?? [];
+          } catch {
+            ownerSchemaFields = [];
+          }
+        }
+        ownerFields = contentOverlayFields(ownerPayload, ownerSchemaFields);
+      } catch {
+        const detail = message(ASSEMBLY_MSG.FIELD_SAVE_FAILED);
+        setFieldNoticeRole("alert");
+        setFieldNotice(detail);
+        postCanvasInlineAck(fieldName, "rejected", detail, ownerId);
+        return;
+      }
+    }
+    const field = ownerFields.find((row) => row.name === fieldName);
     if (field == null || field.readOnly) {
       const detail = message(ASSEMBLY_MSG.FIELD_SAVE_FAILED);
       setFieldNoticeRole("alert");
@@ -6404,7 +6434,9 @@ export function AssemblyHost({
         getPreviewDocument(frameRef.current),
         fieldBarNode(),
         pageOwnerId,
-        overlayFields,
+        ownerId === pageOwnerId
+          ? overlayFields
+          : [...overlayFields, ...ownerFields],
       );
       const draft: Record<string, string> = {};
       for (const dirty of changedOverlayEdits(visible, previousBaseline)) {
@@ -6416,16 +6448,29 @@ export function AssemblyHost({
       return draft;
     };
     const validation = validateFieldEdits(
-      overlayFields,
+      ownerFields,
       [edit],
       fieldBaselineRef.current,
     );
     if (validation.hasErrors) {
-      const errors = buildFieldSaveErrors(overlayFields, validation);
+      const errors = buildFieldSaveErrors(ownerFields, validation);
       const notice =
-        pickFieldSaveNotice(overlayFields, validation) ||
+        pickFieldSaveNotice(ownerFields, validation) ||
         message(ASSEMBLY_MSG.FIELD_SAVE_FAILED);
-      restoreRefusedFieldEdits(doc, null, overlayFields, validation);
+      // Owner-keyed refused restore: a same-named node owned by another
+      // item must not take this owner's saved value (the name-based
+      // restoreRefusedFieldEdits would write it into every same-named
+      // node in the preview).
+      const refused = ownerFields.filter(
+        (row) =>
+          validation.badNumbers.includes(row.name) ||
+          validation.badDates.includes(row.name) ||
+          validation.badDatetimes.includes(row.name) ||
+          validation.badYesNo.includes(row.name),
+      );
+      if (doc != null && refused.length > 0) {
+        restoreOverlayValuesForOwner(doc, refused, ownerId);
+      }
       setFieldErrors(errors);
       markAssemblyFieldErrors(doc, errors);
       setFieldNoticeRole("alert");
@@ -6543,7 +6588,12 @@ export function AssemblyHost({
       const dirtyDraft = captureDirtyDraft();
       const failedDoc = getPreviewDocument(frameRef.current);
       if (failedDoc != null) {
-        restoreOverlayValues(failedDoc, overlayFields);
+        // Owner-keyed restore of the failed commit's owner fields only:
+        // the name-based restore would write this owner's values into a
+        // same-named node owned by another item (only dirty keys were
+        // repaired afterwards), violating the owner-keyed invariant of
+        // the success path above (#9439 round 2).
+        restoreOverlayValuesForOwner(failedDoc, ownerFields, ownerId);
         if (Object.keys(dirtyDraft).length > 0) {
           applyOverlayDraft([failedDoc], dirtyDraft);
         }

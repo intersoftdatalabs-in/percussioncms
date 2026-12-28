@@ -515,6 +515,357 @@ describe("AssemblyHost canvas protocol wiring (#9405)", () => {
     ).toBe("Welcome");
   });
 
+  it("saves a snippet field absent from the page fields through the snippet payload (#9439 round 2)", async () => {
+    const previewDoc = document.implementation.createHTMLDocument("preview");
+    previewDoc.body.innerHTML =
+      `<h1 data-perc-field="displaytitle">Welcome</h1>` +
+      `<p data-perc-field="notes">Notes body</p>` +
+      `<p data-perc-field="snippetbody" data-assembly-content-id="77">Snippet body</p>`;
+    const snippetFields: ItemEditorFields = {
+      contentId: "77",
+      contentType: "percSnippet",
+      name: "Snippet",
+      checkoutUser: "Admin",
+      revision: 1,
+      fields: [{ name: "snippetbody", value: "Snippet body" }],
+    };
+    const snippetSchema: ContentTypeFieldSummary[] = [
+      { name: "snippetbody", label: "Snippet body", control: "sys_TextArea" },
+    ];
+    const saveFields = vi.fn().mockImplementation(
+      async (_itemId: string, payload: ItemEditorFields) => payload,
+    );
+    const loadFields = vi.fn().mockImplementation(async (itemId: string) =>
+      itemId === "77" ? snippetFields : pageFields(),
+    );
+    const loadType = vi.fn().mockImplementation(async (typeName: string) =>
+      typeName === "percSnippet"
+        ? { fields: snippetSchema }
+        : { fields: pageSchema },
+    );
+    renderHost(
+      baseProps({
+        getPreviewDocument: () => previewDoc,
+        saveFields,
+        loadFields,
+        loadType,
+      }),
+    );
+    const frame = (await waitFor(() =>
+      screen.getByTestId("assembly-preview-frame"),
+    )) as HTMLIFrameElement;
+    const postMessage = vi.spyOn(frame.contentWindow as Window, "postMessage");
+    await waitFor(() => {
+      expect(
+        previewDoc.querySelector('[data-assembly-field="displaytitle"]'),
+      ).toBeTruthy();
+    });
+
+    // snippetbody exists only on the snippet item: the old page-field
+    // lookup rejected it, the owner-field lookup must save it to 77.
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/inline-commit", {
+        fieldName: "snippetbody",
+        value: "Updated snippet body",
+        kind: "longtext",
+        contentId: "77",
+      }),
+    );
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalledWith(
+        "77",
+        expect.objectContaining({
+          fields: expect.arrayContaining([
+            expect.objectContaining({
+              name: "snippetbody",
+              value: "Updated snippet body",
+            }),
+          ]),
+        }),
+      );
+    });
+    expect(
+      saveFields.mock.calls.some(([itemId]) => itemId === "42"),
+    ).toBe(false);
+    await waitFor(() => {
+      const acks = inlineAckCalls(postMessage).filter(
+        (message) =>
+          (message.payload as Record<string, unknown>).contentId === "77" &&
+          (message.payload as Record<string, unknown>).fieldName ===
+            "snippetbody",
+      );
+      expect(acks).toHaveLength(1);
+      expect(
+        (acks[0].payload as Record<string, unknown>).status,
+      ).toBe("saved");
+    });
+  });
+
+  it("validates a same-named snippet field against the snippet kind/read-only, not the page field (#9439 round 2)", async () => {
+    const previewDoc = document.implementation.createHTMLDocument("preview");
+    previewDoc.body.innerHTML =
+      `<h1 data-perc-field="displaytitle">Welcome</h1>` +
+      `<p data-perc-field="notes">Notes body</p>` +
+      `<span data-perc-field="displaytitle" data-assembly-content-id="77">Snippet title</span>` +
+      `<span data-perc-field="displaytitle" data-assembly-content-id="78">Locked snippet title</span>`;
+    const snippetNumberFields: ItemEditorFields = {
+      contentId: "77",
+      contentType: "percSnippet",
+      name: "Snippet",
+      checkoutUser: "Admin",
+      revision: 1,
+      fields: [{ name: "displaytitle", value: "7" }],
+    };
+    const snippetLockedFields: ItemEditorFields = {
+      contentId: "78",
+      contentType: "percSnippetLocked",
+      name: "Locked snippet",
+      checkoutUser: "Admin",
+      revision: 1,
+      fields: [{ name: "displaytitle", value: "Locked snippet title" }],
+    };
+    const saveFields = vi.fn().mockImplementation(
+      async (_itemId: string, payload: ItemEditorFields) => payload,
+    );
+    const loadFields = vi.fn().mockImplementation(async (itemId: string) => {
+      if (itemId === "77") {
+        return snippetNumberFields;
+      }
+      if (itemId === "78") {
+        return snippetLockedFields;
+      }
+      return pageFields();
+    });
+    const loadType = vi.fn().mockImplementation(async (typeName: string) => {
+      if (typeName === "percSnippet") {
+        return {
+          fields: [
+            {
+              name: "displaytitle",
+              label: "Title",
+              control: "sys_EditBox",
+              dataType: "integer",
+            },
+          ] as ContentTypeFieldSummary[],
+        };
+      }
+      if (typeName === "percSnippetLocked") {
+        return {
+          fields: [
+            {
+              name: "displaytitle",
+              label: "Title",
+              control: "sys_EditBox",
+              readOnly: true,
+            },
+          ] as ContentTypeFieldSummary[],
+        };
+      }
+      return { fields: pageSchema };
+    });
+    renderHost(
+      baseProps({
+        getPreviewDocument: () => previewDoc,
+        saveFields,
+        loadFields,
+        loadType,
+      }),
+    );
+    const frame = (await waitFor(() =>
+      screen.getByTestId("assembly-preview-frame"),
+    )) as HTMLIFrameElement;
+    const postMessage = vi.spyOn(frame.contentWindow as Window, "postMessage");
+    await waitFor(() => {
+      expect(
+        previewDoc.querySelector('[data-assembly-content-id="78"]'),
+      ).toBeTruthy();
+    });
+
+    // The snippet displaytitle is a whole number (the page one is required
+    // text): a non-numeric snippet commit must be refused under the
+    // snippet kind, never saved through the page text validation.
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/inline-commit", {
+        fieldName: "displaytitle",
+        value: "not-a-number",
+        kind: "text",
+        contentId: "77",
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        inlineAckCalls(postMessage).some(
+          (message) =>
+            (message.payload as Record<string, unknown>).contentId ===
+              "77" &&
+            (message.payload as Record<string, unknown>).status ===
+              "rejected",
+        ),
+      ).toBe(true);
+    });
+    expect(
+      saveFields.mock.calls.some(([itemId]) => itemId === "77"),
+    ).toBe(false);
+    // The refused restore is owner-keyed: the page node keeps its value.
+    expect(
+      previewDoc.querySelector(
+        '[data-assembly-field="displaytitle"]:not([data-assembly-content-id="77"]):not([data-assembly-content-id="78"])',
+      )?.textContent,
+    ).toBe("Welcome");
+
+    // A valid whole number saves to the snippet with the snippet dataType.
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/inline-commit", {
+        fieldName: "displaytitle",
+        value: "42",
+        kind: "text",
+        contentId: "77",
+      }),
+    );
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalledWith(
+        "77",
+        expect.objectContaining({
+          fields: expect.arrayContaining([
+            expect.objectContaining({
+              name: "displaytitle",
+              value: "42",
+              dataType: "integer",
+            }),
+          ]),
+        }),
+      );
+    });
+
+    // The locked snippet's read-only displaytitle rejects even though the
+    // page displaytitle is writable.
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/inline-commit", {
+        fieldName: "displaytitle",
+        value: "Hacked title",
+        kind: "text",
+        contentId: "78",
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        inlineAckCalls(postMessage).some(
+          (message) =>
+            (message.payload as Record<string, unknown>).contentId ===
+              "78" &&
+            (message.payload as Record<string, unknown>).status ===
+              "rejected",
+        ),
+      ).toBe(true);
+    });
+    expect(
+      saveFields.mock.calls.some(([itemId]) => itemId === "78"),
+    ).toBe(false);
+    expect(
+      saveFields.mock.calls.some(([itemId]) => itemId === "42"),
+    ).toBe(false);
+  });
+
+  it("restores only the failed commit owner's fields after a failed snippet save (#9439 round 2)", async () => {
+    const previewDoc = document.implementation.createHTMLDocument("preview");
+    previewDoc.body.innerHTML =
+      `<h1 data-perc-field="displaytitle">Welcome</h1>` +
+      `<p data-perc-field="notes">Notes body</p>` +
+      `<span data-perc-field="displaytitle" data-assembly-content-id="77">Snippet title</span>`;
+    const snippetFields: ItemEditorFields = {
+      contentId: "77",
+      contentType: "percPage",
+      name: "Snippet",
+      checkoutUser: "Admin",
+      revision: 1,
+      fields: [
+        { name: "displaytitle", value: "Snippet title" },
+        { name: "notes", value: "Snippet notes" },
+      ],
+    };
+    const saveFields = vi.fn().mockImplementation(
+      async (itemId: string, payload: ItemEditorFields) => {
+        if (itemId === "77") {
+          throw new Error("snippet save failed");
+        }
+        return payload;
+      },
+    );
+    const loadFields = vi.fn().mockImplementation(async (itemId: string) =>
+      itemId === "77" ? snippetFields : pageFields(),
+    );
+    renderHost(
+      baseProps({
+        getPreviewDocument: () => previewDoc,
+        saveFields,
+        loadFields,
+      }),
+    );
+    const frame = (await waitFor(() =>
+      screen.getByTestId("assembly-preview-frame"),
+    )) as HTMLIFrameElement;
+    const postMessage = vi.spyOn(frame.contentWindow as Window, "postMessage");
+    await waitFor(() => {
+      expect(
+        previewDoc.querySelector('[data-assembly-field="displaytitle"]'),
+      ).toBeTruthy();
+      expect(
+        previewDoc.querySelector('[data-assembly-content-id="77"]'),
+      ).toBeTruthy();
+    });
+
+    const pageNode = previewDoc.querySelector(
+      '[data-assembly-field="displaytitle"]:not([data-assembly-content-id="77"])',
+    ) as HTMLElement;
+    const snippetNode = previewDoc.querySelector(
+      '[data-assembly-content-id="77"]',
+    ) as HTMLElement;
+    // Author has an unsaved page draft and has typed the snippet edit that
+    // the failed save must revert (to the SNIPPET value, not the page one).
+    pageNode.textContent = "Page draft title";
+    snippetNode.textContent = "Snippet attempted";
+
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/inline-commit", {
+        fieldName: "displaytitle",
+        value: "Snippet attempted",
+        kind: "text",
+        contentId: "77",
+      }),
+    );
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalledWith(
+        "77",
+        expect.objectContaining({
+          fields: expect.arrayContaining([
+            expect.objectContaining({
+              name: "displaytitle",
+              value: "Snippet attempted",
+            }),
+          ]),
+        }),
+      );
+      expect(
+        inlineAckCalls(postMessage).some(
+          (message) =>
+            (message.payload as Record<string, unknown>).contentId ===
+              "77" &&
+            (message.payload as Record<string, unknown>).status ===
+              "rejected",
+        ),
+      ).toBe(true);
+    });
+    // Snippet node reverts to the snippet value; the same-named page node
+    // is untouched (its unsaved draft survives the failed snippet save).
+    expect(snippetNode.textContent).toBe("Snippet title");
+    expect(pageNode.textContent).toBe("Page draft title");
+  });
+
   it("preserves other dirty drafts when one inline field saves (#9439)", async () => {
     const previewDoc = createPreviewDoc();
     const saveFields = vi.fn().mockImplementation(
