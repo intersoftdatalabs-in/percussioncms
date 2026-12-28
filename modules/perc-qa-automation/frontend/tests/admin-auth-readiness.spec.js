@@ -217,6 +217,16 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       "SSO Providers",
     );
 
+    // Proof capture: readiness panel with the SSO rows + health section visible.
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9276-sso-health.png",
+      ),
+    });
+
     await page.getByTestId("auth-readiness-sso-open").click();
     await expect(page.getByTestId("tab-sso")).toHaveAttribute(
       "aria-selected",
@@ -227,15 +237,6 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       timeout: 20_000,
     });
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
-
-    await page.screenshot({
-      path: path.join(
-        __dirname,
-        "..",
-        "test-results",
-        "live-proof-9276-sso-health.png",
-      ),
-    });
   });
 
   test("non-Admin is denied Admin tools and auth readiness panel", async ({
