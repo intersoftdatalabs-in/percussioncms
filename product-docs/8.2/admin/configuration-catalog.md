@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357), plus the read-only CMS Jetty runtime files (Artemis broker.xml and perc-mq.xml, jetty-rewrite.xml, login.conf, perc-logging.ini) (#9398)
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357), plus the read-only CMS Jetty runtime files (Artemis broker.xml and perc-mq.xml, jetty-rewrite.xml, login.conf, perc-logging.ini) (#9398), plus the read-only DTS realm / Tomcat users files (dts-realm.properties, dts-realm.xml, tomcat-users.xml, credentials always masked) and the remaining system/config routing and operational files (addThumbnailURL.properties, RequestHandlers.xml, requestHandlers/*.xml, mimemap.properties, sys_PackageConfiguration.xml, sys_DependencyMap.xml, sys_library_loader.xml, csmaps.xml, rw_processes.xml, sys_processes.xml) (#9399)
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -700,6 +700,84 @@ deployed `jetty/base` override) and restart the server; the catalog never
 writes them. Enabling `console-capture`, for example, means uncommenting its
 `--module=` line in `perc-logging.ini` and restarting — after which it also
 appears here as `percLogging.module.console-capture`.
+
+## DTS realm, Tomcat users, and remaining routing/operational files (#9399)
+
+The catalog also discovers the DTS delivery-tier realm files and the
+remaining `system/config` routing and operational files. Every entry is
+**read-only** and **Admin-only**, writes/rollbacks return HTTP 405, redacted
+export stays masked and import treats them as no-op, XML is parsed with
+external entities disabled (a malformed or entity-bearing file contributes
+no entries for that file), and absent optional files are omitted with no
+error. All resolution uses portable path joins:
+
+- **DTS realm properties (`dts-realm.properties`, category `Security`)** —
+  one masked entry per Jetty `username: password[,roles]` line, keyed
+  `dts.realm.properties.<username>`. The password-and-roles value is
+  **always masked** and never returned by the API, the UI, or an export.
+  The shipped file is locked (comments only, #8220) and contributes no
+  entries until an operator supplies their own realm lines.
+- **DTS realm beans (`dts-realm.xml`, category `Security`)** — per
+  `HashLoginService` bean, its class and each `<Set>` value, keyed for
+  example as `dts.realm.metadataLogin.class`,
+  `dts.realm.metadataLogin.set.config` (the `dts-realm.properties` file
+  name, with its `config.home` system property shown separately), and
+  `dts.realm.metadataLogin.set.hotReload`. A credential-named set (such as
+  `password`) is always masked. A `<Set>` holding a nested bean (for example a
+  datasource bean) is not flattened into the parent set entry; credential
+  values nested under it are masked wherever they are emitted.
+- **Tomcat users (`conf/tomcat-users.xml`, category `Security`)** — role
+  names (`dts.tomcatUsers.role.<n>.rolename`) and user names/roles stay
+  visible (the user name comes from the standard `username` attribute or the
+  shipped legacy `name` attribute); every `password` (and `digest`) attribute
+  is **always masked**,
+  including the shipped `${dts.deliverymanager.password.digest}`
+  placeholder and empty passwords (shown as secret-but-not-configured).
+- **Thumbnail URL mappings (`addThumbnailURL.properties`, category
+  `Server`)** — `contenttypeid=variantid` lines keyed
+  `thumbnailUrl.<contenttypeid>`. The shipped file has no active mappings.
+- **Request handlers (`RequestHandlers.xml`, category `Server`)** — per
+  definition, its handler name, class, config file, request-root base
+  names, and request types, keyed `requestHandlers.handler.<n>…`.
+- **Per-handler configs (`requestHandlers/*.xml`)** — `agentmanager.xml`
+  agents with classes and schedules (category `Diagnostics`); `compare.xml`
+  and `globaltemplates.xml` options (category `Server`); `jobhandler.xml`
+  root-level (handler) init parameters — merged into every category/job by
+  the job handler — plus categories, init parameters, and jobs (category
+  `Diagnostics`, with credential-named init-parameter values masked); and
+  `storedActions.xml`
+  summarized as an action-set count plus action-set/action/parameter names
+  (category `Server`) rather than flattened. `compare.xml` and
+  `storedActions.xml` declare an external DTD; the declaration is tolerated
+  but the DTD is never fetched. `activeassembly.xml` and `webservices.xml`
+  ship as an empty root element and contribute no entries.
+- **MIME map (`mimemap.properties`, category `Server`)** — one entry per
+  extension mapping, keyed `mimemap.<extension>` (for example
+  `mimemap.aif` → `audio/aiff`).
+- **Package/dependency maps (`sys_PackageConfiguration.xml`,
+  `sys_DependencyMap.xml`, category `Publishing`)** — per dependency
+  definition (`objectType`, handler class, deployable flag, `guidType`, …),
+  plus the package deploy order and uninstall-ignore types for the package
+  configuration file. On an installed CMS these are read from their deployed
+  locations (`sys_Packager/server/cfg/sys_PackageConfiguration.xml` and
+  `sys_MultiServerManager/server/cfg/sys_DependencyMap.xml`), falling back to
+  the `rxconfig/Server/Deployer` / `rxconfig/Server/Deployment` and source
+  layouts.
+- **Native library loader (`sys_library_loader.xml`, category
+  `Diagnostics`)** — the trace flag and, per operating system, each native
+  library name/location loaded at startup.
+- **Character encodings (`csmaps.xml`, category `Server`)** — per
+  encoding, its standard/Java names and aliases; blank attributes emit no
+  entry.
+- **Server processes (`rw_processes.xml`, `sys_processes.xml`, category
+  `Diagnostics`)** — per process definition, its type, operating systems,
+  executable/directory values, and parameters; a credential-named
+  parameter value is force-masked.
+
+To change any of these values, edit the originating file and restart the
+relevant server (CMS or Delivery Tier); the catalog never writes them.
+Never commit a `dts-realm.properties` file with real user lines — it is
+operator-supplied secret material.
 
 ## Authentication, mail, and security-header keys (#9119)
 
