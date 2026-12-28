@@ -97,7 +97,23 @@ public enum SsoAuditErrorCodes implements SystemErrorCode {
       AuditEventType.ROLE_ASSIGN,
       AuditOutcome.SUCCESS,
       "SSO claim-driven roles synchronized for user {}",
-      "SSO role sync actor={} target={} detail={}");
+      "SSO role sync actor={} target={} detail={}"),
+
+  METADATA_REFRESH_SUCCEEDED(
+      2009,
+      true,
+      AuditEventType.CONFIG_CHANGE,
+      AuditOutcome.SUCCESS,
+      "SSO SAML IdP metadata refreshed by {}",
+      "SSO metadata refreshed actor={} target={} detail={}"),
+
+  METADATA_REFRESH_FAILED(
+      2010,
+      true,
+      AuditEventType.CONFIG_CHANGE,
+      AuditOutcome.FAILURE,
+      "SSO SAML IdP metadata refresh failed for {}",
+      "SSO metadata refresh failed actor={} target={} detail={}");
 
   private final int numericCode;
   private final boolean auditable;

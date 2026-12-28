@@ -243,6 +243,12 @@ function mapConfig(raw: unknown): SsoIdpConfig | null {
     secondaryEncryptionPrivateKeyConfigured: asBoolean(
       rec.secondaryEncryptionPrivateKeyConfigured,
     ),
+    // SAML metadata refresh schedule + server-maintained result (#9364); absent on legacy
+    // responses keeps the historical manual-only behavior.
+    metadataUrl: asString(rec.metadataUrl),
+    metadataRefreshIntervalHours: asNumber(rec.metadataRefreshIntervalHours),
+    metadataLastRefreshedAt: asString(rec.metadataLastRefreshedAt),
+    metadataLastRefreshError: asString(rec.metadataLastRefreshError),
   };
 }
 

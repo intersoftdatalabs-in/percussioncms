@@ -37,6 +37,7 @@ const ENC_PROVIDER_ID = `qa-sso-enc-${Date.now() + 2}`;
 const PREVIEW_PROVIDER_ID = `qa-sso-preview-${Date.now() + 3}`;
 const POLICY_PROVIDER_ID = `qa-sso-policy-${Date.now() + 4}`;
 const PROTO_PROVIDER_ID = `qa-sso-proto-${Date.now() + 5}`;
+const METADATA_PROVIDER_ID = `qa-sso-metadata-${Date.now() + 6}`;
 const CLIENT_SECRET = "qa-sso-secret-must-not-render";
 
 function ssoTabUrl() {
@@ -113,6 +114,7 @@ test.describe("Admin SSO Providers (#8978)", () => {
       PREVIEW_PROVIDER_ID,
       POLICY_PROVIDER_ID,
       PROTO_PROVIDER_ID,
+      METADATA_PROVIDER_ID,
     ]) {
       await deleteProviderIfPresent(page, providerId);
     }
@@ -472,6 +474,9 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await expect(page.getByTestId("sso-idp-authn-context")).toBeVisible();
     await expect(page.getByTestId("sso-idp-secondary-signing-cert")).toBeVisible();
     await expect(page.getByTestId("sso-idp-secondary-encryption-cert")).toBeVisible();
+    // Persisted metadata refresh schedule (#9364) renders with SAML.
+    await expect(page.getByTestId("sso-idp-config-metadata-url")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-config-metadata-interval")).toBeVisible();
     await page.getByTestId("sso-idp-cancel").click();
     await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
   });
@@ -585,5 +590,58 @@ test.describe("Admin SSO Providers (#8978)", () => {
       page.getByTestId("sso-idp-secondary-encryption-cert"),
     ).toHaveValue("MIICertEnc2");
     await page.getByTestId("sso-idp-cancel").click();
+  });
+
+  test("persists the SAML metadata URL and refresh interval across edits (#9364)", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-type").selectOption("SAML");
+    await page.getByTestId("sso-idp-id").fill(METADATA_PROVIDER_ID);
+    await page.getByTestId("sso-idp-entity-id").fill("https://idp.example.com/saml");
+    await page
+      .getByTestId("sso-idp-sso-url")
+      .fill("https://idp.example.com/saml/sso");
+    await page.getByTestId("sso-idp-idp-cert").fill("MIICertIdp");
+    // Persisted schedule only: save validates the URL shape, it never fetches on save.
+    await page
+      .getByTestId("sso-idp-config-metadata-url")
+      .fill("https://idp.example.com/metadata.xml");
+    await page.getByTestId("sso-idp-config-metadata-interval").fill("24");
+    await page.getByTestId("sso-idp-save").click();
+
+    const row = page.getByTestId(`sso-idp-row-${METADATA_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await expect(row).toContainText("SAML");
+
+    // Edit: schedule round-trips through the server; no refresh has run yet, so no
+    // last-refresh result is shown.
+    await page.getByTestId(`sso-idp-edit-${METADATA_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-config-metadata-url")).toHaveValue(
+      "https://idp.example.com/metadata.xml",
+    );
+    await expect(page.getByTestId("sso-idp-config-metadata-interval")).toHaveValue(
+      "24",
+    );
+    await expect(page.getByTestId("sso-idp-metadata-last-refreshed")).toHaveCount(0);
+    await expect(page.getByTestId("sso-idp-metadata-last-error")).toHaveCount(0);
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9364-saml-metadata-refresh.png",
+      ),
+    });
+
+    // Out-of-range interval is rejected locally without a save.
+    await page.getByTestId("sso-idp-config-metadata-interval").fill("721");
+    await page.getByTestId("sso-idp-save").click();
+    await expect(page.getByTestId("sso-idp-form-errors")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-form-errors")).toContainText(/interval/i);
+    await page.getByTestId("sso-idp-cancel").click();
+    await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
   });
 });

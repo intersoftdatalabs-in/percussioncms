@@ -628,6 +628,14 @@ export const ADMIN_MSG = {
   SSO_METADATA_REFRESH_LABEL: "perc.ui.admin.sso@IdP Metadata URL (https)",
   SSO_METADATA_REFRESH_BUTTON: "perc.ui.admin.sso@Refresh Metadata",
   SSO_METADATA_REFRESHED: "perc.ui.admin.sso@IdP metadata refreshed.",
+  /** Persisted SAML metadata refresh schedule and its last result (#9364). */
+  SSO_FORM_METADATA_URL: "perc.ui.admin.sso@IdP Metadata URL (https, optional)",
+  SSO_FORM_METADATA_INTERVAL:
+    "perc.ui.admin.sso@Metadata Refresh Interval (hours, 0 = manual only)",
+  SSO_FORM_METADATA_LAST_REFRESHED: "perc.ui.admin.sso@Last metadata refresh:",
+  SSO_FORM_METADATA_LAST_ERROR: "perc.ui.admin.sso@Last metadata refresh error:",
+  SSO_ERR_METADATA_INTERVAL:
+    "perc.ui.admin.sso@Metadata refresh interval must be a whole number of hours between 0 and 720 (0 = manual refresh only).",
   /** Configurable OIDC claim names and dry-run preview (#9241). */
   SSO_FORM_USERNAME_CLAIM: "perc.ui.admin.sso@Username Claim (optional)",
   SSO_FORM_EMAIL_CLAIM: "perc.ui.admin.sso@Email Claim (optional)",

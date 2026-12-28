@@ -214,6 +214,34 @@ describe("fetchSsoIdpConfigs", () => {
     expect(out[0]?.secondaryEncryptionPrivateKey).toBeUndefined();
   });
 
+  it("maps the SAML metadata refresh schedule and last result (#9364)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      SsoIdpConfig: [
+        {
+          ...SAMPLE,
+          type: "SAML",
+          metadataUrl: "https://idp.example.com/metadata.xml",
+          metadataRefreshIntervalHours: 24,
+          metadataLastRefreshedAt: "2026-12-28T12:00:00Z",
+          metadataLastRefreshError: "Metadata fetch failed for https://idp.example.com",
+        },
+        { ...SAMPLE, id: "legacy", type: "SAML" },
+      ],
+    });
+    const out = await fetchSsoIdpConfigs();
+    expect(out[0]?.metadataUrl).toBe("https://idp.example.com/metadata.xml");
+    expect(out[0]?.metadataRefreshIntervalHours).toBe(24);
+    expect(out[0]?.metadataLastRefreshedAt).toBe("2026-12-28T12:00:00Z");
+    expect(out[0]?.metadataLastRefreshError).toBe(
+      "Metadata fetch failed for https://idp.example.com",
+    );
+    // Legacy responses without the schedule map to absent (manual-only) values.
+    expect(out[1]?.metadataUrl).toBeUndefined();
+    expect(out[1]?.metadataRefreshIntervalHours).toBeUndefined();
+    expect(out[1]?.metadataLastRefreshedAt).toBeUndefined();
+    expect(out[1]?.metadataLastRefreshError).toBeUndefined();
+  });
+
   it("maps tokenEndpointAuthMethod and defaults unknown/absent values to auto (#9056)", async () => {
     const raw: unknown[] = [
       { ...SAMPLE, tokenEndpointAuthMethod: "client_secret_basic" },

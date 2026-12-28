@@ -149,8 +149,10 @@ public interface ISsoIdpConfigAdaptor {
    * only so existing test stubs keep compiling; the sitemanage production adaptor overrides it.
    *
    * @param id provider id
-   * @param metadataUrl metadata document URL supplied by the Admin caller
-   * @return updated stored configuration with secrets redacted
+   * @param metadataUrl metadata document URL supplied by the Admin caller; {@code null}/blank
+   *     reuses the provider's persisted {@code metadataUrl} (#9364)
+   * @return updated stored configuration with secrets redacted; a successful refresh also
+   *     persists the URL used and stamps {@code metadataLastRefreshedAt} (#9364)
    */
   default SsoIdpConfig refreshSamlMetadata(String id, String metadataUrl) {
     throw new jakarta.ws.rs.WebApplicationException(

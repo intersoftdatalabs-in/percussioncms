@@ -945,6 +945,94 @@ describe("SsoIdpSection", () => {
     );
   });
 
+  it("shows the persisted metadata schedule and last result, and submits the schedule on save (#9364)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleSamlConfig(),
+        metadataUrl: "https://idp.example.com/metadata.xml",
+        metadataRefreshIntervalHours: 24,
+        metadataLastRefreshedAt: "2026-12-28T12:00:00Z",
+        metadataLastRefreshError: "Metadata fetch failed for https://idp.example.com",
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    expect(
+      (screen.getByTestId("sso-idp-config-metadata-url") as HTMLInputElement).value,
+    ).toBe("https://idp.example.com/metadata.xml");
+    expect(
+      (screen.getByTestId("sso-idp-config-metadata-interval") as HTMLInputElement)
+        .value,
+    ).toBe("24");
+    expect(screen.getByTestId("sso-idp-metadata-last-refreshed").textContent).toContain(
+      "2026-12-28T12:00:00Z",
+    );
+    expect(screen.getByTestId("sso-idp-metadata-last-error").textContent).toContain(
+      "Metadata fetch failed",
+    );
+
+    fireEvent.change(screen.getByTestId("sso-idp-config-metadata-interval"), {
+      target: { value: "48" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.metadataUrl).toBe("https://idp.example.com/metadata.xml");
+    expect(payload.metadataRefreshIntervalHours).toBe(48);
+    // Server-maintained result fields are never echoed back on save.
+    expect(payload.metadataLastRefreshedAt).toBeUndefined();
+    expect(payload.metadataLastRefreshError).toBeUndefined();
+  });
+
+  it("reuses the saved metadata URL for one-click refresh when the ad-hoc URL is empty (#9364)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleSamlConfig(),
+        metadataUrl: "https://idp.example.com/saved-metadata.xml",
+        metadataRefreshIntervalHours: 0,
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    // The ad-hoc refresh input stays empty; the button is enabled by the saved URL.
+    const refreshButton = screen.getByTestId(
+      "sso-idp-metadata-refresh-btn",
+    ) as HTMLButtonElement;
+    expect(refreshButton.disabled).toBe(false);
+    fireEvent.click(refreshButton);
+
+    await waitFor(() =>
+      expect(api.refreshSamlMetadata).toHaveBeenCalledWith(
+        "adfs",
+        "https://idp.example.com/saved-metadata.xml",
+      ),
+    );
+  });
+
+  it("rejects an out-of-range metadata refresh interval without saving (#9364)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-config-metadata-interval"), {
+      target: { value: "721" },
+    });
+    expect(
+      (screen.getByTestId("sso-idp-config-metadata-interval") as HTMLInputElement)
+        .value,
+    ).toBe("721");
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    expect(await screen.findByTestId("sso-idp-form-errors")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-form-errors").textContent).toMatch(
+      /Metadata refresh interval must be/,
+    );
+    expect(api.saveSsoIdpConfig).not.toHaveBeenCalled();
+  });
+
   it("does not reopen a cancelled editor when a deferred metadata import resolves late (#9219)", async () => {
     vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
     let resolveImport!: (value: SsoIdpConfig) => void;
