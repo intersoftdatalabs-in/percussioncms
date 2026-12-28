@@ -881,9 +881,9 @@ Provisioning**.
 
 | Endpoint | Methods | Purpose |
 |---|---|---|
-| `/services/scim/v2/Users` | `GET` (list/filter/sort), `POST` | Create users; list with `filter`, `sortBy`, `sortOrder`, `startIndex`, and `count`. |
-| `/services/scim/v2/Users/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, fully replace, patch, and deprovision one user. `PATCH` supports `active`, `displayName`, `externalId`, `emails`, `groups`, and `password` operations. |
-| `/services/scim/v2/Groups` | `GET` (list/filter/sort), `POST` | Create groups; list with `filter`, `sortBy`, `sortOrder`, `startIndex`, and `count`. |
+| `/services/scim/v2/Users` | `GET` (list/filter/sort), `POST` | Create users; list with `filter`, `sortBy`, `sortOrder`, `startIndex`, `count`, and the `attributes`/`excludedAttributes` projection parameters. |
+| `/services/scim/v2/Users/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, fully replace, patch, and deprovision one user. `GET` accepts the `attributes`/`excludedAttributes` projection parameters. `PATCH` supports `active`, `displayName`, `externalId`, `emails`, `groups`, and `password` operations. |
+| `/services/scim/v2/Groups` | `GET` (list/filter/sort), `POST` | Create groups; list with `filter`, `sortBy`, `sortOrder`, `startIndex`, `count`, and the `attributes`/`excludedAttributes` projection parameters. |
 | `/services/scim/v2/Groups/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, replace membership, patch `members`/`externalId`, and delete one group. |
 | `/services/scim/v2/Bulk` | `POST` | Run a bounded batch of `POST`/`PUT`/`PATCH`/`DELETE` operations on `/Users` and `/Groups` in one request (max 100 operations, max 1 MiB payload). |
 | `/services/scim/v2/ServiceProviderConfig` | `GET` | RFC 7644 discovery document describing the server's SCIM capabilities. |
@@ -965,6 +965,30 @@ case-insensitive and may be schema-qualified. Supported sort attributes are `use
 `displayName`, `externalId`, `emails.value`, `active`, and `meta.lastModified` for users, and
 `id`, `displayName`, `externalId`, and `meta.lastModified` for groups; missing values sort last in
 ascending order. An unsupported attribute or order returns `400` with `scimType: "invalidValue"`.
+
+**Attribute projection.** `GET` requests on `/Users`, `/Users/{id}`, `/Groups`, and `/Groups/{id}`
+accept the RFC 7644 §3.9 `attributes` and `excludedAttributes` query parameters. Each is a
+comma-separated list of attribute names; names are case-insensitive, may be schema-qualified (for
+example `urn:ietf:params:scim:schemas:core:2.0:User:emails.value`), and support dot notation for
+sub-attributes. `schemas` and `id` are always returned. When `attributes` is supplied, only
+`schemas`/`id` plus the requested attributes are returned and `excludedAttributes` is ignored;
+otherwise `excludedAttributes` removes the named attributes from the default response.
+Supported attributes are `userName`, `displayName`, `externalId`, `emails`
+(`emails.value`, `emails.type`, `emails.primary`), `active`, `groups` (`groups.value`,
+`groups.display`, `groups.$ref`), and `meta` (`meta.resourceType`, `meta.version`,
+`meta.location`, `meta.lastModified`) for users, and `displayName`, `externalId`, `members`
+(`members.value`, `members.display`, `members.$ref`), and `meta` for groups. Naming a bare
+complex attribute (`emails`) selects all of its sub-attributes; naming a sub-attribute
+(`emails.value`) selects only that sub-attribute. Well-formed names this server does not support
+(for example `name.givenName` — use `displayName` — or `password`) are ignored rather than
+causing an error, and `password` is never returned. Malformed names (empty list entries,
+leading/trailing/doubled dots, bracket value-paths, or more than one dot) return `400` with
+`scimType: "invalidValue"`. For example, `GET /Users?attributes=userName,emails.value` returns
+each user with only `schemas`, `id`, `userName`, and `emails[].value`, while
+`GET /Groups/{id}?excludedAttributes=members` returns the group without its members. Projection
+does not change filtering, sorting, pagination, or the `ETag`/`meta.version` values: the single-resource
+`ETag` header is always derived from the full resource, even when `meta` is projected out of the
+body.
 
 **Bulk operations.** `POST /services/scim/v2/Bulk` runs a batch of operations against `/Users`
 and `/Groups` in one request, using the same bearer authentication, mapping, deprovisioning, and

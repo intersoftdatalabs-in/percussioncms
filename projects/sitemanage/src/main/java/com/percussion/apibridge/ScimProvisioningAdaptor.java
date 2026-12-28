@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 import com.intsof.percussioncms.auditlog.codes.ScimAuditErrorCodes;
 import com.percussion.role.data.PSRole;
 import com.percussion.rest.scim.IScimProvisioningAdaptor;
+import com.percussion.rest.scim.ScimAttributeProjection;
 import com.percussion.rest.scim.ScimDiscovery;
 import com.percussion.rest.scim.ScimEmail;
 import com.percussion.rest.scim.ScimEtag;
@@ -228,6 +229,21 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   @Override
   public ScimUserListResponse listUsers(
       String filter, int startIndex, int count, String sortBy, String sortOrder) {
+    return listUsers(filter, startIndex, count, sortBy, sortOrder, null, null);
+  }
+
+  @Override
+  public ScimUserListResponse listUsers(
+      String filter,
+      int startIndex,
+      int count,
+      String sortBy,
+      String sortOrder,
+      String attributes,
+      String excludedAttributes) {
+    // Validate the projection before any store work so a malformed request fails fast (#9275).
+    ScimAttributeProjection projection =
+        ScimAttributeProjection.parse(attributes, excludedAttributes, ScimUser.SCHEMA);
     List<ScimUser> all = new ArrayList<>();
     Set<String> deactivated = deactivations.deactivatedUserNames();
     ScimResourceMetadataStore.Snapshot metadataSnapshot = metadata.snapshot();
@@ -236,12 +252,26 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     }
     List<ScimUser> filtered = filterUsers(all, filter);
     List<ScimUser> sorted = sortUsers(filtered, sortBy, sortOrder);
-    return page(sorted, startIndex, count, ScimUserListResponse::new, (r, items) -> r.setResources(items));
+    ScimUserListResponse result =
+        page(sorted, startIndex, count, ScimUserListResponse::new, (r, items) -> r.setResources(items));
+    if (result.getResources() != null) {
+      for (ScimUser user : result.getResources()) {
+        projection.applyToUser(user);
+      }
+    }
+    return result;
   }
 
   @Override
   public ScimUser getUser(String id) {
-    return toScimUser(loadUser(id));
+    return getUser(id, null, null);
+  }
+
+  @Override
+  public ScimUser getUser(String id, String attributes, String excludedAttributes) {
+    ScimAttributeProjection projection =
+        ScimAttributeProjection.parse(attributes, excludedAttributes, ScimUser.SCHEMA);
+    return projection.applyToUser(toScimUser(loadUser(id)));
   }
 
   @Override
@@ -463,6 +493,20 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   @Override
   public ScimGroupListResponse listGroups(
       String filter, int startIndex, int count, String sortBy, String sortOrder) {
+    return listGroups(filter, startIndex, count, sortBy, sortOrder, null, null);
+  }
+
+  @Override
+  public ScimGroupListResponse listGroups(
+      String filter,
+      int startIndex,
+      int count,
+      String sortBy,
+      String sortOrder,
+      String attributes,
+      String excludedAttributes) {
+    ScimAttributeProjection projection =
+        ScimAttributeProjection.parse(attributes, excludedAttributes, ScimGroup.SCHEMA);
     List<ScimGroup> all = new ArrayList<>();
     ScimResourceMetadataStore.Snapshot metadataSnapshot = metadata.snapshot();
     for (String role : roleNames()) {
@@ -470,12 +514,26 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     }
     List<ScimGroup> filtered = filterGroups(all, filter);
     List<ScimGroup> sorted = sortGroups(filtered, sortBy, sortOrder);
-    return page(sorted, startIndex, count, ScimGroupListResponse::new, (r, items) -> r.setResources(items));
+    ScimGroupListResponse result =
+        page(sorted, startIndex, count, ScimGroupListResponse::new, (r, items) -> r.setResources(items));
+    if (result.getResources() != null) {
+      for (ScimGroup group : result.getResources()) {
+        projection.applyToGroup(group);
+      }
+    }
+    return result;
   }
 
   @Override
   public ScimGroup getGroup(String id) {
-    return toScimGroup(canonicalRole(id));
+    return getGroup(id, null, null);
+  }
+
+  @Override
+  public ScimGroup getGroup(String id, String attributes, String excludedAttributes) {
+    ScimAttributeProjection projection =
+        ScimAttributeProjection.parse(attributes, excludedAttributes, ScimGroup.SCHEMA);
+    return projection.applyToGroup(toScimGroup(canonicalRole(id)));
   }
 
   @Override

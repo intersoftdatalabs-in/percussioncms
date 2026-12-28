@@ -75,7 +75,7 @@ public class ScimUsersResource {
       summary = "List SCIM users",
       responses = {
         @ApiResponse(responseCode = "200", description = "OK"),
-        @ApiResponse(responseCode = "400", description = "Invalid filter or sort"),
+        @ApiResponse(responseCode = "400", description = "Invalid filter, sort, or attributes"),
         @ApiResponse(responseCode = "401", description = "Bearer token required")
       })
   public Response listUsers(
@@ -84,12 +84,17 @@ public class ScimUsersResource {
       @QueryParam("startIndex") @DefaultValue("1") int startIndex,
       @QueryParam("count") @DefaultValue("100") int count,
       @QueryParam("sortBy") String sortBy,
-      @QueryParam("sortOrder") String sortOrder) {
+      @QueryParam("sortOrder") String sortOrder,
+      @QueryParam("attributes") String attributes,
+      @QueryParam("excludedAttributes") String excludedAttributes) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
+      ScimAttributeProjection projection =
+          ScimAttributeProjection.parse(attributes, excludedAttributes, ScimUser.SCHEMA);
       ScimUserListResponse list = a.listUsers(filter, startIndex, count, sortBy, sortOrder);
       annotateAll(list);
+      projectAll(list, projection);
       return Response.ok(list, ScimResponses.WIRE_JSON).build();
     } catch (ScimException e) {
       return ScimResponses.error(e);
@@ -105,15 +110,31 @@ public class ScimUsersResource {
       summary = "Get one SCIM user",
       responses = {
         @ApiResponse(responseCode = "200", description = "OK"),
+        @ApiResponse(responseCode = "400", description = "Invalid attributes"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
         @ApiResponse(responseCode = "404", description = "User not found")
       })
   public Response getUser(
-      @HeaderParam("Authorization") String authorization, @PathParam("id") String id) {
+      @HeaderParam("Authorization") String authorization,
+      @PathParam("id") String id,
+      @QueryParam("attributes") String attributes,
+      @QueryParam("excludedAttributes") String excludedAttributes) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
-      return okUser(a.getUser(id));
+      ScimAttributeProjection projection =
+          ScimAttributeProjection.parse(attributes, excludedAttributes, ScimUser.SCHEMA);
+      ScimUser user = a.getUser(id);
+      // ETag/meta are derived from the full resource first (#9275): applying the projection
+      // before this would make the ETag (and meta.version) depend on which attributes were
+      // requested, breaking If-Match for clients that read with a projection.
+      String etag = applyUserMeta(user);
+      projection.applyToUser(user);
+      Response.ResponseBuilder builder = Response.ok(user, ScimResponses.WIRE_JSON);
+      if (etag != null) {
+        builder.header("ETag", etag);
+      }
+      return builder.build();
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
@@ -257,6 +278,16 @@ public class ScimUsersResource {
     }
     for (ScimUser user : list.getResources()) {
       applyUserMeta(user);
+    }
+  }
+
+  /** Apply the RFC 7644 section 3.9 projection (#9275) after meta annotation (see {@link #getUser}). */
+  private void projectAll(ScimUserListResponse list, ScimAttributeProjection projection) {
+    if (list == null || list.getResources() == null) {
+      return;
+    }
+    for (ScimUser user : list.getResources()) {
+      projection.applyToUser(user);
     }
   }
 

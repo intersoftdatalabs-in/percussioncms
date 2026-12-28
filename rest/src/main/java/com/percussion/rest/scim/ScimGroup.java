@@ -71,6 +71,10 @@ public class ScimGroup {
     this.externalId = externalId;
   }
 
+  // NON_EMPTY (overriding the class-level NON_NULL) so an attribute projected out by RFC 7644
+  // section 3.9 — or simply absent — is omitted from the wire JSON instead of serializing as
+  // "members":[] via the lazily-created empty list below (#9275, Codex review).
+  @JsonInclude(JsonInclude.Include.NON_EMPTY)
   public List<ScimGroupRef> getMembers() {
     if (members == null) {
       members = new ArrayList<>();

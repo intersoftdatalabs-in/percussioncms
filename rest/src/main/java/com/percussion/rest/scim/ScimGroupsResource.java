@@ -72,7 +72,7 @@ public class ScimGroupsResource {
       summary = "List SCIM groups",
       responses = {
         @ApiResponse(responseCode = "200", description = "OK"),
-        @ApiResponse(responseCode = "400", description = "Invalid filter or sort"),
+        @ApiResponse(responseCode = "400", description = "Invalid filter, sort, or attributes"),
         @ApiResponse(responseCode = "401", description = "Bearer token required")
       })
   public Response listGroups(
@@ -81,12 +81,17 @@ public class ScimGroupsResource {
       @QueryParam("startIndex") @DefaultValue("1") int startIndex,
       @QueryParam("count") @DefaultValue("100") int count,
       @QueryParam("sortBy") String sortBy,
-      @QueryParam("sortOrder") String sortOrder) {
+      @QueryParam("sortOrder") String sortOrder,
+      @QueryParam("attributes") String attributes,
+      @QueryParam("excludedAttributes") String excludedAttributes) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
+      ScimAttributeProjection projection =
+          ScimAttributeProjection.parse(attributes, excludedAttributes, ScimGroup.SCHEMA);
       ScimGroupListResponse list = a.listGroups(filter, startIndex, count, sortBy, sortOrder);
       annotateAll(list);
+      projectAll(list, projection);
       return Response.ok(list, ScimResponses.WIRE_JSON).build();
     } catch (ScimException e) {
       return ScimResponses.error(e);
@@ -102,15 +107,30 @@ public class ScimGroupsResource {
       summary = "Get one SCIM group",
       responses = {
         @ApiResponse(responseCode = "200", description = "OK"),
+        @ApiResponse(responseCode = "400", description = "Invalid attributes"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
         @ApiResponse(responseCode = "404", description = "Group not found")
       })
   public Response getGroup(
-      @HeaderParam("Authorization") String authorization, @PathParam("id") String id) {
+      @HeaderParam("Authorization") String authorization,
+      @PathParam("id") String id,
+      @QueryParam("attributes") String attributes,
+      @QueryParam("excludedAttributes") String excludedAttributes) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       a.authenticate(authorization);
-      return okGroup(a.getGroup(id));
+      ScimAttributeProjection projection =
+          ScimAttributeProjection.parse(attributes, excludedAttributes, ScimGroup.SCHEMA);
+      ScimGroup group = a.getGroup(id);
+      // ETag/meta are derived from the full resource first (#9275), exactly as in
+      // ScimUsersResource#getUser: the projection must not change the ETag or meta.version.
+      String etag = applyGroupMeta(group);
+      projection.applyToGroup(group);
+      Response.ResponseBuilder builder = Response.ok(group, ScimResponses.WIRE_JSON);
+      if (etag != null) {
+        builder.header("ETag", etag);
+      }
+      return builder.build();
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
@@ -255,6 +275,16 @@ public class ScimGroupsResource {
     }
     for (ScimGroup group : list.getResources()) {
       applyGroupMeta(group);
+    }
+  }
+
+  /** Apply the RFC 7644 section 3.9 projection (#9275) after meta annotation (see {@link #getGroup}). */
+  private void projectAll(ScimGroupListResponse list, ScimAttributeProjection projection) {
+    if (list == null || list.getResources() == null) {
+      return;
+    }
+    for (ScimGroup group : list.getResources()) {
+      projection.applyToGroup(group);
     }
   }
 

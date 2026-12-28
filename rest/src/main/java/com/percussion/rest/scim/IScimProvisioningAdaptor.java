@@ -58,11 +58,51 @@ public interface IScimProvisioningAdaptor {
   }
 
   /**
+   * List users with RFC 7644 section 3.9 {@code attributes} / {@code excludedAttributes}
+   * projection (#9275) applied to each returned resource. The default delegates to the sorted
+   * overload and projects via {@link ScimAttributeProjection}; production implementations
+   * override it so projection runs against the filtered/sorted page in the adaptor. The HTTP
+   * resources apply the same projection after ETag/meta annotation so {@code meta.version} and
+   * the {@code ETag} header stay projection-invariant.
+   *
+   * @throws ScimException 400 {@code invalidValue} on a malformed projection attribute name
+   */
+  default ScimUserListResponse listUsers(
+      String filter,
+      int startIndex,
+      int count,
+      String sortBy,
+      String sortOrder,
+      String attributes,
+      String excludedAttributes) {
+    ScimUserListResponse list = listUsers(filter, startIndex, count, sortBy, sortOrder);
+    if (list != null && list.getResources() != null) {
+      ScimAttributeProjection projection =
+          ScimAttributeProjection.parse(attributes, excludedAttributes, ScimUser.SCHEMA);
+      for (ScimUser user : list.getResources()) {
+        projection.applyToUser(user);
+      }
+    }
+    return list;
+  }
+
+  /**
    * One user by SCIM id (CMS user name).
    *
    * @throws ScimException 404 unknown id
    */
   ScimUser getUser(String id);
+
+  /**
+   * One user by SCIM id with RFC 7644 section 3.9 projection (#9275); see {@link
+   * #listUsers(String, int, int, String, String, String, String)}.
+   *
+   * @throws ScimException 400 {@code invalidValue} on a malformed projection attribute name, 404
+   *     unknown id
+   */
+  default ScimUser getUser(String id, String attributes, String excludedAttributes) {
+    return ScimAttributeProjection.projectUser(getUser(id), attributes, excludedAttributes);
+  }
 
   /**
    * Create a user. Groups must already exist as CMS roles.
@@ -129,11 +169,47 @@ public interface IScimProvisioningAdaptor {
   }
 
   /**
+   * List groups with RFC 7644 section 3.9 projection (#9275); see {@link #listUsers(String, int,
+   * int, String, String, String, String)}.
+   *
+   * @throws ScimException 400 {@code invalidValue} on a malformed projection attribute name
+   */
+  default ScimGroupListResponse listGroups(
+      String filter,
+      int startIndex,
+      int count,
+      String sortBy,
+      String sortOrder,
+      String attributes,
+      String excludedAttributes) {
+    ScimGroupListResponse list = listGroups(filter, startIndex, count, sortBy, sortOrder);
+    if (list != null && list.getResources() != null) {
+      ScimAttributeProjection projection =
+          ScimAttributeProjection.parse(attributes, excludedAttributes, ScimGroup.SCHEMA);
+      for (ScimGroup group : list.getResources()) {
+        projection.applyToGroup(group);
+      }
+    }
+    return list;
+  }
+
+  /**
    * One group by SCIM id (CMS role name).
    *
    * @throws ScimException 404 unknown id
    */
   ScimGroup getGroup(String id);
+
+  /**
+   * One group by SCIM id with RFC 7644 section 3.9 projection (#9275); see {@link
+   * #getUser(String, String, String)}.
+   *
+   * @throws ScimException 400 {@code invalidValue} on a malformed projection attribute name, 404
+   *     unknown id
+   */
+  default ScimGroup getGroup(String id, String attributes, String excludedAttributes) {
+    return ScimAttributeProjection.projectGroup(getGroup(id), attributes, excludedAttributes);
+  }
 
   /**
    * Create a group (CMS role). Members must already exist as CMS users.

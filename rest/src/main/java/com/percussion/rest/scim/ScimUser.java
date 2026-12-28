@@ -88,6 +88,10 @@ public class ScimUser {
     this.externalId = externalId;
   }
 
+  // NON_EMPTY (overriding the class-level NON_NULL) so an attribute projected out by RFC 7644
+  // section 3.9 — or simply absent — is omitted from the wire JSON instead of serializing as
+  // "emails":[] via the lazily-created empty list below (#9275, Codex review).
+  @JsonInclude(JsonInclude.Include.NON_EMPTY)
   public List<ScimEmail> getEmails() {
     if (emails == null) {
       emails = new ArrayList<>();
@@ -115,6 +119,7 @@ public class ScimUser {
     this.password = password;
   }
 
+  @JsonInclude(JsonInclude.Include.NON_EMPTY)
   public List<ScimGroupRef> getGroups() {
     if (groups == null) {
       groups = new ArrayList<>();
