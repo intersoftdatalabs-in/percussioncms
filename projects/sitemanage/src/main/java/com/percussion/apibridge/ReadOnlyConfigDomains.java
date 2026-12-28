@@ -2354,83 +2354,105 @@ final class ReadOnlyConfigDomains {
     if (doc == null) {
       return;
     }
-    NodeList loaders = doc.getElementsByTagName("service-loader");
-    for (int i = 0; i < loaders.getLength(); i++) {
-      if (loaders.item(i) instanceof Element loader) {
-        String handler = StringUtils.trimToNull(loader.getAttribute("loadErrorHandler"));
-        if (handler != null) {
-          addOperationalXmlValue(
-              acc,
-              "tika.serviceLoader.loadErrorHandler",
-              "Tika service loader load-error handler",
-              CATEGORY_SEARCH,
-              SOURCE_TIKA_CONFIG,
-              handler);
-        }
-      }
-    }
+    addTikaServiceLoaders(doc, acc);
     NodeList parsers = doc.getElementsByTagName("parser");
     for (int p = 0; p < parsers.getLength(); p++) {
-      if (!(parsers.item(p) instanceof Element parser)) {
+      if (parsers.item(p) instanceof Element parser) {
+        addTikaParser(parser, p, acc);
+      }
+    }
+  }
+
+  private static void addTikaServiceLoaders(Document doc, Accumulator acc) {
+    NodeList loaders = doc.getElementsByTagName("service-loader");
+    for (int i = 0; i < loaders.getLength(); i++) {
+      if (!(loaders.item(i) instanceof Element loader)) {
         continue;
       }
-      String base = "tika.parser." + p;
-      String parserClass = StringUtils.trimToNull(parser.getAttribute("class"));
-      if (parserClass != null) {
+      String handler = StringUtils.trimToNull(loader.getAttribute("loadErrorHandler"));
+      if (handler != null) {
         addOperationalXmlValue(
             acc,
-            base + ".class",
-            "Tika parser " + p + " class",
+            "tika.serviceLoader.loadErrorHandler",
+            "Tika service loader load-error handler",
             CATEGORY_SEARCH,
             SOURCE_TIKA_CONFIG,
-            parserClass);
+            handler);
       }
-      int mimeExclude = 0;
-      int mime = 0;
-      int parserExclude = 0;
-      for (Node node = parser.getFirstChild(); node != null; node = node.getNextSibling()) {
-        if (!(node instanceof Element child)) {
-          continue;
-        }
-        String tag = child.getTagName();
-        if ("mime-exclude".equals(tag)) {
-          addOperationalXmlValue(
-              acc,
-              base + ".mimeExclude." + mimeExclude++,
-              "Tika parser " + p + " excluded MIME type",
-              CATEGORY_SEARCH,
-              SOURCE_TIKA_CONFIG,
-              child.getTextContent());
-        } else if ("mime".equals(tag)) {
-          addOperationalXmlValue(
-              acc,
-              base + ".mime." + mime++,
-              "Tika parser " + p + " MIME type",
-              CATEGORY_SEARCH,
-              SOURCE_TIKA_CONFIG,
-              child.getTextContent());
-        } else if ("parser-exclude".equals(tag)) {
-          int index = parserExclude++;
-          for (String attribute : sortedAttributeNames(child)) {
-            addOperationalXmlValue(
-                acc,
-                base + ".parserExclude." + index + "." + keyToken(attribute, attribute),
-                "Tika parser " + p + " excluded parser " + attribute,
-                CATEGORY_SEARCH,
-                SOURCE_TIKA_CONFIG,
-                child.getAttribute(attribute));
-          }
-          if (!child.hasAttributes()) {
-            addOperationalXmlValue(
-                acc,
-                base + ".parserExclude." + index,
-                "Tika parser " + p + " excluded parser",
-                CATEGORY_SEARCH,
-                SOURCE_TIKA_CONFIG,
-                child.getTextContent());
-          }
-        }
+    }
+  }
+
+  private static void addTikaParser(Element parser, int index, Accumulator acc) {
+    String base = "tika.parser." + index;
+    String parserClass = StringUtils.trimToNull(parser.getAttribute("class"));
+    if (parserClass != null) {
+      addOperationalXmlValue(
+          acc,
+          base + ".class",
+          "Tika parser " + index + " class",
+          CATEGORY_SEARCH,
+          SOURCE_TIKA_CONFIG,
+          parserClass);
+    }
+    TikaChildCounters counters = new TikaChildCounters();
+    for (Node node = parser.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (node instanceof Element child) {
+        addTikaParserChild(child, base, index, counters, acc);
       }
+    }
+  }
+
+  /** Per-parser child counters (mutable accumulator carried across one parser's children). */
+  private static final class TikaChildCounters {
+    int mimeExclude;
+    int mime;
+    int parserExclude;
+  }
+
+  private static void addTikaParserChild(
+      Element child, String base, int parserIndex, TikaChildCounters counters, Accumulator acc) {
+    switch (child.getTagName()) {
+      case "mime-exclude" -> addOperationalXmlValue(
+          acc,
+          base + ".mimeExclude." + counters.mimeExclude++,
+          "Tika parser " + parserIndex + " excluded MIME type",
+          CATEGORY_SEARCH,
+          SOURCE_TIKA_CONFIG,
+          child.getTextContent());
+      case "mime" -> addOperationalXmlValue(
+          acc,
+          base + ".mime." + counters.mime++,
+          "Tika parser " + parserIndex + " MIME type",
+          CATEGORY_SEARCH,
+          SOURCE_TIKA_CONFIG,
+          child.getTextContent());
+      case "parser-exclude" -> addTikaParserExclude(child, base, parserIndex, counters, acc);
+      default -> {
+        // Unknown parser children are not cataloged (forward-compatible).
+      }
+    }
+  }
+
+  private static void addTikaParserExclude(
+      Element child, String base, int parserIndex, TikaChildCounters counters, Accumulator acc) {
+    int index = counters.parserExclude++;
+    for (String attribute : sortedAttributeNames(child)) {
+      addOperationalXmlValue(
+          acc,
+          base + ".parserExclude." + index + "." + keyToken(attribute, attribute),
+          "Tika parser " + parserIndex + " excluded parser " + attribute,
+          CATEGORY_SEARCH,
+          SOURCE_TIKA_CONFIG,
+          child.getAttribute(attribute));
+    }
+    if (!child.hasAttributes()) {
+      addOperationalXmlValue(
+          acc,
+          base + ".parserExclude." + index,
+          "Tika parser " + parserIndex + " excluded parser",
+          CATEGORY_SEARCH,
+          SOURCE_TIKA_CONFIG,
+          child.getTextContent());
     }
   }
 
@@ -2517,42 +2539,52 @@ final class ReadOnlyConfigDomains {
             SOURCE_STYLESHEET_CLEANUP_FILTER,
             namespace.getAttribute(attribute));
       }
-      int elements = 0;
-      int attributes = 0;
-      for (Node node = namespace.getFirstChild(); node != null; node = node.getNextSibling()) {
-        if (!(node instanceof Element child)) {
-          continue;
-        }
-        String tag = child.getTagName();
-        int index;
-        if ("allowedElement".equals(tag)) {
-          index = elements++;
-        } else if ("allowedAttribute".equals(tag)) {
-          index = attributes++;
-        } else {
-          continue;
-        }
-        String childBase = base + "." + keyToken(tag, tag) + "." + index;
-        List<String> childAttributes = sortedAttributeNames(child);
-        for (String attribute : childAttributes) {
-          addOperationalXmlValue(
-              acc,
-              childBase + "." + keyToken(attribute, attribute),
-              label + " " + tag + " " + index + " " + attribute,
-              CATEGORY_SERVER,
-              SOURCE_STYLESHEET_CLEANUP_FILTER,
-              child.getAttribute(attribute));
-        }
-        if (childAttributes.isEmpty()) {
-          addOperationalXmlValue(
-              acc,
-              childBase,
-              label + " " + tag + " " + index,
-              CATEGORY_SERVER,
-              SOURCE_STYLESHEET_CLEANUP_FILTER,
-              child.getTextContent());
-        }
+      addStylesheetNamespaceChildren(namespace, base, label, acc);
+    }
+  }
+
+  private static void addStylesheetNamespaceChildren(
+      Element namespace, String base, String label, Accumulator acc) {
+    int elements = 0;
+    int attributes = 0;
+    for (Node node = namespace.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (!(node instanceof Element child)) {
+        continue;
       }
+      String tag = child.getTagName();
+      int index;
+      if ("allowedElement".equals(tag)) {
+        index = elements++;
+      } else if ("allowedAttribute".equals(tag)) {
+        index = attributes++;
+      } else {
+        continue;
+      }
+      addStylesheetChild(child, base, label, tag, index, acc);
+    }
+  }
+
+  private static void addStylesheetChild(
+      Element child, String base, String label, String tag, int index, Accumulator acc) {
+    String childBase = base + "." + keyToken(tag, tag) + "." + index;
+    List<String> childAttributes = sortedAttributeNames(child);
+    for (String attribute : childAttributes) {
+      addOperationalXmlValue(
+          acc,
+          childBase + "." + keyToken(attribute, attribute),
+          label + " " + tag + " " + index + " " + attribute,
+          CATEGORY_SERVER,
+          SOURCE_STYLESHEET_CLEANUP_FILTER,
+          child.getAttribute(attribute));
+    }
+    if (childAttributes.isEmpty()) {
+      addOperationalXmlValue(
+          acc,
+          childBase,
+          label + " " + tag + " " + index,
+          CATEGORY_SERVER,
+          SOURCE_STYLESHEET_CLEANUP_FILTER,
+          child.getTextContent());
     }
   }
 
