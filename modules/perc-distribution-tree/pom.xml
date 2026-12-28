@@ -550,6 +550,9 @@
                                     <artifactId>perc-jetty</artifactId>
                                     <version>${project.version}</version>
                                     <type>zip</type>
+                                    <!-- #9383: always re-extract so an incremental build never
+                                         keeps a stale jetty tree (e.g. pre-Java-25 webdefault). -->
+                                    <overWrite>true</overWrite>
                                     <outputDirectory>${jetty-directory}</outputDirectory>
                                 </artifactItem>
                                 <artifactItem>
@@ -875,6 +878,32 @@
                             <target>
                                 <mkdir dir="${assembly-directory}/jetty/base/etc"/>
                                 <copy file="${assembly-directory}/jetty/upstream/modules/rewrite/jetty-rewrite-rules.xml" overwrite="true" tofile="${assembly-directory}/jetty/base/etc/jetty-rewrite-rules.xml"/>
+                                <!--
+                                  #9383: enforce the Java 25 JSP compiler level on the assembled
+                                  distribution descriptor after the perc-jetty tree is copied in.
+                                  A fresh/isolated local repository can resolve a perc-jetty zip
+                                  artifact that predates the perc-jetty antrun patch (still 1.8),
+                                  which made fresh qa-up images fail ECJ on rxauth.jsp. Normalize
+                                  here (whitespace-tolerant regexp) and fail if it did not take.
+                                -->
+                                <replaceregexp
+                                    file="${assembly-directory}/jetty/upstream/etc/webdefault-ee11.xml"
+                                    byline="false"
+                                    match="(&lt;param-name&gt;compilerTargetVM&lt;/param-name&gt;\s*&lt;param-value&gt;)[^&lt;]*(&lt;/param-value&gt;)"
+                                    replace="\1${java.version}\2"/>
+                                <replaceregexp
+                                    file="${assembly-directory}/jetty/upstream/etc/webdefault-ee11.xml"
+                                    byline="false"
+                                    match="(&lt;param-name&gt;compilerSourceVM&lt;/param-name&gt;\s*&lt;param-value&gt;)[^&lt;]*(&lt;/param-value&gt;)"
+                                    replace="\1${java.version}\2"/>
+                                <loadfile property="dist.webdefault.ee11.assembled" srcFile="${assembly-directory}/jetty/upstream/etc/webdefault-ee11.xml"/>
+                                <condition property="dist.webdefault.ee11.compiler.vm.ok">
+                                    <and>
+                                        <matches string="${dist.webdefault.ee11.assembled}" pattern="(?s).*&lt;param-name&gt;compilerTargetVM&lt;/param-name&gt;\s*&lt;param-value&gt;${java.version}&lt;/param-value&gt;.*"/>
+                                        <matches string="${dist.webdefault.ee11.assembled}" pattern="(?s).*&lt;param-name&gt;compilerSourceVM&lt;/param-name&gt;\s*&lt;param-value&gt;${java.version}&lt;/param-value&gt;.*"/>
+                                    </and>
+                                </condition>
+                                <fail unless="dist.webdefault.ee11.compiler.vm.ok" message="Assembled distribution jetty/upstream/etc/webdefault-ee11.xml does not pin compilerSourceVM/compilerTargetVM to ${java.version} (see #9383)."/>
                             </target>
                         </configuration>
                     </execution>
@@ -991,6 +1020,27 @@
                                 <argument>${project.build.directory}/perc-distribution-tree.jar</argument>
                                 <argument>--expected-driver-glob</argument>
                                 <argument>mariadb-java-client-*.jar,mysql-connector-j-*.jar,h2-*.jar,derby-*.jar,derbyclient-*.jar,derbynet-*.jar,derbyshared-*.jar,derbytools-*.jar,mssql-jdbc-*.jar,jtds-*.jar,ojdbc17-*.jar,postgresql-*.jar</argument>
+                            </arguments>
+                        </configuration>
+                    </execution>
+                    <!-- #9383: assert the final shipped installer jar's assembled
+                         distribution/jetty/upstream/etc/webdefault-ee11.xml pins the JSP compiler
+                         source/target VM to the root pom java.version. Guards the customer artifact
+                         (and fresh qa-up images built from it), not only the module-local target
+                         tree. Cross-platform Java main like VerifyJdbcDrivers. -->
+                    <execution>
+                        <id>verify-webdefault-jsp-compiler-config</id>
+                        <goals>
+                            <goal>java</goal>
+                        </goals>
+                        <phase>verify</phase>
+                        <configuration>
+                            <mainClass>com.percussion.distribution.install.VerifyWebdefaultJspCompilerConfig</mainClass>
+                            <arguments>
+                                <argument>--artifact</argument>
+                                <argument>${project.build.directory}/perc-distribution-tree.jar</argument>
+                                <argument>--expected-vm</argument>
+                                <argument>${java.version}</argument>
                             </arguments>
                         </configuration>
                     </execution>

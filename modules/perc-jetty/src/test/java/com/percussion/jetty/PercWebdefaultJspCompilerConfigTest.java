@@ -91,11 +91,15 @@ class PercWebdefaultJspCompilerConfigTest {
   void assembledUpstreamWebdefaultJspServletUsesJavaBaseline() throws Exception {
     Path file =
         resolveExisting(MODULE_DIST_UPSTREAM_WEBDEFAULT, REPO_DIST_UPSTREAM_WEBDEFAULT);
-    if (file == null) {
-      // process-resources stages target/distribution before surefire on a clean build;
-      // soften only if a focused test-only invocation skipped resource copy.
-      return;
-    }
+    // #9383: do not silently pass when the assembled descriptor is absent — the whole point
+    // of this guard is to fail when the process-resources antrun patch did not run/apply.
+    assertTrue(
+        file != null,
+        "assembled upstream webdefault-ee11.xml missing (looked for "
+            + MODULE_DIST_UPSTREAM_WEBDEFAULT
+            + " and "
+            + REPO_DIST_UPSTREAM_WEBDEFAULT
+            + "); antrun assembly did not stage it");
     Map<String, String> jspInitParams = jspServletInitParams(parseXml(file));
     assertEquals(
         JAVA_BASELINE,
