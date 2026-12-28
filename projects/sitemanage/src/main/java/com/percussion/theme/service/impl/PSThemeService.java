@@ -69,11 +69,12 @@ public class PSThemeService implements IPSThemeService {
     String tempThemeDir = getThemesTempRootDirectory();
     File tempDir = new File(tempThemeDir);
     FileUtils.deleteQuietly(tempDir);
-    // Wire the themes root into the region-CSS file service so that
-    // PSRegionCSSFileService validates every public-method path
-    // argument against the configured themes root (CWE-22 defense
-    // per tasks.md T043).
-    cssFileService.setThemesRoot(getThemesRoot());
+    // Wire both trusted region-CSS roots (themes root and temp cache root)
+    // into the file service so it validates every public-method path argument
+    // against them (CWE-22 defense per tasks.md T043). The cache flow copies
+    // between the themes root and the temp cache root, so both must be allowed.
+    cssFileService.setThemesRoot(null);
+    cssFileService.setAllowedRoots(getThemesRoot(), new File(getThemesTempRootDirectory()));
   }
 
   /*

@@ -1,12 +1,239 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 package com.percussion.theme;
 
-import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@Disabled("stubbed during migration")
-public class PSThemeServiceTest {
+import com.percussion.theme.data.PSRegionCSS;
+import com.percussion.theme.data.PSRegionCssList;
+import com.percussion.theme.data.PSRichTextCustomStyle;
+import com.percussion.theme.data.PSTheme;
+import com.percussion.theme.data.PSThemeSummary;
+import com.percussion.theme.service.impl.PSThemeService;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Behavioral tests for {@link PSThemeService} (restored #9326 from a disabled placeholder): theme
+ * enumeration/find/load/create/delete, region CSS cache round-trips and rich-text custom styles
+ * against temporary theme root directories.
+ */
+class PSThemeServiceTest {
+
+  private static final String THEME_CSS = "body { color: red; }";
+  private static final String REGION_CSS = "#outer.perc-region { color: red; }\n";
+
+  @TempDir Path tempDir;
+
+  private Path themesRoot;
+  private Path defaultThemeRoot;
+  private Path themesTempRoot;
+  private Path customStylesDir;
+  private PSThemeService service;
+
+  @BeforeEach
+  void setUp() throws Exception {
+    themesRoot = tempDir.resolve("web_resources").resolve("themes");
+    defaultThemeRoot = tempDir.resolve("default_theme");
+    themesTempRoot = tempDir.resolve("sys_resources").resolve("temp").resolve("themes");
+    customStylesDir = tempDir.resolve("css");
+    Files.createDirectories(themesRoot);
+    Files.createDirectories(defaultThemeRoot);
+    Files.createDirectories(customStylesDir);
+
+    service = new PSThemeService();
+    service.setThemesRootDirectory(themesRoot.toString());
+    service.setThemesRootRelativeUrl("/web_resources/themes");
+    service.setDefaultThemeRootDirectory(defaultThemeRoot.toString());
+    service.setThemesTempRootDirectory(themesTempRoot.toString());
+    service.setThemesTempRootRelativeUrl("/sys_resources/temp/themes");
+    service.setCustomStylesFolderPath(customStylesDir.toString());
+    service.init();
+  }
+
+  private Path createTheme(Path root, String name, String css) throws Exception {
+    Path dir = root.resolve(name);
+    Files.createDirectories(dir.resolve("perc"));
+    Files.writeString(dir.resolve(name + ".css"), css);
+    Files.writeString(dir.resolve("thumb.png"), "png");
+    Files.writeString(dir.resolve("perc").resolve("perc_region.css"), REGION_CSS);
+    return dir;
+  }
+
   @Test
-  public void placeholder() {
-    // stubbed
+  void findAllReturnsThemeSummariesAndIgnoresStrayFiles() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    Files.writeString(themesRoot.resolve("stray.txt"), "not a theme");
+
+    List<PSThemeSummary> themes = service.findAll();
+
+    assertEquals(1, themes.size());
+    PSThemeSummary summary = themes.get(0);
+    assertEquals("MyTheme", summary.getName());
+    assertTrue(summary.getThumbUrl().endsWith("MyTheme/thumb.png"));
+    assertEquals("MyTheme/MyTheme.css", summary.getCssFilePath());
+    assertEquals("MyTheme/perc/perc_region.css", summary.getRegionCssFilePath());
+  }
+
+  @Test
+  void findReturnsSummaryForExistingTheme() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+
+    PSThemeSummary summary = service.find("MyTheme");
+
+    assertEquals("MyTheme", summary.getName());
+    assertEquals("MyTheme/MyTheme.css", summary.getCssFilePath());
+  }
+
+  @Test
+  void loadReturnsThemeNameAndCssContent() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+
+    PSTheme theme = service.load("MyTheme");
+
+    assertEquals("MyTheme", theme.getTheme());
+    assertEquals(THEME_CSS, theme.getCSS());
+  }
+
+  @Test
+  void createCopiesExistingThemeDirectory() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+
+    PSThemeSummary created = service.create("CopyTheme", "MyTheme");
+
+    assertEquals("CopyTheme", created.getName());
+    assertTrue(Files.isDirectory(themesRoot.resolve("CopyTheme")));
+    assertEquals(
+        THEME_CSS, Files.readString(themesRoot.resolve("CopyTheme").resolve("MyTheme.css")));
+    assertTrue(Files.isDirectory(themesRoot.resolve("MyTheme")));
+  }
+
+  @Test
+  void createFromDefaultCopiesDefaultThemeAndSuffixesCollisions() throws Exception {
+    Files.writeString(defaultThemeRoot.resolve("Default.css"), THEME_CSS);
+
+    PSThemeSummary first = service.createFromDefault("Default");
+    PSThemeSummary second = service.createFromDefault("Default");
+
+    assertEquals("Default", first.getName());
+    assertEquals("Default-1", second.getName());
+    assertTrue(Files.isDirectory(themesRoot.resolve("Default")));
+    assertTrue(Files.isDirectory(themesRoot.resolve("Default-1")));
+    assertEquals(
+        THEME_CSS, Files.readString(themesRoot.resolve("Default").resolve("Default.css")));
+    assertEquals(
+        THEME_CSS, Files.readString(themesRoot.resolve("Default-1").resolve("Default.css")));
+  }
+
+  @Test
+  void deleteRemovesThemeDirectoryAndIgnoresMissingTheme() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    createTheme(themesRoot, "CopyTheme", THEME_CSS);
+
+    service.delete("CopyTheme");
+    service.delete("MissingTheme");
+
+    assertFalse(Files.exists(themesRoot.resolve("CopyTheme")));
+    assertTrue(Files.isDirectory(themesRoot.resolve("MyTheme")));
+  }
+
+  @Test
+  void themeRootUrlsAndDirectoriesAreDerivedFromConfiguration() throws Exception {
+    assertEquals("/web_resources/themes/MyTheme", service.getThemeRootUrl("MyTheme"));
+    assertEquals(themesRoot.toString() + "/MyTheme", service.getThemeRootDirectory("MyTheme"));
+  }
+
+  @Test
+  void getRichTextCustomStylesReadsPropertiesSortedByLabel() throws Exception {
+    Files.writeString(
+        customStylesDir.resolve("PercRichTextCustomStyles.properties"),
+        "zeta=Zeta Label\nalpha=Alpha Label\n");
+
+    List<PSRichTextCustomStyle> styles = service.getRichTextCustomStyles();
+
+    assertEquals(2, styles.size());
+    assertEquals("alpha", styles.get(0).getClassName());
+    assertEquals("Alpha Label", styles.get(0).getClassLabel());
+    assertEquals("zeta", styles.get(1).getClassName());
+    assertEquals("Zeta Label", styles.get(1).getClassLabel());
+  }
+
+  @Test
+  void getRichTextCustomStylesReturnsEmptyWhenFileMissing() throws Exception {
+    assertTrue(service.getRichTextCustomStyles().isEmpty());
+  }
+
+  @Test
+  void cachedRegionCssRelativeUrlAndRegionRoundTrip() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+
+    String relativeUrl = service.getCachedRegionCSSRelativeURL("MyTheme");
+
+    assertEquals("pssession/MyTheme/perc/perc_region.css", relativeUrl);
+    Path cached =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    assertTrue(Files.exists(cached));
+    assertEquals(REGION_CSS, Files.readString(cached));
+
+    PSRegionCSS found = service.getRegionCSS("MyTheme", "tpl", "outer", "outer");
+    assertEquals("outer", found.getOuterRegionName());
+    assertEquals("red", found.getProperties().get(0).getValue());
+
+    var updated = new PSRegionCSS("outer", "outer");
+    updated.setProperties(List.of(new PSRegionCSS.Property("color", "blue")));
+    service.saveRegionCSS("MyTheme", "tpl", updated);
+    assertEquals(
+        "blue",
+        service
+            .getRegionCSS("MyTheme", "tpl", "outer", "outer")
+            .getProperties()
+            .get(0)
+            .getValue());
+
+    service.deleteRegionCSS("MyTheme", "tpl", "outer", "outer");
+    assertNull(service.getRegionCSS("MyTheme", "tpl", "outer", "outer").getRegionName());
+  }
+
+  @Test
+  void mergeRegionCssWithoutTemplateServiceCopiesCachedFileToThemeCss() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    service.getCachedRegionCSSRelativeURL("MyTheme");
+    var updated = new PSRegionCSS("outer", "outer");
+    updated.setProperties(List.of(new PSRegionCSS.Property("color", "blue")));
+    service.saveRegionCSS("MyTheme", "tpl", updated);
+
+    service.mergeRegionCSS("MyTheme", "tpl", new PSRegionCssList());
+
+    String themeRegionCss =
+        Files.readString(themesRoot.resolve("MyTheme").resolve("perc").resolve("perc_region.css"));
+    assertNotNull(themeRegionCss);
+    assertTrue(themeRegionCss.contains("blue"));
   }
 }

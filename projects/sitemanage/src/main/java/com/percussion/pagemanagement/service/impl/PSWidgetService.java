@@ -252,6 +252,7 @@ public class PSWidgetService implements IPSWidgetService {
   @Override
   public PSWidgetPackageInfoResult findWidgetPackageInfo(PSWidgetPackageInfoRequest request) {
     var results = new PSWidgetPackageInfoResult();
+    var packageInfos = new ArrayList<PSWidgetPackageInfo>();
 
     for (var widgetName : request.getWidgetNames()) {
       var info = findPackageInfo(widgetName);
@@ -261,9 +262,10 @@ public class PSWidgetService implements IPSWidgetService {
       result.setWidgetName(widgetName);
       result.setProviderUrl(info.getPublisherUrl());
       result.setVersion(info.getPackageVersion());
-      results.getPackageInfoList().add(result);
+      packageInfos.add(result);
     }
 
+    results.setPackageInfoList(packageInfos);
     return results;
   }
 

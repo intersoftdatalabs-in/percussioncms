@@ -14,534 +14,169 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package com.percussion.searchmanagement;
 
-import static com.percussion.test.TestAssertions.*;
-import static java.util.Arrays.asList;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
-import com.percussion.assetmanagement.data.PSAsset;
-import com.percussion.assetmanagement.web.service.PSAssetServiceRestClient;
-import com.percussion.pathmanagement.data.PSDeleteFolderCriteria;
-import com.percussion.pathmanagement.data.PSPathItem;
-import com.percussion.pathmanagement.service.impl.PSPathUtils;
-import com.percussion.pathmanagement.web.service.PSPathServiceRestClient;
+import com.percussion.itemmanagement.service.IPSItemService;
 import com.percussion.searchmanagement.data.PSSearchCriteria;
+import com.percussion.searchmanagement.error.PSSearchServiceException;
+import com.percussion.searchmanagement.service.IPSSearchService;
+import com.percussion.searchmanagement.service.impl.PSSearchRestService;
+import com.percussion.services.system.IPSSystemService;
+import com.percussion.services.useritems.data.PSUserItem;
 import com.percussion.share.data.PSPagedItemList;
-import com.percussion.share.test.PSObjectRestClient.DataRestClientException;
-import com.percussion.share.test.PSRestClient.RestClientException;
-import com.percussion.share.test.PSRestTestCase;
-import com.percussion.share.test.PSTestDataCleaner;
-import com.percussion.ui.service.IPSListViewHelper;
-import java.text.DecimalFormat;
-import java.util.ArrayList;
-import java.util.Collections;
+import com.percussion.share.data.PSPagedItemPropertiesList;
+import com.percussion.share.service.exception.PSParametersValidationException;
+import com.percussion.webservices.PSWebserviceUtils;
+import jakarta.ws.rs.WebApplicationException;
 import java.util.List;
-import org.apache.commons.lang3.StringUtils;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
+import org.apache.lucene.queryparser.classic.ParseException;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
-@Disabled
-public class PSSearchServiceTest extends PSRestTestCase<PSSearchServiceRestClient> {
-  /** The log instance to use for this class, never <code>null</code>. */
-  private static final Logger log = LogManager.getLogger(PSSearchServiceTest.class);
+/**
+ * Adjudication (#9326): replaced the disabled live-CMS REST integration test with hermetic
+ * behavioral coverage of the production {@link PSSearchRestService} search endpoints (empty
+ * criteria short-circuit, backend delegation, MyPages user-item scoping, Lucene parse-error
+ * mapping and NUL-query 400 refusal).
+ */
+class PSSearchServiceTest {
 
-  private static final String ASSET_ROOT = PSPathUtils.ASSETS_FINDER_ROOT.substring(1) + '/';
-
-  private static final DecimalFormat decimalFormat = new DecimalFormat("000");
-
-  private static PSSearchServiceRestClient searchServiceClient;
-
-  private static PSPathServiceRestClient pathServiceRestClient;
-
-  private static List<String> assetNamesCreationOrder;
-
-  private PSSearchCriteria searchCriteria;
-
-  static PSTestDataCleaner<String> assetCleaner =
-      new PSTestDataCleaner<String>() {
-        @Override
-        protected void clean(String id) throws Exception {
-          getAssetClient().delete(id);
-        }
-      };
-
-  static PSTestDataCleaner<String> folderCleaner =
-      new PSTestDataCleaner<String>() {
-        @Override
-        protected void clean(String id) throws Exception {
-          PSDeleteFolderCriteria criteria = new PSDeleteFolderCriteria();
-          criteria.setPath(id);
-          pathServiceRestClient.deleteFolder(criteria);
-        }
-      };
-
-  @Override
-  protected PSSearchServiceRestClient getRestClient(String baseUrl) {
-    return searchServiceClient;
-  }
-
-  @BeforeAll
-  public static void setupSuite() throws Exception {
-    pathServiceRestClient = new PSPathServiceRestClient(baseUrl);
-    setupClient(pathServiceRestClient);
-
-    searchServiceClient = new PSSearchServiceRestClient(baseUrl);
-    setupClient(searchServiceClient);
-
-    String folderName = "folder" + System.currentTimeMillis();
-    PSPathItem folderItem = pathServiceRestClient.addFolder(ASSET_ROOT + folderName);
-    folderCleaner.add(folderItem.getPath());
-
-    log.info("Creating assets");
-    assetNamesCreationOrder = createNumberedAssets(folderItem, 10, true, 2);
-
-    // Wait the server to finish up indexing stuff
-    while (!testDataSuccessfullyAdded()) {
-      log.info("Assets not indexed yet");
-      Thread.sleep(3000);
-    }
-  }
-
-  private static boolean testDataSuccessfullyAdded() {
-    PSSearchCriteria searchCriteria = new PSSearchCriteria();
-    searchCriteria.setQuery("sys_title:asset0??");
-    searchCriteria.setFormatId(9);
-    searchCriteria.setStartIndex(1);
-    searchCriteria.setMaxResults(null);
-    searchCriteria.setSortColumn(IPSListViewHelper.CONTENT_CREATEDDATE_NAME);
-    searchCriteria.setSortOrder("asc");
-
-    PSPagedItemList pathItems = searchServiceClient.search(searchCriteria);
-
-    if (pathItems == null
-        || pathItems.getChildrenInPage() == null
-        || pathItems.getChildrenInPage().size() < 10
-        || pathItems.getChildrenCount() < 10) return false;
-
-    PSPathItem pathItem;
-    for (int i = 0; i < pathItems.getChildrenInPage().size(); i++) {
-      if (i >= assetNamesCreationOrder.size()) return false;
-
-      pathItem = pathItems.getChildrenInPage().get(i);
-
-      if (!StringUtils.equals(assetNamesCreationOrder.get(i), pathItem.getName())) return false;
-    }
-
-    return true;
-  }
+  private IPSSearchService searchService;
+  private IPSItemService itemService;
+  private IPSSystemService systemService;
+  private PSSearchRestService restService;
 
   @BeforeEach
-  public void setup() {
-    searchCriteria = new PSSearchCriteria();
-    searchCriteria.setQuery("sys_title:asset???");
-    searchCriteria.setFormatId(9);
-    searchCriteria.setStartIndex(1);
-    searchCriteria.setMaxResults(10);
+  void setUp() throws Exception {
+    searchService = mock(IPSSearchService.class);
+    itemService = mock(IPSItemService.class);
+    systemService = mock(IPSSystemService.class);
+    restService = new PSSearchRestService(searchService, itemService, systemService);
   }
 
-  @AfterAll
-  public static void tearDown() throws Exception {
-    assetCleaner.clean();
-    folderCleaner.clean();
+  @Test
+  void searchEmptyCriteriaShortCircuitsWithoutBackendCall() throws Exception {
+    var criteria = new PSSearchCriteria();
+    when(searchService.validateSearchCriteria(criteria)).thenReturn(new PSSearchCriteria());
+
+    PSPagedItemList result = restService.search(criteria);
+
+    assertNotNull(result);
+    assertNotNull(result.getChildrenInPage());
+    assertTrue(result.getChildrenInPage().isEmpty());
+    verify(searchService, never()).search(any(PSSearchCriteria.class));
   }
 
-  private static PSAssetServiceRestClient getAssetClient() throws Exception {
-    PSAssetServiceRestClient client = new PSAssetServiceRestClient(baseUrl);
-    setupClient(client);
-    return client;
+  @Test
+  void searchDelegatesValidatedCriteriaToBackend() throws Exception {
+    var criteria = new PSSearchCriteria();
+    criteria.setQuery("hello");
+    var validated = new PSSearchCriteria();
+    validated.setQuery("hello");
+    when(searchService.validateSearchCriteria(criteria)).thenReturn(validated);
+    PSPagedItemList expected = new PSPagedItemList();
+    when(searchService.search(validated)).thenReturn(expected);
+
+    assertSame(expected, restService.search(criteria));
+    verify(searchService).search(validated);
   }
 
-  private static List<String> createNumberedAssets(
-      PSPathItem folderItem, int count, boolean shuffle, int secondsBetweenSaves) throws Exception {
-    List<PSAsset> assets = new ArrayList<PSAsset>();
-    List<String> assetNamesCreationOrder = new ArrayList<String>();
+  @Test
+  void searchForMyPagesScopesSearchToCurrentUserItems() throws Exception {
+    var criteria = new PSSearchCriteria();
+    criteria.setQuery("hello");
+    criteria.setSearchType("MyPages");
+    var validated = new PSSearchCriteria();
+    validated.setQuery("hello");
+    validated.setSearchType("MyPages");
+    when(searchService.validateSearchCriteria(criteria)).thenReturn(validated);
 
-    for (int i = 1; i <= count; i++) {
-      assets.add(createNumberedAsset(folderItem, i));
-    }
+    var itemOne = new PSUserItem();
+    itemOne.setItemId(11);
+    var itemTwo = new PSUserItem();
+    itemTwo.setItemId(22);
+    var expected = new PSPagedItemList();
+    try (MockedStatic<PSWebserviceUtils> webservice = mockStatic(PSWebserviceUtils.class)) {
+      webservice.when(PSWebserviceUtils::getUserName).thenReturn("alex");
+      when(itemService.getUserItems("alex")).thenReturn(List.of(itemOne, itemTwo));
+      when(searchService.search(validated, List.of(11, 22))).thenReturn(expected);
 
-    if (shuffle) Collections.shuffle(assets);
+      assertSame(expected, restService.search(criteria));
 
-    for (PSAsset asset : assets) {
-      PSAsset savedAsset;
-      try {
-        savedAsset = getAssetClient().save(asset);
-        assetNamesCreationOrder.add(savedAsset.getName());
-      } catch (Exception e) {
-        continue;
-      }
-
-      assetCleaner.add(savedAsset.getId());
-
-      if (secondsBetweenSaves > 0) Thread.sleep(1000 * secondsBetweenSaves);
-    }
-
-    return assetNamesCreationOrder;
-  }
-
-  private static PSAsset createNumberedAsset(PSPathItem folderPath, int assetNumber)
-      throws Exception {
-    PSAsset asset = new PSAsset();
-    asset.getFields().put("sys_title", "asset" + decimalFormat.format(assetNumber));
-    asset.setType("percRawHtmlAsset");
-    asset.getFields().put("html", "TestHTML");
-    if (folderPath != null) {
-      asset.setFolderPaths(asList(folderPath.getFolderPath()));
-    }
-    return asset;
-  }
-
-  private static void validateExtendedPathItem(
-      PSPagedItemList pathItems,
-      int itemsCountInPage,
-      Integer totalItemsCount,
-      Integer startIndex) {
-    assertNotNull("pathItems not null", pathItems);
-    assertNotNull("pathItems items not null", pathItems.getChildrenInPage());
-    assertNotNull("pathItems items count not null", pathItems.getChildrenCount());
-
-    assertEquals(
-        "pathItems items count in page", itemsCountInPage, pathItems.getChildrenInPage().size());
-    assertEquals("pathItems children count", totalItemsCount, pathItems.getChildrenCount());
-    assertEquals("pathItems start index", startIndex, pathItems.getStartIndex());
-  }
-
-  private static void validateAssets(PSPagedItemList pathItems, Integer expectedStartIndex) {
-    PSPathItem pathItem;
-    for (int i = 0; i < pathItems.getChildrenInPage().size(); i++) {
-      pathItem = pathItems.getChildrenInPage().get(i);
-
-      assertEquals(
-          "asset name " + i,
-          assetNamesCreationOrder.get(expectedStartIndex - 1 + i),
-          pathItem.getName());
-    }
-  }
-
-  private void validateAssetIndexes(PSPagedItemList pathItems, Integer... expectedStartIndexes) {
-    PSPathItem pathItem;
-
-    for (int i = 0; i < pathItems.getChildrenInPage().size(); i++) {
-      pathItem = pathItems.getChildrenInPage().get(i);
-
-      assertEquals(
-          "asset name " + i,
-          "asset" + decimalFormat.format(expectedStartIndexes[i]),
-          pathItem.getName());
-    }
-  }
-
-  private void validatePathItemIndexes(
-      PSPagedItemList pathItems, int startIndex, String... expectedPathItemNames) {
-    PSPathItem pathItem;
-
-    for (int i = 0; i < pathItems.getChildrenInPage().size(); i++) {
-      pathItem = pathItems.getChildrenInPage().get(i);
-
-      assertEquals(
-          "path item name " + i, expectedPathItemNames[startIndex - 1 + i], pathItem.getName());
+      verify(searchService).search(validated, List.of(11, 22));
     }
   }
 
   @Test
-  public void testNotNullSearch() throws Exception {
-    // create asset html item
-    PSAsset assetHtml = new PSAsset();
-    String assetTitle = "testAssetHtmlSearch" + System.currentTimeMillis();
-    assetHtml.getFields().put("sys_title", assetTitle);
-    assetHtml.setType("percRawHtmlAsset");
-    assetHtml.getFields().put("html", "TestHTML");
-    assetHtml.setFolderPaths(asList("//Folders"));
-    assetHtml = getAssetClient().save(assetHtml);
+  void searchTranslatesLuceneParseExceptionCauseToParametersValidation() throws Exception {
+    var criteria = new PSSearchCriteria();
+    criteria.setQuery("(*bad");
+    var validated = new PSSearchCriteria();
+    validated.setQuery("(*bad");
+    when(searchService.validateSearchCriteria(criteria)).thenReturn(validated);
+    when(searchService.search(validated))
+        .thenThrow(new PSSearchServiceException("invalid query", new ParseException("bad query")));
 
-    // delete the created asset
-    assetCleaner.add(assetHtml.getId());
+    WebApplicationException exception =
+        assertThrows(WebApplicationException.class, () -> restService.search(criteria));
 
-    // call the service
-    PSSearchCriteria searchCriteria = new PSSearchCriteria();
-    searchCriteria.setQuery(assetTitle);
-    searchCriteria.setStartIndex(1);
-    searchCriteria.setFormatId(9);
-    PSPagedItemList extendedPathItems = searchServiceClient.search(searchCriteria);
-    assertNotNull(extendedPathItems);
-    List<PSPathItem> queryResults = extendedPathItems.getChildrenInPage();
-    assertNotNull(queryResults);
-    log.info("FTS result: " + queryResults.toString());
+    assertInstanceOf(PSParametersValidationException.class, exception.getCause());
   }
 
   @Test
-  public void testNoResultFound() throws Exception {
-    PSSearchCriteria searchCriteria = new PSSearchCriteria();
-    searchCriteria.setQuery("sys_contentcreatedby:administrator");
-    searchCriteria.setFormatId(9);
-    searchCriteria.setStartIndex(1);
-    List<PSPathItem> queryResults = searchServiceClient.search(searchCriteria).getChildrenInPage();
-    assertTrue(queryResults.size() == 0);
+  void searchPropagatesNonParseServiceException() throws Exception {
+    var criteria = new PSSearchCriteria();
+    criteria.setQuery("hello");
+    var validated = new PSSearchCriteria();
+    validated.setQuery("hello");
+    when(searchService.validateSearchCriteria(criteria)).thenReturn(validated);
+    when(searchService.search(validated)).thenThrow(new PSSearchServiceException("backend down"));
+
+    PSSearchServiceException exception =
+        assertThrows(PSSearchServiceException.class, () -> restService.search(criteria));
+
+    assertEquals("backend down", exception.getMessage());
   }
 
   @Test
-  public void testInvalidQuery() throws Exception {
-    try {
-      PSSearchCriteria searchCriteria = new PSSearchCriteria();
-      searchCriteria.setQuery("*{}");
-      searchCriteria.setFormatId(9);
-      searchServiceClient.search(searchCriteria);
+  void searchRefusesNulQueryWithBadRequest() throws Exception {
+    var criteria = new PSSearchCriteria();
+    criteria.setQuery("abc\0def");
 
-      fail("Should have thrown an exception");
-    } catch (RestClientException e) {
-      log.info("Exception thrown because of an invalid Lucene query " + e);
-    }
+    WebApplicationException exception =
+        assertThrows(WebApplicationException.class, () -> restService.search(criteria));
+
+    assertEquals(400, exception.getResponse().getStatus());
   }
 
   @Test
-  public void testPaging_StartIndex_IsInvalid() throws Exception {
-    // startIndex < 1
-    searchCriteria.setStartIndex(-1);
-    searchCriteria.setMaxResults(5);
+  void extendedSearchDelegatesValidatedCriteriaToBackend() throws Exception {
+    var criteria = new PSSearchCriteria();
+    criteria.setQuery("hello");
+    var validated = new PSSearchCriteria();
+    validated.setQuery("hello");
+    when(searchService.validateSearchCriteria(criteria)).thenReturn(validated);
+    var expected = new PSPagedItemPropertiesList();
+    when(searchService.getExtendedSearchResults(validated)).thenReturn(expected);
 
-    try {
-      searchServiceClient.search(searchCriteria);
-      fail("Should have thrown an exception");
-    } catch (DataRestClientException e) {
-      assertEquals("error code", 500, e.getStatus());
-      // FIXME the response body should have the exception below
-      //            assertTrue("error details",
-      // e.getResponseBody().contains("java.lang.IllegalArgumentException"));
-    }
-
-    // startIndex == 0
-    searchCriteria.setStartIndex(0);
-
-    try {
-      searchServiceClient.search(searchCriteria);
-      fail("Should have thrown an exception");
-    } catch (DataRestClientException e) {
-      assertEquals("error code", 500, e.getStatus());
-      // FIXME the response body should have the exception below
-      //            assertTrue("error details",
-      // e.getResponseBody().contains("java.lang.IllegalArgumentException"));
-    }
-  }
-
-  @Test
-  public void testPaging_MaxResults_IsInvalid() throws Exception {
-    searchCriteria.setStartIndex(1);
-    searchCriteria.setMaxResults(-1);
-
-    try {
-      searchServiceClient.search(searchCriteria);
-      fail("Should have thrown an exception");
-    } catch (DataRestClientException e) {
-      assertEquals("error code", 500, e.getStatus());
-      // FIXME the response body should have the exception below
-      //            assertTrue("error details",
-      // e.getResponseBody().contains("java.lang.IllegalArgumentException"));
-    }
-  }
-
-  @Test
-  public void testPaging_MaxResults_NotSpecified() throws Exception {
-    searchCriteria.setStartIndex(3);
-    searchCriteria.setMaxResults(null);
-
-    PSPagedItemList pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 8, 10, 3);
-    validateAssets(pathItems, 3);
-  }
-
-  @Test
-  public void testPaging_StartIndex_GreaterThanItemsCount() throws Exception {
-    int expectedStartIndex = 6;
-
-    searchCriteria.setStartIndex(11);
-    searchCriteria.setMaxResults(5);
-
-    PSPagedItemList pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 5, 10, expectedStartIndex);
-    validateAssets(pathItems, expectedStartIndex);
-  }
-
-  @Test
-  public void testPaging_StartIndex_GetLastItem() throws Exception {
-    int expectedStartIndex = 10;
-
-    searchCriteria.setStartIndex(10);
-    searchCriteria.setMaxResults(1);
-
-    PSPagedItemList pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 1, 10, expectedStartIndex);
-    validateAssets(pathItems, expectedStartIndex);
-  }
-
-  @Test
-  public void testPaging_StartIndex_GetFromBeginning() throws Exception {
-    int expectedStartIndex = 1;
-
-    searchCriteria.setStartIndex(1);
-    searchCriteria.setMaxResults(10);
-
-    PSPagedItemList pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 10, 10, expectedStartIndex);
-    validateAssets(pathItems, expectedStartIndex);
-  }
-
-  @Test
-  public void testPaging_MaxResults_EqualsToOne() throws Exception {
-    searchCriteria.setStartIndex(1);
-    searchCriteria.setMaxResults(1);
-    PSPagedItemList pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 1, 10, 1);
-    validateAssets(pathItems, 1);
-
-    searchCriteria.setStartIndex(2);
-    searchCriteria.setMaxResults(1);
-    pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 1, 10, 2);
-    validateAssets(pathItems, 2);
-
-    searchCriteria.setStartIndex(3);
-    searchCriteria.setMaxResults(1);
-    pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 1, 10, 3);
-    validateAssets(pathItems, 3);
-
-    searchCriteria.setStartIndex(8);
-    searchCriteria.setMaxResults(1);
-    pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 1, 10, 8);
-    validateAssets(pathItems, 8);
-
-    searchCriteria.setStartIndex(9);
-    searchCriteria.setMaxResults(1);
-    pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 1, 10, 9);
-    validateAssets(pathItems, 9);
-
-    searchCriteria.setStartIndex(10);
-    searchCriteria.setMaxResults(1);
-    pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 1, 10, 10);
-    validateAssets(pathItems, 10);
-  }
-
-  @Test
-  public void testPaging_MaxResults_GreaterThanItemsCount() throws Exception {
-    searchCriteria.setStartIndex(3);
-    searchCriteria.setMaxResults(10);
-
-    PSPagedItemList pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 8, 10, 3);
-    validateAssets(pathItems, 3);
-  }
-
-  @Test
-  public void testSorting_SortColumn_IsNull() throws Exception {
-    searchCriteria.setStartIndex(3);
-    searchCriteria.setMaxResults(10);
-    searchCriteria.setSortColumn(null);
-    searchCriteria.setSortOrder("asc");
-
-    PSPagedItemList pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 8, 10, 3);
-    validateAssets(pathItems, 3);
-  }
-
-  @Test
-  public void testSorting_SortOrder_IsNull() throws Exception {
-    searchCriteria.setStartIndex(3);
-    searchCriteria.setMaxResults(10);
-    searchCriteria.setSortColumn(IPSListViewHelper.TITLE_NAME);
-    searchCriteria.setSortOrder(null);
-
-    PSPagedItemList pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 8, 10, 3);
-    validateAssets(pathItems, 3);
-  }
-
-  @Test
-  public void testSorting_SortColumn_And_SortOrder_AreBoth_Null() throws Exception {
-    searchCriteria.setStartIndex(3);
-    searchCriteria.setMaxResults(10);
-    searchCriteria.setSortColumn(null);
-    searchCriteria.setSortOrder(null);
-
-    PSPagedItemList pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 8, 10, 3);
-    validateAssets(pathItems, 3);
-  }
-
-  @Test
-  public void testSorting_SortBy_Name() throws Exception {
-    searchCriteria.setStartIndex(1);
-    searchCriteria.setMaxResults(null);
-    searchCriteria.setSortColumn(IPSListViewHelper.TITLE_NAME);
-    searchCriteria.setSortOrder("asc");
-
-    PSPagedItemList pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 10, 10, 1);
-    validateAssetIndexes(pathItems, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
-
-    searchCriteria.setStartIndex(1);
-    searchCriteria.setMaxResults(null);
-    searchCriteria.setSortColumn(IPSListViewHelper.TITLE_NAME);
-    searchCriteria.setSortOrder("desc");
-
-    pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 10, 10, 1);
-    validateAssetIndexes(pathItems, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1);
-  }
-
-  @Test
-  public void testSorting_SortBy_CreatedDate() throws Exception {
-    searchCriteria.setStartIndex(1);
-    searchCriteria.setMaxResults(null);
-    searchCriteria.setSortColumn(IPSListViewHelper.CONTENT_CREATEDDATE_NAME);
-    searchCriteria.setSortOrder("asc");
-
-    PSPagedItemList pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 10, 10, 1);
-    validatePathItemIndexes(pathItems, 1, assetNamesCreationOrder.toArray(new String[0]));
-
-    searchCriteria.setStartIndex(1);
-    searchCriteria.setMaxResults(null);
-    searchCriteria.setSortColumn(IPSListViewHelper.CONTENT_CREATEDDATE_NAME);
-    searchCriteria.setSortOrder("desc");
-
-    List<String> reversedAssetNamesCreationOrder = new ArrayList<String>(assetNamesCreationOrder);
-    Collections.reverse(reversedAssetNamesCreationOrder);
-
-    pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 10, 10, 1);
-    validatePathItemIndexes(pathItems, 1, reversedAssetNamesCreationOrder.toArray(new String[0]));
-  }
-
-  @Test
-  public void testSorting_Plus_Paging() throws Exception {
-    searchCriteria.setStartIndex(3);
-    searchCriteria.setMaxResults(10);
-    searchCriteria.setSortColumn(IPSListViewHelper.CONTENT_CREATEDDATE_NAME);
-    searchCriteria.setSortOrder("asc");
-
-    PSPagedItemList pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 8, 10, 3);
-    validatePathItemIndexes(pathItems, 3, assetNamesCreationOrder.toArray(new String[0]));
-
-    searchCriteria.setStartIndex(3);
-    searchCriteria.setMaxResults(10);
-    searchCriteria.setSortColumn(IPSListViewHelper.CONTENT_CREATEDDATE_NAME);
-    searchCriteria.setSortOrder("desc");
-
-    List<String> reversedAssetNamesCreationOrder = new ArrayList<String>(assetNamesCreationOrder);
-    Collections.reverse(reversedAssetNamesCreationOrder);
-
-    pathItems = searchServiceClient.search(searchCriteria);
-    validateExtendedPathItem(pathItems, 8, 10, 3);
-    validatePathItemIndexes(pathItems, 3, reversedAssetNamesCreationOrder.toArray(new String[0]));
+    assertSame(expected, restService.extendedSearch(criteria));
+    verify(searchService).getExtendedSearchResults(validated);
+    verify(searchService, never()).search(any(PSSearchCriteria.class), anyList());
   }
 }
