@@ -63,7 +63,10 @@ import org.xml.sax.InputSource;
  * message placeholders ({@code {0}}) preserved exactly, with embedded executable/identity
  * literals ({@code OpenID Connect}, {@code SAML 2.0}, {@code OIDC}, {@code IdP}, {@code SP},
  * {@code SSO}, {@code CMS}, {@code JIT}, {@code SLO}, {@code Admin}, {@code break-glass},
- * {@code URL}/{@code URLs}, {@code https}, {@code http}, {@code localhost}) kept byte-identical
+ * {@code URL}/{@code URLs}, {@code https}, {@code http}, {@code localhost}, and the OIDC
+ * {@code prompt} protocol tokens {@code none}/{@code login}/{@code consent}/{@code
+ * select_account} from #9318 — client and server accept only those literal tokens, so
+ * following localized guidance must yield values that pass validation) kept byte-identical
  * in every locale, with reviewed product-sense pins holding, and with the shipped segments
  * agreeing with the checked-in {@code scripts/cache/i18n_translate.json} entry (cache key
  * {@code sha256(target + "\0" + source)}, same as {@code i18n_translate.cache_key}).
@@ -94,11 +97,19 @@ public class PSAdminSsoMessagesTmxParityTest {
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");
 
-  /** Technical/product literals that must survive translation verbatim. */
+  /**
+   * Technical/product literals that must survive translation verbatim. The OIDC {@code prompt}
+   * protocol tokens ({@code none} appears twice in the #9318 guidance string; {@code login},
+   * {@code consent}, {@code select_account} once each) are executable literals: the WebUI and
+   * {@code SsoIdpConfigAdaptor.cleanPrompt} accept only those exact tokens, so a locale that
+   * translates them (e.g. es "ninguno, inicio de sesión, consentimiento") makes its own guidance
+   * fail validation.
+   */
   private static final List<String> EMBEDDED_LITERALS =
       List.of(
           "OpenID Connect", "break-glass", "localhost", "SAML 2.0", "SLO", "OIDC", "Admin",
-          "https", "http", "URL", "CMS", "JIT", "IdP", "SP", "SSO");
+          "https", "http", "URL", "CMS", "JIT", "IdP", "SP", "SSO", "none", "login", "consent",
+          "select_account");
 
   /**
    * Reviewed product-sense pins (source en-us -> locale -> expected segment) for the #9013 SSO
