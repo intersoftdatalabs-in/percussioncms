@@ -2547,7 +2547,7 @@ All fields inside `ViewExecuteRequest` are optional:
 |-------|---------|
 | `folderPath` | Scope results to a folder path; recurse defaults on when set |
 | `startIndex` | 1-based page start (must be ≥ 1) |
-| `maxResults` | Page size (must be ≥ 1); omitted uses the view design max or a product default |
+| `maxResults` | Page size (must be ≥ 1); omitted uses the view design max — including `-1` (unlimited), which runs uncapped — or the 25-row product default when the design max is unset (`0`) |
 | `sortColumn` | `sys_title` / `title` / `name`, `type`, or `folderPath` |
 | `sortOrder` | `asc` or `desc` |
 
@@ -4309,7 +4309,9 @@ without the SPA.
 Execute POST body is the JAXB envelope `{ "SearchExecuteRequest": { … } }` (flat
 `startIndex` / `folderPath` is also accepted). Optional fields: `folderPath`,
 `startIndex` (≥ 1), `maxResults` (≥ 1), `sortColumn`, `sortOrder` (`asc` /
-`desc`). `folderPath` may be repository form (`//Sites/...`) or Explorer form
+`desc`). When `maxResults` is omitted, execute uses the design max: a positive
+cap, `-1` (unlimited) runs uncapped, and an unset `0` max uses the 25-row
+product default. `folderPath` may be repository form (`//Sites/...`) or Explorer form
 (`/Sites/...`). Explorer **root** (`/` or `//`) is ignored so **All** /
 `View_All` runs unscoped instead of failing `getIdByPath`. A successful execute
 returns a paged `SearchExecuteResult` (`children[]`, `totalCount`,

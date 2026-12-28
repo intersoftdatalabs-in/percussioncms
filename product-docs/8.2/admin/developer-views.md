@@ -224,6 +224,8 @@ surface coverage lives in
   and omitted / `0` on PUT keeps the stored category.
 - **Max results** accepts `-1` (unlimited) or a positive integer; an explicit
   out-of-range value is **400** and omitted / `0` on PUT keeps the stored value.
+  On execute without `maxResults`, a stored `-1` runs uncapped, a positive max
+  bounds the results, and an unset `0` max uses the 25-row product default.
 - **Use external search** is disabled for custom URL views (they always run
   internally); `useExternalSearch=false` selects the internal engine unless the
   same `PUT` sends an explicit `searchEngineType`.

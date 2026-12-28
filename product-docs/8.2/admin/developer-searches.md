@@ -169,7 +169,9 @@ surface coverage lives in
   criteria; packaged/system searches stay read-only.
 - **Parent category** accepts only `1`–`4`; **Max results** accepts `-1`
   (unlimited) or a positive integer; an explicit out-of-range value is **400**
-  and omitted / `0` on `PUT` keeps the stored value.
+  and omitted / `0` on `PUT` keeps the stored value. On execute without
+  `maxResults`, a stored `-1` runs uncapped, a positive max bounds the results,
+  and an unset `0` max uses the 25-row product default.
 - **Use external search** is disabled for custom URL searches (they always run
   internally); `useExternalSearch=false` selects the internal engine unless the
   same `PUT` sends an explicit `searchEngineType`.
