@@ -143,7 +143,17 @@ switching tabs never loses an unsaved edit):
   the page's head content (`Page.code.head`), so it saves with the page
   only — the template is untouched. CSS carrying script-breakout
   constructs is refused with an explanation before anything is saved.
-  Clearing the CSS and saving removes the override block.
+  Clearing the CSS and saving removes the override block. The live
+  preview sketch and the host target list stay in sync for regions and
+  widgets: clicking or hovering a region or widget inside the preview
+  sketch highlights the matching host target row, and selecting or
+  hovering a host target posts origin-checked `host/select` /
+  `host/hover` messages to the preview iframe (the same same-origin
+  sender bridge the assembled preview uses — click and hover in the
+  sketch post `canvas/select` / `canvas/hover` back to the host, and
+  invalid, cross-origin, or unknown targets are ignored). Selection and
+  hover are viewing aids only — they never change the CSS override,
+  dirty state, or saved page.
 
 ### Non-page items: slots without page-only controls
 

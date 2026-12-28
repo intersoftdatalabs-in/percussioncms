@@ -27,6 +27,10 @@ import { SHARED_ASSET_DRAG_MIME } from "../../../main/ts/contentBrowser/sharedAs
 import { PAGE_REGION_WIDGET_DRAG_MIME } from "../../../main/ts/assembly/pageLayoutOverrides";
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
 import type { ContentTypeFieldSummary } from "../../../main/ts/api/developer/types";
+import {
+  createCanvasMessage,
+  normalizeOrigin,
+} from "../../../main/ts/visualCanvas";
 
 const pageFields: ItemEditorFields = {
   contentId: "42",
@@ -428,6 +432,121 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
     // Pre-existing head content survives the write.
     expect(styleUpdate.head).toContain('name="generator"');
     expect(saveButton.disabled).toBe(true);
+  });
+
+  it("syncs Style-mode region/widget selection and hover between the preview iframe and host target rows (#9406)", async () => {
+    renderHost("?contentId=42&templateId=7", baseProps());
+    await awaitTitleField();
+    fireEvent.click(screen.getByTestId("assembly-mode-tab-style"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-style-css")).toBeTruthy();
+    });
+
+    // Page regions carry their widgets into the style preview sketch so
+    // preview clicks/hovers can target widgets and the host lists them.
+    const frame = screen.getByTestId(
+      "assembly-style-preview-iframe",
+    ) as HTMLIFrameElement;
+    const srcdoc = frame.getAttribute("srcdoc") ?? "";
+    expect(srcdoc).toContain('data-region-id="Main"');
+    expect(srcdoc).toContain('data-widget-id="w2"');
+    expect(srcdoc).toContain('data-widget-id="w3"');
+    expect(screen.getByTestId("assembly-style-target-region-Main")).toBeTruthy();
+    expect(
+      screen.getByTestId("assembly-style-target-widget-Main-w2"),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId("assembly-style-target-widget-Header-w1"),
+    ).toBeTruthy();
+
+    const dispatchCanvas = (message: unknown, origin = window.location.origin) => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: message,
+          origin,
+          source: frame.contentWindow as MessageEventSource,
+        }),
+      );
+    };
+
+    // Preview click/hover messages update the host Style-mode state.
+    dispatchCanvas(
+      createCanvasMessage("canvas/select", {
+        target: { kind: "region", regionId: "Main" },
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-style-target-region-Main")
+          .getAttribute("data-selected"),
+      ).toBe("true");
+    });
+    dispatchCanvas(
+      createCanvasMessage("canvas/select", {
+        target: { kind: "widget", regionId: "Main", widgetId: "w2" },
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-style-target-widget-Main-w2")
+          .getAttribute("data-selected"),
+      ).toBe("true");
+    });
+    dispatchCanvas(
+      createCanvasMessage("canvas/hover", {
+        target: { kind: "widget", regionId: "Main", widgetId: "w3" },
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-style-target-widget-Main-w3")
+          .getAttribute("data-hovered"),
+      ).toBe("true");
+    });
+    dispatchCanvas(createCanvasMessage("canvas/hover", { target: null }));
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-style-target-widget-Main-w3")
+          .getAttribute("data-hovered"),
+      ).toBeNull();
+    });
+
+    // Host selection/hover posts origin-safe host/select + host/hover to the iframe.
+    const postMessage = vi.spyOn(frame.contentWindow!, "postMessage");
+    fireEvent.load(frame);
+    await waitFor(() => {
+      expect(postMessage).toHaveBeenCalled();
+    });
+    postMessage.mockClear();
+    fireEvent.click(
+      screen.getByTestId("assembly-style-target-region-select-Header"),
+    );
+    await waitFor(() => {
+      const calls = postMessage.mock.calls as Array<
+        [Record<string, unknown>, string]
+      >;
+      expect(
+        calls.some(
+          ([message]) =>
+            message.type === "host/select" &&
+            (message.payload as { target?: { kind?: string; regionId?: string } })
+              .target?.kind === "region" &&
+            (message.payload as { target?: { regionId?: string } }).target
+              ?.regionId === "Header",
+        ),
+      ).toBe(true);
+    });
+    const origin = normalizeOrigin(window.location.origin);
+    expect(origin).toBeTruthy();
+    for (const [, targetOrigin] of postMessage.mock.calls as Array<
+      [Record<string, unknown>, string]
+    >) {
+      expect(targetOrigin).toBe(origin);
+    }
   });
 
   it("refuses sanitizer-blocked CSS before saving", async () => {
