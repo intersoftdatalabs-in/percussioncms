@@ -10,16 +10,18 @@ tags: [admin, developer, searches]
 # Developer Searches
 
 **Developer → Searches** lists Content Explorer search definitions (Workbench
-**Search** editor: unique name, label, type, and display format). Admins can
-**create** a standard search and **delete** a user search from this chrome.
+**Search** editor: unique name, label, type, display format, parent category,
+max results, case sensitivity, user-customizable flag, and external search).
+Admins can **create** a standard search and **delete** a user search from this
+chrome.
 
 When editing an existing search, the detail view uses a Workbench-style
 multi-tab editor with a sticky header, sticky **Edit / Save / Cancel** toolbar
 with an interactive lock-status icon (hover for lock user and time, click for a
 toast with lock user, lock time, and last-save timestamp), and two tabs:
 
-- **General** — Search metadata, properties, field criteria (or custom URL),
-  and design gaps.
+- **General** — Search metadata, execution and placement settings, properties,
+  field criteria (or custom URL), and design gaps.
 - **Security** — Object ACL permissions for the search.
 The **name** is required, must be unique across searches and views
 (case-insensitive), and must not contain spaces, wildcards (`*` / `%`), or
@@ -57,6 +59,29 @@ text control removes that property; leaving it untouched keeps the stored
 value. The REST payload carries the same names (`searchEngineType`,
 `useExternalSearch`, `searchMode`, `fullTextQuery`, `queryType`,
 `expansionLevel`, `bodyFilter`, `folderPath`, `includeSubFolders`).
+
+## Execution and placement settings
+
+The General tab (and create step 2) also exposes the search execution and
+placement fields that `GET` already returns, lock-gated with the rest of the
+editor:
+
+| Control | REST field | Notes |
+|---------|------------|-------|
+| **Parent category** | `parentCategory` | Content Explorer saved-search placement: `1` My Content (default), `2` Community Content, `3` All Content, `4` Other Content. |
+| **Max results** | `maximumResultSize` | Positive integer bounds results. `-1` means unlimited. `0` / omitted keeps the stored value; values below `-1` are **400**. |
+| **Case sensitive** | `caseSensitive` | Enables case-sensitive matching for the search. |
+| **User customizable search properties** | `userCustomizable` | Allows end users to customize the search fields in the search UI. |
+| **Use external search** | `useExternalSearch` | Runs on the external full-text engine (stays in sync with **Search engine** = `external`). Custom URL searches always run internally, so the checkbox is disabled for **Custom**. |
+
+When **Edit** is clicked the controls unlock; **Save** persists only the values
+that changed (a new search sends every value), and **Cancel** restores the
+stored values without calling the server. An invalid **Max results** value
+blocks **Save** and shows the validation message inline. On the wire, omitted
+booleans leave the stored flags unchanged, so partial updates (for example a
+label-only `PUT`) preserve all five fields. Copy search carries the source's
+parent category, max results, case sensitivity, user-customizable flag, and
+engine type to the copy.
 
 ## Product path — create, delete, field criteria, custom URL
 
@@ -142,6 +167,12 @@ surface coverage lives in
   executed from this chrome.
 - FTS and folder-scope options are edited under the same design lock as field
   criteria; packaged/system searches stay read-only.
+- **Parent category** accepts only `1`–`4`; **Max results** accepts `-1`
+  (unlimited) or a positive integer; an explicit out-of-range value is **400**
+  and omitted / `0` on `PUT` keeps the stored value.
+- **Use external search** is disabled for custom URL searches (they always run
+  internally); `useExternalSearch=false` selects the internal engine unless the
+  same `PUT` sends an explicit `searchEngineType`.
 
 ## REST
 
@@ -152,7 +183,7 @@ The chrome calls:
 | List | `GET /services/searches` (views omitted) |
 | Load | `GET /services/searches/{idOrName}` |
 | Create | `POST /services/searches` (`name` required; unique, no spaces; optional `fields` criteria rows are stored and echoed, same shape as PUT; CustomSearch also sends `url` and `customSearch`) |
-| Save | `PUT /services/searches/{idOrName}` (label, description, type, display format, custom `url`; `fields` replaces criteria when present; FTS/folder-scope options: `searchEngineType`, `useExternalSearch`, `searchMode`, `fullTextQuery`, `queryType`, `expansionLevel`, `bodyFilter`, `folderPath`, `includeSubFolders`) |
+| Save | `PUT /services/searches/{idOrName}` (label, description, type, display format, `parentCategory` 1–4, `maximumResultSize` -1/positive, `caseSensitive`, `userCustomizable`, custom `url`; `fields` replaces criteria when present; FTS/folder-scope options: `searchEngineType`, `useExternalSearch`, `searchMode`, `fullTextQuery`, `queryType`, `expansionLevel`, `bodyFilter`, `folderPath`, `includeSubFolders`) |
 | Rename | `POST /services/searches/{idOrName}/rename` (new `name` only; packaged/system is `403`; duplicate is `409`) |
 | Copy | `POST /services/searches/{idOrName}/copy` (Jackson root `SearchCopy` with the new `name`; `200` with copied search, `400` invalid name or view source, `403` non-Admin, `404` missing source, `409` duplicate) |
 | Delete | `DELETE /services/searches/{idOrName}` (`204` on success) |

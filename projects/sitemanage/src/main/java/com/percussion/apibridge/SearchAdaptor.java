@@ -84,6 +84,22 @@ public class SearchAdaptor implements ISearchAdaptor {
   /** Product default page size when design max is unset/unlimited and client omits maxResults. */
   static final int DEFAULT_PAGE_SIZE = 25;
 
+  /**
+   * DCE {@code sys_category} / {@code PSSearch.ParentCategory} range (UI-06 / §8.6): 1 My Content,
+   * 2 Community Content, 3 All Content, 4 Other Content.
+   */
+  static final int MIN_PARENT_CATEGORY = 1;
+
+  static final int MAX_PARENT_CATEGORY = 4;
+
+  static final String PARENT_CATEGORY_INVALID = "parentCategory must be between 1 and 4";
+
+  /** {@code PSSearch.UNLIMITED_MAX}: maximumResultSize of -1 means unlimited results. */
+  static final int UNLIMITED_MAXIMUM_RESULT_SIZE = PSSearch.UNLIMITED_MAX;
+
+  static final String MAXIMUM_RESULT_SIZE_INVALID =
+      "maximumResultSize must be -1 (unlimited) or a positive number";
+
   /** Catalog-level capability notes. Attached on detail only (REST-GAPS-02 list dedup). */
   static final List<DesignGap> DESIGN_GAPS =
       List.of(
@@ -188,6 +204,7 @@ public class SearchAdaptor implements ISearchAdaptor {
     String name = requireValidName(body.getName());
     assertNameUnique(name);
     String type = resolveSearchType(body.getType(), true);
+    requireValidWriteSettings(body);
     String session = currentSession();
     String user = currentUser();
     try {
@@ -232,6 +249,7 @@ public class SearchAdaptor implements ISearchAdaptor {
       return null;
     }
     rejectViewWrite(existing);
+    requireValidWriteSettings(body);
     IPSGuid id = existing.getGUID();
     if (id == null) {
       return null;
@@ -374,8 +392,9 @@ public class SearchAdaptor implements ISearchAdaptor {
   }
 
   /**
-   * Copy execution/listing settings that {@link #applyWritableFields} does not mutate:
-   * case-sensitive matching, maximum result size, parent category, and user-customizable flag.
+   * Copy execution/listing settings: case-sensitive matching, maximum result size, parent
+   * category, and user-customizable flag. Applied after {@link #applyWritableFields} so a copy
+   * always mirrors the source even when a client did not resend these fields.
    */
   static void applyCopiedSearchSettings(PSSearch source, PSSearch target) {
     if (source == null || target == null) {
@@ -1088,9 +1107,13 @@ public class SearchAdaptor implements ISearchAdaptor {
   }
 
   /**
-   * Apply GET-exposed writable fields: label, description, type, displayFormatId, and field
-   * criteria when {@code body.fields} is non-null. Custom URL is persisted when type is custom;
-   * execute is never invoked from write.
+   * Apply GET-exposed writable fields: label, description, type, displayFormatId, parentCategory,
+   * maximumResultSize, caseSensitive, userCustomizable, and field criteria when {@code
+   * body.fields} is non-null. Custom URL is persisted when type is custom; execute is never
+   * invoked from write.
+   *
+   * <p>Partial-update semantics: {@code parentCategory} / {@code maximumResultSize} of {@code 0}
+   * and boolean flags not supplied in the body leave the stored values unchanged.
    */
   static void applyWritableFields(PSSearch domain, SearchDef body) {
     if (domain == null || body == null) {
@@ -1121,6 +1144,8 @@ public class SearchAdaptor implements ISearchAdaptor {
     if (isPackagedSearch(domain.getName()) && hasSearchOptions(body)) {
       throw new WebApplicationException("Packaged/system searches cannot be option-edited", 409);
     }
+    applyParentCategory(domain, body);
+    applyExecutionSettings(domain, body);
     applySearchOptions(domain, body);
     if (body.getFields() != null) {
       if (isPackagedSearch(domain.getName())) {
@@ -1128,6 +1153,82 @@ public class SearchAdaptor implements ISearchAdaptor {
             "Packaged/system searches cannot be field-edited", 409);
       }
       applyFields(domain, body.getFields());
+    }
+  }
+
+  /** Validate every new setting before any design read/write starts (400 on bad input). */
+  static void requireValidWriteSettings(SearchDef body) {
+    requireValidParentCategory(body);
+    requireValidMaximumResultSize(body);
+  }
+
+  /**
+   * Reject a non-zero {@code parentCategory} outside 1–4 rather than letting {@link
+   * PSSearch#setParentCategory(int)} silently coerce it. Omitted ({@code 0}) leaves the stored or
+   * default category unchanged.
+   */
+  static void requireValidParentCategory(SearchDef body) {
+    if (body == null) {
+      return;
+    }
+    int requested = body.getParentCategory();
+    if (requested == 0) {
+      return;
+    }
+    if (requested < MIN_PARENT_CATEGORY || requested > MAX_PARENT_CATEGORY) {
+      throw new IllegalArgumentException(PARENT_CATEGORY_INVALID);
+    }
+  }
+
+  /** Apply Content Explorer placement when explicitly supplied (0 = omitted). */
+  static void applyParentCategory(PSSearch domain, SearchDef body) {
+    if (domain == null || body == null) {
+      return;
+    }
+    requireValidParentCategory(body);
+    int requested = body.getParentCategory();
+    if (requested != 0) {
+      domain.setParentCategory(requested);
+    }
+  }
+
+  /**
+   * Reject a {@code maximumResultSize} below {@code -1} (legacy unlimited sentinel). Omitted
+   * ({@code 0}) leaves the stored maximum unchanged; {@code -1} means unlimited and a positive
+   * value bounds the result set.
+   */
+  static void requireValidMaximumResultSize(SearchDef body) {
+    if (body == null) {
+      return;
+    }
+    int requested = body.getMaximumResultSize();
+    if (requested == 0 || requested == UNLIMITED_MAXIMUM_RESULT_SIZE) {
+      return;
+    }
+    if (requested < UNLIMITED_MAXIMUM_RESULT_SIZE) {
+      throw new IllegalArgumentException(MAXIMUM_RESULT_SIZE_INVALID);
+    }
+  }
+
+  /**
+   * Apply execution/placement settings that {@code GET} already exposes: maximum result size,
+   * case sensitivity, user-customizable flag. Omitted values (0 / absent boolean flags) leave the
+   * stored values unchanged.
+   */
+  static void applyExecutionSettings(PSSearch domain, SearchDef body) {
+    if (domain == null || body == null) {
+      return;
+    }
+    requireValidMaximumResultSize(body);
+    int requestedMax = body.getMaximumResultSize();
+    if (requestedMax != 0) {
+      domain.setMaximumNumber(requestedMax);
+    }
+    if (body.hasCaseSensitive()) {
+      domain.setCaseSensitive(body.isCaseSensitive());
+    }
+    if (body.hasUserCustomizable()) {
+      domain.setUserCustomizable(body.isUserCustomizable());
     }
   }
 
@@ -1139,13 +1240,17 @@ public class SearchAdaptor implements ISearchAdaptor {
 
   /**
    * Apply FTS and folder-scope options. A {@code null} value leaves the stored property unchanged;
-   * a blank string clears it. {@code useExternalSearch=true} without an explicit engine type writes
-   * {@code external}.
+   * a blank string clears it. When {@code searchEngineType} is omitted, an explicit {@code
+   * useExternalSearch} writes {@code external} (true) or {@code internal} (false); an omitted
+   * flag leaves the stored engine type unchanged.
    */
   static void applySearchOptions(PSSearch domain, SearchDef body) {
     String engine = body.getSearchEngineType();
-    if (engine == null && body.isUseExternalSearch()) {
-      engine = PSSearch.SEARCH_ENGINE_TYPE_EXTERNAL;
+    if (engine == null && body.hasUseExternalSearch()) {
+      engine =
+          body.isUseExternalSearch()
+              ? PSSearch.SEARCH_ENGINE_TYPE_EXTERNAL
+              : PSSearch.SEARCH_ENGINE_TYPE_INTERNAL;
     }
     setOrRemoveProperty(domain, PSSearch.PROP_SEARCH_ENGINE_TYPE, engine);
     setOrRemoveProperty(domain, PSSearch.PROP_SEARCH_MODE, body.getSearchMode());
@@ -1173,10 +1278,17 @@ public class SearchAdaptor implements ISearchAdaptor {
     }
   }
 
-  /** True when the body carries any FTS / folder-scope option (packaged searches are 409). */
+  /**
+   * True when the body carries any execution / placement / FTS / folder-scope option (packaged
+   * searches are 409).
+   */
   static boolean hasSearchOptions(SearchDef body) {
-    return body.getSearchEngineType() != null
-        || body.isUseExternalSearch()
+    return body.getParentCategory() != 0
+        || body.getMaximumResultSize() != 0
+        || body.hasCaseSensitive()
+        || body.hasUserCustomizable()
+        || body.getSearchEngineType() != null
+        || body.hasUseExternalSearch()
         || body.getSearchMode() != null
         || body.getFullTextQuery() != null
         || body.getQueryType() != null

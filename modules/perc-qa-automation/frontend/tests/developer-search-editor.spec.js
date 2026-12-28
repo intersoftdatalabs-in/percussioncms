@@ -28,6 +28,7 @@
  * </pre>
  */
 
+const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { confirmDeveloperCatalogDelete } = require("./helpers/developer-catalog-confirm");
@@ -138,6 +139,108 @@ test.describe("Developer search editor (#4076 / UI-06)", () => {
 
     await createdRow.click();
     await expect(page.locator('[data-testid="developer-sr-detail"]')).toBeVisible();
+    await page.locator('[data-testid="developer-sr-delete"]').click();
+    await confirmDeveloperCatalogDelete(page);
+    await expect(page.locator('[data-testid="developer-sr-panel"]')).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.locator(`[data-sr-name="${searchName}"]`)).toHaveCount(0, {
+      timeout: 20_000,
+    });
+
+    assertConsoleClean(pageErrors, consoleErrors);
+  });
+
+  test("Admin can edit execution and placement settings and they persist (#9359 / UI-06)", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+    await loginAsAdmin(page);
+    await openSearchesCatalog(page);
+
+    const searchName = uniqueSearchName();
+
+    await page.locator('[data-testid="developer-sr-new"]').click();
+    await expect(page.locator('[data-testid="developer-sr-detail"]')).toBeVisible();
+    await page.locator('[data-testid="developer-sr-name"]').fill(searchName);
+    await page.locator('[data-testid="developer-sr-label"]').fill(`${searchName} settings`);
+    await page.locator('[data-testid="developer-sr-create-wizard-next"]').click();
+
+    const parentSelect = page.locator('[data-testid="developer-sr-parent-category"]');
+    await expect(parentSelect).toHaveValue("1");
+    expect(await parentSelect.locator("option").allTextContents()).toEqual([
+      "My Content",
+      "Community Content",
+      "All Content",
+      "Other Content",
+    ]);
+    await parentSelect.selectOption("3");
+
+    const maxInput = page.locator('[data-testid="developer-sr-max-results"]');
+    await expect(maxInput).toHaveValue("");
+    await maxInput.fill("250");
+
+    const caseBox = page.locator('[data-testid="developer-sr-case-sensitive"]');
+    const customizableBox = page.locator('[data-testid="developer-sr-user-customizable"]');
+    const externalBox = page.locator('[data-testid="developer-sr-use-external-search"]');
+    await caseBox.check();
+    await customizableBox.check();
+    await externalBox.check();
+    await expect(page.locator('[data-testid="developer-sr-engine"]')).toHaveValue("external");
+
+    await page.locator('[data-testid="developer-sr-save"]').click();
+    const notice = page.locator('[data-testid="developer-sr-editor-notice"]');
+    const saveError = page.locator('[data-testid="developer-sr-detail-error"]');
+    await expect(notice.or(saveError).first()).toBeVisible({ timeout: 20_000 });
+    if (await saveError.isVisible()) {
+      throw new Error(`Create failed: ${(await saveError.innerText()).trim()}`);
+    }
+
+    await expect(parentSelect).toHaveValue("3");
+    await expect(maxInput).toHaveValue("250");
+    await expect(caseBox).toBeChecked();
+    await expect(customizableBox).toBeChecked();
+    await expect(externalBox).toBeChecked();
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9359-search-write-settings.png",
+      ),
+    });
+
+    // Reopen from the catalog to prove GET persistence of all five settings.
+    await page.locator('[data-testid="developer-sr-back"]').click();
+    await expect(page.locator('[data-testid="developer-sr-panel"]')).toBeVisible({
+      timeout: 20_000,
+    });
+    const createdRow = page.locator(`[data-sr-name="${searchName}"]`);
+    await expect(createdRow).toHaveCount(1, { timeout: 20_000 });
+    await createdRow.click();
+    await expect(page.locator('[data-testid="developer-sr-detail"]')).toBeVisible();
+    await expect(page.locator('[data-testid="developer-sr-parent-category"]')).toHaveValue("3");
+    await expect(page.locator('[data-testid="developer-sr-max-results"]')).toHaveValue("250");
+    await expect(page.locator('[data-testid="developer-sr-case-sensitive"]')).toBeChecked();
+    await expect(page.locator('[data-testid="developer-sr-user-customizable"]')).toBeChecked();
+    await expect(page.locator('[data-testid="developer-sr-use-external-search"]')).toBeChecked();
+
+    // Lock-gated: read-only until Edit; Cancel restores the saved values.
+    await expect(parentSelect).toBeDisabled();
+    await expect(maxInput).toBeDisabled();
+    await expect(caseBox).toBeDisabled();
+    await page.locator('[data-testid="developer-sr-lock-edit"]').click();
+    await expect(parentSelect).toBeEnabled();
+    await parentSelect.selectOption("4");
+    await maxInput.fill("77");
+    await caseBox.uncheck();
+    await page.locator('[data-testid="developer-sr-lock-cancel"]').click();
+    await expect(parentSelect).toHaveValue("3");
+    await expect(maxInput).toHaveValue("250");
+    await expect(caseBox).toBeChecked();
+
+    // Cleanup: delete the created search through the catalog chrome.
     await page.locator('[data-testid="developer-sr-delete"]').click();
     await confirmDeveloperCatalogDelete(page);
     await expect(page.locator('[data-testid="developer-sr-panel"]')).toBeVisible({
