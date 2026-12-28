@@ -85,6 +85,14 @@ const CATEGORIES = [
 
 const VISIBILITY_OPTIONS = ["", "ADMIN", "DEVELOPER"] as const;
 
+/**
+ * Writability browse filter (#9358): "all" shows every row the server returned,
+ * "writable" keeps rows that can be edited, "readonly" keeps read-only discovery
+ * rows. Applied client-side over the returned rows, like `modifiedOnly` and
+ * `visibility` (server RBAC/visibility filtering still governs what is returned).
+ */
+type AccessFilter = "all" | "writable" | "readonly";
+
 /** Audit history page size (#9190): matches a compact drawer page; server clamps its own limit. */
 const AUDIT_PAGE_SIZE = 25;
 
@@ -281,7 +289,10 @@ function initialEditValue(entry: ConfigurationCatalogEntry): string {
  * modified-from-default applied client-side over the returned rows. The detail panel carries an
  * inline typed editor: saves are validated server-side (400 surfaces inline, nothing written),
  * secret fields start blank meaning "keep the stored secret", and restart-required edits raise a
- * pending-restart banner distinguishing them from live-reload keys.
+ * pending-restart banner distinguishing them from live-reload keys. Browse filters are
+ * server-side search/category/source-file plus client-side modified, visibility, and the
+ * #9358 Show (All/Writable/Read-only) pills with Pending-restart-only toggle and Clear
+ * filters reset.
  */
 export const ConfigurationCatalogSection: React.FC = () => {
   const [query, setQuery] = useState("");
@@ -289,6 +300,8 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [sourceFile, setSourceFile] = useState("");
   const [modifiedOnly, setModifiedOnly] = useState(false);
   const [visibility, setVisibility] = useState("");
+  const [accessFilter, setAccessFilter] = useState<AccessFilter>("all");
+  const [pendingRestartOnly, setPendingRestartOnly] = useState(false);
   const [entries, setEntries] = useState<ConfigurationCatalogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -363,34 +376,39 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // from a previous filter or pagination request must never overwrite the current page.
   const auditLoadGen = useRef(0);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setForbidden(false);
-    try {
-      const result = await listConfigurationCatalog({
-        query,
-        category: category || undefined,
-        sourceFile: sourceFile || undefined,
-      });
-      setEntries(result);
-      setPendingRestartKeys(
-        result.filter((e) => e.pendingRestart && e.key).map((e) => e.key as string),
-      );
-    } catch (err) {
-      if (isSessionRedirectError(err)) {
-        return;
+  // `overrides` lets Clear filters (#9358) reload with cleared server params in the
+  // same tick it resets the draft state, instead of reading the stale closure values.
+  const load = useCallback(
+    async (overrides?: { query?: string; category?: string; sourceFile?: string }) => {
+      setLoading(true);
+      setError(null);
+      setForbidden(false);
+      try {
+        const result = await listConfigurationCatalog({
+          query: overrides?.query ?? query,
+          category: (overrides?.category ?? category) || undefined,
+          sourceFile: (overrides?.sourceFile ?? sourceFile) || undefined,
+        });
+        setEntries(result);
+        setPendingRestartKeys(
+          result.filter((e) => e.pendingRestart && e.key).map((e) => e.key as string),
+        );
+      } catch (err) {
+        if (isSessionRedirectError(err)) {
+          return;
+        }
+        if (err instanceof ConfigurationCatalogForbiddenError) {
+          setForbidden(true);
+          setEntries([]);
+        } else {
+          setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+        }
+      } finally {
+        setLoading(false);
       }
-      if (err instanceof ConfigurationCatalogForbiddenError) {
-        setForbidden(true);
-        setEntries([]);
-      } else {
-        setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [query, category, sourceFile]);
+    },
+    [query, category, sourceFile],
+  );
 
   useEffect(() => {
     void load();
@@ -399,16 +417,35 @@ export const ConfigurationCatalogSection: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Clear filters (#9358): reset every browse filter — the server draft filters
+  // (search/category/source file) plus the client-side modified/visibility/access/
+  // pending-restart filters — and reload with cleared server params.
+  const clearFilters = useCallback(() => {
+    setQuery("");
+    setCategory("");
+    setSourceFile("");
+    setModifiedOnly(false);
+    setVisibility("");
+    setAccessFilter("all");
+    setPendingRestartOnly(false);
+    void load({ query: "", category: "", sourceFile: "" });
+  }, [load]);
+
   // Visibility filter is client-side over the returned rows: the server already withholds
   // ADMIN entries from non-Admin Designer callers (#9067); for Admins it narrows the browse.
+  // The #9358 access (writable/read-only) and pending-restart-only filters ride the same
+  // client-side narrowing over the returned rows (absent readOnly counts as writable).
   const visibleEntries = useMemo(
     () =>
       entries.filter(
         (e) =>
           (!modifiedOnly || e.modifiedFromDefault === true) &&
-          (!visibility || e.visibility === visibility),
+          (!visibility || e.visibility === visibility) &&
+          (accessFilter === "all" ||
+            (accessFilter === "readonly" ? e.readOnly === true : e.readOnly !== true)) &&
+          (!pendingRestartOnly || e.pendingRestart === true),
       ),
-    [entries, modifiedOnly, visibility],
+    [entries, modifiedOnly, visibility, accessFilter, pendingRestartOnly],
   );
 
   const resetHistory = useCallback(() => {
@@ -692,8 +729,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
   );
 
   // Redacted export (#9068): server filters only (q/category/sourceFile) — the client-side
-  // visibility/modified browse filters do not narrow the audit snapshot; server RBAC and
-  // visibility filtering still apply. Errors surface inline and never trigger a download.
+  // visibility/modified/access/pending-restart browse filters do not narrow the audit
+  // snapshot; server RBAC and visibility filtering still apply. Errors surface inline and
+  // never trigger a download.
   const handleExport = useCallback(async () => {
     setExporting(true);
     setExportError(null);
@@ -918,6 +956,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
     ],
   );
 
+  // Pill style for the Show (All/Writable/Read-only) group (#9358): pressed pill is tinted.
+  const pillStyleFor = (pressed: boolean): React.CSSProperties => ({
+    ...buttonStyle,
+    borderRadius: 999,
+    background: pressed ? "#e0f2fe" : "#ffffff",
+    fontWeight: pressed ? 600 : 400,
+  });
+
   if (forbidden) {
     return (
       <div
@@ -1076,6 +1122,70 @@ export const ConfigurationCatalogSection: React.FC = () => {
           />
           {message(ADMIN_MSG.CONFIG_MODIFIED_ONLY)}
         </label>
+        <div
+          role="group"
+          aria-label={message(ADMIN_MSG.CONFIG_SHOW_LABEL)}
+          data-testid="config-access-filter"
+          style={{ display: "flex", alignItems: "center", gap: 6, paddingBottom: 6 }}
+        >
+          <span style={{ fontSize: 13, color: "#475569" }}>
+            {message(ADMIN_MSG.CONFIG_SHOW_LABEL)}
+          </span>
+          <button
+            type="button"
+            data-testid="config-access-all"
+            aria-pressed={accessFilter === "all"}
+            style={pillStyleFor(accessFilter === "all")}
+            onClick={() => setAccessFilter("all")}
+          >
+            {message(ADMIN_MSG.CONFIG_ACCESS_ALL)}
+          </button>
+          <button
+            type="button"
+            data-testid="config-access-writable"
+            aria-pressed={accessFilter === "writable"}
+            style={pillStyleFor(accessFilter === "writable")}
+            onClick={() => setAccessFilter("writable")}
+          >
+            {message(ADMIN_MSG.CONFIG_ACCESS_WRITABLE)}
+          </button>
+          <button
+            type="button"
+            data-testid="config-access-readonly"
+            aria-pressed={accessFilter === "readonly"}
+            style={pillStyleFor(accessFilter === "readonly")}
+            onClick={() => setAccessFilter("readonly")}
+          >
+            {message(ADMIN_MSG.CONFIG_READ_ONLY)}
+          </button>
+        </div>
+        <label
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            fontSize: 13,
+            color: "#475569",
+            paddingBottom: 6,
+          }}
+        >
+          <input
+            type="checkbox"
+            data-testid="config-pending-restart-only"
+            checked={pendingRestartOnly}
+            onChange={(e) => setPendingRestartOnly(e.target.checked)}
+          />
+          {message(ADMIN_MSG.CONFIG_PENDING_RESTART_ONLY)}
+        </label>
+        <button
+          type="button"
+          data-testid="config-clear-filters"
+          style={buttonStyle}
+          disabled={loading}
+          onClick={clearFilters}
+        >
+          {message(ADMIN_MSG.CONFIG_CLEAR_FILTERS)}
+        </button>
         <button
           type="submit"
           data-testid="config-refresh"
@@ -1646,7 +1756,19 @@ export const ConfigurationCatalogSection: React.FC = () => {
       {loading ? (
         <p data-testid="config-catalog-loading">{message(ADMIN_MSG.CONFIG_LOADING)}</p>
       ) : visibleEntries.length === 0 ? (
-        <p data-testid="config-catalog-empty">{message(ADMIN_MSG.CONFIG_EMPTY)}</p>
+        <>
+          <p data-testid="config-catalog-empty" style={{ margin: "0 0 8px" }}>
+            {message(ADMIN_MSG.CONFIG_EMPTY)}
+          </p>
+          <button
+            type="button"
+            data-testid="config-empty-clear-filters"
+            style={buttonStyle}
+            onClick={clearFilters}
+          >
+            {message(ADMIN_MSG.CONFIG_CLEAR_FILTERS)}
+          </button>
+        </>
       ) : (
         <SimpleCatalogTable
           tableTestId="config-catalog-table"

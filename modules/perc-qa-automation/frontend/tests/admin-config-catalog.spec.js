@@ -776,6 +776,93 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(page.getByTestId("config-row-allowedOrigins")).toBeVisible();
   });
 
+  test("Show access pills and pending-restart toggle narrow rows; clear filters resets (#9358)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    // Deterministic intercept: one writable, one read-only, one writable
+    // pending-restart entry on the wire (client-side browse filters #9358).
+    const writableProbe = { ...PORT_ENTRY, key: "writableProbe9358" };
+    const readonlyProbe = { ...LOGGER_ENTRY, key: "readonlyProbe9358" };
+    const pendingProbe = {
+      ...CONSOLE_ENTRY,
+      key: "pendingProbe9358",
+      restartRequired: true,
+      pendingRestart: true,
+    };
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([writableProbe, readonlyProbe, pendingProbe]),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    await expect(page.getByTestId("config-row-writableProbe9358")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-row-readonlyProbe9358")).toBeVisible();
+    await expect(page.getByTestId("config-row-pendingProbe9358")).toBeVisible();
+    await expect(page.getByTestId("config-access-all")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.getByTestId("config-access-filter")).toContainText("Show");
+
+    await page.getByTestId("config-access-readonly").click();
+    await expect(page.getByTestId("config-row-readonlyProbe9358")).toBeVisible();
+    await expect(page.getByTestId("config-row-writableProbe9358")).toHaveCount(0);
+    await expect(page.getByTestId("config-row-pendingProbe9358")).toHaveCount(0);
+    await expect(page.getByTestId("config-access-readonly")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await page.getByTestId("config-access-writable").click();
+    await expect(page.getByTestId("config-row-writableProbe9358")).toBeVisible();
+    await expect(page.getByTestId("config-row-pendingProbe9358")).toBeVisible();
+    await expect(page.getByTestId("config-row-readonlyProbe9358")).toHaveCount(0);
+
+    await page.getByTestId("config-pending-restart-only").check();
+    await expect(page.getByTestId("config-row-pendingProbe9358")).toBeVisible();
+    await expect(page.getByTestId("config-row-writableProbe9358")).toHaveCount(0);
+
+    await page.getByTestId("config-pending-restart-only").uncheck();
+    await expect(page.getByTestId("config-row-writableProbe9358")).toBeVisible();
+
+    // Empty state offers Clear filters, which resets pills + toggle + draft filters.
+    await page.getByTestId("config-access-readonly").click();
+    await page.getByTestId("config-pending-restart-only").check();
+    await expect(page.getByTestId("config-catalog-empty")).toBeVisible();
+    await page.getByTestId("config-empty-clear-filters").click();
+    await expect(page.getByTestId("config-row-writableProbe9358")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-row-readonlyProbe9358")).toBeVisible();
+    await expect(page.getByTestId("config-row-pendingProbe9358")).toBeVisible();
+    await expect(page.getByTestId("config-pending-restart-only")).not.toBeChecked();
+    await expect(page.getByTestId("config-access-all")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9358-config-filter-parity.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
   test("Admin can download the redacted export honoring filters and headers (#9068)", async ({
     page,
   }) => {

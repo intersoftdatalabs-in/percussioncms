@@ -714,6 +714,12 @@ export const ADMIN_MSG = {
   CONFIG_SOURCE_LABEL: "perc.ui.admin.configcatalog@Source file",
   CONFIG_SOURCE_ALL: "perc.ui.admin.configcatalog@All source files",
   CONFIG_MODIFIED_ONLY: "perc.ui.admin.configcatalog@Modified from default only",
+  // Browse filter parity pills (#9358): writability group + pending-restart toggle + clear.
+  CONFIG_SHOW_LABEL: "perc.ui.admin.configcatalog@Show",
+  CONFIG_ACCESS_ALL: "perc.ui.admin.configcatalog@All",
+  CONFIG_ACCESS_WRITABLE: "perc.ui.admin.configcatalog@Writable",
+  CONFIG_PENDING_RESTART_ONLY: "perc.ui.admin.configcatalog@Pending restart only",
+  CONFIG_CLEAR_FILTERS: "perc.ui.admin.configcatalog@Clear filters",
   CONFIG_REFRESH: "perc.ui.admin.configcatalog@Refresh",
   CONFIG_LOADING: "perc.ui.admin.configcatalog@Loading configuration...",
   CONFIG_EMPTY: "perc.ui.admin.configcatalog@No configuration entries match the current filters.",
