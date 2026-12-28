@@ -293,7 +293,7 @@ public class PSXStreamObjectStream<T> extends PSObjectStream<T> {
             Class.forName(
                 "net.sf.cglib.proxy.Proxy", false, PSXStreamObjectStream.class.getClassLoader());
             xstream.addPermission(new CGLIBProxyTypePermission());
-        } catch (Throwable e) {
+        } catch (ClassNotFoundException | LinkageError e) {
             ms_log.debug("CGLIB not available, skipping proxy permission");
         }
 
