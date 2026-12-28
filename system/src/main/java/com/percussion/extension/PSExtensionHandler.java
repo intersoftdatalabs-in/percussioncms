@@ -33,6 +33,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.Map;
@@ -599,8 +600,29 @@ public abstract class PSExtensionHandler implements IPSExtensionHandler {
   public File getCodeBase(IPSExtensionDef def) {
     PSExtensionRef ref = def.getRef();
 
-    return new File(
-        m_rootDir, ref.getContext() + ref.getExtensionName() + "/" + def.getVersion() + "/");
+    return resolveCodeBase(m_rootDir, ref, def.getVersion());
+  }
+
+  /**
+   * Maps the logical extension reference onto its filesystem code-base directory under {@code
+   * rootDir}: {@code <rootDir>/<context segments>/<extensionName>/<version>}. The context is a
+   * logical CMS namespace whose segments are joined with {@code '/'} in {@link PSExtensionRef}
+   * (see {@link PSExtensionRef#getContext()}); each segment is resolved individually so the
+   * filesystem join uses the platform separator (issue #9438).
+   *
+   * @param rootDir The handler code root. Must not be {@code null}.
+   * @param ref The extension reference. Must not be {@code null}.
+   * @param version The extension version.
+   * @return The code base directory. Never {@code null}.
+   */
+  static File resolveCodeBase(File rootDir, PSExtensionRef ref, int version) {
+    Path dir = rootDir.toPath();
+    for (String segment : ref.getContext().split("/")) {
+      if (!segment.isEmpty()) {
+        dir = dir.resolve(segment);
+      }
+    }
+    return dir.resolve(ref.getExtensionName()).resolve(Integer.toString(version)).toFile();
   }
 
   /**
