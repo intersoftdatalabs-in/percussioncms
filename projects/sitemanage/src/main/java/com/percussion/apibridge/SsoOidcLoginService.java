@@ -121,6 +121,17 @@ import tools.jackson.databind.json.JsonMapper;
  * one CMS role maps. Role directory membership is checked by exact name (see {@link
  * PsSsoRoleDirectory}).
  *
+ * <p>UserInfo fallback (#9274): when a UserInfo endpoint is configured or discovered and the
+ * verified ID token lacks the effective username claim ({@code preferred_username} by default),
+ * the effective email claim, the effective groups claim, or a claim named by a role mapping, the
+ * token response's access token is presented as a Bearer token to that endpoint (same-origin
+ * HTTPS or loopback HTTP, no redirects, bounded timeout and response size). The UserInfo {@code
+ * sub} must match the ID token {@code sub} exactly or sign-in is rejected; only claims missing
+ * from the ID token are filled (ID-token values always win, and reserved claims never come from
+ * UserInfo). Any other UserInfo failure (unsafe endpoint, non-2xx, timeout, oversized or
+ * malformed body, missing access token) degrades to the ID-token claims alone. Diagnostics name
+ * the provider and HTTP status/host only — never tokens, subjects, or claim values.
+ *
  * <p>Account linking (#8981): when an explicit {@code (providerId, sub)} link exists, the
  * linked CMS user wins over claim-derived names. A new link is auto-recorded only when the
  * IdP asserted a verified email ({@code email_verified} boolean {@code true}) — verified
@@ -150,6 +161,16 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
 
   private static final Pattern USER_NAME_PATTERN =
       Pattern.compile("[A-Za-z0-9._@+|~-]{1,128}");
+
+  /**
+   * Claims never taken from the UserInfo response (#9274): the registered ID-token claims
+   * already verified against the signed token ({@code iss}, {@code aud}, {@code exp}, {@code
+   * nbf}, {@code iat}, {@code jti}), the authorization-bound {@code azp}/{@code nonce}, {@code sub}
+   * (verified equal before merging, never copied), and {@code sid} (the back-channel-logout
+   * session binding always comes from the verified ID token alone).
+   */
+  private static final Set<String> USERINFO_NEVER_MERGED_CLAIMS =
+      Set.of("iss", "sub", "aud", "exp", "nbf", "iat", "jti", "azp", "nonce", "sid");
 
   private final transient SsoIdpConfigAdaptor configAdaptor;
   private final transient SsoRoleDirectory directory;
@@ -325,9 +346,10 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     SsoIdpConfig cfg = requireUsableOidcProvider(storedState.providerId());
     SsoIdpConfigAdaptor.SsoSecrets secrets = requireSecrets(storedState.providerId());
     OidcMetadata meta = resolveMetadata(cfg);
-    String idToken = exchangeCode(cfg, secrets, meta, code.trim(), storedState);
-    JWTClaimsSet claims = validateIdToken(cfg, meta, idToken, storedState.nonce());
-    return mapClaims(cfg, claims, idToken);
+    TokenExchangeResult tokens = exchangeCode(cfg, secrets, meta, code.trim(), storedState);
+    JWTClaimsSet claims = validateIdToken(cfg, meta, tokens.idToken(), storedState.nonce());
+    claims = enrichClaimsFromUserInfo(cfg, meta, claims, tokens.accessToken());
+    return mapClaims(cfg, claims, tokens.idToken());
   }
 
   private SsoIdpConfig requireUsableOidcProvider(String providerId) throws PSSsoLoginException {
@@ -409,7 +431,11 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       String authorizationEndpoint,
       String tokenEndpoint,
       String jwksUri,
+      String userInfoEndpoint,
       String tokenEndpointAuthMethod) {}
+
+  /** Token-endpoint result (#9274): the ID token plus the access token UserInfo fallback needs. */
+  record TokenExchangeResult(String idToken, String accessToken) {}
 
   private OidcMetadata resolveMetadata(SsoIdpConfig cfg) throws PSSsoLoginException {
     String issuer = StringUtils.trimToNull(cfg.getIssuer());
@@ -420,6 +446,9 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     String authorizationEndpoint = StringUtils.trimToNull(cfg.getAuthorizationEndpoint());
     String tokenEndpoint = StringUtils.trimToNull(cfg.getTokenEndpoint());
     String jwksUri = StringUtils.trimToNull(cfg.getJwksUri());
+    // UserInfo fallback (#9274): an explicit configured endpoint always wins; discovery supplies
+    // one only when a discovery fetch happens anyway for a missing handshake endpoint.
+    String userInfoEndpoint = StringUtils.trimToNull(cfg.getUserInfoEndpoint());
     List<String> tokenEndpointAuthMethods = List.of();
 
     if (authorizationEndpoint == null || tokenEndpoint == null || jwksUri == null) {
@@ -444,17 +473,25 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       if (jwksUri == null) {
         jwksUri = textOrNull(discovery, "jwks_uri");
       }
+      if (userInfoEndpoint == null) {
+        userInfoEndpoint = StringUtils.trimToNull(textOrNull(discovery, "userinfo_endpoint"));
+      }
       tokenEndpointAuthMethods = parseTokenEndpointAuthMethods(discovery);
     }
 
     requireSafeEndpoint(authorizationEndpoint, normalizedIssuer, ErrorCode.DISCOVERY_FAILED);
     requireSafeEndpoint(tokenEndpoint, normalizedIssuer, ErrorCode.DISCOVERY_FAILED);
     requireSafeEndpoint(jwksUri, normalizedIssuer, ErrorCode.DISCOVERY_FAILED);
+    // The UserInfo endpoint is deliberately NOT required safe here (#9274): an unsafe or
+    // cross-origin value must not break logins whose ID token already carries every claim
+    // UserInfo would fill. It is validated immediately before any fetch in
+    // enrichClaimsFromUserInfo and ignored (degraded) when unsafe.
     return new OidcMetadata(
         normalizedIssuer,
         authorizationEndpoint,
         tokenEndpoint,
         jwksUri,
+        userInfoEndpoint,
         resolveTokenEndpointAuthMethod(cfg, tokenEndpointAuthMethods));
   }
 
@@ -550,9 +587,11 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
   }
 
   /**
-   * SSRF/allowlist safeguard: every resolved endpoint must be https (http loopback for mock IdPs
-   * in dev/QA), free of embedded credentials, and share scheme/host/port with the configured
-   * issuer so discovered metadata cannot pivot the server to another host.
+   * SSRF/allowlist safeguard: every handshake endpoint (authorization, token, JWKS) must be https
+   * (http loopback for mock IdPs in dev/QA), free of embedded credentials, and share
+   * scheme/host/port with the configured issuer so discovered metadata cannot pivot the server to
+   * another host. The optional UserInfo endpoint (#9274) is held to the same allowlist, but only
+   * immediately before it is fetched (see {@link #isSafeUserInfoEndpoint}).
    */
   private static void requireSafeEndpoint(String endpoint, String issuer, ErrorCode code)
       throws PSSsoLoginException {
@@ -652,7 +691,7 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     return String.join(" ", scopes);
   }
 
-  private String exchangeCode(
+  private TokenExchangeResult exchangeCode(
       SsoIdpConfig cfg,
       SsoIdpConfigAdaptor.SsoSecrets secrets,
       OidcMetadata meta,
@@ -702,11 +741,272 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
         throw new PSSsoLoginException(
             ErrorCode.INVALID_TOKEN, "Token response did not include an ID token");
       }
-      return idToken;
+      // The access token is only ever presented to the validated UserInfo endpoint (#9274);
+      // it is never logged, audited, or returned beyond this service.
+      return new TokenExchangeResult(idToken, textOrNull(doc, "access_token"));
     } catch (IOException e) {
       throw new PSSsoLoginException(
           ErrorCode.TOKEN_EXCHANGE_FAILED, "Token response could not be read", e);
     }
+  }
+
+  /**
+   * UserInfo fallback enrichment (#9274): some IdPs omit the email, username, or group claims
+   * from the ID token and serve them only from the UserInfo endpoint. When an endpoint is
+   * configured/discovered and the verified ID token lacks a claim sign-in needs, fetch UserInfo
+   * with the access token, require its {@code sub} to match the ID token exactly, and fill only
+   * the missing claims. ID-token values always win and {@link #USERINFO_NEVER_MERGED_CLAIMS} are
+   * never copied, so a UserInfo response can never widen or rebind the verified identity. Every
+   * failure except a subject mismatch degrades to the ID-token claims alone (with a sanitized
+   * warning); a mismatch rejects sign-in closed, because merging another subject's claims would
+   * be claim confusion.
+   */
+  private JWTClaimsSet enrichClaimsFromUserInfo(
+      SsoIdpConfig cfg, OidcMetadata meta, JWTClaimsSet claims, String accessToken)
+      throws PSSsoLoginException {
+    String endpoint = meta.userInfoEndpoint();
+    if (StringUtils.isBlank(endpoint) || !needsUserInfoClaims(cfg, claims.getClaims())) {
+      return claims;
+    }
+    String providerId = StringUtils.trimToNull(cfg.getId());
+    if (StringUtils.isBlank(accessToken)) {
+      log.warn(
+          "SSO OIDC UserInfo fallback skipped for provider {}:"
+              + " token response carried no access token; continuing with ID token claims only",
+          providerId);
+      return claims;
+    }
+    if (!isSafeUserInfoEndpoint(endpoint, meta.issuer())) {
+      log.warn(
+          "SSO OIDC UserInfo fallback skipped for provider {} at {}:"
+              + " endpoint is not an allowed issuer-origin URL; continuing with ID token claims"
+              + " only",
+          providerId,
+          SsoLiveIdpProbe.hostLabel(endpoint));
+      return claims;
+    }
+    JsonNode userInfo = fetchUserInfoClaims(cfg, endpoint, accessToken);
+    if (userInfo == null) {
+      return claims;
+    }
+    String idTokenSubject = claimAsString(claims, "sub");
+    String userInfoSubject = textOrNull(userInfo, "sub");
+    if (StringUtils.isBlank(userInfoSubject) || StringUtils.isBlank(idTokenSubject)) {
+      log.warn(
+          "SSO OIDC UserInfo fallback for provider {} returned no verifiable subject;"
+              + " continuing with ID token claims only",
+          providerId);
+      return claims;
+    }
+    if (!constantTimeEquals(userInfoSubject, idTokenSubject)) {
+      log.warn(
+          "SSO OIDC UserInfo subject mismatch for provider {}; rejecting sign-in", providerId);
+      throw new PSSsoLoginException(
+          ErrorCode.INVALID_TOKEN, "UserInfo subject does not match ID token subject");
+    }
+    JWTClaimsSet.Builder enriched = new JWTClaimsSet.Builder(claims);
+    List<String> filledClaims = new ArrayList<>();
+    for (Map.Entry<String, JsonNode> field : userInfo.properties()) {
+      String name = field.getKey();
+      if (USERINFO_NEVER_MERGED_CLAIMS.contains(name)) {
+        continue;
+      }
+      if (hasUsableClaimValue(claims.getClaims(), name)) {
+        continue;
+      }
+      Object value = userInfoClaimValue(field.getValue());
+      if (value == null) {
+        continue;
+      }
+      enriched.claim(name, value);
+      filledClaims.add(name);
+    }
+    if (!filledClaims.isEmpty()) {
+      // Claim names only: values (emails, group names) and the access token never reach logs.
+      log.debug(
+          "SSO OIDC UserInfo fallback for provider {} filled missing claims {}",
+          providerId,
+          filledClaims);
+    }
+    return enriched.build();
+  }
+
+  /**
+   * Fetches the UserInfo document, or {@code null} when the fallback must degrade to the ID-token
+   * claims alone. Every diagnostic carries the provider id and HTTP status only — never the
+   * access token, the response body, or claim values.
+   */
+  private JsonNode fetchUserInfoClaims(SsoIdpConfig cfg, String endpoint, String accessToken) {
+    String providerId = StringUtils.trimToNull(cfg.getId());
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create(endpoint))
+            .timeout(REQUEST_TIMEOUT)
+            .header("Accept", "application/json")
+            .header("Authorization", "Bearer " + accessToken)
+            .GET()
+            .build();
+    HttpResponse<InputStream> response;
+    try {
+      response = send(request, ErrorCode.TOKEN_EXCHANGE_FAILED);
+    } catch (PSSsoLoginException e) {
+      log.warn(
+          "SSO OIDC UserInfo fallback unavailable for provider {} at {}: request failed ({})",
+          providerId,
+          SsoLiveIdpProbe.hostLabel(endpoint),
+          e.getErrorCode());
+      return null;
+    }
+    try (InputStream in = response.body()) {
+      if (response.statusCode() / 100 != 2) {
+        log.warn(
+            "SSO OIDC UserInfo fallback unavailable for provider {} at {}: HTTP {};"
+                + " continuing with ID token claims only",
+            providerId,
+            SsoLiveIdpProbe.hostLabel(endpoint),
+            response.statusCode());
+        return null;
+      }
+      byte[] bytes = readLimited(in, ErrorCode.TOKEN_EXCHANGE_FAILED);
+      return parseJson(bytes, ErrorCode.TOKEN_EXCHANGE_FAILED);
+    } catch (PSSsoLoginException e) {
+      // Read deadline, size cap, or malformed JSON: degrade, never fail the sign-in on these.
+      log.warn(
+          "SSO OIDC UserInfo fallback unavailable for provider {} at {}: response unusable ({})",
+          providerId,
+          SsoLiveIdpProbe.hostLabel(endpoint),
+          e.getErrorCode());
+      return null;
+    } catch (IOException e) {
+      log.warn(
+          "SSO OIDC UserInfo fallback unavailable for provider {} at {}: response read failed;"
+              + " continuing with ID token claims only",
+          providerId,
+          SsoLiveIdpProbe.hostLabel(endpoint));
+      return null;
+    }
+  }
+
+  /**
+   * Whether the verified ID token lacks a claim sign-in resolves from (#9274): the effective
+   * username claim (the configured override, or {@code preferred_username}), the effective email
+   * claim (override or {@code email}), the effective groups claim, or any claim a role mapping
+   * reads. An email that is present but unverified does not by itself trigger the fallback — the
+   * verified-email safeguard stays ID-token-driven unless the email itself is absent.
+   */
+  private static boolean needsUserInfoClaims(SsoIdpConfig cfg, Map<String, ?> claims) {
+    if (claims == null) {
+      return true;
+    }
+    String usernameClaim =
+        SsoOidcClaimResolution.effectiveUsernameClaim(cfg == null ? null : cfg.getUsernameClaim());
+    boolean usernameMissing =
+        !SsoOidcClaimResolution.isUsableUserName(
+                SsoOidcClaimResolution.claimAsString(claims, usernameClaim))
+            && !SsoOidcClaimResolution.isUsableUserName(
+                SsoOidcClaimResolution.claimAsString(
+                    claims, SsoIdpConfig.DEFAULT_USERNAME_CLAIM));
+    if (usernameMissing) {
+      return true;
+    }
+    String emailClaim =
+        SsoOidcClaimResolution.effectiveEmailClaim(cfg == null ? null : cfg.getEmailClaim());
+    if (StringUtils.isBlank(SsoOidcClaimResolution.claimAsString(claims, emailClaim))) {
+      return true;
+    }
+    String groupsClaim =
+        SsoOidcClaimResolution.effectiveGroupsClaim(cfg == null ? null : cfg.getGroupsClaim());
+    if (SsoOidcClaimResolution.claimValues(claims, groupsClaim).isEmpty()) {
+      return true;
+    }
+    if (cfg != null && cfg.getClaimRoleMappings() != null) {
+      for (ClaimRoleMapping mapping : cfg.getClaimRoleMappings()) {
+        if (mapping == null) {
+          continue;
+        }
+        String sourceClaim = StringUtils.trimToNull(mapping.getSourceClaim());
+        if (sourceClaim != null
+            && SsoOidcClaimResolution.claimValues(claims, sourceClaim).isEmpty()) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Immediate pre-fetch SSRF validation for the UserInfo endpoint (#9274): the same allowlist as
+   * the handshake endpoints (safe service URL plus issuer scheme/host/port, no fragment).
+   * Checked at fetch time — not during metadata resolution — so an unsafe configured value only
+   * disables the optional fallback instead of breaking otherwise-working sign-ins.
+   */
+  private static boolean isSafeUserInfoEndpoint(String endpoint, String issuer) {
+    if (endpoint == null || endpoint.length() > MAX_FIELD_LENGTH) {
+      return false;
+    }
+    try {
+      URI uri = new URI(endpoint.trim());
+      return uri.getRawFragment() == null
+          && SsoIdpConfigAdaptor.isSafeServiceUrl(endpoint)
+          && sameOrigin(endpoint, issuer);
+    } catch (URISyntaxException e) {
+      return false;
+    }
+  }
+
+  /**
+   * Whether an ID-token claim already carries a usable value (#9274 merge gate). Present
+   * booleans (including {@code false}, so an ID token's {@code email_verified=false} is never
+   * overwritten) and numbers count as present; blank strings and empty collections do not.
+   */
+  private static boolean hasUsableClaimValue(Map<String, ?> claims, String name) {
+    Object raw = claims == null ? null : claims.get(name);
+    if (raw == null) {
+      return false;
+    }
+    if (raw instanceof String text) {
+      return StringUtils.isNotBlank(text);
+    }
+    if (raw instanceof Collection<?> collection) {
+      return collection.stream()
+          .anyMatch(
+              item -> item != null && !(item instanceof String text && StringUtils.isBlank(text)));
+    }
+    if (raw instanceof Map<?, ?> map) {
+      return !map.isEmpty();
+    }
+    return true;
+  }
+
+  /**
+   * Converts one UserInfo JSON value to the plain types claim resolution understands (strings,
+   * booleans, numbers, arrays thereof). Nested objects and blank strings yield {@code null} and
+   * are never merged.
+   */
+  private static Object userInfoClaimValue(JsonNode node) {
+    if (node == null || node.isNull()) {
+      return null;
+    }
+    if (node.isString()) {
+      String value = node.stringValue();
+      return StringUtils.isBlank(value) ? null : value;
+    }
+    if (node.isBoolean()) {
+      return node.booleanValue();
+    }
+    if (node.isNumber()) {
+      return node.isIntegralNumber() ? node.longValue() : node.doubleValue();
+    }
+    if (node.isArray()) {
+      List<Object> values = new ArrayList<>();
+      for (int i = 0; i < node.size(); i++) {
+        Object item = userInfoClaimValue(node.get(i));
+        if (item != null) {
+          values.add(item);
+        }
+      }
+      return values.isEmpty() ? null : values;
+    }
+    return null;
   }
 
   private JsonNode fetchJson(String url, ErrorCode failureCode) throws PSSsoLoginException {
