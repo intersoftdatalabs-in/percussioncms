@@ -336,6 +336,53 @@ public final class SsoSamlTestSupport {
   }
 
   /**
+   * AES-CBC with the legacy {@code rsa-oaep-mgf1p} key-transport URI but explicit SHA-256
+   * DigestMethod and MGF elements (#9376): the shape some legacy IdPs emit. The literal
+   * omitted-parameter form resolves to SHA-1/MGF1-SHA1 defaults and stays rejected by the
+   * production allowlist (see SsoSamlLoginServiceTest's omitted-parameters case).
+   */
+  public static SignedResponse encryptAssertionLegacyOaepExplicitParams(
+      SignedResponse signed, KeyMaterial spEncryptionKey) throws Exception {
+    Document doc = parseXml(signed.xml);
+    Element assertion =
+        (Element) doc.getElementsByTagNameNS(NS_SAML_ASSERTION, "Assertion").item(0);
+    Element encrypted =
+        buildEncryptedAssertion(
+            doc,
+            assertion,
+            List.of(spEncryptionKey),
+            NS_XENC + "aes256-cbc",
+            NS_XENC + "rsa-oaep-mgf1p",
+            false,
+            true);
+    assertion.getParentNode().replaceChild(encrypted, assertion);
+    return new SignedResponse(serialize(doc));
+  }
+
+  /**
+   * Encrypt the (already signed) assertion with one {@code EncryptedKey} per wrap candidate
+   * in {@code wrapKeysInOrder} (#9376 rollover advertisement): earlier entries unwrap under
+   * superseded SP keys the SP no longer holds, a later entry under the configured key.
+   */
+  public static SignedResponse encryptAssertionWithMultipleKeys(
+      SignedResponse signed, List<KeyMaterial> wrapKeysInOrder) throws Exception {
+    Document doc = parseXml(signed.xml);
+    Element assertion =
+        (Element) doc.getElementsByTagNameNS(NS_SAML_ASSERTION, "Assertion").item(0);
+    Element encrypted =
+        buildEncryptedAssertion(
+            doc,
+            assertion,
+            wrapKeysInOrder,
+            NS_XENC11 + "aes256-gcm",
+            NS_XENC11 + "rsa-oaep",
+            false,
+            false);
+    assertion.getParentNode().replaceChild(encrypted, assertion);
+    return new SignedResponse(serialize(doc));
+  }
+
+  /**
    * Encrypt an unsigned assertion and sign the enclosing Response over the encrypted form
    * (#9272): the shape where only the Response signature provides trust.
    */
@@ -375,6 +422,25 @@ public final class SsoSamlTestSupport {
       String keyTransportAlgorithm,
       boolean siblingKeyPlacement)
       throws Exception {
+    return buildEncryptedAssertion(
+        doc,
+        assertion,
+        List.of(spEncryptionKey),
+        dataAlgorithm,
+        keyTransportAlgorithm,
+        siblingKeyPlacement,
+        false);
+  }
+
+  private static Element buildEncryptedAssertion(
+      Document doc,
+      Element assertion,
+      List<KeyMaterial> wrapKeys,
+      String dataAlgorithm,
+      String keyTransportAlgorithm,
+      boolean siblingKeyPlacement,
+      boolean includeExplicitMgf)
+      throws Exception {
     byte[] assertionBytes = serializeNode(assertion).getBytes(StandardCharsets.UTF_8);
     boolean gcm = dataAlgorithm.contains("-gcm");
     int keyBytes = dataAlgorithm.contains("aes128") ? 16 : dataAlgorithm.contains("aes192") ? 24 : 32;
@@ -407,17 +473,6 @@ public final class SsoSamlTestSupport {
     System.arraycopy(iv, 0, cipherBytes, 0, iv.length);
     System.arraycopy(encryptedData, 0, cipherBytes, iv.length, encryptedData.length);
 
-    Cipher keyCipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
-    keyCipher.init(
-        Cipher.ENCRYPT_MODE,
-        spEncryptionKey.certificate.getPublicKey(),
-        new javax.crypto.spec.OAEPParameterSpec(
-            "SHA-256",
-            "MGF1",
-            java.security.spec.MGF1ParameterSpec.SHA256,
-            javax.crypto.spec.PSource.PSpecified.DEFAULT));
-    byte[] wrappedKey = keyCipher.doFinal(sessionKey);
-
     Element encryptedAssertion = doc.createElementNS(NS_SAML_ASSERTION, "saml:EncryptedAssertion");
     Element encryptedDataElement = doc.createElementNS(NS_XENC, "xenc:EncryptedData");
     encryptedDataElement.setAttribute("Type", NS_XENC + "Element");
@@ -427,26 +482,49 @@ public final class SsoSamlTestSupport {
     dataMethod.setAttribute("Algorithm", dataAlgorithm);
     encryptedDataElement.appendChild(dataMethod);
 
-    Element encryptedKey = doc.createElementNS(NS_XENC, "xenc:EncryptedKey");
-    if (siblingKeyPlacement) {
-      encryptedAssertion.appendChild(encryptedKey);
-    } else {
-      Element keyInfo = doc.createElementNS(NS_XMLDSIG, "ds:KeyInfo");
+    // One EncryptedKey per wrap candidate (#9376 rollover fixture): IdPs advertising
+    // key rollover emit the session key wrapped to the superseded SP key first and to
+    // the current SP key second; the SP trial-unwraps until one entry succeeds.
+    Element keyInfo = null;
+    if (!siblingKeyPlacement) {
+      keyInfo = doc.createElementNS(NS_XMLDSIG, "ds:KeyInfo");
       encryptedDataElement.appendChild(keyInfo);
-      keyInfo.appendChild(encryptedKey);
     }
-    Element keyMethod = doc.createElementNS(NS_XENC, "xenc:EncryptionMethod");
-    keyMethod.setAttribute("Algorithm", keyTransportAlgorithm);
-    encryptedKey.appendChild(keyMethod);
-    Element digestMethod = doc.createElementNS(NS_XMLDSIG, "ds:DigestMethod");
-    digestMethod.setAttribute("Algorithm", NS_XENC + "sha256");
-    keyMethod.appendChild(digestMethod);
-    if (keyTransportAlgorithm.equals(NS_XENC11 + "rsa-oaep")) {
-      Element mgf = doc.createElementNS(NS_XENC11, "xenc11:MGF");
-      mgf.setAttribute("Algorithm", NS_XENC11 + "mgf1sha256");
-      keyMethod.appendChild(mgf);
+    Element firstEncryptedKey = null;
+    for (KeyMaterial wrapKey : wrapKeys) {
+      Cipher keyCipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
+      keyCipher.init(
+          Cipher.ENCRYPT_MODE,
+          wrapKey.certificate.getPublicKey(),
+          new javax.crypto.spec.OAEPParameterSpec(
+              "SHA-256",
+              "MGF1",
+              java.security.spec.MGF1ParameterSpec.SHA256,
+              javax.crypto.spec.PSource.PSpecified.DEFAULT));
+      byte[] wrappedKey = keyCipher.doFinal(sessionKey);
+
+      Element encryptedKey = doc.createElementNS(NS_XENC, "xenc:EncryptedKey");
+      if (firstEncryptedKey == null) {
+        firstEncryptedKey = encryptedKey;
+      }
+      if (siblingKeyPlacement) {
+        encryptedAssertion.appendChild(encryptedKey);
+      } else {
+        keyInfo.appendChild(encryptedKey);
+      }
+      Element keyMethod = doc.createElementNS(NS_XENC, "xenc:EncryptionMethod");
+      keyMethod.setAttribute("Algorithm", keyTransportAlgorithm);
+      encryptedKey.appendChild(keyMethod);
+      Element digestMethod = doc.createElementNS(NS_XMLDSIG, "ds:DigestMethod");
+      digestMethod.setAttribute("Algorithm", NS_XENC + "sha256");
+      keyMethod.appendChild(digestMethod);
+      if (includeExplicitMgf || keyTransportAlgorithm.equals(NS_XENC11 + "rsa-oaep")) {
+        Element mgf = doc.createElementNS(NS_XENC11, "xenc11:MGF");
+        mgf.setAttribute("Algorithm", NS_XENC11 + "mgf1sha256");
+        keyMethod.appendChild(mgf);
+      }
+      appendCipherData(doc, encryptedKey, wrappedKey);
     }
-    appendCipherData(doc, encryptedKey, wrappedKey);
     if (siblingKeyPlacement) {
       // Sibling-key shape with an explicit local link (Codex round-2, #9272): EncryptedData
       // carries an Id and the EncryptedKey references it via ReferenceList/DataReference.
@@ -455,7 +533,7 @@ public final class SsoSamlTestSupport {
       Element dataReference = doc.createElementNS(NS_XENC, "xenc:DataReference");
       dataReference.setAttribute("URI", "#enc-data-1");
       referenceList.appendChild(dataReference);
-      encryptedKey.appendChild(referenceList);
+      firstEncryptedKey.appendChild(referenceList);
     }
     appendCipherData(doc, encryptedDataElement, cipherBytes);
     return encryptedAssertion;

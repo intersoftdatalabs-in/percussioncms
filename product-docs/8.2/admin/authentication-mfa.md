@@ -662,7 +662,11 @@ same validation as plaintext assertions (the decrypted XML is parsed with the sa
 protections, and both Response and Assertion signatures are still verified — a Response signature
 is checked over the encrypted form before decryption, an Assertion signature after). Supported
 algorithms are an allowlist: AES-GCM (128/192/256) or AES-CBC (128/192/256) data encryption with
-RSA-OAEP key transport using SHA-256/384/512 digests. RSA PKCS#1 v1.5 key transport, DES/3DES,
+RSA-OAEP key transport using SHA-256/384/512 digests. When an IdP advertises key rollover with
+multiple `EncryptedKey` entries, each entry is trial-unwrapped and sign-in proceeds with the
+entry for the configured SP key. The legacy `rsa-oaep-mgf1p` key-transport URI is accepted only
+when it carries explicit SHA-256-or-stronger `DigestMethod`/MGF parameters; omitted parameters
+(the SHA-1 defaults) are rejected. RSA PKCS#1 v1.5 key transport, DES/3DES,
 SHA-1 digests, and external cipher references are rejected. Receiving an encrypted assertion
 without a configured encryption pair, decrypting with the wrong key, or using a non-allowlisted
 algorithm fails sign-in with no CMS session issued. The encryption pair is independent of the
