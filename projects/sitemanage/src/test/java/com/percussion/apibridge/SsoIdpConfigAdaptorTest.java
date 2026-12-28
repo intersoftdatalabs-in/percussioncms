@@ -2081,6 +2081,142 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void scheduledMetadataRefreshDoesNotOverwriteManualRefreshWithSameUrlDuringFetch()
+      throws Exception {
+    // Erlang P2 (#9444): the scheduled guard must not be URL-only — a manual refresh with the
+    // SAME URL completing mid-fetch installs newer certificates, and the older in-flight
+    // scheduled response must not roll them back or regress the success stamp.
+    SsoIdpConfig body = samlBody();
+    String url = "https://idp.example.com/metadata.xml";
+    body.setMetadataUrl(url);
+    body.setMetadataRefreshIntervalHours(1);
+    adaptor.saveConfig("adfs", body);
+    var staleKey = SsoSamlTestSupport.newKeyMaterial();
+    var manualKey = SsoSamlTestSupport.newKeyMaterial();
+    String staleXml = metadataXml(staleKey.certificateBase64());
+    String manualXml = metadataXml(manualKey.certificateBase64());
+    AtomicInteger calls = new AtomicInteger();
+    AtomicReference<SsoIdpConfig> manual = new AtomicReference<>();
+    AtomicReference<SsoIdpConfigAdaptor> self = new AtomicReference<>();
+    SsoIdpConfigAdaptor fetching =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            (fetchUrl, accept) -> {
+              int call = calls.incrementAndGet();
+              if (call == 1) {
+                // An administrator manually refreshes the same URL while the scheduled
+                // fetch is in flight; the inner fetch (call 2) returns the newer metadata.
+                manual.set(self.get().refreshSamlMetadata("adfs", url));
+                return new SsoLiveIdpProbe.FetchOutcome(
+                    200, staleXml.getBytes(StandardCharsets.UTF_8));
+              }
+              return new SsoLiveIdpProbe.FetchOutcome(
+                  200, (call == 2 ? manualXml : staleXml).getBytes(StandardCharsets.UTF_8));
+            });
+    self.set(fetching);
+
+    Instant now = Instant.parse("2026-12-28T12:00:00Z");
+    assertFalse(
+        fetching.refreshSamlMetadataInBackground("adfs", now),
+        "a scheduled result superseded by a manual refresh must not report applied");
+    assertNotNull(manual.get(), "the interleaved manual refresh must have completed");
+    SsoIdpConfig stored = adaptor.getConfig("adfs");
+    assertEquals(manualKey.certificateBase64(), stored.getIdpCertificate());
+    assertEquals(manual.get().getMetadataLastRefreshedAt(), stored.getMetadataLastRefreshedAt());
+    assertNull(stored.getMetadataLastRefreshError());
+    assertEquals(url, stored.getMetadataUrl());
+
+    // Positive control: with nothing newer landing during the fetch, the next due scheduled
+    // refresh still applies and stamps from its tick instant.
+    Instant later =
+        Instant.parse(manual.get().getMetadataLastRefreshedAt()).plus(Duration.ofHours(2));
+    assertTrue(fetching.refreshSamlMetadataInBackground("adfs", later));
+    SsoIdpConfig afterScheduled = adaptor.getConfig("adfs");
+    assertEquals(staleKey.certificateBase64(), afterScheduled.getIdpCertificate());
+    assertEquals(later.toString(), afterScheduled.getMetadataLastRefreshedAt());
+  }
+
+  @Test
+  void scheduledMetadataRefreshFailureDoesNotOverwriteManualRefreshWithSameUrlDuringFetch()
+      throws Exception {
+    // The stale-failure twin: a scheduled fetch that fails after a same-URL manual refresh
+    // succeeded must not record its error over the manual success.
+    SsoIdpConfig body = samlBody();
+    String url = "https://idp.example.com/metadata.xml";
+    body.setMetadataUrl(url);
+    body.setMetadataRefreshIntervalHours(24);
+    adaptor.saveConfig("adfs", body);
+    var manualKey = SsoSamlTestSupport.newKeyMaterial();
+    String manualXml = metadataXml(manualKey.certificateBase64());
+    AtomicInteger calls = new AtomicInteger();
+    AtomicReference<SsoIdpConfig> manual = new AtomicReference<>();
+    AtomicReference<SsoIdpConfigAdaptor> self = new AtomicReference<>();
+    SsoIdpConfigAdaptor fetching =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            (fetchUrl, accept) -> {
+              if (calls.incrementAndGet() == 1) {
+                manual.set(self.get().refreshSamlMetadata("adfs", url));
+                throw new IOException("connection refused");
+              }
+              return new SsoLiveIdpProbe.FetchOutcome(
+                  200, manualXml.getBytes(StandardCharsets.UTF_8));
+            });
+    self.set(fetching);
+
+    Instant now = Instant.parse("2026-12-28T12:00:00Z");
+    assertFalse(
+        fetching.refreshSamlMetadataInBackground("adfs", now),
+        "a scheduled failure superseded by a manual refresh must not report applied");
+    assertNotNull(manual.get(), "the interleaved manual refresh must have completed");
+    SsoIdpConfig stored = adaptor.getConfig("adfs");
+    assertEquals(manualKey.certificateBase64(), stored.getIdpCertificate());
+    assertEquals(manual.get().getMetadataLastRefreshedAt(), stored.getMetadataLastRefreshedAt());
+    assertNull(
+        stored.getMetadataLastRefreshError(),
+        "the stale scheduled failure must not be recorded over the manual success");
+  }
+
+  @Test
+  void scheduledMetadataRefreshDoesNotOverwriteMetadataImportDuringFetch() throws Exception {
+    // A pasted-metadata import mid-fetch changes the certificates without touching the
+    // refresh stamp, so a stamp-only guard would miss it; the full pre-fetch snapshot
+    // must reject the stale scheduled result.
+    SsoIdpConfig body = samlBody();
+    body.setMetadataUrl("https://idp.example.com/metadata.xml");
+    body.setMetadataRefreshIntervalHours(24);
+    adaptor.saveConfig("adfs", body);
+    var staleKey = SsoSamlTestSupport.newKeyMaterial();
+    var importedKey = SsoSamlTestSupport.newKeyMaterial();
+    String staleXml = metadataXml(staleKey.certificateBase64());
+    AtomicReference<SsoIdpConfigAdaptor> self = new AtomicReference<>();
+    SsoIdpConfigAdaptor fetching =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            (fetchUrl, accept) -> {
+              self.get().importSamlMetadata("adfs", metadataXml(importedKey.certificateBase64()));
+              return new SsoLiveIdpProbe.FetchOutcome(
+                  200, staleXml.getBytes(StandardCharsets.UTF_8));
+            });
+    self.set(fetching);
+
+    Instant now = Instant.parse("2026-12-28T12:00:00Z");
+    assertFalse(
+        fetching.refreshSamlMetadataInBackground("adfs", now),
+        "a scheduled result superseded by an import must not report applied");
+    SsoIdpConfig stored = adaptor.getConfig("adfs");
+    assertEquals(importedKey.certificateBase64(), stored.getIdpCertificate());
+    assertNull(stored.getMetadataLastRefreshedAt());
+    assertNull(stored.getMetadataLastRefreshError());
+  }
+
+  @Test
   void metadataRefreshDueLogicSkipsManualOnlyUnsafeOidcAndFreshProviders() {
     String text =
         "{\"providers\":{"

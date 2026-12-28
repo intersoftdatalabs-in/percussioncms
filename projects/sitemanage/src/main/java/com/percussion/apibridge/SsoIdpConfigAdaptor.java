@@ -1849,7 +1849,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
     FetchAttempt attempt = fetchAndParseMetadata(target);
     if (attempt.parsed() == null) {
-      recordMetadataRefreshFailure(key, target, attempt.sanitizedError(), "manual", false);
+      recordMetadataRefreshFailure(
+          key, target, attempt.sanitizedError(), "manual", false, null);
       if (attempt.parseFailure() != null) {
         throw attempt.parseFailure();
       }
@@ -1862,7 +1863,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       return applyParsedMetadata(
               key,
               attempt.parsed(),
-              new MetadataRefreshOutcome(target, Instant.now().toString(), null, "manual", false))
+              new MetadataRefreshOutcome(
+                  target, Instant.now().toString(), null, "manual", false, null))
           .config();
     }
   }
@@ -1932,14 +1934,20 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   /**
    * Refresh outcome persisted alongside parsed metadata (#9364): the URL used, the success
    * timestamp, and the trigger for audit detail. {@code requireStoredUrlUnchanged} guards the
-   * scheduled path against an administrator repointing the provider mid-fetch.
+   * scheduled path against an administrator repointing the provider mid-fetch, and
+   * {@code expectedBeforeFetch} (scheduled path only, {@code null} for manual refresh) is the
+   * stored provider captured before the fetch began: when it no longer equals the stored
+   * provider under {@code registryLock}, a newer refresh/import/save landed during the fetch
+   * and the stale scheduled result must not overwrite it — even when the URL is unchanged
+   * (manual certificate rotation with the same URL).
    */
   private record MetadataRefreshOutcome(
       String metadataUrl,
       String lastRefreshedAt,
       String lastRefreshError,
       String trigger,
-      boolean requireStoredUrlUnchanged) {}
+      boolean requireStoredUrlUnchanged,
+      StoredIdp expectedBeforeFetch) {}
 
   /**
    * Records a sanitized refresh failure on the stored provider (#9364): certs and the last
@@ -1947,13 +1955,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    * the URL used is persisted when supplied, and a structured {@code SSO-2010} failure event is
    * emitted. A registry that cannot be strict-read (corrupt/unavailable) must never mask the
    * caller's real error — persistence failures are logged and swallowed here. The scheduled
-   * path passes {@code requireStoredUrlUnchanged} so a stale-URL failure cannot overwrite an
-   * administrator's mid-fetch repoint (mirroring the success-path guard in
+   * path passes {@code requireStoredUrlUnchanged} plus the pre-fetch {@code expectedBeforeFetch}
+   * snapshot so a stale failure cannot overwrite an administrator's mid-fetch repoint or a
+   * newer same-URL manual refresh (mirroring the success-path guard in
    * {@code applyParsedMetadata}); skipped failures are neither persisted nor audited.
    */
   private void recordMetadataRefreshFailure(
       String key, String metadataUrl, String sanitizedError, String trigger,
-      boolean requireStoredUrlUnchanged) {
+      boolean requireStoredUrlUnchanged, StoredIdp expectedBeforeFetch) {
     String error = sanitizeMetadataRefreshError(sanitizedError);
     boolean record = true;
     try {
@@ -1961,11 +1970,12 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         Map<String, StoredIdp> registry = readRegistryStrict();
         StoredIdp existing = registry.get(key);
         if (existing != null && existing.type() == SsoProviderType.SAML) {
-          if (requireStoredUrlUnchanged
-              && metadataUrl != null
-              && !metadataUrl.equals(StringUtils.trimToNull(existing.metadataUrl()))) {
+          if ((requireStoredUrlUnchanged
+                  && metadataUrl != null
+                  && !metadataUrl.equals(StringUtils.trimToNull(existing.metadataUrl())))
+              || (expectedBeforeFetch != null && !expectedBeforeFetch.equals(existing))) {
             log.debug(
-                "Scheduled SAML metadata refresh failure for provider {} not recorded: stored metadataUrl changed during fetch",
+                "Scheduled SAML metadata refresh failure for provider {} not recorded: stored provider changed during fetch",
                 key);
             record = false;
           } else {
@@ -2061,10 +2071,12 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   }
 
   /**
-   * Scheduled refresh of one provider (#9364): re-reads and re-checks due-ness, fetches outside
-   * {@code registryLock}, then applies under the lock only when the stored URL still matches the
-   * fetched one (an administrator repoint mid-fetch wins). Failures keep the active certificates
-   * and are recorded/audited; an interrupted scheduler thread records nothing (shutdown).
+   * Scheduled refresh of one provider (#9364): re-reads and re-checks due-ness, captures the
+   * stored provider as the pre-fetch snapshot, fetches outside {@code registryLock}, then
+   * applies under the lock only when the stored provider is unchanged since the snapshot (an
+   * administrator repoint — or a newer same-URL manual refresh/import — mid-fetch wins).
+   * Failures keep the active certificates and are recorded/audited; an interrupted scheduler
+   * thread records nothing (shutdown).
    *
    * @return true when fresh metadata was applied, false when skipped or failed (recorded)
    */
@@ -2080,14 +2092,15 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         log.debug("Scheduled SAML metadata refresh for provider {} interrupted; skipping record", key);
         return false;
       }
-      recordMetadataRefreshFailure(key, target, attempt.sanitizedError(), "scheduled", true);
+      recordMetadataRefreshFailure(
+          key, target, attempt.sanitizedError(), "scheduled", true, stored);
       return false;
     }
     synchronized (registryLock) {
       return applyParsedMetadata(
               key,
               attempt.parsed(),
-              new MetadataRefreshOutcome(target, now.toString(), null, "scheduled", true))
+              new MetadataRefreshOutcome(target, now.toString(), null, "scheduled", true, stored))
           .applied();
     }
   }
@@ -2100,7 +2113,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   /**
    * Outcome of {@link #applyParsedMetadata(String, SamlIdpMetadataParser.ParsedMetadata,
    * MetadataRefreshOutcome)} (#9364): the wire config to return, and whether the fetched metadata
-   * was actually applied (false only when the scheduled path's stored-URL guard skipped it).
+   * was actually applied (false only when the scheduled path's pre-fetch snapshot/URL guard
+   * skipped it).
    */
   private record ApplyResult(SsoIdpConfig config, boolean applied) {}
 
@@ -2119,6 +2133,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
     if (existing.type() != SsoProviderType.SAML) {
       throw new IllegalArgumentException("SAML metadata can only be imported into a SAML provider");
+    }
+    if (outcome != null
+        && outcome.expectedBeforeFetch() != null
+        && !outcome.expectedBeforeFetch().equals(existing)) {
+      log.debug(
+          "Scheduled SAML metadata refresh for provider {} skipped: stored provider changed during fetch",
+          key);
+      return new ApplyResult(toWire(key, existing), false);
     }
     if (outcome != null
         && outcome.requireStoredUrlUnchanged()
