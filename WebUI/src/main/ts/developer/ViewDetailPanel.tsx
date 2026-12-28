@@ -386,7 +386,7 @@ export function ViewDetailPanel({
   // Step-0 Continue gate mirrors the identity half of canSave: name readiness
   // only (type/URL live on step 1 and the save button enforces full readiness).
   const canAdvanceCreate = !busy && !protectedWrite && isValidViewName(name);
-  const canSaveFields = !busy && heldLock && fieldsDirty;
+  const canSaveFields = !busy && heldLock && fieldsDirty && maxResultsValid;
   const canExecute = !isNew && Boolean(writeKey) && customUrl && !busy && !loading;
 
   function writeBody(): ViewWriteBody {

@@ -1429,6 +1429,31 @@ describe("ViewDetailPanel", () => {
     });
   });
 
+  it("blocks field-criteria save while max results is invalid (#9360)", async () => {
+    getViewDetail.mockResolvedValue({
+      ...sampleDetail,
+      maximumResultSize: 50,
+    });
+    render(<ViewDetailPanel idOrName="My View" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-field-value-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-vw-field-value-0"), {
+      target: { value: "2" },
+    });
+    const fieldsSave = screen.getByTestId("developer-vw-fields-save") as HTMLButtonElement;
+    const maxInput = screen.getByTestId("developer-vw-max-results") as HTMLInputElement;
+
+    fireEvent.change(maxInput, { target: { value: "1.5" } });
+    expect(fieldsSave.disabled).toBe(true);
+    fireEvent.click(fieldsSave);
+    expect(saveView).not.toHaveBeenCalled();
+
+    fireEvent.change(maxInput, { target: { value: "-1" } });
+    expect(fieldsSave.disabled).toBe(false);
+  });
+
   it("discards unsaved execution settings on cancel (#9360)", async () => {
     const settingsDetail = {
       ...sampleDetail,
