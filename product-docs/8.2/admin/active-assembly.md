@@ -1,7 +1,7 @@
 ---
 id: admin-active-assembly
 title: Active Assembly
-description: React Active Assembly — preview-first page assembly with Content/Layout/Style modes over one editing session, in-canvas slot selection, drag-and-drop reordering, inline field editing (including image alt text and choice fields), page metadata/SEO chrome, workflow transitions, scheduled transitions, autosave draft recovery, RichTextToolbar, preview-only mode, embedded Assembly Compare, Publish Now, Stage, Remove from staging, Take down, and Publishing history
+description: React Active Assembly — preview-first page assembly with Content/Layout/Style modes over one editing session, in-canvas slot selection, drag-and-drop reordering, inline field editing (including image alt text and choice fields), page metadata/SEO chrome, workflow transitions, item lifecycle actions (rename, move, copy, new copy, promotable version, recycle), scheduled transitions, autosave draft recovery, RichTextToolbar, preview-only mode, embedded Assembly Compare, Publish Now, Stage, Remove from staging, Take down, and Publishing history
 version: "8.2"
 order: 43
 tags: [admin, active assembly, assembling, slots, ui, preview]
@@ -400,6 +400,55 @@ confirm dialogs as the [Content Editor](id:admin-content-editor):
   the assignee editor; unsaved edits are preserved across workflow
   writes; and **Check In** still asks you to save or discard unsaved
   edits first.
+
+## Item lifecycle actions
+
+The session strip also carries the same item file/lifecycle actions the
+[Content Editor](id:admin-content-editor) offers, under the same
+edit-session gates and with the same REST endpoints:
+
+- **Move to folder** opens the shared move destination picker, prefilled with
+  the item's current parent folder. Choosing a different folder moves the
+  item (`POST /rest/folders/move/item`), updates the active item path and
+  keeps you on the same item; choosing the current folder is refused without
+  calling the server (**Choose a different folder. This item is already
+  there.**). Cancelling the picker sends nothing. Unsaved field edits survive
+  the move.
+- **Rename** submits the listing name (`POST /rest/folders/rename/item`) and
+  reloads the item's fields so the active name, path and overlay refresh. A
+  name containing a character that cannot be saved (NUL), a blank name, or a
+  name with a slash or backslash is refused before the lookup or POST; a
+  successful rename confirms with **Renamed**.
+- **Copy to folder** opens the shared copy destination picker, prefilled
+  with the parent folder, and copies the saved item into the chosen folder
+  (`POST /rest/folders/copy/item`) while leaving this editor on the original
+  item (**Copied into the chosen folder. This editor stays on the original
+  item.** with the target name). Permission (HTTP 403) and destination
+  conflict (HTTP 409) failures keep the picker open with the named error and
+  the attempted folder; HTTP 400 and 404 show the error notice and no success.
+- **New copy** and **Promotable version** confirm in an in-app dialog (never
+  a browser prompt), create the copy through `itemmanagement newCopy` /
+  `promotableVersion`, and switch the editor to the new copy's content id.
+  Cancelling sends nothing; HTTP 400, 403, 404, and 409 surface as failure
+  notices and leave the original item open.
+- **Recycle** asks for confirmation in an in-app dialog, refuses folders,
+  deletes the non-folder item through `DELETE /rest/folders/item/{path}`, and
+  navigates cleanly to the item's former parent folder in
+  [Content Explorer](id:admin-content-explorer). HTTP 403, 404, and 409 remain
+  on the editor with the named item in the error. Cancelling sends nothing.
+
+These actions follow the session gates: they are hidden while **Preview
+only** is on (the host's read-only view session), disabled while a field or
+override save is in flight, and a dirty unified session (unsaved Content,
+Layout, or Style edits) is guarded by an in-app confirm before any action
+that reloads or leaves the item; **Cancel** keeps the draft and sends
+nothing, **OK** discards the draft and continues. The server repeats every
+permission and checkout check, so another user's checkout or a missing right
+is reported as the matching forbidden/conflict error instead of success.
+While a recycle is being processed the field controls lock and a newer draft
+is rechecked before deletion, so an edit made during the request is never
+dropped silently; leaving the visual editor cancels any in-flight lifecycle
+continuation's navigation.
 
 ## Scheduled transitions
 
