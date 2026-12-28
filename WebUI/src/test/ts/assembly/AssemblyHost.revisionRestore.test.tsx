@@ -25,7 +25,10 @@ import {
 import React from "react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AssemblyHost } from "../../../main/ts/assembly/AssemblyHost";
+import {
+  AssemblyHost,
+  SLOT_ITEM_DRAG_MIME,
+} from "../../../main/ts/assembly/AssemblyHost";
 import type { MenuAction } from "../../../main/ts/api/contentExplorer/types";
 import type { ContentTypeFieldSummary } from "../../../main/ts/api/developer/types";
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
@@ -1657,5 +1660,370 @@ describe("AssemblyHost revision-write serialization (Erlang P2 x3, #9369)", () =
       ) as HTMLIFrameElement;
       expect(frame.src).toContain("sys_template=9");
     });
+  });
+});
+
+describe("AssemblyHost revision races round 5 (#9369 Codex P2 x3)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  function regionContext(regionName: string) {
+    return {
+      page: {
+        body: [{ name: regionName, type: "PAGE", editable: true, widgets: [] }],
+        head: "<head></head>",
+      },
+      theme: "",
+    };
+  }
+
+  it("reloads overrides when the initial override read is still pending at restore time, and drops its late response", async () => {
+    let resolveStale: ((context: unknown) => void) | null = null;
+    let overrideCalls = 0;
+    const loadPageOverrides = vi.fn(() => {
+      overrideCalls += 1;
+      if (overrideCalls === 1) {
+        // Initial mount read stays pending across the restore.
+        return new Promise((resolve) => {
+          resolveStale = resolve;
+        });
+      }
+      return Promise.resolve(regionContext("RestoredRegion"));
+    });
+    const restoreRevision = vi.fn().mockResolvedValue(undefined);
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadPageOverrides: loadPageOverrides as never,
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+        loadLayoutWidgets: vi.fn().mockResolvedValue([]) as never,
+      }),
+    );
+    await awaitTitleField();
+    await waitFor(() => {
+      expect(overrideCalls).toBe(1);
+    });
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    // The refresh must reload overrides even though no context had landed
+    // when it started, and must announce success only over restored data.
+    expect(overrideCalls).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.getByTestId("assembly-region-RestoredRegion"),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("assembly-region-StaleRegion")).toBeNull();
+    expect(screen.queryByTestId("assembly-revision-refresh-error")).toBeNull();
+
+    // The late pre-restore response drops instead of installing stale
+    // Layout/Style that a later save could PUT onto the restored page.
+    await act(async () => {
+      resolveStale?.(regionContext("StaleRegion"));
+      await Promise.resolve();
+    });
+    expect(
+      screen.getByTestId("assembly-region-RestoredRegion"),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("assembly-region-StaleRegion")).toBeNull();
+    expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+      /prior revision restored/i,
+    );
+  });
+
+  it("does not let a pending preview-effect fetch revert the post-promotion preview", async () => {
+    let resolveSwitchPreview: ((loc: unknown) => void) | null = null;
+    let template9Calls = 0;
+    const fetchPreview = vi.fn(async (_content: number, template: number) => {
+      if (template === 9) {
+        template9Calls += 1;
+        if (template9Calls === 1) {
+          // Preview-effect fetch for the switched template (pre-promotion
+          // revision) stays pending across the promote.
+          return new Promise((resolve) => {
+            resolveSwitchPreview = resolve;
+          });
+        }
+        return {
+          previewUrl:
+            "/assembler/render?sys_contentid=42&sys_template=9&sys_revision=1",
+          contentId: 42,
+          templateId: 9,
+          revision: 1,
+        };
+      }
+      return {
+        previewUrl:
+          "/assembler/render?sys_contentid=42&sys_template=7&sys_revision=2",
+        contentId: 42,
+        templateId: 7,
+        revision: 2,
+      };
+    });
+    const restoreRevision = vi.fn().mockResolvedValue(undefined);
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        fetchPreview,
+        loadTemplates: vi.fn().mockResolvedValue([
+          ...templates,
+          {
+            name: "rffPgAlt",
+            label: "Alt Page",
+            url: "../assembler/render?sys_template=9",
+            sortRank: 1,
+            menuType: "MENUITEM",
+          },
+        ]),
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    await waitFor(() => {
+      const frame = screen.getByTestId(
+        "assembly-preview-frame",
+      ) as HTMLIFrameElement;
+      expect(frame.src).toContain("sys_template=7");
+      expect(frame.src).toContain("sys_revision=2");
+    });
+    // Switch templates: the effect fetch for template 9 goes pending.
+    fireEvent.change(screen.getByTestId("assembly-template-select"), {
+      target: { value: "9" },
+    });
+    await waitFor(() => {
+      expect(fetchPreview).toHaveBeenCalledWith(42, 9);
+    });
+    fireEvent.click(screen.getByTestId("editor-promote"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    await waitFor(() => {
+      const frame = screen.getByTestId(
+        "assembly-preview-frame",
+      ) as HTMLIFrameElement;
+      expect(frame.src).toContain("sys_template=9");
+      expect(frame.src).toContain("sys_revision=1");
+    });
+
+    // The stale effect response lands late: the promoted href must hold.
+    await act(async () => {
+      resolveSwitchPreview?.({
+        previewUrl:
+          "/assembler/render?sys_contentid=42&sys_template=9&sys_revision=2",
+        contentId: 42,
+        templateId: 9,
+        revision: 2,
+      });
+      await Promise.resolve();
+    });
+    const frame = screen.getByTestId(
+      "assembly-preview-frame",
+    ) as HTMLIFrameElement;
+    expect(frame.src).toContain("sys_template=9");
+    expect(frame.src).toContain("sys_revision=1");
+    expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+      /prior revision restored/i,
+    );
+    expect(screen.queryByTestId("assembly-revision-refresh-error")).toBeNull();
+  });
+
+  const slotCanvasFixture = {
+    ownerId: 42,
+    templateId: 7,
+    slots: [
+      {
+        slotId: 3,
+        name: "sidebar",
+        label: "Sidebar",
+        items: [
+          {
+            relationshipId: 88,
+            ownerId: 42,
+            dependentId: 7,
+            slotId: 3,
+            templateId: 4,
+            sortRank: 0,
+          },
+          {
+            relationshipId: 89,
+            ownerId: 42,
+            dependentId: 8,
+            slotId: 3,
+            templateId: 4,
+            sortRank: 1,
+          },
+        ],
+      },
+      { slotId: 5, name: "footer", label: "Footer", items: [] },
+    ],
+  };
+
+  it("blocks slot-bar, related-panel, and drag-drop mutations during a pending restore, then allows them", async () => {
+    let resolveRestore: (() => void) | null = null;
+    const restoreRevision = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRestore = resolve;
+        }),
+    );
+    const moveSlotRel = vi.fn().mockResolvedValue(undefined);
+    const changeSlotTemplate = vi
+      .fn()
+      .mockResolvedValue({ relationshipId: 90 });
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadCanvas: vi.fn().mockResolvedValue(slotCanvasFixture) as never,
+        loadRelatedCanvas: vi
+          .fn()
+          .mockResolvedValue(slotCanvasFixture) as never,
+        moveSlotRel: moveSlotRel as never,
+        changeSlotTemplate: changeSlotTemplate as never,
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+      }),
+    );
+    await awaitTitleField();
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-3")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-slot-3"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-item-88")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-slot-item-88"));
+    // Open the related panel before the restore starts.
+    await awaitEnabled("assembly-related-toggle");
+    fireEvent.click(screen.getByTestId("assembly-related-toggle"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-related-move-up")).toBeTruthy();
+    });
+
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(restoreRevision).toHaveBeenCalledWith("42", 1);
+    });
+
+    // Slot bar: disabled, and the handler itself refuses.
+    expect(
+      (screen.getByTestId("assembly-slot-move-up") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("assembly-slot-move-up"));
+    expect(moveSlotRel).not.toHaveBeenCalled();
+    // Related panel: host seam refuses despite the panel button.
+    fireEvent.click(screen.getByTestId("editor-related-move-up"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(moveSlotRel).not.toHaveBeenCalled();
+    // Drag-drop item reorder and cross-slot chip drop both refuse.
+    const getData = (format: string) =>
+      format === SLOT_ITEM_DRAG_MIME || format === "text/plain" ? "88" : "";
+    fireEvent.dragStart(screen.getByTestId("assembly-slot-item-88"), {
+      dataTransfer: { setData: vi.fn(), getData, effectAllowed: "move" },
+    });
+    fireEvent.drop(screen.getByTestId("assembly-slot-item-89"), {
+      dataTransfer: { getData, dropEffect: "" },
+    });
+    expect(moveSlotRel).not.toHaveBeenCalled();
+    fireEvent.dragStart(screen.getByTestId("assembly-slot-item-88"), {
+      dataTransfer: { setData: vi.fn(), getData, effectAllowed: "move" },
+    });
+    fireEvent.drop(screen.getByTestId("assembly-slot-5"), {
+      dataTransfer: { getData, dropEffect: "" },
+    });
+    expect(changeSlotTemplate).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveRestore?.();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    await awaitEnabled("assembly-slot-move-up");
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-item-88")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-slot-item-88"));
+    fireEvent.click(screen.getByTestId("assembly-slot-move-up"));
+    await waitFor(() => {
+      expect(moveSlotRel).toHaveBeenCalledWith(88, "UP");
+    });
+    // The related panel (remounted by the refresh) moves again too.
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-related-move-up")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-related-move-up"));
+    await waitFor(() => {
+      expect(moveSlotRel.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+    expect(moveSlotRel.mock.calls).toContainEqual([88, "UP"]);
+  });
+
+  it("refuses revision writes while a slot mutation is in flight (reverse)", async () => {
+    let resolveMove: (() => void) | null = null;
+    const moveSlotRel = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveMove = resolve;
+        }),
+    );
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadCanvas: vi.fn().mockResolvedValue(slotCanvasFixture) as never,
+        moveSlotRel: moveSlotRel as never,
+        loadRevisions,
+      }),
+    );
+    await awaitTitleField();
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-3")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-slot-3"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-item-88")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-slot-item-88"));
+    fireEvent.click(screen.getByTestId("assembly-slot-move-up"));
+    await waitFor(() => {
+      expect(moveSlotRel).toHaveBeenCalledWith(88, "UP");
+    });
+    // Restore toggle locks and refuses while the slot write flies.
+    expect(
+      (screen.getByTestId("assembly-restore-toggle") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("assembly-restore-toggle"));
+    expect(loadRevisions).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("assembly-restore-panel")).toBeNull();
+
+    await act(async () => {
+      resolveMove?.();
+      await Promise.resolve();
+    });
+    await awaitEnabled("assembly-restore-toggle");
+    await awaitEnabled("assembly-slot-move-up");
   });
 });

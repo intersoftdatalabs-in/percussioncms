@@ -1286,6 +1286,17 @@ export function AssemblyHost({
   const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
   const [selectedRelId, setSelectedRelId] = useState<number | null>(null);
   const [slotNotice, setSlotNotice] = useState<string | null>(null);
+  /**
+   * Slot/related mutation serialization (#9369 Codex P2 round 5): a slot
+   * relationship write (move/remove/add/change, via the slot bar, drag-drop,
+   * or the related panel) and a revision restore/promote both rewrite the
+   * owner's relationships, so they serialize on this lock in both
+   * directions — revision writes refuse while it is held
+   * ({@code revisionWriteBlocked}) and slot writes refuse while a revision
+   * write owns the item ({@code assertSlotMutationWritable}).
+   */
+  const [slotMutationBusy, setSlotMutationBusy] = useState(false);
+  const slotMutationLockRef = useRef(false);
   /** Canvas hover target mirrored from the preview iframe (host/hover + canvas/hover). */
   const [canvasHoverSlotId, setCanvasHoverSlotId] = useState<number | null>(null);
   const [workflowState, setWorkflowState] = useState<ItemStateTransition | null>(
@@ -1670,6 +1681,29 @@ export function AssemblyHost({
    */
   const overridesReloadRequiredRef = useRef(false);
   /**
+   * Page-override read generation + pending/context mirrors (#9369 Codex
+   * P2 round 5): the mount read is cancelled only on item change, so a
+   * pre-restore read still in flight when a revision refresh starts could
+   * install pre-restore Layout/Style over the restored document. Bumping
+   * the generation at refresh start invalidates that read; the pending and
+   * context mirrors (live refs, unlike the render closure) tell the
+   * refresh whether a reload is required even when the context state has
+   * not landed yet.
+   */
+  const pageOverridesGenRef = useRef(0);
+  const pageOverridesPendingRef = useRef(false);
+  const pageOverrideContextRef = useRef<PageOverrideContext | null>(null);
+  /**
+   * Shared preview-request generation (#9369 Codex P2 round 5): the preview
+   * effect and the post-revision-write refresh both fetch the
+   * revision-pinned preview URL. A shared generation lets the refresh
+   * invalidate an earlier still-pending effect fetch so its late
+   * (pre-promotion) response cannot revert the refreshed href.
+   */
+  const previewRequestGenRef = useRef(0);
+  /** Live mirror of the post-restore refresh error for ref-based guards. */
+  const revisionRefreshErrorRef = useRef<string | null>(null);
+  /**
    * Quick Approve/Reject bar + incremental-queue dialogs (#9321, mirrors
    * EditorHost #6483/#5124/#5161/#5162): the session strip carries the same
    * one-click actions and confirms; writes reuse the existing incremental
@@ -1820,6 +1854,8 @@ export function AssemblyHost({
   const activeContentIdRef = useRef<string | null>(null);
   activeContentIdRef.current = contentId != null ? String(contentId) : null;
   templateIdRef.current = templateId;
+  pageOverrideContextRef.current = pageOverrideContext;
+  revisionRefreshErrorRef.current = revisionRefreshError;
   /** True while the post-schedule workflow/revision refresh is in flight (#9196). */
   const [postScheduleRefreshBusy, setPostScheduleRefreshBusy] = useState(false);
   /** Post-schedule refresh failure; offers a draft-preserving retry (#9196). */
@@ -1918,13 +1954,18 @@ export function AssemblyHost({
     if (contentId == null || templateId == null) {
       return;
     }
+    // Shared generation (#9369 Codex P2 round 5): the post-revision-write
+    // refresh bumps this before fetching the promoted revision's URL, so a
+    // late response from this earlier effect fetch can no longer revert
+    // the preview to the pre-promotion revision.
+    const gen = ++previewRequestGenRef.current;
     let cancelled = false;
     setLoading(true);
     setErrorKey(null);
     void (async () => {
       try {
         const loc = await fetchPreview(contentId, templateId);
-        if (cancelled) {
+        if (cancelled || gen !== previewRequestGenRef.current) {
           return;
         }
         const href = resolveAssemblerHref(loc.previewUrl);
@@ -1935,12 +1976,12 @@ export function AssemblyHost({
           setPreviewHref(href);
         }
       } catch {
-        if (!cancelled) {
+        if (!cancelled && gen === previewRequestGenRef.current) {
           setPreviewHref(null);
           setErrorKey(ASSEMBLY_MSG.PREVIEW_FAILED);
         }
       } finally {
-        if (!cancelled) {
+        if (!cancelled && gen === previewRequestGenRef.current) {
           setLoading(false);
         }
       }
@@ -2083,6 +2124,14 @@ export function AssemblyHost({
     forceCheckinGenRef.current += 1;
     revisionWriteLockRef.current = false;
     overridesReloadRequiredRef.current = false;
+    // Invalidate any in-flight override read and slot mutation
+    // (#9369 round 5): late completions for the previous item drop instead
+    // of landing on the new one. (Preview fetches are already cancelled
+    // by the effect cleanup on item change.)
+    pageOverridesGenRef.current += 1;
+    pageOverridesPendingRef.current = false;
+    slotMutationLockRef.current = false;
+    setSlotMutationBusy(false);
     setRestoreOpen(false);
     setRestoreBusy(false);
     setRestoreRevisions([]);
@@ -2978,6 +3027,57 @@ export function AssemblyHost({
     if (previewOnlyRef.current) {
       throw new Error("Related content is read-only in Preview only.");
     }
+    assertSlotMutationWritable();
+  }
+
+  /**
+   * True while a revision restore/promote (or its failed-refresh retry
+   * state) owns this item (#9369 Codex P2 round 5). Ref-based so a dialog
+   * opened before the revision write started still refuses at write time,
+   * mirroring the preview-only guard above.
+   */
+  function revisionWriteOwnsItem(): boolean {
+    return (
+      revisionWriteLockRef.current ||
+      publishActionLockRef.current ||
+      revisionRefreshErrorRef.current != null
+    );
+  }
+
+  /** Refuse a slot/related write while a revision write owns the item. */
+  function assertSlotMutationWritable(): void {
+    if (slotMutationLockRef.current) {
+      throw new Error("A slot change is already in progress.");
+    }
+    if (revisionWriteOwnsItem()) {
+      throw new Error(
+        "Slot changes are unavailable while a revision change is in progress.",
+      );
+    }
+  }
+
+  /**
+   * Run one slot/related mutation under the slot lock (#9369 round 5):
+   * revision writes refuse to start underneath it
+   * ({@code revisionWriteBlocked}) and a second slot write refuses while
+   * it is held. The finally releases only for the item that acquired it,
+   * so a stale completion after navigation cannot clear a newer lock.
+   */
+  async function runSerializedSlotMutation<T>(
+    write: () => Promise<T>,
+  ): Promise<T> {
+    assertSlotMutationWritable();
+    const ownerId = activeContentIdRef.current;
+    slotMutationLockRef.current = true;
+    setSlotMutationBusy(true);
+    try {
+      return await write();
+    } finally {
+      if (activeContentIdRef.current === ownerId) {
+        slotMutationLockRef.current = false;
+        setSlotMutationBusy(false);
+      }
+    }
   }
 
   /**
@@ -2988,6 +3088,9 @@ export function AssemblyHost({
    */
   useEffect(() => {
     if (contentId == null || !isPageItem) {
+      pageOverridesGenRef.current += 1;
+      pageOverridesPendingRef.current = false;
+      pageOverrideContextRef.current = null;
       setPageOverrideContext(null);
       setPageRegions([]);
       setPageRegionsBaseline([]);
@@ -2999,10 +3102,15 @@ export function AssemblyHost({
       setStyleOverrideNotice(null);
       return;
     }
+    // Generation guard (#9369 Codex P2 round 5): a revision refresh bumps
+    // the generation to invalidate this pre-restore read, so its late
+    // response drops instead of installing pre-restore Layout/Style.
+    const gen = ++pageOverridesGenRef.current;
+    pageOverridesPendingRef.current = true;
     let cancelled = false;
     const ownerId = String(contentId);
-    const gen = ++pageOverridesGenRef.current;
     setPageOverrideContext(null);
+    pageOverrideContextRef.current = null;
     setPageRegions([]);
     setPageRegionsBaseline([]);
     setPageCssOverride("");
@@ -3021,6 +3129,8 @@ export function AssemblyHost({
         ) {
           return;
         }
+        pageOverridesPendingRef.current = false;
+        pageOverrideContextRef.current = context;
         setPageOverrideContext(context);
         const regions = context?.page.body ?? [];
         setPageRegions(regions);
@@ -3036,6 +3146,8 @@ export function AssemblyHost({
           gen === pageOverridesGenRef.current &&
           activeContentIdRef.current === ownerId
         ) {
+          pageOverridesPendingRef.current = false;
+          pageOverrideContextRef.current = null;
           setPageOverrideContext(null);
         }
       }
@@ -3314,6 +3426,13 @@ export function AssemblyHost({
           folderPath: null,
         }
       : null;
+  /**
+   * Slot-bar disabled state (#9369 round 5): no slot mutation starts while
+   * another slot mutation is in flight or a revision write owns the item
+   * (handlers re-check via refs regardless of this render state).
+   */
+  const slotActionsBlocked =
+    slotMutationBusy || publishActionPending || revisionRefreshError != null;
 
   const finishSlotDependentPick = useCallback((value: SlotDependentPick | null) => {
     const current = slotPickerRef.current;
@@ -3513,9 +3632,13 @@ export function AssemblyHost({
     }
     setSlotNotice(null);
     try {
-      await moveSlotRel(draggedId, "INDEX", targetIndex);
-      setSelectedRelId(draggedId);
-      await refreshCanvas();
+      // Serialized with revision writes (#9369 round 5): refuse the drop
+      // while a restore/promote owns the item instead of racing it.
+      await runSerializedSlotMutation(async () => {
+        await moveSlotRel(draggedId, "INDEX", targetIndex);
+        setSelectedRelId(draggedId);
+        await refreshCanvas();
+      });
     } catch {
       setSlotNotice(message(ASSEMBLY_MSG.SLOT_FAILED));
     }
@@ -3568,14 +3691,17 @@ export function AssemblyHost({
     }
     setSlotNotice(null);
     try {
-      const created = await changeSlotTemplate(
-        draggedId,
-        targetSlotId,
-        found.item.templateId,
-      );
-      setSelectedSlotId(targetSlotId);
-      setSelectedRelId(created?.relationshipId ?? draggedId);
-      await refreshCanvas();
+      // Serialized with revision writes (#9369 round 5), as the item drop.
+      await runSerializedSlotMutation(async () => {
+        const created = await changeSlotTemplate(
+          draggedId,
+          targetSlotId,
+          found.item.templateId,
+        );
+        setSelectedSlotId(targetSlotId);
+        setSelectedRelId(created?.relationshipId ?? draggedId);
+        await refreshCanvas();
+      });
     } catch {
       setSlotNotice(message(ASSEMBLY_MSG.SLOT_FAILED));
     }
@@ -4825,6 +4951,11 @@ export function AssemblyHost({
       incrementalApproveBusy ||
       incrementalUnapproveBusy ||
       incrementalRemoveBusy ||
+      // Codex P2 round 5 (#9369): a slot/related mutation rewrites the
+      // same relationships a restore/promote replaces, so it serializes
+      // with revision writes in both directions.
+      slotMutationBusy ||
+      slotMutationLockRef.current ||
       revisionWriteLockRef.current ||
       // A committed revision write whose refresh failed must be retried
       // to completion before any new revision write starts.
@@ -4850,6 +4981,19 @@ export function AssemblyHost({
     itemId: string,
     isCurrent: () => boolean,
   ): Promise<boolean> {
+    // Invalidate pre-restore page-override reads up front (#9369 Codex P2
+    // round 5): a mount read still in flight must never install its
+    // pre-restore Layout/Style after this refresh. The reload requirement
+    // comes from the live pending/context mirrors, not the render closure
+    // (which is null while the initial read is pending — the round-5 bug).
+    const overridesWerePending = pageOverridesPendingRef.current;
+    pageOverridesGenRef.current += 1;
+    if (
+      isPageItem &&
+      (overridesWerePending || pageOverrideContextRef.current != null)
+    ) {
+      overridesReloadRequiredRef.current = true;
+    }
     const [stateResult, fieldsResult] = await Promise.allSettled([
       loadTransitions(itemId),
       loadFields(itemId),
@@ -4887,15 +5031,25 @@ export function AssemblyHost({
         restoredDoc,
         restoredBar,
       ]);
-      if (pageOverrideContext != null) {
+      if (pageOverrideContextRef.current != null) {
         overridesReloadRequiredRef.current = true;
       }
       if (overridesReloadRequiredRef.current) {
+        // Own generation for this reload (#9369 round 5): the bump above
+        // already invalidated the pre-restore mount read; this reload is
+        // the only read that may install the restored document.
+        const overridesGen = ++pageOverridesGenRef.current;
+        pageOverridesPendingRef.current = true;
         try {
           const context = await loadPageOverrides(Number(itemId));
-          if (!isCurrent()) {
+          if (
+            !isCurrent() ||
+            overridesGen !== pageOverridesGenRef.current
+          ) {
             return false;
           }
+          pageOverridesPendingRef.current = false;
+          pageOverrideContextRef.current = context;
           // Codex P2 round 3: a reload that yields no context for an
           // item that had one is a refresh failure, not an empty
           // document — Layout/Style must not silently lose its context.
@@ -4916,9 +5070,14 @@ export function AssemblyHost({
           setPageCssOverrideBaseline(css);
           resetStyleOverrideHistory(css);
         } catch {
-          if (!isCurrent()) {
+          if (
+            !isCurrent() ||
+            overridesGen !== pageOverridesGenRef.current
+          ) {
             return false;
           }
+          pageOverridesPendingRef.current = false;
+          pageOverrideContextRef.current = null;
           refreshed = false;
           setPageOverrideContext(null);
           setPageRegions([]);
@@ -4964,28 +5123,43 @@ export function AssemblyHost({
       if (liveTemplateId == null) {
         refreshed = false;
       } else {
+        // Shared generation (#9369 Codex P2 round 5): bump before fetching
+        // so an earlier still-pending preview-effect fetch for this same
+        // template is invalidated — its late pre-promotion response must
+        // not revert the href installed here.
+        const previewGen = ++previewRequestGenRef.current;
         try {
           const loc = await fetchPreview(Number(itemId), liveTemplateId);
           if (!isCurrent()) {
             return false;
           }
-          if (templateIdRef.current !== liveTemplateId) {
-            // Stale-template response: leave previewHref to the
-            // preview effect for the current selection.
+          if (
+            previewGen !== previewRequestGenRef.current ||
+            templateIdRef.current !== liveTemplateId
+          ) {
+            // Stale response: a newer preview owner (effect for the
+            // current selection) holds previewHref; leave it alone and
+            // do not fail this refresh on its account.
           } else {
             const href = resolveAssemblerHref(loc.previewUrl);
             if (href == null) {
               refreshed = false;
+              setLoading(false);
             } else {
               setPreviewHref(href);
+              setLoading(false);
             }
           }
         } catch {
           if (!isCurrent()) {
             return false;
           }
-          if (templateIdRef.current === liveTemplateId) {
+          if (
+            previewGen === previewRequestGenRef.current &&
+            templateIdRef.current === liveTemplateId
+          ) {
             refreshed = false;
+            setLoading(false);
           }
         }
       }
@@ -5040,7 +5214,9 @@ export function AssemblyHost({
       takedownBusy ||
       incrementalApproveBusy ||
       incrementalUnapproveBusy ||
-      incrementalRemoveBusy
+      incrementalRemoveBusy ||
+      slotMutationBusy ||
+      slotMutationLockRef.current
     ) {
       return;
     }
@@ -5733,29 +5909,50 @@ export function AssemblyHost({
   async function runSlotAction(name: string): Promise<void> {
     setSlotNotice(null);
     try {
-      const result = await dispatchAction(
-        { name, label: name, url: "", sortRank: 0, menuType: "MENUITEM" },
-        {
-          item: null,
-          slot: slotCtx,
-          addToSlot,
-          removeSlotRel,
-          moveSlotRel,
-          changeSlotTemplate,
-          createItem,
-          openWindow,
-          pickSlotDependent,
-          pickSlotCreate,
-          pickSlotTemplateSlot,
-          confirm: confirmSlotViaDialog,
-        },
-      );
-      if (result.messageKey) {
-        setSlotNotice(message(result.messageKey));
-      }
-      if (result.refresh) {
-        await refreshCanvas();
-      }
+      // Serialized with revision writes (#9369 Codex P2 round 5): the whole
+      // dispatch (picker + relationship write + canvas refresh) holds the
+      // slot lock, and refuses to start — or to write after a picker that
+      // resolves late — while a restore/promote owns the item. The seam
+      // wrappers below re-assert at the actual write moment inside
+      // dispatchAction for write paths reached mid-flight.
+      await runSerializedSlotMutation(async () => {
+        const guardedSlotSeam = <Args extends unknown[], Result>(
+          seam: (...args: Args) => Promise<Result>,
+        ): ((...args: Args) => Promise<Result>) =>
+          async (...args: Args) => {
+            // This dispatch already holds the slot lock, so only the
+            // revision-ownership half of the guard applies here.
+            if (revisionWriteOwnsItem()) {
+              throw new Error(
+                "Slot changes are unavailable while a revision change is in progress.",
+              );
+            }
+            return seam(...args);
+          };
+        const result = await dispatchAction(
+          { name, label: name, url: "", sortRank: 0, menuType: "MENUITEM" },
+          {
+            item: null,
+            slot: slotCtx,
+            addToSlot: guardedSlotSeam(addToSlot),
+            removeSlotRel: guardedSlotSeam(removeSlotRel),
+            moveSlotRel: guardedSlotSeam(moveSlotRel),
+            changeSlotTemplate: guardedSlotSeam(changeSlotTemplate),
+            createItem,
+            openWindow,
+            pickSlotDependent,
+            pickSlotCreate,
+            pickSlotTemplateSlot,
+            confirm: confirmSlotViaDialog,
+          },
+        );
+        if (result.messageKey) {
+          setSlotNotice(message(result.messageKey));
+        }
+        if (result.refresh) {
+          await refreshCanvas();
+        }
+      });
     } catch {
       setSlotNotice(message(ASSEMBLY_MSG.SLOT_FAILED));
     }
@@ -7358,7 +7555,8 @@ export function AssemblyHost({
               revisionRefreshError != null ||
               incrementalApproveBusy ||
               incrementalUnapproveBusy ||
-              incrementalRemoveBusy
+              incrementalRemoveBusy ||
+              slotMutationBusy
             }
             onClick={() => void handleForceCheckin()}
           >
@@ -7496,7 +7694,8 @@ export function AssemblyHost({
               revisionRefreshError != null ||
               incrementalApproveBusy ||
               incrementalUnapproveBusy ||
-              incrementalRemoveBusy
+              incrementalRemoveBusy ||
+              slotMutationBusy
             }
             onClick={() => void handleRestoreOpen()}
           >
@@ -7670,19 +7869,28 @@ export function AssemblyHost({
             loadLocal={loadRelatedLocal}
             insertRelationship={async (request) => {
               assertRelatedWritable();
-              const created = await addToSlot(request);
-              await applyCanvasRefresh(false);
-              return created;
+              // Serialized slot mutations (#9369 round 5): the write and
+              // its canvas refresh hold the slot lock, and every seam
+              // refuses while a revision write owns the item.
+              return runSerializedSlotMutation(async () => {
+                const created = await addToSlot(request);
+                await applyCanvasRefresh(false);
+                return created;
+              });
             }}
             removeRelationship={async (relationshipId) => {
               assertRelatedWritable();
-              await removeSlotRel(relationshipId);
-              await applyCanvasRefresh(false);
+              await runSerializedSlotMutation(async () => {
+                await removeSlotRel(relationshipId);
+                await applyCanvasRefresh(false);
+              });
             }}
             moveRelationship={async (relationshipId, direction) => {
               assertRelatedWritable();
-              await moveSlotRel(relationshipId, direction);
-              await applyCanvasRefresh(false);
+              await runSerializedSlotMutation(async () => {
+                await moveSlotRel(relationshipId, direction);
+                await applyCanvasRefresh(false);
+              });
             }}
             changeSnippetTemplate={async (
               relationshipId,
@@ -7690,17 +7898,25 @@ export function AssemblyHost({
               nextTemplateId,
             ) => {
               assertRelatedWritable();
-              const changed = await changeSlotTemplate(
-                relationshipId,
-                slotId,
-                nextTemplateId,
-              );
-              await applyCanvasRefresh(false);
-              return changed;
+              return runSerializedSlotMutation(async () => {
+                const changed = await changeSlotTemplate(
+                  relationshipId,
+                  slotId,
+                  nextTemplateId,
+                );
+                await applyCanvasRefresh(false);
+                return changed;
+              });
             }}
             loadAllowedTemplates={loadAllowedTemplates}
             listFolder={loadRelatedFolder}
-            createRelatedItem={createItem}
+            createRelatedItem={async (request) => {
+              // Quick-add creates then inserts: refuse the create itself
+              // while a revision write owns the item (#9369 round 5), so
+              // no orphan item is created for an insert that must refuse.
+              assertRelatedWritable();
+              return createItem(request);
+            }}
           />
         </section>
       ) : null}
@@ -7769,6 +7985,7 @@ export function AssemblyHost({
                 incrementalApproveBusy ||
                 incrementalUnapproveBusy ||
                 incrementalRemoveBusy ||
+                slotMutationBusy ||
                 restoreRevisions.length === 0 ||
                 !restoreRestorable ||
                 parseRevisionId(restoreSelected) == null
@@ -8166,7 +8383,8 @@ export function AssemblyHost({
                 takedownBusy ||
                 incrementalApproveBusy ||
                 incrementalUnapproveBusy ||
-                incrementalRemoveBusy
+                incrementalRemoveBusy ||
+                slotMutationBusy
               }
               onClick={() => void handleRetryRevisionRefresh()}
             >
@@ -8557,7 +8775,7 @@ export function AssemblyHost({
                 data-drop-target={
                   dragOverRelId === item.relationshipId ? "true" : undefined
                 }
-                draggable
+                draggable={!slotActionsBlocked}
                 title={
                   selectedSlot.items.length > 1
                     ? message(ASSEMBLY_MSG.SLOT_DRAG_HINT)
@@ -8615,7 +8833,7 @@ export function AssemblyHost({
             type="button"
             className={styles.slotBtn}
             data-testid="assembly-slot-add"
-            disabled={selectedSlotId == null}
+            disabled={selectedSlotId == null || slotActionsBlocked}
             onClick={() => void runSlotAction("Slot_Add")}
           >
             {message(ASSEMBLY_MSG.SLOT_ADD)}
@@ -8624,7 +8842,7 @@ export function AssemblyHost({
             type="button"
             className={styles.slotBtn}
             data-testid="assembly-slot-create"
-            disabled={selectedSlotId == null}
+            disabled={selectedSlotId == null || slotActionsBlocked}
             onClick={() => void runSlotAction("Slot_Create")}
           >
             {message(ASSEMBLY_MSG.SLOT_CREATE)}
@@ -8650,7 +8868,7 @@ export function AssemblyHost({
             type="button"
             className={styles.slotBtn}
             data-testid="assembly-slot-move-up"
-            disabled={selectedRelId == null}
+            disabled={selectedRelId == null || slotActionsBlocked}
             onClick={() => void runSlotAction("Arrange_MoveUpLeft")}
           >
             {message(ASSEMBLY_MSG.SLOT_MOVE_UP)}
@@ -8659,7 +8877,7 @@ export function AssemblyHost({
             type="button"
             className={styles.slotBtn}
             data-testid="assembly-slot-move-down"
-            disabled={selectedRelId == null}
+            disabled={selectedRelId == null || slotActionsBlocked}
             onClick={() => void runSlotAction("Arrange_MoveDownRight")}
           >
             {message(ASSEMBLY_MSG.SLOT_MOVE_DOWN)}
@@ -8668,7 +8886,7 @@ export function AssemblyHost({
             type="button"
             className={styles.slotBtn}
             data-testid="assembly-slot-change"
-            disabled={selectedRelId == null}
+            disabled={selectedRelId == null || slotActionsBlocked}
             onClick={() => void runSlotAction("Arrange_ChangeTemplateSlot")}
           >
             {message(ASSEMBLY_MSG.SLOT_CHANGE)}
@@ -8686,7 +8904,7 @@ export function AssemblyHost({
             type="button"
             className={styles.slotBtn}
             data-testid="assembly-slot-remove"
-            disabled={selectedRelId == null}
+            disabled={selectedRelId == null || slotActionsBlocked}
             onClick={() => void runSlotAction("Arrange_Remove")}
           >
             {message(ASSEMBLY_MSG.SLOT_REMOVE)}

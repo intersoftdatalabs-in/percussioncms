@@ -84,7 +84,9 @@
  * visual editor chrome: the restore toggle loads the revision list only
  * when opened, restore/promote confirm in-app then refresh content and
  * preview, and force check-in is offered only for another user's
- * checkout behind an owner-naming confirm.</p>
+ * checkout behind an owner-naming confirm. Slot mutations serialize
+ * with revision writes (round 5): while a restore confirm/write owns
+ * the item the slot Move controls lock and send nothing.</p>
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
@@ -1858,6 +1860,59 @@ test.describe("assembly host editor modes and unified session", () => {
           });
         },
       );
+      // Round-5 slot serialization (#9369): a canvas with a selectable
+      // slot item plus a captured move endpoint, registered after the
+      // shared empty-canvas mock so this test's handlers win.
+      const slotMoveCalls = [];
+      await page.route(
+        "**/services/assembly/slot-relationships/canvas**",
+        async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              ownerId: 42,
+              templateId: 7,
+              slots: [
+                {
+                  slotId: 3,
+                  name: "sidebar",
+                  label: "Sidebar",
+                  items: [
+                    {
+                      relationshipId: 88,
+                      ownerId: 42,
+                      dependentId: 7,
+                      slotId: 3,
+                      templateId: 4,
+                      sortRank: 0,
+                    },
+                    {
+                      relationshipId: 89,
+                      ownerId: 42,
+                      dependentId: 8,
+                      slotId: 3,
+                      templateId: 4,
+                      sortRank: 1,
+                    },
+                  ],
+                },
+              ],
+            }),
+          });
+        },
+      );
+      await page.route(
+        "**/services/assembly/slot-relationships/*/move**",
+        async (route) => {
+          slotMoveCalls.push(route.request().url());
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: "{}",
+          });
+        },
+      );
 
       await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
       await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
@@ -1885,6 +1940,18 @@ test.describe("assembly host editor modes and unified session", () => {
         page.locator('[data-testid="assembly-confirm"]'),
       ).toHaveCount(0);
       expect(forceCalls).toHaveLength(0);
+
+      // Select a slot item (Layout mode) so the slot Move controls are
+      // live before the revision write starts.
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await expect(page.locator('[data-testid="assembly-slot-3"]')).toBeVisible({
+        timeout: 10_000,
+      });
+      await page.locator('[data-testid="assembly-slot-3"]').click();
+      await page.locator('[data-testid="assembly-slot-item-88"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-slot-move-up"]'),
+      ).toBeEnabled();
 
       // Revision restore: collapsed until opened, then list + promote form.
       await expect(
@@ -1925,6 +1992,12 @@ test.describe("assembly host editor modes and unified session", () => {
       await expect(
         page.locator('[data-testid="editor-incremental-remove"]'),
       ).toBeDisabled();
+      // Round 5 (#9369): slot mutations lock against the revision write
+      // too — Move Up is disabled and sends no move request.
+      await expect(
+        page.locator('[data-testid="assembly-slot-move-up"]'),
+      ).toBeDisabled();
+      expect(slotMoveCalls).toHaveLength(0);
       await page.locator('[data-testid="assembly-confirm-cancel"]').click();
       await expect(
         page.locator('[data-testid="assembly-confirm"]'),
@@ -1934,6 +2007,9 @@ test.describe("assembly host editor modes and unified session", () => {
       ).toBeEnabled();
       await expect(
         page.locator('[data-testid="editor-incremental-approve"]'),
+      ).toBeEnabled();
+      await expect(
+        page.locator('[data-testid="assembly-slot-move-up"]'),
       ).toBeEnabled();
       expect(restoreCalls).toHaveLength(0);
 
@@ -1954,6 +2030,14 @@ test.describe("assembly host editor modes and unified session", () => {
       await expect(
         page.locator('[data-testid="assembly-restore-error"]'),
       ).toHaveCount(0);
+
+      // Round 5 (#9369): once the restore settles the same Move Up goes
+      // through against the restored revision.
+      await page.locator('[data-testid="assembly-slot-move-up"]').click();
+      await expect
+        .poll(() => slotMoveCalls.length, { timeout: 10_000 })
+        .toBe(1);
+      expect(slotMoveCalls[0]).toContain("/slot-relationships/88/move");
 
       // C5 Live Proof (#9369): reopened restore panel over restored content.
       await page.locator('[data-testid="assembly-restore-toggle"]').click();
