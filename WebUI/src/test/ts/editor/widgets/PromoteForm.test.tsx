@@ -181,6 +181,60 @@ describe("PromoteForm", () => {
     expect(screen.queryByTestId("editor-promote-ok")).toBeNull();
   });
 
+  it("invokes the latest promoteRevision after confirmation, not the click-captured one (#9369 Codex P2)", async () => {
+    const stalePromote = vi.fn().mockResolvedValue(undefined);
+    const latestPromote = vi.fn().mockResolvedValue(undefined);
+    const staleOnPromoted = vi.fn().mockResolvedValue(undefined);
+    const latestOnPromoted = vi.fn().mockResolvedValue(undefined);
+    let resolveConfirm: ((value: boolean) => void) | null = null;
+    const confirmPromote = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveConfirm = resolve;
+        }),
+    );
+    const loadRevisions = vi.fn(async () => revisionsSummary());
+    const view = render(
+      <PromoteForm
+        itemId="42"
+        loadRevisions={loadRevisions}
+        promoteRevision={stalePromote}
+        onPromoted={staleOnPromoted}
+        confirmPromote={confirmPromote}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-promote-select")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-promote"));
+    await waitFor(() => {
+      expect(confirmPromote).toHaveBeenCalled();
+    });
+    // The host re-renders with fresh callbacks while the confirm is
+    // pending (e.g. its busy state changed). The post-confirm invocation
+    // must use the latest callbacks, not the click-captured props.
+    view.rerender(
+      <PromoteForm
+        itemId="42"
+        loadRevisions={loadRevisions}
+        promoteRevision={latestPromote}
+        onPromoted={latestOnPromoted}
+        confirmPromote={confirmPromote}
+      />,
+    );
+    await act(async () => {
+      resolveConfirm?.(true);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(latestPromote).toHaveBeenCalledWith("42", 2);
+    });
+    expect(stalePromote).not.toHaveBeenCalled();
+    expect(latestOnPromoted).toHaveBeenCalledWith("42", 2);
+    expect(staleOnPromoted).not.toHaveBeenCalled();
+    expect(screen.getByTestId("editor-promote-ok")).toBeTruthy();
+  });
+
   it("re-enables Promote for the new item after an item switch mid-flight (#9369 Codex P2)", async () => {
     let resolveFirst: (() => void) | null = null;
     const promoteRevision = vi

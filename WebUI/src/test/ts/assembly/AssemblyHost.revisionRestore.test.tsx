@@ -616,6 +616,121 @@ describe("AssemblyHost revision restore (#9369)", () => {
     await awaitEnabled("assembly-stage-item");
   });
 
+  it("refuses promote when a field save starts during the promote confirm (Codex P2 stale busy-state)", async () => {
+    let resolveConfirm: ((value: boolean) => void) | null = null;
+    const confirmRestore = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveConfirm = resolve;
+        }),
+    );
+    let resolveSave: ((value: ItemEditorFields) => void) | null = null;
+    const saveFields = vi.fn(
+      () =>
+        new Promise<ItemEditorFields>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const restoreRevision = vi.fn().mockResolvedValue(undefined);
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadRevisions,
+        restoreRevision,
+        confirmRestore,
+        saveFields: saveFields as never,
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-promote-form")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-promote"));
+    await waitFor(() => {
+      expect(confirmRestore).toHaveBeenCalled();
+    });
+    // A field save starts while the promote confirm is still pending.
+    // The promote seam must see the live saving state after the confirm,
+    // not the click-time closure (savingFields was false then).
+    await dirtyMetadataTitle("Save started during the promote confirm");
+    fireEvent.click(screen.getByTestId("assembly-field-save"));
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalled();
+    });
+    await act(async () => {
+      resolveConfirm?.(true);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-promote-error")).toBeTruthy();
+    });
+    expect(restoreRevision).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("editor-promote-ok")).toBeNull();
+    await act(async () => {
+      resolveSave?.(pageFields());
+      await Promise.resolve();
+    });
+  });
+
+  it("promotes when a field save in flight at the promote click finishes during the confirm (Codex P2 stale busy-state)", async () => {
+    let resolveConfirm: ((value: boolean) => void) | null = null;
+    const confirmRestore = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveConfirm = resolve;
+        }),
+    );
+    let resolveSave: ((value: ItemEditorFields) => void) | null = null;
+    const saveFields = vi.fn(
+      () =>
+        new Promise<ItemEditorFields>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const restoreRevision = vi.fn().mockResolvedValue(undefined);
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadRevisions,
+        restoreRevision,
+        confirmRestore,
+        saveFields: saveFields as never,
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-promote-form")).toBeTruthy();
+    });
+    // The save is in flight when the promote is clicked (the stale
+    // closure would still see savingFields=true after it finishes).
+    await dirtyMetadataTitle("Save in flight at the promote click");
+    fireEvent.click(screen.getByTestId("assembly-field-save"));
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalled();
+    });
+    fireEvent.click(screen.getByTestId("editor-promote"));
+    await waitFor(() => {
+      expect(confirmRestore).toHaveBeenCalled();
+    });
+    await act(async () => {
+      resolveSave?.(pageFields());
+      await Promise.resolve();
+    });
+    await awaitEnabled("assembly-field-save");
+    await act(async () => {
+      resolveConfirm?.(true);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(restoreRevision).toHaveBeenCalledWith("42", 1);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-promote-ok")).toBeTruthy();
+    });
+  });
+
   it("does not apply a stale canvas refresh after navigating mid-refresh (Codex P2)", async () => {
     let restored = false;
     let resolveCanvas: ((canvas: unknown) => void) | null = null;

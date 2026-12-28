@@ -66,6 +66,24 @@ export function PromoteForm({
    * resolves after the form unmounted (e.g. Preview only hid the panel)
    * must not reach the promote call on the strength of the item mirror. */
   const mountedRef = useRef(true);
+  /**
+   * Latest-callback mirrors (#9369 Codex P2, Erlang re-review): {@code
+   * handlePromote} captures the props as of the click, then awaits the
+   * confirm. Invoking the captured {@code promoteRevision} afterwards
+   * would run the host's pre-confirm closure — its busy-state check
+   * (e.g. AssemblyHost's {@code revisionWriteBlocked} reading the
+   * render-closure {@code savingFields}/{@code savingPageOverrides})
+   * would be stale: a save started during confirmation would race the
+   * promote, and a save that finished during confirmation would still
+   * falsely block it. Mirroring the callbacks during render (the same
+   * pattern as {@link itemIdRef} above) and invoking the mirrors after
+   * confirmation runs the host's latest closure instead. The same
+   * applies to {@code onPromoted}, invoked after the promote flight.
+   */
+  const promoteRevisionRef = useRef(promoteRevision);
+  promoteRevisionRef.current = promoteRevision;
+  const onPromotedRef = useRef(onPromoted);
+  onPromotedRef.current = onPromoted;
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -122,11 +140,14 @@ export function PromoteForm({
     setError(null);
     setDone(false);
     try {
-      await promoteRevision(promotedItemId, revId);
+      // Latest callback, not the click-captured prop (see
+      // promoteRevisionRef): after the confirm await the host may have
+      // re-rendered with fresh busy state the promote seam must see.
+      await promoteRevisionRef.current(promotedItemId, revId);
       if (!isCurrentItem()) {
         return;
       }
-      await onPromoted?.(promotedItemId, revId);
+      await onPromotedRef.current?.(promotedItemId, revId);
       if (!isCurrentItem()) {
         return;
       }

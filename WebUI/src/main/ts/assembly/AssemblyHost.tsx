@@ -1383,13 +1383,6 @@ export function AssemblyHost({
   );
   /** Bumped per item so late lifecycle responses never land on the next item. */
   const lifecycleGenRef = useRef(0);
-  /**
-   * Page-override read ownership epoch (#9423): the item-switch reset, the
-   * mount read, and the post-asset-change reload all move this epoch so a
-   * late reload from the previous item can never install its Layout/Style
-   * document on (or invalidate the read for) the item the author moved to.
-   */
-  const pageOverridesGenRef = useRef(0);
   const renameSyncedForRef = useRef<string | null>(null);
   const copyToFolderButtonRef = useRef<HTMLButtonElement | null>(null);
   const recycleErrorRef = useRef<HTMLDivElement | null>(null);
@@ -1695,7 +1688,12 @@ export function AssemblyHost({
    * the generation at refresh start invalidates that read; the pending and
    * context mirrors (live refs, unlike the render closure) tell the
    * refresh whether a reload is required even when the context state has
-   * not landed yet.
+   * not landed yet. The same epoch is the #9423 ownership guard: the
+   * item-switch reset, the mount read, and the post-asset-change reload
+   * all move it so a late reload from the previous item can never install
+   * its Layout/Style document on (or invalidate the read for) the item
+   * the author moved to. (Single declaration — #9369 and #9423 each
+   * added one on their own branches; the rebase keeps this one.)
    */
   const pageOverridesGenRef = useRef(0);
   const pageOverridesPendingRef = useRef(false);
@@ -5495,6 +5493,11 @@ export function AssemblyHost({
    * the shared publish-action lock (and restore busy) for the whole
    * restoreRevision flight so Stage/lifecycle/force writes cannot race
    * the promote, and refuses to start while another write is in flight.
+   * PromoteForm invokes its latest {@code promoteRevision} callback after
+   * the confirm await (#9369 Codex P2), so the {@code revisionWriteBlocked}
+   * check below reads this render's busy state — a save started during
+   * confirmation blocks the promote, and a save that finished during
+   * confirmation no longer falsely blocks it.
    * The lock releases only for the captured epoch, so a stale completion
    * after an item switch never clears a newer action's lock.
    */
