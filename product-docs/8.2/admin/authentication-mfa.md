@@ -724,9 +724,19 @@ decrypted with whichever configured private key (primary or secondary) unwraps t
 rollover needs no sign-in gap. The staged private keys are write-only, encrypted at rest
 (like every SSO secret, including under secure-key rotation), and never appear in API reads
 or the SP metadata. To promote a staged pair once the IdP trusts it: copy the staged
-certificate and private key into the **primary** SP signing/encryption fields, then tick the
-corresponding **Clear the secondary … keypair on save** box in the same save (or a later one)
-to retire the staged copy. A staged pair is all-or-nothing like a primary pair: a certificate
+(new) certificate and private key into the **primary** SP signing/encryption fields and, in
+the same save, copy the outgoing primary pair into the **secondary** fields, replacing the
+staged copy there — do **not** tick the **Clear the secondary … keypair on save** box in
+that save. The server tries only the primary and secondary private keys when decrypting, so
+keeping the outgoing pair in the secondary slot means assertions the IdP still encrypts to
+the old certificate (cached metadata or already in flight) keep decrypting alongside
+assertions encrypted to the new certificate: rollover has no sign-in gap. Only after the
+IdP has stopped encrypting to the old certificate **and** any outstanding assertions
+encrypted to it have expired, tick the corresponding **Clear the secondary … keypair on
+save** box in a later save to retire the outgoing pair from the secondary slot. Clearing
+the secondary slot in the promotion save itself would retire the old decryption key while
+the IdP may still encrypt to the old certificate, and those sign-ins would fail decryption.
+A staged pair is all-or-nothing like a primary pair: a certificate
 without its private key (or vice versa) is rejected, and clearing the fields alone is a
 half-pair error rather than a silent removal — use the explicit clear checkbox. The
 primary signing key remains the key that signs AuthnRequests until promotion, so an IdP that
