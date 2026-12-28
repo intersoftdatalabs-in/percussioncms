@@ -121,6 +121,22 @@ import org.w3c.dom.NodeList;
  * {@code rxconfig/i18n/sys_createTranslations.properties} lowercase, {@code rxconfig/Server/...}
  * for featureset/stylesheet), so resolution tries each layout with portable {@link Path} joins.
  *
+ * <p>The CMS Jetty runtime domains (#9398, Slice of #9029) extend the same discovery to the
+ * remaining live Jetty files under {@code modules/perc-jetty/src/main/jetty/defaults/}:
+ * {@code etc/artemis/broker.xml} (category {@code Messaging}: persistence/security toggles,
+ * data directories, the in-VM acceptor, address settings, and the declared notification/
+ * publishing/email queues), {@code etc/perc-mq.xml} (category {@code Messaging}: the embedded
+ * broker and JNDI connection-factory/queue resources), {@code etc/jetty-rewrite.xml} (category
+ * {@code HTTP/TLS}: the rewrite handler, its original-path property, and redirect/rewrite
+ * rules), {@code etc/login.conf} (category {@code Auth}: JAAS application blocks, login-module
+ * classes, control flags and options), and {@code start.d/perc-logging.ini} (category {@code
+ * Logging}: active {@code --module} directives only, so the shipped commented-out {@code
+ * console-capture} module is not reported as enabled). Credential-named XML/JAAS/ini values
+ * (Set/Call/option names such as {@code password}, or credential-bearing values) are carried
+ * internally only as secret raw values and masked by {@link ConfigurationCatalog#toEntry};
+ * secret context propagates down the Jetty XML walk so a value nested under a credential-named
+ * {@code <Set>} or {@code <Call>} is masked too.
+ *
  * <p>Missing files yield an empty discovery (the static Server/JVM catalog is unaffected), so
  * unit/embedded contexts without a deployed logging/datasource layout simply show no read-only
  * domain entries. All path resolution uses {@link Path} joins (Windows/Linux/macOS safe).
@@ -174,6 +190,11 @@ final class ReadOnlyConfigDomains {
   static final String SOURCE_STYLESHEET_CLEANUP_FILTER = "stylesheetCleanupFilter.xml";
   static final String SOURCE_SYS_CREATE_TRANSLATIONS = "sys_createTranslations.properties";
   static final String SOURCE_CONTENT_CONNECTOR = "contentconnector.xml";
+  static final String SOURCE_BROKER_XML = "broker.xml";
+  static final String SOURCE_PERC_MQ_XML = "perc-mq.xml";
+  static final String SOURCE_JETTY_REWRITE_XML = "jetty-rewrite.xml";
+  static final String SOURCE_JETTY_LOGIN_CONF = "login.conf";
+  static final String SOURCE_PERC_LOGGING_INI = "perc-logging.ini";
 
   static final String CATEGORY_LOGGING = "Logging";
   static final String CATEGORY_DATASOURCES = "Datasources";
@@ -191,6 +212,7 @@ final class ReadOnlyConfigDomains {
   static final String CATEGORY_DIAGNOSTICS = "Diagnostics";
   static final String CATEGORY_SERVER = "Server";
   static final String CATEGORY_IMPORT = "Import";
+  static final String CATEGORY_MESSAGING = "Messaging";
 
   /** Object store keys whose values are credentials even though their names lack a marker. */
   private static final Set<String> OBJECTSTORE_SECRET_KEYS = Set.of("loginId", "loginPw");
@@ -1890,13 +1912,15 @@ final class ReadOnlyConfigDomains {
    * Production discovery for the catalog: every read-only domain (logging/datasources #9122, CMS
    * Jetty #9236, outbound #9237 via {@link #discover()}, the {@code system/config} operational
    * files and remaining {@code config.xml} sections #9270, plus the DTS security/Catalina/logging
-   * and Tomcat 11 files #9271). Missing files contribute no entries.
+   * and Tomcat 11 files #9271, plus the CMS Jetty runtime/Artemis/rewrite/JAAS files #9398).
+   * Missing files contribute no entries.
    */
   static Discovery discoverAll() {
     Accumulator acc = new Accumulator();
     acc.addAll(discover());
     discoverSystemConfig(systemConfigFiles(), acc);
     discoverDts(dtsConfigFiles(), acc);
+    discoverJettyRuntime(jettyRuntimeConfigFiles(), acc);
     return acc.toDiscovery();
   }
 
@@ -2717,6 +2741,1410 @@ final class ReadOnlyConfigDomains {
             acc, keyBase, label, CATEGORY_IMPORT, SOURCE_CONTENT_CONNECTOR, text, secretContext);
       }
     }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // CMS Jetty runtime domains: Artemis broker/MQ, rewrite, JAAS login, perc-logging (#9398)
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Resolved CMS Jetty runtime files (#9398; any component may be {@code null}/absent). The
+   * {@code perc-logging.ini} sources are a list because Jetty merges {@code jetty/defaults} with
+   * {@code jetty/base} overrides (base wins); tests supply fixture paths through {@link #of}.
+   */
+  record JettyRuntimeConfigFiles(
+      Path brokerXml,
+      Path percMqXml,
+      Path jettyRewriteXml,
+      Path loginConf,
+      List<Path> percLoggingIniSources) {
+
+    JettyRuntimeConfigFiles {
+      percLoggingIniSources =
+          percLoggingIniSources == null ? List.of() : List.copyOf(percLoggingIniSources);
+    }
+
+    static JettyRuntimeConfigFiles of(
+        Path brokerXml, Path percMqXml, Path jettyRewriteXml, Path loginConf, Path percLoggingIni) {
+      return new JettyRuntimeConfigFiles(
+          brokerXml,
+          percMqXml,
+          jettyRewriteXml,
+          loginConf,
+          percLoggingIni == null ? List.of() : List.of(percLoggingIni));
+    }
+
+    static JettyRuntimeConfigFiles none() {
+      return of(null, null, null, null, null);
+    }
+
+    /** Resolve the five CMS Jetty runtime files under one Jetty base directory (portable joins). */
+    static JettyRuntimeConfigFiles under(Path jettyBase) {
+      Path etc = jettyBase.resolve("etc");
+      return of(
+          etc.resolve("artemis").resolve(SOURCE_BROKER_XML),
+          etc.resolve(SOURCE_PERC_MQ_XML),
+          etc.resolve(SOURCE_JETTY_REWRITE_XML),
+          etc.resolve(SOURCE_JETTY_LOGIN_CONF),
+          jettyBase.resolve("start.d").resolve(SOURCE_PERC_LOGGING_INI));
+    }
+  }
+
+  /**
+   * Parse the given CMS Jetty runtime files (any may be {@code null}/absent). Absent or unreadable
+   * files contribute no entries; malformed or entity-bearing XML contributes none for that file.
+   */
+  static Discovery discoverJettyRuntime(JettyRuntimeConfigFiles files) {
+    Accumulator acc = new Accumulator();
+    discoverJettyRuntime(files, acc);
+    return acc.toDiscovery();
+  }
+
+  private static void discoverJettyRuntime(JettyRuntimeConfigFiles files, Accumulator acc) {
+    if (files == null) {
+      return;
+    }
+    if (isRegular(files.brokerXml())) {
+      parseBrokerXml(files.brokerXml(), acc);
+    }
+    if (isRegular(files.percMqXml())) {
+      parseJettyConfigureXml(
+          files.percMqXml(), "percMq", CATEGORY_MESSAGING, SOURCE_PERC_MQ_XML, acc);
+    }
+    if (isRegular(files.jettyRewriteXml())) {
+      parseJettyConfigureXml(
+          files.jettyRewriteXml(), "rewrite", CATEGORY_HTTP_TLS, SOURCE_JETTY_REWRITE_XML, acc);
+    }
+    if (isRegular(files.loginConf())) {
+      parseLoginConf(files.loginConf(), acc);
+    }
+    if (!files.percLoggingIniSources().isEmpty()) {
+      addPercLoggingIni(files.percLoggingIniSources(), acc);
+    }
+  }
+
+  /**
+   * Production CMS Jetty runtime resolution (#9398): first existing {@code etc} candidate for the
+   * single-file configs (broker under {@code etc/artemis/} first) and all existing {@code
+   * start.d/perc-logging.ini} candidates (defaults before base overrides).
+   */
+  static JettyRuntimeConfigFiles jettyRuntimeConfigFiles() {
+    return new JettyRuntimeConfigFiles(
+        firstExistingFile(brokerXmlCandidates()),
+        firstExistingFile(jettyCandidates(SOURCE_PERC_MQ_XML, "etc")),
+        firstExistingFile(jettyCandidates(SOURCE_JETTY_REWRITE_XML, "etc")),
+        firstExistingFile(jettyCandidates(SOURCE_JETTY_LOGIN_CONF, "etc")),
+        existingIniCandidates(SOURCE_PERC_LOGGING_INI, "start.d"));
+  }
+
+  /** Candidates for {@code broker.xml}: the shipped {@code etc/artemis/} layout, then {@code etc/}. */
+  private static List<Path> brokerXmlCandidates() {
+    List<Path> candidates = new ArrayList<>();
+    for (Path base : jettyBaseCandidates()) {
+      candidates.add(base.resolve("etc").resolve("artemis").resolve(SOURCE_BROKER_XML));
+    }
+    candidates.addAll(jettyCandidates(SOURCE_BROKER_XML, "etc"));
+    return candidates;
+  }
+
+  /**
+   * Shared read-only Admin entry for the #9398 CMS Jetty runtime domains: secret when the catalog
+   * key looks credential-bearing, the value does, or a credential-named ancestor element
+   * ({@code <Set>}/{@code <Call>}/JAAS option) forces it.
+   */
+  private static void addJettyRuntimeValue(
+      Accumulator acc,
+      String key,
+      String displayName,
+      String category,
+      String sourceFile,
+      String rawValue,
+      boolean forceSecret) {
+    if (rawValue == null) {
+      return;
+    }
+    addOperationalXmlValue(acc, key, displayName, category, sourceFile, rawValue, forceSecret);
+  }
+
+  /** Local name of an element, tolerating namespace-aware and non-namespace-aware parsers. */
+  private static String localTag(Element element) {
+    String local = element.getLocalName();
+    if (local != null) {
+      return local;
+    }
+    String tag = element.getTagName();
+    int colon = tag.indexOf(':');
+    return colon >= 0 ? tag.substring(colon + 1) : tag;
+  }
+
+  /** Direct child elements of a parent, in document order. */
+  private static List<Element> childElements(Element parent) {
+    List<Element> children = new ArrayList<>();
+    for (Node node = parent.getFirstChild(); node != null; node = node.getNextSibling()) {
+      if (node instanceof Element child) {
+        children.add(child);
+      }
+    }
+    return children;
+  }
+
+  /**
+   * Catalog key segment for a kebab-case XML tag/attribute: {@code persistence-enabled} becomes
+   * {@code persistenceEnabled}; already-camelCase names pass through unchanged.
+   */
+  private static String camelToken(String raw, String fallback) {
+    String token = keyToken(raw, fallback);
+    StringBuilder out = new StringBuilder();
+    boolean capitalize = false;
+    for (int i = 0; i < token.length(); i++) {
+      char c = token.charAt(i);
+      if (c == '-') {
+        capitalize = true;
+        continue;
+      }
+      out.append(capitalize ? Character.toUpperCase(c) : c);
+      capitalize = false;
+    }
+    return out.isEmpty() ? fallback : out.toString();
+  }
+
+  /** Identity segment for names that may contain dots (addresses, queues, modules): dots become '-'. */
+  private static String identityToken(String raw, String fallback) {
+    return keyToken(raw, fallback).replace('.', '-');
+  }
+
+  /**
+   * Parse Artemis {@code broker.xml} (#9398, category {@code Messaging}): the core name,
+   * persistence/security toggles and data directories, acceptors, address settings, and the
+   * declared addresses/queues. The shipped file declares three queues ({@code
+   * PERCUSSION.NOTIFICATIONS}, {@code PERCUSSION.PUBLISHING}, {@code PERCUSSION.EMAIL}). Unknown
+   * core children fall back to a generic walk so new Artemis settings are still discovered.
+   * Malformed or entity-bearing files contribute no entries.
+   */
+  private static void parseBrokerXml(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_BROKER_XML);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null) {
+      return;
+    }
+    Element core = null;
+    for (Element child : childElements(root)) {
+      if ("core".equals(localTag(child))) {
+        core = child;
+        break;
+      }
+    }
+    if (core == null) {
+      core = root;
+    }
+    for (Element child : childElements(core)) {
+      addBrokerCoreChild(child, acc);
+    }
+  }
+
+  private static void addBrokerCoreChild(Element child, Accumulator acc) {
+    switch (localTag(child)) {
+      case "acceptors" -> addBrokerAcceptors(child, acc);
+      case "address-settings" -> addBrokerAddressSettings(child, acc);
+      case "addresses" -> addBrokerAddresses(child, acc);
+      default -> addBrokerCoreLeafOrSubtree(child, acc);
+    }
+  }
+
+  /**
+   * Unknown core children: leaf settings (name, toggles, directories) emit their trimmed text;
+   * nested subtrees walk generically so credential element names (for example a {@code <password>}
+   * under an unknown {@code <bridges>} element) keep their secret context instead of being
+   * flattened into one unclassified text entry (Codex P1, #9398).
+   */
+  private static void addBrokerCoreLeafOrSubtree(Element child, Accumulator acc) {
+    String tag = localTag(child);
+    String base = "artemisBroker." + camelToken(tag, tag);
+    if (hasElementChild(child)) {
+      addBrokerGeneric(child, base, "Artemis broker " + tag, acc, looksSecretKey(tag));
+    } else {
+      addBrokerValue(acc, base, "Artemis broker " + tag, StringUtils.trimToNull(child.getTextContent()));
+    }
+  }
+
+  private static void addBrokerAcceptors(Element acceptors, Accumulator acc) {
+    List<Element> children = childElements(acceptors);
+    Set<String> usedIdentities = new LinkedHashSet<>();
+    for (int i = 0; i < children.size(); i++) {
+      Element acceptor = children.get(i);
+      String rawName = StringUtils.trimToNull(acceptor.getAttribute("name"));
+      String identity =
+          uniqueIdentity(identityToken(rawName, "acceptor-" + i), i, usedIdentities);
+      String base = "artemisBroker.acceptor." + identity;
+      String label = "Artemis acceptor " + (rawName != null ? rawName : identity);
+      if (hasElementChild(acceptor)) {
+        // Nested acceptor parameters keep their element names (and secret context) instead of
+        // flattening into the ".value" text entry.
+        for (Element child : childElements(acceptor)) {
+          String tag = localTag(child);
+          addBrokerGeneric(
+              child, base + "." + camelToken(tag, tag), label + " " + tag, acc, looksSecretKey(tag));
+        }
+      } else {
+        String text = StringUtils.trimToNull(acceptor.getTextContent());
+        if (text != null) {
+          addBrokerValue(acc, base + ".value", label + " address", text);
+        }
+      }
+      addBrokerAttributes(acc, acceptor, base, label);
+    }
+  }
+
+  private static void addBrokerAddressSettings(Element settings, Accumulator acc) {
+    List<Element> children = childElements(settings);
+    for (int i = 0; i < children.size(); i++) {
+      Element setting = children.get(i);
+      if (!"address-setting".equals(localTag(setting))) {
+        continue;
+      }
+      String base = "artemisBroker.addressSetting." + i;
+      String label = "Artemis address setting " + i;
+      String match = StringUtils.trimToNull(setting.getAttribute("match"));
+      if (match != null) {
+        addBrokerValue(acc, base + ".match", label + " match pattern", match);
+      }
+      addBrokerAttributes(acc, setting, base, label, "match");
+      for (Element child : childElements(setting)) {
+        String tag = localTag(child);
+        String childBase = base + "." + camelToken(tag, tag);
+        boolean secret =
+            elementSecretContext(child, looksSecretKey(tag) || looksSecretKey(childBase));
+        if (child.getChildNodes() != null && hasElementChild(child)) {
+          addBrokerGeneric(child, childBase, label + " " + tag, acc, secret);
+        } else {
+          addJettyRuntimeValue(
+              acc,
+              childBase,
+              label + " " + tag,
+              CATEGORY_MESSAGING,
+              SOURCE_BROKER_XML,
+              child.getTextContent(),
+              secret);
+        }
+      }
+    }
+  }
+
+  private static void addBrokerAddresses(Element addresses, Accumulator acc) {
+    List<Element> children = childElements(addresses);
+    Set<String> usedIdentities = new LinkedHashSet<>();
+    for (int i = 0; i < children.size(); i++) {
+      Element address = children.get(i);
+      if (!"address".equals(localTag(address))) {
+        continue;
+      }
+      String rawName = StringUtils.trimToNull(address.getAttribute("name"));
+      String identity =
+          uniqueIdentity(identityToken(rawName, "address-" + i), i, usedIdentities);
+      String base = "artemisBroker.address." + identity;
+      String label = "Artemis address " + (rawName != null ? rawName : identity);
+      if (rawName != null) {
+        addBrokerValue(acc, base + ".name", label + " name", rawName);
+      }
+      addBrokerAttributes(acc, address, base, label, "name");
+      addBrokerAddressChildren(address, base, label, acc);
+    }
+  }
+
+  private static void addBrokerAddressChildren(
+      Element address, String base, String label, Accumulator acc) {
+    Set<String> usedQueueIds = new LinkedHashSet<>();
+    int queueIndex = 0;
+    for (Element child : childElements(address)) {
+      String tag = localTag(child);
+      if ("anycast".equals(tag) || "multicast".equals(tag)) {
+        // Routing containers: queues flatten under the address (routing type in the label).
+        addBrokerAttributes(acc, child, base + "." + camelToken(tag, tag), label + " " + tag);
+        queueIndex =
+            addBrokerQueues(child, base, label + " " + tag, queueIndex, usedQueueIds, acc);
+      } else if ("queue".equals(tag)) {
+        queueIndex = addBrokerQueue(child, base, label, queueIndex, usedQueueIds, acc);
+      } else {
+        addBrokerGeneric(
+            child,
+            base + "." + camelToken(tag, tag),
+            label + " " + tag,
+            acc,
+            looksSecretKey(tag));
+      }
+    }
+  }
+
+  private static int addBrokerQueues(
+      Element container,
+      String base,
+      String label,
+      int queueIndex,
+      Set<String> usedQueueIds,
+      Accumulator acc) {
+    int next = queueIndex;
+    for (Element child : childElements(container)) {
+      if ("queue".equals(localTag(child))) {
+        next = addBrokerQueue(child, base, label, next, usedQueueIds, acc);
+      }
+    }
+    return next;
+  }
+
+  private static int addBrokerQueue(
+      Element queue,
+      String base,
+      String label,
+      int queueIndex,
+      Set<String> usedQueueIds,
+      Accumulator acc) {
+    String rawName = StringUtils.trimToNull(queue.getAttribute("name"));
+    String identity =
+        uniqueIdentity(
+            identityToken(rawName, "queue-" + queueIndex), queueIndex, usedQueueIds);
+    String queueBase = base + ".queue." + identity;
+    String queueLabel = label + " queue " + (rawName != null ? rawName : identity);
+    if (rawName != null) {
+      addBrokerValue(acc, queueBase + ".name", queueLabel + " name", rawName);
+    }
+    addBrokerAttributes(acc, queue, queueBase, queueLabel, "name");
+    for (Element child : childElements(queue)) {
+      String tag = localTag(child);
+      boolean secret = elementSecretContext(child, looksSecretKey(tag));
+      if (hasElementChild(child)) {
+        addBrokerGeneric(
+            child, queueBase + "." + camelToken(tag, tag), queueLabel + " " + tag, acc, secret);
+      } else {
+        addJettyRuntimeValue(
+            acc,
+            queueBase + "." + camelToken(tag, tag),
+            queueLabel + " " + tag,
+            CATEGORY_MESSAGING,
+            SOURCE_BROKER_XML,
+            child.getTextContent(),
+            secret);
+      }
+    }
+    return queueIndex + 1;
+  }
+
+  private static void addBrokerAttributes(
+      Accumulator acc, Element element, String base, String label, String... skip) {
+    Set<String> skipped = Set.of(skip);
+    for (String attribute : sortedAttributeNames(element)) {
+      if (skipped.contains(attribute)) {
+        continue;
+      }
+      addBrokerValue(
+          acc,
+          base + "." + camelToken(attribute, attribute),
+          label + " " + attribute,
+          element.getAttribute(attribute));
+    }
+  }
+
+  private static void addBrokerValue(
+      Accumulator acc, String key, String displayName, String rawValue) {
+    addJettyRuntimeValue(
+        acc, key, displayName, CATEGORY_MESSAGING, SOURCE_BROKER_XML, rawValue, false);
+  }
+
+  /** Generic fallback walk for unknown Artemis elements (attributes + leaf text). */
+  /**
+   * Credential context for one generic-walk element: inherited context, its own credential-named
+   * tag, or a credential-bearing {@code name} attribute (for example a generic-walked {@code
+   * <Set name="password">}) — Codex P1 (#9398 round 2).
+   */
+  private static boolean elementSecretContext(Element element, boolean inherited) {
+    return inherited
+        || looksSecretKey(element.getAttribute("name"))
+        || looksSecretKey(localTag(element));
+  }
+
+  private static void addBrokerGeneric(
+      Element element, String keyBase, String label, Accumulator acc, boolean secretContext) {
+    boolean ownSecret = elementSecretContext(element, secretContext);
+    for (String attribute : sortedAttributeNames(element)) {
+      addJettyRuntimeValue(
+          acc,
+          keyBase + "." + camelToken(attribute, attribute),
+          label + " " + attribute,
+          CATEGORY_MESSAGING,
+          SOURCE_BROKER_XML,
+          element.getAttribute(attribute),
+          ownSecret);
+    }
+    List<Element> children = childElements(element);
+    if (children.isEmpty()) {
+      String text = element.getTextContent() == null ? "" : element.getTextContent().trim();
+      if (!text.isEmpty() || !element.hasAttributes()) {
+        addJettyRuntimeValue(
+            acc, keyBase, label, CATEGORY_MESSAGING, SOURCE_BROKER_XML, text, ownSecret);
+      }
+      return;
+    }
+    Set<String> usedSegments = new LinkedHashSet<>();
+    for (int i = 0; i < children.size(); i++) {
+      Element child = children.get(i);
+      String tag = localTag(child);
+      String segment =
+          uniqueIdentity(camelToken(tag, tag), i, usedSegments);
+      boolean childSecret =
+          ownSecret
+              || looksSecretKey(tag)
+              || looksSecretKey(segment)
+              || looksSecretKey(child.getAttribute("name"));
+      addBrokerGeneric(
+          child, keyBase + "." + segment, label + " " + tag, acc, childSecret);
+    }
+  }
+
+  /**
+   * Parse a Jetty XML configuration file ({@code perc-mq.xml} / {@code jetty-rewrite.xml}, #9398)
+   * by walking its {@code <Configure>} tree: top-level {@code <New>} beans key on their {@code id}
+   * (falling back to class/index), {@code <Set>} values nest under {@code .set.<name>}, {@code
+   * <Arg>} values keep their sibling index (blank args hold their position but emit no entry),
+   * nested {@code <New>} beans nest under the arg/set that holds them, and {@code <Property>} /
+   * {@code <Ref>} / {@code <Get>} attributes are surfaced verbatim. Credential context propagates
+   * from credential-named Set/Call/Property names to nested values. Malformed or entity-bearing
+   * files contribute no entries.
+   */
+  private static void parseJettyConfigureXml(
+      Path path, String keyPrefix, String category, String sourceFile, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, sourceFile);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null) {
+      return;
+    }
+    List<Element> children = childElements(root);
+    Set<String> usedTopLevel = new LinkedHashSet<>();
+    Set<String> usedTopLevelSets = new LinkedHashSet<>();
+    for (int i = 0; i < children.size(); i++) {
+      addJettyTopLevel(
+          children.get(i), keyPrefix, i, usedTopLevel, usedTopLevelSets, category, sourceFile, acc);
+    }
+  }
+
+  private static void addJettyTopLevel(
+      Element element,
+      String keyPrefix,
+      int index,
+      Set<String> usedTopLevel,
+      Set<String> usedTopLevelSets,
+      String category,
+      String sourceFile,
+      Accumulator acc) {
+    String tag = localTag(element);
+    if ("New".equals(tag)) {
+      String rawId = StringUtils.trimToNull(element.getAttribute("id"));
+      String rawClass = StringUtils.trimToNull(element.getAttribute("class"));
+      String identity =
+          uniqueIdentity(
+              identityToken(rawId != null ? rawId : rawClass, "new-" + index),
+              index,
+              usedTopLevel);
+      String label = "Jetty bean " + identity;
+      addJettyNew(
+          element,
+          keyPrefix + "." + identity,
+          label,
+          false,
+          category,
+          sourceFile,
+          acc);
+    } else if ("Set".equals(tag)) {
+      addJettySet(
+          element, keyPrefix, "Jetty configuration", false, usedTopLevelSets, index, category, sourceFile, acc);
+    } else if ("Get".equals(tag)) {
+      String rawId = StringUtils.trimToNull(element.getAttribute("id"));
+      String segment =
+          uniqueIdentity(identityToken(rawId, "get-" + index), index, usedTopLevel);
+      String base = keyPrefix + ".get." + segment;
+      addJettyAttributes(element, base, "Jetty get " + segment, false, category, sourceFile, acc);
+      addJettyGetChildren(element, base, "Jetty get " + segment, category, sourceFile, acc);
+    } else {
+      // Repeated top-level elements (for example multiple <Call> elements, Codex P2 #9398
+      // round 5) disambiguate instead of colliding on one shared key prefix.
+      String segment =
+          uniqueIdentity(camelToken(tag, tag), index, usedTopLevel);
+      addJettyGeneric(element, keyPrefix + "." + segment, "Jetty " + tag, false, category, sourceFile, acc);
+    }
+  }
+
+  /**
+   * Traverse a top-level {@code <Get>} subtree (#9398 Codex P2 round 2): Jetty applies nested
+   * settings under {@code <Get name="handler">} overrides, so {@code <Set>}/{@code<New>}/
+   * {@code <Call>}/{@code <Arg>} children dispatch through the same structured handlers (and
+   * credential classification) as {@code <New>} children instead of being silently omitted.
+   */
+  private static void addJettyGetChildren(
+      Element element, String base, String label, String category, String sourceFile, Accumulator acc) {
+    Set<String> usedCalls = new LinkedHashSet<>();
+    Set<String> usedSets = new LinkedHashSet<>();
+    int argIndex = 0;
+    int callIndex = 0;
+    int setIndex = 0;
+    for (Element child : childElements(element)) {
+      switch (localTag(child)) {
+        case "Set" ->
+            setIndex =
+                addJettySet(child, base, label, false, usedSets, setIndex, category, sourceFile, acc);
+        case "Call" ->
+            callIndex =
+                addJettyCall(
+                    child, base, label, false, usedCalls, callIndex, category, sourceFile, acc);
+        case "Arg" ->
+            addJettyArg(child, base, label, argIndex++, false, category, sourceFile, acc);
+        case "New" -> {
+          String rawId = StringUtils.trimToNull(child.getAttribute("id"));
+          String rawClass = StringUtils.trimToNull(child.getAttribute("class"));
+          String segment = identityToken(rawId != null ? rawId : rawClass, "new");
+          addJettyNew(
+              child, base + "." + segment, label + " " + segment, false, category, sourceFile, acc);
+        }
+        default -> {
+          String childTag = localTag(child);
+          addJettyGeneric(
+              child,
+              base + "." + camelToken(childTag, childTag),
+              label + " " + childTag,
+              looksSecretKey(childTag),
+              category,
+              sourceFile,
+              acc);
+        }
+      }
+    }
+  }
+
+  private static void addJettyNew(
+      Element element,
+      String base,
+      String label,
+      boolean secretContext,
+      String category,
+      String sourceFile,
+      Accumulator acc) {
+    String id = StringUtils.trimToNull(element.getAttribute("id"));
+    if (id != null) {
+      addJettyRuntimeValue(acc, base + ".id", label + " id", category, sourceFile, id, secretContext);
+    }
+    String beanClass = StringUtils.trimToNull(element.getAttribute("class"));
+    if (beanClass != null) {
+      addJettyRuntimeValue(
+          acc, base + ".class", label + " class", category, sourceFile, beanClass, secretContext);
+    }
+    addJettyAttributes(element, base, label, secretContext, category, sourceFile, acc, "id", "class");
+    Set<String> usedCalls = new LinkedHashSet<>();
+    Set<String> usedSets = new LinkedHashSet<>();
+    int argIndex = 0;
+    int callIndex = 0;
+    int setIndex = 0;
+    for (Element child : childElements(element)) {
+      switch (localTag(child)) {
+        case "Set" -> {
+          setIndex = addJettySet(child, base, label, secretContext, usedSets, setIndex, category, sourceFile, acc);
+        }
+        case "Call" -> {
+          callIndex = addJettyCall(child, base, label, secretContext, usedCalls, callIndex, category, sourceFile, acc);
+        }
+        case "Arg" -> {
+          addJettyArg(child, base, label, argIndex++, secretContext, category, sourceFile, acc);
+        }
+        case "New" -> {
+          String rawId = StringUtils.trimToNull(child.getAttribute("id"));
+          String rawClass = StringUtils.trimToNull(child.getAttribute("class"));
+          String segment = identityToken(rawId != null ? rawId : rawClass, "new");
+          addJettyNew(child, base + "." + segment, label + " " + segment, secretContext, category, sourceFile, acc);
+        }
+        default -> {
+          String tag = localTag(child);
+          addJettyGeneric(child, base + "." + camelToken(tag, tag), label + " " + tag, secretContext || looksSecretKey(tag), category, sourceFile, acc);
+        }
+      }
+    }
+  }
+
+  private static int addJettySet(
+      Element element,
+      String base,
+      String label,
+      boolean secretContext,
+      Set<String> usedSegments,
+      int setIndex,
+      String category,
+      String sourceFile,
+      Accumulator acc) {
+    String name = StringUtils.trimToNull(element.getAttribute("name"));
+    String segment =
+        uniqueIdentity(identityToken(name, "set-" + setIndex), setIndex, usedSegments);
+    String childBase = base + ".set." + segment;
+    String childLabel = label + " set " + (name != null ? name : segment);
+    boolean childSecret = secretContext || (name != null && looksSecretKey(name));
+    addJettyAttributes(element, childBase, childLabel, childSecret, category, sourceFile, acc, "name");
+    List<Element> children = childElements(element);
+    if (children.isEmpty()) {
+      addJettyRuntimeValue(
+          acc, childBase, childLabel, category, sourceFile, element.getTextContent(), childSecret);
+      return setIndex + 1;
+    }
+    boolean refEmitted = false;
+    for (Element child : children) {
+      String tag = localTag(child);
+      switch (tag) {
+        case "New" -> {
+          String rawId = StringUtils.trimToNull(child.getAttribute("id"));
+          String rawClass = StringUtils.trimToNull(child.getAttribute("class"));
+          String seg = identityToken(rawId != null ? rawId : rawClass, "new");
+          addJettyNew(child, childBase + "." + seg, childLabel + " " + seg, childSecret, category, sourceFile, acc);
+        }
+        case "Property" -> addJettyProperty(child, childBase + ".property", childLabel + " property", childSecret, category, sourceFile, acc);
+        case "Ref" -> {
+          String refid = StringUtils.trimToNull(child.getAttribute("refid"));
+          if (refid != null && !refEmitted) {
+            addJettyRuntimeValue(acc, childBase + ".refid", childLabel + " reference", category, sourceFile, refid, childSecret);
+            refEmitted = true;
+          }
+          addJettyAttributes(child, childBase, childLabel, childSecret, category, sourceFile, acc, "refid");
+        }
+        default -> addJettyGeneric(child, childBase + "." + camelToken(tag, tag), childLabel + " " + tag, childSecret || looksSecretKey(tag), category, sourceFile, acc);
+      }
+    }
+    return setIndex + 1;
+  }
+
+  private static int addJettyCall(
+      Element element,
+      String base,
+      String label,
+      boolean secretContext,
+      Set<String> usedSegments,
+      int callIndex,
+      String category,
+      String sourceFile,
+      Accumulator acc) {
+    String name = StringUtils.trimToNull(element.getAttribute("name"));
+    String segment =
+        uniqueIdentity(identityToken(name, "call-" + callIndex), callIndex, usedSegments);
+    String childBase = base + ".call." + segment;
+    String childLabel = label + " call " + (name != null ? name : segment);
+    boolean childSecret = secretContext || (name != null && looksSecretKey(name));
+    List<Element> children = childElements(element);
+    if (children.isEmpty()) {
+      // A bare <Call name="start"/> invocation: the entry value is the invoked method name.
+      addJettyRuntimeValue(
+          acc, childBase, childLabel, category, sourceFile, name != null ? name : "", childSecret);
+      return callIndex + 1;
+    }
+    if (name != null) {
+      addJettyRuntimeValue(acc, childBase + ".name", childLabel + " name", category, sourceFile, name, childSecret);
+    }
+    int argIndex = 0;
+    for (Element child : children) {
+      if ("Arg".equals(localTag(child))) {
+        addJettyArg(child, childBase, childLabel, argIndex++, childSecret, category, sourceFile, acc);
+      } else {
+        String tag = localTag(child);
+        addJettyGeneric(child, childBase + "." + camelToken(tag, tag), childLabel + " " + tag, childSecret || looksSecretKey(tag), category, sourceFile, acc);
+      }
+    }
+    return callIndex + 1;
+  }
+
+  private static void addJettyArg(
+      Element element,
+      String base,
+      String label,
+      int argIndex,
+      boolean secretContext,
+      String category,
+      String sourceFile,
+      Accumulator acc) {
+    String childBase = base + ".arg." + argIndex;
+    String childLabel = label + " argument " + argIndex;
+    // A named argument (<Arg name="password">, Codex P1 #9398 round 3) carries its credential
+    // context in the name attribute: classify before emitting the value or traversing children.
+    String argName = StringUtils.trimToNull(element.getAttribute("name"));
+    boolean argSecret = secretContext || (argName != null && looksSecretKey(argName));
+    if (argName != null) {
+      addJettyRuntimeValue(acc, childBase + ".name", childLabel + " name", category, sourceFile, argName, argSecret);
+    }
+    List<Element> children = childElements(element);
+    if (children.isEmpty()) {
+      String text = StringUtils.trimToNull(element.getTextContent());
+      if (text != null) {
+        addJettyRuntimeValue(acc, childBase, childLabel, category, sourceFile, text, argSecret);
+      }
+      return;
+    }
+    for (Element child : children) {
+      String tag = localTag(child);
+      switch (tag) {
+        case "New" -> addJettyNew(child, childBase, childLabel, argSecret, category, sourceFile, acc);
+        case "Property" -> addJettyProperty(child, childBase + ".property", childLabel + " property", argSecret, category, sourceFile, acc);
+        case "Ref" -> {
+          String refid = StringUtils.trimToNull(child.getAttribute("refid"));
+          if (refid != null) {
+            addJettyRuntimeValue(acc, childBase + ".refid", childLabel + " reference", category, sourceFile, refid, argSecret);
+          }
+        }
+        default -> addJettyGeneric(child, childBase + "." + camelToken(tag, tag), childLabel + " " + tag, argSecret || looksSecretKey(tag), category, sourceFile, acc);
+      }
+    }
+  }
+
+  private static void addJettyProperty(
+      Element element,
+      String base,
+      String label,
+      boolean secretContext,
+      String category,
+      String sourceFile,
+      Accumulator acc) {
+    String propName = StringUtils.trimToNull(element.getAttribute("name"));
+    boolean childSecret = secretContext || (propName != null && looksSecretKey(propName));
+    addJettyAttributes(element, base, label, childSecret, category, sourceFile, acc);
+    if (!element.hasAttributes() && childElements(element).isEmpty()) {
+      addJettyRuntimeValue(acc, base, label, category, sourceFile, element.getTextContent(), childSecret);
+    }
+    for (Element child : childElements(element)) {
+      String tag = localTag(child);
+      addJettyGeneric(child, base + "." + camelToken(tag, tag), label + " " + tag, childSecret || looksSecretKey(tag), category, sourceFile, acc);
+    }
+  }
+
+  private static void addJettyAttributes(
+      Element element,
+      String base,
+      String label,
+      boolean secretContext,
+      String category,
+      String sourceFile,
+      Accumulator acc,
+      String... skip) {
+    Set<String> skipped = Set.of(skip);
+    for (String attribute : sortedAttributeNames(element)) {
+      if (skipped.contains(attribute)) {
+        continue;
+      }
+      addJettyRuntimeValue(
+          acc,
+          base + "." + identityToken(attribute, attribute),
+          label + " " + attribute,
+          category,
+          sourceFile,
+          element.getAttribute(attribute),
+          secretContext);
+    }
+  }
+
+  /** Generic fallback walk for unknown Jetty XML elements (attributes + leaf text). */
+  private static void addJettyGeneric(
+      Element element,
+      String keyBase,
+      String label,
+      boolean secretContext,
+      String category,
+      String sourceFile,
+      Accumulator acc) {
+    boolean ownSecret = elementSecretContext(element, secretContext);
+    addJettyAttributes(element, keyBase, label, ownSecret, category, sourceFile, acc);
+    List<Element> children = childElements(element);
+    if (children.isEmpty()) {
+      String text = element.getTextContent() == null ? "" : element.getTextContent().trim();
+      if (!text.isEmpty() || !element.hasAttributes()) {
+        addJettyRuntimeValue(acc, keyBase, label, category, sourceFile, text, ownSecret);
+      }
+      return;
+    }
+    Set<String> usedSegments = new LinkedHashSet<>();
+    for (int i = 0; i < children.size(); i++) {
+      Element child = children.get(i);
+      String tag = localTag(child);
+      String rawId = StringUtils.trimToNull(child.getAttribute("id"));
+      String seg =
+          uniqueIdentity(
+              identityToken(rawId != null ? rawId : camelToken(tag, tag), tag + "-" + i),
+              i,
+              usedSegments);
+      boolean childSecret =
+          ownSecret
+              || looksSecretKey(tag)
+              || looksSecretKey(seg)
+              || looksSecretKey(child.getAttribute("name"));
+      addJettyGeneric(child, keyBase + "." + seg, label + " " + tag, childSecret, category, sourceFile, acc);
+    }
+  }
+
+  /**
+   * Parse the JAAS {@code login.conf} (#9398, category {@code Auth}): each application block
+   * ({@code rx.policy { … }}) contributes, per login module in order, its class, control flag
+   * ({@code required}/{@code sufficient}/…), and options ({@code name=value} tokens, or bare
+   * option tokens). Module entries may span lines and terminate at {@code ;}. Credential-named
+   * options (for example {@code password=…}) are masked by the shared classifier. A file with
+   * no application block contributes no entries.
+   */
+  private static void parseLoginConf(Path path, Accumulator acc) {
+    String text;
+    try {
+      text = Files.readString(path, StandardCharsets.UTF_8);
+    } catch (IOException | RuntimeException e) {
+      log.debug(
+          "Unable to read {} for read-only catalog discovery: {}",
+          path.getFileName(),
+          e.getMessage());
+      return;
+    }
+    String withoutBlockComments = stripJaasBlockComments(text);
+    JaasLoginParser parser = new JaasLoginParser(acc);
+    try {
+      for (String rawLine : withoutBlockComments.lines().toList()) {
+        // Inline // comments (Codex P2, #9398 round 4): strip trailing comments quote-aware so
+        // comment words never become module tokens; a malformed entry must never throw out of
+        // discovery and discard every other read-only domain with it.
+        String line = stripJaasLineComment(rawLine).trim();
+        if (!line.isEmpty()) {
+          parser.acceptLine(line);
+        }
+      }
+      parser.finish();
+    } catch (RuntimeException e) {
+      log.debug(
+          "Unable to parse {} for read-only catalog discovery (entries skipped): {}",
+          SOURCE_JETTY_LOGIN_CONF,
+          e.getMessage());
+    }
+  }
+
+  /**
+   * Remove JAAS {@code /* … *}{@code /} (and trailing {@code //} to end-of-line) comments outside
+   * quotes only (Erlang P1, #9398): comment-like sequences inside a quoted value — for example
+   * {@code path="/foo/*"} followed by {@code password="prefix*}{@code /alpha bravo"} — must survive
+   * verbatim so a credential tail can never be re-tokenized as part of a neighboring non-secret
+   * option. Backslash escapes inside quotes are honored, matching the other JAAS helpers. Each
+   * removed block comment is replaced by a single space so adjacent tokens stay separated; an
+   * unterminated block comment swallows the rest of the file rather than leaking comment words as
+   * module tokens.
+   */
+  private static String stripJaasBlockComments(String text) {
+    StringBuilder out = new StringBuilder(text.length());
+    char quote = 0;
+    boolean escaped = false;
+    int i = 0;
+    while (i < text.length()) {
+      char c = text.charAt(i);
+      if (quote != 0) {
+        out.append(c);
+        if (escaped) {
+          escaped = false;
+        } else if (c == '\\') {
+          escaped = true;
+        } else if (c == quote) {
+          quote = 0;
+        }
+        i++;
+        continue;
+      }
+      if (c == '"' || c == '\'') {
+        quote = c;
+        out.append(c);
+        i++;
+        continue;
+      }
+      if (c == '/' && i + 1 < text.length()) {
+        char next = text.charAt(i + 1);
+        if (next == '*') {
+          i += 2;
+          while (i < text.length()
+              && !(text.charAt(i) == '*' && i + 1 < text.length() && text.charAt(i + 1) == '/')) {
+            i++;
+          }
+          if (i < text.length()) {
+            i += 2; // consume the closing */
+          }
+          out.append(' ');
+          continue;
+        }
+        if (next == '/') {
+          i += 2;
+          while (i < text.length() && text.charAt(i) != '\n' && text.charAt(i) != '\r') {
+            i++;
+          }
+          continue;
+        }
+      }
+      out.append(c);
+      i++;
+    }
+    return out.toString();
+  }
+
+  /** Truncate a JAAS line at the first {@code //} comment outside quotes (backslash escapes honored). */
+  private static String stripJaasLineComment(String line) {
+    char quote = 0;
+    boolean escaped = false;
+    for (int i = 0; i + 1 < line.length(); i++) {
+      char c = line.charAt(i);
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (quote != 0 && c == '\\') {
+        escaped = true;
+        continue;
+      }
+      if (quote != 0) {
+        if (c == quote) {
+          quote = 0;
+        }
+        continue;
+      }
+      if (c == '"' || c == '\'') {
+        quote = c;
+      } else if (c == '/' && line.charAt(i + 1) == '/') {
+        return line.substring(0, i);
+      }
+    }
+    return line;
+  }
+
+  /** Line-driven JAAS {@code login.conf} parser: application blocks plus semicolon-ended modules. */
+  private static final class JaasLoginParser {
+    private final Accumulator acc;
+    private final Map<String, Integer> moduleCounts = new LinkedHashMap<>();
+    private String currentApp;
+    private String pendingAppName;
+    private final List<String> pendingTokens = new ArrayList<>();
+
+    JaasLoginParser(Accumulator acc) {
+      this.acc = acc;
+    }
+
+    void acceptLine(String line) {
+      String rest = line;
+      if (currentApp == null) {
+        // Between application blocks a leading ';' is the previous block's terminator, never an
+        // application name (Erlang P2, #9398): `alpha { … }; beta { … };` on one line must key
+        // beta under jaasLogin.beta, not jaasLogin.-.
+        rest = rest.trim();
+        while (rest.startsWith(";")) {
+          rest = rest.substring(1).trim();
+        }
+        if (rest.isEmpty()) {
+          return;
+        }
+        int brace = indexOutsideQuotes(rest, '{');
+        if (brace < 0) {
+          // Header split across lines (Codex P2, #9398 round 4): remember the application name
+          // so a brace on a following line still keys entries under the right application.
+          String[] parts = rest.trim().split("\\s+");
+          if (parts.length > 0 && !parts[0].isEmpty()) {
+            pendingAppName = parts[0];
+          }
+          return;
+        }
+        String[] head = rest.substring(0, brace).trim().split("\\s+");
+        currentApp =
+            head.length > 0 && !head[0].isEmpty() ? head[0] : pendingAppName;
+        if (currentApp == null) {
+          currentApp = "";
+        }
+        pendingAppName = null;
+        rest = rest.substring(brace + 1).trim();
+        if (rest.isEmpty()) {
+          return;
+        }
+      }
+      // Structural braces only (Codex P2, #9398 round 2): a quoted property expansion such as
+      // path="${user.home}/keys" must not be mistaken for the application-block terminator.
+      int close = indexOutsideQuotes(rest, '}');
+      if (close >= 0) {
+        acceptModuleText(rest.substring(0, close));
+        currentApp = null;
+        // Consume the ';' application terminator before recursing (Erlang P2, #9398), so an
+        // adjacent block on the same line is keyed under its own application name.
+        String tail = rest.substring(close + 1).trim();
+        while (tail.startsWith(";")) {
+          tail = tail.substring(1).trim();
+        }
+        if (!tail.isEmpty()) {
+          acceptLine(tail);
+        }
+      } else {
+        acceptModuleText(rest);
+      }
+    }
+
+    /** First index of {@code target} outside single/double quotes (backslash escapes honored). */
+    private static int indexOutsideQuotes(String text, char target) {
+      char quote = 0;
+      boolean escaped = false;
+      for (int i = 0; i < text.length(); i++) {
+        char c = text.charAt(i);
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (quote != 0) {
+          if (c == '\\') {
+            escaped = true;
+          } else if (c == quote) {
+            quote = 0;
+          }
+          continue;
+        }
+        if (c == '"' || c == '\'') {
+          quote = c;
+        } else if (c == target) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    private void acceptModuleText(String text) {
+      for (String token : tokenizeJaasText(text)) {
+        if (";".equals(token)) {
+          finishModule();
+        } else if (token.endsWith(";") && token.length() > 1) {
+          pendingTokens.add(token.substring(0, token.length() - 1));
+          finishModule();
+        } else {
+          pendingTokens.add(token);
+        }
+      }
+    }
+
+    /**
+     * Quote-aware JAAS tokenization (Codex P1, #9398): whitespace inside single/double quotes does
+     * not split a token, so {@code password="alpha bravo"} stays one option token instead of
+     * leaking {@code bravo"} as a separate bare option. Quote characters are retained here and
+     * stripped by {@link #unquoteJaasValue(String)} when the option value is extracted.
+     */
+    private static List<String> tokenizeJaasText(String text) {
+      JaasTextTokenizer tokenizer = new JaasTextTokenizer();
+      for (int i = 0; i < text.length(); i++) {
+        tokenizer.accept(text.charAt(i));
+      }
+      return tokenizer.finish();
+    }
+
+    /** Mutable quote-aware JAAS text tokenizer state (one token per whitespace run outside quotes). */
+    private static final class JaasTextTokenizer {
+      private final List<String> tokens = new ArrayList<>();
+      private final StringBuilder current = new StringBuilder();
+      private char quote;
+      private boolean escaped;
+
+      void accept(char c) {
+        if (escaped) {
+          current.append(c);
+          escaped = false;
+          return;
+        }
+        if (quote != 0) {
+          acceptQuoted(c);
+          return;
+        }
+        if (c == '"' || c == '\'') {
+          current.append(c);
+          quote = c;
+          return;
+        }
+        if (c == ';') {
+          // Unquoted semicolons delimit modules even without surrounding whitespace
+          // (`required;b.Login` is two modules, Codex P2 #9398 round 5).
+          flush();
+          tokens.add(";");
+          return;
+        }
+        if (Character.isWhitespace(c)) {
+          flush();
+        } else {
+          current.append(c);
+        }
+      }
+
+      private void acceptQuoted(char c) {
+        current.append(c);
+        if (c == '\\') {
+          escaped = true;
+        } else if (c == quote) {
+          quote = 0;
+        }
+      }
+
+      List<String> finish() {
+        flush();
+        return tokens;
+      }
+
+      private void flush() {
+        if (current.length() > 0) {
+          tokens.add(current.toString());
+          current.setLength(0);
+        }
+      }
+    }
+
+    /** Strip one pair of matching surrounding quotes (resolving backslash escapes) from a value. */
+    private static String unquoteJaasValue(String value) {
+      if (value.length() < 2) {
+        return value;
+      }
+      char first = value.charAt(0);
+      if ((first != '"' && first != '\'') || value.charAt(value.length() - 1) != first) {
+        return value;
+      }
+      String inner = value.substring(1, value.length() - 1);
+      StringBuilder out = new StringBuilder();
+      boolean escaped = false;
+      for (int i = 0; i < inner.length(); i++) {
+        char c = inner.charAt(i);
+        if (escaped) {
+          out.append(c);
+          escaped = false;
+        } else if (c == '\\') {
+          escaped = true;
+        } else {
+          out.append(c);
+        }
+      }
+      return out.toString();
+    }
+
+    void finish() {
+      finishModule();
+    }
+
+    private void finishModule() {
+      if (currentApp == null || pendingTokens.isEmpty()) {
+        pendingTokens.clear();
+        return;
+      }
+      List<String> tokens = List.copyOf(pendingTokens);
+      pendingTokens.clear();
+      int index = moduleCounts.getOrDefault(currentApp, 0);
+      moduleCounts.put(currentApp, index + 1);
+      String base = "jaasLogin." + keyToken(currentApp, "application") + ".module." + index;
+      String label = "JAAS login module " + index + " for application " + currentApp;
+      addJettyRuntimeValue(
+          acc, base + ".class", label + " class", CATEGORY_AUTH, SOURCE_JETTY_LOGIN_CONF, tokens.get(0), false);
+      if (tokens.size() > 1) {
+        addJettyRuntimeValue(
+            acc,
+            base + ".controlFlag",
+            label + " control flag",
+            CATEGORY_AUTH,
+            SOURCE_JETTY_LOGIN_CONF,
+            tokens.get(1),
+            false);
+      }
+      // A single-token module (`SoloModule;`, no control flag/options) is valid JAAS: guard the
+      // slice so it can never throw and discard the whole discovery (Codex P2, #9398 round 4).
+      List<String> options =
+          tokens.size() > 2
+              ? mergeSpacedJaasAssignments(tokens.subList(2, tokens.size()))
+              : List.of();
+      for (int i = 0; i < options.size(); i++) {
+        addJaasOption(options.get(i), i, base, label);
+      }
+    }
+
+    /**
+     * Reassemble spaced JAAS assignments (Codex P1, #9398 round 2): {@code password = "alpha
+     * bravo"} and {@code password= "alpha bravo"} tokenize as separate tokens, so merge {@code
+     * name} {@code =} {@code value} and {@code name=} {@code value} back into one {@code
+     * name=value} token before classification — a detached credential value must never become a
+     * bare, non-secret option.
+     */
+    private static List<String> mergeSpacedJaasAssignments(List<String> optionTokens) {
+      List<String> merged = new ArrayList<>();
+      for (int i = 0; i < optionTokens.size(); i++) {
+        String token = optionTokens.get(i);
+        if (token.endsWith("=") && i + 1 < optionTokens.size()) {
+          merged.add(token + optionTokens.get(i + 1));
+          i++;
+        } else if (
+            i + 1 < optionTokens.size()
+                && optionTokens.get(i + 1).startsWith("=")
+                && optionTokens.get(i + 1).length() > 1) {
+          // Whitespace before '=' only: `debug =true` tokenizes as `debug` + `=true` (Codex P2).
+          merged.add(token + optionTokens.get(i + 1));
+          i++;
+        } else if (i + 2 < optionTokens.size() && "=".equals(optionTokens.get(i + 1))) {
+          merged.add(token + "=" + optionTokens.get(i + 2));
+          i += 2;
+        } else {
+          merged.add(token);
+        }
+      }
+      return merged;
+    }
+
+    private void addJaasOption(String token, int index, String base, String label) {
+      int eq = token.indexOf('=');
+      if (eq > 0) {
+        String optionName = token.substring(0, eq);
+        addJettyRuntimeValue(
+            acc,
+            base + ".option." + identityToken(optionName, "option-" + index),
+            label + " option " + optionName,
+            CATEGORY_AUTH,
+            SOURCE_JETTY_LOGIN_CONF,
+            unquoteJaasValue(token.substring(eq + 1)),
+            looksSecretKey(optionName));
+        return;
+      }
+      // Unmatched fragments (a stray "=" or a bare quoted value with no option name) are never
+      // cataloged as public metadata: detached values are exactly how credentials leak.
+      if (token.startsWith("=") || token.startsWith("\"") || token.startsWith("'")) {
+        return;
+      }
+      addJettyRuntimeValue(
+          acc,
+          base + ".option." + identityToken(token, "option-" + index),
+          label + " option " + token,
+          CATEGORY_AUTH,
+          SOURCE_JETTY_LOGIN_CONF,
+          token,
+          looksSecretKey(token));
+    }
+  }
+
+  /**
+   * Parse {@code start.d/perc-logging.ini} (#9398, category {@code Logging}): active {@code
+   * --module} directives become {@code percLogging.module.<name>} entries (commented directives,
+   * such as the shipped {@code #--module=console-capture}, are not reported as enabled), other
+   * {@code --directives} become {@code percLogging.directive.<name>}, {@code key=value} lines
+   * become {@code percLogging.property.<key>}, and bare flags keep file order. When Jetty merges
+   * defaults with a base override, the later (base) value wins per key.
+   */
+  private static void addPercLoggingIni(List<Path> paths, Accumulator acc) {
+    Map<String, String> values = new LinkedHashMap<>();
+    Map<String, String> displayNames = new LinkedHashMap<>();
+    int flagIndex = 0;
+    for (Path path : paths) {
+      List<String> lines = readPercLoggingLines(path);
+      for (String rawLine : lines) {
+        String line = rawLine.trim();
+        if (!line.isEmpty() && !line.startsWith("#")) {
+          flagIndex = addPercLoggingLine(line, values, displayNames, flagIndex);
+        }
+      }
+    }
+    for (Map.Entry<String, String> entry : values.entrySet()) {
+      addJettyRuntimeValue(
+          acc,
+          entry.getKey(),
+          displayNames.getOrDefault(entry.getKey(), entry.getKey()),
+          CATEGORY_LOGGING,
+          SOURCE_PERC_LOGGING_INI,
+          entry.getValue(),
+          false);
+    }
+  }
+
+  /** Read one perc-logging.ini source (empty when absent/unreadable; never throws). */
+  private static List<String> readPercLoggingLines(Path path) {
+    if (!isRegular(path)) {
+      return List.of();
+    }
+    try {
+      return Files.readAllLines(path, StandardCharsets.UTF_8);
+    } catch (IOException | RuntimeException e) {
+      log.debug(
+          "Unable to read {} for read-only catalog discovery: {}",
+          path.getFileName(),
+          e.getMessage());
+      return List.of();
+    }
+  }
+
+  /** Classify one active perc-logging.ini line; returns the next bare-flag index. */
+  private static int addPercLoggingLine(
+      String line, Map<String, String> values, Map<String, String> displayNames, int flagIndex) {
+    String module = percLoggingModuleDirective(line);
+    if (module != null) {
+      putPercLoggingEntry(
+          values,
+          displayNames,
+          "percLogging.module." + identityToken(module, "module"),
+          module,
+          "Percussion logging Jetty module: " + module);
+      return flagIndex;
+    }
+    if (line.startsWith("--")) {
+      addPercLoggingDirective(line, values, displayNames);
+      return flagIndex;
+    }
+    int eq = line.indexOf('=');
+    if (eq > 0) {
+      String name = line.substring(0, eq).trim();
+      if (!name.isEmpty()) {
+        putPercLoggingEntry(
+            values,
+            displayNames,
+            "percLogging.property." + keyToken(name, "property"),
+            line.substring(eq + 1).trim(),
+            "Percussion logging setting: " + name);
+      }
+      return flagIndex;
+    }
+    int nextFlag = flagIndex + 1;
+    putPercLoggingEntry(
+        values,
+        displayNames,
+        "percLogging.flag." + nextFlag,
+        line,
+        "Percussion logging option " + nextFlag + " (" + flagToken(line) + ")");
+    return nextFlag;
+  }
+
+  /** Module name from a {@code --module=<name>} or {@code --module <name>} line, else null. */
+  private static String percLoggingModuleDirective(String line) {
+    if (line.startsWith("--module=")) {
+      return StringUtils.trimToNull(line.substring("--module=".length()));
+    }
+    if (line.startsWith("--module") && line.length() > 8 && Character.isWhitespace(line.charAt(8))) {
+      String[] parts = line.split("\\s+");
+      return parts.length > 1 ? parts[1] : null;
+    }
+    return null;
+  }
+
+  /** Record a non-module {@code --directive[=value]} perc-logging line. */
+  private static void addPercLoggingDirective(
+      String line, Map<String, String> values, Map<String, String> displayNames) {
+    String rest = line.substring(2);
+    int eq = rest.indexOf('=');
+    String name = (eq > 0 ? rest.substring(0, eq) : rest).trim();
+    if (name.isEmpty()) {
+      return;
+    }
+    String value = eq > 0 ? rest.substring(eq + 1).trim() : "";
+    putPercLoggingEntry(
+        values,
+        displayNames,
+        "percLogging.directive." + identityToken(name, "directive"),
+        value,
+        "Percussion logging directive: " + name);
+  }
+
+  private static void putPercLoggingEntry(
+      Map<String, String> values,
+      Map<String, String> displayNames,
+      String key,
+      String value,
+      String displayName) {
+    values.put(key, value);
+    displayNames.put(key, displayName);
   }
 
   /**

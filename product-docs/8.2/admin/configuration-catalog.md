@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357)
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357), plus the read-only CMS Jetty runtime files (Artemis broker.xml and perc-mq.xml, jetty-rewrite.xml, login.conf, perc-logging.ini) (#9398)
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -62,10 +62,17 @@ namespaces, elements, and attributes), `sys_createTranslations.properties`
 (translation relationship type and excluded locales), and
 `contentconnector.xml` (content-connector connection, selectors, extractors,
 loaders, and error handling, category `Import`, with its connection user and
-password always masked).
+password always masked); and the **read-only CMS Jetty runtime files** (#9398)
+under `jetty/defaults/etc/` (or the deployed `jetty/base/etc/` overrides):
+`artemis/broker.xml` and `perc-mq.xml` (embedded Artemis broker, JNDI
+connection factory and work queues, category `Messaging`),
+`jetty-rewrite.xml` (rewrite handler and redirect/rewrite rules, category
+`HTTP/TLS`), `login.conf` (JAAS `rx.policy` login module, category `Auth`),
+and `jetty/defaults/start.d/perc-logging.ini` (active Jetty logging modules,
+category `Logging`).
 Each entry carries typed metadata: key, display name, description, category
 (for example Server, Threading, Logging, Security, Datasources, HTTP/TLS, JVM,
-Shutdown, Outbound, Publishing, Audit, ObjectStore, Auth, Tomcat, Diagnostics), source
+Shutdown, Outbound, Publishing, Audit, ObjectStore, Auth, Tomcat, Diagnostics, Messaging), source
 file, data type, shipped default value, live configured value, secret flag,
 restart-required flag, primary visibility (Admin or Developer), a
 modified-from-default indicator, and a read-only flag for the discovered
@@ -637,6 +644,62 @@ that file), and absent optional files are omitted with no error:
 
 To change any of these values, edit the originating file and restart the
 server to apply it; the catalog never writes them.
+
+## CMS Jetty runtime, Artemis MQ, rewrite, JAAS, and perc-logging (#9398)
+
+The catalog also discovers the remaining live CMS Jetty files shipped under
+`modules/perc-jetty/src/main/jetty/defaults/`. Every entry is **read-only** and
+**Admin-only**, writes/rollbacks return HTTP 405, redacted export stays masked
+and import treats them as no-op (a differing proposed value is reported invalid
+in the dry-run diff and never applied), XML is parsed with external entities
+disabled (a malformed or entity-bearing file contributes no entries for that
+file), and absent optional files are omitted with no error. Base-directory
+overrides win over shipped defaults, and all resolution uses portable path
+joins:
+
+- **Artemis broker (`etc/artemis/broker.xml`, category `Messaging`)** — the
+  broker `name`, `persistence-enabled` and `security-enabled` toggles, the
+  bindings/journal/paging/large-messages directories, acceptors (for example
+  the in-VM `vm://0` acceptor), address settings (`match`, dead-letter and
+  expiry addresses, redelivery delay, auto-create/delete flags), and the
+  declared addresses and queues (`PERCUSSION.NOTIFICATIONS`,
+  `PERCUSSION.PUBLISHING`, `PERCUSSION.EMAIL`), keyed for example as
+  `artemisBroker.persistenceEnabled`,
+  `artemisBroker.addressSetting.0.deadLetterAddress`, and
+  `artemisBroker.address.PERCUSSION-EMAIL.queue.PERCUSSION-EMAIL.name`.
+  Resolved from `jetty/base/etc/artemis/broker.xml` when present, otherwise
+  the shipped `jetty/defaults/etc/artemis/broker.xml`.
+- **Percussion MQ wiring (`etc/perc-mq.xml`, category `Messaging`)** — the
+  embedded broker bean (`set.configResourcePath`, startup call), the JNDI
+  `java:/ConnectionFactory` resource and its `vm://0` connection-factory
+  argument, and the notification/publish/email queue resources, keyed for
+  example as `percMq.ConnectionFactory.arg.1` and
+  `percMq.PublishQueue.arg.2.arg.0`. Credential-named `<Set>` values are always
+  masked.
+- **Jetty rewrite (`etc/jetty-rewrite.xml`, category `HTTP/TLS`)** — the
+  rewrite handler bean, its `originalPathAttribute` property (including the
+  `requestedPath` default), and each redirect/rewrite rule's class and
+  pattern/location/regex/replacement sets, keyed in order as
+  `rewrite.set.handler.Rewrite.call.addRule…`, `…call.addRule-1…`, and so on.
+- **JAAS login (`etc/login.conf`, category `Auth`)** — per application block
+  (for example `rx.policy`), each login module's class, control flag
+  (`required`, `sufficient`, …), and options, keyed as
+  `jaasLogin.rx.policy.module.0.class` / `.controlFlag` /
+  `.option.<name>`. A `password=` option (or any credential-named option) is
+  always masked.
+- **Percussion logging module (`start.d/perc-logging.ini`, category
+  `Logging`)** — active `--module=` directives as
+  `percLogging.module.<name>` (the shipped `--module=perc-logging`), plus any
+  other `--directive`, `key=value`, or bare flag lines. Commented directives
+  are **not** reported as enabled: the shipped `#--module=console-capture`
+  line produces no entry, so the catalog never claims console capture is on
+  when only the comment remains.
+
+To change any of these values, edit the originating file (usually the
+deployed `jetty/base` override) and restart the server; the catalog never
+writes them. Enabling `console-capture`, for example, means uncommenting its
+`--module=` line in `perc-logging.ini` and restarting — after which it also
+appears here as `percLogging.module.console-capture`.
 
 ## Authentication, mail, and security-header keys (#9119)
 
