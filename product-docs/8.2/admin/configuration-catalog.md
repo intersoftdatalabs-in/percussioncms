@@ -738,8 +738,10 @@ error. All resolution uses portable path joins:
 - **Per-handler configs (`requestHandlers/*.xml`)** — `agentmanager.xml`
   agents with classes and schedules (category `Diagnostics`); `compare.xml`
   and `globaltemplates.xml` options (category `Server`); `jobhandler.xml`
-  categories, init parameters, and jobs (category `Diagnostics`, with
-  credential-named init-parameter values masked); and `storedActions.xml`
+  root-level (handler) init parameters — merged into every category/job by
+  the job handler — plus categories, init parameters, and jobs (category
+  `Diagnostics`, with credential-named init-parameter values masked); and
+  `storedActions.xml`
   summarized as an action-set count plus action-set/action/parameter names
   (category `Server`) rather than flattened. `compare.xml` and
   `storedActions.xml` declare an external DTD; the declaration is tolerated
@@ -748,11 +750,15 @@ error. All resolution uses portable path joins:
 - **MIME map (`mimemap.properties`, category `Server`)** — one entry per
   extension mapping, keyed `mimemap.<extension>` (for example
   `mimemap.aif` → `audio/aiff`).
-- **Package/dependency maps (`Deployer/sys_PackageConfiguration.xml`,
-  `Deployment/sys_DependencyMap.xml`, category `Publishing`)** — per
-  dependency definition (`objectType`, handler class, deployable flag,
-  `guidType`, …), plus the package deploy order and uninstall-ignore types
-  for the package configuration file.
+- **Package/dependency maps (`sys_PackageConfiguration.xml`,
+  `sys_DependencyMap.xml`, category `Publishing`)** — per dependency
+  definition (`objectType`, handler class, deployable flag, `guidType`, …),
+  plus the package deploy order and uninstall-ignore types for the package
+  configuration file. On an installed CMS these are read from their deployed
+  locations (`sys_Packager/server/cfg/sys_PackageConfiguration.xml` and
+  `sys_MultiServerManager/server/cfg/sys_DependencyMap.xml`), falling back to
+  the `rxconfig/Server/Deployer` / `rxconfig/Server/Deployment` and source
+  layouts.
 - **Native library loader (`sys_library_loader.xml`, category
   `Diagnostics`)** — the trace flag and, per operating system, each native
   library name/location loaded at startup.

@@ -65,6 +65,7 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
   private static final String RAW_TOMCAT_DIGEST = "0123456789abcdef0123456789abcdef01234567";
   private static final String RAW_COMPARE_SECRET = "compare-token-secret";
   private static final String RAW_JOB_PWD = "job-param-secret";
+  private static final String RAW_ROOT_JOB_PWD = "root-job-param-secret";
   private static final String RAW_PROC_PWD = "process-param-secret";
 
   private static final String DTS_REALM_PROPERTIES =
@@ -216,6 +217,13 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
       """
       <?xml version="1.0" encoding="UTF-8"?>
       <PSXJobHandlerConfiguration>
+        <InitParams>
+          <InitParam name="handlerRole" value="handler-admin" />
+          <InitParam name="password" value=\""""
+          + RAW_ROOT_JOB_PWD
+          + """
+      " />
+        </InitParams>
         <Categories>
           <Category name="deploy">
             <InitParams>
@@ -695,6 +703,21 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
             .getCurrentValue());
 
     // --- requestHandlers/jobhandler.xml ---
+    // Erlang P2 (#9442): root-level InitParams are handler params merged into every
+    // category/job context by PSJobHandlerConfiguration; they must be catalogued (masked).
+    assertEquals(
+        "handlerRole",
+        entry(adaptor, "requestHandler.jobhandler.handler.initParam.0.name").getCurrentValue());
+    assertEquals(
+        "handler-admin",
+        entry(adaptor, "requestHandler.jobhandler.handler.initParam.0.value").getCurrentValue());
+    ConfigurationCatalogEntry rootJobPwd =
+        entry(adaptor, "requestHandler.jobhandler.handler.initParam.1.value");
+    assertTrue(rootJobPwd.getSecret());
+    assertTrue(rootJobPwd.getSecretConfigured());
+    assertEquals("********", rootJobPwd.getCurrentValue());
+    assertEquals("Diagnostics", rootJobPwd.getCategory());
+    assertEquals("jobhandler.xml", rootJobPwd.getSourceFile());
     assertEquals(
         "deploy",
         entry(adaptor, "requestHandler.jobhandler.category.0.name").getCurrentValue());
@@ -814,7 +837,7 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
             "csmaps.xml",
             "rw_processes.xml",
             "sys_processes.xml"),
-        List.of(RAW_COMPARE_SECRET, RAW_JOB_PWD, RAW_PROC_PWD));
+        List.of(RAW_COMPARE_SECRET, RAW_JOB_PWD, RAW_ROOT_JOB_PWD, RAW_PROC_PWD));
     assertDesignerAndWritesBlocked(
         adaptor,
         designer,
@@ -949,5 +972,138 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
             List.of(
                 List.of("etc", "dts-realm.xml"),
                 List.of("resources", "etc", "dts-realm.xml"))));
+  }
+
+  @Test
+  void deployedDependencyMapLocationsAreSearchedBeforeSourceFallbacks() throws Exception {
+    // Erlang P2 (#9442): on an installed CMS the installer copies the dependency maps to
+    // sys_Packager/server/cfg/ and sys_MultiServerManager/server/cfg/ (installDistributionFiles.xml);
+    // production discovery must find them at those deployed locations.
+    Path installed = tempDir.resolve("installed");
+    Path deployedPackage =
+        installed
+            .resolve("sys_Packager")
+            .resolve("server")
+            .resolve("cfg")
+            .resolve(ReadOnlyConfigDomains.SOURCE_SYS_PACKAGE_CONFIGURATION_XML);
+    Path deployedDependencyMap =
+        installed
+            .resolve("sys_MultiServerManager")
+            .resolve("server")
+            .resolve("cfg")
+            .resolve(ReadOnlyConfigDomains.SOURCE_SYS_DEPENDENCY_MAP_XML);
+    Files.createDirectories(deployedPackage.getParent());
+    Files.createDirectories(deployedDependencyMap.getParent());
+    Files.writeString(deployedPackage, PACKAGE_CONFIGURATION_XML);
+    Files.writeString(deployedDependencyMap, DEPENDENCY_MAP_XML);
+
+    assertEquals(
+        deployedPackage,
+        ReadOnlyConfigDomains.findDeployedSysPackageConfiguration(List.of(installed)));
+    assertEquals(
+        deployedDependencyMap,
+        ReadOnlyConfigDomains.findDeployedSysDependencyMap(List.of(installed)));
+    // Deployed hits short-circuit the source-tree fallbacks.
+    assertEquals(
+        deployedPackage,
+        ReadOnlyConfigDomains.resolveSysPackageConfiguration(List.of(installed)));
+    assertEquals(
+        deployedDependencyMap,
+        ReadOnlyConfigDomains.resolveSysDependencyMap(List.of(installed)));
+    // Absent deployed files: the deployed search itself finds nothing (fallback still applies
+    // in production resolution, exercised via the short-circuit above when present).
+    Path emptyRoot = tempDir.resolve("installed-empty");
+    Files.createDirectories(emptyRoot);
+    assertNull(ReadOnlyConfigDomains.findDeployedSysPackageConfiguration(List.of(emptyRoot)));
+    assertNull(ReadOnlyConfigDomains.findDeployedSysDependencyMap(List.of(emptyRoot)));
+
+    // Behavioral: files discovered from the deployed locations produce Publishing entries.
+    ReadOnlyConfigDomains.Discovery discovery =
+        ReadOnlyConfigDomains.discoverSystemRouting(
+            ReadOnlyConfigDomains.SystemRoutingConfigFiles.of(
+                null,
+                null,
+                List.of(),
+                null,
+                deployedPackage,
+                deployedDependencyMap,
+                null,
+                null,
+                null,
+                null));
+    ConfigurationCatalogAdaptor deployedAdaptor = adaptor(true, discovery);
+    assertEquals(
+        "AclDef",
+        entry(deployedAdaptor, "deployer.packageConfiguration.dependencyDef.0.objectType")
+            .getCurrentValue());
+    assertEquals(
+        "Community",
+        entry(deployedAdaptor, "deployment.dependencyMap.dependencyDef.0.objectType")
+            .getCurrentValue());
+  }
+
+  @Test
+  void jobHandlerRootInitParamsAreDiscoveredAndMasked() throws Exception {
+    // Erlang P2 (#9442): PSJobHandlerConfiguration merges root-level InitParams into every
+    // category/job context; the read-only catalog must surface them (credentials masked)
+    // under a key prefix distinct from the category/job params.
+    String jobHandlerXml =
+        """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <PSXJobHandlerConfiguration>
+          <InitParams>
+            <InitParam name="globalTimeout" value="30" />
+            <InitParam name="apiPassword" value=\""""
+            + RAW_ROOT_JOB_PWD
+            + """
+        " />
+          </InitParams>
+          <Categories>
+            <Category name="deploy">
+              <InitParams />
+              <Jobs>
+                <Job jobType="export"
+                  className="com.percussion.deployer.server.PSExportJob">
+                  <InitParams />
+                </Job>
+              </Jobs>
+            </Category>
+          </Categories>
+        </PSXJobHandlerConfiguration>
+        """;
+    ReadOnlyConfigDomains.Discovery discovery =
+        ReadOnlyConfigDomains.discoverSystemRouting(
+            ReadOnlyConfigDomains.SystemRoutingConfigFiles.of(
+                null,
+                null,
+                List.of(write("requestHandlers/jobhandler.xml", jobHandlerXml)),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null));
+    ConfigurationCatalogAdaptor rootAdaptor = adaptor(true, discovery);
+    assertEquals(
+        "globalTimeout",
+        entry(rootAdaptor, "requestHandler.jobhandler.handler.initParam.0.name")
+            .getCurrentValue());
+    assertEquals(
+        "30",
+        entry(rootAdaptor, "requestHandler.jobhandler.handler.initParam.0.value")
+            .getCurrentValue());
+    assertFalse(
+        entry(rootAdaptor, "requestHandler.jobhandler.handler.initParam.0.value").getSecret());
+    ConfigurationCatalogEntry rootSecret =
+        entry(rootAdaptor, "requestHandler.jobhandler.handler.initParam.1.value");
+    assertTrue(rootSecret.getSecret());
+    assertTrue(rootSecret.getSecretConfigured());
+    assertEquals("********", rootSecret.getCurrentValue());
+    assertNoFieldContains(rootSecret, RAW_ROOT_JOB_PWD);
+    // Category entries are unaffected by the handler-level params.
+    assertEquals(
+        "deploy",
+        entry(rootAdaptor, "requestHandler.jobhandler.category.0.name").getCurrentValue());
   }
 }

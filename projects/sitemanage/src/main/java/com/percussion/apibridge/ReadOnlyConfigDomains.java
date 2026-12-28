@@ -2244,21 +2244,102 @@ final class ReadOnlyConfigDomains {
         handlerFiles.add(found);
       }
     }
+    List<Path> deployedBases = deployedLayoutBases();
     return new SystemRoutingConfigFiles(
         firstExistingFile(systemConfigCandidates(SOURCE_ADD_THUMBNAIL_URL_PROPERTIES)),
         firstExistingFile(systemConfigCandidates(SOURCE_REQUEST_HANDLERS_XML)),
         handlerFiles,
         firstExistingFile(systemConfigCandidates(SOURCE_MIMEMAP_PROPERTIES)),
-        firstExistingFile(
-            systemConfigSubdirCandidates(
-                List.of("Deployer"), SOURCE_SYS_PACKAGE_CONFIGURATION_XML)),
-        firstExistingFile(
-            systemConfigSubdirCandidates(
-                List.of("Deployment"), SOURCE_SYS_DEPENDENCY_MAP_XML)),
+        resolveSysPackageConfiguration(deployedBases),
+        resolveSysDependencyMap(deployedBases),
         firstExistingFile(systemConfigCandidates(SOURCE_SYS_LIBRARY_LOADER_XML)),
         firstExistingFile(systemConfigCandidates(SOURCE_CSMAPS_XML)),
         firstExistingFile(systemConfigCandidates(SOURCE_RW_PROCESSES_XML)),
         firstExistingFile(systemConfigCandidates(SOURCE_SYS_PROCESSES_XML)));
+  }
+
+  /**
+   * Install roots for the deployed dependency-map layouts: the {@code jetty.base}/rx-dir bases
+   * ({@link #baseCandidates()}) plus the grandparent of the deployed {@code rxconfig/Server}
+   * directory (the CMS assembly root) when it can be resolved. Deduplicated, order-preserving.
+   */
+  private static List<Path> deployedLayoutBases() {
+    Set<Path> bases = new LinkedHashSet<>(baseCandidates());
+    try {
+      Path rxConfigDir = Path.of(PSServer.getRxConfigDir());
+      Path assemblyRoot =
+          rxConfigDir.getParent() == null ? null : rxConfigDir.getParent().getParent();
+      if (assemblyRoot != null) {
+        bases.add(assemblyRoot);
+      }
+    } catch (RuntimeException e) {
+      log.debug(
+          "Unable to resolve rxconfig dir for deployed dependency-map discovery: {}",
+          e.getMessage());
+    }
+    return new ArrayList<>(bases);
+  }
+
+  /**
+   * Deployed {@code sys_PackageConfiguration.xml} under any supplied install root: the installer
+   * ({@code installDistributionFiles.xml}) copies {@code Deployer/sys_PackageConfiguration.xml}
+   * to {@code sys_Packager/server/cfg/} on an installed CMS, so that location must be searched
+   * (portable {@link Path} joins) — not only the {@code rxconfig/Server/Deployer} and source-tree
+   * layouts. Package-visible for the installed-layout regression test.
+   */
+  static Path findDeployedSysPackageConfiguration(List<Path> bases) {
+    return firstExistingUnderAny(
+        bases,
+        List.of(
+            List.of(
+                "sys_Packager", "server", "cfg", SOURCE_SYS_PACKAGE_CONFIGURATION_XML)));
+  }
+
+  /**
+   * Deployed {@code sys_DependencyMap.xml} under any supplied install root: the installer copies
+   * {@code Deployment/sys_DependencyMap.xml} to {@code sys_MultiServerManager/server/cfg/} on an
+   * installed CMS. Package-visible for the installed-layout regression test.
+   */
+  static Path findDeployedSysDependencyMap(List<Path> bases) {
+    return firstExistingUnderAny(
+        bases,
+        List.of(
+            List.of(
+                "sys_MultiServerManager",
+                "server",
+                "cfg",
+                SOURCE_SYS_DEPENDENCY_MAP_XML)));
+  }
+
+  /**
+   * Package configuration resolution (#9399): the deployed {@code sys_Packager/server/cfg}
+   * location under any install root wins; the {@code rxconfig/Server/Deployer} and source-tree
+   * {@code system/config/Deployer} layouts are fallbacks.
+   */
+  static Path resolveSysPackageConfiguration(List<Path> bases) {
+    Path deployed = findDeployedSysPackageConfiguration(bases);
+    if (deployed != null) {
+      return deployed;
+    }
+    return firstExistingFile(
+        systemConfigSubdirCandidates(
+            List.of("Deployer"), SOURCE_SYS_PACKAGE_CONFIGURATION_XML));
+  }
+
+  /**
+   * Dependency-map resolution (#9399): the deployed
+   * {@code sys_MultiServerManager/server/cfg} location under any install root wins; the
+   * {@code rxconfig/Server/Deployment} and source-tree {@code system/config/Deployment} layouts
+   * are fallbacks.
+   */
+  static Path resolveSysDependencyMap(List<Path> bases) {
+    Path deployed = findDeployedSysDependencyMap(bases);
+    if (deployed != null) {
+      return deployed;
+    }
+    return firstExistingFile(
+        systemConfigSubdirCandidates(
+            List.of("Deployment"), SOURCE_SYS_DEPENDENCY_MAP_XML));
   }
 
   /**
@@ -2400,15 +2481,18 @@ final class ReadOnlyConfigDomains {
   }
 
   /**
-   * Parse {@code requestHandlers/jobhandler.xml} (#9399): per {@code Category}, its name, init
-   * params (name + value; a credential-named param value is force-masked), and jobs (type +
-   * class + init params) (category {@code Diagnostics}).
+   * Parse {@code requestHandlers/jobhandler.xml} (#9399): the root-level (handler) {@code
+   * InitParams} — {@code PSJobHandlerConfiguration} loads them and merges them into every
+   * category/job context, so they are effective configuration — then per {@code Category}, its
+   * name, init params (name + value; a credential-named param value is force-masked), and jobs
+   * (type + class + init params) (category {@code Diagnostics}).
    */
   private static void parseJobHandler(Path path, Accumulator acc) {
     Element root = parseRoutingXmlRoot(path, "jobhandler.xml");
     if (root == null) {
       return;
     }
+    addJobInitParams(root, "requestHandler.jobhandler.handler", "Job handler", acc);
     List<Element> categories = new ArrayList<>();
     for (Element cats : childElementsNamed(root, "Categories")) {
       categories.addAll(childElementsNamed(cats, "Category"));
