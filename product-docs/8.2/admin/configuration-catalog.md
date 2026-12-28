@@ -737,7 +737,8 @@ DTS `Deployment/Server` (or `Staging/Deployment/Server`) layout:
   `<New>` bean keyed by bean id (`dtsRealm.metadataLogin…`), with its class and
   `<Set name=…>` values (`set.name`, `set.hotReload`, …). A credential-named
   set (for example `password`) is always masked; nested `<SystemProperty>`
-  attributes are preserved.
+  attributes and mixed direct text are preserved (for example
+  `set.config` carries the realm filename alongside `set.config.systemProperty.*`).
 - **Tomcat users (`conf/tomcat-users.xml`)** — role and user elements keyed
   in order (`dtsUsers.role.<n>.rolename`, `dtsUsers.user.<n>.name`/`.password`/
   `.roles`). Every `password` attribute is **always masked** (force-secret),
@@ -782,7 +783,8 @@ directories, or the source `system/config` layout:
 - **Process definitions (`rw_processes.xml` and `sys_processes.xml`, category
   `Server`)** — per process (`<keyPrefix>.process.<name>.name`/`.type`), each
   OS process definition (`processDef.<n>.os`) with its `dir`/`executable`
-  attributes, `params` (`params.<m>.name`/`.value`/`.resolver`) and `env`
+  attributes, `params` (`params.<m>.name`/`.value`/`.resolver`, with grouped
+  parameters nested under `params.<m>.group.<g>.*`) and `env`
   entries. A credential-named parameter or environment variable (for example
   `PASSWORD`) masks its value; the parameter name itself stays visible.
 

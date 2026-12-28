@@ -5818,13 +5818,19 @@ final class ReadOnlyConfigDomains {
   private static void addDtsRealmSet(
       Element set, String setBase, String label, boolean forceSecret, Accumulator acc) {
     List<Element> children = childElements(set);
+    String directText = directTextContent(set);
     if (children.isEmpty()) {
-      String text = StringUtils.trimToNull(set.getTextContent());
-      if (text != null) {
+      if (directText != null) {
         addOperationalXmlValue(
-            acc, setBase, label, CATEGORY_AUTH, SOURCE_DTS_REALM_XML, text, forceSecret);
+            acc, setBase, label, CATEGORY_AUTH, SOURCE_DTS_REALM_XML, directText, forceSecret);
       }
       return;
+    }
+    // Preserve mixed content: direct text alongside nested elements (for example
+    // <Set name="config"><SystemProperty .../>dts-realm.properties</Set>).
+    if (directText != null) {
+      addOperationalXmlValue(
+          acc, setBase, label, CATEGORY_AUTH, SOURCE_DTS_REALM_XML, directText, forceSecret);
     }
     for (Element child : children) {
       String tag = localTag(child);
@@ -5833,17 +5839,26 @@ final class ReadOnlyConfigDomains {
       addXmlAttributesWithSecret(
           acc, child, childBase, label + " " + tag, CATEGORY_AUTH, SOURCE_DTS_REALM_XML,
           childSecret);
-      String text = StringUtils.trimToNull(child.getTextContent());
-      if (text != null) {
-        if (hasElementChild(child)) {
-          addDtsRealmSet(child, childBase, label + " " + tag, childSecret, acc);
-        } else {
-          addOperationalXmlValue(
-              acc, childBase, label + " " + tag, CATEGORY_AUTH, SOURCE_DTS_REALM_XML, text,
-              childSecret);
+      addDtsRealmSet(child, childBase, label + " " + tag, childSecret, acc);
+    }
+  }
+
+  /** Concatenate trimmed direct TEXT/CDATA child content (not descendant element text). */
+  private static String directTextContent(Element element) {
+    StringBuilder out = new StringBuilder();
+    for (Node node = element.getFirstChild(); node != null; node = node.getNextSibling()) {
+      int type = node.getNodeType();
+      if (type == Node.TEXT_NODE || type == Node.CDATA_SECTION_NODE) {
+        String text = StringUtils.trimToNull(node.getNodeValue());
+        if (text != null) {
+          if (out.length() > 0) {
+            out.append(' ');
+          }
+          out.append(text);
         }
       }
     }
+    return out.length() == 0 ? null : out.toString();
   }
 
   /** Emit sorted XML attributes carrying a forced secret context (credential-named parents). */
@@ -6606,9 +6621,22 @@ final class ReadOnlyConfigDomains {
 
   private static void addProcessParams(
       Element params, String base, String label, String sourceFile, Accumulator acc) {
+    addProcessParamList(params, base, label, sourceFile, acc);
+  }
+
+  private static void addProcessParamList(
+      Element container, String base, String label, String sourceFile, Accumulator acc) {
     int index = 0;
-    for (Element param : childElements(params)) {
-      addProcessParam(param, base + "." + index++, label, sourceFile, acc);
+    for (Element param : childElements(container)) {
+      String segment = String.valueOf(index++);
+      if ("group".equals(localTag(param))) {
+        String groupBase = base + "." + segment + ".group";
+        addXmlAttributes(
+            acc, param, groupBase, label + " group", CATEGORY_SERVER, sourceFile);
+        addProcessParamList(param, groupBase, label + " group", sourceFile, acc);
+      } else {
+        addProcessParam(param, base + "." + segment, label, sourceFile, acc);
+      }
     }
   }
 

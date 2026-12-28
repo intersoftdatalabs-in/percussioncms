@@ -63,6 +63,7 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
   private static final String RAW_TOMCAT_USER_PASSWORD = "tomcat-user-secret";
   private static final String RAW_TOMCAT_ADMIN_PASSWORD = "tomcat-admin-secret";
   private static final String RAW_PROCESS_PASSWORD = "process-env-password-secret";
+  private static final String RAW_GROUP_PASSWORD = "process-group-password-secret";
 
   private static final String DTS_REALM_PROPERTIES =
       "# Jetty HashLoginService realm (username: password[,roles...])\n"
@@ -303,6 +304,10 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
             <params>
               <PSXParam name="spawn" />
               <PSXParam resolver="com.example.EnvResolver" value="-port 8080" />
+              <group>
+                <PSXParam name="cfg" value="{CONFIG_DIR}/exec.cfg" />
+                <PSXParam name="PASSWORD" value="@@GROUP_PASSWORD@@" />
+              </group>
             </params>
             <env>
               <PSXParam name="EXEC_PORT" value="8080" />
@@ -315,7 +320,8 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
         </PSXProcess>
       </Processes>
       """
-          .replace("@@PROCESS_PASSWORD@@", RAW_PROCESS_PASSWORD);
+          .replace("@@PROCESS_PASSWORD@@", RAW_PROCESS_PASSWORD)
+          .replace("@@GROUP_PASSWORD@@", RAW_GROUP_PASSWORD);
 
   private static final String SYS_PROCESSES_XML =
       """
@@ -499,6 +505,9 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
                 adaptor,
                 "dtsRealm.metadataLogin.set.config.systemProperty.name")
             .getCurrentValue());
+    assertEquals(
+        "dts-realm.properties",
+        entry(adaptor, "dtsRealm.metadataLogin.set.config").getCurrentValue());
     assertEquals(
         "true", entry(adaptor, "dtsRealm.metadataLogin.set.hotReload").getCurrentValue());
     ConfigurationCatalogEntry realmXmlPassword =
@@ -728,6 +737,18 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
         entry(adaptor, "rwProcesses.process.start.processDef.0.params.1.value")
             .getCurrentValue());
     assertEquals(
+        "cfg",
+        entry(adaptor, "rwProcesses.process.start.processDef.0.params.2.group.0.name")
+            .getCurrentValue());
+    assertEquals(
+        "{CONFIG_DIR}/exec.cfg",
+        entry(adaptor, "rwProcesses.process.start.processDef.0.params.2.group.0.value")
+            .getCurrentValue());
+    ConfigurationCatalogEntry groupPassword =
+        entry(adaptor, "rwProcesses.process.start.processDef.0.params.2.group.1.value");
+    assertTrue(groupPassword.getSecret());
+    assertEquals("********", groupPassword.getCurrentValue());
+    assertEquals(
         "EXEC_PORT",
         entry(adaptor, "rwProcesses.process.start.processDef.0.env.0.name")
             .getCurrentValue());
@@ -786,6 +807,7 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
         assertNoFieldContains(e, RAW_TOMCAT_USER_PASSWORD);
         assertNoFieldContains(e, RAW_TOMCAT_ADMIN_PASSWORD);
         assertNoFieldContains(e, RAW_PROCESS_PASSWORD);
+        assertNoFieldContains(e, RAW_GROUP_PASSWORD);
       }
     }
     for (ConfigurationCatalogEntry e : adaptor.exportEntries(null, null, null).getEntries()) {
@@ -797,6 +819,7 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
       assertNoFieldContains(e, RAW_TOMCAT_USER_PASSWORD);
       assertNoFieldContains(e, RAW_TOMCAT_ADMIN_PASSWORD);
       assertNoFieldContains(e, RAW_PROCESS_PASSWORD);
+      assertNoFieldContains(e, RAW_GROUP_PASSWORD);
     }
     for (String source : sources) {
       List<ConfigurationCatalogEntry> filtered = adaptor.listEntries(null, null, source);
