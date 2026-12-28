@@ -476,6 +476,32 @@ and external entities are forbidden); refresh additionally requires an absolute 
 bounds fetch time and response size. Documents without a usable SSO service or signing
 certificate, or with a non-`https` endpoint, are rejected without changing the stored provider.
 
+**OIDC discovery auto-import / refresh.** For a saved OIDC provider, the editor offers
+**Fetch from discovery** (when no endpoint overrides are stored yet) or **Refresh discovery**,
+backed by `POST /services/sso/idp-configs/{providerId}/discovery/refresh`. The server fetches the
+stored provider's issuer discovery document (`<issuer>/.well-known/openid-configuration`)
+SSRF-safely — the target is always the stored provider's issuer (no URL is accepted from the
+caller), `https` is required (loopback `http` only for mock IdPs), embedded credentials are
+rejected, redirects are never followed, timeouts and response size are bounded, and no
+credentials are sent or echoed. The discovered `issuer` must match the configured issuer, and
+every discovered endpoint must be an allowed URL on the issuer scheme/host/port; a mismatch,
+fetch failure, or unsafe/cross-origin endpoint returns an error and leaves the stored provider
+unchanged. On success the stored `authorizationEndpoint`, `tokenEndpoint`, `jwksUri`,
+`userInfoEndpoint`, and `endSessionEndpoint` are updated from `authorization_endpoint`,
+`token_endpoint`, `jwks_uri`, `userinfo_endpoint`, and `end_session_endpoint` (optional
+endpoints absent from the document keep their stored values). `tokenEndpointAuthMethod` is set
+to a supported method advertised by `token_endpoint_auth_methods_supported` when the provider is
+on **Automatic**; an explicit **Client secret (HTTP Basic header)** or **Client secret (form
+body)** choice is preserved. A method selected by discovery stays discovery-derived: saving the
+provider for an unrelated edit (display name, scopes, endpoints) keeps following later discovery
+changes, while explicitly choosing **Client secret (HTTP Basic header)** or **Client secret (form
+body)** in the editor marks the value as an administrator override. The response carries a
+field-level change summary (previous and new
+values) and the updated configuration (secrets redacted), which the editor shows as an inline
+diff next to the refreshed fields. Save issuer changes before refreshing discovery; if the
+stored issuer changes while a refresh is in flight, the refresh is rejected (HTTP `409`) rather
+than mixing endpoints from two issuers.
+
 ### OIDC sign-in (live handshake)
 
 Enabled OIDC providers appear on the sign-in page as **Sign in with \<provider\>** buttons.
@@ -541,7 +567,14 @@ run the SSRF-safe live IdP reachability probe described above (the result's `liv
 live-mode outcomes). OIDC providers also expose `GET /{id}/jwks` (cached JWKS diagnostics: key
 ids, last fetch time, next refresh time, last fetch/signature error; reads the in-memory cache
 only and never contacts the IdP) and `POST /{id}/jwks/refresh` (SSRF-safe manual refresh against
-the stored provider's validated JWKS URI). Saved SAML providers also expose the SP metadata
+the stored provider's validated JWKS URI). OIDC providers also expose
+`POST /{id}/discovery/refresh` to auto-import or refresh their endpoints from the stored issuer's
+discovery document (Admin-only; 400 for non-OIDC providers or an unsafe stored issuer; 502 when
+the discovery fetch, issuer check, or discovered-endpoint validation fails), returning a
+field-level change summary. OIDC read responses include `tokenEndpointAuthMethodExplicit`
+(`true` only for an administrator-saved `client_secret_basic`/`client_secret_post` override,
+`false` for Automatic or a discovery-selected method); send it back unchanged on `PUT` so an
+unrelated edit preserves discovery provenance. Saved SAML providers also expose the SP metadata
 download in Admin (**Download SP Metadata**, `GET /auth/saml/{providerId}/metadata`).
 
 ### SAML 2.0 Service Provider sign-in

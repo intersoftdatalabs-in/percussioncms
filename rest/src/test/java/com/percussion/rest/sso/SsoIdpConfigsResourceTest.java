@@ -183,6 +183,30 @@ public class SsoIdpConfigsResourceTest {
   }
 
   /**
+   * Auth-method provenance wire contract (#9332): the flag round-trips on PUT and is serialized
+   * on reads so the Admin UI can preserve discovery-derived provenance across ordinary saves.
+   */
+  @Test
+  public void tokenEndpointAuthMethodExplicitRoundTripsOnWire() throws Exception {
+    ObjectMapper mapper = new JacksonContextResolver().getContext(SsoIdpConfig.class);
+
+    String putJson =
+        "{\"SsoIdpConfig\":{\"id\":\"okta\",\"type\":\"OIDC\","
+            + "\"tokenEndpointAuthMethod\":\"client_secret_post\","
+            + "\"tokenEndpointAuthMethodExplicit\":false}}";
+    SsoIdpConfig decoded = mapper.readValue(putJson, SsoIdpConfig.class);
+    assertEquals("client_secret_post", decoded.getTokenEndpointAuthMethod());
+    assertEquals(Boolean.FALSE, decoded.getTokenEndpointAuthMethodExplicit());
+
+    SsoIdpConfig readBack = config("okta");
+    readBack.setTokenEndpointAuthMethod("client_secret_post");
+    readBack.setTokenEndpointAuthMethodExplicit(false);
+    String readJson = mapper.writeValueAsString(readBack);
+    assertEquals(
+        true, readJson.contains("\"tokenEndpointAuthMethodExplicit\":false"), readJson);
+  }
+
+  /**
    * SP encryption keypair wire contract (#9272): the encryption private key is write-only (never
    * serialized), the public encryption certificate round-trips, and the clear instruction decodes
    * on PUT but is never persisted/echoed on reads.
@@ -232,6 +256,49 @@ public class SsoIdpConfigsResourceTest {
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> resource.testConfig("missing", false));
     assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void refreshOidcDiscoveryDelegatesAndMissingIs404() {
+    SsoOidcDiscoveryRefreshResult expected = new SsoOidcDiscoveryRefreshResult();
+    expected.setId("okta");
+    expected.setType(SsoProviderType.OIDC);
+    expected.setChanged(true);
+    expected.setChanges(
+        List.of(
+            new SsoOidcDiscoveryChange(
+                "authorizationEndpoint", null, "https://idp.example.com/oauth2/authorize")));
+    when(adaptor.refreshOidcDiscovery(eq("okta"))).thenReturn(expected);
+    when(adaptor.refreshOidcDiscovery(eq("missing"))).thenReturn(null);
+
+    SsoOidcDiscoveryRefreshResult out = resource.refreshOidcDiscovery("okta");
+    assertEquals("okta", out.getId());
+    assertEquals(Boolean.TRUE, out.getChanged());
+    assertEquals(1, out.getChanges().size());
+    assertEquals(
+        "authorizationEndpoint", out.getChanges().get(0).getField());
+    verify(adaptor).refreshOidcDiscovery(eq("okta"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.refreshOidcDiscovery("missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void refreshOidcDiscoveryPreserves403AndNonOidc400() {
+    when(adaptor.refreshOidcDiscovery(eq("okta")))
+        .thenThrow(new WebApplicationException("Admin required", 403));
+    when(adaptor.refreshOidcDiscovery(eq("adfs")))
+        .thenThrow(
+            new IllegalArgumentException(
+                "OIDC discovery refresh is only available for OIDC providers"));
+
+    WebApplicationException forbidden =
+        assertThrows(WebApplicationException.class, () -> resource.refreshOidcDiscovery("okta"));
+    assertEquals(403, forbidden.getResponse().getStatus());
+    WebApplicationException badRequest =
+        assertThrows(WebApplicationException.class, () -> resource.refreshOidcDiscovery("adfs"));
+    assertEquals(400, badRequest.getResponse().getStatus());
   }
 
   @Test
