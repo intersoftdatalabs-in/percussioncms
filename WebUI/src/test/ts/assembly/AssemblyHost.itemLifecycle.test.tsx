@@ -789,6 +789,61 @@ describe("AssemblyHost item lifecycle actions (#9368)", () => {
     ).toBe("//Sites/Demo/Renamed");
   });
 
+  it("serializes field saves behind in-flight lifecycle writes (#9368 Codex P2)", async () => {
+    let resolveRename: (() => void) | undefined;
+    const renameItem = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRename = resolve;
+        }),
+    );
+    const saveFields = vi.fn((_id: string, payload: ItemEditorFields) =>
+      Promise.resolve({ ...payload, revision: 4 }),
+    );
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(pageFields)
+      .mockResolvedValue({
+        ...pageFields,
+        name: "Renamed",
+        fields: pageFields.fields.map((field) =>
+          field.name === "sys_title" ? { ...field, value: "Renamed" } : field,
+        ),
+      });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        renameItem,
+        loadFields,
+        saveFields,
+        loadItemLocation: vi.fn().mockResolvedValue({ path: "//Sites/Demo/Home" }),
+      }),
+    );
+    await awaitLifecycleReady();
+    fireEvent.change(screen.getByTestId("editor-rename-name"), {
+      target: { value: "Renamed" },
+    });
+    fireEvent.click(screen.getByTestId("editor-rename"));
+    await waitFor(() => {
+      expect(renameItem).toHaveBeenCalledWith("//Sites/Demo/Home", "Renamed");
+    });
+    const saveButton = screen.getByTestId(
+      "assembly-field-save",
+    ) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+    fireEvent.click(saveButton);
+    expect(saveFields).not.toHaveBeenCalled();
+    act(() => {
+      resolveRename?.();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-renamed")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(saveButton.disabled).toBe(false);
+    });
+  });
+
   it.each(["copy", "recycle"] as const)(
     "cancels a pending %s confirmation when the item changes (#9368 Codex P2)",
     async (action) => {

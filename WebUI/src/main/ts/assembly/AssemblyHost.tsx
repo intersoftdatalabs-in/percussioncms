@@ -4997,7 +4997,8 @@ export function AssemblyHost({
       contentId == null ||
       fieldPayload == null ||
       postScheduleRefreshBusy ||
-      scheduleRefreshError != null
+      scheduleRefreshError != null ||
+      lifecycleBusy
     ) {
       return;
     }
@@ -5203,6 +5204,7 @@ export function AssemblyHost({
       contentId == null ||
       pageOverrideContext == null ||
       savingPageOverrides ||
+      lifecycleBusy ||
       !layoutOverridesDirty
     ) {
       return;
@@ -5287,6 +5289,7 @@ export function AssemblyHost({
       contentId == null ||
       pageOverrideContext == null ||
       savingPageOverrides ||
+      lifecycleBusy ||
       !styleOverridesDirty
     ) {
       return;
@@ -6975,6 +6978,7 @@ export function AssemblyHost({
             previewOnly ||
             savingFields ||
             savingPageOverrides ||
+            lifecycleBusy ||
             postScheduleRefreshBusy ||
             scheduleRefreshError != null ||
             fieldPayload == null ||
@@ -6994,6 +6998,7 @@ export function AssemblyHost({
             previewOnly ||
             savingFields ||
             savingPageOverrides ||
+            lifecycleBusy ||
             fieldPayload == null ||
             (overlayFields.length === 0 && !showMetadataPanel)
           }
