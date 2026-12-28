@@ -47,6 +47,9 @@
  * refuses a yes-no NUL. Item-level publishing controls (Stage, Remove from
  * staging, Take down, and Publishing history) mirror the Content Editor
  * host's permission gates, confirms, notices, and epoch guards (#9367).
+ * Revision restore / promote and force check-in likewise reuse the
+ * Content Editor revision and lock helpers so authors never leave the
+ * visual editor for them (#9369).
  */
 
 import React, {
@@ -72,6 +75,7 @@ import {
   checkInItem,
   checkOutItem,
   delegateItemAssignees,
+  forceCheckInItem,
   getItemAssignees,
   getItemWorkflowTransitions,
   transitionItem,
@@ -80,7 +84,9 @@ import {
 } from "../api/contentExplorer/itemWorkflowApi";
 import {
   fetchItemRevisions,
+  restoreItemRevision,
   type ItemAuditComment,
+  type ItemRevision,
   type ItemRevisionsSummary,
 } from "../api/contentExplorer/itemRevisionsApi";
 import type { PSLocalDependencySummary } from "../api/contentExplorer/relationship";
@@ -132,9 +138,21 @@ import {
   type AutosavedEditorDraft,
 } from "../editor/editorAutosave";
 import {
+  canForceCheckInFromEditor,
+  editorLockErrorReason,
+  formatLockOwnerNotice,
   isCheckedOutToSelf,
   type EditorCheckoutUserInfo,
 } from "../editor/editorCheckout";
+import {
+  canRestoreFromEditor,
+  editorRevisionErrorReason,
+  parseRevisionId,
+  restoreOpenSelection,
+  restoreRevisionConfirmBody,
+  summarizeRevisionRow,
+} from "../editor/editorRevisions";
+import { PromoteForm } from "../editor/widgets/PromoteForm";
 import { createEditorItem } from "../editor/itemCreateApi";
 import { uploadItemEditorBinary } from "../editor/itemBinaryApi";
 import {
@@ -572,6 +590,21 @@ export interface AssemblyHostProps {
   /** Revision loaders for the embedded compare panel (spec 998 T016). */
   loadCompare?: typeof fetchAssemblyRevisionCompare;
   loadRevisions?: (contentId: number) => Promise<ItemRevisionsSummary>;
+  /**
+   * Revision restore / promote seam (#9369, mirrors EditorHost): promotes
+   * the chosen prior revision through itemmanagement restoreRevision.
+   * The same loader above ({@code loadRevisions}) feeds the restore list.
+   */
+  restoreRevision?: (itemId: string, revId: number) => Promise<void>;
+  /** In-app confirm seam for revision restore (#9369); defaults to the in-app dialog. */
+  confirmRestore?: (body: string) => boolean | Promise<boolean>;
+  /**
+   * Admin force check-in seam (#9369, mirrors EditorHost):
+   * {@code GET …/workflow/forceCheckIn/{id}} for another user's checkout.
+   */
+  forceCheckin?: (itemId: string) => Promise<void>;
+  /** In-app confirm seam for force check-in (#9369); defaults to the in-app dialog. */
+  confirmForceCheckin?: (body: string) => boolean | Promise<boolean>;
   /** Scheduled transitions dates loader (spec 998 scheduling parity, #9196). */
   loadScheduleDates?: (itemId: string) => Promise<ItemScheduleDates>;
   /** Schedule/Clear dialog save seam (spec 998 scheduling parity, #9196). */
@@ -1146,6 +1179,10 @@ export function AssemblyHost({
   publishPage = publishEditorItem,
   loadCompare = fetchAssemblyRevisionCompare,
   loadRevisions = defaultLoadRevisions,
+  restoreRevision = restoreItemRevision,
+  confirmRestore,
+  forceCheckin = forceCheckInItem,
+  confirmForceCheckin,
   loadScheduleDates = loadEditorScheduleDates,
   saveScheduleDates = saveEditorScheduleDates,
   loadAssignees = getItemAssignees,
@@ -1569,6 +1606,62 @@ export function AssemblyHost({
   const unstageGenRef = useRef(0);
   const takedownGenRef = useRef(0);
   /**
+   * Revision restore / promote + force check-in (#9369, mirrors
+   * EditorHost): the restore toggle loads the revision list only when
+   * opened; restore and promote both write through itemmanagement
+   * restoreRevision and then refresh fields/preview/revisions. Force
+   * check-in steals another user's checkout behind the in-app confirm.
+   * Both share the publish-action lock above (same-item writes serialize)
+   * and carry per-action epoch guards so a late completion from a
+   * previous item never reports success or refreshes the wrong session.
+   */
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restoreRevisions, setRestoreRevisions] = useState<ItemRevision[]>([]);
+  const [restoreSelected, setRestoreSelected] = useState<number | "">("");
+  const [restoreRestorable, setRestoreRestorable] = useState(false);
+  const [restoreErrorKey, setRestoreErrorKey] = useState<string | null>(null);
+  const [restoreErrorDetail, setRestoreErrorDetail] = useState("");
+  const [restoreLoadErrorKey, setRestoreLoadErrorKey] = useState<string | null>(
+    null,
+  );
+  const [restoreDone, setRestoreDone] = useState(false);
+  /**
+   * Post-restore refresh retry state (#9369 Codex P2 round 3): when the
+   * revision write committed but its refresh partially failed, saves
+   * stay blocked behind this error (with a refresh-only retry) instead
+   * of returning to an editable stale session.
+   */
+  const [revisionRefreshError, setRevisionRefreshError] = useState<
+    string | null
+  >(null);
+  const [revisionRefreshBusy, setRevisionRefreshBusy] = useState(false);
+  const [forceCheckinBusy, setForceCheckinBusy] = useState(false);
+  const [forceCheckinDone, setForceCheckinDone] = useState(false);
+  const [forceCheckinErrorKey, setForceCheckinErrorKey] = useState<
+    string | null
+  >(null);
+  const [forceCheckinErrorDetail, setForceCheckinErrorDetail] = useState("");
+  const restoreGenRef = useRef(0);
+  const forceCheckinGenRef = useRef(0);
+  /**
+   * Revision-write lock (#9369 Codex P1): held for the whole
+   * restore/promote/flight+refresh and force check-in flight. Field and
+   * override saves refuse to start while it is held (their reload/PUT
+   * would overwrite or be overwritten by the revision refresh), and
+   * {@link revisionWriteBlocked} refuses revision writes while a save
+   * is in flight — the two directions serialize on the same item.
+   */
+  const revisionWriteLockRef = useRef(false);
+  /**
+   * Overrides-reload requirement (#9369 Codex P2 round 4): set when a
+   * revision refresh finds a loaded page-override context, cleared only
+   * by a successful reload. A failed reload clears the context itself,
+   * so keying the retry off {@code pageOverrideContext != null} would
+   * skip the reload forever.
+   */
+  const overridesReloadRequiredRef = useRef(false);
+  /**
    * Quick Approve/Reject bar + incremental-queue dialogs (#9321, mirrors
    * EditorHost #6483/#5124/#5161/#5162): the session strip carries the same
    * one-click actions and confirms; writes reuse the existing incremental
@@ -1974,6 +2067,28 @@ export function AssemblyHost({
     setTakedownErrorKey(null);
     setTakedownErrorDetail("");
     setHistoryOpen(false);
+    // Revision restore / force check-in state resets per item (#9369)
+    // with the same epoch guard, so a late restore completion can never
+    // refresh (or report success for) the previous item.
+    restoreGenRef.current += 1;
+    forceCheckinGenRef.current += 1;
+    revisionWriteLockRef.current = false;
+    overridesReloadRequiredRef.current = false;
+    setRestoreOpen(false);
+    setRestoreBusy(false);
+    setRestoreRevisions([]);
+    setRestoreSelected("");
+    setRestoreRestorable(false);
+    setRestoreErrorKey(null);
+    setRestoreErrorDetail("");
+    setRestoreLoadErrorKey(null);
+    setRestoreDone(false);
+    setRevisionRefreshError(null);
+    setRevisionRefreshBusy(false);
+    setForceCheckinBusy(false);
+    setForceCheckinDone(false);
+    setForceCheckinErrorKey(null);
+    setForceCheckinErrorDetail("");
     // Item lifecycle state resets per item (#9368): a rename/move/copy or
     // recycle in flight for the previous item never leaks its notices or
     // dialog into the next one.
@@ -2443,6 +2558,31 @@ export function AssemblyHost({
     (contentId != null ? String(contentId) : "");
   const closedAfterRecycle =
     recycledContentId != null && recycledContentId === contentId;
+  /**
+   * Revision restore + force check-in gates (#9369, mirror EditorHost):
+   * restore is edit-session only ({@code canRestoreFromEditor}); force
+   * check-in additionally requires another user's checkout
+   * ({@code canForceCheckInFromEditor} against the lock owner + session
+   * user from the checkout read). Preview only maps to the read-only
+   * view mode and hides both.
+   */
+  const showRestore =
+    contentId != null &&
+    fieldPayload != null &&
+    canRestoreFromEditor(publishActionMode);
+  const checkoutOwner = (
+    lockInfo?.checkOutUser ||
+    fieldPayload?.checkoutUser ||
+    ""
+  ).trim();
+  const showForceCheckin =
+    contentId != null &&
+    fieldPayload != null &&
+    canForceCheckInFromEditor(
+      publishActionMode,
+      checkoutOwner,
+      (lockInfo?.currentUser ?? "").trim(),
+    );
 
   /** Expand metadata groups holding a refused field error (classic parity). */
   useEffect(() => {
@@ -2770,15 +2910,25 @@ export function AssemblyHost({
    * destroy in-flight dialogs (e.g. the bulk-attach report).
    */
   const applyCanvasRefresh = useCallback(
-    async (syncRelatedPanel: boolean) => {
+    async (syncRelatedPanel: boolean, guard?: () => boolean) => {
       if (contentId == null) {
         setCanvas(null);
         return;
       }
       try {
         const next = await loadCanvas(contentId, templateId);
+        // Codex P2 (#9369): a guarded refresh (revision restore) must
+        // check currency BEFORE committing, so navigating away while
+        // the canvas read is in flight cannot land the previous item's
+        // slots (or bump the related-panel version) on the new item.
+        if (guard != null && !guard()) {
+          return;
+        }
         setCanvas(next);
       } catch {
+        if (guard != null && !guard()) {
+          return;
+        }
         setCanvas({ ownerId: contentId, templateId, slots: [] });
       }
       if (syncRelatedPanel) {
@@ -3434,7 +3584,12 @@ export function AssemblyHost({
   }
 
   async function runCheckOut(): Promise<void> {
-    if (contentId == null || workflowRunning) {
+    if (
+      contentId == null ||
+      workflowRunning ||
+      // Codex P2 (#9369): never check out underneath a revision write.
+      revisionWriteLockRef.current
+    ) {
       return;
     }
     setWorkflowRunning(true);
@@ -3465,7 +3620,13 @@ export function AssemblyHost({
   }
 
   async function runCheckIn(): Promise<void> {
-    if (contentId == null || workflowRunning) {
+    if (
+      contentId == null ||
+      workflowRunning ||
+      // Codex P2 (#9369): never check in underneath a revision write —
+      // releasing the lock mid-restore would race its refresh.
+      revisionWriteLockRef.current
+    ) {
       return;
     }
     // Unified lifecycle (T011): unsaved Content edits must be saved or
@@ -3565,6 +3726,12 @@ export function AssemblyHost({
     assignees: readonly string[],
   ): Promise<WorkflowWriteOutcome> {
     if (contentId == null) {
+      return { status: "error", error: message(ASSEMBLY_MSG.WORKFLOW_FAILED) };
+    }
+    // Codex P2 (#9369): workflow transitions serialize with revision
+    // writes — a transition must not change state underneath a restore
+    // refresh (or vice versa).
+    if (revisionWriteLockRef.current) {
       return { status: "error", error: message(ASSEMBLY_MSG.WORKFLOW_FAILED) };
     }
     const itemId = String(contentId);
@@ -4128,6 +4295,13 @@ export function AssemblyHost({
     const itemId = dates.itemId.trim();
     const isCurrentItem = (): boolean =>
       activeContentIdRef.current === itemId;
+    // Codex P2 round 4 (#9369): never save schedule dates underneath a
+    // revision write — the schedule save auto-approves server-side and
+    // would race the restore refresh.
+    if (revisionWriteLockRef.current) {
+      setScheduleServerError(message(EDITOR_MSG.SCHEDULE_FAILED));
+      return;
+    }
     setScheduleSaving(true);
     setScheduleServerError(null);
     setScheduleDone(false);
@@ -4205,6 +4379,12 @@ export function AssemblyHost({
 
   async function handleConfirmClearSchedule(): Promise<void> {
     if (contentId == null || clearScheduleSaving || clearScheduleCurrent == null) {
+      return;
+    }
+    // Codex P2 round 4 (#9369): see handleSaveSchedule — clear-schedule
+    // is the same server-side approval write and serializes likewise.
+    if (revisionWriteLockRef.current) {
+      setClearScheduleServerError(message(EDITOR_MSG.CLEAR_SCHEDULE_FAILED));
       return;
     }
     const itemId = clearScheduleCurrent.itemId || String(contentId);
@@ -4556,6 +4736,554 @@ export function AssemblyHost({
     } finally {
       if (isCurrent()) {
         publishActionLockRef.current = false;
+        setPublishActionPending(false);
+      }
+    }
+  }
+
+  /** Map a force check-in failure onto the EditorHost notice keys (#9369). */
+  function forceCheckinErrorKeyFor(reason: ReturnType<typeof editorLockErrorReason>): string {
+    if (reason === "forbidden") {
+      return EDITOR_MSG.FORCE_CHECKIN_FORBIDDEN;
+    }
+    if (reason === "not_found") {
+      return EDITOR_MSG.FORCE_CHECKIN_NOT_FOUND;
+    }
+    if (reason === "conflict") {
+      return EDITOR_MSG.FORCE_CHECKIN_CONFLICT;
+    }
+    return EDITOR_MSG.FORCE_CHECKIN_FAILED;
+  }
+
+  /** Map a revision restore failure onto the EditorHost notice keys (#9369). */
+  function restoreErrorKeyFor(
+    reason: ReturnType<typeof editorRevisionErrorReason>,
+  ): string {
+    if (reason === "forbidden") {
+      return EDITOR_MSG.RESTORE_FORBIDDEN;
+    }
+    if (reason === "not_found") {
+      return EDITOR_MSG.RESTORE_NOT_FOUND;
+    }
+    return EDITOR_MSG.RESTORE_FAILED;
+  }
+
+  /**
+   * Same-item write serialization for revision restore/promote and force
+   * check-in (#9369): publish actions, lifecycle writes, field/override
+   * saves (via the callers' busy flags), workflow transitions, and the
+   * post-schedule refresh all target the same item, so one in-flight
+   * write refuses to start another.
+   */
+  function revisionWriteBlocked(): boolean {
+    return (
+      postScheduleRefreshBusy ||
+      publishActionPending ||
+      publishActionLockRef.current ||
+      publishBusy ||
+      lifecycleBusy ||
+      workflowRunning ||
+      // Codex P1 (#9369): a field/override save in flight must finish
+      // before a revision write reloads the item underneath it.
+      savingFields ||
+      savingPageOverrides ||
+      // Codex P2 round 4: schedule saves auto-approve server-side, so
+      // they serialize with revision writes in both directions.
+      scheduleSaving ||
+      clearScheduleSaving ||
+      revisionWriteLockRef.current ||
+      // A committed revision write whose refresh failed must be retried
+      // to completion before any new revision write starts.
+      revisionRefreshError != null
+    );
+  }
+
+  /**
+   * Refresh item content/preview/revision state after a revision write
+   * (#9369): reload workflow transitions + fields, repaint the overlay
+   * and field bar with the restored values, rebase the saved snapshot,
+   * reload page Layout/Style overrides from the restored document (so a
+   * later override save can never overwrite restored regions/head with
+   * the pre-restore working copy), drop every unsaved draft (restore
+   * discards them by design — the confirm says so), fetch a fresh
+   * revision-pinned preview URL, remount the preview iframe, and refresh
+   * the slot canvas. A partially failed refresh (after the write already
+   * committed) arms the save-blocking retry state instead of returning
+   * to a stale editable session. Returns false when the refresh failed
+   * or the item changed mid-flight; callers never claim success on false.
+   */
+  async function refreshAfterRevisionWrite(
+    itemId: string,
+    isCurrent: () => boolean,
+  ): Promise<boolean> {
+    const [stateResult, fieldsResult] = await Promise.allSettled([
+      loadTransitions(itemId),
+      loadFields(itemId),
+    ]);
+    if (!isCurrent()) {
+      return false;
+    }
+    let refreshed = true;
+    if (stateResult.status === "fulfilled") {
+      setWorkflowState(stateResult.value);
+    } else {
+      refreshed = false;
+      setWorkflowNoticeRole("alert");
+      setWorkflowNotice(message(ASSEMBLY_MSG.WORKFLOW_LOAD_FAILED));
+    }
+    const fieldsAdopted = fieldsResult.status === "fulfilled";
+    if (fieldsAdopted) {
+      const payload = fieldsResult.value;
+      setFieldPayload(payload);
+      setLockInfo((prev) =>
+        prev == null
+          ? prev
+          : { ...prev, checkOutUser: payload.checkoutUser },
+      );
+      const restoredOverlay = contentOverlayFields(payload, schemaFields);
+      const restoredDoc = getPreviewDocument(frameRef.current);
+      const restoredBar = fieldBarNode();
+      if (restoredDoc != null) {
+        restoreOverlayValues(restoredDoc, restoredOverlay);
+      }
+      if (restoredBar != null) {
+        restoreOverlayValues(restoredBar, restoredOverlay);
+      }
+      fieldBaselineRef.current = snapshotFieldBaseline(itemId, [
+        restoredDoc,
+        restoredBar,
+      ]);
+      if (pageOverrideContext != null) {
+        overridesReloadRequiredRef.current = true;
+      }
+      if (overridesReloadRequiredRef.current) {
+        try {
+          const context = await loadPageOverrides(Number(itemId));
+          if (!isCurrent()) {
+            return false;
+          }
+          // Codex P2 round 3: a reload that yields no context for an
+          // item that had one is a refresh failure, not an empty
+          // document — Layout/Style must not silently lose its context.
+          // The requirement ref stays set so the retry reloads again
+          // (Codex P2 round 4) instead of skipping on the cleared state.
+          if (context == null) {
+            refreshed = false;
+          } else {
+            overridesReloadRequiredRef.current = false;
+          }
+          setPageOverrideContext(context);
+          const regions = context?.page.body ?? [];
+          setPageRegions(regions);
+          setPageRegionsBaseline(regions);
+          resetLayoutOverrideHistory(regions);
+          const css = extractPageCssOverride(context?.page.head);
+          setPageCssOverride(css);
+          setPageCssOverrideBaseline(css);
+          resetStyleOverrideHistory(css);
+        } catch {
+          if (!isCurrent()) {
+            return false;
+          }
+          refreshed = false;
+          setPageOverrideContext(null);
+          setPageRegions([]);
+          setPageRegionsBaseline([]);
+          resetLayoutOverrideHistory([]);
+          setPageCssOverride("");
+          setPageCssOverrideBaseline("");
+          resetStyleOverrideHistory("");
+        }
+      }
+      // Adopt-then-clear (Codex P2 round 3): once the restored payload
+      // is adopted, pre-restore drafts are dropped immediately — even
+      // when a later refresh leg fails — so no save can submit the old
+      // draft against the new revision. The retry state below blocks
+      // saves until the refresh completes.
+      clearMetadataDraft();
+      setFieldErrors({});
+      setFieldNotice(null);
+      setFieldNoticeRole("status");
+      setRichField(null);
+      pendingRestoreDraftRef.current = null;
+      failedRestoreKeysRef.current = new Set();
+      restoreAttemptedRef.current = false;
+      clearAutosavedEditorDraft(autosaveStore, itemId);
+      setAutosaveNotice(null);
+      setAutosaveDiscarded(false);
+      setDirtyFieldNames([]);
+    } else {
+      refreshed = false;
+    }
+    // Fresh preview URL (Codex P1 round 3): the assembled preview URL is
+    // revision-pinned (sys_revision), so remounting the unchanged href
+    // would repaint the OLD revision. Fetch the new head's location
+    // before the remount tick below.
+    if (fieldsAdopted && isCurrent()) {
+      try {
+        const loc = await fetchPreview(Number(itemId), templateId);
+        if (!isCurrent()) {
+          return false;
+        }
+        const href = resolveAssemblerHref(loc.previewUrl);
+        if (href == null) {
+          refreshed = false;
+        } else {
+          setPreviewHref(href);
+        }
+      } catch {
+        if (!isCurrent()) {
+          return false;
+        }
+        refreshed = false;
+      }
+    }
+    if (!refreshed) {
+      if (isCurrent()) {
+        setRevisionRefreshError(
+          message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED),
+        );
+      }
+      return false;
+    }
+    if (!isCurrent()) {
+      return false;
+    }
+    setRevisionRefreshError(null);
+    setPreviewReloadTick((tick) => tick + 1);
+    await applyCanvasRefresh(true, isCurrent);
+    return isCurrent();
+  }
+
+  /**
+   * Refresh-only retry after a partial post-restore refresh (#9369
+   * Codex P2 round 3): re-runs {@link refreshAfterRevisionWrite} under
+   * the same locks without repeating the revision write. Success
+   * clears the retry error, closes the restore panel, and announces
+   * the restore — exactly like the first-attempt success path.
+   */
+  async function handleRetryRevisionRefresh(): Promise<void> {
+    if (contentId == null || revisionRefreshBusy) {
+      return;
+    }
+    const itemId = String(contentId);
+    const gen = ++restoreGenRef.current;
+    const isCurrent = (): boolean =>
+      gen === restoreGenRef.current && activeContentIdRef.current === itemId;
+    publishActionLockRef.current = true;
+    revisionWriteLockRef.current = true;
+    setPublishActionPending(true);
+    setRevisionRefreshBusy(true);
+    try {
+      if (await refreshAfterRevisionWrite(itemId, isCurrent)) {
+        if (isCurrent()) {
+          setRestoreDone(true);
+          setRestoreErrorKey(null);
+          setRestoreErrorDetail("");
+          setRestoreOpen(false);
+        }
+      }
+    } finally {
+      if (isCurrent()) {
+        publishActionLockRef.current = false;
+        revisionWriteLockRef.current = false;
+        setPublishActionPending(false);
+        setRevisionRefreshBusy(false);
+      }
+    }
+  }
+
+  /**
+   * Open/close the revision restore panel (#9369, mirrors EditorHost):
+   * opening loads the revision list through the compare loader seam
+   * ({@code loadRevisions}) and preselects via {@link restoreOpenSelection};
+   * a stale completion for a previous item/request is dropped.
+   */
+  async function handleRestoreOpen(): Promise<void> {
+    if (contentId == null || !showRestore || revisionWriteBlocked()) {
+      return;
+    }
+    const itemId = String(contentId);
+    const wasOpen = restoreOpen;
+    setRestoreOpen((prev) => !prev);
+    setRestoreLoadErrorKey(null);
+    setRestoreErrorKey(null);
+    setRestoreErrorDetail("");
+    setRestoreDone(false);
+    if (wasOpen) {
+      return;
+    }
+    const gen = ++restoreGenRef.current;
+    const isCurrent = (): boolean =>
+      gen === restoreGenRef.current && activeContentIdRef.current === itemId;
+    setRestoreBusy(true);
+    try {
+      const summary = await loadRevisions(contentId);
+      if (!isCurrent()) {
+        return;
+      }
+      const selection = restoreOpenSelection(summary);
+      setRestoreRevisions(selection.revisions);
+      setRestoreRestorable(selection.restorable);
+      setRestoreSelected(selection.selected);
+    } catch (err) {
+      if (!isCurrent() || isSessionRedirectError(err)) {
+        return;
+      }
+      setRestoreLoadErrorKey(EDITOR_MSG.RESTORE_LOAD_FAILED);
+      setRestoreRevisions([]);
+      setRestoreRestorable(false);
+      setRestoreSelected("");
+    } finally {
+      if (isCurrent()) {
+        setRestoreBusy(false);
+      }
+    }
+  }
+
+  /**
+   * Restore the selected prior revision (#9369, mirrors EditorHost):
+   * in-app confirm (names the revision; the copy warns unsaved edits are
+   * lost), then restoreRevision, then a full content/preview refresh.
+   * The panel closes on success with the restored notice staying in the
+   * session bar; failures stay on the panel and never claim success.
+   */
+  async function handleRestoreConfirm(): Promise<void> {
+    if (contentId == null || revisionWriteBlocked()) {
+      return;
+    }
+    if (!canRestoreFromEditor(previewOnlyRef.current ? "view" : "edit")) {
+      setRestoreErrorKey(EDITOR_MSG.RESTORE_UNAVAILABLE);
+      setRestoreErrorDetail("");
+      return;
+    }
+    const revId = parseRevisionId(restoreSelected);
+    if (revId == null || !restoreRestorable) {
+      setRestoreErrorKey(EDITOR_MSG.RESTORE_FAILED);
+      setRestoreErrorDetail("");
+      return;
+    }
+    const selectedRev = restoreRevisions.find((rev) => rev.revId === revId);
+    if (!selectedRev) {
+      setRestoreErrorKey(EDITOR_MSG.RESTORE_FAILED);
+      setRestoreErrorDetail("");
+      return;
+    }
+    const itemId = String(contentId);
+    const gen = ++restoreGenRef.current;
+    const isCurrent = (): boolean =>
+      gen === restoreGenRef.current && activeContentIdRef.current === itemId;
+    const confirmFn = confirmRestore ?? publishConfirmDialogs.confirm;
+    publishActionLockRef.current = true;
+    revisionWriteLockRef.current = true;
+    setPublishActionPending(true);
+    try {
+      const body = restoreRevisionConfirmBody(
+        summarizeRevisionRow(selectedRev),
+        fieldPayload?.name ?? "",
+      );
+      const confirmed = await confirmFn(
+        `${message(EDITOR_MSG.RESTORE_CONFIRM)} ${body}`,
+      );
+      if (
+        !confirmed ||
+        !isCurrent() ||
+        !canRestoreFromEditor(previewOnlyRef.current ? "view" : "edit")
+      ) {
+        return;
+      }
+      setRestoreBusy(true);
+      setRestoreErrorKey(null);
+      setRestoreErrorDetail("");
+      setRestoreDone(false);
+      try {
+        await restoreRevision(itemId, revId);
+        if (!isCurrent()) {
+          return;
+        }
+        if (!(await refreshAfterRevisionWrite(itemId, isCurrent))) {
+          if (isCurrent()) {
+            setRestoreErrorKey(EDITOR_MSG.RESTORE_FAILED);
+            setRestoreErrorDetail(
+              formatApiError(
+                new Error(message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED)),
+                message(EDITOR_MSG.RESTORE_FAILED),
+              ),
+            );
+          }
+          return;
+        }
+        setRestoreDone(true);
+        setRestoreOpen(false);
+      } catch (err) {
+        if (!isCurrent() || isSessionRedirectError(err)) {
+          return;
+        }
+        const reason = editorRevisionErrorReason(err);
+        const errorKey = restoreErrorKeyFor(reason);
+        setRestoreErrorKey(errorKey);
+        setRestoreErrorDetail(
+          formatApiError(err, message(errorKey)),
+        );
+      } finally {
+        if (isCurrent()) {
+          setRestoreBusy(false);
+        }
+      }
+    } finally {
+      if (isCurrent()) {
+        publishActionLockRef.current = false;
+        revisionWriteLockRef.current = false;
+        setPublishActionPending(false);
+      }
+    }
+  }
+
+  /**
+   * Locked promote seam for the shared {@link PromoteForm} (#9369): holds
+   * the shared publish-action lock (and restore busy) for the whole
+   * restoreRevision flight so Stage/lifecycle/force writes cannot race
+   * the promote, and refuses to start while another write is in flight.
+   * The lock releases only for the captured epoch, so a stale completion
+   * after an item switch never clears a newer action's lock.
+   */
+  async function handlePromoteRevision(
+    itemId: string,
+    revId: number,
+  ): Promise<void> {
+    // Codex P1 (#9369): the form's confirm may resolve after the author
+    // navigated away or switched to Preview only (form unmounted, item
+    // mirror stale). Validate the live item + mode BEFORE acquiring any
+    // lock or writing, so a stale promote can neither write the previous
+    // item nor leak the shared lock.
+    if (
+      activeContentIdRef.current !== itemId ||
+      previewOnlyRef.current ||
+      revisionWriteBlocked()
+    ) {
+      throw new Error(message(EDITOR_MSG.RESTORE_UNAVAILABLE));
+    }
+    const gen = ++restoreGenRef.current;
+    const isCurrent = (): boolean =>
+      gen === restoreGenRef.current && activeContentIdRef.current === itemId;
+    publishActionLockRef.current = true;
+    revisionWriteLockRef.current = true;
+    setPublishActionPending(true);
+    setRestoreBusy(true);
+    try {
+      await restoreRevision(itemId, revId);
+      if (!isCurrent()) {
+        return;
+      }
+      // Host-owned refresh (Codex P2 round 2): the refresh runs inside
+      // this flight, not in the form's onPromoted continuation, so an
+      // unmount mid-promotion (Preview only switch) cannot strand stale
+      // fields/drafts over the newly promoted server revision.
+      if (!(await refreshAfterRevisionWrite(itemId, isCurrent))) {
+        throw new Error(message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED));
+      }
+      if (isCurrent()) {
+        setRestoreDone(true);
+      }
+    } finally {
+      if (isCurrent()) {
+        publishActionLockRef.current = false;
+        revisionWriteLockRef.current = false;
+        setPublishActionPending(false);
+        setRestoreBusy(false);
+      }
+    }
+  }
+
+  /** Stable PromoteForm revision loader over the numeric compare seam (#9369). */
+  const promoteLoadRevisions = useCallback(
+    (itemId: string) => loadRevisions(Number(itemId)),
+    [loadRevisions],
+  );
+
+  /**
+   * Force check-in another user's checkout (#9369, mirrors EditorHost):
+   * permission-gated by {@link canForceCheckInFromEditor}, confirmed
+   * through the in-app dialog naming the lock owner (never native
+   * confirm), then {@code forceCheckIn/{id}}. Success clears the lock
+   * owner locally so the button hides; unsaved drafts are untouched
+   * (force check-in only releases the lock — the next checkout/reload
+   * owns the content). Failures stay on the host in an alert region.
+   */
+  async function handleForceCheckin(): Promise<void> {
+    if (contentId == null || revisionWriteBlocked()) {
+      return;
+    }
+    const itemId = String(contentId);
+    const owner = checkoutOwner;
+    const sessionUser = (lockInfo?.currentUser ?? "").trim();
+    if (
+      !canForceCheckInFromEditor(
+        previewOnlyRef.current ? "view" : "edit",
+        owner,
+        sessionUser,
+      )
+    ) {
+      return;
+    }
+    const gen = ++forceCheckinGenRef.current;
+    const isCurrent = (): boolean =>
+      gen === forceCheckinGenRef.current &&
+      activeContentIdRef.current === itemId;
+    const confirmFn = confirmForceCheckin ?? publishConfirmDialogs.confirm;
+    publishActionLockRef.current = true;
+    revisionWriteLockRef.current = true;
+    setPublishActionPending(true);
+    try {
+      const confirmed = await confirmFn(
+        formatLockOwnerNotice(message(EDITOR_MSG.CONFIRM_FORCE_CHECKIN), owner),
+      );
+      if (
+        !confirmed ||
+        !isCurrent() ||
+        !canForceCheckInFromEditor(
+          previewOnlyRef.current ? "view" : "edit",
+          checkoutOwner,
+          sessionUser,
+        )
+      ) {
+        return;
+      }
+      setForceCheckinBusy(true);
+      setForceCheckinDone(false);
+      setForceCheckinErrorKey(null);
+      setForceCheckinErrorDetail("");
+      try {
+        await forceCheckin(itemId);
+        if (!isCurrent()) {
+          return;
+        }
+        setLockInfo((prev) =>
+          prev == null ? prev : { ...prev, checkOutUser: "" },
+        );
+        setFieldPayload((prev) =>
+          prev ? { ...prev, checkoutUser: "" } : prev,
+        );
+        setForceCheckinDone(true);
+      } catch (err) {
+        if (!isCurrent() || isSessionRedirectError(err)) {
+          return;
+        }
+        const reason = editorLockErrorReason(err);
+        const errorKey = forceCheckinErrorKeyFor(reason);
+        setForceCheckinErrorKey(errorKey);
+        setForceCheckinErrorDetail(
+          formatApiError(err, message(errorKey)),
+        );
+      } finally {
+        if (isCurrent()) {
+          setForceCheckinBusy(false);
+        }
+      }
+    } finally {
+      if (isCurrent()) {
+        publishActionLockRef.current = false;
+        revisionWriteLockRef.current = false;
         setPublishActionPending(false);
       }
     }
@@ -4949,7 +5677,13 @@ export function AssemblyHost({
       fieldPayload == null ||
       postScheduleRefreshBusy ||
       scheduleRefreshError != null ||
-      lifecycleBusy
+      // Codex P2 (#9369 round 3): saves stay blocked until a partial
+      // post-restore refresh is retried to completion.
+      revisionRefreshError != null ||
+      lifecycleBusy ||
+      // Codex P1 (#9369): never save underneath a revision write — the
+      // restore refresh would discard (or be overwritten by) this save.
+      revisionWriteLockRef.current
     ) {
       return;
     }
@@ -5158,6 +5892,10 @@ export function AssemblyHost({
       pageOverrideContext == null ||
       savingPageOverrides ||
       lifecycleBusy ||
+      revisionRefreshError != null ||
+      // Codex P1 (#9369): never PUT overrides underneath a revision
+      // write — the restore refresh reloads the override document.
+      revisionWriteLockRef.current ||
       !layoutOverridesDirty
     ) {
       return;
@@ -5243,6 +5981,10 @@ export function AssemblyHost({
       pageOverrideContext == null ||
       savingPageOverrides ||
       lifecycleBusy ||
+      revisionRefreshError != null ||
+      // Codex P1 (#9369): see the Layout guard — no override PUT may
+      // race a revision write's override reload.
+      revisionWriteLockRef.current ||
       !styleOverridesDirty
     ) {
       return;
@@ -6478,7 +7220,9 @@ export function AssemblyHost({
           type="button"
           className={styles.slotBtn}
           data-testid="assembly-checkout"
-          disabled={contentId == null || workflowRunning}
+          disabled={
+            contentId == null || workflowRunning || publishActionPending
+          }
           onClick={() => void runCheckOut()}
         >
           {message(ASSEMBLY_MSG.CHECKOUT_ACTION)}
@@ -6487,11 +7231,47 @@ export function AssemblyHost({
           type="button"
           className={styles.slotBtn}
           data-testid="assembly-checkin"
-          disabled={contentId == null || workflowRunning}
+          disabled={
+            contentId == null || workflowRunning || publishActionPending
+          }
           onClick={() => void runCheckIn()}
         >
           {message(ASSEMBLY_MSG.CHECKIN_ACTION)}
         </button>
+        {showForceCheckin ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-force-checkin"
+            disabled={
+              forceCheckinBusy ||
+              publishActionPending ||
+              lifecycleBusy ||
+              workflowRunning ||
+              loading ||
+              fieldPayload == null ||
+              savingFields ||
+              postScheduleRefreshBusy
+            }
+            onClick={() => void handleForceCheckin()}
+          >
+            {message(EDITOR_MSG.FORCE_CHECKIN)}
+          </button>
+        ) : null}
+        <span
+          className={styles.meta}
+          role="status"
+          tabIndex={-1}
+          data-testid="assembly-force-checkin-done"
+        >
+          {forceCheckinDone ? message(ASSEMBLY_MSG.CHECKIN_DONE) : ""}
+        </span>
+        {forceCheckinErrorKey ? (
+          <span role="alert" data-testid="assembly-force-checkin-error">
+            {message(forceCheckinErrorKey)}
+            {forceCheckinErrorDetail ? ` ${forceCheckinErrorDetail}` : ""}
+          </span>
+        ) : null}
         <button
           type="button"
           className={styles.slotBtn}
@@ -6589,6 +7369,31 @@ export function AssemblyHost({
             )}
           </button>
         ) : null}
+        {showRestore ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-restore-toggle"
+            aria-expanded={restoreOpen}
+            aria-controls="assembly-restore-panel"
+            disabled={
+              restoreBusy ||
+              loading ||
+              fieldPayload == null ||
+              postScheduleRefreshBusy ||
+              publishActionPending ||
+              lifecycleBusy ||
+              workflowRunning ||
+              savingFields ||
+              savingPageOverrides
+            }
+            onClick={() => void handleRestoreOpen()}
+          >
+            {message(
+              restoreOpen ? EDITOR_MSG.RESTORE_HIDE : EDITOR_MSG.RESTORE_OPEN,
+            )}
+          </button>
+        ) : null}
         <div className={styles.workflowPanel}>
           <EditorWorkflowPanel
             stateName={workflowState?.stateName}
@@ -6606,6 +7411,9 @@ export function AssemblyHost({
               previewOnly ||
               workflowRunning ||
               postScheduleRefreshBusy ||
+              // Codex P2 (#9369): transitions stay disabled while a
+              // revision/publish write owns the item.
+              publishActionPending ||
               workflowAssigneeDialog != null
             }
             transitionRunning={workflowRunning}
@@ -6796,6 +7604,85 @@ export function AssemblyHost({
           />
         </section>
       ) : null}
+      {showRestore && restoreOpen ? (
+        <section
+          className={styles.companionPanel}
+          data-testid="assembly-restore-section"
+        >
+          <div id="assembly-restore-panel" data-testid="assembly-restore-panel">
+            {restoreLoadErrorKey ? (
+              <span role="alert" data-testid="assembly-restore-load-error">
+                {message(restoreLoadErrorKey)}
+              </span>
+            ) : null}
+            {restoreErrorKey ? (
+              <span role="alert" data-testid="assembly-restore-error">
+                {message(restoreErrorKey)}
+                {restoreErrorDetail ? ` ${restoreErrorDetail}` : ""}
+              </span>
+            ) : null}
+            {restoreRevisions.length === 0 && !restoreLoadErrorKey ? (
+              <span data-testid="assembly-restore-empty">
+                {message(EDITOR_MSG.RESTORE_NONE)}
+              </span>
+            ) : (
+              <label className={styles.meta}>
+                {message(EDITOR_MSG.RESTORE_REVISION_LABEL)}{" "}
+                <select
+                  className={styles.select}
+                  data-testid="assembly-restore-select"
+                  value={restoreSelected === "" ? "" : String(restoreSelected)}
+                  onChange={(e) =>
+                    setRestoreSelected(
+                      e.target.value ? Number(e.target.value) : "",
+                    )
+                  }
+                >
+                  {restoreRevisions.map((rev) => (
+                    <option key={rev.revId} value={rev.revId}>
+                      {summarizeRevisionRow(rev, `#${rev.revId}`)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <button
+              type="button"
+              className={styles.slotBtn}
+              data-testid="assembly-restore-confirm"
+              disabled={
+                restoreBusy ||
+                postScheduleRefreshBusy ||
+                restoreRevisions.length === 0 ||
+                !restoreRestorable ||
+                parseRevisionId(restoreSelected) == null
+              }
+              onClick={() => void handleRestoreConfirm()}
+            >
+              {message(
+                restoreBusy
+                  ? EDITOR_MSG.RESTORING
+                  : EDITOR_MSG.RESTORE_PRIOR_REVISION,
+              )}
+            </button>
+            {/* Shared promote form (#9369): same restore endpoint behind
+                the in-app confirm; the host-owned promote seam refreshes
+                content/preview exactly like the restore-confirm flow. */}
+            <PromoteForm
+              itemId={String(contentId)}
+              loadRevisions={promoteLoadRevisions}
+              promoteRevision={handlePromoteRevision}
+              confirmPromote={async (body) => {
+                const confirmFn =
+                  confirmRestore ?? publishConfirmDialogs.confirm;
+                return confirmFn(
+                  `${body} ${message(EDITOR_MSG.RESTORE_CONFIRM)}`,
+                );
+              }}
+            />
+          </div>
+        </section>
+      ) : null}
       <div
         className={styles.sessionBar}
         data-testid="assembly-session-bar"
@@ -6829,6 +7716,7 @@ export function AssemblyHost({
             lifecycleBusy ||
             postScheduleRefreshBusy ||
             scheduleRefreshError != null ||
+            revisionRefreshError != null ||
             fieldPayload == null ||
             (overlayFields.length === 0 && !showMetadataPanel)
           }
@@ -7133,6 +8021,28 @@ export function AssemblyHost({
         >
           {takedownDone ? message(EDITOR_MSG.TAKEDOWN_DONE) : ""}
         </span>
+        <span
+          className={styles.meta}
+          role="status"
+          tabIndex={-1}
+          data-testid="assembly-restore-done"
+        >
+          {restoreDone ? message(EDITOR_MSG.RESTORED) : ""}
+        </span>
+        {revisionRefreshError ? (
+          <span role="alert" data-testid="assembly-revision-refresh-error">
+            {revisionRefreshError}{" "}
+            <button
+              type="button"
+              className={styles.slotBtn}
+              data-testid="assembly-revision-refresh-retry"
+              disabled={revisionRefreshBusy}
+              onClick={() => void handleRetryRevisionRefresh()}
+            >
+              {message(ASSEMBLY_MSG.WORKFLOW_REFRESH)}
+            </button>
+          </span>
+        ) : null}
         {stageErrorKey ? (
           <span role="alert" data-testid="assembly-stage-error">
             {message(stageErrorKey)}

@@ -80,6 +80,12 @@
  * in-app item switch neither reloads the previous item's layout overrides
  * nor paints its result notice on the new item.</p>
  *
+ * <p>#9369 mounts revision restore / promote and force check-in in the
+ * visual editor chrome: the restore toggle loads the revision list only
+ * when opened, restore/promote confirm in-app then refresh content and
+ * preview, and force check-in is offered only for another user's
+ * checkout behind an owner-naming confirm.</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -1778,6 +1784,185 @@ test.describe("assembly host editor modes and unified session", () => {
         path: "test-results/live-proof-9367-assembly-publish-actions.png",
         fullPage: true,
       });
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "visual editor chrome restores prior revisions and force checks in another user's checkout (#9369)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      test.setTimeout(120_000);
+      const consoleErrors = watchConsole(page);
+      await installAssemblyRoutes(page);
+      const restoreCalls = [];
+      const forceCalls = [];
+      let restored = false;
+      // Another user's lock: fields + checkout report editor1 as holder
+      // while the session user is Admin, so force check-in is offered.
+      await page.route("**/itemmanagement/item/fields/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            contentId: "42",
+            contentType: "percPage",
+            name: "Home",
+            checkoutUser: "editor1",
+            revision: restored ? 3 : 2,
+            fields: FIELD_ROWS.map((row) =>
+              row.name === "displaytitle" && restored
+                ? { ...row, value: "Restored welcome" }
+                : { ...row },
+            ),
+          }),
+        });
+      });
+      await page.route("**/itemmanagement/workflow/checkOut/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ checkOutUser: "editor1", currentUser: "Admin" }),
+        });
+      });
+      await page.route("**/rest/editor/items/**/checkout", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ checkOutUser: "editor1", currentUser: "Admin" }),
+        });
+      });
+      await page.route(
+        "**/itemmanagement/item/restoreRevision/**",
+        async (route) => {
+          restoreCalls.push(route.request().url());
+          restored = true;
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: "{}",
+          });
+        },
+      );
+      await page.route(
+        "**/itemmanagement/workflow/forceCheckIn/**",
+        async (route) => {
+          forceCalls.push(route.request().url());
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: "{}",
+          });
+        },
+      );
+
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const title = page.locator(
+        '[data-testid="assembly-overlay-field-displaytitle"]',
+      );
+      await expect(title).toBeVisible({ timeout: 15_000 });
+      await expect(title).toHaveValue("Welcome");
+
+      // Force check-in: cancel sends nothing; the confirm names the owner.
+      await expect(
+        page.locator('[data-testid="assembly-force-checkin"]'),
+      ).toBeEnabled();
+      await page.locator('[data-testid="assembly-force-checkin"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-confirm-body"]'),
+      ).toContainText(/lose their checkout/i);
+      await expect(
+        page.locator('[data-testid="assembly-confirm-body"]'),
+      ).toContainText("editor1");
+      await page.locator('[data-testid="assembly-confirm-cancel"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-confirm"]'),
+      ).toHaveCount(0);
+      expect(forceCalls).toHaveLength(0);
+
+      // Revision restore: collapsed until opened, then list + promote form.
+      await expect(
+        page.locator('[data-testid="assembly-restore-toggle"]'),
+      ).toBeEnabled();
+      await page.locator('[data-testid="assembly-restore-toggle"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-restore-panel"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="assembly-restore-select"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="editor-promote-form"]'),
+      ).toBeVisible();
+      await page
+        .locator('[data-testid="assembly-restore-select"]')
+        .selectOption("1");
+      await page.locator('[data-testid="assembly-restore-confirm"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-confirm-body"]'),
+      ).toContainText(/restore the selected revision/i);
+      await expect(
+        page.locator('[data-testid="assembly-confirm-body"]'),
+      ).toContainText(/unsaved edits will be lost/i);
+      await page.locator('[data-testid="assembly-confirm-cancel"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-confirm"]'),
+      ).toHaveCount(0);
+      expect(restoreCalls).toHaveLength(0);
+
+      await page.locator('[data-testid="assembly-restore-confirm"]').click();
+      await page.locator('[data-testid="assembly-confirm-ok"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-restore-done"]'),
+      ).toContainText(/prior revision restored/i, { timeout: 10_000 });
+      expect(restoreCalls).toHaveLength(1);
+      expect(restoreCalls[0]).toContain("/restoreRevision/1-101-42");
+      await expect(title).toHaveValue("Restored welcome", { timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="assembly-session-clean"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="assembly-restore-panel"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="assembly-restore-error"]'),
+      ).toHaveCount(0);
+
+      // C5 Live Proof (#9369): reopened restore panel over restored content.
+      await page.locator('[data-testid="assembly-restore-toggle"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-restore-panel"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await page.screenshot({
+        path: "test-results/live-proof-9369-assembly-revision-restore.png",
+        fullPage: true,
+      });
+      await page.locator('[data-testid="assembly-restore-toggle"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-restore-panel"]'),
+      ).toHaveCount(0);
+
+      // Force check-in confirmed: lock released, button gone, notice shown.
+      await page.locator('[data-testid="assembly-force-checkin"]').click();
+      await page.locator('[data-testid="assembly-confirm-ok"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-force-checkin-done"]'),
+      ).toContainText(/checked in/i, { timeout: 10_000 });
+      expect(forceCalls).toHaveLength(1);
+      expect(forceCalls[0]).toContain("/forceCheckIn/42");
+      await expect(
+        page.locator('[data-testid="assembly-force-checkin"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="assembly-force-checkin-error"]'),
+      ).toHaveCount(0);
+
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="assembly-host"]',
       });

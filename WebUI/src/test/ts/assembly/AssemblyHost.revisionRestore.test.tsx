@@ -1,0 +1,1337 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import React from "react";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AssemblyHost } from "../../../main/ts/assembly/AssemblyHost";
+import type { MenuAction } from "../../../main/ts/api/contentExplorer/types";
+import type { ContentTypeFieldSummary } from "../../../main/ts/api/developer/types";
+import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
+
+function pageFields(restored = false): ItemEditorFields {
+  return {
+    contentId: "42",
+    contentType: "percPage",
+    name: "Home",
+    checkoutUser: "Admin",
+    revision: restored ? 4 : 3,
+    fields: [
+      { name: "sys_title", value: "Home" },
+      {
+        name: "displaytitle",
+        value: restored ? "Restored welcome" : "Welcome",
+      },
+      {
+        name: "page_title",
+        value: restored ? "Restored home page" : "Home page",
+      },
+      { name: "page_description", value: "Welcome home" },
+      { name: "page_noindex", value: "no" },
+    ],
+  };
+}
+
+const pageSchema: ContentTypeFieldSummary[] = [
+  { name: "sys_title", label: "Title", control: "sys_EditBox", required: true },
+  { name: "displaytitle", label: "Display title", control: "sys_EditBox" },
+  {
+    name: "page_title",
+    label: "Browser title",
+    control: "sys_EditBox",
+    required: true,
+  },
+  {
+    name: "page_description",
+    label: "Description",
+    control: "sys_TextArea",
+  },
+  {
+    name: "page_noindex",
+    label: "No index",
+    control: "sys_SingleCheckBox",
+    dataType: "boolean",
+  },
+];
+
+const templates: MenuAction[] = [
+  {
+    name: "rffPgGeneric",
+    label: "Generic Page",
+    url: "../assembler/render?sys_template=7",
+    sortRank: 0,
+    menuType: "MENUITEM",
+  },
+];
+
+function revisionsSummary(restorable = true) {
+  return {
+    restorable,
+    currentRevision: 2,
+    revisions: [
+      {
+        revId: 1,
+        lastModifiedDate: "2026-12-01T00:00:00Z",
+        lastModifier: "editor1",
+        status: "Draft",
+      },
+      {
+        revId: 2,
+        lastModifiedDate: "2026-12-02T00:00:00Z",
+        lastModifier: "Admin",
+        status: "Draft",
+      },
+    ],
+    comments: [],
+  };
+}
+
+function baseProps(
+  overrides: React.ComponentProps<typeof AssemblyHost> = {},
+): React.ComponentProps<typeof AssemblyHost> {
+  return {
+    fetchPreview: vi.fn().mockResolvedValue({
+      previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+      contentId: 42,
+      templateId: 7,
+      revision: 1,
+    }),
+    loadTemplates: vi.fn().mockResolvedValue(templates),
+    checkout: vi.fn().mockResolvedValue({
+      checkOutUser: "Admin",
+      currentUser: "Admin",
+    }),
+    loadFields: vi.fn().mockResolvedValue(pageFields()),
+    loadType: vi.fn().mockResolvedValue({ fields: pageSchema }),
+    loadCanvas: vi
+      .fn()
+      .mockResolvedValue({ ownerId: 42, templateId: 7, slots: [] }),
+    loadTransitions: vi.fn().mockResolvedValue({
+      stateName: "Draft",
+      transitionTriggers: [],
+    }),
+    loadPageOverrides: vi.fn().mockResolvedValue(null),
+    getPreviewDocument: () => null,
+    ...overrides,
+  };
+}
+
+function renderHost(
+  search: string,
+  props: React.ComponentProps<typeof AssemblyHost>,
+): void {
+  render(
+    <MemoryRouter initialEntries={[`/assembly${search}`]}>
+      <Routes>
+        <Route path="/assembly" element={<AssemblyHost {...props} />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function NavProbe(): React.ReactElement {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      data-testid="nav-probe"
+      onClick={() => navigate("/assembly?contentId=43&templateId=7")}
+    >
+      Navigate to another item
+    </button>
+  );
+}
+
+async function awaitTitleField(): Promise<void> {
+  await waitFor(() => {
+    expect(
+      screen.getByTestId("assembly-overlay-field-displaytitle"),
+    ).toBeTruthy();
+  });
+}
+
+async function awaitEnabled(testId: string): Promise<void> {
+  await waitFor(() => {
+    const button = screen.getByTestId(testId) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+  });
+}
+
+async function openRestorePanel(
+  loadRevisions: ReturnType<typeof vi.fn>,
+): Promise<void> {
+  await awaitTitleField();
+  expect(loadRevisions).not.toHaveBeenCalled();
+  await awaitEnabled("assembly-restore-toggle");
+  fireEvent.click(screen.getByTestId("assembly-restore-toggle"));
+  await waitFor(() => {
+    expect(screen.getByTestId("assembly-restore-panel")).toBeTruthy();
+  });
+  await waitFor(() => {
+    expect(loadRevisions).toHaveBeenCalledWith(42);
+  });
+}
+
+async function dirtyMetadataTitle(value: string): Promise<void> {
+  fireEvent.click(screen.getByTestId("assembly-metadata-toggle"));
+  fireEvent.click(screen.getByTestId("editor-metadata-group-toggle-seo"));
+  fireEvent.change(screen.getByTestId("assembly-metadata-field-page_title"), {
+    target: { value },
+  });
+  await waitFor(() => {
+    expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+  });
+}
+
+describe("AssemblyHost revision restore (#9369)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("confirms, restores the selected revision, and refreshes content + preview", async () => {
+    let restored = false;
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields(restored),
+      contentId: id,
+    }));
+    const restoreRevision = vi.fn(async () => {
+      restored = true;
+    });
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    const confirmRestore = vi.fn().mockReturnValue(true);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ loadFields, loadRevisions, restoreRevision, confirmRestore }),
+    );
+    await openRestorePanel(loadRevisions);
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-select")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("assembly-overlay-field-displaytitle") as HTMLInputElement)
+        .value,
+    ).toBe("Welcome");
+
+    fireEvent.change(screen.getByTestId("assembly-restore-select"), {
+      target: { value: "1" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(confirmRestore).toHaveBeenCalled();
+    });
+    const body = String(confirmRestore.mock.calls[0]?.[0] ?? "");
+    expect(body).toMatch(/restore the selected revision/i);
+    expect(body).toMatch(/unsaved edits will be lost/i);
+    expect(body).toContain("#1");
+    await waitFor(() => {
+      expect(restoreRevision).toHaveBeenCalledWith("42", 1);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    // Refreshed payload repainted the field bar; panel closed.
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "assembly-overlay-field-displaytitle",
+          ) as HTMLInputElement
+        ).value,
+      ).toBe("Restored welcome");
+    });
+    expect(screen.queryByTestId("assembly-restore-panel")).toBeNull();
+    expect(screen.queryByTestId("assembly-restore-error")).toBeNull();
+    expect(loadFields.mock.calls.filter(([id]) => id === "42").length).toBeGreaterThan(1);
+  });
+
+  it("discards unsaved drafts on restore (confirm copy warns first)", async () => {
+    let restored = false;
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields(restored),
+      contentId: id,
+    }));
+    const restoreRevision = vi.fn(async () => {
+      restored = true;
+    });
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadFields,
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    await dirtyMetadataTitle("Draft the restore must drop");
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-session-clean")).toBeTruthy();
+    });
+    expect(
+      (
+        screen.getByTestId(
+          "assembly-metadata-field-page_title",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("Restored home page");
+  });
+
+  it("does not restore when the confirm is cancelled", async () => {
+    const restoreRevision = vi.fn().mockResolvedValue(undefined);
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => false,
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-select")).toBeTruthy();
+    });
+    expect(restoreRevision).not.toHaveBeenCalled();
+    expect(screen.getByTestId("assembly-restore-done").textContent).toBe("");
+    // Panel stays open so the author can pick again.
+    expect(screen.getByTestId("assembly-restore-panel")).toBeTruthy();
+  });
+
+  it("uses the in-app confirm dialog when no seam is provided", async () => {
+    const restoreRevision = vi.fn().mockResolvedValue(undefined);
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ loadRevisions, restoreRevision }),
+    );
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-confirm")).toBeTruthy();
+    });
+    expect(screen.getByTestId("assembly-confirm-body").textContent).toMatch(
+      /restore the selected revision/i,
+    );
+    fireEvent.click(screen.getByTestId("assembly-confirm-cancel"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-confirm")).toBeNull();
+    });
+    expect(restoreRevision).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-confirm")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-confirm-ok"));
+    await waitFor(() => {
+      expect(restoreRevision).toHaveBeenCalledWith("42", 1);
+    });
+  });
+
+  it("keeps HTTP 403 on the panel and does not claim success", async () => {
+    const restoreRevision = vi
+      .fn()
+      .mockRejectedValue({ status: 403, statusText: "Forbidden" });
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-restore-error").textContent,
+      ).toMatch(/not allowed to restore/i);
+    });
+    expect(screen.getByTestId("assembly-restore-done").textContent).toBe("");
+    expect(screen.getByTestId("assembly-restore-panel")).toBeTruthy();
+  });
+
+  it("shows a load error (not an empty list) when revisions fail to load", async () => {
+    const loadRevisions = vi.fn().mockRejectedValue(new Error("boom"));
+    renderHost("?contentId=42&templateId=7", baseProps({ loadRevisions }));
+    await awaitTitleField();
+    await awaitEnabled("assembly-restore-toggle");
+    fireEvent.click(screen.getByTestId("assembly-restore-toggle"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-restore-load-error").textContent,
+      ).toMatch(/could not load the revisions/i);
+    });
+    expect(screen.queryByTestId("assembly-restore-empty")).toBeNull();
+  });
+
+  it("shows the empty state and disables restore when there are no revisions", async () => {
+    const loadRevisions = vi
+      .fn()
+      .mockResolvedValue({ restorable: true, revisions: [], comments: [] });
+    renderHost("?contentId=42&templateId=7", baseProps({ loadRevisions }));
+    await openRestorePanel(loadRevisions);
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-empty").textContent).toMatch(
+        /no prior revisions/i,
+      );
+    });
+    expect(
+      (screen.getByTestId("assembly-restore-confirm") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("disables restore when the server says the item is not restorable", async () => {
+    const loadRevisions = vi
+      .fn()
+      .mockResolvedValue(revisionsSummary(false));
+    renderHost("?contentId=42&templateId=7", baseProps({ loadRevisions }));
+    await openRestorePanel(loadRevisions);
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-select")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("assembly-restore-confirm") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("mounts the shared PromoteForm in the panel and refreshes after promote", async () => {
+    let restored = false;
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields(restored),
+      contentId: id,
+    }));
+    const restoreRevision = vi.fn(async () => {
+      restored = true;
+    });
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    const confirmRestore = vi.fn().mockReturnValue(true);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ loadFields, loadRevisions, restoreRevision, confirmRestore }),
+    );
+    await openRestorePanel(loadRevisions);
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-promote-form")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-promote"));
+    await waitFor(() => {
+      expect(confirmRestore).toHaveBeenCalled();
+    });
+    const body = String(confirmRestore.mock.calls[0]?.[0] ?? "");
+    expect(body).toMatch(/promote revision/i);
+    expect(body).toMatch(/unsaved edits will be lost/i);
+    await waitFor(() => {
+      expect(restoreRevision).toHaveBeenCalledWith("42", 1);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-promote-ok")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "assembly-overlay-field-displaytitle",
+          ) as HTMLInputElement
+        ).value,
+      ).toBe("Restored welcome");
+    });
+    expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+      /prior revision restored/i,
+    );
+    expect(screen.getByTestId("assembly-session-clean")).toBeTruthy();
+  });
+
+  it("drops a stale restore completion after navigating to another item", async () => {
+    let resolveRestore: (() => void) | null = null;
+    const restoreRevision = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRestore = resolve;
+        }),
+    );
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields(false),
+      contentId: id,
+      name: id === "43" ? "About" : "Home",
+    }));
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    render(
+      <MemoryRouter initialEntries={["/assembly?contentId=42&templateId=7"]}>
+        <Routes>
+          <Route
+            path="/assembly"
+            element={
+              <>
+                <AssemblyHost
+                  {...baseProps({
+                    loadFields,
+                    loadRevisions,
+                    restoreRevision,
+                    confirmRestore: () => true,
+                  })}
+                />
+                <NavProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(restoreRevision).toHaveBeenCalledWith("42", 1);
+    });
+    const callsBeforeNav = loadFields.mock.calls.length;
+    fireEvent.click(screen.getByTestId("nav-probe"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-content-id").textContent).toContain(
+        "43",
+      );
+    });
+    expect(screen.getByTestId("assembly-restore-done").textContent).toBe("");
+    await act(async () => {
+      resolveRestore?.();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("assembly-restore-done").textContent).toBe("");
+    // The stale completion must not refresh fields for the previous item.
+    expect(
+      loadFields.mock.calls.slice(callsBeforeNav).every(([id]) => id === "43"),
+    ).toBe(true);
+  });
+
+  it("refuses a field save while a restore is in flight (Codex P1 serialization)", async () => {
+    let resolveRestore: (() => void) | null = null;
+    const restoreRevision = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRestore = resolve;
+        }),
+    );
+    const saveFields = vi.fn().mockResolvedValue(pageFields());
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+        saveFields: saveFields as never,
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    await dirtyMetadataTitle("Draft that must not save mid-restore");
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(restoreRevision).toHaveBeenCalledWith("42", 1);
+    });
+    fireEvent.click(screen.getByTestId("assembly-field-save"));
+    expect(saveFields).not.toHaveBeenCalled();
+    await act(async () => {
+      resolveRestore?.();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    expect(saveFields).not.toHaveBeenCalled();
+  });
+
+  it("does not promote after switching to Preview only during the promote confirm (Codex P1)", async () => {
+    let resolveConfirm: ((value: boolean) => void) | null = null;
+    const confirmRestore = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveConfirm = resolve;
+        }),
+    );
+    const restoreRevision = vi.fn().mockResolvedValue(undefined);
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ loadRevisions, restoreRevision, confirmRestore }),
+    );
+    await openRestorePanel(loadRevisions);
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-promote-form")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-promote"));
+    await waitFor(() => {
+      expect(confirmRestore).toHaveBeenCalled();
+    });
+    // Preview only unmounts the panel while the confirm is pending.
+    fireEvent.click(screen.getByTestId("assembly-preview-only-toggle"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-restore-panel")).toBeNull();
+    });
+    await act(async () => {
+      resolveConfirm?.(true);
+      await Promise.resolve();
+    });
+    expect(restoreRevision).not.toHaveBeenCalled();
+    // No lock leaked: leaving Preview only re-enables Stage immediately.
+    fireEvent.click(screen.getByTestId("assembly-preview-only-toggle"));
+    await awaitEnabled("assembly-stage-item");
+  });
+
+  it("does not apply a stale canvas refresh after navigating mid-refresh (Codex P2)", async () => {
+    let restored = false;
+    let resolveCanvas: ((canvas: unknown) => void) | null = null;
+    const loadCanvas = vi.fn((ownerId: number) => {
+      if (restored && ownerId === 42) {
+        return new Promise((resolve) => {
+          resolveCanvas = resolve;
+        });
+      }
+      return Promise.resolve({ ownerId, templateId: 7, slots: [] });
+    });
+    const restoreRevision = vi.fn(async () => {
+      restored = true;
+    });
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields(false),
+      contentId: id,
+      name: id === "43" ? "About" : "Home",
+    }));
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    render(
+      <MemoryRouter initialEntries={["/assembly?contentId=42&templateId=7"]}>
+        <Routes>
+          <Route
+            path="/assembly"
+            element={
+              <>
+                <AssemblyHost
+                  {...baseProps({
+                    loadCanvas: loadCanvas as never,
+                    loadFields,
+                    loadRevisions,
+                    restoreRevision,
+                    confirmRestore: () => true,
+                  })}
+                />
+                <NavProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(restoreRevision).toHaveBeenCalledWith("42", 1);
+    });
+    await waitFor(() => {
+      expect(resolveCanvas).not.toBeNull();
+    });
+    fireEvent.click(screen.getByTestId("nav-probe"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-content-id").textContent).toContain(
+        "43",
+      );
+    });
+    await act(async () => {
+      resolveCanvas?.({
+        ownerId: 42,
+        templateId: 7,
+        slots: [{ slotId: 9, name: "Stale", label: "Stale", items: [] }],
+      });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("assembly-restore-done").textContent).toBe("");
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-empty")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("assembly-slot-list")).toBeNull();
+  });
+
+  it("refreshes promoted content even when Preview only unmounts the form mid-flight (Codex P2 round 2)", async () => {
+    let restored = false;
+    let resolveRestore: (() => void) | null = null;
+    const restoreRevision = vi.fn(() => {
+      restored = true;
+      return new Promise<void>((resolve) => {
+        resolveRestore = resolve;
+      });
+    });
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields(restored),
+      contentId: id,
+    }));
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadFields,
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-promote-form")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-promote"));
+    await waitFor(() => {
+      expect(restoreRevision).toHaveBeenCalledWith("42", 1);
+    });
+    // Preview only unmounts the form while the promote flight is pending.
+    fireEvent.click(screen.getByTestId("assembly-preview-only-toggle"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-restore-panel")).toBeNull();
+    });
+    await act(async () => {
+      resolveRestore?.();
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByTestId("assembly-preview-only-toggle"));
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "assembly-overlay-field-displaytitle",
+          ) as HTMLInputElement
+        ).value,
+      ).toBe("Restored welcome");
+    });
+    expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+      /prior revision restored/i,
+    );
+  });
+
+  it("refuses check-in, check-out, and workflow transitions during a restore flight (Codex P2 round 2)", async () => {
+    let resolveRestore: (() => void) | null = null;
+    const restoreRevision = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRestore = resolve;
+        }),
+    );
+    const checkInPage = vi.fn().mockResolvedValue(undefined);
+    const checkOutPage = vi.fn().mockResolvedValue(undefined);
+    const runWorkflowTransition = vi.fn().mockResolvedValue(undefined);
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+        checkInPage,
+        checkOutPage,
+        runWorkflowTransition: runWorkflowTransition as never,
+        loadTransitions: vi.fn().mockResolvedValue({
+          stateName: "Draft",
+          transitionTriggers: ["Submit"],
+        }),
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(restoreRevision).toHaveBeenCalledWith("42", 1);
+    });
+    fireEvent.click(screen.getByTestId("assembly-checkin"));
+    fireEvent.click(screen.getByTestId("assembly-checkout"));
+    fireEvent.click(screen.getByTestId("editor-workflow-trigger-Submit"));
+    expect(checkInPage).not.toHaveBeenCalled();
+    expect(checkOutPage).not.toHaveBeenCalled();
+    expect(runWorkflowTransition).not.toHaveBeenCalled();
+    await act(async () => {
+      resolveRestore?.();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    expect(checkInPage).not.toHaveBeenCalled();
+    expect(checkOutPage).not.toHaveBeenCalled();
+    expect(runWorkflowTransition).not.toHaveBeenCalled();
+  });
+
+  it("fetches a fresh revision-pinned preview URL after restore (Codex P1 round 3)", async () => {
+    let restored = false;
+    const fetchPreview = vi.fn(async () => ({
+      previewUrl: `/assembler/render?sys_contentid=42&sys_template=7&sys_revision=${
+        restored ? 1 : 2
+      }`,
+      contentId: 42,
+      templateId: 7,
+      revision: restored ? 1 : 2,
+    }));
+    const restoreRevision = vi.fn(async () => {
+      restored = true;
+    });
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ fetchPreview, loadRevisions, restoreRevision, confirmRestore: () => true }),
+    );
+    await openRestorePanel(loadRevisions);
+    await waitFor(() => {
+      const frame = screen.getByTestId(
+        "assembly-preview-frame",
+      ) as HTMLIFrameElement;
+      expect(frame.src).toContain("sys_revision=2");
+    });
+    const callsBefore = fetchPreview.mock.calls.length;
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    await waitFor(() => {
+      const frame = screen.getByTestId(
+        "assembly-preview-frame",
+      ) as HTMLIFrameElement;
+      expect(frame.src).toContain("sys_revision=1");
+    });
+    expect(fetchPreview.mock.calls.length).toBeGreaterThan(callsBefore);
+    expect(fetchPreview).toHaveBeenCalledWith(42, 7);
+  });
+
+  it("blocks saves and offers a refresh retry when the post-restore transition reload fails (Codex P2 round 3)", async () => {
+    let transitionCalls = 0;
+    const loadTransitions = vi.fn(async () => {
+      transitionCalls += 1;
+      if (transitionCalls === 2) {
+        throw new Error("transition reload failed");
+      }
+      return { stateName: "Draft", transitionTriggers: [] };
+    });
+    let restored = false;
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields(restored),
+      contentId: id,
+    }));
+    const restoreRevision = vi.fn(async () => {
+      restored = true;
+    });
+    const saveFields = vi.fn().mockResolvedValue(pageFields(true));
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadTransitions: loadTransitions as never,
+        loadFields,
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+        saveFields: saveFields as never,
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    await dirtyMetadataTitle("Draft the restore must drop");
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-revision-refresh-error"),
+      ).toBeTruthy();
+    });
+    // Adopted restored payload: drafts already dropped, no success claimed.
+    expect(screen.getByTestId("assembly-restore-done").textContent).toBe("");
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-session-clean")).toBeTruthy();
+    });
+    expect(
+      (
+        screen.getByTestId(
+          "assembly-metadata-field-page_title",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("Restored home page");
+    // Saves stay blocked behind the retry state.
+    fireEvent.click(screen.getByTestId("assembly-field-save"));
+    expect(saveFields).not.toHaveBeenCalled();
+    expect(
+      (screen.getByTestId("assembly-field-save") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    fireEvent.click(screen.getByTestId("assembly-revision-refresh-retry"));
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("assembly-revision-refresh-error"),
+      ).toBeNull();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    expect(saveFields).not.toHaveBeenCalled();
+  });
+
+  it("treats a page-override reload failure as a refresh failure with retry (Codex P2 round 3)", async () => {
+    const overrideContext = {
+      page: { body: [], head: "<head></head>" },
+      theme: "",
+    };
+    let overrideCalls = 0;
+    const loadPageOverrides = vi.fn(async () => {
+      overrideCalls += 1;
+      if (overrideCalls === 2) {
+        throw new Error("override reload failed");
+      }
+      return overrideContext;
+    });
+    const restoreRevision = vi.fn().mockResolvedValue(undefined);
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadPageOverrides: loadPageOverrides as never,
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    // Mount effect loaded the override context (call 1).
+    await waitFor(() => {
+      expect(overrideCalls).toBeGreaterThanOrEqual(1);
+    });
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-revision-refresh-error"),
+      ).toBeTruthy();
+    });
+    expect(screen.getByTestId("assembly-restore-done").textContent).toBe("");
+
+    fireEvent.click(screen.getByTestId("assembly-revision-refresh-retry"));
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("assembly-revision-refresh-error"),
+      ).toBeNull();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    // Round 4: the retry must actually reload overrides (3rd call),
+    // not announce success over the cleared context.
+    expect(overrideCalls).toBeGreaterThanOrEqual(3);
+  });
+
+  it("refuses schedule saves during a restore flight and revision writes during a schedule save (Codex P2 round 4)", async () => {
+    let resolveRestore: (() => void) | null = null;
+    const restoreRevision = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRestore = resolve;
+        }),
+    );
+    const saveScheduleDates = vi.fn().mockResolvedValue(undefined);
+    const loadScheduleDates = vi.fn(async () => ({
+      itemId: "42",
+      startDate: "09/18/2026 09:00 am",
+      endDate: "09/19/2026 10:00 am",
+      comments: "",
+    }));
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+        loadScheduleDates: loadScheduleDates as never,
+        saveScheduleDates: saveScheduleDates as never,
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(restoreRevision).toHaveBeenCalledWith("42", 1);
+    });
+    // Open the schedule dialog underneath the pending restore and save.
+    fireEvent.click(
+      screen.getByTestId("assembly-scheduled-transitions-toggle"),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-scheduled-transitions-set"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-scheduled-transitions-set"));
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-schedule-save")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("explorer-schedule-save"));
+    expect(saveScheduleDates).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveRestore?.();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    // After the restore settles the same save goes through.
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("explorer-schedule-save") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("explorer-schedule-save"));
+    await waitFor(() => {
+      expect(saveScheduleDates).toHaveBeenCalled();
+    });
+  });
+
+  it("hides restore in Preview only and does not restore there", async () => {
+    const restoreRevision = vi.fn().mockResolvedValue(undefined);
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ loadRevisions, restoreRevision, confirmRestore: () => true }),
+    );
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-preview-only-toggle"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-restore-toggle")).toBeNull();
+    });
+    expect(screen.queryByTestId("assembly-restore-panel")).toBeNull();
+    expect(restoreRevision).not.toHaveBeenCalled();
+  });
+});
+
+describe("AssemblyHost force check-in (#9369)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  function otherLockProps(
+    overrides: React.ComponentProps<typeof AssemblyHost> = {},
+  ): React.ComponentProps<typeof AssemblyHost> {
+    return baseProps({
+      checkout: vi.fn().mockResolvedValue({
+        checkOutUser: "editor1",
+        currentUser: "Admin",
+      }),
+      loadFields: vi.fn().mockResolvedValue({
+        ...pageFields(),
+        checkoutUser: "editor1",
+      }),
+      ...overrides,
+    });
+  }
+
+  it("confirms naming the lock owner, force checks in, and hides the button", async () => {
+    const forceCheckin = vi.fn().mockResolvedValue(undefined);
+    const confirmForceCheckin = vi.fn().mockReturnValue(true);
+    renderHost(
+      "?contentId=42&templateId=7",
+      otherLockProps({ forceCheckin, confirmForceCheckin }),
+    );
+    await awaitTitleField();
+    await awaitEnabled("assembly-force-checkin");
+    fireEvent.click(screen.getByTestId("assembly-force-checkin"));
+    await waitFor(() => {
+      expect(confirmForceCheckin).toHaveBeenCalled();
+    });
+    const body = String(confirmForceCheckin.mock.calls[0]?.[0] ?? "");
+    expect(body).toMatch(/force check-in this item/i);
+    expect(body).toMatch(/lose their checkout/i);
+    expect(body).toContain("editor1");
+    await waitFor(() => {
+      expect(forceCheckin).toHaveBeenCalledWith("42");
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-force-checkin-done").textContent,
+      ).toMatch(/checked in/i);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-force-checkin")).toBeNull();
+    });
+    expect(screen.queryByTestId("assembly-force-checkin-error")).toBeNull();
+  });
+
+  it("does not force check in when the confirm is cancelled", async () => {
+    const forceCheckin = vi.fn().mockResolvedValue(undefined);
+    renderHost(
+      "?contentId=42&templateId=7",
+      otherLockProps({ forceCheckin, confirmForceCheckin: () => false }),
+    );
+    await awaitTitleField();
+    await awaitEnabled("assembly-force-checkin");
+    fireEvent.click(screen.getByTestId("assembly-force-checkin"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-force-checkin")).toBeTruthy();
+    });
+    expect(forceCheckin).not.toHaveBeenCalled();
+    expect(
+      screen.getByTestId("assembly-force-checkin-done").textContent,
+    ).toBe("");
+  });
+
+  it("uses the in-app confirm dialog when no seam is provided (no native confirm)", async () => {
+    const forceCheckin = vi.fn().mockResolvedValue(undefined);
+    renderHost("?contentId=42&templateId=7", otherLockProps({ forceCheckin }));
+    await awaitTitleField();
+    await awaitEnabled("assembly-force-checkin");
+    fireEvent.click(screen.getByTestId("assembly-force-checkin"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-confirm")).toBeTruthy();
+    });
+    expect(screen.getByTestId("assembly-confirm-body").textContent).toContain(
+      "editor1",
+    );
+    fireEvent.click(screen.getByTestId("assembly-confirm-cancel"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-confirm")).toBeNull();
+    });
+    expect(forceCheckin).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("assembly-force-checkin"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-confirm")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-confirm-ok"));
+    await waitFor(() => {
+      expect(forceCheckin).toHaveBeenCalledWith("42");
+    });
+  });
+
+  it("keeps HTTP 403 on the host and does not claim success", async () => {
+    const forceCheckin = vi
+      .fn()
+      .mockRejectedValue({ status: 403, statusText: "Forbidden" });
+    renderHost(
+      "?contentId=42&templateId=7",
+      otherLockProps({ forceCheckin, confirmForceCheckin: () => true }),
+    );
+    await awaitTitleField();
+    await awaitEnabled("assembly-force-checkin");
+    fireEvent.click(screen.getByTestId("assembly-force-checkin"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-force-checkin-error").textContent,
+      ).toMatch(/not allowed to force check-in/i);
+    });
+    expect(
+      screen.getByTestId("assembly-force-checkin-done").textContent,
+    ).toBe("");
+    expect(screen.getByTestId("assembly-force-checkin")).toBeTruthy();
+  });
+
+  it("hides force check-in when checked out to self, unlocked, or in Preview only", async () => {
+    // Checked out to self (base fixture).
+    const selfView = render(
+      <MemoryRouter initialEntries={["/assembly?contentId=42&templateId=7"]}>
+        <Routes>
+          <Route path="/assembly" element={<AssemblyHost {...baseProps()} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await awaitTitleField();
+    expect(screen.queryByTestId("assembly-force-checkin")).toBeNull();
+    selfView.unmount();
+
+    // Unlocked.
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        checkout: vi.fn().mockResolvedValue({
+          checkOutUser: "",
+          currentUser: "Admin",
+        }),
+        loadFields: vi.fn().mockResolvedValue({
+          ...pageFields(),
+          checkoutUser: "",
+        }),
+      }),
+    );
+    await awaitTitleField();
+    expect(screen.queryByTestId("assembly-force-checkin")).toBeNull();
+    cleanup();
+
+    // Locked by another user but Preview only (read-only view).
+    renderHost("?contentId=42&templateId=7", otherLockProps());
+    await awaitTitleField();
+    await awaitEnabled("assembly-force-checkin");
+    fireEvent.click(screen.getByTestId("assembly-preview-only-toggle"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-force-checkin")).toBeNull();
+    });
+  });
+
+  it("refuses to force check in after switching to Preview only during the confirm", async () => {
+    let resolveConfirm: ((value: boolean) => void) | null = null;
+    const confirmForceCheckin = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveConfirm = resolve;
+        }),
+    );
+    const forceCheckin = vi.fn().mockResolvedValue(undefined);
+    renderHost(
+      "?contentId=42&templateId=7",
+      otherLockProps({ forceCheckin, confirmForceCheckin }),
+    );
+    await awaitTitleField();
+    await awaitEnabled("assembly-force-checkin");
+    fireEvent.click(screen.getByTestId("assembly-force-checkin"));
+    await waitFor(() => {
+      expect(confirmForceCheckin).toHaveBeenCalled();
+    });
+    fireEvent.click(screen.getByTestId("assembly-preview-only-toggle"));
+    await act(async () => {
+      resolveConfirm?.(true);
+      await Promise.resolve();
+    });
+    expect(forceCheckin).not.toHaveBeenCalled();
+    expect(
+      screen.getByTestId("assembly-force-checkin-done").textContent,
+    ).toBe("");
+  });
+
+  it("drops a stale force check-in completion after navigating away", async () => {
+    let resolveForce: (() => void) | null = null;
+    const forceCheckin = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveForce = resolve;
+        }),
+    );
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields(),
+      contentId: id,
+      checkoutUser: "editor1",
+      name: id === "43" ? "About" : "Home",
+    }));
+    render(
+      <MemoryRouter initialEntries={["/assembly?contentId=42&templateId=7"]}>
+        <Routes>
+          <Route
+            path="/assembly"
+            element={
+              <>
+                <AssemblyHost
+                  {...otherLockProps({
+                    loadFields,
+                    forceCheckin,
+                    confirmForceCheckin: () => true,
+                  })}
+                />
+                <NavProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await awaitTitleField();
+    await awaitEnabled("assembly-force-checkin");
+    fireEvent.click(screen.getByTestId("assembly-force-checkin"));
+    await waitFor(() => {
+      expect(forceCheckin).toHaveBeenCalledWith("42");
+    });
+    fireEvent.click(screen.getByTestId("nav-probe"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-content-id").textContent).toContain(
+        "43",
+      );
+    });
+    await act(async () => {
+      resolveForce?.();
+      await Promise.resolve();
+    });
+    expect(
+      screen.getByTestId("assembly-force-checkin-done").textContent,
+    ).toBe("");
+  });
+
+  it("serializes against publish actions while force check-in is in flight", async () => {
+    let resolveForce: (() => void) | null = null;
+    const forceCheckin = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveForce = resolve;
+        }),
+    );
+    const stageItem = vi.fn().mockResolvedValue(true);
+    renderHost(
+      "?contentId=42&templateId=7",
+      otherLockProps({
+        forceCheckin,
+        confirmForceCheckin: () => true,
+        stageItem,
+        confirmStage: () => true,
+      }),
+    );
+    await awaitTitleField();
+    await awaitEnabled("assembly-force-checkin");
+    fireEvent.click(screen.getByTestId("assembly-force-checkin"));
+    await waitFor(() => {
+      expect(forceCheckin).toHaveBeenCalledWith("42");
+    });
+    expect(
+      (screen.getByTestId("assembly-stage-item") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("assembly-stage-item"));
+    expect(stageItem).not.toHaveBeenCalled();
+    await act(async () => {
+      resolveForce?.();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-force-checkin-done").textContent,
+      ).toMatch(/checked in/i);
+    });
+    await awaitEnabled("assembly-stage-item");
+  });
+});
