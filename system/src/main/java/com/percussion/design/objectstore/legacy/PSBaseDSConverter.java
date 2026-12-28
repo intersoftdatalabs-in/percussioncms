@@ -22,8 +22,10 @@ import com.percussion.design.objectstore.PSJdbcDriverConfig;
 import com.percussion.design.objectstore.PSUnknownNodeTypeException;
 import com.percussion.legacy.security.deprecated.PSCryptographer;
 import com.percussion.utils.container.IPSJndiDatasource;
+import com.percussion.utils.container.PSContainerUtilsFactory;
 import com.percussion.utils.container.PSJndiDatasourceImpl;
 import com.percussion.utils.jdbc.IPSDatasourceConfig;
+import com.percussion.utils.jdbc.IPSDatasourceResolver;
 import com.percussion.utils.jdbc.PSDatasourceConfig;
 import com.percussion.utils.jdbc.PSDatasourceResolver;
 import com.percussion.utils.spring.PSSpringConfiguration;
@@ -118,13 +120,70 @@ public abstract class PSBaseDSConverter {
     String normalizedOrigin = origin == null ? "" : origin;
 
     PSSpringConfiguration springConfig = m_configCtx.getSpringConfig();
-    PSDatasourceResolver resolver;
+
+    /*
+     * Resolve the datasource configurations from the container store first.
+     * On shipped Jetty installs the canonical store is the container's
+     * perc-ds.properties (loaded via PSContainerUtilsFactory), while the
+     * sys_datasourceResolver bean in the shipped server-beans.xml has its
+     * <property> elements commented out, so loading it through
+     * PSSpringConfiguration throws. When the container store has no usable
+     * configurations (e.g. a populated JBoss-style spring bean, or the
+     * hermetic converter test fixtures), fall back to the spring bean.
+     */
+    IPSDatasourceResolver resolver = null;
+    boolean resolverFromContainer = false;
+
+    IPSDatasourceResolver containerResolver = null;
+    Exception containerLoadFailure = null;
     try {
-      resolver =
-          (PSDatasourceResolver)
-              springConfig.getBean(PSSpringConfiguration.DS_RESOLVER_NAME);
+      containerResolver = getContainerDatasourceResolver();
     } catch (Exception e) {
-      throw new IllegalArgumentException("Unable to load datasource resolver", e);
+      containerLoadFailure = e;
+      getLogger()
+          .warn(
+              "Unable to load container datasource resolver, falling back to spring configuration",
+              e);
+    }
+    if (hasDatasourceConfigurations(containerResolver)) {
+      resolver = containerResolver;
+      resolverFromContainer = true;
+    }
+
+    PSDatasourceResolver springResolver = null;
+    Exception springLoadFailure = null;
+    if (resolver == null) {
+      try {
+        springResolver =
+            (PSDatasourceResolver)
+                springConfig.getBean(PSSpringConfiguration.DS_RESOLVER_NAME);
+      } catch (Exception e) {
+        springLoadFailure = e;
+      }
+      if (hasDatasourceConfigurations(springResolver)) {
+        resolver = springResolver;
+      }
+    }
+
+    if (resolver == null) {
+      // Neither store has usable configurations. Prefer an obtained (empty)
+      // container resolver so updateConfig can create the first configuration
+      // in the canonical store; otherwise an obtained empty spring resolver.
+      if (containerResolver != null) {
+        resolver = containerResolver;
+        resolverFromContainer = true;
+      } else if (springResolver != null) {
+        resolver = springResolver;
+      } else {
+        IllegalArgumentException failure =
+            new IllegalArgumentException(
+                "Unable to load datasource resolver",
+                springLoadFailure != null ? springLoadFailure : containerLoadFailure);
+        if (springLoadFailure != null && containerLoadFailure != null) {
+          failure.addSuppressed(containerLoadFailure);
+        }
+        throw failure;
+      }
     }
 
     Set<String> configNames = new HashSet<>();
@@ -143,6 +202,7 @@ public abstract class PSBaseDSConverter {
             ? createDatasourceConfig(
                 resolver,
                 springConfig,
+                resolverFromContainer,
                 configs,
                 configNames,
                 ds,
@@ -171,8 +231,9 @@ public abstract class PSBaseDSConverter {
    * @return The created configuration name, or empty if it references the repository datasource.
    */
   private String createDatasourceConfig(
-      PSDatasourceResolver resolver,
+      IPSDatasourceResolver resolver,
       PSSpringConfiguration springConfig,
+      boolean resolverFromContainer,
       List<IPSDatasourceConfig> configs,
       Set<String> configNames,
       IPSJndiDatasource ds,
@@ -192,7 +253,14 @@ public abstract class PSBaseDSConverter {
     }
 
     resolver.setDatasourceConfigurations(configs);
-    springConfig.setBean(resolver);
+    if (resolverFromContainer) {
+      // Persist through the container store (Jetty: perc-ds.properties).
+      // Writing only the spring bean would leave the new configuration
+      // out of the canonical Jetty store.
+      saveContainerDatasourceConfig();
+    } else {
+      springConfig.setBean(resolver);
+    }
 
     getLogger().info("Created datatsource configuration with name: " + configName);
     return configName;
@@ -210,6 +278,35 @@ public abstract class PSBaseDSConverter {
                 + "\", and origin \""
                 + origin
                 + "\"");
+  }
+
+  /**
+   * Get the container-backed datasource resolver.
+   *
+   * <p>Seam for tests: production code reads the resolver loaded from the container
+   * configuration store (on Jetty, {@code jetty/base/etc/perc-ds.properties}).
+   *
+   * @return The container datasource resolver, may be {@code null} or empty in test fixtures.
+   */
+  protected IPSDatasourceResolver getContainerDatasourceResolver() {
+    return PSContainerUtilsFactory.getInstance().getDatasourceResolver();
+  }
+
+  /**
+   * Persist container datasource configurations.
+   *
+   * <p>Seam for tests: production code saves the container configuration context, which on
+   * Jetty writes {@code perc-ds.properties} through the Jetty adapter.
+   */
+  protected void saveContainerDatasourceConfig() {
+    PSContainerUtilsFactory.getConfigurationContextInstance().save();
+  }
+
+  /** @return {@code true} if the resolver holds at least one datasource configuration. */
+  private static boolean hasDatasourceConfigurations(IPSDatasourceResolver resolver) {
+    return resolver != null
+        && resolver.getDatasourceConfigurations() != null
+        && !resolver.getDatasourceConfigurations().isEmpty();
   }
 
   /**

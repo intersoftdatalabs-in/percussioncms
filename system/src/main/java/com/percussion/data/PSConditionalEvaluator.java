@@ -1006,6 +1006,25 @@ public class PSConditionalEvaluator {
      */
     validateBetweenRightOperand(right, rightType, opCode);
 
+    /*
+     * A Java-null operand (e.g. a null element of a List, which reaches this
+     * method via makeComparable2Lists and bypasses the scalar null checks in
+     * makeComparable2) has no concrete comparison type. Routing it through
+     * getBestComparisonType would yield the other operand's type and fail
+     * with an unchecked NullPointerException in compareStrings/compare.
+     * Preserve SQL-style null handling instead (ISNULL/ISNOTNULL were handled
+     * above, and the empty-set/BETWEEN handling above has already run): both
+     * operands null compares as nulls, otherwise false.
+     */
+    if ((leftType == PSDataConverter.DATATYPE_NULL)
+        || (rightType == PSDataConverter.DATATYPE_NULL)) {
+      if ((leftType == PSDataConverter.DATATYPE_NULL)
+          && (rightType == PSDataConverter.DATATYPE_NULL)) {
+        return compareNulls(opCode);
+      }
+      return false;
+    }
+
     /* Get the best type for comparison */
     int bestType = PSDataConverter.getBestComparisonType(leftType, rightType);
 
@@ -1232,6 +1251,15 @@ public class PSConditionalEvaluator {
       for (int i = 0; i < numSet.size(); i++) {
         try {
           PSLiteral lit = (PSLiteral) numSet.get(i);
+          // A null/empty element (DB null is "") can never equal a numeric/date
+          // left value; skip it before the date-conversion branch (which would
+          // otherwise try to parse "" as a date and abort) so membership still
+          // evaluates against the remaining elements (e.g. date IN [null, date]).
+          if ((lit instanceof PSTextLiteral)
+              && ((PSTextLiteral) lit).getText().isEmpty()
+              && !(left instanceof String)) {
+            continue;
+          }
           if (convertTextLiteralToDate) {
             Object obj;
             obj = lit;
@@ -1249,13 +1277,6 @@ public class PSConditionalEvaluator {
             }
             if (PSDataConverter.compare(left, obj) == 0) return (opCode == OPCODE_IN);
 
-          } else if ((lit instanceof PSTextLiteral)
-              && ((PSTextLiteral) lit).getText().isEmpty()
-              && !(left instanceof String)) {
-            // A null/empty element (DB null is "") can never equal a numeric/date left value;
-            // skip it so membership still evaluates against the remaining elements
-            // (e.g. 1 IN [null, 1]) instead of aborting with a comparison failure.
-            continue;
           } else {
             if (PSDataConverter.compare(left, numSet.get(i)) == 0) return (opCode == OPCODE_IN);
           }

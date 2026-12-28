@@ -180,6 +180,26 @@ public class PSDataConverterTest {
     assertEquals("", ((PSTextLiteral) set.get(1)).getText());
   }
 
+  /**
+   * Regression (Erlang BLOCK #4, PR #9350): a DATATYPE_NULL left operand compares as null, not
+   * as the right operand's type (which left a null value to fail unchecked in TEXT comparison).
+   */
+  @Test
+  public void testGetBestComparisonTypeWithNullLeftType() {
+    assertEquals(
+        PSDataConverter.DATATYPE_NULL,
+        PSDataConverter.getBestComparisonType(
+            PSDataConverter.DATATYPE_NULL, PSDataConverter.DATATYPE_TEXT));
+    assertEquals(
+        PSDataConverter.DATATYPE_NULL,
+        PSDataConverter.getBestComparisonType(
+            PSDataConverter.DATATYPE_NULL, PSDataConverter.DATATYPE_TEXTSET));
+    assertEquals(
+        PSDataConverter.DATATYPE_NULL,
+        PSDataConverter.getBestComparisonType(
+            PSDataConverter.DATATYPE_NULL, PSDataConverter.DATATYPE_NUMERIC));
+  }
+
   /** Regression: an empty LIST converts to an empty PSLiteralSet (typed DATATYPE_NULL). */
   @Test
   public void testConvertToSetEmptyList() {

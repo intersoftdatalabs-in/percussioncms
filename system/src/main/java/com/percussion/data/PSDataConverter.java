@@ -279,8 +279,11 @@ public final class PSDataConverter {
     }
 
     if (leftType == DATATYPE_NULL) {
-      if (rightType == DATATYPE_FILE) return DATATYPE_NULL;
-      return rightType & ~DATATYPE_SET_FLAG;
+      // A Java-null left operand has no concrete type to compare as: routing
+      // it to the right operand's type leaves a null value for the typed
+      // comparison (e.g. TEXT compareStrings(null, ...)). Compare as null,
+      // matching the pre-table-driven behaviour (best type was the left type).
+      return DATATYPE_NULL;
     }
 
     if (leftType == DATATYPE_FILE) {
