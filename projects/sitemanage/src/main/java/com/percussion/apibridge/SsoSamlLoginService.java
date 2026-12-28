@@ -1466,9 +1466,12 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     // Record the (provider, selector) subject link (#8981, #9422). The selector is the
     // configured stable attribute value when set, otherwise the NameID — never an email
     // attribute — so this is bookkeeping for a subject-proven sign-in, not an email-collision
-    // link. The asserted NameID stays the result subject for Single Logout.
+    // link. The asserted NameID stays the result subject for Single Logout, while the
+    // selector travels separately as the result linkSubject so the servlet profile-linking
+    // callback links by the selector and never re-links by (possibly ephemeral) NameID.
     maybeAutoLink(cfg, linkSubject, userName);
-    return new PSSsoSamlLoginResult(userName, finalRoles, nameId, sessionIndex, nameIdFormat);
+    return new PSSsoSamlLoginResult(
+        userName, finalRoles, nameId, sessionIndex, nameIdFormat, linkSubject);
   }
 
   /**

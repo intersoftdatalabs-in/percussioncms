@@ -767,7 +767,13 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
     }
   }
 
-  /** Linking callback (#8981): link the validated NameID subject to the session user. */
+  /**
+   * Linking callback (#8981, #9422): link the validated account-link selector to the session
+   * user. The selector is {@link PSSsoSamlLoginResult#linkSubject()} — the configured stable
+   * attribute value when set, otherwise the NameID — so this callback never re-links by the
+   * asserted (possibly ephemeral) NameID that the login service already resolved and, when
+   * applicable, auto-linked. The session/SLO identity keeps the asserted NameID subject.
+   */
   private void handleLinkingCallback(
       HttpServletRequest request,
       HttpServletResponse response,
@@ -777,7 +783,10 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
       throws IOException {
     IPSSsoAccountLinkService links = resolveLinkService();
     String subject =
-        StringUtils.trimToNull(StringUtils.defaultIfBlank(result.subject(), result.userName()));
+        StringUtils.trimToNull(
+            StringUtils.defaultIfBlank(
+                result.linkSubject(),
+                StringUtils.defaultIfBlank(result.subject(), result.userName())));
     if (links == null || subject == null) {
       redirectLoginError(request, response, MSG_LINKING_FAILED);
       return;

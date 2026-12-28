@@ -1342,6 +1342,7 @@ class SsoSamlLoginServiceTest {
 
     assertEquals("alice", result.userName());
     assertEquals(opaqueSubject, result.subject());
+    assertEquals(opaqueSubject, result.linkSubject(), "no stable attribute: NameID is the selector");
     assertEquals(List.of("Viewer", "Editor"), result.roles());
     assertEquals("alice", links.resolveLinkedUserName(PROVIDER, opaqueSubject).orElseThrow());
   }
@@ -1387,6 +1388,7 @@ class SsoSamlLoginServiceTest {
     assertEquals("alice", result.userName());
     assertEquals(List.of("Viewer", "Editor"), result.roles());
     assertEquals("alice-ephemeral", result.subject(), "asserted NameID stays the SLO subject");
+    assertEquals("alice-uid", result.linkSubject(), "stable value is the account-link selector");
     assertEquals("alice", links.resolveLinkedUserName(PROVIDER, "alice-uid").orElseThrow());
     assertTrue(directory.rolesForUser("mallory").isEmpty());
     assertTrue(directory.rolesForUser("alice-ephemeral").isEmpty());
@@ -1454,6 +1456,7 @@ class SsoSamlLoginServiceTest {
     assertEquals("newuser", result.userName());
     assertEquals(List.of("Editor"), result.roles());
     assertEquals("_ephemeral-login-id", result.subject());
+    assertEquals("newuser", result.linkSubject());
     assertEquals(SsoIdpConfig.NAMEID_FORMAT_TRANSIENT, result.nameIdFormat());
     assertEquals(List.of("Editor"), directory.rolesForUser("newuser"));
     assertTrue(directory.rolesForUser("_ephemeral-login-id").isEmpty());
@@ -1484,6 +1487,11 @@ class SsoSamlLoginServiceTest {
 
     assertEquals("alice", result.userName());
     assertEquals(List.of("Viewer", "Editor"), result.roles());
+    assertEquals("ephemeral-link-id", result.subject(), "asserted NameID stays the SLO subject");
+    assertEquals(
+        "alice-uid",
+        result.linkSubject(),
+        "servlet linking handshake must link by the stable selector, never the NameID");
     assertEquals("alice", links.resolveLinkedUserName(PROVIDER, "alice-uid").orElseThrow());
     assertTrue(links.resolveLinkedUserName(PROVIDER, "ephemeral-link-id").isEmpty());
   }
