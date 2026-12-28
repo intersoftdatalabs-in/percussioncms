@@ -89,7 +89,8 @@ public class PSCleanReservedHtmlClassesInputTransformer extends PSDefaultExtensi
         }
       }
       if (elem.tagName().equalsIgnoreCase("iframe")
-          && (elem.childNodes().isEmpty() || StringUtils.isBlank(elem.text()))) {
+          && (elem.childNodes().isEmpty()
+              || (StringUtils.isBlank(elem.text()) && StringUtils.isBlank(elem.data())))) {
         elem.text(EMPTY_IFRAME_TEXT);
         didChange = true;
       }

@@ -24,9 +24,9 @@ import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.security.xml.PSSecureXMLUtils;
 import com.percussion.security.xml.PSXmlSecurityOptions;
 import com.percussion.share.test.PSMatchers;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.Collection;
 import javax.xml.parsers.DocumentBuilder;
@@ -132,9 +132,15 @@ public class PSXhtmlValidator {
     @Override
     public InputSource resolveEntity(String publicId, String systemId)
         throws SAXException, IOException {
+      if (systemId == null) {
+        throw new IOException("Cannot resolve DTD without a systemId");
+      }
       final String dtd = pathToDtd(systemId);
       try (var stream = PSXhtmlValidator.class.getResourceAsStream(dtd)) {
-        return new InputSource(new InputStreamReader(stream));
+        if (stream == null) {
+          throw new IOException("Missing XHTML DTD resource: " + dtd);
+        }
+        return new InputSource(new ByteArrayInputStream(stream.readAllBytes()));
       }
     }
 
@@ -143,10 +149,12 @@ public class PSXhtmlValidator {
     }
 
     private String dtdFilename(final String systemId) {
-      String entity = systemId.substring("http://".length());
-      entity = entity.substring("file:///".length());
-      String[] pathElements = entity.split("/");
-      return pathElements[pathElements.length - 1];
+      String entity = systemId;
+      int slash = entity.lastIndexOf('/');
+      if (slash >= 0) {
+        entity = entity.substring(slash + 1);
+      }
+      return entity;
     }
   }
 }
