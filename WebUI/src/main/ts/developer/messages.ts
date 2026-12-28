@@ -2792,6 +2792,13 @@ export const DEV_MSG_KEYS = {
   SR_FORM_TYPE: "perc.ui.developer@Type",
   SR_FORM_URL: "perc.ui.developer@URL",
   SR_FORM_DF: "perc.ui.developer@Display format id",
+  SR_FORM_PARENT_CATEGORY: "perc.ui.developer@Parent category",
+  SR_FORM_MAX_RESULTS: "perc.ui.developer@Max results",
+  SR_FORM_CASE_SENSITIVE: "perc.ui.developer@Case sensitive",
+  SR_FORM_USER_CUSTOMIZABLE: "perc.ui.developer@User customizable search properties",
+  SR_FORM_USE_EXTERNAL_SEARCH: "perc.ui.developer@Use external search",
+  SR_MAX_RESULTS_INVALID:
+    "perc.ui.developer@Max results must be -1 (unlimited) or 1 or greater.",
   FTS_SECTION: "perc.ui.developer@Full-text search & folder scope",
   FTS_ENGINE: "perc.ui.developer@Search engine",
   FTS_ENGINE_DEFAULT: "perc.ui.developer@Default",

@@ -3125,14 +3125,15 @@ public class PSDeveloperMessagesTmxParityTest {
 
     List<String> scope = resolveBatch5Scope8933(segsByTuid.keySet());
     assertTrue(
-        scope.size() >= 438,
-        "Expected at least 438 M-Q Developer keys (373 missing-all + 65 already complete), got "
+        scope.size() >= 439,
+        "Expected at least 439 M-Q Developer keys (374 missing-all + 65 already complete), got "
             + scope.size());
     assertEquals(
-        373,
+        374,
         resolveBatch5BackfilledScope8933(segsByTuid.keySet()).size(),
-        "Expected exactly 373 Batch 5 M-Q backfilled keys (438 M-Q scope minus 65 pre-existing;"
-            + " 372 from #8933 plus Parent category added complete by #9304)");
+        "Expected exactly 374 Batch 5 M-Q backfilled keys (439 M-Q scope minus 65 pre-existing;"
+            + " 372 from #8933 plus Parent category added complete by #9304 plus Max results"
+            + " validation added complete by #9359)");
 
     List<String> gaps = new ArrayList<>();
     for (String tuid : scope) {
@@ -5094,13 +5095,14 @@ public class PSDeveloperMessagesTmxParityTest {
 
     List<String> scope = resolveBatchTzScope8935(segsByTuid.keySet());
     assertTrue(
-        scope.size() >= 458,
-        "Expected at least 458 T-Z Developer keys (416 missing-all + 42 already complete), got "
+        scope.size() >= 459,
+        "Expected at least 459 T-Z Developer keys (417 missing-all + 42 already complete), got "
             + scope.size());
     assertEquals(
-        416,
+        417,
         resolveBatchTzBackfilledScope8935(segsByTuid.keySet()).size(),
-        "Expected exactly 416 Batch 5 T-Z backfilled keys");
+        "Expected exactly 417 Batch 5 T-Z backfilled keys (416 from #8935 plus Use external"
+            + " search added complete by #9359)");
 
     List<String> gaps = new ArrayList<>();
     for (String tuid : scope) {

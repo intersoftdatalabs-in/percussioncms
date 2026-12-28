@@ -168,9 +168,12 @@ public class SearchResource {
           "Admin. Creates and persists a CX search via IPSUiDesignWs.createSearches then"
               + " saveSearches (held design lock, released on save). Name is required, unique"
               + " (case-insensitive), and must not contain whitespace or wildcards. Optional"
-              + " label, description, type (StandardSearch default; CustomSearch; Search), and"
-              + " displayFormatId are applied before save. Duplicate name is 409. Views are not"
-              + " created here (use /services/views). Execute is not invoked on write.",
+              + " label, description, type (StandardSearch default; CustomSearch; Search),"
+              + " displayFormatId, parentCategory (1 My Content default, 2 Community Content,"
+              + " 3 All Content, 4 Other Content; non-zero outside 1–4 is 400), maximumResultSize"
+              + " (-1 unlimited or positive; below -1 is 400), caseSensitive, userCustomizable,"
+              + " and useExternalSearch are applied before save. Duplicate name is 409. Views are"
+              + " not created here (use /services/views). Execute is not invoked on write.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -209,12 +212,16 @@ public class SearchResource {
   @Operation(
       summary = "Update search",
       description =
-          "Admin. Updates label, description, type, displayFormatId, and/or field criteria by name"
-              + " or GUID. Name is the catalog key and is not renamed on PUT. Omitted fields leave"
-              + " stored criteria unchanged. Unknown field name is 400. Packaged/system searches"
-              + " reject field mutation with 409 (lock is not stolen). Loads with a design lock"
-              + " (overrideLock=false) and releases on save. Unknown id is 404. Lock/dependency"
-              + " conflict is 409. Views are not saved here. Execute is not invoked on write.",
+          "Admin. Updates label, description, type, displayFormatId, parentCategory,"
+              + " maximumResultSize, caseSensitive, userCustomizable, useExternalSearch, and/or"
+              + " field criteria by name or GUID. Name is the catalog key and is not renamed on"
+              + " PUT. Omitted fields leave stored values unchanged; parentCategory 0 and"
+              + " maximumResultSize 0 also mean omitted, while a non-zero parentCategory outside"
+              + " 1–4 or maximumResultSize below -1 is 400. Unknown field name is 400."
+              + " Packaged/system searches reject option or field mutation with 409 (lock is not"
+              + " stolen). Loads with a design lock (overrideLock=false) and releases on save."
+              + " Unknown id is 404. Lock/dependency conflict is 409. Views are not saved here."
+              + " Execute is not invoked on write.",
       responses = {
         @ApiResponse(
             responseCode = "200",

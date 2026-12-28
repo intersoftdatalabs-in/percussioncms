@@ -16,8 +16,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  SEARCH_DEFAULT_MAX_RESULTS,
   SEARCH_DESIGN_GAPS,
+  SEARCH_PARENT_CATEGORY_DEFAULT,
+  SEARCH_PARENT_CATEGORY_VALUES,
   SEARCH_TYPE_CUSTOM,
+  SEARCH_UNLIMITED_MAX_RESULTS,
   canonicalSearchType,
   createSearch,
   deleteSearch,
@@ -25,12 +29,17 @@ import {
   getSearchDetail,
   isCustomSearchType,
   isSearchWriteReady,
+  isValidSearchMaxResultsText,
   isValidSearchName,
+  isValidSearchParentCategory,
   isValidSearchUrl,
   listExplorerSavedSearches,
   listSearches,
+  normalizeSearchMaxResults,
   normalizeSearchName,
   normalizeSearchUrl,
+  parseSearchMaxResultsText,
+  parseSearchParentCategory,
   saveSearch,
   unwrapSearchDef,
   unwrapSearchDefList,
@@ -576,6 +585,61 @@ describe("searchesApi write paths", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ message: "Admin role required" }, 403));
     await expect(createSearch({ name: "MySearch" })).rejects.toMatchObject({
       status: 403,
+    });
+  });
+});
+
+describe("search write settings helpers (#9359)", () => {
+  it("parses parentCategory 1–4 and rejects other values", () => {
+    expect(SEARCH_PARENT_CATEGORY_VALUES).toEqual([1, 2, 3, 4]);
+    expect(SEARCH_PARENT_CATEGORY_DEFAULT).toBe(1);
+    expect(parseSearchParentCategory(1)).toBe(1);
+    expect(parseSearchParentCategory("4")).toBe(4);
+    expect(parseSearchParentCategory(0)).toBeNull();
+    expect(parseSearchParentCategory(5)).toBeNull();
+    expect(parseSearchParentCategory("x")).toBeNull();
+    expect(isValidSearchParentCategory(2)).toBe(true);
+    expect(isValidSearchParentCategory(0)).toBe(false);
+  });
+
+  it("validates maximumResultSize as -1 unlimited or a positive integer", () => {
+    expect(SEARCH_UNLIMITED_MAX_RESULTS).toBe(-1);
+    expect(SEARCH_DEFAULT_MAX_RESULTS).toBe(100);
+    expect(normalizeSearchMaxResults(null)).toBe("");
+    expect(normalizeSearchMaxResults(undefined)).toBe("");
+    expect(normalizeSearchMaxResults(50)).toBe("50");
+    expect(isValidSearchMaxResultsText("")).toBe(true);
+    expect(isValidSearchMaxResultsText("   ")).toBe(true);
+    expect(isValidSearchMaxResultsText("100")).toBe(true);
+    expect(isValidSearchMaxResultsText("-1")).toBe(true);
+    expect(isValidSearchMaxResultsText("0")).toBe(false);
+    expect(isValidSearchMaxResultsText("-2")).toBe(false);
+    expect(isValidSearchMaxResultsText("abc")).toBe(false);
+    expect(isValidSearchMaxResultsText("1.5")).toBe(false);
+    expect(parseSearchMaxResultsText("")).toBeUndefined();
+    expect(parseSearchMaxResultsText("250")).toBe(250);
+    expect(parseSearchMaxResultsText("-1")).toBe(-1);
+  });
+
+  it("wraps the new write settings under the SearchDef root", () => {
+    expect(
+      wrapSearchDefForWire({
+        name: "MySearch",
+        parentCategory: 3,
+        maximumResultSize: -1,
+        caseSensitive: true,
+        userCustomizable: false,
+        useExternalSearch: true,
+      }),
+    ).toEqual({
+      SearchDef: {
+        name: "MySearch",
+        parentCategory: 3,
+        maximumResultSize: -1,
+        caseSensitive: true,
+        userCustomizable: false,
+        useExternalSearch: true,
+      },
     });
   });
 });

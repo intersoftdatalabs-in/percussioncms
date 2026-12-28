@@ -66856,5 +66856,53 @@
       <tuv xml:lang="zh-cn"><seg>父级类别</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>父層類別</seg></tuv>
     </tu>
+    <tu tuid="perc.ui.developer@Max results must be -1 (unlimited) or 1 or greater.">
+      <tuv xml:lang="en-us"><seg>Max results must be -1 (unlimited) or 1 or greater.</seg></tuv>
+      <tuv xml:lang="ar"><seg>يجب أن تكون الحد الأقصى للنتائج -1 (غير محدود) أو 1 أو أكثر.</seg></tuv>
+      <tuv xml:lang="bn"><seg>সর্বাধিক ফলাফল -1 (অসীম) বা 1 বা তার বেশি হতে হবে।</seg></tuv>
+      <tuv xml:lang="de"><seg>Die maximale Anzahl von Ergebnissen muss -1 (unbegrenzt) oder 1 oder mehr sein.</seg></tuv>
+      <tuv xml:lang="es"><seg>El máximo de resultados debe ser -1 (ilimitado) o 1 o mayor.</seg></tuv>
+      <tuv xml:lang="fr"><seg>Le nombre maximal de résultats doit être -1 (illimité) ou 1 ou plus.</seg></tuv>
+      <tuv xml:lang="he"><seg>מספר התוצאות המרבי חייב להיות -1 (ללא הגבלה) או 1 ומעלה.</seg></tuv>
+      <tuv xml:lang="hi"><seg>अधिकतम परिणाम -1 (असीमित) या 1 या उससे अधिक होना चाहिए।</seg></tuv>
+      <tuv xml:lang="it"><seg>Il numero massimo di risultati deve essere -1 (illimitato) o 1 o superiore.</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>最大結果数は -1（無制限）または 1 以上でなければなりません。</seg></tuv>
+      <tuv xml:lang="lou"><seg>Maksim rezilta dwe -1 (san limit) oswa 1 o plis.</seg></tuv>
+      <tuv xml:lang="nb"><seg>Maksimalt antall resultater må være -1 (ubegrenset) eller 1 eller høyere.</seg></tuv>
+      <tuv xml:lang="nl"><seg>Het maximale aantal resultaten moet -1 (onbeperkt) of 1 of hoger zijn.</seg></tuv>
+      <tuv xml:lang="pl"><seg>Maksymalna liczba wyników musi wynosić -1 (bez limitu) lub 1 lub więcej.</seg></tuv>
+      <tuv xml:lang="pt"><seg>O máximo de resultados deve ser -1 (ilimitado) ou 1 ou superior.</seg></tuv>
+      <tuv xml:lang="ru"><seg>Максимальное число результатов должно быть -1 (без ограничений) или 1 или больше.</seg></tuv>
+      <tuv xml:lang="sv"><seg>Maximalt antal resultat måste vara -1 (obegränsat) eller 1 eller mer.</seg></tuv>
+      <tuv xml:lang="te"><seg>గరిష్ట ఫలితాలు -1 (అపరిమితం) లేదా 1 లేదా ఎక్కువగా ఉండాలి.</seg></tuv>
+      <tuv xml:lang="tr"><seg>Maksimum sonuç sayısı -1 (sınırsız) veya 1 veya daha fazla olmalıdır.</seg></tuv>
+      <tuv xml:lang="uk"><seg>Максимальна кількість результатів має бути -1 (без обмежень) або 1 або більше.</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>最大结果数必须为 -1（无限制）或大于或等于 1。</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>最大結果數必須為 -1（無限制）或大於或等於 1。</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Use external search">
+      <tuv xml:lang="en-us"><seg>Use external search</seg></tuv>
+      <tuv xml:lang="ar"><seg>استخدام البحث الخارجي</seg></tuv>
+      <tuv xml:lang="bn"><seg>বাহ্যিক অনুসন্ধান ব্যবহার করুন</seg></tuv>
+      <tuv xml:lang="de"><seg>Externe Suche verwenden</seg></tuv>
+      <tuv xml:lang="es"><seg>Usar búsqueda externa</seg></tuv>
+      <tuv xml:lang="fr"><seg>Utiliser la recherche externe</seg></tuv>
+      <tuv xml:lang="he"><seg>השתמש בחיפוש חיצוני</seg></tuv>
+      <tuv xml:lang="hi"><seg>बाहरी खोज का उपयोग करें</seg></tuv>
+      <tuv xml:lang="it"><seg>Usa ricerca esterna</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>外部検索を使用</seg></tuv>
+      <tuv xml:lang="lou"><seg>Sèvi rechèch ekstèn</seg></tuv>
+      <tuv xml:lang="nb"><seg>Bruk eksternt søk</seg></tuv>
+      <tuv xml:lang="nl"><seg>Extern zoeken gebruiken</seg></tuv>
+      <tuv xml:lang="pl"><seg>Użyj wyszukiwania zewnętrznego</seg></tuv>
+      <tuv xml:lang="pt"><seg>Usar pesquisa externa</seg></tuv>
+      <tuv xml:lang="ru"><seg>Использовать внешний поиск</seg></tuv>
+      <tuv xml:lang="sv"><seg>Använd extern sökning</seg></tuv>
+      <tuv xml:lang="te"><seg>బాహ్య శోధనను ఉపయోగించండి</seg></tuv>
+      <tuv xml:lang="tr"><seg>Harici aramayı kullan</seg></tuv>
+      <tuv xml:lang="uk"><seg>Використовувати зовнішній пошук</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>使用外部搜索</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>使用外部搜尋</seg></tuv>
+    </tu>
   </body>
 </tmx>

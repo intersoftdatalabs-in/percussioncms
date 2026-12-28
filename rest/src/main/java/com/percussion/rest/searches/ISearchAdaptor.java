@@ -56,8 +56,11 @@ public interface ISearchAdaptor {
    * saveSearches} release). Does not steal another user's lock.
    *
    * @param idOrName catalog key (same rules as {@link #findSearchByKey})
-   * @param body required writable fields (label, description, type, displayFormat). When {@code
-   *     fields} is non-null, replaces field criteria (unknown field 400; packaged/system 409).
+   * @param body required writable fields (label, description, type, displayFormat, parentCategory,
+   *     maximumResultSize, caseSensitive, userCustomizable, useExternalSearch). Omitted fields
+   *     preserve stored values; an explicit non-zero {@code parentCategory} outside 1–4 or a
+   *     {@code maximumResultSize} below -1 is 400. When {@code fields} is non-null, replaces field
+   *     criteria (unknown field 400; packaged/system 409).
    * @return the persisted search, or {@code null} when missing/unsafe
    */
   SearchDef saveSearch(String idOrName, SearchDef body);

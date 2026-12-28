@@ -1095,6 +1095,181 @@ describe("SearchDetailPanel", () => {
     expect(screen.getByTestId("developer-sr-copy-dialog")).toBeTruthy();
   });
 
+  it("lock-gates and persists parentCategory, maximumResultSize, caseSensitive, userCustomizable, and useExternalSearch (#9359)", async () => {
+    const settingsDetail = {
+      ...sampleDetail,
+      parentCategory: 1,
+      maximumResultSize: 100,
+      caseSensitive: false,
+      userCustomizable: false,
+      useExternalSearch: false,
+    };
+    getSearchDetail.mockResolvedValue(settingsDetail);
+    saveSearch.mockResolvedValue({
+      ...settingsDetail,
+      parentCategory: 3,
+      maximumResultSize: 250,
+      caseSensitive: true,
+      userCustomizable: true,
+      useExternalSearch: true,
+      searchEngineType: "external",
+    });
+    const onSaved = vi.fn();
+    render(
+      <SearchDetailPanel idOrName="All Content" onBack={() => undefined} onSaved={onSaved} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-parent-category")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-sr-parent-category") as HTMLSelectElement).disabled).toBe(
+      true,
+    );
+    expect((screen.getByTestId("developer-sr-max-results") as HTMLInputElement).disabled).toBe(
+      true,
+    );
+    expect((screen.getByTestId("developer-sr-case-sensitive") as HTMLInputElement).disabled).toBe(
+      true,
+    );
+    expect(
+      (screen.getByTestId("developer-sr-user-customizable") as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-sr-use-external-search") as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect((screen.getByTestId("developer-sr-parent-category") as HTMLSelectElement).value).toBe(
+      "1",
+    );
+    expect((screen.getByTestId("developer-sr-max-results") as HTMLInputElement).value).toBe(
+      "100",
+    );
+
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
+    expect((screen.getByTestId("developer-sr-parent-category") as HTMLSelectElement).disabled).toBe(
+      false,
+    );
+    fireEvent.change(screen.getByTestId("developer-sr-parent-category"), {
+      target: { value: "3" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sr-max-results"), {
+      target: { value: "250" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-case-sensitive"));
+    fireEvent.click(screen.getByTestId("developer-sr-user-customizable"));
+    fireEvent.click(screen.getByTestId("developer-sr-use-external-search"));
+    expect((screen.getByTestId("developer-sr-engine") as HTMLSelectElement).value).toBe(
+      "external",
+    );
+
+    fireEvent.click(screen.getByTestId("developer-sr-lock-save"));
+    await waitFor(() => {
+      expect(saveSearch).toHaveBeenCalled();
+    });
+    expect(saveSearch).toHaveBeenCalledWith(
+      "All Content",
+      expect.objectContaining({
+        parentCategory: 3,
+        maximumResultSize: 250,
+        caseSensitive: true,
+        userCustomizable: true,
+        useExternalSearch: true,
+        searchEngineType: "external",
+      }),
+    );
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalled();
+    });
+  });
+
+  it("discards unsaved execution/placement settings on cancel (#9359)", async () => {
+    const settingsDetail = {
+      ...sampleDetail,
+      parentCategory: 2,
+      maximumResultSize: 77,
+      caseSensitive: true,
+      userCustomizable: false,
+      useExternalSearch: false,
+    };
+    getSearchDetail.mockResolvedValue(settingsDetail);
+    render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-parent-category")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-sr-parent-category"), {
+      target: { value: "4" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sr-max-results"), {
+      target: { value: "999" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-case-sensitive"));
+    fireEvent.click(screen.getByTestId("developer-sr-lock-cancel"));
+
+    expect((screen.getByTestId("developer-sr-parent-category") as HTMLSelectElement).value).toBe(
+      "2",
+    );
+    expect((screen.getByTestId("developer-sr-max-results") as HTMLInputElement).value).toBe(
+      "77",
+    );
+    expect((screen.getByTestId("developer-sr-case-sensitive") as HTMLInputElement).checked).toBe(
+      true,
+    );
+    expect(saveSearch).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid max results client-side before save (#9359)", () => {
+    createSearch.mockResolvedValue({
+      name: "MySearch",
+      label: "",
+      description: "",
+      type: "StandardSearch",
+      maximumResultSize: -1,
+      fields: [],
+    });
+    render(<SearchDetailPanel idOrName={null} onBack={() => undefined} />);
+    fireEvent.change(screen.getByTestId("developer-sr-name"), {
+      target: { value: "MySearch" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-create-wizard-next"));
+    const save = screen.getByTestId("developer-sr-save") as HTMLButtonElement;
+    const maxInput = screen.getByTestId("developer-sr-max-results") as HTMLInputElement;
+    expect(save.disabled).toBe(false);
+
+    fireEvent.change(maxInput, { target: { value: "0" } });
+    expect(save.disabled).toBe(true);
+    expect(screen.getByTestId("developer-sr-max-results-hint").textContent).toContain(
+      DEV_MSG.SR_MAX_RESULTS_INVALID,
+    );
+
+    fireEvent.change(maxInput, { target: { value: "1.5" } });
+    expect(save.disabled).toBe(true);
+
+    fireEvent.change(maxInput, { target: { value: "-1" } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    expect(createSearch).toHaveBeenCalledWith(
+      expect.objectContaining({ maximumResultSize: -1 }),
+    );
+  });
+
+  it("keeps use external search in sync with the FTS engine select (#9359)", () => {
+    render(<SearchDetailPanel idOrName={null} onBack={() => undefined} />);
+    fireEvent.change(screen.getByTestId("developer-sr-name"), {
+      target: { value: "MySearch" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-create-wizard-next"));
+    const engine = screen.getByTestId("developer-sr-engine") as HTMLSelectElement;
+    const external = screen.getByTestId(
+      "developer-sr-use-external-search",
+    ) as HTMLInputElement;
+    expect(external.checked).toBe(false);
+    fireEvent.change(engine, { target: { value: "external" } });
+    expect(external.checked).toBe(true);
+    fireEvent.change(engine, { target: { value: "internal" } });
+    expect(external.checked).toBe(false);
+    fireEvent.click(external);
+    expect(engine.value).toBe("external");
+  });
+
   it("pins client-only localEditMode: /services/searches has no lock endpoint (#9072)", async () => {
     getSearchDetail.mockResolvedValue(sampleDetail);
     render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
