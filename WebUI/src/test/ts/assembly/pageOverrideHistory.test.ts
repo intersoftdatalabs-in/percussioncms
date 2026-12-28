@@ -14,9 +14,10 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PageRegionWire } from "../../../main/ts/api/pages/pagesApi";
 import {
+  applyOverrideHistoryShortcut,
   canRedoOverrideHistory,
   canUndoOverrideHistory,
   createPageLayoutHistory,
@@ -24,6 +25,9 @@ import {
   isTextEditingTarget,
   MAX_PAGE_OVERRIDE_HISTORY,
   overrideHistoryShortcutAction,
+  overrideHistoryShortcutCommand,
+  type OverrideHistoryShortcutHandlers,
+  type OverrideHistoryShortcutState,
   pushPageLayoutHistory,
   pushPageStyleHistory,
   redoOverrideHistory,
@@ -209,6 +213,109 @@ describe("pageOverrideHistory (#9244 bounded Layout/Style undo/redo)", () => {
       select.remove();
       editable.remove();
       button.remove();
+    }
+  });
+});
+
+
+describe("override history shortcut command gating (#9385)", () => {
+  const baseState: OverrideHistoryShortcutState = {
+    saving: false,
+    mode: "layout",
+    canUndoLayout: true,
+    canRedoLayout: false,
+    canUndoStyle: false,
+    canRedoStyle: true,
+  };
+
+  it("maps active-mode actions to commands only when enabled", () => {
+    expect(overrideHistoryShortcutCommand("undo", baseState)).toBe(
+      "undo-layout",
+    );
+    expect(overrideHistoryShortcutCommand("redo", baseState)).toBeNull();
+    expect(
+      overrideHistoryShortcutCommand("undo", {
+        ...baseState,
+        mode: "style",
+        canUndoStyle: true,
+      }),
+    ).toBe("undo-style");
+    expect(
+      overrideHistoryShortcutCommand("redo", {
+        ...baseState,
+        mode: "style",
+      }),
+    ).toBe("redo-style");
+    expect(
+      overrideHistoryShortcutCommand("undo", {
+        ...baseState,
+        mode: "style",
+      }),
+    ).toBeNull();
+    expect(
+      overrideHistoryShortcutCommand("undo", { ...baseState, mode: "content" }),
+    ).toBeNull();
+    expect(
+      overrideHistoryShortcutCommand("undo", { ...baseState, saving: true }),
+    ).toBeNull();
+  });
+
+  it("applies a matching shortcut once, preventing default and invoking the handler", () => {
+    const handlers: OverrideHistoryShortcutHandlers = {
+      "undo-layout": vi.fn(),
+      "redo-layout": vi.fn(),
+      "undo-style": vi.fn(),
+      "redo-style": vi.fn(),
+    };
+    const preventDefault = vi.fn();
+    const event = {
+      key: "z",
+      ctrlKey: true,
+      target: document.body,
+      preventDefault,
+    };
+    expect(applyOverrideHistoryShortcut(event, baseState, handlers)).toBe(
+      true,
+    );
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(handlers["undo-layout"]).toHaveBeenCalledTimes(1);
+    expect(handlers["redo-layout"]).not.toHaveBeenCalled();
+  });
+
+  it("ignores saving sessions, disabled stacks, non-shortcuts, and text targets", () => {
+    const handlers: OverrideHistoryShortcutHandlers = {
+      "undo-layout": vi.fn(),
+      "redo-layout": vi.fn(),
+      "undo-style": vi.fn(),
+      "redo-style": vi.fn(),
+    };
+    const preventDefault = vi.fn();
+    const event = { key: "z", ctrlKey: true, target: document.body, preventDefault };
+    expect(
+      applyOverrideHistoryShortcut(event, { ...baseState, saving: true }, handlers),
+    ).toBe(false);
+    expect(
+      applyOverrideHistoryShortcut(event, { ...baseState, canUndoLayout: false }, handlers),
+    ).toBe(false);
+    expect(
+      applyOverrideHistoryShortcut({ ...event, key: "a" }, baseState, handlers),
+    ).toBe(false);
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    try {
+      expect(
+        applyOverrideHistoryShortcut(
+          { ...event, target: input },
+          baseState,
+          handlers,
+        ),
+      ).toBe(false);
+    } finally {
+      input.remove();
+    }
+    expect(preventDefault).not.toHaveBeenCalled();
+    for (const handler of Object.values(handlers)) {
+      expect(handler).not.toHaveBeenCalled();
     }
   });
 });

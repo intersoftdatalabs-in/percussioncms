@@ -52,6 +52,7 @@ import {
 import {
   changedOverlayEdits,
   overlayEditKey,
+  type OverlayField,
   type OverlayFieldEdit,
 } from "./overlayFields";
 
@@ -172,6 +173,286 @@ export function assemblyDirtyFieldNames(
     }
   }
   return names;
+}
+
+/**
+ * Pending restore draft entries to apply on this attempt. The first attempt
+ * applies the whole draft; retries apply only entries still in the failed
+ * set, so a value the author edited after restoring is never overwritten by
+ * stale draft data.
+ */
+export function draftEntriesToApply(
+  pending: Readonly<Record<string, string>>,
+  retryOnlyFailed: boolean,
+  failedKeys: ReadonlySet<string>,
+): Record<string, string> {
+  const toApply: Record<string, string> = {};
+  for (const [key, value] of Object.entries(pending)) {
+    if (!retryOnlyFailed || failedKeys.has(key)) {
+      toApply[key] = value;
+    }
+  }
+  return toApply;
+}
+
+/** Split a draft key ({@code contentId\nname} or legacy bare {@code name}). */
+export function draftKeyParts(key: string): {
+  name: string;
+  keyContentId: string | null;
+} {
+  const separator = key.indexOf("\n");
+  if (separator > 0) {
+    return {
+      name: key.slice(separator + 1),
+      keyContentId: key.slice(0, separator),
+    };
+  }
+  return { name: key, keyContentId: null };
+}
+
+/**
+ * True when a draft entry landed either on a painted overlay node (exact or
+ * legacy suffix match) or in the metadata panel patch. Same-named fields of
+ * the page and a snippet are independent entries, so only an exact keyed
+ * match or a legacy bare-name match counts.
+ */
+export function draftEntryApplied(
+  key: string,
+  appliedKeys: readonly string[],
+  metadataPatch: Readonly<Record<string, string>>,
+): boolean {
+  const { name, keyContentId } = draftKeyParts(key);
+  if (appliedKeys.includes(key)) {
+    return true;
+  }
+  if (Object.prototype.hasOwnProperty.call(metadataPatch, name)) {
+    return true;
+  }
+  return (
+    keyContentId == null &&
+    appliedKeys.some((appliedKey) => appliedKey.endsWith(`\n${key}`))
+  );
+}
+
+/** Overlay/choice lookups used when classifying restore entries. */
+export interface RestoreDraftLookup {
+  readonly contentId: number | null;
+  readonly overlayFields: readonly OverlayField[];
+  readonly choiceCatalogs: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * True when an applied draft entry restores a single/multi choice field
+ * before its catalog has loaded: the fallback options cannot hold the value
+ * and the catalog-arrival remount would reset it, so it stays in the retry
+ * set until the catalog has actually driven a remount.
+ */
+export function draftEntryAwaitsChoiceCatalog(
+  key: string,
+  lookup: RestoreDraftLookup,
+): boolean {
+  const { name, keyContentId } = draftKeyParts(key);
+  const ownerKey =
+    keyContentId == null ||
+    (lookup.contentId != null && keyContentId === String(lookup.contentId));
+  if (!ownerKey) {
+    return false;
+  }
+  const field = lookup.overlayFields.find((row) => row.name === name);
+  if (field == null) {
+    return false;
+  }
+  if (field.kind !== "singlechoice" && field.kind !== "multichoice") {
+    return false;
+  }
+  return !Object.prototype.hasOwnProperty.call(lookup.choiceCatalogs, name);
+}
+
+/** Inputs for classifying pending-restore entries that did not land. */
+export interface RestoreFailureInput extends RestoreDraftLookup {
+  readonly toApply: Readonly<Record<string, string>>;
+  readonly appliedKeys: readonly string[];
+  readonly metadataPatch: Readonly<Record<string, string>>;
+  readonly previewPainted: boolean;
+}
+
+/**
+ * Failed restore keys after one apply attempt. Entries that could not be
+ * applied (or whose choice catalog is still loading) stay; before the
+ * preview has painted, every entry still owes an inline-node transfer and
+ * stays in the retry set until the load paint has run.
+ */
+export function collectRestoreFailures(input: RestoreFailureInput): Set<string> {
+  const failed = new Set<string>();
+  const keys = Object.keys(input.toApply);
+  for (const key of keys) {
+    const applied = draftEntryApplied(
+      key,
+      input.appliedKeys,
+      input.metadataPatch,
+    );
+    if (!applied || draftEntryAwaitsChoiceCatalog(key, input)) {
+      failed.add(key);
+    }
+  }
+  if (!input.previewPainted) {
+    for (const key of keys) {
+      failed.add(key);
+    }
+  }
+  return failed;
+}
+
+/**
+ * True when every choice field named by a pending restore draft has its
+ * catalog loaded. Restoring earlier is harmless visually, but the select
+ * remounts when the catalog lands and would reset the restored selection
+ * to the server value, so the draft stays armed until catalogs are ready.
+ */
+export function choiceCatalogsReadyForDraft(
+  pending: Readonly<Record<string, string>> | null,
+  contentId: number | null,
+  overlayFields: readonly OverlayField[],
+  choiceCatalogs: Readonly<Record<string, unknown>>,
+): boolean {
+  if (pending == null) {
+    return true;
+  }
+  const ownerPrefix = contentId == null ? "" : `${String(contentId)}\n`;
+  const wanted = overlayFields.filter(
+    (field) =>
+      (field.kind === "singlechoice" || field.kind === "multichoice") &&
+      (Object.prototype.hasOwnProperty.call(
+        pending,
+        `${ownerPrefix}${field.name}`,
+      ) ||
+        Object.prototype.hasOwnProperty.call(pending, field.name)),
+  );
+  return wanted.every((field) =>
+    Object.prototype.hasOwnProperty.call(choiceCatalogs, field.name),
+  );
+}
+
+/** Inputs for dropping superseded failed draft entries on a user edit. */
+export interface FailedDraftSupersedeInput {
+  readonly pendingDraft: Record<string, string>;
+  readonly failedKeys: Set<string>;
+  readonly lastVisibleValues: ReadonlyMap<string, string>;
+  readonly visibleByKey: ReadonlyMap<string, string>;
+}
+
+/**
+ * A value the author edited supersedes the unresolved draft entry: drop it
+ * from the pending record so a later retry cannot overwrite the newer edit.
+ * Only a field whose visible value changed since the last sync counts as
+ * edited — a still-unapplied entry reads as its server value and must not
+ * supersede itself.
+ */
+export function supersedeEditedFailedDraftEntries(
+  input: FailedDraftSupersedeInput,
+): void {
+  for (const key of [...input.failedKeys]) {
+    const seen = input.visibleByKey.get(key);
+    const previous = input.lastVisibleValues.get(key);
+    if (
+      seen !== undefined &&
+      seen !== previous &&
+      seen !== input.pendingDraft[key]
+    ) {
+      delete input.pendingDraft[key];
+      input.failedKeys.delete(key);
+    }
+  }
+}
+
+/**
+ * Autosave record for the unified session. Values that could not be applied
+ * yet (choice catalog unavailable) stay in the stored draft instead of
+ * being overwritten by the untouched visible selection.
+ */
+export function sessionAutosaveRecord(
+  visibleWithMetadata: readonly OverlayFieldEdit[],
+  pendingDraft: Readonly<Record<string, string>> | null,
+  failedKeys: ReadonlySet<string>,
+): Record<string, string> {
+  const draftRecord = overlayDraftFromEdits(visibleWithMetadata);
+  if (pendingDraft != null) {
+    for (const key of failedKeys) {
+      if (pendingDraft[key] !== undefined) {
+        draftRecord[key] = pendingDraft[key];
+      }
+    }
+  }
+  return draftRecord;
+}
+
+/** Dirty field names from visible overlay edits plus metadata panel edits. */
+export function sessionDirtyFieldNames(
+  baseline: ReadonlyMap<string, string>,
+  visible: readonly OverlayFieldEdit[],
+  metadataEdits: readonly OverlayFieldEdit[],
+): string[] {
+  return [
+    ...new Set([
+      ...assemblyDirtyFieldNames(baseline, visible),
+      ...metadataEdits.map((edit) => edit.name),
+    ]),
+  ];
+}
+
+/** Shallow equality for dirty-name lists in first-change order. */
+export function sameDirtyFieldNames(
+  a: readonly string[],
+  b: readonly string[],
+): boolean {
+  return a.length === b.length && a.every((name, index) => name === b[index]);
+}
+
+/**
+ * True when a paint without a preview document should snapshot the field
+ * bar as the baseline (once), so dirty state stays measurable from the bar.
+ */
+export function shouldSnapshotFieldBarBaseline(params: {
+  readonly documentLoaded: boolean;
+  readonly contentId: number | null;
+  readonly schemaReady: boolean;
+  readonly baselineSize: number;
+}): boolean {
+  return (
+    !params.documentLoaded &&
+    params.contentId != null &&
+    params.schemaReady &&
+    params.baselineSize === 0
+  );
+}
+
+function baselineFieldName(key: string): string {
+  return key.split("\n")[1] ?? "";
+}
+
+/**
+ * Merge a repaint's preview-document baseline into the existing baseline:
+ * document names take the new saved values, while field-bar-only names keep
+ * their first-paint baseline so an iframe reload cannot silently adopt
+ * unsaved bar edits as the baseline.
+ */
+export function mergeRepaintFieldBaseline(
+  existing: ReadonlyMap<string, string>,
+  docBaseline: ReadonlyMap<string, string>,
+): Map<string, string> {
+  const docNames = new Set(
+    [...docBaseline.keys()].map((key) => baselineFieldName(key)),
+  );
+  const merged = new Map<string, string>();
+  for (const [key, value] of existing) {
+    if (!docNames.has(baselineFieldName(key))) {
+      merged.set(key, value);
+    }
+  }
+  for (const [key, value] of docBaseline) {
+    merged.set(key, value);
+  }
+  return merged;
 }
 
 /** True when any visible edit differs from the baseline. */

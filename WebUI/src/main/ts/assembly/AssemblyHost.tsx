@@ -255,15 +255,22 @@ import {
 import {
   ASSEMBLY_EDITOR_MODES,
   assemblyAutosaveStorage,
-  assemblyDirtyFieldNames,
   assemblyEditorModeFromParam,
   assemblyLockErrorReason,
   assemblySaveErrorReason,
   availableAssemblyEditorModes,
+  choiceCatalogsReadyForDraft,
+  collectRestoreFailures,
+  draftEntriesToApply,
+  mergeRepaintFieldBaseline,
   normalizeAssemblyEditorModeForItem,
-  overlayDraftFromEdits,
+  sameDirtyFieldNames,
+  sessionAutosaveRecord,
+  sessionDirtyFieldNames,
   shouldGuardAssemblyUnload,
+  shouldSnapshotFieldBarBaseline,
   shouldOfferAssemblyAutosaveRestore,
+  supersedeEditedFailedDraftEntries,
   type AssemblyEditorMode,
 } from "./assemblyEditorSession";
 import {
@@ -302,7 +309,7 @@ import {
   normalizeOrigin,
   postCanvasMessage,
   resolveViewportPreset,
-  subscribeCanvasMessages,
+  subscribeCanvasHostSelection,
   VIEWPORT_PRESET_IDS,
   VIEWPORT_PRESETS,
   type CanvasTarget,
@@ -310,6 +317,7 @@ import {
 } from "../visualCanvas";
 import { parsePositiveInt, withCmsContextPrefix } from "./assemblyHostUrl";
 import { AssemblyCompareHost } from "./AssemblyCompareHost";
+import { AssemblyMetadataRow } from "./AssemblyMetadataRow";
 import {
   assemblyCopyConfirmKey,
   assemblyCopyErrorKey,
@@ -358,11 +366,11 @@ import {
 import { PageRegionOverridesPanel } from "./PageRegionOverridesPanel";
 import { PageStyleOverridesPanel } from "./PageStyleOverridesPanel";
 import {
+  applyOverrideHistoryShortcut,
   canRedoOverrideHistory,
   canUndoOverrideHistory,
   createPageLayoutHistory,
   createPageStyleHistory,
-  overrideHistoryShortcutAction,
   pushPageLayoutHistory,
   pushPageStyleHistory,
   redoOverrideHistory,
@@ -2098,32 +2106,14 @@ export function AssemblyHost({
   const choiceCatalogsRef = useRef(choiceCatalogs);
   choiceCatalogsRef.current = choiceCatalogs;
 
-  /**
-   * True when every choice field named by the pending restore draft has
-   * its catalog loaded. Restoring earlier is harmless visually, but the
-   * select remounts when the catalog lands and would reset the restored
-   * selection to the server value, so the draft stays armed (and is
-   * reapplied by the catalog-ready effect) until catalogs are ready.
-   */
-  const choiceCatalogsReadyForPendingDraft = (): boolean => {
-    const pending = pendingRestoreDraftRef.current;
-    if (pending == null) {
-      return true;
-    }
-    const ownerPrefix = contentId == null ? "" : `${String(contentId)}\n`;
-    const wanted = overlayFieldsRef.current.filter(
-      (field) =>
-        (field.kind === "singlechoice" || field.kind === "multichoice") &&
-        (Object.prototype.hasOwnProperty.call(pending, `${ownerPrefix}${field.name}`) ||
-          Object.prototype.hasOwnProperty.call(pending, field.name)),
+  /** Choice catalogs loaded for every choice field in the pending draft. */
+  const choiceCatalogsReadyForPendingDraft = (): boolean =>
+    choiceCatalogsReadyForDraft(
+      pendingRestoreDraftRef.current,
+      contentId,
+      overlayFieldsRef.current,
+      choiceCatalogsRef.current,
     );
-    return wanted.every((field) =>
-      Object.prototype.hasOwnProperty.call(
-        choiceCatalogsRef.current,
-        field.name,
-      ),
-    );
-  };
 
   /**
    * A pending restore may be consumed only once the preview has painted
@@ -2150,13 +2140,11 @@ export function AssemblyHost({
     // First attempt applies the whole draft; retries apply only the
     // entries that have not landed yet, so a value the author edited
     // after restoring is never overwritten by stale draft data.
-    const retryOnlyFailed = restoreAttemptedRef.current;
-    const toApply: Record<string, string> = {};
-    for (const [key, value] of Object.entries(pending)) {
-      if (!retryOnlyFailed || failedRestoreKeysRef.current.has(key)) {
-        toApply[key] = value;
-      }
-    }
+    const toApply = draftEntriesToApply(
+      pending,
+      restoreAttemptedRef.current,
+      failedRestoreKeysRef.current,
+    );
     restoreAttemptedRef.current = true;
     const applied = applyOverlayDraftDetailed(
       [getPreviewDocument(frameRef.current), fieldBarNode()],
@@ -2177,62 +2165,20 @@ export function AssemblyHost({
       };
       setMetadataDraft(metadataDraftRef.current);
     }
-    const appliedKeySet = new Set(applied.appliedKeys);
-    const failed = new Set<string>();
-    for (const key of Object.keys(toApply)) {
-      const separator = key.indexOf("\n");
-      const name = separator > 0 ? key.slice(separator + 1) : key;
-      const keyContentId = separator > 0 ? key.slice(0, separator) : null;
-      // Success is tracked by complete content-id identity: same-named
-      // fields of the page and a snippet are independent entries.
-      const appliedExact = appliedKeySet.has(key);
-      const appliedLegacy =
-        separator <= 0 &&
-        applied.appliedKeys.some((appliedKey) =>
-          appliedKey.endsWith(`\n${key}`),
-        );
-      const appliedMetadata = Object.prototype.hasOwnProperty.call(
-        metadataPatch,
-        name,
-      );
-      if (!appliedExact && !appliedLegacy && !appliedMetadata) {
-        failed.add(key);
-        continue;
-      }
-      // A choice restored before its catalog landed applies against the
-      // fallback options only; the catalog-arrival remount would reset
-      // it to the server value. Keep it in the retry set until the
-      // catalog has actually driven a remount.
-      const isOwnerKey =
-        keyContentId == null ||
-        (contentId != null && keyContentId === String(contentId));
-      const ownerField = isOwnerKey
-        ? overlayFieldsRef.current.find((field) => field.name === name)
-        : undefined;
-      if (
-        ownerField != null &&
-        (ownerField.kind === "singlechoice" ||
-          ownerField.kind === "multichoice") &&
-        !Object.prototype.hasOwnProperty.call(choiceCatalogsRef.current, name)
-      ) {
-        failed.add(key);
-      }
-    }
-    // Entries written only to the field bar before the preview document
-    // has loaded still owe a transfer onto inline preview nodes; keep
-    // them in the retry set until the load paint has run.
-    if (!previewPaintedRef.current) {
-      for (const key of Object.keys(toApply)) {
-        failed.add(key);
-      }
-    }
+    const failed = collectRestoreFailures({
+      contentId,
+      toApply,
+      appliedKeys: applied.appliedKeys,
+      metadataPatch,
+      overlayFields: overlayFieldsRef.current,
+      choiceCatalogs: choiceCatalogsRef.current,
+      previewPainted: previewPaintedRef.current,
+    });
     failedRestoreKeysRef.current = failed;
-    if (
-      (applied.appliedNames.length > 0 ||
-        Object.keys(metadataPatch).length > 0) &&
-      failed.size === 0 &&
-      canConsumePendingDraft()
-    ) {
+    const appliedAny =
+      applied.appliedNames.length > 0 ||
+      Object.keys(metadataPatch).length > 0;
+    if (appliedAny && failed.size === 0 && canConsumePendingDraft()) {
       pendingRestoreDraftRef.current = null;
       failedRestoreKeysRef.current = new Set();
       restoreAttemptedRef.current = false;
@@ -2265,17 +2211,13 @@ export function AssemblyHost({
       metadataDraftRef.current,
     );
     const visibleWithMetadata = [...visible, ...metadataEdits];
-    const dirty = [
-      ...new Set([
-        ...assemblyDirtyFieldNames(fieldBaselineRef.current, visible),
-        ...metadataEdits.map((edit) => edit.name),
-      ]),
-    ];
+    const dirty = sessionDirtyFieldNames(
+      fieldBaselineRef.current,
+      visible,
+      metadataEdits,
+    );
     setDirtyFieldNames((prev) =>
-      prev.length === dirty.length &&
-      prev.every((name, index) => name === dirty[index])
-        ? prev
-        : dirty,
+      sameDirtyFieldNames(prev, dirty) ? prev : dirty,
     );
     if (
       overlayFieldsRef.current.length > 0 ||
@@ -2290,44 +2232,25 @@ export function AssemblyHost({
         pendingDraft != null &&
         failedRestoreKeysRef.current.size > 0
       ) {
-        // A value the author has since edited supersedes the unresolved
-        // draft entry: drop it from the pending record so a later retry
-        // cannot overwrite the newer edit. Only a field whose visible
-        // value actually changed since the last sync counts as edited —
-        // a still-unapplied draft entry reads as its server value and
-        // must not supersede itself.
-        for (const key of [...failedRestoreKeysRef.current]) {
-          const seen = visibleByKey.get(key);
-          const previous = lastVisibleValuesRef.current.get(key);
-          if (
-            seen !== undefined &&
-            seen !== previous &&
-            seen !== pendingDraft[key]
-          ) {
-            delete pendingDraft[key];
-            failedRestoreKeysRef.current.delete(key);
-          }
-        }
+        supersedeEditedFailedDraftEntries({
+          pendingDraft,
+          failedKeys: failedRestoreKeysRef.current,
+          lastVisibleValues: lastVisibleValuesRef.current,
+          visibleByKey,
+        });
       }
       lastVisibleValuesRef.current = visibleByKey;
       if (dirty.length === 0 && failedRestoreKeysRef.current.size === 0) {
         clearAutosavedEditorDraft(autosaveStore, ownerId);
       } else {
-        const draftRecord = overlayDraftFromEdits(visibleWithMetadata);
-        // Values that could not be applied yet (choice catalog
-        // unavailable) stay in the stored draft instead of being
-        // overwritten by the untouched visible selection.
-        if (pendingDraft != null) {
-          for (const key of failedRestoreKeysRef.current) {
-            if (pendingDraft[key] !== undefined) {
-              draftRecord[key] = pendingDraft[key];
-            }
-          }
-        }
         writeAutosavedEditorDraft(
           autosaveStore,
           ownerId,
-          draftRecord,
+          sessionAutosaveRecord(
+            visibleWithMetadata,
+            pendingDraft,
+            failedRestoreKeysRef.current,
+          ),
           fieldPayloadRef.current?.revision ?? null,
         );
       }
@@ -2713,10 +2636,12 @@ export function AssemblyHost({
       // Without a preview document the field bar is the only painted
       // surface; snapshot its baseline once so dirty state is measurable.
       if (
-        doc == null &&
-        contentId != null &&
-        schemaReady &&
-        fieldBaselineRef.current.size === 0
+        shouldSnapshotFieldBarBaseline({
+          documentLoaded: doc != null,
+          contentId,
+          schemaReady,
+          baselineSize: fieldBaselineRef.current.size,
+        })
       ) {
         fieldBaselineRef.current = snapshotFieldBaseline(
           String(contentId),
@@ -2742,24 +2667,13 @@ export function AssemblyHost({
     // unsaved bar edits as the baseline (which would drop them from the
     // next save and hide them from dirty tracking).
     if (!painted.preserved) {
-      if (fieldBaselineRef.current.size === 0) {
-        fieldBaselineRef.current = snapshotFieldBaseline(ownerId, [doc, fieldBarNode()]);
-      } else {
-        const docBaseline = snapshotFieldBaseline(ownerId, [doc]);
-        const docNames = new Set(
-          [...docBaseline.keys()].map((key) => key.split("\n")[1] ?? ""),
-        );
-        const merged = new Map<string, string>();
-        for (const [key, value] of fieldBaselineRef.current) {
-          if (!docNames.has(key.split("\n")[1] ?? "")) {
-            merged.set(key, value);
-          }
-        }
-        for (const [key, value] of docBaseline) {
-          merged.set(key, value);
-        }
-        fieldBaselineRef.current = merged;
-      }
+      fieldBaselineRef.current =
+        fieldBaselineRef.current.size === 0
+          ? snapshotFieldBaseline(ownerId, [doc, fieldBarNode()])
+          : mergeRepaintFieldBaseline(
+              fieldBaselineRef.current,
+              snapshotFieldBaseline(ownerId, [doc]),
+            );
     }
     // A chosen autosave restore lands after the baseline snapshot so the
     // restored values read as dirty, never as the saved baseline. The
@@ -6331,36 +6245,23 @@ export function AssemblyHost({
   useEffect(() => {
     if (typeof document === "undefined") return;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (savingPageOverrides) {
-        return;
-      }
-      const action = overrideHistoryShortcutAction(event, event.target);
-      if (action == null) {
-        return;
-      }
-      if (editorMode === "layout") {
-        if (action === "undo" && canUndoOverrideHistory(layoutOverrideHistory)) {
-          event.preventDefault();
-          handleUndoLayoutOverrides();
-        } else if (
-          action === "redo" &&
-          canRedoOverrideHistory(layoutOverrideHistory)
-        ) {
-          event.preventDefault();
-          handleRedoLayoutOverrides();
-        }
-      } else if (editorMode === "style") {
-        if (action === "undo" && canUndoOverrideHistory(styleOverrideHistory)) {
-          event.preventDefault();
-          handleUndoStyleOverrides();
-        } else if (
-          action === "redo" &&
-          canRedoOverrideHistory(styleOverrideHistory)
-        ) {
-          event.preventDefault();
-          handleRedoStyleOverrides();
-        }
-      }
+      applyOverrideHistoryShortcut(
+        event,
+        {
+          saving: savingPageOverrides,
+          mode: editorMode,
+          canUndoLayout: canUndoOverrideHistory(layoutOverrideHistory),
+          canRedoLayout: canRedoOverrideHistory(layoutOverrideHistory),
+          canUndoStyle: canUndoOverrideHistory(styleOverrideHistory),
+          canRedoStyle: canRedoOverrideHistory(styleOverrideHistory),
+        },
+        {
+          "undo-layout": handleUndoLayoutOverrides,
+          "redo-layout": handleRedoLayoutOverrides,
+          "undo-style": handleUndoStyleOverrides,
+          "redo-style": handleRedoStyleOverrides,
+        },
+      );
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -6380,49 +6281,19 @@ export function AssemblyHost({
   // pointer move; targets are checked against the loaded canvas so a stale
   // or unknown slot id never selects a slot the host does not know.
   useEffect(() => {
-    if (canvasOrigin == null || typeof window === "undefined") return;
-    const source = frameRef.current?.contentWindow;
-    if (source == null) return;
-    const slots = canvas?.slots ?? [];
-    const knownSlot = (slotId: number): SlotCanvas["slots"][number] | null =>
-      slots.find((row) => row.slotId === slotId) ?? null;
-    return subscribeCanvasMessages(window, {
-      allowedOrigins: [canvasOrigin],
-      expectedSource: source,
-      onMessage: (message) => {
-        if (message.type === "canvas/select") {
-          const target = message.payload.target;
-          if (target == null) {
-            setSelectedSlotId(null);
-            setSelectedRelId(null);
-            return;
-          }
-          if (target.kind !== "slot") {
-            return;
-          }
-          const slot = knownSlot(target.slotId);
-          if (slot == null) {
-            return;
-          }
-          const relationshipId =
-            target.relationshipId != null &&
-            slot.items.some(
-              (item) => item.relationshipId === target.relationshipId,
-            )
-              ? target.relationshipId
-              : null;
-          setSelectedSlotId(slot.slotId);
-          setSelectedRelId(relationshipId);
+    return subscribeCanvasHostSelection({
+      targetWindow: typeof window === "undefined" ? null : window,
+      origin: canvasOrigin,
+      source: frameRef.current?.contentWindow ?? null,
+      slots: canvas?.slots ?? [],
+      onSelect: (slotId, relationshipId) => {
+        setSelectedSlotId(slotId);
+        setSelectedRelId(relationshipId);
+        if (slotId != null) {
           setSlotNotice(null);
-          return;
-        }
-        if (message.type === "canvas/hover") {
-          const target = message.payload.target;
-          const slot =
-            target?.kind === "slot" ? knownSlot(target.slotId) : null;
-          setCanvasHoverSlotId(slot?.slotId ?? null);
         }
       },
+      onHover: (slotId) => setCanvasHoverSlotId(slotId),
     });
   }, [canvas, canvasOrigin, previewHref, previewReloadTick]);
 
@@ -6433,112 +6304,6 @@ export function AssemblyHost({
     compareRestoreRef.current = null;
     restore?.();
   }, [compareOpen]);
-
-  /**
-   * Metadata panel row renderer (spec 998 T016): controlled inputs bound to
-   * the metadata draft. Metadata groups carry text, long-text, HTML, link,
-   * date, and yes-no fields; other kinds (checkbox tree, calendar) fall back
-   * to a text input so every known value stays editable.
-   */
-  function renderMetadataRow(row: EditorFieldRow): React.ReactNode {
-    const value = Object.prototype.hasOwnProperty.call(metadataDraft, row.name)
-      ? (metadataDraft[row.name] ?? "")
-      : row.value;
-    const error = fieldErrors[row.name];
-    const onValue = (
-      event: React.ChangeEvent<
-        HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
-      >,
-    ): void => handleMetadataFieldChange(row, event.target.value);
-    const labelSpan = (
-      <span className={styles.label}>
-        {row.label}
-        {row.required ? " *" : null}
-      </span>
-    );
-    const errorNode = error ? (
-      <span
-        className={styles.fieldError}
-        role="alert"
-        data-testid={`assembly-metadata-error-${row.name}`}
-      >
-        {error}
-      </span>
-    ) : null;
-    if (row.kind === "yesno") {
-      return (
-        <label
-          key={row.name}
-          className={styles.metadataRow}
-          data-testid={`assembly-metadata-row-${row.name}`}
-        >
-          {labelSpan}
-          <select
-            className={styles.metadataInput}
-            data-testid={`assembly-metadata-field-${row.name}`}
-            value={value}
-            disabled={row.readOnly || recycleBusy}
-            aria-label={row.label}
-            aria-required={row.required ? true : undefined}
-            aria-invalid={error ? true : undefined}
-            onChange={onValue}
-          >
-            <option value="">{message(ASSEMBLY_MSG.YESNO_EMPTY)}</option>
-            <option value="yes">{message(ASSEMBLY_MSG.YESNO_YES)}</option>
-            <option value="no">{message(ASSEMBLY_MSG.YESNO_NO)}</option>
-          </select>
-          {errorNode}
-        </label>
-      );
-    }
-    if (row.kind === "longtext" || row.kind === "html") {
-      return (
-        <label
-          key={row.name}
-          className={styles.metadataRow}
-          data-testid={`assembly-metadata-row-${row.name}`}
-        >
-          {labelSpan}
-          <textarea
-            className={styles.metadataInput}
-            rows={3}
-            data-testid={`assembly-metadata-field-${row.name}`}
-            value={value}
-            disabled={row.readOnly || recycleBusy}
-            aria-label={row.label}
-            aria-required={row.required ? true : undefined}
-            aria-invalid={error ? true : undefined}
-            spellCheck={false}
-            onChange={onValue}
-          />
-          {errorNode}
-        </label>
-      );
-    }
-    return (
-      <label
-        key={row.name}
-        className={styles.metadataRow}
-        data-testid={`assembly-metadata-row-${row.name}`}
-      >
-        {labelSpan}
-        <input
-          className={styles.metadataInput}
-          type="text"
-          data-testid={`assembly-metadata-field-${row.name}`}
-          value={value}
-          disabled={row.readOnly || recycleBusy}
-          aria-label={row.label}
-          aria-required={row.required ? true : undefined}
-          aria-invalid={error ? true : undefined}
-          spellCheck={false}
-          autoComplete="off"
-          onChange={onValue}
-        />
-        {errorNode}
-      </label>
-    );
-  }
 
   return (
     <div
@@ -7545,7 +7310,15 @@ export function AssemblyHost({
                 ungrouped={pageMetadataPanel.ungrouped}
                 openGroups={metadataOpenGroups}
                 onToggleGroup={toggleMetadataGroup}
-                renderRow={renderMetadataRow}
+                renderRow={(row) => (
+                  <AssemblyMetadataRow
+                    row={row}
+                    metadataDraft={metadataDraft}
+                    error={fieldErrors[row.name]}
+                    recycleBusy={recycleBusy}
+                    onValueChange={handleMetadataFieldChange}
+                  />
+                )}
               />
             </div>
           ) : null}
