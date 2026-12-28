@@ -265,6 +265,12 @@ export const PROFILE_MSG = {
   PASSKEYS_DELETE: "perc.ui.profile.modern@Remove",
   PASSKEYS_DELETE_CONFIRM:
     "perc.ui.profile.modern@Remove this passkey? This cannot be undone.",
+  PASSKEYS_AAGUID_LABEL: "perc.ui.profile.modern@Authenticator ID:",
+  PASSKEYS_AAGUID_UNKNOWN:
+    "perc.ui.profile.modern@Authenticator ID not reported",
+  PASSKEYS_BACKUP_ELIGIBLE: "perc.ui.profile.modern@Backup eligible",
+  PASSKEYS_BACKUP_NOT_ELIGIBLE:
+    "perc.ui.profile.modern@Not backup eligible",
   PASSKEYS_CREATED_AT: "perc.ui.profile.modern@Created {0}",
   PASSKEYS_LAST_USED_AT: "perc.ui.profile.modern@Last used {0}",
   PASSKEYS_LAST_USED_NEVER: "perc.ui.profile.modern@Last used: Never",

@@ -95,6 +95,16 @@ interface PasskeyRowProps {
   onDelete: (passkeyId: string) => Promise<void>;
 }
 
+/**
+ * True when the authenticator reported a real AAGUID. Platform/synced passkeys and
+ * attestation=none ceremonies often report the all-zero AAGUID, which identifies no
+ * authenticator model and is shown as "not reported" instead (#9319).
+ */
+function hasReportedAaguid(aaguid: string | null | undefined): boolean {
+  const clean = (aaguid ?? "").trim();
+  return clean.length > 0 && /[^0-]/.test(clean);
+}
+
 /** Locale-aware timestamp for passkey inventory rows; raw value when unparseable. */
 function formatPasskeyDate(iso: string): string {
   const parsed = new Date(iso);
@@ -206,6 +216,31 @@ function PasskeyRow({
                   : ""}
             </p>
           )}
+          {/* Authenticator model (AAGUID) + backup eligibility + transports (#9319):
+              the AAGUID is the value admins allowlist/blocklist in server.properties, so
+              render it in full (selectable/copyable) rather than a truncated hint. */}
+          <p
+            className={styles.muted}
+            data-testid={`perc-profile-passkey-authenticator-${item.passkeyId}`}
+          >
+            {hasReportedAaguid(item.aaguid) ? (
+              <>
+                {message(PROFILE_MSG.PASSKEYS_AAGUID_LABEL)}{" "}
+                <code title={(item.aaguid ?? "").trim()}>
+                  {(item.aaguid ?? "").trim()}
+                </code>
+              </>
+            ) : (
+              message(PROFILE_MSG.PASSKEYS_AAGUID_UNKNOWN)
+            )}
+            {" · "}
+            {item.backupEligible
+              ? message(PROFILE_MSG.PASSKEYS_BACKUP_ELIGIBLE)
+              : message(PROFILE_MSG.PASSKEYS_BACKUP_NOT_ELIGIBLE)}
+            {item.transports && item.transports.length > 0 ? (
+              <>{" · "}{item.transports.join(", ")}</>
+            ) : null}
+          </p>
           {confirmingDelete ? (
             <div
               className={styles.stepUpRow}

@@ -21,11 +21,20 @@ import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
 
 /**
- * Resolves Relying Party ID, allowed origins, and user verification rules from {@code
- * server.properties} and fails closed for unconfigured non-localhost origins.
+ * Resolves Relying Party ID, allowed origins, user verification rules, and the WebAuthn
+ * attestation / AAGUID policy (#9319) from {@code server.properties} and fails closed for
+ * unconfigured non-localhost origins and for malformed attestation policy values.
+ *
+ * <p>The attestation policy defaults to {@code none} (no attestation statement requested)
+ * with empty AAGUID allow/block lists, which preserves the pre-policy behavior exactly.
+ * When lists are configured, registration finishes fail closed: a blocked AAGUID is always
+ * rejected (the denylist wins over the allowlist), an AAGUID outside a non-empty allowlist
+ * is rejected, and an unreported AAGUID cannot satisfy a configured list.
  */
 public final class PSWebAuthnConfigResolver {
 
@@ -33,10 +42,37 @@ public final class PSWebAuthnConfigResolver {
   public static final String PROP_RP_NAME = "auth.webauthn.rpName";
   public static final String PROP_ALLOWED_ORIGINS = "auth.webauthn.allowedOrigins";
   public static final String PROP_USER_VERIFICATION = "auth.webauthn.userVerification";
+  public static final String PROP_ATTESTATION = "auth.webauthn.attestation";
+  public static final String PROP_ALLOWED_AAGUIDS = "auth.webauthn.allowedAaguids";
+  public static final String PROP_BLOCKED_AAGUIDS = "auth.webauthn.blockedAaguids";
   public static final String PROP_PUBLIC_BASE_URL = "auth.publicBaseUrl";
 
+  public static final String ATTESTATION_NONE = "none";
+  public static final String ATTESTATION_DIRECT = "direct";
+
+  /** Canonical UUID shape; {@code UUID.fromString} alone is too lenient for config input. */
+  private static final Pattern AAGUID_UUID_PATTERN =
+      Pattern.compile(
+          "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+
   public record PSWebAuthnRpConfig(
-      String rpId, String rpName, Set<Origin> allowedOrigins, boolean registrationUvRequired) {}
+      String rpId,
+      String rpName,
+      Set<Origin> allowedOrigins,
+      boolean registrationUvRequired,
+      String attestation,
+      Set<String> allowedAaguids,
+      Set<String> blockedAaguids) {
+
+    /** Pre-policy shape: {@code attestation=none} and empty AAGUID lists. */
+    public PSWebAuthnRpConfig(
+        String rpId, String rpName, Set<Origin> allowedOrigins, boolean registrationUvRequired) {
+      this(rpId, rpName, allowedOrigins, registrationUvRequired, ATTESTATION_NONE, Set.of(), Set.of());
+    }
+  }
+
+  /** Attestation/AAGUID policy slice threaded through every RP resolution path. */
+  private record AttestationPolicy(String attestation, Set<String> allowedAaguids, Set<String> blockedAaguids) {}
 
   /** Resolves the effective WebAuthn Relying Party config for the current server properties. */
   public PSWebAuthnRpConfig resolve(Properties props, String requestOrigin) {
@@ -53,14 +89,61 @@ public final class PSWebAuthnConfigResolver {
     Set<Origin> configuredOrigins =
         parseOriginsCsv(safeProps.getProperty(PROP_ALLOWED_ORIGINS));
     Origin baseOrigin = parseSingleOrigin(safeProps.getProperty(PROP_PUBLIC_BASE_URL));
+    AttestationPolicy policy = parseAttestationPolicy(safeProps);
 
     if (!rpId.isEmpty()) {
-      return resolveExplicitRp(rpId, rpName, uvRequired, configuredOrigins, baseOrigin, requestOrigin);
+      return resolveExplicitRp(
+          rpId, rpName, uvRequired, configuredOrigins, baseOrigin, requestOrigin, policy);
     }
     if (baseOrigin != null) {
-      return resolveFromPublicBase(rpName, uvRequired, configuredOrigins, baseOrigin);
+      return resolveFromPublicBase(rpName, uvRequired, configuredOrigins, baseOrigin, policy);
     }
-    return resolveLocalhostFallback(rpName, uvRequired, requestOrigin);
+    return resolveLocalhostFallback(rpName, uvRequired, requestOrigin, policy);
+  }
+
+  private static AttestationPolicy parseAttestationPolicy(Properties props) {
+    String attestation =
+        StringUtils.trimToEmpty(props.getProperty(PROP_ATTESTATION)).toLowerCase(Locale.ROOT);
+    if (attestation.isEmpty()) {
+      attestation = ATTESTATION_NONE;
+    }
+    if (!ATTESTATION_NONE.equals(attestation) && !ATTESTATION_DIRECT.equals(attestation)) {
+      throw new IllegalStateException(
+          "auth.webauthn.attestation must be none or direct: " + attestation);
+    }
+    return new AttestationPolicy(
+        attestation,
+        parseAaguidsCsv(props.getProperty(PROP_ALLOWED_AAGUIDS), PROP_ALLOWED_AAGUIDS),
+        parseAaguidsCsv(props.getProperty(PROP_BLOCKED_AAGUIDS), PROP_BLOCKED_AAGUIDS));
+  }
+
+  /**
+   * Parses a comma-separated AAGUID list into normalized lowercase canonical UUID strings.
+   * Malformed entries fail closed: a typo'd allowlist entry must never silently widen (or
+   * narrow) who may register.
+   */
+  public static Set<String> parseAaguidsCsv(String raw, String propName) {
+    Set<String> aaguids = new LinkedHashSet<>();
+    if (StringUtils.isBlank(raw)) {
+      return aaguids;
+    }
+    for (String token : raw.split(",")) {
+      String clean = token.trim();
+      if (clean.isEmpty()) {
+        continue;
+      }
+      if (!isValidAaguid(clean)) {
+        throw new IllegalStateException(
+            "Invalid AAGUID in " + propName + " (expected a UUID): " + clean);
+      }
+      aaguids.add(UUID.fromString(clean).toString());
+    }
+    return aaguids;
+  }
+
+  /** True when {@code token} is a canonical 8-4-4-4-12 hex UUID (either case). */
+  public static boolean isValidAaguid(String token) {
+    return token != null && AAGUID_UUID_PATTERN.matcher(token.trim()).matches();
   }
 
   private static PSWebAuthnRpConfig resolveExplicitRp(
@@ -69,7 +152,8 @@ public final class PSWebAuthnConfigResolver {
       boolean uvRequired,
       Set<Origin> configuredOrigins,
       Origin baseOrigin,
-      String requestOrigin) {
+      String requestOrigin,
+      AttestationPolicy policy) {
     validateRpIdHostname(rpId);
     Set<Origin> origins = new LinkedHashSet<>(configuredOrigins);
     if (origins.isEmpty() && baseOrigin != null) {
@@ -88,11 +172,17 @@ public final class PSWebAuthnConfigResolver {
     for (Origin origin : origins) {
       validateOriginForRp(origin, rpId);
     }
-    return new PSWebAuthnRpConfig(rpId, rpName, Set.copyOf(origins), uvRequired);
+    return new PSWebAuthnRpConfig(
+        rpId, rpName, Set.copyOf(origins), uvRequired,
+        policy.attestation(), Set.copyOf(policy.allowedAaguids()), Set.copyOf(policy.blockedAaguids()));
   }
 
   private static PSWebAuthnRpConfig resolveFromPublicBase(
-      String rpName, boolean uvRequired, Set<Origin> configuredOrigins, Origin baseOrigin) {
+      String rpName,
+      boolean uvRequired,
+      Set<Origin> configuredOrigins,
+      Origin baseOrigin,
+      AttestationPolicy policy) {
     String rpId = baseOrigin.getHost().toLowerCase(Locale.ROOT);
     Set<Origin> origins = new LinkedHashSet<>(configuredOrigins);
     if (origins.isEmpty()) {
@@ -101,18 +191,22 @@ public final class PSWebAuthnConfigResolver {
     for (Origin origin : origins) {
       validateOriginForRp(origin, rpId);
     }
-    return new PSWebAuthnRpConfig(rpId, rpName, Set.copyOf(origins), uvRequired);
+    return new PSWebAuthnRpConfig(
+        rpId, rpName, Set.copyOf(origins), uvRequired,
+        policy.attestation(), Set.copyOf(policy.allowedAaguids()), Set.copyOf(policy.blockedAaguids()));
   }
 
   private static PSWebAuthnRpConfig resolveLocalhostFallback(
-      String rpName, boolean uvRequired, String requestOrigin) {
+      String rpName, boolean uvRequired, String requestOrigin, AttestationPolicy policy) {
     Origin req = parseSingleOrigin(requestOrigin);
     if (req == null || !isLoopbackHost(req.getHost())) {
       throw new IllegalStateException(
           "Passkeys require auth.webauthn.rpId and auth.webauthn.allowedOrigins (or auth.publicBaseUrl) for non-localhost hosts.");
     }
     String rpId = req.getHost().toLowerCase(Locale.ROOT);
-    return new PSWebAuthnRpConfig(rpId, rpName, Set.of(req), uvRequired);
+    return new PSWebAuthnRpConfig(
+        rpId, rpName, Set.of(req), uvRequired,
+        policy.attestation(), Set.copyOf(policy.allowedAaguids()), Set.copyOf(policy.blockedAaguids()));
   }
 
   private static Set<Origin> parseOriginsCsv(String raw) {

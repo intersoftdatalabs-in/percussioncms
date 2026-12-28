@@ -57,6 +57,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -172,6 +173,7 @@ public class PSPasskeyService implements IPSPasskeyService {
     RegistrationData data = parseAndVerifyRegistration(registrationResponseJson, params);
 
     AttestedCredentialData attested = data.getAttestationObject().getAuthenticatorData().getAttestedCredentialData();
+    enforceAttestationAndAaguidPolicy(cfg, attested, data.getAttestationObject().getFormat());
     String credentialIdB64Url = Base64UrlUtil.encodeToString(attested.getCredentialId());
     if (authSecurityDao.findActivePasskeyByCredentialId(credentialIdB64Url).isPresent()) {
       throw new IllegalArgumentException("This passkey is already registered.");
@@ -392,6 +394,50 @@ public class PSPasskeyService implements IPSPasskeyService {
     }
   }
 
+  /**
+   * Enforces the configured attestation preference and AAGUID allow/block policy (#9319) at
+   * registration finish, before any credential is persisted. Fails closed: when {@code
+   * direct} attestation is configured a {@code none}-format attestation object is rejected;
+   * a blocked AAGUID is always rejected (denylist wins over allowlist); an AAGUID outside a
+   * non-empty allowlist is rejected; and an unreported AAGUID cannot satisfy a configured
+   * list. With the default policy ({@code none}, empty lists) every authenticator passes,
+   * preserving pre-policy behavior. Error messages name the policy outcome only — no
+   * credential material is included or logged.
+   */
+  private static void enforceAttestationAndAaguidPolicy(
+      PSWebAuthnRpConfig cfg, AttestedCredentialData attested, String attestationFormat) {
+    if (PSWebAuthnConfigResolver.ATTESTATION_DIRECT.equals(cfg.attestation())
+        && "none".equalsIgnoreCase(StringUtils.trimToEmpty(attestationFormat))) {
+      throw new IllegalArgumentException(
+          "Passkey registration rejected by attestation policy: direct attestation was"
+              + " required but the authenticator returned none-format attestation.");
+    }
+    boolean hasAllowlist = !cfg.allowedAaguids().isEmpty();
+    boolean hasBlocklist = !cfg.blockedAaguids().isEmpty();
+    if (!hasAllowlist && !hasBlocklist) {
+      return;
+    }
+    String aaguid =
+        attested.getAaguid() != null
+            ? attested.getAaguid().toString().trim().toLowerCase(Locale.ROOT)
+            : "";
+    if (aaguid.isEmpty()) {
+      throw new IllegalArgumentException(
+          "Passkey authenticator not permitted by policy: the authenticator did not report"
+              + " an AAGUID, so the configured AAGUID policy cannot be verified.");
+    }
+    if (cfg.blockedAaguids().contains(aaguid)) {
+      throw new IllegalArgumentException(
+          "Passkey authenticator not permitted by policy: AAGUID " + aaguid + " is blocked.");
+    }
+    if (hasAllowlist && !cfg.allowedAaguids().contains(aaguid)) {
+      throw new IllegalArgumentException(
+          "Passkey authenticator not permitted by policy: AAGUID "
+              + aaguid
+              + " is not in the configured allowlist.");
+    }
+  }
+
   private PSMfaPasskey buildPasskeyEntity(
       String userName,
       String label,
@@ -532,7 +578,7 @@ public class PSPasskeyService implements IPSPasskeyService {
             "residentKey", "preferred",
             "requireResidentKey", false,
             "userVerification", cfg.registrationUvRequired() ? "required" : "preferred"));
-    opts.put("attestation", "none");
+    opts.put("attestation", cfg.attestation());
     return JSON.writeValueAsString(opts);
   }
 

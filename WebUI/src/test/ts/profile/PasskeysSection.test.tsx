@@ -505,4 +505,107 @@ describe("PasskeysSection", () => {
       ).value,
     ).toBe("New Name");
   });
+
+  it("surfaces AAGUID, backup eligibility, and transports metadata per passkey (#9319)", async () => {
+    const knownAaguid = "adce0002-0356-4696-b27c-304a822c693c";
+    const listPasskeys = vi.fn().mockResolvedValue({
+      passkeys: [
+        {
+          passkeyId: "pk-hardware",
+          label: "YubiKey 5C",
+          aaguid: knownAaguid,
+          transports: ["usb", "nfc"],
+          backupEligible: false,
+          backupState: false,
+          createdAt: "2026-11-19T12:00:00Z",
+          lastUsedAt: null,
+        },
+        {
+          passkeyId: "pk-platform",
+          label: "Phone Passkey",
+          aaguid: "00000000-0000-0000-0000-000000000000",
+          transports: ["internal"],
+          backupEligible: true,
+          backupState: true,
+          createdAt: "2026-11-20T12:00:00Z",
+          lastUsedAt: "2026-12-01T09:30:00Z",
+        },
+      ],
+      canDeleteLastPasskey: true,
+    });
+
+    render(
+      <PasskeysSection
+        listPasskeys={listPasskeys}
+        supportsWebAuthn={true}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("perc-profile-passkey-authenticator-pk-hardware"),
+      ).toBeTruthy();
+    });
+    const hardwareMeta =
+      screen.getByTestId("perc-profile-passkey-authenticator-pk-hardware")
+        .textContent ?? "";
+    // Full (untruncated) AAGUID so users can compare against the server allow/block lists.
+    expect(hardwareMeta).toContain(knownAaguid);
+    expect(hardwareMeta).toContain("Authenticator ID:");
+    expect(hardwareMeta).toContain("Not backup eligible");
+    expect(hardwareMeta).toContain("usb");
+
+    const platformMeta =
+      screen.getByTestId("perc-profile-passkey-authenticator-pk-platform")
+        .textContent ?? "";
+    // All-zero AAGUID identifies no authenticator model: show the not-reported hint.
+    expect(platformMeta).toContain("Authenticator ID not reported");
+    expect(platformMeta).not.toContain("00000000-0000");
+    expect(platformMeta).toContain("Backup eligible");
+    expect(platformMeta).toContain("internal");
+  });
+
+  it("surfaces the server AAGUID policy rejection when registration finish is denied (#9319)", async () => {
+    const listPasskeys = vi.fn().mockResolvedValue({
+      passkeys: [],
+      canDeleteLastPasskey: true,
+    });
+    const startPasskeyRegistration = vi.fn().mockResolvedValue({
+      challengeTxId: "reg-tx-policy",
+      optionsJson: JSON.stringify({ challenge: "abc", attestation: "direct" }),
+    });
+    const runPasskeyRegister = vi.fn().mockResolvedValue(FAKE_REG_RESPONSE);
+    const finishPasskeyRegistration = vi.fn().mockRejectedValue({
+      status: 400,
+      statusText: "Bad Request",
+      body: {
+        error: "BAD_REQUEST",
+        message:
+          "Passkey authenticator not permitted by policy: AAGUID adce0002-0356-4696-b27c-304a822c693c is blocked.",
+      },
+    });
+
+    render(
+      <PasskeysSection
+        listPasskeys={listPasskeys}
+        startPasskeyRegistration={startPasskeyRegistration}
+        finishPasskeyRegistration={finishPasskeyRegistration}
+        runPasskeyRegister={runPasskeyRegister}
+        supportsWebAuthn={true}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-profile-passkeys-empty")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("perc-profile-passkey-add"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-profile-passkeys-error")).toBeTruthy();
+    });
+    expect(screen.getByTestId("perc-profile-passkeys-error").textContent).toContain(
+      "not permitted by policy",
+    );
+    expect(screen.queryByTestId("perc-profile-passkeys-success")).toBeNull();
+  });
 });

@@ -39,8 +39,10 @@ import com.webauthn4j.data.attestation.authenticator.AAGUID;
 import com.webauthn4j.data.attestation.authenticator.AttestedCredentialData;
 import com.webauthn4j.data.attestation.authenticator.AuthenticatorData;
 import com.webauthn4j.data.attestation.authenticator.EC2COSEKey;
+import com.webauthn4j.data.attestation.statement.AttestationCertificatePath;
 import com.webauthn4j.data.attestation.statement.COSEAlgorithmIdentifier;
 import com.webauthn4j.data.attestation.statement.NoneAttestationStatement;
+import com.webauthn4j.data.attestation.statement.PackedAttestationStatement;
 import com.webauthn4j.data.extension.authenticator.AuthenticationExtensionAuthenticatorOutput;
 import com.webauthn4j.data.extension.authenticator.RegistrationExtensionAuthenticatorOutput;
 import com.webauthn4j.util.Base64UrlUtil;
@@ -54,6 +56,7 @@ import java.security.spec.ECGenParameterSpec;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -78,7 +81,8 @@ class PSPasskeyServiceTest {
       Map<String, PSAuthLoginTx> txById,
       PSPasskeyService service,
       ObjectConverter objectConverter,
-      Clock clock) {}
+      Clock clock,
+      Properties props) {}
 
   private TestFixture createFixture() {
     IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
@@ -184,7 +188,7 @@ class PSPasskeyServiceTest {
     ObjectConverter oc = new ObjectConverter();
     PSPasskeyService svc =
         new PSPasskeyService(dao, () -> props, new PSWebAuthnConfigResolver(), oc, clock);
-    return new TestFixture(dao, passkeys, txStore, svc, oc, clock);
+    return new TestFixture(dao, passkeys, txStore, svc, oc, clock, props);
   }
 
   private static KeyPair generateEcKeyPair() throws Exception {
@@ -203,16 +207,46 @@ class PSPasskeyServiceTest {
       long signCount,
       byte flags)
       throws Exception {
+    return buildRegistrationResponse(oc, rpId, origin, challenge, credId, kp, signCount, flags, AAGUID.ZERO, false);
+  }
+
+  private String buildRegistrationResponse(
+      ObjectConverter oc,
+      String rpId,
+      String origin,
+      String challenge,
+      byte[] credId,
+      KeyPair kp,
+      long signCount,
+      byte flags,
+      AAGUID aaguid,
+      boolean packedAttestation)
+      throws Exception {
     byte[] clientDataBytes =
         JSON.writeValueAsString(
                 Map.of("type", "webauthn.create", "challenge", challenge, "origin", origin, "crossOrigin", false))
             .getBytes(StandardCharsets.UTF_8);
     byte[] rpIdHash = MessageDigest.getInstance("SHA-256").digest(rpId.getBytes(StandardCharsets.UTF_8));
     EC2COSEKey coseKey = EC2COSEKey.create(kp, COSEAlgorithmIdentifier.ES256);
-    AttestedCredentialData attested = new AttestedCredentialData(AAGUID.ZERO, credId, coseKey);
+    AttestedCredentialData attested = new AttestedCredentialData(aaguid, credId, coseKey);
     AuthenticatorData<RegistrationExtensionAuthenticatorOutput> authData =
         new AuthenticatorData<>(rpIdHash, flags, signCount, attested);
-    AttestationObject attObj = new AttestationObject(authData, new NoneAttestationStatement());
+    com.webauthn4j.data.attestation.statement.AttestationStatement attestationStatement;
+    if (packedAttestation) {
+      // Packed self-attestation: the credential key signs authenticatorData || hash(clientDataJSON).
+      byte[] authDataBytes = new AuthenticatorDataConverter(oc).convert(authData);
+      byte[] clientDataHash = MessageDigest.getInstance("SHA-256").digest(clientDataBytes);
+      Signature signer = Signature.getInstance("SHA256withECDSA");
+      signer.initSign((ECPrivateKey) kp.getPrivate());
+      signer.update(authDataBytes);
+      signer.update(clientDataHash);
+      attestationStatement =
+          new PackedAttestationStatement(
+              COSEAlgorithmIdentifier.ES256, signer.sign(), new AttestationCertificatePath());
+    } else {
+      attestationStatement = new NoneAttestationStatement();
+    }
+    AttestationObject attObj = new AttestationObject(authData, attestationStatement);
     byte[] attObjBytes = new AttestationObjectConverter(oc).convertToBytes(attObj);
 
     String credIdB64Url = Base64UrlUtil.encodeToString(credId);
@@ -437,5 +471,90 @@ class PSPasskeyServiceTest {
         () ->
             f.service()
                 .verifyLoginAuthentication(badSig.challengeTxId(), badAssertion, ORIGIN));
+  }
+
+  @Test
+  void attestationPreferenceAndAaguidPolicyEnforcedAtRegistrationFinish() throws Exception {
+    TestFixture f = createFixture();
+    KeyPair kp = generateEcKeyPair();
+    String allowedAaguid = "adce0002-0356-4696-b27c-304a822c693c";
+    String otherAaguid = "f1d0ec00-2356-4696-b27c-304a822c693d";
+
+    // Default policy (attestation=none, empty lists): options request none attestation.
+    assertEquals("none", registrationAttestation(f));
+
+    // Blocklisted AAGUID is rejected at finish and never persisted.
+    f.props().setProperty(PSWebAuthnConfigResolver.PROP_BLOCKED_AAGUIDS, allowedAaguid);
+    IllegalArgumentException blocked =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> attemptRegistration(f, kp, (byte) 21, allowedAaguid, false));
+    assertTrue(blocked.getMessage().contains("not permitted by policy"));
+    assertTrue(blocked.getMessage().contains("is blocked"));
+    assertTrue(f.service().listPasskeys("alice").isEmpty());
+
+    // AAGUID outside a non-empty allowlist is rejected at finish.
+    f.props().setProperty(PSWebAuthnConfigResolver.PROP_BLOCKED_AAGUIDS, "");
+    f.props().setProperty(PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS, otherAaguid);
+    IllegalArgumentException notAllowed =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> attemptRegistration(f, kp, (byte) 22, allowedAaguid, false));
+    assertTrue(notAllowed.getMessage().contains("not in the configured allowlist"));
+    assertTrue(f.service().listPasskeys("alice").isEmpty());
+
+    // Denylist wins when an AAGUID appears in both lists.
+    f.props().setProperty(PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS, allowedAaguid);
+    f.props().setProperty(PSWebAuthnConfigResolver.PROP_BLOCKED_AAGUIDS, allowedAaguid);
+    IllegalArgumentException overlap =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> attemptRegistration(f, kp, (byte) 23, allowedAaguid, false));
+    assertTrue(overlap.getMessage().contains("is blocked"));
+    assertTrue(f.service().listPasskeys("alice").isEmpty());
+
+    // Allowlisted AAGUID registers and the AAGUID is persisted on the summary.
+    f.props().setProperty(PSWebAuthnConfigResolver.PROP_BLOCKED_AAGUIDS, "");
+    PSPasskeyRegisterOutcome allowed =
+        attemptRegistration(f, kp, (byte) 24, allowedAaguid, false);
+    assertTrue(allowed.registered());
+    assertEquals(allowedAaguid, allowed.passkey().aaguid());
+
+    // Direct attestation is requested in creation options, and a none-format
+    // attestation object is rejected fail-closed under that policy.
+    f.props().setProperty(PSWebAuthnConfigResolver.PROP_ATTESTATION, "direct");
+    assertEquals("direct", registrationAttestation(f));
+    IllegalArgumentException noneFormat =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> attemptRegistration(f, kp, (byte) 25, allowedAaguid, false));
+    assertTrue(noneFormat.getMessage().contains("attestation policy"));
+
+    // Direct attestation with a packed attestation statement registers.
+    PSPasskeyRegisterOutcome packed =
+        attemptRegistration(f, kp, (byte) 26, allowedAaguid, true);
+    assertTrue(packed.registered());
+    assertEquals(2, f.service().listPasskeys("alice").size());
+  }
+
+  private String registrationAttestation(TestFixture f) throws Exception {
+    PSPasskeyOptions opts = f.service().startRegistration("alice", "Alice", "Laptop", ORIGIN);
+    return (String) JSON.readValue(opts.optionsJson(), MAP_TYPE).get("attestation");
+  }
+
+  private PSPasskeyRegisterOutcome attemptRegistration(
+      TestFixture f, KeyPair kp, byte credIdSeed, String aaguid, boolean packedAttestation)
+      throws Exception {
+    byte[] credId = new byte[16];
+    Arrays.fill(credId, credIdSeed);
+    PSPasskeyOptions regOpts = f.service().startRegistration("alice", "Alice", "Laptop", ORIGIN);
+    String regChallenge = (String) JSON.readValue(regOpts.optionsJson(), MAP_TYPE).get("challenge");
+    byte regFlags =
+        (byte) (AuthenticatorData.BIT_UP | AuthenticatorData.BIT_UV | AuthenticatorData.BIT_AT);
+    String regResp =
+        buildRegistrationResponse(
+            f.objectConverter(), RP_ID, ORIGIN, regChallenge, credId, kp, 0L, regFlags,
+            new AAGUID(aaguid), packedAttestation);
+    return f.service().finishRegistration("alice", regOpts.challengeTxId(), "Laptop", regResp, ORIGIN);
   }
 }
