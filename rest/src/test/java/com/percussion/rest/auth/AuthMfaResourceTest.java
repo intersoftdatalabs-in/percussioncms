@@ -186,4 +186,32 @@ class AuthMfaResourceTest {
         .thenReturn(new MfaStepUpResponse(true, 1795000000000L, "Verified"));
     assertTrue(resource.verifyPasskeyStepUp(suReq).isVerified());
   }
+
+  @Test
+  void delegatesTrustedDeviceEndpointsAndMapsStepUpRequired() {
+    IAuthMfaAdaptor adaptor = mock(IAuthMfaAdaptor.class);
+    AuthMfaResource resource = new AuthMfaResource(adaptor);
+
+    TrustedDeviceSummary td =
+        new TrustedDeviceSummary(
+            "td-1", "MacBook Browser", "2026-11-19T00:00:00Z", "2026-12-19T00:00:00Z", null);
+    when(adaptor.listTrustedDevices())
+        .thenReturn(new TrustedDeviceListResponse(List.of(td), 30));
+    TrustedDeviceListResponse listed = resource.listTrustedDevices();
+    assertEquals(30, listed.getRememberDeviceDays());
+    assertEquals(1, listed.getTrustedDevices().size());
+    assertEquals("td-1", listed.getTrustedDevices().get(0).getDeviceId());
+
+    when(adaptor.revokeTrustedDevice("td-1")).thenReturn(new MfaActionResult(true, "Revoked"));
+    assertTrue(resource.revokeTrustedDevice("td-1").isSuccess());
+
+    doThrow(new PSStepUpRequiredException("Step up required"))
+        .when(adaptor)
+        .revokeAllTrustedDevices();
+    assertEquals(
+        428,
+        assertThrows(WebApplicationException.class, resource::revokeAllTrustedDevices)
+            .getResponse()
+            .getStatus());
+  }
 }

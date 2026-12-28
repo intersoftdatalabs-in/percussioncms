@@ -63,6 +63,11 @@ function parseAuxBootstrapState(rawJson: string): {
               totpAvailable: Boolean(rec.totpAvailable),
               passkeyAvailable: Boolean(rec.passkeyAvailable),
               recoveryCodeAvailable: Boolean(rec.recoveryCodeAvailable),
+              rememberDeviceDays:
+                typeof rec.rememberDeviceDays === "number" &&
+                Number.isFinite(rec.rememberDeviceDays)
+                  ? rec.rememberDeviceDays
+                  : 0,
             }
           : undefined;
       const passwordMinLength =

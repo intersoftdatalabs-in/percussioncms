@@ -32,6 +32,7 @@ import com.percussion.services.auth.IPSAuthSecurityDao;
 import com.percussion.services.auth.data.PSAccountSecurity;
 import com.percussion.services.auth.data.PSAuthLoginTx;
 import com.percussion.services.auth.data.PSMfaPasskey;
+import com.percussion.services.auth.data.PSMfaTrustedDevice;
 import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.mfa.IPSPasskeyService;
 import com.percussion.services.auth.mfa.IPSRecoveryCodeService;
@@ -45,9 +46,13 @@ import com.percussion.services.auth.mfa.PSTotpConfirmOutcome;
 import com.percussion.services.auth.policy.IPSAuthPolicyService;
 import com.percussion.services.auth.ratelimit.IPSAuthRateLimiter;
 import com.percussion.services.auth.ratelimit.PSAuthRateLimitException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.HexFormat;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
@@ -281,5 +286,124 @@ class PSMfaServiceTest {
         () ->
             service.verifyLoginPasskey(
                 "login-tx", "{\"id\":\"cred-1\"}", "https://cms", "127.0.0.1"));
+  }
+
+  @Test
+  void trustedDeviceIssuanceValidationListAndRevocationWork() throws Exception {
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    IPSTotpService totp = mock(IPSTotpService.class);
+    IPSRecoveryCodeService rc = mock(IPSRecoveryCodeService.class);
+    IPSAuthPolicyService policy = mock(IPSAuthPolicyService.class);
+    IPSAuthRateLimiter rate = mock(IPSAuthRateLimiter.class);
+    when(rate.tryConsume(anyString(), anyString(), anyLong(), any())).thenReturn(true);
+
+    Clock clock = Clock.fixed(Instant.parse("2026-11-18T12:00:00Z"), ZoneOffset.UTC);
+    Properties props = new Properties();
+    props.setProperty(PSMfaService.PROP_REMEMBER_DEVICE_DAYS, "30");
+    PSMfaService service = new PSMfaService(dao, totp, rc, policy, rate, () -> props, clock);
+
+    // Disabled by default when the property is absent/0 — no cookie, no validation.
+    Properties offProps = new Properties();
+    PSMfaService offService =
+        new PSMfaService(dao, totp, rc, policy, rate, () -> offProps, clock);
+    assertEquals(0, offService.getRememberDeviceDays());
+    assertTrue(offService.issueTrustedDevice("alice", "Browser").isEmpty());
+    assertFalse(offService.isTrustedDeviceValid("alice", "anything"));
+
+    // Bounded to 90 days even when misconfigured above the cap.
+    Properties bigProps = new Properties();
+    bigProps.setProperty(PSMfaService.PROP_REMEMBER_DEVICE_DAYS, "365");
+    PSMfaService bigService =
+        new PSMfaService(dao, totp, rc, policy, rate, () -> bigProps, clock);
+    assertEquals(90, bigService.getRememberDeviceDays());
+
+    AtomicReference<PSMfaTrustedDevice> stored = new AtomicReference<>();
+    when(dao.findSessionVersion("alice")).thenReturn(3L);
+    when(dao.saveTrustedDevice(any(PSMfaTrustedDevice.class)))
+        .thenAnswer(
+            inv -> {
+              stored.set(inv.getArgument(0));
+              return inv.getArgument(0);
+            });
+    when(dao.findTrustedDeviceByHash(anyString()))
+        .thenAnswer(
+            inv -> {
+              PSMfaTrustedDevice device = stored.get();
+              String hash = inv.getArgument(0);
+              return device != null && hash.equals(device.getTokenHash())
+                  ? Optional.of(device)
+                  : Optional.empty();
+            });
+    when(dao.findActiveTrustedDevicesByUser("alice"))
+        .thenAnswer(inv -> stored.get() != null ? List.of(stored.get()) : List.of());
+    when(dao.touchTrustedDevice(anyString(), any(Date.class))).thenReturn(1);
+
+    assertEquals(30, service.getRememberDeviceDays());
+    var issued = service.issueTrustedDevice("alice", "  Mozilla/5.0 \"Test\"  ");
+    assertTrue(issued.isPresent());
+    String rawToken = issued.get().rawToken();
+    assertFalse(rawToken.isBlank());
+    assertEquals(Instant.parse("2026-12-18T12:00:00Z"), issued.get().expiresAt());
+    assertEquals(30L * 24 * 60 * 60, issued.get().maxAgeSeconds());
+
+    // Only the SHA-256 hash is persisted — never the raw token.
+    PSMfaTrustedDevice device = stored.get();
+    assertEquals(issued.get().deviceId(), device.getDeviceId());
+    assertEquals(3L, device.getSessionVersion());
+    assertEquals("Mozilla/5.0 Test", device.getLabel());
+    String expectedHash =
+        HexFormat.of()
+            .formatHex(
+                MessageDigest.getInstance("SHA-256")
+                    .digest(rawToken.getBytes(StandardCharsets.UTF_8)));
+    assertEquals(expectedHash, device.getTokenHash());
+    assertFalse(device.toString().contains(rawToken));
+
+    // Valid for the owning user, invalid for anyone else or for a wrong token.
+    assertTrue(service.isTrustedDeviceValid("alice", rawToken));
+    assertEquals(3L, service.validateTrustedDevice("alice", rawToken));
+    assertEquals(-1L, service.validateTrustedDevice("bob", rawToken));
+    assertFalse(service.isTrustedDeviceValid("bob", rawToken));
+    assertFalse(service.isTrustedDeviceValid("alice", "not-the-token"));
+
+    // A SESSION_VERSION bump (password change / admin recovery) invalidates immediately.
+    when(dao.findSessionVersion("alice")).thenReturn(4L);
+    assertFalse(service.isTrustedDeviceValid("alice", rawToken));
+    assertTrue(service.listProfileTrustedDevices("alice").isEmpty());
+    when(dao.findSessionVersion("alice")).thenReturn(3L);
+    assertEquals(1, service.listProfileTrustedDevices("alice").size());
+    assertEquals(device.getDeviceId(), service.listProfileTrustedDevices("alice").get(0).deviceId());
+
+    // Profile revocation requires recent step-up when a factor is enrolled.
+    when(policy.hasActiveFactor("alice")).thenReturn(true);
+    when(totp.hasActiveTotp("alice")).thenReturn(true);
+    when(totp.verifyActiveCode("alice", "123456")).thenReturn(true);
+    MockHttpSession session = new MockHttpSession();
+    assertThrows(
+        PSStepUpRequiredException.class,
+        () -> service.revokeProfileTrustedDevice("alice", device.getDeviceId(), session));
+    service.verifyStepUp("alice", "123456", "127.0.0.1", session);
+    when(dao.revokeTrustedDevice(device.getDeviceId(), "alice")).thenReturn(1);
+    assertTrue(service.revokeProfileTrustedDevice("alice", device.getDeviceId(), session));
+
+    when(dao.revokeAllTrustedDevicesByUser("alice")).thenReturn(2);
+    assertEquals(2, service.revokeAllProfileTrustedDevices("alice", session));
+
+    // Issuance bound to a stale expected SESSION_VERSION (back-channel logout raced
+    // finalization) stamps that stale version, so validation rejects the device
+    // instead of adopting the bumped current version (#9320 Codex P1).
+    var staleIssued = service.issueTrustedDevice("alice", "Browser", 99L);
+    assertTrue(staleIssued.isPresent());
+    assertEquals(99L, stored.get().getSessionVersion());
+    assertFalse(service.isTrustedDeviceValid("alice", staleIssued.get().rawToken()));
+
+    // Concurrent profile revocation between lookup and touch: the conditional
+    // update finds no ACTIVE row, so validation fails closed (Codex round-3 P2).
+    when(dao.findSessionVersion("alice")).thenReturn(3L);
+    var racedIssued = service.issueTrustedDevice("alice", "Browser", 3L);
+    assertTrue(racedIssued.isPresent());
+    when(dao.touchTrustedDevice(anyString(), any(Date.class))).thenReturn(0);
+    assertEquals(-1L, service.validateTrustedDevice("alice", racedIssued.get().rawToken()));
+    assertFalse(service.isTrustedDeviceValid("alice", racedIssued.get().rawToken()));
   }
 }

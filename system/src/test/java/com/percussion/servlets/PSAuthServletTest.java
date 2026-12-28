@@ -36,6 +36,7 @@ import com.percussion.services.auth.mfa.PSPasskeyLoginOutcome;
 import com.percussion.services.auth.mfa.PSPasskeyOptions;
 import com.percussion.services.auth.mfa.PSTotpConfirmOutcome;
 import com.percussion.services.auth.mfa.PSTotpEnrollmentStart;
+import com.percussion.services.auth.mfa.PSTrustedDeviceIssued;
 import com.percussion.services.auth.ratelimit.PSAuthRateLimitException;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
 import com.percussion.services.auth.recovery.PSAdminRecoveryRedeemResult;
@@ -45,6 +46,7 @@ import jakarta.servlet.http.Cookie;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
@@ -178,6 +180,8 @@ class PSAuthServletTest {
                 false,
                 8L,
                 Instant.now().plusSeconds(300)));
+    // #9320: remembered-device policy enabled for the bootstrap + cookie assertions below.
+    when(mfaService.getRememberDeviceDays()).thenReturn(30);
 
     MockHttpServletRequest getReq = new MockHttpServletRequest("GET", "/auth/challenge");
     getReq.setPathInfo("/challenge");
@@ -190,6 +194,7 @@ class PSAuthServletTest {
     String bootstrap = (String) getReq.getAttribute(PSAuthServlet.ATTR_BOOTSTRAP_JSON);
     assertTrue(bootstrap.contains("\"hasValidTx\":true"));
     assertTrue(bootstrap.contains("\"totpAvailable\":true"));
+    assertTrue(bootstrap.contains("\"rememberDeviceDays\":30"));
     org.junit.jupiter.api.Assertions.assertFalse(bootstrap.contains("tx-1"));
 
     String csrf = (String) getReq.getAttribute(PSAuthServlet.ATTR_CSRF_TOKEN);
@@ -223,14 +228,23 @@ class PSAuthServletTest {
                 "en-us",
                 List.of("Admin"),
                 8L));
+    // Issuance binds to the finalized session's SESSION_VERSION stamp (#9320 Codex P1).
+    getReq.getSession().setAttribute(PSSecurityFilter.ATTR_SESSION_VERSION, 3L);
+    when(mfaService.issueTrustedDevice("alice", "TestBrowser/1.0", 3L))
+        .thenReturn(
+            Optional.of(
+                new PSTrustedDeviceIssued(
+                    "td-1", "raw-trusted-token", Instant.now().plusSeconds(2592000), 2592000)));
     MockHttpServletRequest okPost = new MockHttpServletRequest("POST", "/auth/challenge/totp");
     okPost.setPathInfo("/challenge/totp");
     okPost.setSession(getReq.getSession());
     okPost.setCookies(new Cookie(PSSecurityFilter.AUTH_TX_COOKIE_NAME, "tx-1"));
     okPost.setRemoteAddr("127.0.0.1");
+    okPost.addHeader("User-Agent", "TestBrowser/1.0");
     okPost.addHeader(PSAuthCsrfGuard.HEADER_NAME, csrf);
     okPost.setContentType("application/json");
-    okPost.setContent("{\"code\":\"123456\"}".getBytes(StandardCharsets.UTF_8));
+    okPost.setContent(
+        "{\"code\":\"123456\",\"rememberDevice\":true}".getBytes(StandardCharsets.UTF_8));
     MockHttpServletResponse res200 = new MockHttpServletResponse();
     servlet.doPost(okPost, res200);
     assertEquals(200, res200.getStatus());
@@ -238,6 +252,16 @@ class PSAuthServletTest {
     assertTrue(res200.getContentAsString().contains("\"/cm/app/home\""));
     assertTrue(
         res200.getHeaders("Set-Cookie").stream().anyMatch(c -> c.contains("Max-Age=0")));
+    // #9320: rememberDevice=true issues the HttpOnly trusted-device cookie.
+    assertTrue(
+        res200
+            .getHeaders("Set-Cookie")
+            .stream()
+            .anyMatch(
+                c ->
+                    c.contains(PSSecurityFilter.TRUSTED_DEVICE_COOKIE_NAME + "=raw-trusted-token")
+                        && c.contains("HttpOnly")
+                        && c.contains("Max-Age=2592000")));
 
     // Lockout maps to 423
     when(mfaService.verifyChallengeRecoveryCode("tx-1", "BAD", "127.0.0.1"))

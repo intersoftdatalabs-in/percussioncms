@@ -60,6 +60,8 @@ export const AUTH_MSG = {
   MFA_CHALLENGE_CODE_PLACEHOLDER: "perc.ui.auth.modern@000000",
   MFA_CHALLENGE_RECOVERY_PLACEHOLDER: "perc.ui.auth.modern@XXXXX-XXXXX",
   MFA_CANCEL: "perc.ui.auth.modern@Cancel sign-in",
+  /** #9320: shown only when auth.mfa.rememberDeviceDays > 0; {0} is the day count. */
+  MFA_CHALLENGE_TRUST_DEVICE: "perc.ui.auth.modern@Trust this device for {0} days",
   MFA_SETUP_TITLE:
     "perc.ui.auth.modern@Set up two-step verification",
   MFA_SETUP_SUBTITLE:

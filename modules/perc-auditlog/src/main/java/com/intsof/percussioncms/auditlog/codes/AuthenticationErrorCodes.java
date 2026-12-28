@@ -161,6 +161,22 @@ public enum AuthenticationErrorCodes implements SystemErrorCode {
       "Admin recovery event for user {}",
       "Admin recovery actor={} target={} activity={} sourceIp={}"),
 
+  MFA_TRUSTED_DEVICE_ISSUED(
+      1017,
+      true,
+      AuditEventType.USER_UPDATE,
+      AuditOutcome.SUCCESS,
+      "MFA trusted device issued for user {}",
+      "MFA trusted device issued actor={} device={} sourceIp={}"),
+
+  MFA_TRUSTED_DEVICE_REVOKED(
+      1018,
+      true,
+      AuditEventType.USER_UPDATE,
+      AuditOutcome.SUCCESS,
+      "MFA trusted device revoked for user {}",
+      "MFA trusted device revoked actor={} device={} sourceIp={}"),
+
   /** Non-auditable operational noise example. */
   SESSION_CACHE_MISS(
       1099,

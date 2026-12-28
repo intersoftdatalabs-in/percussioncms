@@ -27,6 +27,7 @@ Authentication and recovery settings live in `rxconfig/Server/server.properties`
 | `auth.mfa.lockoutMinutes` | `15` | Duration in minutes for MFA verification lockouts (HTTP `423`). |
 | `auth.mfa.challengeTtlMinutes` | `10` | Lifetime in minutes for pending sign-in MFA challenge/setup transactions (`PERC_AUTH_TX`). |
 | `auth.mfa.stepUpWindowMinutes` | `5` | Recent-MFA step-up window in minutes before sensitive profile changes prompt re-verification (HTTP `428`). |
+| `auth.mfa.rememberDeviceDays` | `0` | Trusted (remembered) MFA devices: days a trusted browser/device may skip the two-step challenge after password sign-in. `0` disables trusted devices (default, no cookie and no checkbox); maximum `90`. |
 | `auth.password.minLength` | `12` | Minimum password length (allowed range `8`–`150`). |
 | `auth.publicBaseUrl` | *(empty)* | Canonical external HTTPS base URL (for example `https://cms.example.com/Rhythmyx`). |
 | `auth.webauthn.rpId` | *(empty)* | WebAuthn Relying Party hostname without scheme or port (for example `example.com`). |
@@ -142,9 +143,19 @@ Percussion CMS supports phishing-resistant WebAuthn / FIDO2 passkeys (platform b
 - **Login-page passkey sign-in:** The sign-in page offers **Sign in with a passkey** whenever the browser supports WebAuthn. Clicking it with an empty username starts a discoverable-credential (autofill/resident-key) assertion; entering a username first requests username-first options with that account's allowed credentials (unknown accounts fall back to discoverable options without revealing account existence). Browsers that support conditional mediation also offer passkeys from the username field's autofill menu (`autocomplete="username webauthn"`). Public endpoints: `POST /auth/login/passkey/options` and `POST /auth/login/passkey/verify` (CSRF/origin validated). Cancelled or failed prompts show fixed, accessible, non-leaking errors and leave password/SSO sign-in usable. A verified passkey assertion finalizes the normal CMS session (session rotation, `SESSION_VERSION` check, success audit, and step-up assurance refresh), while account lockout (`auth.mfa.maxFailedAttempts` / `lockoutMinutes`) and verification rate limits (`auth.rateLimit.mfaVerifyPerIpPerMinute` / `mfaVerifyPerUserPerMinute`) still apply.
 - **Cryptographic and origin controls:** Server verification validates `ES256`, `RS256`, and `EdDSA` COSE public keys against configured `auth.webauthn.rpId`, `auth.webauthn.allowedOrigins` (or HTTPS canonical origin), single-use `PERC_AUTH_TX` challenge tokens, and `auth.webauthn.userVerification`. Synced/multi-device passkeys (`BE`/`BS` flags with `signCount=0`) remain compatible while non-zero counter regressions are rejected.
 
+## Trusted (remembered) devices
+
+Organizations can let users skip the two-step challenge on a device they trust, without weakening the first factor:
+
+- **Opt-in only, policy-gated:** Set `auth.mfa.rememberDeviceDays` (0–90, default `0` = disabled) in `rxconfig/Server/server.properties`. When `0`, no "trust this device" checkbox is shown and no cookie is issued. When above `0`, the sign-in two-step page (`/auth/challenge`) shows **Trust this device for N days**; checking it (for TOTP, recovery-code, or passkey challenge completion) issues a trusted-device cookie.
+- **Hashed tokens, hardened cookie:** The browser receives a random opaque token in an `HttpOnly`, `Secure` (on HTTPS), `SameSite=Lax` (or the configured `sameSiteCookieMode`) cookie named `PERC_MFA_TRUSTED`. Only the SHA-256 hash of the token is stored (`PSX_MFA_TRUSTED_DEVICE`), bound to the user, an expiry, and the account session version at issuance. Raw tokens are never stored or logged.
+- **Challenge-only bypass:** On later sign-ins, after the password (first factor) succeeds, a valid trusted-device cookie skips only the MFA challenge step. Mandatory first-time enrollment (`/auth/setup`) is never skipped, and a trusted-device sign-in does **not** grant step-up assurance — sensitive actions still require a recent MFA verification.
+- **Immediate revocation:** Trusted devices are revoked for a user when the password changes, an administrator performs break-glass MFA recovery/reset, the account `SESSION_VERSION` is bumped (including SSO back-channel logout and SCIM deactivation), or the user revokes devices in **My profile → Security** (individually or **Revoke all**; revocation requires recent step-up when MFA is enrolled). Disabling `auth.mfa.rememberDeviceDays` (back to `0`) also stops honoring existing cookies immediately.
+- **User visibility:** **My profile → Security → Trusted devices** lists each remembered device with its label (browser user-agent), trusted-since date, and expiry, with per-device revoke and revoke-all controls. Issuance and revocation are written to the security audit log (device id only).
+
 ## Step-up authentication for sensitive self-service changes
 
-When a signed-in user already has an enrolled MFA factor, sensitive actions (changing a verified email address, disabling TOTP, registering or deleting a passkey, or regenerating recovery codes) require a recent MFA verification within `auth.mfa.stepUpWindowMinutes`. Renaming a passkey label only does not require step-up. If step-up assurance has expired, REST returns HTTP `428` (`STEP_UP_REQUIRED`), prompting the user inline to verify with a passkey, TOTP code, or recovery code before automatically retrying the action.
+When a signed-in user already has an enrolled MFA factor, sensitive actions (changing a verified email address, disabling TOTP, registering or deleting a passkey, regenerating recovery codes, or revoking trusted devices) require a recent MFA verification within `auth.mfa.stepUpWindowMinutes`. Renaming a passkey label only does not require step-up. If step-up assurance has expired, REST returns HTTP `428` (`STEP_UP_REQUIRED`), prompting the user inline to verify with a passkey, TOTP code, or recovery code before automatically retrying the action.
 
 ## Profile MFA REST API (`/services/auth/mfa/*`)
 
@@ -163,10 +174,13 @@ Authenticated users query and manage TOTP, passkeys, and recovery codes through:
 - `PUT /services/auth/mfa/passkeys/{passkeyId}` — Rename an enrolled passkey (`PasskeyRenameRequest`).
 - `DELETE /services/auth/mfa/passkeys/{passkeyId}` — Remove an enrolled passkey (enforces step-up and last-factor policy).
 - `POST /services/auth/mfa/recovery-codes/regenerate` — Invalidate prior codes and generate 10 fresh recovery codes (enforces step-up).
+- `GET /services/auth/mfa/trusted-devices` — List the current user's valid trusted devices (`TrustedDeviceListResponse`: label/created/expires metadata only, plus `rememberDeviceDays`).
+- `DELETE /services/auth/mfa/trusted-devices/{deviceId}` — Revoke one trusted device (enforces step-up when MFA is enrolled).
+- `DELETE /services/auth/mfa/trusted-devices` — Revoke all of the current user's trusted devices (enforces step-up when MFA is enrolled).
 
 ## Audit logging & secret redaction
 
-Authentication and MFA security events record structured entries under `AuthenticationErrorCodes` (`1005`–`1016`, including MFA challenge success/failure, lockouts, factor enrollment/removal, recovery code consumption/regeneration, policy blocks, password resets, admin break-glass recoveries, and session version invalidations). `AuditRedactor` automatically scrubs `otpauth://` URIs, Base32 shared secrets, recovery codes, and verification query parameters before writing audit logs.
+Authentication and MFA security events record structured entries under `AuthenticationErrorCodes` (`1005`–`1018`, including MFA challenge success/failure, lockouts, factor enrollment/removal, recovery code consumption/regeneration, policy blocks, password resets, admin break-glass recoveries, session version invalidations, and trusted-device issuance/revocation — device id only, never token material). `AuditRedactor` automatically scrubs `otpauth://` URIs, Base32 shared secrets, recovery codes, and verification query parameters before writing audit logs.
 
 ### SSO and SCIM audit events
 

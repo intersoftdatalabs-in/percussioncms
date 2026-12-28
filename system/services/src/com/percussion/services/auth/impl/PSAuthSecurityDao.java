@@ -22,6 +22,7 @@ import com.percussion.services.auth.data.PSAuthToken;
 import com.percussion.services.auth.data.PSMfaPasskey;
 import com.percussion.services.auth.data.PSMfaRecoveryCode;
 import com.percussion.services.auth.data.PSMfaTotp;
+import com.percussion.services.auth.data.PSMfaTrustedDevice;
 import com.percussion.system.utils.PSBaseBean;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -69,6 +70,8 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
     queries.put("PSX_MFA_RECOVERY_CODE", "SELECT COUNT(e) FROM PSMfaRecoveryCode e");
     queries.put("PSX_AUTH_TOKEN", "SELECT COUNT(e) FROM PSAuthToken e");
     queries.put("PSX_AUTH_LOGIN_TX", "SELECT COUNT(e) FROM PSAuthLoginTx e");
+    queries.put(
+        "PSX_MFA_TRUSTED_DEVICE", "SELECT COUNT(e) FROM PSMfaTrustedDevice e");
     return Map.copyOf(queries);
   }
 
@@ -690,9 +693,23 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
               sec.setUpdatedAt(new Date());
               PSAccountSecurity merged = entityManager.merge(sec);
               entityManager.flush();
+              // #9320: a SESSION_VERSION bump revokes every trusted device in the same
+              // transaction, so password changes / admin recovery / back-channel logout
+              // invalidate remembered devices immediately.
+              revokeActiveTrustedDevices(entityManager, cleanUser);
               return merged.getSessionVersion();
             });
     return result != null ? result : 2L;
+  }
+
+  private static void revokeActiveTrustedDevices(EntityManager em, String userName) {
+    em.createQuery(
+            "UPDATE PSMfaTrustedDevice d SET d.status = :revokedStatus"
+                + " WHERE d.userName = :userName AND d.status = :activeStatus")
+        .setParameter("revokedStatus", PSMfaTrustedDevice.STATUS_REVOKED)
+        .setParameter("userName", userName)
+        .setParameter("activeStatus", PSMfaTrustedDevice.STATUS_ACTIVE)
+        .executeUpdate();
   }
 
   @Override
@@ -909,9 +926,146 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
               sec.setUpdatedAt(effectiveAt);
               PSAccountSecurity merged = entityManager.merge(sec);
               entityManager.flush();
+              // #9320: password change bumps SESSION_VERSION and revokes trusted devices.
+              revokeActiveTrustedDevices(entityManager, cleanUser);
               return merged.getSessionVersion();
             });
     return result != null ? result : 2L;
+  }
+
+  @Override
+  public PSMfaTrustedDevice saveTrustedDevice(PSMfaTrustedDevice device) {
+    Objects.requireNonNull(device, "device");
+    if (StringUtils.isBlank(device.getDeviceId())
+        || StringUtils.isBlank(device.getUserName())
+        || StringUtils.isBlank(device.getTokenHash())) {
+      throw new IllegalArgumentException("deviceId, userName and tokenHash are required");
+    }
+    requireReady();
+    return writeTransactionTemplate.execute(
+        status -> {
+          PSMfaTrustedDevice merged = entityManager.merge(device);
+          entityManager.flush();
+          return merged;
+        });
+  }
+
+  @Override
+  public Optional<PSMfaTrustedDevice> findTrustedDeviceByHash(String tokenHash) {
+    if (StringUtils.isBlank(tokenHash)) {
+      return Optional.empty();
+    }
+    requireReady();
+    List<PSMfaTrustedDevice> rows =
+        readTransactionTemplate.execute(
+            status ->
+                entityManager
+                    .createQuery(
+                        "SELECT d FROM PSMfaTrustedDevice d WHERE d.tokenHash = :tokenHash",
+                        PSMfaTrustedDevice.class)
+                    .setParameter("tokenHash", tokenHash.trim())
+                    .setMaxResults(1)
+                    .getResultList());
+    if (rows == null || rows.isEmpty()) {
+      return Optional.empty();
+    }
+    return Optional.of(rows.get(0));
+  }
+
+  @Override
+  public List<PSMfaTrustedDevice> findActiveTrustedDevicesByUser(String userName) {
+    if (StringUtils.isBlank(userName)) {
+      return List.of();
+    }
+    requireReady();
+    List<PSMfaTrustedDevice> rows =
+        readTransactionTemplate.execute(
+            status ->
+                entityManager
+                    .createQuery(
+                        "SELECT d FROM PSMfaTrustedDevice d WHERE d.userName = :userName"
+                            + " AND d.status = :status ORDER BY d.createdAt",
+                        PSMfaTrustedDevice.class)
+                    .setParameter("userName", userName.trim())
+                    .setParameter("status", PSMfaTrustedDevice.STATUS_ACTIVE)
+                    .getResultList());
+    return rows != null ? rows : List.of();
+  }
+
+  @Override
+  public int revokeTrustedDevice(String deviceId, String userName) {
+    if (StringUtils.isBlank(deviceId) || StringUtils.isBlank(userName)) {
+      return 0;
+    }
+    requireReady();
+    Integer updated =
+        writeTransactionTemplate.execute(
+            status ->
+                entityManager
+                    .createQuery(
+                        "UPDATE PSMfaTrustedDevice d SET d.status = :revokedStatus"
+                            + " WHERE d.deviceId = :deviceId AND d.userName = :userName"
+                            + " AND d.status = :activeStatus")
+                    .setParameter("revokedStatus", PSMfaTrustedDevice.STATUS_REVOKED)
+                    .setParameter("deviceId", deviceId.trim())
+                    .setParameter("userName", userName.trim())
+                    .setParameter("activeStatus", PSMfaTrustedDevice.STATUS_ACTIVE)
+                    .executeUpdate());
+    return updated != null ? updated : 0;
+  }
+
+  @Override
+  public int revokeAllTrustedDevicesByUser(String userName) {
+    if (StringUtils.isBlank(userName)) {
+      return 0;
+    }
+    requireReady();
+    Integer updated =
+        writeTransactionTemplate.execute(
+            status ->
+                entityManager
+                    .createQuery(
+                        "UPDATE PSMfaTrustedDevice d SET d.status = :revokedStatus"
+                            + " WHERE d.userName = :userName AND d.status = :activeStatus")
+                    .setParameter("revokedStatus", PSMfaTrustedDevice.STATUS_REVOKED)
+                    .setParameter("userName", userName.trim())
+                    .setParameter("activeStatus", PSMfaTrustedDevice.STATUS_ACTIVE)
+                    .executeUpdate());
+    return updated != null ? updated : 0;
+  }
+
+  @Override
+  public int touchTrustedDevice(String deviceId, Date usedAt) {
+    if (StringUtils.isBlank(deviceId) || usedAt == null) {
+      return 0;
+    }
+    requireReady();
+    Integer updated =
+        writeTransactionTemplate.execute(
+            status ->
+                entityManager
+                    .createQuery(
+                        "UPDATE PSMfaTrustedDevice d SET d.lastUsedAt = :usedAt"
+                            + " WHERE d.deviceId = :deviceId AND d.status = :activeStatus")
+                    .setParameter("usedAt", usedAt)
+                    .setParameter("deviceId", deviceId.trim())
+                    .setParameter("activeStatus", PSMfaTrustedDevice.STATUS_ACTIVE)
+                    .executeUpdate());
+    return updated != null ? updated : 0;
+  }
+
+  @Override
+  public int purgeExpiredTrustedDevices(Instant cutoff) {
+    Objects.requireNonNull(cutoff, "cutoff");
+    requireReady();
+    Integer deleted =
+        writeTransactionTemplate.execute(
+            status ->
+                entityManager
+                    .createQuery("DELETE FROM PSMfaTrustedDevice d WHERE d.expiresAt < :cutoff")
+                    .setParameter("cutoff", Date.from(cutoff))
+                    .executeUpdate());
+    return deleted != null ? deleted : 0;
   }
 
   @Override

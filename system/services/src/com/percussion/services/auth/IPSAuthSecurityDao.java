@@ -21,6 +21,7 @@ import com.percussion.services.auth.data.PSAuthToken;
 import com.percussion.services.auth.data.PSMfaPasskey;
 import com.percussion.services.auth.data.PSMfaRecoveryCode;
 import com.percussion.services.auth.data.PSMfaTotp;
+import com.percussion.services.auth.data.PSMfaTrustedDevice;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
@@ -121,6 +122,20 @@ public interface IPSAuthSecurityDao {
   int revokeAllPasskeysByUser(String userName);
 
   long recordPasswordChangeAndBumpSessionVersion(String userName, Date changedAt);
+
+  PSMfaTrustedDevice saveTrustedDevice(PSMfaTrustedDevice device);
+
+  Optional<PSMfaTrustedDevice> findTrustedDeviceByHash(String tokenHash);
+
+  List<PSMfaTrustedDevice> findActiveTrustedDevicesByUser(String userName);
+
+  int revokeTrustedDevice(String deviceId, String userName);
+
+  int revokeAllTrustedDevicesByUser(String userName);
+
+  int touchTrustedDevice(String deviceId, Date usedAt);
+
+  int purgeExpiredTrustedDevices(Instant cutoff);
 
   Map<String, Boolean> checkSchemaTablesPresent();
 }

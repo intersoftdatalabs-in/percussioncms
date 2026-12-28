@@ -141,7 +141,10 @@ describe("MfaChallengePage", () => {
     expect(init.credentials).toBe("same-origin");
     expect(init.headers["X-Perc-Auth-Csrf"]).toBe("auth-csrf-123");
     expect(init.headers.OWASP_CSRFTOKEN).toBe("owasp-456");
-    expect(JSON.parse(init.body)).toEqual({ code: "123456" });
+    expect(JSON.parse(init.body)).toEqual({
+      code: "123456",
+      rememberDevice: false,
+    });
 
     pending.resolve(
       jsonResponse(200, {
@@ -160,6 +163,65 @@ describe("MfaChallengePage", () => {
     expect(navigateSpy).toHaveBeenCalledTimes(1);
     expect(submit.disabled).toBe(false);
     expect(input.disabled).toBe(false);
+  });
+
+  it("shows the trust-device checkbox only when rememberDeviceDays > 0 and sends rememberDevice (#9320)", async () => {
+    // Disabled (0 / absent): no checkbox rendered at all.
+    const { unmount } = render(
+      <MfaChallengePage
+        bootstrap={makeBootstrap({
+          mfaState: makeMfaState({ rememberDeviceDays: 0 }),
+        })}
+        supportsWebAuthn={false}
+      />,
+    );
+    expect(screen.queryByTestId("perc-auth-mfa-trust-device")).toBeNull();
+    unmount();
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse(200, {
+        authenticated: true,
+        redirectUrl: "/Rhythmyx/cm/app/spa.jsp",
+        recoveryCodesRemaining: 9,
+        message: "Verified",
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const navigateSpy = vi.fn();
+
+    render(
+      <MfaChallengePage
+        bootstrap={makeBootstrap({
+          mfaState: makeMfaState({ rememberDeviceDays: 30 }),
+        })}
+        onNavigate={navigateSpy}
+        supportsWebAuthn={false}
+      />,
+    );
+
+    const checkbox = screen.getByTestId(
+      "perc-auth-mfa-trust-device",
+    ) as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+    expect(screen.getByTestId("perc-auth-mfa-challenge-page").textContent).toContain(
+      "Trust this device for 30 days",
+    );
+
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(true);
+    fireEvent.change(screen.getByTestId("perc-auth-mfa-code-input"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByTestId("perc-auth-mfa-submit"));
+
+    await waitFor(() => {
+      expect(navigateSpy).toHaveBeenCalled();
+    });
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(init.body)).toEqual({
+      code: "123456",
+      rememberDevice: true,
+    });
   });
 
   it("falls back to the default app URL for unsafe success redirects", async () => {
@@ -339,7 +401,10 @@ describe("MfaChallengePage", () => {
     });
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("/Rhythmyx/auth/challenge/recovery-code");
-    expect(JSON.parse(init.body)).toEqual({ code: "ABCD1-EFGH2" });
+    expect(JSON.parse(init.body)).toEqual({
+      code: "ABCD1-EFGH2",
+      rememberDevice: false,
+    });
   });
 
   it("defaults to recovery-code entry when TOTP is unavailable and recovery codes exist", async () => {
@@ -614,6 +679,7 @@ describe("MfaChallengePage", () => {
     expect(JSON.parse(verifyInit.body)).toEqual({
       challengeTxId: "pk-tx-1",
       credentialJson: JSON.stringify(fakeAssertion),
+      rememberDevice: false,
     });
     expect(passkeyBtn.disabled).toBe(true);
     expect(passkeyBtn.textContent).toBe("Waiting for passkey…");

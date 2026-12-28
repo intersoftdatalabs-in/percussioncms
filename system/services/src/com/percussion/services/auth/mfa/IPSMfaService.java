@@ -18,6 +18,7 @@ package com.percussion.services.auth.mfa;
 import jakarta.servlet.http.HttpSession;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 /** Coordinates MFA challenge/enrollment transactions, TOTP, recovery codes, lockouts, and step-up. */
 public interface IPSMfaService {
@@ -136,4 +137,46 @@ public interface IPSMfaService {
 
   void deleteProfilePasskey(
       String userName, String passkeyId, Collection<String> roles, HttpSession session);
+
+  /** Configured trusted-device lifetime in days ({@code auth.mfa.rememberDeviceDays}); 0 = disabled. */
+  int getRememberDeviceDays();
+
+  /**
+   * Issues a trusted-device token after a successful MFA challenge (#9320). Returns empty when
+   * remembered devices are disabled. The raw token is returned once for the HttpOnly cookie and
+   * must never be logged or persisted (only its SHA-256 hash is stored).
+   */
+  Optional<PSTrustedDeviceIssued> issueTrustedDevice(String userName, String label);
+
+  /**
+   * As {@link #issueTrustedDevice(String, String)} but stamps the device with the explicitly
+   * supplied account {@code SESSION_VERSION} (the version of the just-finalized browser
+   * session) instead of looking the current version up at issuance time. A back-channel logout
+   * racing issuance bumps the account version, so a device stamped with the pre-race version
+   * correctly fails validation instead of surviving the logout (#9320 Codex P1).
+   */
+  Optional<PSTrustedDeviceIssued> issueTrustedDevice(
+      String userName, String label, long expectedSessionVersion);
+
+  /**
+   * Validates a presented trusted-device cookie token for {@code userName} (#9320): hash lookup,
+   * owning user, expiry, active status, and the account SESSION_VERSION bound at issuance.
+   */
+  boolean isTrustedDeviceValid(String userName, String rawToken);
+
+  /**
+   * As {@link #isTrustedDeviceValid} but returns the trusted device's stamped account
+   * {@code SESSION_VERSION} on success (or {@code -1} when invalid), so login finalization can
+   * reject completion if a revocation bump lands between validation and session creation.
+   */
+  long validateTrustedDevice(String userName, String rawToken);
+
+  /** Lists the signed-in user's currently valid trusted devices (newest trust last). */
+  List<PSTrustedDeviceSummary> listProfileTrustedDevices(String userName);
+
+  /** Revokes one trusted device for the signed-in user; requires recent step-up when enrolled. */
+  boolean revokeProfileTrustedDevice(String userName, String deviceId, HttpSession session);
+
+  /** Revokes every trusted device for the signed-in user; requires recent step-up when enrolled. */
+  int revokeAllProfileTrustedDevices(String userName, HttpSession session);
 }

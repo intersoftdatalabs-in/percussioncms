@@ -21,6 +21,7 @@ import com.percussion.services.auth.IPSAuthSecurityDao;
 import com.percussion.services.auth.data.PSAccountSecurity;
 import com.percussion.services.auth.data.PSAuthLoginTx;
 import com.percussion.services.auth.data.PSMfaPasskey;
+import com.percussion.services.auth.data.PSMfaTrustedDevice;
 import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.mfa.IPSPasskeyService;
 import com.percussion.services.auth.mfa.IPSRecoveryCodeService;
@@ -34,6 +35,8 @@ import com.percussion.services.auth.mfa.PSPasskeyRegisterOutcome;
 import com.percussion.services.auth.mfa.PSPasskeySummary;
 import com.percussion.services.auth.mfa.PSProfileMfaStatus;
 import com.percussion.services.auth.mfa.PSStepUpRequiredException;
+import com.percussion.services.auth.mfa.PSTrustedDeviceIssued;
+import com.percussion.services.auth.mfa.PSTrustedDeviceSummary;
 import com.percussion.services.auth.mfa.PSTotpConfirmOutcome;
 import com.percussion.services.auth.mfa.PSTotpEnrollmentStart;
 import com.percussion.services.auth.policy.IPSAuthPolicyService;
@@ -41,6 +44,9 @@ import com.percussion.services.auth.ratelimit.IPSAuthRateLimiter;
 import com.percussion.services.auth.ratelimit.PSAuthRateLimitException;
 import com.percussion.system.utils.PSBaseBean;
 import jakarta.servlet.http.HttpSession;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -70,6 +76,13 @@ public class PSMfaService implements IPSMfaService {
   public static final String PROP_MAX_FAILED_ATTEMPTS = "auth.mfa.maxFailedAttempts";
   public static final String PROP_LOCKOUT_MINUTES = "auth.mfa.lockoutMinutes";
   public static final String PROP_STEP_UP_MINUTES = "auth.mfa.stepUpWindowMinutes";
+  public static final String PROP_REMEMBER_DEVICE_DAYS = "auth.mfa.rememberDeviceDays";
+
+  /** Hard upper bound for {@code auth.mfa.rememberDeviceDays} (#9320). */
+  public static final int MAX_REMEMBER_DEVICE_DAYS = 90;
+
+  private static final int TRUSTED_TOKEN_BYTES = 32;
+  private static final int TRUSTED_LABEL_MAX = 128;
   public static final String PROP_RATE_VERIFY_IP = "auth.rateLimit.mfaVerifyPerIpPerMinute";
   public static final String PROP_RATE_VERIFY_USER = "auth.rateLimit.mfaVerifyPerUserPerMinute";
 
@@ -752,6 +765,179 @@ public class PSMfaService implements IPSMfaService {
     requirePasskeyService().deletePasskey(cleanUser, passkeyId);
     refreshAccountEnrollmentState(cleanUser);
     PSSystemAuditLogger.mfaFactorRemoved(null, cleanUser, "PASSKEY");
+  }
+
+  @Override
+  public int getRememberDeviceDays() {
+    Properties props = safeProps(serverPropsSupplier.get());
+    String raw = StringUtils.trimToNull(props.getProperty(PROP_REMEMBER_DEVICE_DAYS));
+    if (raw == null) {
+      return 0;
+    }
+    try {
+      long parsed = Long.parseLong(raw);
+      if (parsed <= 0) {
+        return 0;
+      }
+      return (int) Math.min(parsed, MAX_REMEMBER_DEVICE_DAYS);
+    } catch (NumberFormatException ex) {
+      return 0;
+    }
+  }
+
+  @Override
+  public Optional<PSTrustedDeviceIssued> issueTrustedDevice(String userName, String label) {
+    String cleanUser = requireUserName(userName);
+    return issueTrustedDevice(
+        cleanUser, label, Math.max(1L, authSecurityDao.findSessionVersion(cleanUser)));
+  }
+
+  @Override
+  public Optional<PSTrustedDeviceIssued> issueTrustedDevice(
+      String userName, String label, long expectedSessionVersion) {
+    int days = getRememberDeviceDays();
+    if (days <= 0) {
+      return Optional.empty();
+    }
+    String cleanUser = requireUserName(userName);
+    Instant now = clock.instant();
+    Instant expiresAt = now.plus(Duration.ofDays(days));
+    String rawToken = generateOpaqueToken();
+    PSMfaTrustedDevice device = new PSMfaTrustedDevice();
+    device.setDeviceId(generateOpaqueToken());
+    device.setUserName(cleanUser);
+    device.setTokenHash(sha256Hex(rawToken));
+    device.setLabel(sanitizeTrustedDeviceLabel(label));
+    device.setStatus(PSMfaTrustedDevice.STATUS_ACTIVE);
+    device.setSessionVersion(Math.max(1L, expectedSessionVersion));
+    device.setCreatedAt(Date.from(now));
+    device.setExpiresAt(Date.from(expiresAt));
+    authSecurityDao.saveTrustedDevice(device);
+    PSSystemAuditLogger.mfaTrustedDeviceIssued(null, cleanUser, device.getDeviceId());
+    long maxAgeSeconds = Math.max(0L, Duration.between(now, expiresAt).toSeconds());
+    return Optional.of(
+        new PSTrustedDeviceIssued(
+            device.getDeviceId(), rawToken, expiresAt, (int) Math.min(maxAgeSeconds, Integer.MAX_VALUE)));
+  }
+
+  @Override
+  public boolean isTrustedDeviceValid(String userName, String rawToken) {
+    return validateTrustedDevice(userName, rawToken) > 0;
+  }
+
+  @Override
+  public long validateTrustedDevice(String userName, String rawToken) {
+    if (StringUtils.isBlank(userName) || StringUtils.isBlank(rawToken)) {
+      return -1L;
+    }
+    if (getRememberDeviceDays() <= 0) {
+      return -1L;
+    }
+    String cleanUser = userName.trim();
+    Optional<PSMfaTrustedDevice> found =
+        authSecurityDao.findTrustedDeviceByHash(sha256Hex(rawToken.trim()));
+    if (found.isEmpty()) {
+      return -1L;
+    }
+    PSMfaTrustedDevice device = found.get();
+    if (!PSMfaTrustedDevice.STATUS_ACTIVE.equals(device.getStatus())) {
+      return -1L;
+    }
+    if (!cleanUser.equalsIgnoreCase(StringUtils.trimToEmpty(device.getUserName()))) {
+      return -1L;
+    }
+    Instant now = clock.instant();
+    if (device.getExpiresAt() == null || !device.getExpiresAt().toInstant().isAfter(now)) {
+      return -1L;
+    }
+    // Bound to the account SESSION_VERSION at issuance: any bump (password change,
+    // admin recovery/reset, back-channel logout, SCIM deactivation) invalidates the
+    // device even before the status flip lands — fail closed.
+    long currentVersion = authSecurityDao.findSessionVersion(cleanUser);
+    if (device.getSessionVersion() != currentVersion) {
+      return -1L;
+    }
+    // The touch doubles as the commit-point recheck: if a profile revocation landed
+    // between lookup and now, no ACTIVE row remains to update and validation must
+    // fail closed instead of authorizing the bypass (#9320 Codex round-3 P2).
+    if (authSecurityDao.touchTrustedDevice(device.getDeviceId(), Date.from(now)) != 1) {
+      return -1L;
+    }
+    return device.getSessionVersion();
+  }
+
+  @Override
+  public List<PSTrustedDeviceSummary> listProfileTrustedDevices(String userName) {
+    String cleanUser = requireUserName(userName);
+    long currentVersion = authSecurityDao.findSessionVersion(cleanUser);
+    Instant now = clock.instant();
+    return authSecurityDao.findActiveTrustedDevicesByUser(cleanUser).stream()
+        .filter(d -> PSMfaTrustedDevice.STATUS_ACTIVE.equals(d.getStatus()))
+        .filter(d -> d.getExpiresAt() != null && d.getExpiresAt().toInstant().isAfter(now))
+        .filter(d -> d.getSessionVersion() == currentVersion)
+        .map(
+            d ->
+                new PSTrustedDeviceSummary(
+                    d.getDeviceId(),
+                    StringUtils.defaultIfBlank(d.getLabel(), "Browser"),
+                    d.getCreatedAt() != null ? d.getCreatedAt().toInstant() : null,
+                    d.getExpiresAt() != null ? d.getExpiresAt().toInstant() : null,
+                    d.getLastUsedAt() != null ? d.getLastUsedAt().toInstant() : null))
+        .toList();
+  }
+
+  @Override
+  public boolean revokeProfileTrustedDevice(String userName, String deviceId, HttpSession session) {
+    String cleanUser = requireUserName(userName);
+    requireStepUpIfEnrolled(cleanUser, session);
+    if (StringUtils.isBlank(deviceId)) {
+      return false;
+    }
+    boolean revoked = authSecurityDao.revokeTrustedDevice(deviceId.trim(), cleanUser) == 1;
+    if (revoked) {
+      PSSystemAuditLogger.mfaTrustedDeviceRevoked(null, cleanUser, deviceId.trim());
+    }
+    return revoked;
+  }
+
+  @Override
+  public int revokeAllProfileTrustedDevices(String userName, HttpSession session) {
+    String cleanUser = requireUserName(userName);
+    requireStepUpIfEnrolled(cleanUser, session);
+    int revoked = authSecurityDao.revokeAllTrustedDevicesByUser(cleanUser);
+    if (revoked > 0) {
+      PSSystemAuditLogger.mfaTrustedDeviceRevoked(null, cleanUser, "ALL");
+    }
+    return revoked;
+  }
+
+  private String generateOpaqueToken() {
+    byte[] raw = new byte[TRUSTED_TOKEN_BYTES];
+    secureRandom.nextBytes(raw);
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+  }
+
+  private static String sha256Hex(String rawToken) {
+    try {
+      MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      byte[] hash = digest.digest(rawToken.getBytes(StandardCharsets.UTF_8));
+      return java.util.HexFormat.of().formatHex(hash);
+    } catch (NoSuchAlgorithmException ex) {
+      // SHA-256 is guaranteed by the JCA specification.
+      throw new IllegalStateException("SHA-256 digest unavailable", ex);
+    }
+  }
+
+  private static String sanitizeTrustedDeviceLabel(String label) {
+    if (StringUtils.isBlank(label)) {
+      return "Browser";
+    }
+    String cleaned =
+        label.replaceAll("[\\p{Cntrl}<>\"']", " ").replaceAll("\\s+", " ").trim();
+    if (cleaned.length() > TRUSTED_LABEL_MAX) {
+      cleaned = cleaned.substring(0, TRUSTED_LABEL_MAX).trim();
+    }
+    return cleaned.isEmpty() ? "Browser" : cleaned;
   }
 
   private List<String> issueInitialRecoveryCodesIfNeeded(String cleanUser) {

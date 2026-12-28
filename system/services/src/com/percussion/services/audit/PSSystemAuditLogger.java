@@ -212,6 +212,32 @@ public final class PSSystemAuditLogger {
         clientIp(request));
   }
 
+  /** #9320: a trusted device was issued after a successful MFA challenge. Never logs the token. */
+  public static void mfaTrustedDeviceIssued(
+      HttpServletRequest request, String username, String deviceId) {
+    String actor = nullToEmpty(username);
+    log(
+        AuthenticationErrorCodes.MFA_TRUSTED_DEVICE_ISSUED,
+        context(request, actor),
+        AuditOutcome.SUCCESS,
+        actor,
+        nullToEmpty(deviceId),
+        clientIp(request));
+  }
+
+  /** #9320: trusted device(s) revoked (self-service, password change, or admin recovery). */
+  public static void mfaTrustedDeviceRevoked(
+      HttpServletRequest request, String username, String deviceId) {
+    String actor = nullToEmpty(username);
+    log(
+        AuthenticationErrorCodes.MFA_TRUSTED_DEVICE_REVOKED,
+        context(request, actor),
+        AuditOutcome.SUCCESS,
+        actor,
+        nullToEmpty(deviceId),
+        clientIp(request));
+  }
+
   public static void mfaPolicyBlocked(
       HttpServletRequest request, String username, String channel) {
     String actor = nullToEmpty(username);

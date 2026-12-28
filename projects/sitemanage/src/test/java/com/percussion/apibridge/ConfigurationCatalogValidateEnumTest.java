@@ -103,6 +103,15 @@ class ConfigurationCatalogValidateEnumTest {
   }
 
   @Test
+  void authMfaRememberDeviceDaysBoundedZeroToNinety() {
+    assertValid("auth.mfa.rememberDeviceDays", "0");
+    assertValid("auth.mfa.rememberDeviceDays", "30");
+    assertValid("auth.mfa.rememberDeviceDays", "90");
+    assertInvalid("auth.mfa.rememberDeviceDays", "91", "must be 0 (disabled) to 90 days");
+    assertInvalid("auth.mfa.rememberDeviceDays", "-1", "must be 0 (disabled) to 90 days");
+  }
+
+  @Test
   void webauthnUserVerificationAcceptsRequiredPreferredDiscouraged() {
     assertValid("auth.webauthn.userVerification", "required");
     assertValid("auth.webauthn.userVerification", "PREFERRED");

@@ -23,7 +23,10 @@ import {
   getMyMfaStatus,
   isStepUpRequiredError,
   listMyPasskeys,
+  listMyTrustedDevices,
   regenerateMyRecoveryCodes,
+  revokeAllMyTrustedDevices,
+  revokeMyTrustedDevice,
   renameMyPasskey,
   startMyPasskeyRegistration,
   startMyPasskeyStepUp,
@@ -308,5 +311,47 @@ describe("authMfaApi", () => {
     expect(list.passkeys[2].lastUsedAt).toBe("2026-11-21T00:00:00.250Z");
     expect(list.passkeys[3].createdAt).toBeNull();
     expect(list.passkeys[3].lastUsedAt).toBeNull();
+  });
+
+  it("unwraps trusted-device list and calls revoke endpoints (#9320)", async () => {
+    vi.mocked(get).mockResolvedValueOnce({
+      TrustedDeviceListResponse: {
+        trustedDevices: [
+          {
+            deviceId: "td-1",
+            label: "MacBook Browser",
+            createdAt: "2026-11-19T00:00:00Z",
+            expiresAt: "2026-12-19T00:00:00Z",
+            lastUsedAt: null,
+          },
+          { deviceId: "", label: "missing id is dropped" },
+        ],
+        rememberDeviceDays: 30,
+      },
+    });
+
+    const listed = await listMyTrustedDevices();
+    expect(vi.mocked(get).mock.calls[0][0]).toContain("/auth/mfa/trusted-devices");
+    expect(listed.rememberDeviceDays).toBe(30);
+    expect(listed.trustedDevices).toHaveLength(1);
+    expect(listed.trustedDevices[0].deviceId).toBe("td-1");
+    expect(listed.trustedDevices[0].createdAt).toBe("2026-11-19T00:00:00Z");
+    expect(listed.trustedDevices[0].lastUsedAt).toBeNull();
+
+    vi.mocked(del).mockResolvedValueOnce({
+      MfaActionResult: { success: true, message: "Trusted device revoked." },
+    });
+    const revoked = await revokeMyTrustedDevice("td-1");
+    expect(vi.mocked(del).mock.calls[0][0]).toContain(
+      "/auth/mfa/trusted-devices/td-1",
+    );
+    expect(revoked.success).toBe(true);
+
+    vi.mocked(del).mockResolvedValueOnce({
+      MfaActionResult: { success: true, message: "All trusted devices revoked." },
+    });
+    const revokedAll = await revokeAllMyTrustedDevices();
+    expect(vi.mocked(del).mock.calls[1][0]).toContain("/auth/mfa/trusted-devices");
+    expect(revokedAll.message).toContain("All trusted devices revoked.");
   });
 });

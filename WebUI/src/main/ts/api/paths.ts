@@ -1199,6 +1199,13 @@ export const PATHS = {
   get AUTH_MFA_STEP_UP_PASSKEY_VERIFY() {
     return `${SERVICES_ROOT}/auth/mfa/step-up/passkey/verify`;
   },
+  /** Trusted (remembered) devices (#9320). */
+  get AUTH_MFA_TRUSTED_DEVICES() {
+    return `${SERVICES_ROOT}/auth/mfa/trusted-devices`;
+  },
+  authMfaTrustedDevice(deviceId: string) {
+    return `${SERVICES_ROOT}/auth/mfa/trusted-devices/${encodeURIComponent(deviceId)}`;
+  },
   /** Administrator break-glass MFA recovery endpoint (Milestone 5). */
   get AUTH_ADMIN_RECOVERY() {
     return `${SERVICES_ROOT}/auth/admin/recovery`;

@@ -43,4 +43,10 @@ public interface IAuthMfaAdaptor {
   PasskeyOptionsResponse startPasskeyStepUp();
 
   MfaStepUpResponse verifyPasskeyStepUp(PasskeyStepUpVerifyRequest request);
+
+  TrustedDeviceListResponse listTrustedDevices();
+
+  MfaActionResult revokeTrustedDevice(String deviceId);
+
+  MfaActionResult revokeAllTrustedDevices();
 }

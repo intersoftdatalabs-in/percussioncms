@@ -279,6 +279,40 @@ public class AuthMfaResource {
         });
   }
 
+  @GET
+  @Path("/trusted-devices")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(summary = "List active trusted (remembered) devices for the signed-in user (#9320)")
+  public TrustedDeviceListResponse listTrustedDevices() {
+    return executeMapped(() -> requireAdaptor().listTrustedDevices());
+  }
+
+  @DELETE
+  @Path("/trusted-devices/{deviceId}")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Revoke one trusted device (enforces step-up when MFA is enrolled)",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "Trusted device revoked"),
+        @ApiResponse(responseCode = "428", description = "Step-up MFA required")
+      })
+  public MfaActionResult revokeTrustedDevice(@PathParam("deviceId") String deviceId) {
+    return executeMapped(() -> requireAdaptor().revokeTrustedDevice(deviceId));
+  }
+
+  @DELETE
+  @Path("/trusted-devices")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Revoke all trusted devices (enforces step-up when MFA is enrolled)",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "All trusted devices revoked"),
+        @ApiResponse(responseCode = "428", description = "Step-up MFA required")
+      })
+  public MfaActionResult revokeAllTrustedDevices() {
+    return executeMapped(() -> requireAdaptor().revokeAllTrustedDevices());
+  }
+
   private <T> T executeMapped(Supplier<T> call) {
     try {
       return call.get();

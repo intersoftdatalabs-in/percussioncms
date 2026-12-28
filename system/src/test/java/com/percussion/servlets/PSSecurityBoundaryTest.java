@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -38,6 +39,7 @@ import com.percussion.services.auth.mfa.PSMfaTxStatus;
 import com.percussion.services.auth.policy.IPSAuthPolicyService;
 import com.percussion.services.auth.policy.PSLoginPolicyDecision;
 import com.percussion.services.security.PSJaasUtils;
+import com.percussion.services.security.PSServletRequestWrapper;
 import com.percussion.system.utils.IPSHtmlParameters;
 import com.percussion.utils.request.PSRequestInfoBase;
 import com.percussion.utils.server.IPSCgiVariables;
@@ -528,6 +530,60 @@ class PSSecurityBoundaryTest {
 
     assertTrue(PSSecurityFilter.isAuthenticated(directReq));
     verify(directChain).doFilter(any(), any());
+  }
+
+  @Test
+  void trustedDeviceCookieSkipsChallengeButNeverEnrollment() {
+    Subject alice = subjectFor("alice", "Admin");
+    IPSAuthPolicyService policy = mock(IPSAuthPolicyService.class);
+    when(policy.evaluateInteractiveLogin(anyString(), anyCollection(), eq(false)))
+        .thenReturn(PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE);
+    PSSecurityFilter.authPolicyServiceOverride = policy;
+
+    IPSMfaService mfa = mock(IPSMfaService.class);
+    when(mfa.validateTrustedDevice("alice", "raw-token")).thenReturn(3L);
+    PSSecurityFilter.mfaServiceOverride = mfa;
+
+    MockHttpServletRequest req = new MockHttpServletRequest("GET", "/cm/app/home");
+    req.setCookies(new Cookie(PSSecurityFilter.TRUSTED_DEVICE_COOKIE_NAME, "raw-token"));
+    PSServletRequestWrapper wrapped = new PSServletRequestWrapper(req, alice);
+
+    // Valid trusted device: challenge skipped after first-factor proof (#9320).
+    assertEquals(
+        PSLoginPolicyDecision.ALLOW_DIRECT_SESSION,
+        PSSecurityFilter.evaluateInteractivePolicy(wrapped, "alice", false));
+    // The validated SESSION_VERSION is carried on the request so finalization can
+    // reject completion if a revocation bump lands in between (Codex round-2 P1).
+    assertEquals(
+        3L,
+        ((Number) req.getAttribute(PSSecurityFilter.ATTR_TRUSTED_DEVICE_SESSION_VERSION))
+            .longValue());
+
+    // Wrong-user / unknown token: challenge stays (fail closed).
+    assertEquals(
+        PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE,
+        PSSecurityFilter.evaluateInteractivePolicy(wrapped, "bob", false));
+
+    // Enrollment is never bypassed by a trusted device.
+    when(policy.evaluateInteractiveLogin(eq("alice"), anyCollection(), eq(false)))
+        .thenReturn(PSLoginPolicyDecision.REQUIRE_MFA_ENROLLMENT);
+    assertEquals(
+        PSLoginPolicyDecision.REQUIRE_MFA_ENROLLMENT,
+        PSSecurityFilter.evaluateInteractivePolicy(wrapped, "alice", false));
+  }
+
+  @Test
+  void finalizeRejectsTrustedDeviceLoginWhenSessionVersionBumpedDuringSignIn() {
+    // Trusted validation stamped version 3, but a revocation bumped the account to
+    // 4 before finalization: completion must fail closed (#9320 Codex round-2 P1).
+    PSSecurityFilter.sessionVersionResolver = user -> 4L;
+    Subject alice = subjectFor("alice", "Admin");
+    MockHttpServletRequest req = new MockHttpServletRequest("GET", "/cm/app/home");
+    req.setAttribute(PSSecurityFilter.ATTR_TRUSTED_DEVICE_SESSION_VERSION, 3L);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    assertThrows(
+        LoginException.class,
+        () -> PSSecurityFilter.finalizeAuthenticatedSession(req, res, alice, null));
   }
 
   @Test

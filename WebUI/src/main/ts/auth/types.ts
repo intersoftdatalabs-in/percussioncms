@@ -29,6 +29,8 @@ export interface MfaBootstrapState {
   totpAvailable: boolean;
   passkeyAvailable: boolean;
   recoveryCodeAvailable: boolean;
+  /** Days a trusted device may skip MFA (#9320); 0/absent = disabled, no checkbox. */
+  rememberDeviceDays?: number;
 }
 
 export interface AuthBootstrap {

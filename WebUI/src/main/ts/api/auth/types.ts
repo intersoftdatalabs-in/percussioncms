@@ -162,6 +162,20 @@ export interface PasskeyRegisterFinishResponse {
   message: string;
 }
 
+/** One trusted (remembered) device (#9320). Metadata only — never token material. */
+export interface TrustedDeviceSummary {
+  deviceId: string;
+  label: string;
+  createdAt: string | null;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+}
+
+export interface TrustedDeviceListResponse {
+  trustedDevices: TrustedDeviceSummary[];
+  rememberDeviceDays: number;
+}
+
 export interface AdminRecoveryRequest {
   targetUserName: string;
   verificationNote: string;

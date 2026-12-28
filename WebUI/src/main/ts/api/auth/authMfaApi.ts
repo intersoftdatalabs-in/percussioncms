@@ -27,6 +27,8 @@ import type {
   RecoveryCodesRegenerateResponse,
   TotpEnrollConfirmResponse,
   TotpEnrollStartResponse,
+  TrustedDeviceListResponse,
+  TrustedDeviceSummary,
 } from "./types";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -366,6 +368,58 @@ export async function deleteMyPasskey(passkeyId: string): Promise<MfaActionResul
 export async function startMyPasskeyStepUp(): Promise<PasskeyOptionsResponse> {
   const payload = await post<unknown>(PATHS.AUTH_MFA_STEP_UP_PASSKEY_START);
   return unwrapPasskeyOptionsResponse(payload);
+}
+
+function normalizeTrustedDeviceSummary(raw: unknown): TrustedDeviceSummary | null {
+  const rec = asRecord(raw);
+  if (!rec) {
+    return null;
+  }
+  return {
+    deviceId: asString(rec.deviceId),
+    label: asString(rec.label, "Browser"),
+    createdAt: asInstantString(rec.createdAt),
+    expiresAt: asInstantString(rec.expiresAt),
+    lastUsedAt: asInstantString(rec.lastUsedAt),
+  };
+}
+
+export function unwrapTrustedDeviceListResponse(
+  payload: unknown,
+): TrustedDeviceListResponse {
+  const body = unwrapRoot(
+    payload,
+    "TrustedDeviceListResponse",
+    "trustedDeviceListResponse",
+  );
+  const rawList = body.trustedDevices;
+  const items = Array.isArray(rawList) ? rawList : rawList ? [rawList] : [];
+  return {
+    trustedDevices: items
+      .map(normalizeTrustedDeviceSummary)
+      .filter(
+        (item): item is TrustedDeviceSummary =>
+          item !== null && item.deviceId.length > 0,
+      ),
+    rememberDeviceDays: asNumber(body.rememberDeviceDays),
+  };
+}
+
+export async function listMyTrustedDevices(): Promise<TrustedDeviceListResponse> {
+  const payload = await get<unknown>(PATHS.AUTH_MFA_TRUSTED_DEVICES);
+  return unwrapTrustedDeviceListResponse(payload);
+}
+
+export async function revokeMyTrustedDevice(
+  deviceId: string,
+): Promise<MfaActionResult> {
+  const payload = await del<unknown>(PATHS.authMfaTrustedDevice(deviceId));
+  return unwrapMfaActionResult(payload);
+}
+
+export async function revokeAllMyTrustedDevices(): Promise<MfaActionResult> {
+  const payload = await del<unknown>(PATHS.AUTH_MFA_TRUSTED_DEVICES);
+  return unwrapMfaActionResult(payload);
 }
 
 export async function verifyMyPasskeyStepUp(

@@ -33,6 +33,8 @@ import com.percussion.rest.auth.TotpEnrollConfirmRequest;
 import com.percussion.rest.auth.TotpEnrollConfirmResponse;
 import com.percussion.rest.auth.TotpEnrollStartRequest;
 import com.percussion.rest.auth.TotpEnrollStartResponse;
+import com.percussion.rest.auth.TrustedDeviceListResponse;
+import com.percussion.rest.auth.TrustedDeviceSummary;
 import com.percussion.server.PSRequest;
 import com.percussion.server.PSServer;
 import com.percussion.services.auth.mfa.IPSMfaService;
@@ -42,6 +44,7 @@ import com.percussion.services.auth.mfa.PSPasskeySummary;
 import com.percussion.services.auth.mfa.PSProfileMfaStatus;
 import com.percussion.services.auth.mfa.PSTotpConfirmOutcome;
 import com.percussion.services.auth.mfa.PSTotpEnrollmentStart;
+import com.percussion.services.auth.mfa.PSTrustedDeviceSummary;
 import com.percussion.servlets.PSSecurityFilter;
 import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.system.utils.PSSiteManageBean;
@@ -278,6 +281,51 @@ public class AuthMfaAdaptor implements IAuthMfaAdaptor {
             clientIpSupplier.get(),
             requireSession());
     return new MfaStepUpResponse(true, expiresAt, "Multi-factor verification confirmed.");
+  }
+
+  @Override
+  public TrustedDeviceListResponse listTrustedDevices() {
+    PSCurrentUser current = loadCurrentUser();
+    List<TrustedDeviceSummary> items =
+        mfaService.listProfileTrustedDevices(current.getName()).stream()
+            .map(AuthMfaAdaptor::toTrustedDeviceSummaryDto)
+            .toList();
+    return new TrustedDeviceListResponse(items, mfaService.getRememberDeviceDays());
+  }
+
+  @Override
+  public MfaActionResult revokeTrustedDevice(String deviceId) {
+    if (StringUtils.isBlank(deviceId)) {
+      throw new IllegalArgumentException("Trusted device id is required");
+    }
+    PSCurrentUser current = loadCurrentUser();
+    boolean revoked =
+        mfaService.revokeProfileTrustedDevice(
+            current.getName(), deviceId, sessionSupplier.get());
+    if (!revoked) {
+      throw new IllegalArgumentException("Trusted device not found for the current user.");
+    }
+    return new MfaActionResult(true, "Trusted device revoked.");
+  }
+
+  @Override
+  public MfaActionResult revokeAllTrustedDevices() {
+    PSCurrentUser current = loadCurrentUser();
+    mfaService.revokeAllProfileTrustedDevices(current.getName(), sessionSupplier.get());
+    return new MfaActionResult(true, "All trusted devices revoked.");
+  }
+
+  private static TrustedDeviceSummary toTrustedDeviceSummaryDto(PSTrustedDeviceSummary src) {
+    if (src == null) {
+      return null;
+    }
+    return new TrustedDeviceSummary(
+        src.deviceId(),
+        src.label(),
+        // ISO-8601 strings: the CXF Jackson provider serializes Instant as "".
+        src.createdAt() == null ? null : src.createdAt().toString(),
+        src.expiresAt() == null ? null : src.expiresAt().toString(),
+        src.lastUsedAt() == null ? null : src.lastUsedAt().toString());
   }
 
   private static PasskeySummary toPasskeySummaryDto(PSPasskeySummary src) {
