@@ -127,10 +127,14 @@ public final class PSWebAuthnConfigResolver {
     if (StringUtils.isBlank(raw)) {
       return aaguids;
     }
-    for (String token : raw.split(",")) {
+    for (String token : raw.split(",", -1)) {
       String clean = token.trim();
       if (clean.isEmpty()) {
-        continue;
+        // Fail closed (#9319 Codex P2): a non-blank value made only of commas/blank
+        // entries must never degrade to an empty (unrestricted) list. Matches the
+        // ConfigurationCatalog list validation, which rejects blank entries too.
+        throw new IllegalStateException(
+            "Invalid AAGUID in " + propName + " (expected a UUID): <blank entry>");
       }
       if (!isValidAaguid(clean)) {
         throw new IllegalStateException(

@@ -138,6 +138,18 @@ class PSWebAuthnConfigResolverTest {
         assertThrows(IllegalStateException.class, () -> resolver.resolve(badBlocked, null));
     assertTrue(blockedEx.getMessage().contains("auth.webauthn.blockedAaguids"));
 
+    // Non-blank values made only of blank entries fail closed instead of degrading
+    // to an empty (unrestricted) list (#9319 Codex P2), as do trailing commas.
+    Properties commasOnly = baseProps();
+    commasOnly.setProperty(PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS, " , ,");
+    assertThrows(IllegalStateException.class, () -> resolver.resolve(commasOnly, null));
+
+    Properties trailingComma = baseProps();
+    trailingComma.setProperty(
+        PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS,
+        "adce0002-0356-4696-b27c-304a822c693c,");
+    assertThrows(IllegalStateException.class, () -> resolver.resolve(trailingComma, null));
+
     // Blank attestation (operator cleared the key) falls back to the safe default.
     Properties blankAttestation = baseProps();
     blankAttestation.setProperty(PSWebAuthnConfigResolver.PROP_ATTESTATION, "  ");

@@ -46,6 +46,14 @@ import com.webauthn4j.data.client.Origin;
 import com.webauthn4j.data.client.challenge.DefaultChallenge;
 import com.webauthn4j.server.ServerProperty;
 import com.webauthn4j.util.Base64UrlUtil;
+import com.webauthn4j.verifier.attestation.statement.androidkey.AndroidKeyAttestationStatementVerifier;
+import com.webauthn4j.verifier.attestation.statement.apple.AppleAnonymousAttestationStatementVerifier;
+import com.webauthn4j.verifier.attestation.statement.none.NoneAttestationStatementVerifier;
+import com.webauthn4j.verifier.attestation.statement.packed.PackedAttestationStatementVerifier;
+import com.webauthn4j.verifier.attestation.statement.tpm.TPMAttestationStatementVerifier;
+import com.webauthn4j.verifier.attestation.statement.u2f.FIDOU2FAttestationStatementVerifier;
+import com.webauthn4j.verifier.attestation.trustworthiness.certpath.NullCertPathTrustworthinessVerifier;
+import com.webauthn4j.verifier.attestation.trustworthiness.self.DefaultSelfAttestationTrustworthinessVerifier;
 import com.webauthn4j.verifier.exception.VerificationException;
 import java.security.SecureRandom;
 import java.time.Clock;
@@ -98,6 +106,7 @@ public class PSPasskeyService implements IPSPasskeyService {
   private final PSWebAuthnConfigResolver configResolver;
   private final ObjectConverter objectConverter;
   private final WebAuthnManager webAuthnManager;
+  private final WebAuthnManager attestationVerifyingManager;
   private final Clock clock;
   private final SecureRandom secureRandom = new SecureRandom();
 
@@ -123,6 +132,7 @@ public class PSPasskeyService implements IPSPasskeyService {
     this.configResolver = Objects.requireNonNull(configResolver, "configResolver");
     this.objectConverter = Objects.requireNonNull(objectConverter, "objectConverter");
     this.webAuthnManager = WebAuthnManager.createNonStrictWebAuthnManager(this.objectConverter);
+    this.attestationVerifyingManager = createAttestationVerifyingManager(this.objectConverter);
     this.clock = Objects.requireNonNull(clock, "clock");
   }
 
@@ -170,7 +180,9 @@ public class PSPasskeyService implements IPSPasskeyService {
     RegistrationParameters params =
         new RegistrationParameters(
             serverProperty, SUPPORTED_PUB_KEY_PARAMS, cfg.registrationUvRequired(), true);
-    RegistrationData data = parseAndVerifyRegistration(registrationResponseJson, params);
+    RegistrationData data =
+        parseAndVerifyRegistration(
+            registrationResponseJson, params, requiresAttestationVerification(cfg));
 
     AttestedCredentialData attested = data.getAttestationObject().getAuthenticatorData().getAttestedCredentialData();
     enforceAttestationAndAaguidPolicy(cfg, attested, data.getAttestationObject().getFormat());
@@ -370,12 +382,47 @@ public class PSPasskeyService implements IPSPasskeyService {
   }
 
   private RegistrationData parseAndVerifyRegistration(
-      String json, RegistrationParameters params) {
+      String json, RegistrationParameters params, boolean verifyAttestationStatement) {
     try {
-      return webAuthnManager.verifyRegistrationResponseJSON(json, params);
+      WebAuthnManager manager = verifyAttestationStatement ? attestationVerifyingManager : webAuthnManager;
+      return manager.verifyRegistrationResponseJSON(json, params);
     } catch (DataConversionException | VerificationException ex) {
       throw new IllegalArgumentException("Passkey registration verification failed: " + ex.getMessage(), ex);
     }
+  }
+
+  /**
+   * Attestation statements are cryptographically verified exactly when the operator has
+   * configured an attestation/AAGUID policy (#9319): {@code direct} attestation, or any
+   * AAGUID allow/block list. With the default policy (none + empty lists) the historical
+   * non-strict manager is used unchanged, preserving existing enrollment behavior.
+   *
+   * <p>The verifying manager installs the real statement verifiers (packed, FIDO U2F,
+   * Android Key, Apple Anonymous, TPM) so a forged attestation signature is rejected, but
+   * deliberately keeps {@link NullCertPathTrustworthinessVerifier}: no manufacturer trust
+   * anchors or FIDO Metadata Service are configured, so certificate-chain trust is not
+   * established (tracked as a follow-on residual; the AAGUID remains the
+   * authenticator-reported model identifier, now bound to a valid attestation statement
+   * signature rather than to unverified self-asserted bytes).
+   */
+  private static boolean requiresAttestationVerification(PSWebAuthnRpConfig cfg) {
+    return PSWebAuthnConfigResolver.ATTESTATION_DIRECT.equals(cfg.attestation())
+        || !cfg.allowedAaguids().isEmpty()
+        || !cfg.blockedAaguids().isEmpty();
+  }
+
+  private static WebAuthnManager createAttestationVerifyingManager(ObjectConverter converter) {
+    return new WebAuthnManager(
+        List.of(
+            new NoneAttestationStatementVerifier(),
+            new PackedAttestationStatementVerifier(),
+            new FIDOU2FAttestationStatementVerifier(),
+            new AndroidKeyAttestationStatementVerifier(),
+            new AppleAnonymousAttestationStatementVerifier(),
+            new TPMAttestationStatementVerifier()),
+        new NullCertPathTrustworthinessVerifier(),
+        new DefaultSelfAttestationTrustworthinessVerifier(),
+        converter);
   }
 
   private AuthenticationData parseAuthenticationData(String json) {

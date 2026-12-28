@@ -39,7 +39,6 @@ import com.webauthn4j.data.attestation.authenticator.AAGUID;
 import com.webauthn4j.data.attestation.authenticator.AttestedCredentialData;
 import com.webauthn4j.data.attestation.authenticator.AuthenticatorData;
 import com.webauthn4j.data.attestation.authenticator.EC2COSEKey;
-import com.webauthn4j.data.attestation.statement.AttestationCertificatePath;
 import com.webauthn4j.data.attestation.statement.COSEAlgorithmIdentifier;
 import com.webauthn4j.data.attestation.statement.NoneAttestationStatement;
 import com.webauthn4j.data.attestation.statement.PackedAttestationStatement;
@@ -222,6 +221,23 @@ class PSPasskeyServiceTest {
       AAGUID aaguid,
       boolean packedAttestation)
       throws Exception {
+    return buildRegistrationResponse(
+        oc, rpId, origin, challenge, credId, kp, signCount, flags, aaguid, packedAttestation, false);
+  }
+
+  private String buildRegistrationResponse(
+      ObjectConverter oc,
+      String rpId,
+      String origin,
+      String challenge,
+      byte[] credId,
+      KeyPair kp,
+      long signCount,
+      byte flags,
+      AAGUID aaguid,
+      boolean packedAttestation,
+      boolean corruptPackedSignature)
+      throws Exception {
     byte[] clientDataBytes =
         JSON.writeValueAsString(
                 Map.of("type", "webauthn.create", "challenge", challenge, "origin", origin, "crossOrigin", false))
@@ -240,9 +256,13 @@ class PSPasskeyServiceTest {
       signer.initSign((ECPrivateKey) kp.getPrivate());
       signer.update(authDataBytes);
       signer.update(clientDataHash);
+      byte[] packedSig = signer.sign();
+      if (corruptPackedSignature) {
+        packedSig[packedSig.length - 1] ^= 0x55;
+      }
+      // Self-attestation omits x5c entirely (null), as real authenticators emit it.
       attestationStatement =
-          new PackedAttestationStatement(
-              COSEAlgorithmIdentifier.ES256, signer.sign(), new AttestationCertificatePath());
+          new PackedAttestationStatement(COSEAlgorithmIdentifier.ES256, packedSig, null);
     } else {
       attestationStatement = new NoneAttestationStatement();
     }
@@ -535,6 +555,16 @@ class PSPasskeyServiceTest {
         attemptRegistration(f, kp, (byte) 26, allowedAaguid, true);
     assertTrue(packed.registered());
     assertEquals(2, f.service().listPasskeys("alice").size());
+
+    // Under a configured policy the attestation statement signature is verified:
+    // a corrupted packed signature is rejected at verification, before policy
+    // checks, and nothing is persisted (#9319 Codex P1).
+    IllegalArgumentException corruptSig =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> attemptRegistration(f, kp, (byte) 27, allowedAaguid, true, true));
+    assertTrue(corruptSig.getMessage().contains("Passkey registration verification failed"));
+    assertEquals(2, f.service().listPasskeys("alice").size());
   }
 
   private String registrationAttestation(TestFixture f) throws Exception {
@@ -545,6 +575,17 @@ class PSPasskeyServiceTest {
   private PSPasskeyRegisterOutcome attemptRegistration(
       TestFixture f, KeyPair kp, byte credIdSeed, String aaguid, boolean packedAttestation)
       throws Exception {
+    return attemptRegistration(f, kp, credIdSeed, aaguid, packedAttestation, false);
+  }
+
+  private PSPasskeyRegisterOutcome attemptRegistration(
+      TestFixture f,
+      KeyPair kp,
+      byte credIdSeed,
+      String aaguid,
+      boolean packedAttestation,
+      boolean corruptPackedSignature)
+      throws Exception {
     byte[] credId = new byte[16];
     Arrays.fill(credId, credIdSeed);
     PSPasskeyOptions regOpts = f.service().startRegistration("alice", "Alice", "Laptop", ORIGIN);
@@ -554,7 +595,7 @@ class PSPasskeyServiceTest {
     String regResp =
         buildRegistrationResponse(
             f.objectConverter(), RP_ID, ORIGIN, regChallenge, credId, kp, 0L, regFlags,
-            new AAGUID(aaguid), packedAttestation);
+            new AAGUID(aaguid), packedAttestation, corruptPackedSignature);
     return f.service().finishRegistration("alice", regOpts.challengeTxId(), "Laptop", regResp, ORIGIN);
   }
 }
