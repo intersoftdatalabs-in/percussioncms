@@ -3601,7 +3601,7 @@ final class ReadOnlyConfigDomains {
           e.getMessage());
       return;
     }
-    String withoutBlockComments = text.replaceAll("(?s)/\\*.*?\\*/", " ");
+    String withoutBlockComments = stripJaasBlockComments(text);
     JaasLoginParser parser = new JaasLoginParser(acc);
     try {
       for (String rawLine : withoutBlockComments.lines().toList()) {
@@ -3620,6 +3620,69 @@ final class ReadOnlyConfigDomains {
           SOURCE_JETTY_LOGIN_CONF,
           e.getMessage());
     }
+  }
+
+  /**
+   * Remove JAAS {@code /* … *}{@code /} (and trailing {@code //} to end-of-line) comments outside
+   * quotes only (Erlang P1, #9398): comment-like sequences inside a quoted value — for example
+   * {@code path="/foo/*"} followed by {@code password="prefix*}{@code /alpha bravo"} — must survive
+   * verbatim so a credential tail can never be re-tokenized as part of a neighboring non-secret
+   * option. Backslash escapes inside quotes are honored, matching the other JAAS helpers. Each
+   * removed block comment is replaced by a single space so adjacent tokens stay separated; an
+   * unterminated block comment swallows the rest of the file rather than leaking comment words as
+   * module tokens.
+   */
+  private static String stripJaasBlockComments(String text) {
+    StringBuilder out = new StringBuilder(text.length());
+    char quote = 0;
+    boolean escaped = false;
+    int i = 0;
+    while (i < text.length()) {
+      char c = text.charAt(i);
+      if (quote != 0) {
+        out.append(c);
+        if (escaped) {
+          escaped = false;
+        } else if (c == '\\') {
+          escaped = true;
+        } else if (c == quote) {
+          quote = 0;
+        }
+        i++;
+        continue;
+      }
+      if (c == '"' || c == '\'') {
+        quote = c;
+        out.append(c);
+        i++;
+        continue;
+      }
+      if (c == '/' && i + 1 < text.length()) {
+        char next = text.charAt(i + 1);
+        if (next == '*') {
+          i += 2;
+          while (i < text.length()
+              && !(text.charAt(i) == '*' && i + 1 < text.length() && text.charAt(i + 1) == '/')) {
+            i++;
+          }
+          if (i < text.length()) {
+            i += 2; // consume the closing */
+          }
+          out.append(' ');
+          continue;
+        }
+        if (next == '/') {
+          i += 2;
+          while (i < text.length() && text.charAt(i) != '\n' && text.charAt(i) != '\r') {
+            i++;
+          }
+          continue;
+        }
+      }
+      out.append(c);
+      i++;
+    }
+    return out.toString();
   }
 
   /** Truncate a JAAS line at the first {@code //} comment outside quotes (backslash escapes honored). */
@@ -3666,6 +3729,16 @@ final class ReadOnlyConfigDomains {
     void acceptLine(String line) {
       String rest = line;
       if (currentApp == null) {
+        // Between application blocks a leading ';' is the previous block's terminator, never an
+        // application name (Erlang P2, #9398): `alpha { … }; beta { … };` on one line must key
+        // beta under jaasLogin.beta, not jaasLogin.-.
+        rest = rest.trim();
+        while (rest.startsWith(";")) {
+          rest = rest.substring(1).trim();
+        }
+        if (rest.isEmpty()) {
+          return;
+        }
         int brace = indexOutsideQuotes(rest, '{');
         if (brace < 0) {
           // Header split across lines (Codex P2, #9398 round 4): remember the application name
@@ -3694,7 +3767,12 @@ final class ReadOnlyConfigDomains {
       if (close >= 0) {
         acceptModuleText(rest.substring(0, close));
         currentApp = null;
+        // Consume the ';' application terminator before recursing (Erlang P2, #9398), so an
+        // adjacent block on the same line is keyed under its own application name.
         String tail = rest.substring(close + 1).trim();
+        while (tail.startsWith(";")) {
+          tail = tail.substring(1).trim();
+        }
         if (!tail.isEmpty()) {
           acceptLine(tail);
         }

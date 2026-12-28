@@ -58,6 +58,7 @@ class ConfigurationCatalogJettyRuntime9398Test {
   private static final String RAW_SPACED_PWD = "spaced-secret-value";
   private static final String RAW_MQ_PWD = "mq-set-secret";
   private static final String RAW_JAAS_PWD = "jaas-option-secret with space";
+  private static final String RAW_JAAS_COMMENT_PWD = "prefix*/alpha bravo";
   private static final String RAW_INI_PWD = "ini-property-secret";
 
   private static final String BROKER_XML =
@@ -273,6 +274,13 @@ class ConfigurationCatalogJettyRuntime9398Test {
       \tcom.example.MultiModule required;
       };
       semi.policy { a.Login required;b.Login optional; };
+      alpha { com.example.AlphaModule required; }; beta { com.example.BetaModule sufficient debug=true; };
+      commentquote.policy {
+      \tcom.example.CommentModule required /* ignored comment words should-not-appear */ path="/foo/*" password=\""""
+          + RAW_JAAS_COMMENT_PWD
+          + """
+      " greeting="keep /* this */ quoted";
+      };
       """;
 
   private static final String PERC_LOGGING_INI =
@@ -571,6 +579,48 @@ class ConfigurationCatalogJettyRuntime9398Test {
         entry(adaptor, "jaasLogin.other.policy.module.0.option.apiKey");
     assertTrue(apiKey.getSecret());
     assertEquals("********", apiKey.getCurrentValue());
+    // Erlang P1 (#9398): block-comment stripping is quote-aware — /* */ inside quoted values
+    // (`path="/foo/*" password="prefix*/alpha bravo"`) survives verbatim, so the password tail
+    // is never re-tokenized as part of the non-secret path option; a real unquoted block
+    // comment is still removed and its words never become options.
+    assertEquals(
+        "com.example.CommentModule",
+        entry(adaptor, "jaasLogin.commentquote.policy.module.0.class").getCurrentValue());
+    assertEquals(
+        "/foo/*",
+        entry(adaptor, "jaasLogin.commentquote.policy.module.0.option.path").getCurrentValue());
+    ConfigurationCatalogEntry commentPwd =
+        entry(adaptor, "jaasLogin.commentquote.policy.module.0.option.password");
+    assertTrue(commentPwd.getSecret());
+    assertEquals("********", commentPwd.getCurrentValue());
+    assertTrue(commentPwd.getSecretConfigured());
+    assertEquals(
+        "keep /* this */ quoted",
+        entry(adaptor, "jaasLogin.commentquote.policy.module.0.option.greeting")
+            .getCurrentValue());
+    assertNull(
+        adaptor.findEntryByKey("jaasLogin.commentquote.policy.module.0.option.should-not-appear"));
+    assertNull(
+        adaptor.findEntryByKey("jaasLogin.commentquote.policy.module.0.option.ignored"));
+    for (ConfigurationCatalogEntry e : adaptor.listEntries(null, null, null)) {
+      assertNoFieldContains(e, RAW_JAAS_COMMENT_PWD);
+      assertNoFieldContains(e, "alpha bravo");
+      assertNoFieldContains(e, "should-not-appear");
+    }
+    // Erlang P2 (#9398): adjacent application blocks on one line — the ';' terminator after
+    // alpha's '}' is consumed, so beta is keyed under jaasLogin.beta, not jaasLogin.-.
+    assertEquals(
+        "com.example.AlphaModule",
+        entry(adaptor, "jaasLogin.alpha.module.0.class").getCurrentValue());
+    assertEquals(
+        "com.example.BetaModule",
+        entry(adaptor, "jaasLogin.beta.module.0.class").getCurrentValue());
+    assertEquals(
+        "sufficient",
+        entry(adaptor, "jaasLogin.beta.module.0.controlFlag").getCurrentValue());
+    assertEquals(
+        "true", entry(adaptor, "jaasLogin.beta.module.0.option.debug").getCurrentValue());
+    assertNull(adaptor.findEntryByKey("jaasLogin.-.module.0.class"));
 
     // --- perc-logging.ini (category Logging; commented module is not enabled) ---
     ConfigurationCatalogEntry loggingModule =
@@ -607,6 +657,7 @@ class ConfigurationCatalogJettyRuntime9398Test {
         assertNoFieldContains(e, RAW_SPACED_PWD);
         assertNoFieldContains(e, RAW_MQ_PWD);
         assertNoFieldContains(e, RAW_JAAS_PWD);
+        assertNoFieldContains(e, RAW_JAAS_COMMENT_PWD);
         assertNoFieldContains(e, RAW_INI_PWD);
       }
     }
