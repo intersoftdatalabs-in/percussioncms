@@ -145,6 +145,73 @@ class ScimResourceMetadataStoreTest {
   }
 
   @Test
+  void enterpriseValuesPersistTrimmedAndTouchPreservesThem() throws Exception {
+    ScimResourceMetadataStore store = store();
+    Instant first = Instant.parse("2026-06-01T12:00:00Z");
+    Instant touched = Instant.parse("2026-06-02T12:00:00Z");
+    ScimResourceMetadataStore.Enterprise enterprise =
+        new ScimResourceMetadataStore.Enterprise(
+            " E-100 ", "CC-9", "Acme", "  ", "Engineering", "bob", "https://x/bob", "Bob Boss");
+
+    store.recordUser("Alice", "ext-1", first, enterprise);
+    store.recordUser("Carol", null, first, new ScimResourceMetadataStore.Enterprise(
+        null, null, null, null, null, null, null, null));
+
+    String json =
+        Files.readString(
+            tempDir.resolve(ScimResourceMetadataStore.REGISTRY_FILE_NAME), StandardCharsets.UTF_8);
+    assertTrue(json.contains("\"enterpriseUser\""), json);
+    assertTrue(json.contains("\"employeeNumber\":\"E-100\""), json);
+    assertTrue(json.contains("\"$ref\":\"https://x/bob\""), json);
+
+    ScimResourceMetadataStore.Snapshot snapshot = store().snapshot();
+    ScimResourceMetadataStore.Enterprise read = snapshot.user("alice").enterprise();
+    assertNotNull(read);
+    assertEquals("E-100", read.employeeNumber());
+    assertEquals("CC-9", read.costCenter());
+    assertNull(read.division(), "blank values normalize to null");
+    assertEquals("Engineering", read.department());
+    assertEquals("bob", read.managerValue());
+    assertEquals("https://x/bob", read.managerRef());
+    assertEquals("Bob Boss", read.managerDisplayName());
+    assertNull(snapshot.user("carol").enterprise(), "all-blank enterprise reads as absent");
+
+    store.touchUsers(List.of("alice"), touched);
+    ScimResourceMetadataStore.Enterprise afterTouch = store().snapshot().user("alice").enterprise();
+    assertNotNull(afterTouch);
+    assertEquals("Engineering", afterTouch.department());
+    assertEquals("ext-1", store().snapshot().user("alice").externalId());
+
+    // Recording without enterprise values clears a previously stored extension (PUT semantics).
+    store.recordUser("alice", "ext-2", touched);
+    assertNull(store().snapshot().user("alice").enterprise());
+  }
+
+  @Test
+  void parseReadsLegacyEntriesWithoutEnterpriseAndToleratesMalformedEnterprise() {
+    // Pre-#9365 registry shape: no enterpriseUser key at all.
+    ScimResourceMetadataStore.Snapshot legacy =
+        ScimResourceMetadataStore.parse(
+            "{\"users\":{\"alice\":{\"externalId\":\"ext-1\",\"lastModified\":\"2026-01-01T00:00:00Z\"}}}");
+    assertNotNull(legacy.user("alice"));
+    assertNull(legacy.user("alice").enterprise());
+
+    // Malformed enterprise payloads degrade field-by-field, never discarding the entry.
+    ScimResourceMetadataStore.Snapshot malformed =
+        ScimResourceMetadataStore.parse(
+            "{\"users\":{"
+                + "\"alice\":{\"externalId\":\"ext-1\",\"enterpriseUser\":"
+                + "{\"employeeNumber\":42,\"department\":\"Engineering\",\"manager\":\"bob\"}},"
+                + "\"bob\":{\"externalId\":\"ext-2\",\"enterpriseUser\":\"nope\"}}}");
+    assertNotNull(malformed.user("alice"));
+    assertNull(malformed.user("alice").enterprise().employeeNumber());
+    assertEquals("Engineering", malformed.user("alice").enterprise().department());
+    assertEquals("bob", malformed.user("alice").enterprise().managerValue());
+    assertNotNull(malformed.user("bob"));
+    assertNull(malformed.user("bob").enterprise());
+  }
+
+  @Test
   void normalizeNameTrimsLowercasesAndRejectsBlank() {
     assertEquals("alice", ScimResourceMetadataStore.normalizeName("  Alice "));
     assertNull(ScimResourceMetadataStore.normalizeName(null));

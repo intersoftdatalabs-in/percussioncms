@@ -1,0 +1,177 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.rest.scim;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * {@code POST /.search} SearchRequest DTO (#9365, RFC 7644 section 3.4.3): validation/defaults and
+ * Jackson shapes (RFC array form and comma-separated string form for {@code attributes}/
+ * {@code excludedAttributes}), plus Enterprise User extension JSON round-tripping (URN key,
+ * manager object and bare-string forms).
+ */
+@Tag("UnitTest")
+public class ScimSearchRequestTest {
+
+  private static final ObjectMapper MAPPER = JsonMapper.builder().build();
+
+  @Test
+  public void defaultsMirrorGetListPagination() {
+    ScimSearchRequest request = ScimSearchRequest.requireValid(new ScimSearchRequest());
+
+    assertEquals(1, request.effectiveStartIndex());
+    assertEquals(100, request.effectiveCount());
+    assertNull(request.attributesParameter());
+    assertNull(request.excludedAttributesParameter());
+  }
+
+  @Test
+  public void validationRejectsMissingBodyWrongSchemasAndBadPagination() {
+    assertEquals(400, assertThrows(ScimException.class, () -> ScimSearchRequest.requireValid(null)).getHttpStatus());
+
+    ScimSearchRequest wrongSchemas = new ScimSearchRequest();
+    wrongSchemas.setSchemas(List.of("urn:example:other"));
+    ScimException schemaError =
+        assertThrows(ScimException.class, () -> ScimSearchRequest.requireValid(wrongSchemas));
+    assertEquals("invalidValue", schemaError.getScimType());
+
+    ScimSearchRequest badStart = new ScimSearchRequest();
+    badStart.setStartIndex(0);
+    assertEquals(
+        "invalidValue",
+        assertThrows(ScimException.class, () -> ScimSearchRequest.requireValid(badStart)).getScimType());
+
+    ScimSearchRequest badCount = new ScimSearchRequest();
+    badCount.setCount(-1);
+    assertEquals(
+        "invalidValue",
+        assertThrows(ScimException.class, () -> ScimSearchRequest.requireValid(badCount)).getScimType());
+
+    // Recognized schemas URN (any case) and count=0 (adaptor "all" semantics) are valid.
+    ScimSearchRequest ok = new ScimSearchRequest();
+    ok.setSchemas(List.of(ScimSearchRequest.SCHEMA.toUpperCase(java.util.Locale.ROOT)));
+    ok.setCount(0);
+    ScimSearchRequest.requireValid(ok);
+    assertEquals(0, ok.effectiveCount());
+  }
+
+  @Test
+  public void attributesJoinToGetParameterForm() {
+    ScimSearchRequest request = new ScimSearchRequest();
+    request.setAttributes(List.of("userName", ScimEnterpriseUser.SCHEMA + ":department"));
+    request.setExcludedAttributes(List.of("emails"));
+
+    assertEquals("userName," + ScimEnterpriseUser.SCHEMA + ":department", request.attributesParameter());
+    assertEquals("emails", request.excludedAttributesParameter());
+  }
+
+  @Test
+  public void deserializesRfcArrayForm() throws Exception {
+    String json =
+        "{\"schemas\":[\"" + ScimSearchRequest.SCHEMA + "\"],"
+            + "\"filter\":\"userName eq \\\"alice\\\"\",\"startIndex\":3,\"count\":50,"
+            + "\"sortBy\":\"userName\",\"sortOrder\":\"descending\","
+            + "\"attributes\":[\"userName\",\"" + ScimEnterpriseUser.SCHEMA + ":department\"],"
+            + "\"excludedAttributes\":[\"emails\"]}";
+
+    ScimSearchRequest request = MAPPER.readValue(json, ScimSearchRequest.class);
+
+    assertEquals(List.of(ScimSearchRequest.SCHEMA), request.getSchemas());
+    assertEquals("userName eq \"alice\"", request.getFilter());
+    assertEquals(3, request.effectiveStartIndex());
+    assertEquals(50, request.effectiveCount());
+    assertEquals("descending", request.getSortOrder());
+    assertEquals(2, request.getAttributes().size());
+    assertEquals(List.of("emails"), request.getExcludedAttributes());
+  }
+
+  @Test
+  public void deserializesCommaSeparatedStringForm() throws Exception {
+    String json = "{\"attributes\":\"userName,emails.value\",\"excludedAttributes\":\"active\"}";
+
+    ScimSearchRequest request = MAPPER.readValue(json, ScimSearchRequest.class);
+
+    assertEquals(List.of("userName", "emails.value"), request.getAttributes());
+    assertEquals("userName,emails.value", request.attributesParameter());
+    assertEquals(List.of("active"), request.getExcludedAttributes());
+  }
+
+  @Test
+  public void enterpriseExtensionSerializesUnderUrnKeyAndRoundTrips() throws Exception {
+    ScimUser user = new ScimUser();
+    user.setId("alice");
+    user.setUserName("alice");
+    ScimEnterpriseUser enterprise = new ScimEnterpriseUser();
+    enterprise.setEmployeeNumber("E-100");
+    enterprise.setDepartment("Engineering");
+    ScimEnterpriseManager manager = new ScimEnterpriseManager("boss");
+    manager.setDisplayName("Boss Person");
+    enterprise.setManager(manager);
+    user.setEnterpriseUser(enterprise);
+    user.setSchemas(List.of(ScimUser.SCHEMA, ScimEnterpriseUser.SCHEMA));
+
+    String json = MAPPER.writeValueAsString(user);
+    assertTrue(json.contains("\"" + ScimEnterpriseUser.SCHEMA + "\""), json);
+    assertTrue(json.contains("\"employeeNumber\":\"E-100\""), json);
+    assertTrue(json.contains("\"department\":\"Engineering\""), json);
+    assertTrue(json.contains("\"value\":\"boss\""), json);
+    assertTrue(json.contains("\"displayName\":\"Boss Person\""), json);
+
+    ScimUser parsed = MAPPER.readValue(json, ScimUser.class);
+    assertNotNull(parsed.getEnterpriseUser());
+    assertEquals("E-100", parsed.getEnterpriseUser().getEmployeeNumber());
+    assertEquals("Engineering", parsed.getEnterpriseUser().getDepartment());
+    assertEquals("boss", parsed.getEnterpriseUser().getManager().getValue());
+    assertEquals("Boss Person", parsed.getEnterpriseUser().getManager().getDisplayName());
+    assertTrue(parsed.getSchemas().contains(ScimEnterpriseUser.SCHEMA));
+  }
+
+  @Test
+  public void enterpriseManagerAcceptsBareStringForm() throws Exception {
+    String json =
+        "{\"userName\":\"alice\",\"" + ScimEnterpriseUser.SCHEMA + "\":"
+            + "{\"employeeNumber\":\"E-100\",\"manager\":\"boss\"}}";
+
+    ScimUser parsed = MAPPER.readValue(json, ScimUser.class);
+
+    assertNotNull(parsed.getEnterpriseUser());
+    assertEquals("E-100", parsed.getEnterpriseUser().getEmployeeNumber());
+    assertEquals("boss", parsed.getEnterpriseUser().getManager().getValue());
+    assertNull(parsed.getEnterpriseUser().getManager().getDisplayName());
+  }
+
+  @Test
+  public void userWithoutEnterpriseSerializesNoExtensionKey() throws Exception {
+    ScimUser user = new ScimUser();
+    user.setUserName("alice");
+
+    String json = MAPPER.writeValueAsString(user);
+
+    assertTrue(!json.contains(ScimEnterpriseUser.SCHEMA), json);
+  }
+}

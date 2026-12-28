@@ -52,6 +52,9 @@ class ScimFilterTest {
     schema.put("members", ScimFilter.Kind.MULTI);
     schema.put("members.value", ScimFilter.Kind.STRING);
     schema.put("members.display", ScimFilter.Kind.STRING);
+    schema.put("department", ScimFilter.Kind.STRING);
+    schema.put("manager", ScimFilter.Kind.MULTI);
+    schema.put("manager.value", ScimFilter.Kind.STRING);
     return Map.copyOf(schema);
   }
 
@@ -393,5 +396,35 @@ class ScimFilterTest {
     assertInvalid("emails[type eq \"work\"].value eq \"alice@example.com\" extra");
     // Nested value-paths inside a value filter are rejected (bounded bracket depth).
     assertInvalid("emails[groups[value eq \"Editors\"]]");
+  }
+
+  @Test
+  void schemaUrnQualifiedAttributeNamesAreStrippedAndValidated() {
+    Map<String, Object> values = alice();
+    values.put("department", "Engineering");
+    values.put("manager", Map.of("value", "bob", "displayname", "Bob Boss"));
+    values.put("manager.value", "bob");
+
+    // Enterprise-qualified and core-qualified forms resolve to the bare attribute path (#9365).
+    assertTrue(
+        parse(
+                "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department eq \"Engineering\"")
+            .matches(values));
+    assertFalse(
+        parse(
+                "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department eq \"Sales\"")
+            .matches(values));
+    assertTrue(
+        parse("urn:ietf:params:scim:schemas:core:2.0:User:userName eq \"alice\"").matches(values));
+    assertTrue(
+        parse(
+                "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager.value eq \"bob\"")
+            .matches(values));
+    assertTrue(parse("manager pr").matches(values));
+    assertTrue(parse("department pr").matches(values));
+
+    // Unknown attributes stay unsupported even when URN-qualified; a dangling colon is rejected.
+    assertInvalid("urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:nickname eq \"al\"");
+    assertInvalid("urn:ietf:params:scim:schemas:core:2.0:User: eq \"alice\"");
   }
 }

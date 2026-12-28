@@ -25,7 +25,9 @@ import java.util.List;
 /**
  * SCIM 2.0 User (RFC 7643 section 4.1). The CMS user name is the SCIM {@code id} and {@code
  * userName}; CMS roles map to {@code groups[].value}; the single CMS email maps to the primary
- * {@code emails} entry. {@code password} is write-only and never serialized on read.
+ * {@code emails} entry. {@code password} is write-only and never serialized on read. The optional
+ * Enterprise User extension (RFC 7643 section 4.2, #9365) rides under the {@link
+ * ScimEnterpriseUser#SCHEMA} URN key.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class ScimUser {
@@ -45,6 +47,9 @@ public class ScimUser {
 
   private List<ScimGroupRef> groups;
   private ScimMeta meta;
+
+  @JsonProperty(ScimEnterpriseUser.SCHEMA)
+  private ScimEnterpriseUser enterpriseUser;
 
   public ScimUser() {}
 
@@ -129,6 +134,16 @@ public class ScimUser {
 
   public void setGroups(List<ScimGroupRef> groups) {
     this.groups = groups;
+  }
+
+  @JsonProperty(ScimEnterpriseUser.SCHEMA)
+  public ScimEnterpriseUser getEnterpriseUser() {
+    return enterpriseUser;
+  }
+
+  @JsonProperty(ScimEnterpriseUser.SCHEMA)
+  public void setEnterpriseUser(ScimEnterpriseUser enterpriseUser) {
+    this.enterpriseUser = enterpriseUser;
   }
 
   public ScimMeta getMeta() {

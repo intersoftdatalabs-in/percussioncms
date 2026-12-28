@@ -50,6 +50,11 @@ import java.util.function.Function;
  * <p>The parser is deliberately bounded so a hostile IdP cannot burn CPU or stack on a crafted
  * {@code filter} query parameter: input length, parenthesis nesting depth, and clause count are
  * capped and every violation returns a SCIM {@code 400} {@code invalidFilter} error.
+ *
+ * <p>Schema-URN-qualified attribute names ({@code
+ * urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department}, #9365) are accepted: the
+ * URN prefix up to the last {@code :} is stripped (same leniency as PATCH path and sort parsing)
+ * and the remaining attribute path is validated against the resource attribute schema.
  */
 final class ScimFilter {
 
@@ -487,11 +492,11 @@ final class ScimFilter {
 
     private Node parseAttributeExpression() {
       skipWhitespace();
-      String attribute = readWord();
+      String attribute = readAttributeWord();
       if (attribute == null) {
         throw invalid("expected attribute name at position " + position);
       }
-      String normalizedAttribute = lower(attribute);
+      String normalizedAttribute = lower(stripSchemaPrefix(attribute));
       skipWhitespace();
       if (position < length && source.charAt(position) == '[') {
         return parseValuePathExpression(attribute, normalizedAttribute);
@@ -804,6 +809,34 @@ final class ScimFilter {
         position++;
       }
       return source.substring(start, position);
+    }
+
+    /**
+     * Read an attribute name, additionally allowing {@code :} so a schema-URN-qualified name
+     * ({@code urn:...:User:department}) is consumed whole and stripped by {@link
+     * #stripSchemaPrefix} (#9365). A trailing colon with no attribute after it yields an empty
+     * remainder, which the attribute-schema lookup rejects as unsupported.
+     */
+    private String readAttributeWord() {
+      if (position >= length) {
+        return null;
+      }
+      if (!Character.isLetter(source.charAt(position))) {
+        return null;
+      }
+      int start = position;
+      position++;
+      while (position < length
+          && (isWordChar(source.charAt(position)) || source.charAt(position) == ':')) {
+        position++;
+      }
+      return source.substring(start, position);
+    }
+
+    /** Attribute path after the last {@code :} of a schema-URN-qualified name, or the name itself. */
+    private static String stripSchemaPrefix(String attribute) {
+      int colon = attribute.lastIndexOf(':');
+      return colon >= 0 ? attribute.substring(colon + 1) : attribute;
     }
 
     private boolean eatKeyword(String keyword) {

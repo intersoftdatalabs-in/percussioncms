@@ -30,10 +30,10 @@ import java.util.List;
  * 3.14).
  *
  * <p>The tag is derived from the canonical, order-independent state of the resource: any change to
- * a user's email, active flag, groups, externalId, meta.lastModified, or a group's membership,
- * externalId, meta.lastModified produces a new version, and repeated reads of the same state
- * produce the same version. User/group collections are sorted before hashing so re-ordered
- * memberships do not spuriously invalidate a client's ETag.
+ * a user's email, active flag, groups, externalId, Enterprise User extension, meta.lastModified,
+ * or a group's membership, externalId, meta.lastModified produces a new version, and repeated
+ * reads of the same state produce the same version. User/group collections are sorted before
+ * hashing so re-ordered memberships do not spuriously invalidate a client's ETag.
  */
 public final class ScimEtag {
 
@@ -73,7 +73,8 @@ public final class ScimEtag {
             normalize(user.getMeta() == null ? null : user.getMeta().getLastModified()),
             String.valueOf(Boolean.TRUE.equals(user.getActive())),
             String.join(",", emails),
-            String.join(",", sortedValues(user.getGroups())));
+            String.join(",", sortedValues(user.getGroups())),
+            enterpriseCanonical(user.getEnterpriseUser()));
     return strong(canonical);
   }
 
@@ -92,6 +93,24 @@ public final class ScimEtag {
             normalize(group.getMeta() == null ? null : group.getMeta().getLastModified()),
             String.join(",", sortedValues(group.getMembers())));
     return strong(canonical);
+  }
+
+  /** Canonical Enterprise User extension state (#9365); empty when the extension is absent/blank. */
+  private static String enterpriseCanonical(ScimEnterpriseUser enterprise) {
+    if (enterprise == null || enterprise.isEmpty()) {
+      return "";
+    }
+    ScimEnterpriseManager manager = enterprise.getManager();
+    return String.join(
+        "|",
+        normalize(enterprise.getEmployeeNumber()),
+        normalize(enterprise.getCostCenter()),
+        normalize(enterprise.getOrganization()),
+        normalize(enterprise.getDivision()),
+        normalize(enterprise.getDepartment()),
+        normalize(manager == null ? null : manager.getValue()),
+        normalize(manager == null ? null : manager.getRef()),
+        normalize(manager == null ? null : manager.getDisplayName()));
   }
 
   private static List<String> sortedValues(List<ScimGroupRef> refs) {

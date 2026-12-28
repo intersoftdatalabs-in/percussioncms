@@ -29,9 +29,10 @@ import java.util.List;
  *
  * <p>Capability flags are accurate for what the SCIM endpoints implement: PATCH, filtering with
  * the RFC 7644 filter grammar (eq/ne/co/sw/ew/pr/gt/ge/lt/le with and/or/not and grouping, #9195),
- * password updates, ETag/If-Match, bounded bulk operations, and {@code sortBy}/{@code sortOrder}
- * sorting (#9242) are supported. Every call returns fresh DTO instances because the resource
- * annotates each document with request-scoped {@code meta.location}.
+ * password updates, ETag/If-Match, bounded bulk operations, {@code POST /.search} (#9365), and
+ * {@code sortBy}/{@code sortOrder} sorting (#9242) are supported. The User resource type advertises
+ * the optional Enterprise User extension schema (#9365). Every call returns fresh DTO instances
+ * because the resource annotates each document with request-scoped {@code meta.location}.
  */
 public final class ScimDiscovery {
 
@@ -82,11 +83,15 @@ public final class ScimDiscovery {
     }
     String wanted = id.trim();
     if (RESOURCE_TYPE_USER.equalsIgnoreCase(wanted)) {
-      return resourceType(
-          RESOURCE_TYPE_USER,
-          "/Users",
-          ScimUser.SCHEMA,
-          "SCIM 2.0 user provisioning backed by CMS users");
+      ScimResourceType type =
+          resourceType(
+              RESOURCE_TYPE_USER,
+              "/Users",
+              ScimUser.SCHEMA,
+              "SCIM 2.0 user provisioning backed by CMS users");
+      type.setSchemaExtensions(
+          List.of(new ScimSchemaExtension(ScimEnterpriseUser.SCHEMA, false)));
+      return type;
     }
     if (RESOURCE_TYPE_GROUP.equalsIgnoreCase(wanted)) {
       return resourceType(
@@ -109,12 +114,18 @@ public final class ScimDiscovery {
     return type;
   }
 
-  /** Core User and Group schemas limited to the attributes this server supports (RFC 7643 §7). */
+  /**
+   * Core User and Group schemas plus the Enterprise User extension schema (RFC 7643 §7, #9365),
+   * limited to the attributes this server supports.
+   */
   public static List<ScimSchema> schemas() {
-    return List.of(userSchema(), groupSchema());
+    return List.of(userSchema(), groupSchema(), enterpriseUserSchema());
   }
 
-  /** One schema by its urn id ({@code ...:core:2.0:User} / {@code ...:Group}); null if unknown. */
+  /**
+   * One schema by its urn id ({@code ...:core:2.0:User} / {@code ...:Group} / {@code
+   * ...:extension:enterprise:2.0:User}); null if unknown.
+   */
   public static ScimSchema schema(String id) {
     if (id == null) {
       return null;
@@ -126,7 +137,100 @@ public final class ScimDiscovery {
     if (ScimGroup.SCHEMA.equalsIgnoreCase(wanted)) {
       return groupSchema();
     }
+    if (ScimEnterpriseUser.SCHEMA.equalsIgnoreCase(wanted)) {
+      return enterpriseUserSchema();
+    }
     return null;
+  }
+
+  private static ScimSchema enterpriseUserSchema() {
+    ScimSchema schema = new ScimSchema();
+    schema.setId(ScimEnterpriseUser.SCHEMA);
+    schema.setName("EnterpriseUser");
+    schema.setDescription(
+        "SCIM 2.0 Enterprise User extension schema supported by Percussion CMS provisioning (RFC 7643 section 4.2)");
+    schema.setAttributes(
+        List.of(
+            stringAttr(
+                "employeeNumber",
+                false,
+                "readWrite",
+                "default",
+                "none",
+                "Enterprise employee number."),
+            stringAttr(
+                "costCenter",
+                false,
+                "readWrite",
+                "default",
+                "none",
+                "Enterprise cost center."),
+            stringAttr(
+                "organization",
+                false,
+                "readWrite",
+                "default",
+                "none",
+                "Enterprise organization."),
+            stringAttr(
+                "division",
+                false,
+                "readWrite",
+                "default",
+                "none",
+                "Enterprise division."),
+            stringAttr(
+                "department",
+                false,
+                "readWrite",
+                "default",
+                "none",
+                "Enterprise department."),
+            attr(
+                "manager",
+                "complex",
+                false,
+                false,
+                false,
+                "readWrite",
+                "default",
+                "none",
+                "Enterprise manager reference.",
+                List.of(
+                    attr(
+                        "value",
+                        "string",
+                        false,
+                        true,
+                        false,
+                        "readWrite",
+                        "default",
+                        "none",
+                        "Manager resource id (CMS user name).",
+                        null),
+                    attr(
+                        "$ref",
+                        "string",
+                        false,
+                        false,
+                        false,
+                        "readOnly",
+                        "default",
+                        "none",
+                        "Reference URI of the manager resource.",
+                        null),
+                    attr(
+                        "displayName",
+                        "string",
+                        false,
+                        false,
+                        false,
+                        "readWrite",
+                        "default",
+                        "none",
+                        "Display name of the manager.",
+                        null)))));
+    return schema;
   }
 
   private static ScimSchema userSchema() {
