@@ -1475,6 +1475,13 @@ export interface DisplayFormatColumn {
   position?: number;
   width?: number;
   categorized?: boolean;
+  /**
+   * Numeric grouping ({@code PSDisplayColumn.GROUPING_FLAT}=0,
+   * {@code GROUPING_CATEGORY}=1). Mirrors {@link categorized}: GET populates
+   * both in sync, {@code categorized} stays authoritative on save, and the
+   * editor sends both fields in sync so the pair round-trips cleanly.
+   */
+  groupingType?: number;
   ascendingSort?: boolean;
   descendingSort?: boolean;
   /** Wire alias of ascendingSort (true = ascending default). */

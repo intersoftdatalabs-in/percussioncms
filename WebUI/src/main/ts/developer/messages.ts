@@ -2621,6 +2621,7 @@ export const DEV_MSG_KEYS = {
   DF_COL_SOURCE: "perc.ui.developer@Source field",
   DF_COL_COL_LABEL: "perc.ui.developer@Column label",
   DF_COL_RENDER: "perc.ui.developer@Render type",
+  DF_COL_DATATYPE: "perc.ui.developer@Data type",
   DF_COL_WIDTH: "perc.ui.developer@Width",
   DF_COL_SORT: "perc.ui.developer@Default sort",
   DF_COL_SORT_DIR: "perc.ui.developer@Direction",

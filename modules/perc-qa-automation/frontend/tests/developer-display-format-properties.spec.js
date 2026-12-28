@@ -230,9 +230,11 @@ test.describe("Developer display format column properties and usage flags (#8347
       await page.locator('[data-testid="developer-df-column-label-0"]').fill("Headline");
       await page.locator('[data-testid="developer-df-column-render-0"]').selectOption("Number");
       await page.locator('[data-testid="developer-df-column-width-0"]').fill("275");
-      await page
-        .locator('[data-testid="developer-df-column-categorized-0"]')
-        .selectOption("categorized");
+      // #9410: grouping select carries numeric groupingType (0=flat, 1=categorized).
+      await page.locator('[data-testid="developer-df-column-categorized-0"]').selectOption("1");
+      await expect(page.locator('[data-testid="developer-df-column-datatype-0"]')).toContainText(
+        "Number",
+      );
 
       const columnsPut = page.waitForResponse(
         (response) =>
@@ -260,6 +262,11 @@ test.describe("Developer display format column properties and usage flags (#8347
       expect(savedColumn.renderType).toBe("Number");
       expect(savedColumn.width).toBe(275);
       expect(savedColumn.categorized).toBe(true);
+      // #9410: numeric groupingType round-trips alongside categorized, and the
+      // server-derived data-type flags follow the edited render type.
+      expect(savedColumn.groupingType).toBe(1);
+      expect(savedColumn.numberType).toBe(true);
+      expect(savedColumn.textType).toBe(false);
 
       await openCreatedDetail(page, formatName);
       await page.locator('[data-testid="developer-df-tab-columns"]').click();
@@ -274,8 +281,12 @@ test.describe("Developer display format column properties and usage flags (#8347
       );
       await expect(
         page.locator('[data-testid="developer-df-column-categorized-0"]'),
-      ).toHaveValue("categorized");
+      ).toHaveValue("1");
+      await expect(page.locator('[data-testid="developer-df-column-datatype-0"]')).toContainText(
+        "Number",
+      );
       await proofScreenshot(page, "issue-8347-display-format-column-properties.png");
+      await proofScreenshot(page, "issue-9410-display-format-grouping.png");
 
       await page.locator('[data-testid="developer-df-tab-general"]').click();
       await expect(page.locator('[data-testid="developer-df-usage-folder"]')).toBeVisible();

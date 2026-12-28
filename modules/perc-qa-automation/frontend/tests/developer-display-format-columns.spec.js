@@ -185,10 +185,12 @@ test.describe("Developer display format columns (#4097 / UI-08)", () => {
     await expect(page.locator('[data-testid="developer-df-columns-save"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="developer-df-columns-table"]')).toBeVisible();
     // #8654: SimpleCatalogTable conversion preserves packaged 8-column chrome.
+    // #9410: +1 read-only Data type indicator column (9 headers).
     const dfColumnsTable = page.locator('[data-testid="developer-df-columns-table"]');
     await expect(dfColumnsTable).toHaveJSProperty("tagName", "TABLE");
-    await expect(dfColumnsTable.locator("thead th")).toHaveCount(8);
+    await expect(dfColumnsTable.locator("thead th")).toHaveCount(9);
     await expect(dfColumnsTable.locator("tbody tr").first()).toBeVisible();
+    await expect(page.locator('[data-testid="developer-df-column-datatype-0"]')).toBeVisible();
 
     assertConsoleClean(pageErrors, consoleErrors);
   });
@@ -282,6 +284,9 @@ test.describe("Developer display format columns (#4097 / UI-08)", () => {
     await expect(
       page.locator(`[data-df-column-source="${addSource}"]`).first(),
     ).toBeVisible();
+    // #9410: newly added column shows its read-only data-type indicator + groupingType=0.
+    await expect(page.locator('[data-testid^="developer-df-column-datatype-"]').first()).toBeVisible();
+    await expect(page.locator('[data-testid^="developer-df-column-categorized-"]').first()).toBeVisible();
     await proofScreenshot(page, "issue-8716-display-format-columns.png");
 
     const downBtn = page.locator('[data-testid="developer-df-column-down-0"]');

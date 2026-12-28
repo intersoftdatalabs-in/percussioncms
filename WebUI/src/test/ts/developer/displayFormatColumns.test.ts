@@ -21,8 +21,13 @@ import {
   addDisplayFormatColumn,
   applyColumnSortDirection,
   catalogFieldsNotInUse,
+  columnDataType,
+  columnGroupingType,
   columnsEditEqual,
   columnsOrderEqual,
+  dataTypeFlags,
+  GROUPING_CATEGORY,
+  GROUPING_FLAT,
   defaultSortSource,
   isColumnAscendingSort,
   isPackagedDisplayFormat,
@@ -197,5 +202,67 @@ describe("editable column properties (#8347)", () => {
     expect(columnsEditEqual([base], [{ ...base, renderType: "Number" }])).toBe(false);
     expect(columnsEditEqual([base], [{ ...base, width: 200 }])).toBe(false);
     expect(columnsEditEqual([base], [{ ...base, categorized: true }])).toBe(false);
+    expect(columnsEditEqual([base], [{ ...base, groupingType: GROUPING_CATEGORY }])).toBe(
+      false,
+    );
+    expect(
+      columnsEditEqual([{ ...base, groupingType: GROUPING_CATEGORY }], [
+        { ...base, categorized: true },
+      ]),
+    ).toBe(true);
+  });
+});
+
+describe("groupingType and data-type indicators (#9410)", () => {
+  it("resolves grouping from either categorized or groupingType", () => {
+    expect(columnGroupingType({})).toBe(GROUPING_FLAT);
+    expect(columnGroupingType({ categorized: true })).toBe(GROUPING_CATEGORY);
+    expect(columnGroupingType({ groupingType: GROUPING_CATEGORY })).toBe(GROUPING_CATEGORY);
+    expect(columnGroupingType({ groupingType: GROUPING_FLAT, categorized: true })).toBe(
+      GROUPING_CATEGORY,
+    );
+    expect(columnGroupingType({ groupingType: 7 })).toBe(GROUPING_FLAT);
+  });
+
+  it("derives the data-type indicator from flags, falling back to renderType", () => {
+    expect(columnDataType({ textType: true })).toBe("Text");
+    expect(columnDataType({ numberType: true, renderType: "Text" })).toBe("Number");
+    expect(columnDataType({ dateType: true })).toBe("Date");
+    expect(columnDataType({ imageType: true })).toBe("Image");
+    expect(columnDataType({ renderType: "number" })).toBe("Number");
+    expect(columnDataType({})).toBe("Text");
+  });
+
+  it("builds exactly-one flag patches per render type", () => {
+    expect(dataTypeFlags("Text")).toEqual({
+      textType: true,
+      numberType: false,
+      dateType: false,
+      imageType: false,
+    });
+    expect(dataTypeFlags("date")).toEqual({
+      textType: false,
+      numberType: false,
+      dateType: true,
+      imageType: false,
+    });
+    expect(dataTypeFlags("unknown")).toEqual(dataTypeFlags("Text"));
+  });
+
+  it("new columns start flat with the Text data-type flags", () => {
+    const added = addDisplayFormatColumn([], "sys_title");
+    expect(added[0]).toMatchObject({
+      groupingType: GROUPING_FLAT,
+      categorized: false,
+      textType: true,
+      numberType: false,
+      dateType: false,
+      imageType: false,
+    });
+    const grouped = updateDisplayFormatColumn(added, 0, {
+      groupingType: GROUPING_CATEGORY,
+      categorized: true,
+    });
+    expect(columnGroupingType(grouped[0])).toBe(GROUPING_CATEGORY);
   });
 });

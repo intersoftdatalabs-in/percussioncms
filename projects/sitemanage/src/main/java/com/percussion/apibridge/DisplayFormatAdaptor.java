@@ -1147,6 +1147,10 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
       var dfc = new DisplayFormatColumn();
       dfc.setAscendingSort(col.isAscendingSort());
       dfc.setCategorized(col.isCategorized());
+      dfc.setGroupingType(
+          col.isCategorized()
+              ? PSDisplayColumn.GROUPING_CATEGORY
+              : PSDisplayColumn.GROUPING_FLAT);
       dfc.setDateType(col.isDateType());
       dfc.setDescendingSort(col.isDescendingSort());
       dfc.setDescription(col.getDescription());
@@ -1646,6 +1650,20 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
       String colLabel = firstNonBlank(dto.getDisplayName(), source);
       String render = firstNonBlank(dto.getRenderType(), PSDisplayColumn.DATATYPE_TEXT);
       String desc = dto.getDescription() == null ? "" : dto.getDescription();
+      // groupingType (0=flat, 1=categorized) is the numeric mirror of
+      // categorized: GET populates both in sync, but categorized stays
+      // authoritative on write (the pre-existing contract). Inferring an
+      // edit from the mirrored field would misread an omitted groupingType
+      // (DTO default 0) as an intentional clear and make PUTs
+      // non-idempotent, so the mirror is validated but not resolved from.
+      // Clients that edit grouping must send categorized (the Developer
+      // editor sends both in sync). The *Type flags are likewise derived
+      // server-side from renderType and are read-only indicators here.
+      if (dto.getGroupingType() != PSDisplayColumn.GROUPING_FLAT
+          && dto.getGroupingType() != PSDisplayColumn.GROUPING_CATEGORY) {
+        throw new IllegalArgumentException(
+            "invalid groupingType: " + dto.getGroupingType() + " (expected 0 or 1)");
+      }
       int grouping =
           dto.isCategorized()
               ? PSDisplayColumn.GROUPING_CATEGORY

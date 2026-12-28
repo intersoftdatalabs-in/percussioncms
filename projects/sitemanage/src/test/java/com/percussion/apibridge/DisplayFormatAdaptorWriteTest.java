@@ -1284,6 +1284,102 @@ class DisplayFormatAdaptorWriteTest {
     assertEquals(PSDisplayColumn.DATATYPE_NUMBER, readBack.getRenderType());
     assertEquals(220, readBack.getWidth());
     assertTrue(readBack.isCategorized());
+    assertEquals(PSDisplayColumn.GROUPING_CATEGORY, readBack.getGroupingType());
+    assertTrue(readBack.isNumberType());
+  }
+
+  @Test
+  void update_treats_grouping_type_as_mirror_not_write_input() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+    when(designWs.loadDisplayFormats(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of(nativeDf));
+
+    DisplayFormat body = new DisplayFormat();
+    DisplayFormatColumnList cols = new DisplayFormatColumnList();
+    DisplayFormatColumn title = new DisplayFormatColumn();
+    title.setSource("sys_title");
+    title.setDisplayName("Headline");
+    title.setRenderType(PSDisplayColumn.DATATYPE_DATE);
+    title.setGroupingType(PSDisplayColumn.GROUPING_CATEGORY);
+    title.setPosition(0);
+    cols.add(title);
+    body.setColumns(cols);
+
+    DisplayFormat out = adaptor.updateDisplayFormat("MyFmt", body);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<PSDisplayFormat>> saved = ArgumentCaptor.forClass(List.class);
+    verify(designWs).saveDisplayFormats(saved.capture(), eq(true), eq("test-session"), eq("Admin"));
+    // categorized is authoritative on write; a groupingType-only body does
+    // not categorize (the editor always sends both fields in sync).
+    PSDisplayColumn persistedCol =
+        (PSDisplayColumn) saved.getValue().get(0).getColumnContainer().get(0);
+    assertFalse(persistedCol.isCategorized());
+    DisplayFormatColumn readBack = out.getColumns().get(0);
+    assertEquals(PSDisplayColumn.GROUPING_FLAT, readBack.getGroupingType());
+    assertFalse(readBack.isCategorized());
+    assertTrue(readBack.isDateType());
+    assertFalse(readBack.isTextType());
+  }
+
+  @Test
+  void apply_columns_rejects_out_of_range_grouping_type() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    DisplayFormatColumnList cols = new DisplayFormatColumnList();
+    DisplayFormatColumn title = new DisplayFormatColumn();
+    title.setSource("sys_title");
+    title.setGroupingType(7);
+    cols.add(title);
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> DisplayFormatAdaptor.applyColumns(nativeDf, cols));
+    assertTrue(ex.getMessage().contains("groupingType"));
+  }
+
+  @Test
+  void apply_columns_categorized_is_authoritative_over_grouping_mirror() throws Exception {
+    // categorized drives the write; groupingType is its read mirror. An
+    // omitted groupingType (DTO default 0) on a categorized-only PUT must
+    // not clear grouping, and repeating the same PUT stays stable
+    // (#9410 codex reviews, rounds 1-2).
+    assertTrue(appliedCategorized(true, true, PSDisplayColumn.GROUPING_FLAT));
+    assertFalse(appliedCategorized(true, false, PSDisplayColumn.GROUPING_CATEGORY));
+    assertFalse(appliedCategorized(false, false, PSDisplayColumn.GROUPING_CATEGORY));
+    assertTrue(appliedCategorized(false, true, PSDisplayColumn.GROUPING_FLAT));
+    assertTrue(appliedCategorized(true, true, PSDisplayColumn.GROUPING_CATEGORY));
+    assertFalse(appliedCategorized(false, false, PSDisplayColumn.GROUPING_FLAT));
+  }
+
+  private static boolean appliedCategorized(
+      boolean storedCategorized, boolean dtoCategorized, int dtoGroupingType) throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    int displayId = nativeDf.getDisplayId();
+    PSKey storedKey = PSDisplayColumn.createKey("sys_title", displayId, false);
+    PSDisplayColumn stored = new PSDisplayColumn(storedKey);
+    stored.setDisplayName("Title");
+    stored.setDescription("");
+    stored.setGroupingType(
+        storedCategorized
+            ? PSDisplayColumn.GROUPING_CATEGORY
+            : PSDisplayColumn.GROUPING_FLAT);
+    stored.setRenderType(PSDisplayColumn.DATATYPE_TEXT);
+    stored.setPosition(0);
+    nativeDf.getColumnContainer().add(stored);
+
+    DisplayFormatColumnList cols = new DisplayFormatColumnList();
+    DisplayFormatColumn dto = new DisplayFormatColumn();
+    dto.setSource("sys_title");
+    dto.setCategorized(dtoCategorized);
+    dto.setGroupingType(dtoGroupingType);
+    cols.add(dto);
+
+    DisplayFormatAdaptor.applyColumns(nativeDf, cols);
+    PSDisplayColumn persisted =
+        (PSDisplayColumn) nativeDf.getColumnContainer().get(0);
+    return persisted.isCategorized();
   }
 
   private PSErrorResultsException lockResultsException() {
