@@ -278,6 +278,10 @@ public class PSWidgetService implements IPSWidgetService {
   private PSPkgInfo findPackageInfo(String widgetName) {
     PSPkgInfo pkgInfo = null;
 
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #9412; same as
+    // #6325/#5898/#5910/#5927) — "/" joins the CMS logical USER_DEPENDENCY id name:
+    // PSWidgetDao.getBaseConfigDir() normalizes '\' to '/', and the string is only a
+    // PSIdNameHelper guid lookup key below, never opened as a filesystem path.
     var filepath = widgetDao.getBaseConfigDir() + "/" + widgetName + ".xml";
     var pkgElem =
         pkgInfoSvc.findPkgElementByObject(

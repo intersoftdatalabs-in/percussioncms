@@ -47,6 +47,7 @@ import java.io.FileNotFoundException;
 import java.io.FilenameFilter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Collectors;
 import org.apache.commons.io.FileUtils;
@@ -128,10 +129,19 @@ public class PSThemeService implements IPSThemeService {
     summary.setThumbUrl(url);
     File cssFile = getCssFile(themeName);
     if (cssFile != null) {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #9412; same as
+      // #6325/#5898/#5910/#5927) — cssFilePath is a web-relative URL path
+      // (PSThemeSummary javadoc; PSRenderLinkService renders it via makeThemeURL),
+      // so '/' must stay even on Windows; filesystem consumers tolerate '/' or
+      // join it under the themes root with File.separator.
       summary.setCssFilePath(themeName + "/" + cssFile.getName());
     }
     File regionCssFile = getRegionCssFileOrNull(themeName);
     if (regionCssFile != null) {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #9412; same as
+      // #6325/#5898/#5910/#5927) — regionCssFilePath is likewise a web-relative URL
+      // path (themeName + THEME_REGION_CSS_PATH "perc/perc_region.css") rendered
+      // into URLs by PSRenderLinkService; '/' is the URL separator, not an OS join.
       summary.setRegionCssFilePath(themeName + "/" + THEME_REGION_CSS_PATH);
     }
   }
@@ -224,6 +234,11 @@ public class PSThemeService implements IPSThemeService {
 
   private String getCachedRegionCSSRelativePath(String theme) {
     PSPathInjectionGuard.requireSafeFileName(theme);
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #9412; same as
+    // #6325/#5898/#5910/#5927) — this string is returned to callers as the cached
+    // region CSS *URL* (see getCachedRegionCSSRelativeURL), so '/' is the URL
+    // separator; the filesystem twin in getCachedRegionCSSFileOnly resolves the
+    // same segments via PSPathInjectionGuard.requireUnderBase.
     return safeSessionSegment(getCurrentSessionId()) + "/" + theme + "/" + THEME_REGION_CSS_PATH;
   }
 
@@ -542,7 +557,10 @@ public class PSThemeService implements IPSThemeService {
   public String getThemeRootDirectory(String themeName) {
     notEmpty(themeName);
 
-    return getThemesRootDirectory() + "/" + themeName;
+    // Genuine filesystem directory (unlike getThemeRootUrl above): resolve with
+    // NIO Path so Windows gets '\' and a trailing separator on the configured
+    // root never doubles — see issue #9412 adjudication.
+    return Path.of(getThemesRootDirectory()).resolve(themeName).toString();
   }
 
   public PSRegionCSS getRegionCSS(

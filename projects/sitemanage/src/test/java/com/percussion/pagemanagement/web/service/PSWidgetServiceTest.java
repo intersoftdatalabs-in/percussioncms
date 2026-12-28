@@ -47,6 +47,7 @@ import com.percussion.share.service.exception.PSSpringValidationException;
 import com.percussion.utils.guid.IPSGuid;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
@@ -186,15 +187,24 @@ class PSWidgetServiceTest {
     when(pkgInfo.getPublisherUrl()).thenReturn("http://publisher");
     when(pkgInfo.getPackageVersion()).thenReturn("1.2.3");
 
+    var capturedId = new AtomicReference<String>();
     try (MockedStatic<PSIdNameHelper> idName = mockStatic(PSIdNameHelper.class)) {
       idName
           .when(() -> PSIdNameHelper.getGuid(anyString(), eq(PSTypeEnum.USER_DEPENDENCY)))
-          .thenReturn(guid);
+          .thenAnswer(
+              invocation -> {
+                capturedId.set(invocation.getArgument(0, String.class));
+                return guid;
+              });
       var request = new PSWidgetPackageInfoRequest();
       request.setWidgetNames(List.of("w1"));
 
       PSWidgetPackageInfoResult result = service.findWidgetPackageInfo(request);
 
+      // The USER_DEPENDENCY id name is a CMS logical path joined with '/'
+      // regardless of OS (getBaseConfigDir normalizes to '/'), never a
+      // filesystem path — see #9412 adjudication in PSWidgetService.
+      assertEquals("base/w1.xml", capturedId.get());
       assertEquals(1, result.getPackageInfoList().size());
       PSWidgetPackageInfo info = result.getPackageInfoList().get(0);
       assertEquals(Optional.of("w1"), info.getWidgetName());
