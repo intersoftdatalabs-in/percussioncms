@@ -892,8 +892,6 @@ public class PSConditionalEvaluator {
    */
   private static boolean makeComparable2Obj(Object left, Object right, int opCode)
       throws PSEvaluationException {
-    boolean result = false;
-
     int leftType = PSDataConverter.getDataType(left);
     int rightType = PSDataConverter.getDataType(right);
 
@@ -902,16 +900,8 @@ public class PSConditionalEvaluator {
     OPCODE_ISNULL as per SQL92 standard which defines that all
     cases, even = and <> should return false when the left side
     is NULL */
-    if (opCode == OPCODE_ISNULL || opCode == OPCODE_ISNOTNULL) {
-      if ((leftType == PSDataConverter.DATATYPE_NULLTEXT)
-          || (leftType == PSDataConverter.DATATYPE_NULL)) {
-        // null or empty string on the left - true for ISNULL false otherwise
-        return (opCode == OPCODE_ISNULL);
-      } else {
-        // not null on the left - reverse of the above case.
-        return (opCode != OPCODE_ISNULL);
-      }
-    }
+    Boolean nullOperatorResult = evaluateNullOperator(opCode, leftType);
+    if (nullOperatorResult != null) return nullOperatorResult;
 
     /* this method doesn't support comparing sets with sets, must use
        {@link @makeComparable2Lists(List, List, int)} instead.
@@ -925,47 +915,23 @@ public class PSConditionalEvaluator {
        OPCODE_NOTBETWEEN and the object is not of type PSLiteralSet then
        make an attempt to convert into PSLiteralSet.
     */
-    if ((opCode == OPCODE_IN)
-        || (opCode == OPCODE_NOTIN)
-        || (opCode == OPCODE_BETWEEN)
-        || (opCode == OPCODE_NOTBETWEEN)) {
-      try {
-        right = PSDataConverter.convertToSet(right);
-        rightType = PSDataConverter.getDataType(right);
-      } catch (Exception e) {
-        Object[] args = {rightType, getStringOperator(opCode)};
-        throw new PSEvaluationException(DataErrorCodes.OPERATOR_INVALID_FOR_TYPE, args);
-      }
+    if (isSetOperator(opCode)) {
+      right = convertRightToLiteralSet(right, rightType, opCode);
+      rightType = PSDataConverter.getDataType(right);
     }
 
     /*
      * make sure that on the right of the BETWEEN operand we have a set
      * of exactly two items.
      */
-    if ((opCode == OPCODE_BETWEEN) || (opCode == OPCODE_NOTBETWEEN)) {
-      // Accept List or PSLiteralSet of size 2
-      int size = 0;
-      if (right instanceof List<?>) {
-        size = ((List<?>) right).size();
-      } else if (right instanceof PSLiteralSet) {
-        size = ((PSLiteralSet) right).size();
-      }
-      if (size != 2) {
-        Object[] args = {rightType, getStringOperator(opCode)};
-        throw new PSEvaluationException(DataErrorCodes.OPERATOR_INVALID_FOR_TYPE, args);
-      }
-    }
+    validateBetweenRightOperand(right, rightType, opCode);
 
     /* Get the best type for comparison */
     // REFACTORED: CP-JAVA11 - getBestComparisonType not present; use leftType/rightType as needed.
     int bestType = leftType; // fallback: use leftType
 
     // this is important to handle conversion from string to date
-    FastDateFormat dateFormat = null;
-
-    if (left instanceof PSDateLiteral) dateFormat = ((PSDateLiteral) left).getDateFormat();
-    else if (right instanceof PSDateLiteral) dateFormat = ((PSDateLiteral) right).getDateFormat();
-    else if (right instanceof PSLiteralSet) dateFormat = getDateFormat((PSLiteralSet) right);
+    FastDateFormat dateFormat = resolveDateFormat(left, right);
 
     /*
      if appropriate attempt to convert left and right to the same data type
@@ -985,54 +951,97 @@ public class PSConditionalEvaluator {
       throw new PSEvaluationException(DataErrorCodes.UNSUPPORTED_CONVERSION, args);
     }
 
+    return compareByBestType(bestType, opCode, left, right, dateFormat);
+  }
+
+  /**
+   * Evaluate an ISNULL/ISNOTNULL comparison against the type of the left operand.
+   *
+   * @return the comparison result, or {@code null} when the operator is not a null operator and
+   *     the caller should continue with the regular comparison
+   */
+  private static Boolean evaluateNullOperator(int opCode, int leftType) {
+    if ((opCode != OPCODE_ISNULL) && (opCode != OPCODE_ISNOTNULL)) return null;
+
+    if ((leftType == PSDataConverter.DATATYPE_NULLTEXT)
+        || (leftType == PSDataConverter.DATATYPE_NULL)) {
+      // null or empty string on the left - true for ISNULL false otherwise
+      return (opCode == OPCODE_ISNULL);
+    }
+
+    // not null on the left - reverse of the above case.
+    return (opCode != OPCODE_ISNULL);
+  }
+
+  /** Whether the operator compares the left operand against a set on the right. */
+  private static boolean isSetOperator(int opCode) {
+    return (opCode == OPCODE_IN)
+        || (opCode == OPCODE_NOTIN)
+        || (opCode == OPCODE_BETWEEN)
+        || (opCode == OPCODE_NOTBETWEEN);
+  }
+
+  /** Convert the right operand to a literal set for a set operator. */
+  private static Object convertRightToLiteralSet(Object right, int rightType, int opCode)
+      throws PSEvaluationException {
+    try {
+      return PSDataConverter.convertToSet(right);
+    } catch (Exception e) {
+      Object[] args = {rightType, getStringOperator(opCode)};
+      throw new PSEvaluationException(DataErrorCodes.OPERATOR_INVALID_FOR_TYPE, args);
+    }
+  }
+
+  /** Ensure the right operand of a BETWEEN/NOTBETWEEN operator holds exactly two items. */
+  private static void validateBetweenRightOperand(Object right, int rightType, int opCode)
+      throws PSEvaluationException {
+    if ((opCode != OPCODE_BETWEEN) && (opCode != OPCODE_NOTBETWEEN)) return;
+
+    // Accept List or PSLiteralSet of size 2
+    if (literalSetSize(right) != 2) {
+      Object[] args = {rightType, getStringOperator(opCode)};
+      throw new PSEvaluationException(DataErrorCodes.OPERATOR_INVALID_FOR_TYPE, args);
+    }
+  }
+
+  /** Size of a List or PSLiteralSet operand; {@code 0} for any other type. */
+  private static int literalSetSize(Object right) {
+    if (right instanceof List<?>) {
+      return ((List<?>) right).size();
+    }
+    if (right instanceof PSLiteralSet) {
+      return ((PSLiteralSet) right).size();
+    }
+    return 0;
+  }
+
+  /** Date format from a date literal operand or literal set, if any. */
+  private static FastDateFormat resolveDateFormat(Object left, Object right) {
+    if (left instanceof PSDateLiteral) return ((PSDateLiteral) left).getDateFormat();
+    if (right instanceof PSDateLiteral) return ((PSDateLiteral) right).getDateFormat();
+    if (right instanceof PSLiteralSet) return getDateFormat((PSLiteralSet) right);
+    return null;
+  }
+
+  /** Dispatch the comparison on the best comparison type chosen by the caller. */
+  private static boolean compareByBestType(
+      int bestType, int opCode, Object left, Object right, FastDateFormat dateFormat)
+      throws PSEvaluationException {
     switch (bestType) {
       case PSDataConverter.DATATYPE_NUMERIC:
       case PSDataConverter.DATATYPE_DOUBLE:
       case PSDataConverter.DATATYPE_LONG:
       case PSDataConverter.DATATYPE_INT:
-        if (right instanceof PSLiteralSet) {
-          result = compareWithNumericSet(opCode, left, right, dateFormat);
-        } else {
-          // based on the type must be one of the Comparable classes
-
-          Comparable<Object> leftComp = (Comparable<Object>) left;
-
-          Comparable<Object> rightComp = (Comparable<Object>) right;
-          result = compare(opCode, leftComp, rightComp);
-        }
-        break;
+        return compareNumericOperand(opCode, left, right, dateFormat);
 
       case PSDataConverter.DATATYPE_DATE:
-        if (right instanceof PSLiteralSet) {
-          result = compareWithNumericSet(opCode, left, right, dateFormat);
-        } else {
-          Date leftDate = (Date) left;
-          Date rightDate = (Date) right;
-
-          try {
-            result = compareNumber(opCode, leftDate.getTime(), rightDate.getTime());
-          } catch (PSEvaluationException e) {
-            // that message is not as clear as this one
-            // (shows the numbers rather than times)
-            Object[] args = {leftDate.toString(), getStringOperator(opCode), rightDate.toString()};
-            throw new PSEvaluationException(DataErrorCodes.WRONG_OPERATOR_USAGE, args);
-          }
-        }
-        break;
+        return compareDateOperand(opCode, left, right, dateFormat);
 
       case PSDataConverter.DATATYPE_TEXT:
-        if (right instanceof PSLiteralSet) {
-          result = compareWithTextSet(opCode, left, right);
-        } else {
-          String leftString = (String) left;
-          String rightString = (String) right;
-          result = compareStrings(opCode, leftString, rightString);
-        }
-        break;
+        return compareTextOperand(opCode, left, right);
 
       case PSDataConverter.DATATYPE_NULL:
-        result = compareNulls(opCode);
-        break;
+        return compareNulls(opCode);
 
       // case PSDataConverter.DATATYPE_BINARY:
       // case PSDataConverter.DATATYPE_UNKNOWN:
@@ -1044,8 +1053,53 @@ public class PSConditionalEvaluator {
         Object[] args = {left.getClass().getName(), right.getClass().getName()};
         throw new PSEvaluationException(DataErrorCodes.TYPE_COMPARISON_UNSUPPORTED, args);
     }
+  }
 
-    return result;
+  /** Compare a numeric operand, delegating literal-set comparisons to the set evaluator. */
+  private static boolean compareNumericOperand(
+      int opCode, Object left, Object right, FastDateFormat dateFormat)
+      throws PSEvaluationException {
+    if (right instanceof PSLiteralSet) {
+      return compareWithNumericSet(opCode, left, right, dateFormat);
+    }
+
+    // based on the type must be one of the Comparable classes
+    Comparable<Object> leftComp = (Comparable<Object>) left;
+    Comparable<Object> rightComp = (Comparable<Object>) right;
+    return compare(opCode, leftComp, rightComp);
+  }
+
+  /** Compare a date operand, delegating literal-set comparisons to the set evaluator. */
+  private static boolean compareDateOperand(
+      int opCode, Object left, Object right, FastDateFormat dateFormat)
+      throws PSEvaluationException {
+    if (right instanceof PSLiteralSet) {
+      return compareWithNumericSet(opCode, left, right, dateFormat);
+    }
+
+    Date leftDate = (Date) left;
+    Date rightDate = (Date) right;
+
+    try {
+      return compareNumber(opCode, leftDate.getTime(), rightDate.getTime());
+    } catch (PSEvaluationException e) {
+      // that message is not as clear as this one
+      // (shows the numbers rather than times)
+      Object[] args = {leftDate.toString(), getStringOperator(opCode), rightDate.toString()};
+      throw new PSEvaluationException(DataErrorCodes.WRONG_OPERATOR_USAGE, args);
+    }
+  }
+
+  /** Compare a text operand, delegating literal-set comparisons to the set evaluator. */
+  private static boolean compareTextOperand(int opCode, Object left, Object right)
+      throws PSEvaluationException {
+    if (right instanceof PSLiteralSet) {
+      return compareWithTextSet(opCode, left, right);
+    }
+
+    String leftString = (String) left;
+    String rightString = (String) right;
+    return compareStrings(opCode, leftString, rightString);
   }
 
   /** Determine whether the operator code is valid or not. */
@@ -1053,52 +1107,26 @@ public class PSConditionalEvaluator {
     return false;
   }
 
+  /** Result of preparing the left operand of a numeric/date set comparison. */
+  private record NumericSetPreparation(Object left, boolean convertTextLiteralToDate) {}
+
   private static boolean compareWithNumericSet(
       int opCode, Object left, Object right, FastDateFormat dateFormat)
       throws PSEvaluationException {
     String leftName = left.getClass().getName();
     String rightName = right.getClass().getName();
 
-    if ((opCode != OPCODE_BETWEEN)
-        && (opCode != OPCODE_NOTBETWEEN)
-        && (opCode != OPCODE_IN)
-        && (opCode != OPCODE_NOTIN)) {
-      Object[] args = {leftName, getStringOperator(opCode), rightName};
-      throw new PSEvaluationException(DataErrorCodes.WRONG_OPERATOR_USAGE, args);
-    }
+    validateNumericSetOperator(opCode, leftName, rightName);
 
     // set elements could be PSNumericLiteral or PSDateLiteral
-    PSLiteralSet numSet = (PSLiteralSet) right;
-
+    PSLiteralSet numSet = requireNonEmptyLiteralSet(right, leftName, opCode, rightName);
     int setSize = numSet.size();
 
-    if (setSize < 1) {
-      Object[] args = {leftName, getStringOperator(opCode), rightName};
-      throw new PSEvaluationException(DataErrorCodes.WRONG_OPERATOR_USAGE, args);
-    }
+    NumericSetPreparation preparation = prepareNumericSetLeft(left, right, dateFormat);
+    left = preparation.left();
+    boolean convertTextLiteralToDate = preparation.convertTextLiteralToDate();
 
-    boolean convertTextLiteralToDate = false;
-
-    if (dateFormat != null) {
-      PSLiteral lit = (PSLiteral) ((PSLiteralSet) right).get(0);
-      if ((lit instanceof PSDateLiteral) && (left instanceof String)) {
-        try {
-          left = dateFormat.parse((String) left);
-        } catch (Exception ignore) {
-          // If this fails, let it fall through to the data converter
-          // to attempt the comparison.
-        }
-      } else if ((lit instanceof PSTextLiteral)
-          && ((left instanceof Date) || (left instanceof PSDateLiteral))) {
-        convertTextLiteralToDate = true;
-      }
-    }
-
-    if (((opCode == OPCODE_BETWEEN) && (setSize != 2))
-        || ((opCode == OPCODE_NOTBETWEEN) && (setSize != 2))) {
-      Object[] args = {leftName, getStringOperator(opCode), rightName};
-      throw new PSEvaluationException(DataErrorCodes.WRONG_OPERATOR_USAGE, args);
-    }
+    validateBetweenSetSize(opCode, setSize, leftName, rightName);
 
     if ((opCode == OPCODE_IN) || (opCode == OPCODE_NOTIN)) {
       // REFACTORED: CP-JAVA11 - Dead code removed. Implement logic as needed.
@@ -1106,25 +1134,8 @@ public class PSConditionalEvaluator {
     }
 
     //  It's a between
-    Object obj1 = numSet.get(0);
-    Object obj2 = numSet.get(1);
-
-    if (convertTextLiteralToDate) {
-      try {
-        if (dateFormat != null) {
-          obj1 = dateFormat.parse(((PSTextLiteral) obj1).getText());
-        }
-      } catch (Exception ignore) {
-        // If this fails, let it fall through to the data converter
-      }
-      try {
-        if (dateFormat != null) {
-          obj2 = dateFormat.parse(((PSTextLiteral) obj2).getText());
-        }
-      } catch (Exception ignore) {
-        // If this fails, let it fall through to the data converter
-      }
-    }
+    Object obj1 = convertTextBound(numSet.get(0), convertTextLiteralToDate, dateFormat);
+    Object obj2 = convertTextBound(numSet.get(1), convertTextLiteralToDate, dateFormat);
 
     int return1 = Integer.MIN_VALUE;
     int return2 = Integer.MIN_VALUE;
@@ -1142,6 +1153,95 @@ public class PSConditionalEvaluator {
     } else {
       return (opCode == OPCODE_NOTBETWEEN);
     }
+  }
+
+  /** Ensure the operator is one that compares against a numeric/date literal set. */
+  private static void validateNumericSetOperator(
+      int opCode, String leftName, String rightName) throws PSEvaluationException {
+    if ((opCode != OPCODE_BETWEEN)
+        && (opCode != OPCODE_NOTBETWEEN)
+        && (opCode != OPCODE_IN)
+        && (opCode != OPCODE_NOTIN)) {
+      throwWrongOperatorUsage(leftName, opCode, rightName);
+    }
+  }
+
+  /**
+   * Cast the right operand to a literal set and ensure it is not empty.
+   *
+   * @return the literal set
+   */
+  private static PSLiteralSet requireNonEmptyLiteralSet(
+      Object right, String leftName, int opCode, String rightName)
+      throws PSEvaluationException {
+    PSLiteralSet literalSet = (PSLiteralSet) right;
+
+    if (literalSet.size() < 1) {
+      throwWrongOperatorUsage(leftName, opCode, rightName);
+    }
+
+    return literalSet;
+  }
+
+  /** Throw the shared wrong-operator-usage error for a left/operator/right name triple. */
+  private static void throwWrongOperatorUsage(String leftName, int opCode, String rightName)
+      throws PSEvaluationException {
+    Object[] args = {leftName, getStringOperator(opCode), rightName};
+    throw new PSEvaluationException(DataErrorCodes.WRONG_OPERATOR_USAGE, args);
+  }
+
+  /** Ensure a BETWEEN/NOTBETWEEN comparison is against a set of exactly two items. */
+  private static void validateBetweenSetSize(
+      int opCode, int setSize, String leftName, String rightName)
+      throws PSEvaluationException {
+    if (((opCode == OPCODE_BETWEEN) && (setSize != 2))
+        || ((opCode == OPCODE_NOTBETWEEN) && (setSize != 2))) {
+      throwWrongOperatorUsage(leftName, opCode, rightName);
+    }
+  }
+
+  /**
+   * Prepare the left operand of a numeric/date set comparison: parse a string left operand with
+   * the set's date format when the first set element is a date literal, or flag text-literal set
+   * elements for conversion to dates when the left operand is a date.
+   */
+  private static NumericSetPreparation prepareNumericSetLeft(
+      Object left, Object right, FastDateFormat dateFormat) {
+    if (dateFormat == null) return new NumericSetPreparation(left, false);
+
+    PSLiteral lit = (PSLiteral) ((PSLiteralSet) right).get(0);
+    if ((lit instanceof PSDateLiteral) && (left instanceof String)) {
+      try {
+        return new NumericSetPreparation(dateFormat.parse((String) left), false);
+      } catch (Exception ignore) {
+        // If this fails, let it fall through to the data converter
+        // to attempt the comparison.
+        return new NumericSetPreparation(left, false);
+      }
+    }
+    if ((lit instanceof PSTextLiteral)
+        && ((left instanceof Date) || (left instanceof PSDateLiteral))) {
+      return new NumericSetPreparation(left, true);
+    }
+    return new NumericSetPreparation(left, false);
+  }
+
+  /**
+   * Convert a BETWEEN bound from a text literal to a date when requested; on any failure the
+   * original bound is kept so it can fall through to the data converter.
+   */
+  private static Object convertTextBound(
+      Object bound, boolean convertTextLiteralToDate, FastDateFormat dateFormat) {
+    if (!convertTextLiteralToDate) return bound;
+
+    try {
+      if (dateFormat != null) {
+        return dateFormat.parse(((PSTextLiteral) bound).getText());
+      }
+    } catch (Exception ignore) {
+      // If this fails, let it fall through to the data converter
+    }
+    return bound;
   }
 
   // Removed duplicate or misplaced block that caused opCode scoping and return issues.
@@ -1176,58 +1276,66 @@ public class PSConditionalEvaluator {
     String leftName = left.getClass().getName();
     String rightName = right.getClass().getName();
 
-    if ((opCode != OPCODE_IN) && (opCode != OPCODE_NOTIN)) {
-      Object[] args = {leftName, getStringOperator(opCode), rightName};
-      throw new PSEvaluationException(DataErrorCodes.WRONG_OPERATOR_USAGE, args);
-    }
+    validateTextSetOperator(opCode, leftName, rightName);
 
     // elements in the set could be PSNumericLiteral, PSDateLiteral, or PSTextLiteral
-    PSLiteralSet numSet = (PSLiteralSet) right;
+    PSLiteralSet numSet = requireNonEmptyLiteralSet(right, leftName, opCode, rightName);
 
-    int setSize = numSet.size();
-
-    if (setSize < 1) {
-      Object[] args = {leftName, getStringOperator(opCode), rightName};
-      throw new PSEvaluationException(DataErrorCodes.WRONG_OPERATOR_USAGE, args);
-    }
-
-    boolean isNumericLiteralSet = false;
-    boolean isDateLiteralSet = false;
-    boolean isTextLiteralSet = false;
-
-    if ((numSet.get(0)) instanceof PSTextLiteral) isTextLiteralSet = true;
-    else if ((numSet.get(0)) instanceof PSNumericLiteral) isNumericLiteralSet = true;
-    else if ((numSet.get(0)) instanceof PSDateLiteral) isDateLiteralSet = true;
-    else throw new PSEvaluationException(DataErrorCodes.WRONG_DATA_COMPARISON);
+    LiteralSetKind kind = literalSetKind(numSet.get(0));
 
     String leftString = (String) left;
 
-    boolean result;
-    switch (opCode) {
-      case OPCODE_IN:
-      case OPCODE_NOTIN:
-        result = false;
-        String rightString = "";
-        for (int i = 0; i < setSize; i++) {
-          if (isTextLiteralSet == true) rightString = ((PSTextLiteral) (numSet.get(i))).getText();
-          else if (isNumericLiteralSet == true)
-            rightString = (((PSNumericLiteral) (numSet.get(i))).getNumber()).toString();
-          else if (isDateLiteralSet == true)
-            rightString = (((PSDateLiteral) (numSet.get(i))).getDate()).toString();
+    boolean result = containsLiteralString(leftString, numSet, kind);
+    if (opCode == OPCODE_NOTIN) result = !result;
 
-          if (leftString.equals(rightString)) {
-            result = true;
-            break;
-          }
-        }
-        if (opCode == OPCODE_NOTIN) result = !result;
-
-        break;
-      default:
-        Object[] args = {leftName, getStringOperator(opCode), rightName};
-        throw new PSEvaluationException(DataErrorCodes.WRONG_OPERATOR_USAGE, args);
-    }
     return result;
+  }
+
+  /** Element type that determines how literal set elements are rendered as strings. */
+  private enum LiteralSetKind {
+    TEXT,
+    NUMERIC,
+    DATE
+  }
+
+  /** Ensure the operator is one that compares against a text literal set. */
+  private static void validateTextSetOperator(
+      int opCode, String leftName, String rightName) throws PSEvaluationException {
+    if ((opCode != OPCODE_IN) && (opCode != OPCODE_NOTIN)) {
+      throwWrongOperatorUsage(leftName, opCode, rightName);
+    }
+  }
+
+  /** Kind of a literal set, determined by its first element. */
+  private static LiteralSetKind literalSetKind(Object firstElement)
+      throws PSEvaluationException {
+    if (firstElement instanceof PSTextLiteral) return LiteralSetKind.TEXT;
+    if (firstElement instanceof PSNumericLiteral) return LiteralSetKind.NUMERIC;
+    if (firstElement instanceof PSDateLiteral) return LiteralSetKind.DATE;
+
+    throw new PSEvaluationException(DataErrorCodes.WRONG_DATA_COMPARISON);
+  }
+
+  /** Whether any element of the set renders to the same string as the left operand. */
+  private static boolean containsLiteralString(
+      String leftString, PSLiteralSet literalSet, LiteralSetKind kind) {
+    int setSize = literalSet.size();
+    for (int i = 0; i < setSize; i++) {
+      String rightString = literalElementAsString(literalSet.get(i), kind);
+      if (leftString.equals(rightString)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Render a literal set element as a string according to the set kind. */
+  private static String literalElementAsString(Object element, LiteralSetKind kind) {
+    if (kind == LiteralSetKind.TEXT) return ((PSTextLiteral) element).getText();
+    if (kind == LiteralSetKind.NUMERIC) {
+      return (((PSNumericLiteral) element).getNumber()).toString();
+    }
+    return (((PSDateLiteral) element).getDate()).toString();
   }
 
   // this is where we store our PSConditionalToken objects
