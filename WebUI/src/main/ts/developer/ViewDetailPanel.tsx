@@ -37,11 +37,14 @@ import {
   isCustomViewType,
   isPackagedCxViewName,
   isProtectedViewWrite,
+  isValidViewMaxResultsText,
   isValidViewName,
   isValidViewUrl,
   isViewWriteReady,
+  normalizeViewMaxResults,
   normalizeViewName,
   normalizeViewUrl,
+  parseViewMaxResultsText,
   parseViewParentCategory,
   saveView,
   type ViewParentCategoryValue,
@@ -196,6 +199,10 @@ export function ViewDetailPanel({
   const [parentCategory, setParentCategory] = useState<ViewParentCategoryValue>(
     VIEW_PARENT_CATEGORY_DEFAULT,
   );
+  const [maxResultsText, setMaxResultsText] = useState("");
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [userCustomizable, setUserCustomizable] = useState(false);
+  const [useExternalSearch, setUseExternalSearch] = useState(false);
   const [searchEngineType, setSearchEngineType] = useState("");
   const [searchMode, setSearchMode] = useState("");
   const [fullTextQuery, setFullTextQuery] = useState("");
@@ -270,6 +277,10 @@ export function ViewDetailPanel({
         setParentCategory(
           parseViewParentCategory(d.parentCategory) ?? VIEW_PARENT_CATEGORY_DEFAULT,
         );
+        setMaxResultsText(normalizeViewMaxResults(d.maximumResultSize));
+        setCaseSensitive(Boolean(d.caseSensitive));
+        setUserCustomizable(Boolean(d.userCustomizable));
+        setUseExternalSearch(Boolean(d.useExternalSearch));
         setSearchEngineType(ftsText(d.searchEngineType));
         setSearchMode(ftsText(d.searchMode));
         setFullTextQuery(ftsText(d.fullTextQuery));
@@ -304,6 +315,11 @@ export function ViewDetailPanel({
   const loadedDf = detail?.displayFormatId == null ? "" : String(detail.displayFormatId);
   const loadedParentCategory =
     parseViewParentCategory(detail?.parentCategory) ?? VIEW_PARENT_CATEGORY_DEFAULT;
+  const loadedMaxResultsText = normalizeViewMaxResults(detail?.maximumResultSize);
+  const loadedCaseSensitive = Boolean(detail?.caseSensitive);
+  const loadedUserCustomizable = Boolean(detail?.userCustomizable);
+  const loadedUseExternalSearch = Boolean(detail?.useExternalSearch);
+  const maxResultsValid = isValidViewMaxResultsText(maxResultsText);
   const loadedEngine = ftsText(detail?.searchEngineType);
   const loadedMode = ftsText(detail?.searchMode);
   const loadedFullText = ftsText(detail?.fullTextQuery);
@@ -327,6 +343,13 @@ export function ViewDetailPanel({
     bodyFilter !== loadedBodyFilter ||
     folderPath !== loadedFolder ||
     includeSubFolders !== loadedSubFolders;
+  const maxResultsDirty =
+    maxResultsText.trim() !== "" && maxResultsText.trim() !== loadedMaxResultsText;
+  const settingsDirty =
+    maxResultsDirty ||
+    caseSensitive !== loadedCaseSensitive ||
+    userCustomizable !== loadedUserCustomizable ||
+    useExternalSearch !== loadedUseExternalSearch;
   const dirty =
     isNew ||
     normalizeViewName(name) !== loadedName ||
@@ -336,6 +359,7 @@ export function ViewDetailPanel({
     normalizeViewUrl(url) !== normalizeViewUrl(loadedUrl) ||
     displayFormatId !== loadedDf ||
     parentCategory !== loadedParentCategory ||
+    settingsDirty ||
     optionsDirty;
   const objectGuid = resolveViewObjectGuid(detail, catalogGuid);
   const writeKey = objectGuid || idOrName || createdKey || normalizeViewName(name);
@@ -356,12 +380,13 @@ export function ViewDetailPanel({
     !busy &&
     !protectedWrite &&
     anyDirty &&
+    maxResultsValid &&
     (isNew || heldLock) &&
     isViewWriteReady({ isNew, name, type, url });
   // Step-0 Continue gate mirrors the identity half of canSave: name readiness
   // only (type/URL live on step 1 and the save button enforces full readiness).
   const canAdvanceCreate = !busy && !protectedWrite && isValidViewName(name);
-  const canSaveFields = !busy && heldLock && fieldsDirty;
+  const canSaveFields = !busy && heldLock && fieldsDirty && maxResultsValid;
   const canExecute = !isNew && Boolean(writeKey) && customUrl && !busy && !loading;
 
   function writeBody(): ViewWriteBody {
@@ -375,6 +400,19 @@ export function ViewDetailPanel({
     };
     if (df.trim()) {
       body.displayFormatId = df.trim();
+    }
+    const maxResults = parseViewMaxResultsText(maxResultsText);
+    if (maxResults !== undefined && (isNew || maxResultsDirty)) {
+      body.maximumResultSize = maxResults;
+    }
+    if (isNew || caseSensitive !== loadedCaseSensitive) {
+      body.caseSensitive = caseSensitive;
+    }
+    if (isNew || userCustomizable !== loadedUserCustomizable) {
+      body.userCustomizable = userCustomizable;
+    }
+    if (!customUrl && (isNew || useExternalSearch !== loadedUseExternalSearch)) {
+      body.useExternalSearch = useExternalSearch;
     }
     applyFtsOptions(body, optionsDirty, {
       searchEngineType,
@@ -491,6 +529,10 @@ export function ViewDetailPanel({
     setParentCategory(
       parseViewParentCategory(saved.parentCategory) ?? VIEW_PARENT_CATEGORY_DEFAULT,
     );
+    setMaxResultsText(normalizeViewMaxResults(saved.maximumResultSize));
+    setCaseSensitive(Boolean(saved.caseSensitive));
+    setUserCustomizable(Boolean(saved.userCustomizable));
+    setUseExternalSearch(Boolean(saved.useExternalSearch));
     setSearchEngineType(ftsText(saved.searchEngineType));
     setSearchMode(ftsText(saved.searchMode));
     setFullTextQuery(ftsText(saved.fullTextQuery));
@@ -756,7 +798,16 @@ export function ViewDetailPanel({
           style={inputStyle}
           value={canonicalViewType(type)}
           disabled={busy || protectedWrite || !isNew}
-          onChange={(e) => setType(e.target.value)}
+          onChange={(e) => {
+            const next = e.target.value;
+            setType(next);
+            if (isCustomViewType(next)) {
+              setUseExternalSearch(false);
+              if (searchEngineType === "external") {
+                setSearchEngineType("");
+              }
+            }
+          }}
         >
           <option value={VIEW_TYPE_STANDARD}>{DEV_MSG.VW_KIND_STANDARD}</option>
           <option value={VIEW_TYPE_CUSTOM}>{DEV_MSG.VW_KIND_CUSTOM}</option>
@@ -812,6 +863,69 @@ export function ViewDetailPanel({
           ))}
         </select>
       </div>
+      <div style={fieldStyle}>
+        <label htmlFor="vw-max-results">{DEV_MSG.VW_FORM_MAX_RESULTS}</label>
+        <input
+          id="vw-max-results"
+          data-testid="developer-vw-max-results"
+          style={{ ...inputStyle, fontFamily: "monospace" }}
+          inputMode="numeric"
+          value={maxResultsText}
+          disabled={fieldDisabled}
+          onChange={(e) => setMaxResultsText(e.target.value)}
+          autoComplete="off"
+        />
+        <span
+          data-testid="developer-vw-max-results-hint"
+          style={{
+            color: maxResultsValid ? catalogColors.muted : "#c53030",
+            fontSize: "0.85rem",
+          }}
+        >
+          {DEV_MSG.VW_MAX_RESULTS_INVALID}
+        </span>
+      </div>
+      <div style={{ ...fieldStyle, flexDirection: "row", alignItems: "center", gap: "8px" }}>
+        <input
+          id="vw-case-sensitive"
+          data-testid="developer-vw-case-sensitive"
+          type="checkbox"
+          checked={caseSensitive}
+          disabled={fieldDisabled}
+          onChange={(e) => setCaseSensitive(e.target.checked)}
+        />
+        <label htmlFor="vw-case-sensitive">{DEV_MSG.VW_FORM_CASE_SENSITIVE}</label>
+      </div>
+      <div style={{ ...fieldStyle, flexDirection: "row", alignItems: "center", gap: "8px" }}>
+        <input
+          id="vw-user-customizable"
+          data-testid="developer-vw-user-customizable"
+          type="checkbox"
+          checked={userCustomizable}
+          disabled={fieldDisabled}
+          onChange={(e) => setUserCustomizable(e.target.checked)}
+        />
+        <label htmlFor="vw-user-customizable">{DEV_MSG.VW_FORM_USER_CUSTOMIZABLE}</label>
+      </div>
+      <div style={{ ...fieldStyle, flexDirection: "row", alignItems: "center", gap: "8px" }}>
+        <input
+          id="vw-use-external-search"
+          data-testid="developer-vw-use-external-search"
+          type="checkbox"
+          checked={useExternalSearch && !customUrl}
+          disabled={fieldDisabled || customUrl}
+          onChange={(e) => {
+            const checked = e.target.checked;
+            setUseExternalSearch(checked);
+            if (checked) {
+              setSearchEngineType("external");
+            } else if (searchEngineType === "external") {
+              setSearchEngineType("");
+            }
+          }}
+        />
+        <label htmlFor="vw-use-external-search">{DEV_MSG.VW_FORM_USE_EXTERNAL_SEARCH}</label>
+      </div>
 
       <fieldset
         data-testid="developer-vw-fts"
@@ -826,7 +940,15 @@ export function ViewDetailPanel({
             style={inputStyle}
             value={searchEngineType}
             disabled={fieldDisabled}
-            onChange={(e) => setSearchEngineType(e.target.value)}
+            onChange={(e) => {
+              const value = e.target.value;
+              setSearchEngineType(value);
+              if (value === "external") {
+                setUseExternalSearch(true);
+              } else if (useExternalSearch) {
+                setUseExternalSearch(false);
+              }
+            }}
           >
             <option value="">{DEV_MSG.FTS_ENGINE_DEFAULT}</option>
             <option value="internal">{DEV_MSG.FTS_ENGINE_INTERNAL}</option>
@@ -1093,14 +1215,6 @@ export function ViewDetailPanel({
                     data-testid="developer-vw-detail-guid"
                   >
                     {objectGuid || "—"}
-                  </dd>
-                  <dt>{DEV_MSG.VW_COL_MAX}</dt>
-                  <dd style={{ margin: 0 }}>
-                    {detail?.maximumResultSize != null ? String(detail.maximumResultSize) : "—"}
-                  </dd>
-                  <dt>{DEV_MSG.VW_COL_CASE}</dt>
-                  <dd style={{ margin: 0 }}>
-                    {detail?.caseSensitive ? DEV_MSG.YES : DEV_MSG.NO}
                   </dd>
                 </dl>
 

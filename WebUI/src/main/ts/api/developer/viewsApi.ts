@@ -34,8 +34,11 @@ export { resolveViewObjectGuid };
  * key (not renamed on PUT). Field criteria are included on PUT when the SPA
  * saves the criterion list (omitted fields leave existing criteria unchanged).
  * {@code parentCategory} (1–4) sets the Content Explorer tree placement;
- * omitted leaves the stored/default category unchanged. Custom URL writes send
- * {@code url} + {@code customView} instead of fields.
+ * omitted leaves the stored/default category unchanged.
+ * {@code maximumResultSize} (-1 unlimited or positive) bounds results;
+ * {@code caseSensitive}, {@code userCustomizable}, and {@code useExternalSearch}
+ * are optional booleans — omit any of them to leave the stored value unchanged.
+ * Custom URL writes send {@code url} + {@code customView} instead of fields.
  */
 export type ViewWriteBody = Pick<
   ViewDef,
@@ -49,6 +52,10 @@ export type ViewWriteBody = Pick<
   | "url"
   | "customView"
 > & {
+  /** -1 unlimited or a positive bound; 0 / omitted keeps the stored maximum. */
+  maximumResultSize?: ViewDef["maximumResultSize"];
+  caseSensitive?: ViewDef["caseSensitive"];
+  userCustomizable?: ViewDef["userCustomizable"];
   /** FTS / folder-scope options; omit to leave stored values unchanged. */
   searchEngineType?: ViewDef["searchEngineType"];
   useExternalSearch?: ViewDef["useExternalSearch"];
@@ -108,6 +115,52 @@ export function parseViewParentCategory(raw: unknown): ViewParentCategoryValue |
 /** True when {@code raw} is a valid Content Explorer parent category (1–4). */
 export function isValidViewParentCategory(raw: unknown): raw is ViewParentCategoryValue {
   return parseViewParentCategory(raw) != null;
+}
+
+/** {@code PSSearch.UNLIMITED_MAX}: -1 means unlimited results. */
+export const VIEW_UNLIMITED_MAX_RESULTS = -1;
+
+/** {@code PSSearch.DEFAULT_MAX}: product default when the design max is unset. */
+export const VIEW_DEFAULT_MAX_RESULTS = 100;
+
+/** Java {@code int} upper bound for the wire {@code maximumResultSize}. */
+export const VIEW_MAX_RESULTS_LIMIT = 2_147_483_647;
+
+/**
+ * Normalize a wire/input maximumResultSize to trimmed text ("" when absent).
+ * A stored {@code 0} is the wire "omitted/unset" sentinel (the domain also treats
+ * {@code <= 0} as unset at execute time), so it maps to "" and never blocks an
+ * unrelated save with a client-side validation error.
+ */
+export function normalizeViewMaxResults(raw: unknown): string {
+  if (raw == null) return "";
+  const text = String(raw).trim();
+  return text === "0" ? "" : text;
+}
+
+/**
+ * True when the text is blank (omitted) or a legacy-valid maximum result size:
+ * {@code -1} (unlimited) or a positive whole number that fits the server's Java
+ * {@code int}. Zero, -2, out-of-range values, and non-numeric text are rejected
+ * client-side before save.
+ */
+export function isValidViewMaxResultsText(raw: string | undefined | null): boolean {
+  const text = raw == null ? "" : String(raw).trim();
+  if (!text) return true;
+  if (!/^-?\d+$/.test(text)) return false;
+  const value = Number(text);
+  if (!Number.isSafeInteger(value) || value > VIEW_MAX_RESULTS_LIMIT) return false;
+  return value === VIEW_UNLIMITED_MAX_RESULTS || value >= 1;
+}
+
+/**
+ * Parse a validated maximumResultSize text to the wire number. Blank returns
+ * {@code undefined} so the field is omitted (preserve stored value).
+ */
+export function parseViewMaxResultsText(raw: string | undefined | null): number | undefined {
+  const text = normalizeViewMaxResults(raw);
+  if (!text) return undefined;
+  return Number(text);
 }
 
 /** Seed / DCE internal name for the operator Inbox view. */

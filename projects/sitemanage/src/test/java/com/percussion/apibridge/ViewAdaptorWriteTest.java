@@ -935,6 +935,148 @@ class ViewAdaptorWriteTest {
   }
 
   @Test
+  void create_appliesExecutionSettings() throws Exception {
+    PSSearch view = stubView("MyView", false);
+    when(designWs.createViews(eq(List.of("MyView")), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(view));
+    stubCatalogVisibleAfterSave(view);
+
+    ViewDef body = new ViewDef();
+    body.setName("MyView");
+    body.setMaximumResultSize(50);
+    body.setCaseSensitive(true);
+    body.setUserCustomizable(true);
+    body.setUseExternalSearch(true);
+
+    adaptor.createView(body);
+
+    verify(view).setMaximumNumber(50);
+    verify(view).setCaseSensitive(true);
+    verify(view).setUserCustomizable(true);
+    verify(view)
+        .setProperty(PSSearch.PROP_SEARCH_ENGINE_TYPE, PSSearch.SEARCH_ENGINE_TYPE_EXTERNAL);
+    verify(view, never()).setParentCategory(anyInt());
+  }
+
+  @Test
+  void create_omittedSettings_preserveStoredDefaults() throws Exception {
+    PSSearch view = stubView("MyView", false);
+    when(designWs.createViews(eq(List.of("MyView")), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(view));
+    stubCatalogVisibleAfterSave(view);
+
+    ViewDef body = new ViewDef();
+    body.setName("MyView");
+
+    adaptor.createView(body);
+
+    verify(view, never()).setMaximumNumber(anyInt());
+    verify(view, never()).setCaseSensitive(anyBoolean());
+    verify(view, never()).setUserCustomizable(anyBoolean());
+    verify(view, never()).setProperty(eq(PSSearch.PROP_SEARCH_ENGINE_TYPE), any());
+    verify(view, never()).setParentCategory(anyInt());
+  }
+
+  @Test
+  void create_negativeMaximumResultSize_is400BeforeCreate() {
+    ViewDef body = new ViewDef();
+    body.setName("MyView");
+    body.setMaximumResultSize(-2);
+
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.createView(body));
+
+    assertTrue(ex.getMessage().contains("maximumResultSize"), ex.getMessage());
+    verify(designWs, never()).createViews(anyList(), any(), any());
+    verify(designWs, never()).saveViews(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void update_savesExecutionSettings() throws Exception {
+    PSSearch existing = stubView("MyView", false);
+    stubCatalogLoad(existing);
+    PSSearch locked = stubView("MyView", false);
+    when(designWs.loadViews(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(locked));
+
+    ViewDef body = new ViewDef();
+    body.setMaximumResultSize(-1);
+    body.setCaseSensitive(false);
+    body.setUserCustomizable(true);
+    body.setUseExternalSearch(false);
+
+    adaptor.saveView("MyView", body);
+
+    verify(locked).setMaximumNumber(-1);
+    verify(locked).setCaseSensitive(false);
+    verify(locked).setUserCustomizable(true);
+    verify(locked)
+        .setProperty(PSSearch.PROP_SEARCH_ENGINE_TYPE, PSSearch.SEARCH_ENGINE_TYPE_INTERNAL);
+    verify(designWs).saveViews(anyList(), eq(true), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void update_negativeMaximumResultSize_is400BeforeLockLoad() throws Exception {
+    PSSearch existing = stubView("MyView", false);
+    stubCatalogLoad(existing);
+
+    ViewDef body = new ViewDef();
+    body.setMaximumResultSize(-5);
+
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveView("MyView", body));
+
+    assertTrue(ex.getMessage().contains("maximumResultSize"), ex.getMessage());
+    verify(designWs, never()).loadViews(anyList(), eq(true), eq(false), any(), any());
+    verify(designWs, never()).saveViews(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void applyWritableFields_partialBooleanAndEngineSettings() {
+    PSSearch domain = mock(PSSearch.class);
+    ViewDef body = new ViewDef();
+    body.setCaseSensitive(false);
+    body.setUseExternalSearch(false);
+
+    ViewAdaptor.applyWritableFields(domain, body);
+
+    verify(domain).setCaseSensitive(false);
+    verify(domain).setProperty(PSSearch.PROP_SEARCH_ENGINE_TYPE, PSSearch.SEARCH_ENGINE_TYPE_INTERNAL);
+    verify(domain, never()).setUserCustomizable(anyBoolean());
+    verify(domain, never()).setParentCategory(anyInt());
+    verify(domain, never()).setMaximumNumber(anyInt());
+  }
+
+  @Test
+  void applyWritableFields_unlimitedMaximumResultSize() {
+    PSSearch domain = mock(PSSearch.class);
+    ViewDef body = new ViewDef();
+    body.setMaximumResultSize(-1);
+
+    ViewAdaptor.applyWritableFields(domain, body);
+
+    verify(domain).setMaximumNumber(-1);
+    verify(domain, never()).setCaseSensitive(anyBoolean());
+    verify(domain, never()).setUserCustomizable(anyBoolean());
+    verify(domain, never()).setParentCategory(anyInt());
+  }
+
+  @Test
+  void applyWritableFields_packagedViewRejectsExecutionSettings409() {
+    PSSearch domain = mock(PSSearch.class);
+    when(domain.getName()).thenReturn("Inbox");
+    ViewDef body = new ViewDef();
+    body.setCaseSensitive(true);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> ViewAdaptor.applyWritableFields(domain, body));
+
+    assertEquals(409, ex.getResponse().getStatus());
+    verify(domain, never()).setCaseSensitive(anyBoolean());
+  }
+
+  @Test
   void requireValidName_rejectsSpacesAndWildcards() {
     assertEquals("MyView", ViewAdaptor.requireValidName("MyView"));
     assertThrows(IllegalArgumentException.class, () -> ViewAdaptor.requireValidName("  "));

@@ -111,6 +111,12 @@ public class ViewAdaptor implements IViewAdaptor {
 
   static final String PARENT_CATEGORY_INVALID = "parentCategory must be between 1 and 4";
 
+  /** {@code PSSearch.UNLIMITED_MAX}: maximumResultSize of -1 means unlimited results. */
+  static final int UNLIMITED_MAXIMUM_RESULT_SIZE = PSSearch.UNLIMITED_MAX;
+
+  static final String MAXIMUM_RESULT_SIZE_INVALID =
+      "maximumResultSize must be -1 (unlimited) or a positive number";
+
   /**
    * Classic CX Inbox-family pages. These remain executable without Admin (Explorer). Other
    * custom URLs use the same path-safe resolver and require Admin.
@@ -254,7 +260,7 @@ public class ViewAdaptor implements IViewAdaptor {
       requireValidCustomViewUrl(body.getUrl());
     }
     resolveViewType(body.getType(), true);
-    requireValidParentCategory(body);
+    requireValidWriteSettings(body);
     String session = currentSession();
     String user = currentUser();
     try {
@@ -296,7 +302,7 @@ public class ViewAdaptor implements IViewAdaptor {
       return null;
     }
     rejectProtectedViewWrite(existing);
-    requireValidParentCategory(body);
+    requireValidWriteSettings(body);
     if (isPackagedCxViewUrl(body.getUrl())) {
       throw new WebApplicationException(PROTECTED_VIEW_WRITE, 409);
     }
@@ -1338,10 +1344,13 @@ public class ViewAdaptor implements IViewAdaptor {
 
   /**
    * Apply GET-exposed writable fields: label, description, type, displayFormatId, parentCategory,
-   * and field criteria when {@code fields} is non-null. Execute is never invoked from write.
-   * Custom URL is not persisted on this slice. A {@code 0} parentCategory means omitted (leave the
-   * stored/default category unchanged); a non-zero value outside 1–4 is 400. {@code null} fields
-   * leave the existing criterion list unchanged (label-only PUT); an empty list clears criteria.
+   * maximumResultSize, caseSensitive, userCustomizable, search/FTS options, and field criteria
+   * when {@code fields} is non-null. Execute is never invoked from write. Custom URL is not
+   * persisted on this slice. A {@code 0} parentCategory or maximumResultSize means omitted (leave
+   * the stored/default value unchanged); a non-zero parentCategory outside 1–4 or a
+   * maximumResultSize below -1 is 400. Omitted boolean flags leave the stored values unchanged.
+   * {@code null} fields leave the existing criterion list unchanged (label-only PUT); an empty
+   * list clears criteria.
    */
   static void applyWritableFields(PSSearch domain, ViewDef body) {
     if (domain == null || body == null) {
@@ -1360,7 +1369,11 @@ public class ViewAdaptor implements IViewAdaptor {
     if (StringUtils.isNotBlank(body.getDisplayFormatId())) {
       domain.setDisplayFormatId(body.getDisplayFormatId().trim());
     }
+    if (isPackagedCxViewName(domain.getName()) && hasViewOptions(body)) {
+      throw new WebApplicationException(PROTECTED_VIEW_WRITE, 409);
+    }
     applyParentCategory(domain, body);
+    applyExecutionSettings(domain, body);
     applyViewOptions(domain, body);
     boolean custom = domain.isCustomView() || isCustomUrlWrite(body);
     if (custom) {
@@ -1392,6 +1405,12 @@ public class ViewAdaptor implements IViewAdaptor {
     }
   }
 
+  /** Validate every new setting before any design read/write starts (400 on bad input). */
+  static void requireValidWriteSettings(ViewDef body) {
+    requireValidParentCategory(body);
+    requireValidMaximumResultSize(body);
+  }
+
   /** Reject a non-zero {@code parentCategory} outside 1–4 before any design write starts. */
   static void requireValidParentCategory(ViewDef body) {
     if (body == null) {
@@ -1406,6 +1425,46 @@ public class ViewAdaptor implements IViewAdaptor {
     }
   }
 
+  /**
+   * Reject a {@code maximumResultSize} below {@code -1} (legacy unlimited sentinel). Omitted
+   * ({@code 0}) leaves the stored maximum unchanged; {@code -1} means unlimited and a positive
+   * value bounds the result set.
+   */
+  static void requireValidMaximumResultSize(ViewDef body) {
+    if (body == null) {
+      return;
+    }
+    int requested = body.getMaximumResultSize();
+    if (requested == 0 || requested == UNLIMITED_MAXIMUM_RESULT_SIZE) {
+      return;
+    }
+    if (requested < UNLIMITED_MAXIMUM_RESULT_SIZE) {
+      throw new IllegalArgumentException(MAXIMUM_RESULT_SIZE_INVALID);
+    }
+  }
+
+  /**
+   * Apply execution settings that {@code GET} already exposes: maximum result size, case
+   * sensitivity, and user-customizable flag. Omitted values (0 / absent boolean flags) leave the
+   * stored values unchanged.
+   */
+  static void applyExecutionSettings(PSSearch domain, ViewDef body) {
+    if (domain == null || body == null) {
+      return;
+    }
+    requireValidMaximumResultSize(body);
+    int requestedMax = body.getMaximumResultSize();
+    if (requestedMax != 0) {
+      domain.setMaximumNumber(requestedMax);
+    }
+    if (body.hasCaseSensitive()) {
+      domain.setCaseSensitive(body.isCaseSensitive());
+    }
+    if (body.hasUserCustomizable()) {
+      domain.setUserCustomizable(body.isUserCustomizable());
+    }
+  }
+
   /** Read folder-scope include-sub-folders; {@code null} when the property is absent. */
   static Boolean readIncludeSubFolders(PSSearch s) {
     String recurse = s.getProperty(PSSearch.PROP_FOLDER_PATH_RECURSE);
@@ -1414,13 +1473,17 @@ public class ViewAdaptor implements IViewAdaptor {
 
   /**
    * Apply FTS and folder-scope options. A {@code null} value leaves the stored property unchanged;
-   * a blank string clears it. {@code useExternalSearch=true} without an explicit engine type writes
-   * {@code external}.
+   * a blank string clears it. When {@code searchEngineType} is omitted, an explicit {@code
+   * useExternalSearch} writes {@code external} (true) or {@code internal} (false); an omitted
+   * flag leaves the stored engine type unchanged.
    */
   static void applyViewOptions(PSSearch domain, ViewDef body) {
     String engine = body.getSearchEngineType();
-    if (engine == null && body.isUseExternalSearch()) {
-      engine = PSSearch.SEARCH_ENGINE_TYPE_EXTERNAL;
+    if (engine == null && body.hasUseExternalSearch()) {
+      engine =
+          body.isUseExternalSearch()
+              ? PSSearch.SEARCH_ENGINE_TYPE_EXTERNAL
+              : PSSearch.SEARCH_ENGINE_TYPE_INTERNAL;
     }
     setOrRemoveProperty(domain, PSSearch.PROP_SEARCH_ENGINE_TYPE, engine);
     setOrRemoveProperty(domain, PSSearch.PROP_SEARCH_MODE, body.getSearchMode());
@@ -1435,6 +1498,29 @@ public class ViewAdaptor implements IViewAdaptor {
           PSSearch.PROP_FOLDER_PATH_RECURSE,
           body.getIncludeSubFolders() ? "true" : "false");
     }
+  }
+
+  /**
+   * True when the body carries any execution / placement / FTS / folder-scope option (packaged
+   * views are immutable 409).
+   */
+  static boolean hasViewOptions(ViewDef body) {
+    if (body == null) {
+      return false;
+    }
+    return body.getParentCategory() != 0
+        || body.getMaximumResultSize() != 0
+        || body.hasCaseSensitive()
+        || body.hasUserCustomizable()
+        || body.getSearchEngineType() != null
+        || body.hasUseExternalSearch()
+        || body.getSearchMode() != null
+        || body.getFullTextQuery() != null
+        || body.getQueryType() != null
+        || body.getExpansionLevel() != null
+        || body.getBodyFilter() != null
+        || body.getFolderPath() != null
+        || body.getIncludeSubFolders() != null;
   }
 
   private static void setOrRemoveProperty(PSSearch domain, String name, String value) {

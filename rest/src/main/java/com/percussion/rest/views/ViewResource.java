@@ -172,7 +172,9 @@ public class ViewResource {
               + " (held design lock, released on save). Name is required, unique"
               + " (case-insensitive), and must not contain whitespace or wildcards. Optional"
               + " label, description, type (View default), displayFormatId, and parentCategory"
-              + " (1 My Content default, 2 Community Content, 3 All Content, 4 Other Content) are"
+              + " (1 My Content default, 2 Community Content, 3 All Content, 4 Other Content),"
+              + " maximumResultSize (-1 unlimited or positive; below -1 is 400), caseSensitive,"
+              + " userCustomizable, and useExternalSearch are"
               + " applied before save; a non-zero parentCategory outside 1–4 is 400. Type"
               + " CustomView (or customView=true) requires url. Duplicate name"
               + " is 409. Packaged Inbox-family names or sys_cxViews page URLs are 409."
@@ -219,10 +221,12 @@ public class ViewResource {
   @Operation(
       summary = "Update view",
       description =
-          "Admin. Updates label, description, type, displayFormatId, parentCategory, url, and/or"
-              + " field criteria by name or GUID. Name is the catalog key and is not renamed on"
-              + " PUT. Omitted parentCategory (0) leaves the stored category unchanged; a non-zero"
-              + " value outside 1–4 is 400. Omitted"
+          "Admin. Updates label, description, type, displayFormatId, parentCategory,"
+              + " maximumResultSize, caseSensitive, userCustomizable, useExternalSearch, url,"
+              + " and/or field criteria by name or GUID. Name is the catalog key and is not"
+              + " renamed on PUT. Omitted fields leave stored values unchanged; parentCategory 0"
+              + " and maximumResultSize 0 also mean omitted, while a non-zero parentCategory"
+              + " outside 1–4 or maximumResultSize below -1 is 400. Omitted"
               + " fields leave existing criteria unchanged; an empty fields array clears them."
               + " Unknown field names are 400. User custom URL views may update url (blank url"
               + " is 400). Loads with a design lock (overrideLock=false) and releases on save."
