@@ -104,9 +104,32 @@ public abstract class PSFileSystemPathItemService implements IPSPathService {
     return List.of();
   }
 
+  /**
+   * Converts a CMS path-item path (for example {@code /themes/percussion/}) to the root-relative
+   * form expected by {@link IPSFileSystemService} ({@code themes/percussion/}). The path-item API
+   * always leads with {@code /} while the filesystem service validates its input relative to the
+   * configured web_resources root and rejects absolute filesystem paths outside that root.
+   *
+   * <p>The root path {@code "/"} is preserved as {@code "/"} rather than normalized to {@code ""}:
+   * {@code ""} is indistinguishable from a missing path and historically bypassed the root
+   * {@code includes} filter in {@code PSFileSystemService.getChildren} (which only applied to
+   * {@code "/"}), exposing every child of the root. The filesystem service also recognizes
+   * {@code ""} as root (defense in depth for other callers), and rejects {@code ""}/{@code "/"} for
+   * destructive operations.
+   */
+  private static String toFileSystemPath(String path) {
+    if (path == null) {
+      return null;
+    }
+    if ("/".equals(path)) {
+      return path;
+    }
+    return path.startsWith("/") ? path.substring(1) : path;
+  }
+
   private List<File> getChildren(String path) {
     try {
-      return fileSystemService.getChildren(path);
+      return fileSystemService.getChildren(toFileSystemPath(path));
     } catch (FileNotFoundException e) {
       return Collections.emptyList();
     }
@@ -126,7 +149,7 @@ public abstract class PSFileSystemPathItemService implements IPSPathService {
       throws PSPathNotFoundServiceException, PSPathServiceException {
     notEmpty(path);
 
-    var file = fileSystemService.getFile(path);
+    var file = fileSystemService.getFile(toFileSystemPath(path));
 
     if (!file.exists()) { // codeql[java/path-injection]
       throw new PSPathNotFoundServiceException("The path doesn't exist: " + path);
@@ -212,7 +235,7 @@ public abstract class PSFileSystemPathItemService implements IPSPathService {
           "child name is a path-traversal segment or contains a path separator / NUL: " + name);
     }
     // parent path should be a folder
-    if (fileSystemService.getFile(parentPath).isFile()) {
+    if (fileSystemService.getFile(toFileSystemPath(parentPath)).isFile()) { // codeql[java/path-injection]
       parentPath = fileSystemService.getParentFolder(parentPath);
     }
 
@@ -284,7 +307,7 @@ public abstract class PSFileSystemPathItemService implements IPSPathService {
 
   @Override
   public PSItemProperties findItemProperties(String path) {
-    var file = fileSystemService.getFile(path);
+    var file = fileSystemService.getFile(toFileSystemPath(path));
 
     var itemProperties = new PSItemProperties();
     itemProperties.setId(file.getName());
@@ -312,7 +335,7 @@ public abstract class PSFileSystemPathItemService implements IPSPathService {
   public PSPathItem addNewFolder(String path)
       throws PSPathNotFoundServiceException, PSPathServiceException {
     try {
-      var newFolder = fileSystemService.addFolder(path);
+      var newFolder = fileSystemService.addFolder(toFileSystemPath(path));
       return getPathItemFromFile(path, newFolder);
     } catch (IOException e) {
       throw new PSPathServiceException(e);
@@ -326,7 +349,7 @@ public abstract class PSFileSystemPathItemService implements IPSPathService {
     errors.throwIfInvalid();
 
     try {
-      var newFolder = fileSystemService.renameFolder(item.getPath(), item.getName());
+      var newFolder = fileSystemService.renameFolder(toFileSystemPath(item.getPath()), item.getName());
       return getPathItemFromFile(fileSystemService.getParentFolder(item.getPath()), newFolder);
     } catch (PSFolderNameLengthLimitException e) {
       errors.rejectValue(
@@ -373,7 +396,7 @@ public abstract class PSFileSystemPathItemService implements IPSPathService {
   @Override
   public int deleteFolder(PSDeleteFolderCriteria criteria) throws PSPathServiceException {
     try {
-      fileSystemService.deleteFolder(criteria.getPath());
+      fileSystemService.deleteFolder(toFileSystemPath(criteria.getPath()));
       return 0;
     } catch (IOException e) {
       throw new PSPathServiceException(

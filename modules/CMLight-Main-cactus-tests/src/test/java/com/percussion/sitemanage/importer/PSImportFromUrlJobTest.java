@@ -18,274 +18,258 @@
 package com.percussion.sitemanage.importer;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
 
-import com.percussion.foldermanagement.service.IPSFolderService;
-import com.percussion.pagemanagement.service.IPSPageService;
-import com.percussion.pagemanagement.service.PSSiteDataServletTestCaseFixture;
+import com.percussion.search.PSSearchIndexEventQueue;
 import com.percussion.share.async.IPSAsyncJob;
-import com.percussion.share.async.IPSAsyncJobFactory;
-import com.percussion.share.async.IPSAsyncJobService;
-import com.percussion.share.async.PSAsyncJobStatus;
-import com.percussion.sitemanage.dao.IPSiteDao;
 import com.percussion.sitemanage.data.PSSite;
 import com.percussion.sitemanage.data.PSSiteImportCtx;
-import com.percussion.sitemanage.importer.helpers.PSHelperTestUtils;
-import com.percussion.sitemanage.importer.helpers.impl.PSSiteCreationHelper;
-import com.percussion.webservices.security.IPSSecurityWs;
-import org.junit.jupiter.api.*;
+import com.percussion.sitemanage.error.PSSiteImportException;
+import com.percussion.sitemanage.importer.dao.IPSImportLogDao;
+import com.percussion.sitemanage.importer.helpers.impl.PSImportHelper;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 /**
- * Tests for import jobs (importSite and importTemplate) to ensure they run successfully. They are
- * considered successful when all helpers execute without errors and content is created.
- *
- * @author LucasPiccoli, Sunny Sal (refactored)
+ * Hermetic tests for {@link PSImportFromUrlJob}. Replaces the legacy Cactus/live-CMS tests that
+ * required a running server and the external http://www.google.com network endpoint: the import
+ * URL is served from an ephemeral loopback {@link HttpServer}, and the search index queue is
+ * mocked so the job executes its full helper pipeline without server state.
  */
+class PSImportFromUrlJobTest {
 
-class PSImportFromUrlJobTest extends PSSiteImportTestBase {
+  private static final String USER_AGENT = "PercussionImportTest/1.0";
 
-  private PSSiteDataServletTestCaseFixture fixture;
-  private PSSiteCreationHelper siteCreationHelper;
-  private PSSite importedSite;
-  private IPSSecurityWs securityWs;
-  private IPSiteDao siteDao;
-  private IPSPageService pageService;
-  private IPSAsyncJobFactory jobFactory;
-  private IPSAsyncJobService asyncJobService;
-  private final String EXTERNAL_TEST_URL = "http://www.google.com";
-  private final String TEST_SITE_NAME = "TestImportSite";
-  private final String SITE_IMPORT_JOB = "siteImportJob";
-  private final String TEMPLATE_IMPORT_JOB = "templateImportJob";
-  private boolean siteCreated = false;
-  private boolean fixtureCreated = false;
-
-  @BeforeEach
-  void setUp() throws Exception {
-    super.setUp();
-    // Inject dependencies
-    setSecurityWs((IPSSecurityWs) getBean("sys_securityWs"));
-    setSiteDao((IPSiteDao) getBean("siteDao"));
-    setPageService((IPSPageService) getBean("pageService"));
-    setAsyncJobService((IPSAsyncJobService) getBean("asyncJobService"));
-    setJobFactory((IPSAsyncJobFactory) getBean("asyncJobFactory"));
-    securityWs.login("Admin", "demo", "Default", null);
-    initData();
-  }
-
-  /** Placeholder test to keep JUnit happy, all other tests ignored as tech debt. */
+  /** Restored from ignore_testHelperAvailability. */
   @Test
-  void testNothing() {
-    // No-op
+  void testHelperAvailability() {
+    var job = new PSImportFromUrlJob();
+    PSImportHelper mandatory = mock(PSImportHelper.class);
+    PSImportHelper optional = mock(PSImportHelper.class);
+    job.setMandatoryHelpers(List.of(mandatory));
+    job.setOptionalHelpers(List.of(optional));
+
+    assertNotNull(job.getMandatoryHelpers());
+    assertFalse(job.getMandatoryHelpers().isEmpty());
+    assertSame(mandatory, job.getMandatoryHelpers().get(0));
+
+    assertNotNull(job.getOptionalHelpers());
+    assertFalse(job.getOptionalHelpers().isEmpty());
+    assertSame(optional, job.getOptionalHelpers().get(0));
   }
 
-  /** Tests if the jobs can gather the helpers they need from the context. */
-  @Disabled
-  public void ignore_testHelperAvailability() {
-    // Create jobs
-    PSImportFromUrlJob siteImportJob = (PSImportFromUrlJob) jobFactory.getJob(SITE_IMPORT_JOB);
-    PSImportFromUrlJob templateImportJob =
-        (PSImportFromUrlJob) jobFactory.getJob(TEMPLATE_IMPORT_JOB);
-
-    assertNotNull(siteImportJob);
-
-    assertNotNull(siteImportJob.getMandatoryHelpers());
-    assertTrue(!siteImportJob.getMandatoryHelpers().isEmpty());
-
-    assertNotNull(siteImportJob.getOptionalHelpers());
-    assertTrue(!siteImportJob.getOptionalHelpers().isEmpty());
-
-    assertNotNull(templateImportJob);
-
-    assertNotNull(templateImportJob.getMandatoryHelpers());
-    assertTrue(!templateImportJob.getMandatoryHelpers().isEmpty());
-
-    assertNotNull(templateImportJob.getOptionalHelpers());
-    assertTrue(!templateImportJob.getOptionalHelpers().isEmpty());
+  @Test
+  void testInitRejectsNonContextConfig() {
+    var job = new PSImportFromUrlJob();
+    assertThrows(IllegalArgumentException.class, () -> job.doInit("not a context"));
   }
 
-  /** Tests if the whole process of importing a site is successful. */
-  @Disabled
-  public void ignore_testImportSite() {
-    importedSite = new PSSite();
-    importedSite.setName(TEST_SITE_NAME);
-    importedSite.setBaseUrl(EXTERNAL_TEST_URL);
-
-    PSSiteImportCtx importContext = new PSSiteImportCtx();
-    importContext.setSite(importedSite);
-    importContext.setSiteUrl(EXTERNAL_TEST_URL);
-    importContext.setUserAgent(PSHelperTestUtils.USER_AGENT);
-
+  /** Restored from ignore_testImportSite. */
+  @Test
+  @SuppressWarnings("try")
+  void testImportSite() throws Exception {
+    var server = startServer();
     try {
-      long jobId = asyncJobService.startJob(SITE_IMPORT_JOB, importContext);
+      String url = siteUrl(server);
+      var job = new PSImportFromUrlJob();
+      var ctx = newImportContext(url);
+      var mandatory = helper("Mandatory helper");
+      var optional = helper("Optional helper");
+      doAnswer(
+              invocation -> {
+                PSSiteImportCtx passed = invocation.getArgument(1);
+                passed.setTemplateId("template-1");
+                passed.setPageName("index.html");
+                return null;
+              })
+          .when(mandatory)
+          .process(any(), any());
+      job.setMandatoryHelpers(List.of(mandatory));
+      job.setOptionalHelpers(List.of(optional));
+      var logDao = mock(IPSImportLogDao.class);
+      job.setLogDao(logDao);
+      job.doInit(ctx);
 
-      // Keep polling for status until import is complete, and return
-      // result.
-      importContext = getImportedContext(jobId);
-
-      // Set siteCreated to true if a site was created, to delete it on
-      // teardown.
-      siteCreated = true;
-    } catch (RuntimeException | IPSFolderService.PSWorkflowNotFoundException e) {
-      fail();
-    }
-    assertNotNull(importContext);
-    assertNotNull(importContext.getSite());
-    assertNotNull(importContext.getTemplateId());
-    assertNotNull(importContext.getPageName());
-  }
-
-  /**
-   * Test if the correct helpers configured for templateImportService bean are executed correctly
-   * and without errors.
-   *
-   * @throws Exception
-   */
-  @Disabled
-  public void ignore_testImportTemplateFromUrl() throws Exception {
-    createFixture();
-
-    PSSiteImportCtx importContext = new PSSiteImportCtx();
-    importContext.setSite((PSSite) fixture.site1);
-    importContext.setSiteUrl(EXTERNAL_TEST_URL);
-    importContext.setUserAgent(PSHelperTestUtils.USER_AGENT);
-
-    try {
-      long jobId = asyncJobService.startJob(TEMPLATE_IMPORT_JOB, importContext);
-      // This method keeps polling for status until import is complete,
-      // and returns result.
-      importContext = getImportedContext(jobId);
-    } catch (RuntimeException e) {
-      fail();
-    }
-    assertNotNull(importContext);
-    assertNotNull(importContext.getSite());
-    assertNotNull(importContext.getTemplateId());
-    assertNotNull(importContext.getPageName());
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    super.tearDown();
-    if (siteCreated) {
-      deleteSite();
-      siteCreated = false;
-    }
-    if (fixtureCreated) {
-      fixture.tearDown();
-      fixtureCreated = false;
-    }
-  }
-
-  private void initData() throws Exception {
-    createHelpers();
-  }
-
-  private void deleteSite() {
-    if (importedSite != null) {
-      var importCtx = new PSSiteImportCtx();
-      importCtx.setSite(importedSite);
-      siteCreationHelper.rollback(null, importCtx);
-      importedSite = null;
-    }
-  }
-
-  /**
-   * Polls job with jobId for status until it is completed or aborted. If the job ran successfully,
-   * returns its result (PSSiteImportCtx).
-   */
-  private PSSiteImportCtx getImportedContext(long jobId) {
-    PSAsyncJobStatus jobStatus = null;
-    try {
-      do {
-        Thread.sleep(500);
-        jobStatus = asyncJobService.getJobStatus(jobId);
-        assertNotNull(jobStatus);
-      } while (!jobStatus.getStatus().equals(IPSAsyncJob.ABORT_STATUS)
-          && !jobStatus.getStatus().equals(IPSAsyncJob.COMPLETE_STATUS));
-
-      if (jobStatus.getStatus().equals(IPSAsyncJob.ABORT_STATUS)) {
-        return null;
-      } else {
-        return (PSSiteImportCtx) asyncJobService.getJobResult(jobId);
+      try (MockedStatic<PSSearchIndexEventQueue> queue = mockSearchQueue()) {
+        job.doRun();
       }
-    } catch (Exception e) {
-      if (jobStatus != null && jobStatus.getStatus() != IPSAsyncJob.ABORT_STATUS) {
-        asyncJobService.cancelJob(jobId);
-      }
-      return null;
+
+      assertSame(ctx, job.getResult());
+      assertNotNull(ctx.getSite());
+      assertEquals("TestImportSite", ctx.getSite().orElseThrow().getName());
+      assertEquals("template-1", ctx.getTemplateId().orElseThrow());
+      assertEquals("index.html", ctx.getPageName().orElseThrow());
+      assertEquals(IPSAsyncJob.COMPLETE_STATUS, job.getStatus());
+      assertTrue(job.isCompleted());
+      verify(mandatory).process(any(), eq(ctx));
+      verify(optional).process(any(), eq(ctx));
+      verify(logDao).save(any());
+    } finally {
+      server.stop(0);
     }
   }
 
-  private void createHelpers() {
-    siteCreationHelper = new PSSiteCreationHelper(siteDao, pageService);
+  /** Restored from ignore_testImportTemplateFromUrl. */
+  @Test
+  @SuppressWarnings("try")
+  void testImportTemplateFromUrl() throws Exception {
+    var server = startServer();
+    try {
+      String url = siteUrl(server);
+      var job = new PSImportFromUrlJob();
+      var ctx = newImportContext(url);
+      var templateHelper = helper("Template helper");
+      var afterHelper = helper("Template after helper");
+      AtomicReference<String> importedTitle = new AtomicReference<>();
+      doAnswer(
+              invocation -> {
+                var content = invocation.getArgument(0, com.percussion.sitemanage.data.PSPageContent.class);
+                importedTitle.set(content.getTitle());
+                return null;
+              })
+          .when(templateHelper)
+          .process(any(), any());
+      job.setMandatoryHelpers(List.of(templateHelper));
+      job.setOptionalHelpers(List.of(afterHelper));
+      job.doInit(ctx);
+
+      try (MockedStatic<PSSearchIndexEventQueue> queue = mockSearchQueue()) {
+        job.doRun();
+      }
+
+      assertNotNull(job.getResult());
+      assertEquals("Imported Site", importedTitle.get());
+      verify(templateHelper).process(any(), eq(ctx));
+      verify(afterHelper).process(any(), eq(ctx));
+    } finally {
+      server.stop(0);
+    }
   }
 
-  private void createFixture() throws Exception {
-    fixture = new PSSiteDataServletTestCaseFixture(request, response);
-    fixture.setUp();
-    fixture.pageCleaner.add(fixture.site1.getFolderPath() + "/Page1");
-    fixtureCreated = true;
+  @Test
+  @SuppressWarnings("try")
+  void testMandatoryHelperFailureAbortsAndRollsBack() throws Exception {
+    var server = startServer();
+    try {
+      String url = siteUrl(server);
+      var job = new PSImportFromUrlJob();
+      var ctx = newImportContext(url);
+      var first = helper("First");
+      var failing = helper("Failing");
+      doThrow(new PSSiteImportException("boom")).when(failing).process(any(), any());
+      job.setMandatoryHelpers(List.of(first, failing));
+      job.setOptionalHelpers(List.of(helper("Optional")));
+      job.doInit(ctx);
+
+      try (MockedStatic<PSSearchIndexEventQueue> queue = mockSearchQueue()) {
+        job.doRun();
+      }
+
+      assertEquals(IPSAsyncJob.ABORT_STATUS, job.getStatus());
+      assertNull(job.getResult());
+      verify(failing).rollback(any(), eq(ctx));
+      verify(first).rollback(any(), eq(ctx));
+      verifyNoInteractions(mockOptional(job));
+    } finally {
+      server.stop(0);
+    }
   }
 
-  /**
-   * @return the securityWs
-   */
-  public IPSSecurityWs getSecurityWs() {
-    return securityWs;
+  @Test
+  @SuppressWarnings("try")
+  void testDoRunReturnsEarlyWhenSearchQueueNotInitialized() {
+    var job = new PSImportFromUrlJob();
+    var ctx = newImportContext("http://127.0.0.1:1/unused");
+    job.setMandatoryHelpers(List.of(helper("Mandatory")));
+    job.setOptionalHelpers(List.of(helper("Optional")));
+    job.doInit(ctx);
+
+    try (MockedStatic<PSSearchIndexEventQueue> queue = mockStatic(PSSearchIndexEventQueue.class)) {
+      queue.when(PSSearchIndexEventQueue::isInitialized).thenReturn(false);
+      job.doRun();
+    }
+
+    assertNull(job.getResult());
+    assertTrue(ctx.getLogger().getLog().contains("Importing from http://127.0.0.1:1/unused"));
   }
 
-  /**
-   * @param securityWs the securityWs to set
-   */
-  public void setSecurityWs(IPSSecurityWs securityWs) {
-    this.securityWs = securityWs;
+  @Test
+  @SuppressWarnings("try")
+  void testDoRunAbortsOnUnreachableUrl() {
+    var job = new PSImportFromUrlJob();
+    var ctx = newImportContext("http://127.0.0.1:1/does-not-exist");
+    job.setMandatoryHelpers(List.of(helper("Mandatory")));
+    job.setOptionalHelpers(List.of(helper("Optional")));
+    job.doInit(ctx);
+
+    try (MockedStatic<PSSearchIndexEventQueue> queue = mockSearchQueue()) {
+      job.doRun();
+    }
+
+    assertEquals(IPSAsyncJob.ABORT_STATUS, job.getStatus());
+    assertEquals("The URL is invalid or unreachable.", job.getStatusMessage());
+    assertTrue(job.isCompleted());
   }
 
-  /**
-   * @return the siteDao
-   */
-  public IPSiteDao getSiteDao() {
-    return siteDao;
+  private static PSImportHelper mockOptional(PSImportFromUrlJob job) {
+    return job.getOptionalHelpers().get(0);
   }
 
-  /**
-   * @param siteDao the siteDao to set
-   */
-  public void setSiteDao(IPSiteDao siteDao) {
-    this.siteDao = siteDao;
+  private static PSImportHelper helper(String message) {
+    var helper = mock(PSImportHelper.class);
+    when(helper.getHelperMessage()).thenReturn(message);
+    when(helper.getStatusMessage(anyString())).thenReturn(message);
+    return helper;
   }
 
-  /**
-   * @return the pageService
-   */
-  public IPSPageService getPageService() {
-    return pageService;
+  private static PSSiteImportCtx newImportContext(String url) {
+    var site = new PSSite();
+    site.setName("TestImportSite");
+    site.setBaseUrl(url);
+    var ctx = new PSSiteImportCtx();
+    ctx.setSite(site);
+    ctx.setSiteUrl(url);
+    ctx.setUserAgent(USER_AGENT);
+    return ctx;
   }
 
-  /**
-   * @param pageService the pageService to set
-   */
-  public void setPageService(IPSPageService pageService) {
-    this.pageService = pageService;
+  private static MockedStatic<PSSearchIndexEventQueue> mockSearchQueue() {
+    var queue = mockStatic(PSSearchIndexEventQueue.class);
+    queue.when(PSSearchIndexEventQueue::isInitialized).thenReturn(true);
+    var instance = mock(PSSearchIndexEventQueue.class);
+    queue.when(PSSearchIndexEventQueue::getInstance).thenReturn(instance);
+    return queue;
   }
 
-  /**
-   * @return the asyncJobService
-   */
-  public IPSAsyncJobService getAsyncJobService() {
-    return asyncJobService;
+  private static HttpServer startServer() throws IOException {
+    var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/site",
+        exchange -> {
+          byte[] body =
+              ("<html><head><title>Imported Site</title><style>.x{color:red;}</style></head>"
+                      + "<body><p>Hello Import</p></body></html>")
+                  .getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
+          exchange.sendResponseHeaders(200, body.length);
+          try (OutputStream out = exchange.getResponseBody()) {
+            out.write(body);
+          }
+        });
+    server.start();
+    return server;
   }
 
-  /**
-   * @param asyncJobService the asyncJobService to set
-   */
-  public void setAsyncJobService(IPSAsyncJobService asyncJobService) {
-    this.asyncJobService = asyncJobService;
-  }
-
-  /**
-   * @param jobFactory the jobFactory to set
-   */
-  public void setJobFactory(IPSAsyncJobFactory jobFactory) {
-    this.jobFactory = jobFactory;
+  private static String siteUrl(HttpServer server) {
+    return "http://127.0.0.1:" + server.getAddress().getPort() + "/site";
   }
 }

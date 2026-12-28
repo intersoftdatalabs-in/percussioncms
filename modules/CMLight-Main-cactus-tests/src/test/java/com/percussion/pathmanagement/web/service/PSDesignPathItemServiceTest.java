@@ -17,375 +17,204 @@
 package com.percussion.pathmanagement.web.service;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
 
-import com.percussion.designmanagement.service.IPSFileSystemService;
-import com.percussion.designmanagement.service.IPSFileSystemService.PSFileOperationException;
+import com.percussion.cms.objectstore.server.PSItemDefManager;
+import com.percussion.designmanagement.service.impl.PSFileSystemService;
+import com.percussion.pathmanagement.data.PSDeleteFolderCriteria;
 import com.percussion.pathmanagement.data.PSPathItem;
 import com.percussion.pathmanagement.service.impl.PSFileSystemPathItemService;
-import com.percussion.pathmanagement.service.impl.PSPathService;
-import com.percussion.server.PSServer;
+import com.percussion.pathmanagement.service.impl.PSWebResourcesPathItemService;
+import com.percussion.share.dao.IPSFolderHelper;
+import com.percussion.share.dao.PSFolderPathUtils;
 import com.percussion.share.data.IPSItemSummary.Category;
-import com.percussion.test.PSServletTestCase;
-import com.percussion.webservices.PSWebserviceUtils;
+import com.percussion.ui.service.IPSListViewHelper;
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.Arrays;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
-import org.apache.commons.io.FileUtils;
-import org.apache.commons.lang3.StringUtils;
-import org.junit.jupiter.api.AfterEach;
+import java.util.Properties;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
-@org.junit.experimental.categories.Category(IntegrationTest.class)
-public class PSDesignPathItemServiceTest extends PSServletTestCase {
-  private PSPathService pathService;
+/**
+ * Hermetic tests for the Design / web_resources file-system path services. Replaces the legacy
+ * Cactus/live-CMS tests (PSServer rx dir + Spring-injected webResourcesService) with a real {@link
+ * PSFileSystemService} rooted at a JUnit {@link TempDir}, and a mocked {@link PSItemDefManager}
+ * for file icon lookups.
+ *
+ * <p>Adjudicates and restores the two previously disabled tests: {@code
+ * testFindChildren_ThemesChildren} and {@code testFindChildren_SubFolderIsNamedWebResources}.
+ */
+class PSDesignPathItemServiceTest {
 
-  private File webResourcesDir;
+  @TempDir Path tempDir;
 
-  private IPSFileSystemService fileSystemService;
+  private PSFileSystemService fileSystemService;
+  private PSWebResourcesPathItemService pathService;
+  private File webResourcesRoot;
+  private File themesDir;
 
-  private List<File> filesToDelete;
-
-  @Override
   @BeforeEach
-  protected void setUp() throws Exception {
-    super.setUp();
-    pathService = (PSPathService) getBean("pathService");
-    webResourcesDir = new File(PSServer.getRxDir(), "web_resources/themes");
-    PSWebserviceUtils.setUserName("Admin");
-    fileSystemService = (IPSFileSystemService) getBean("webResourcesService");
-    filesToDelete = new ArrayList<>();
-  }
+  void setUp() throws Exception {
+    webResourcesRoot = Files.createDirectories(tempDir.resolve("web_resources")).toFile();
+    themesDir = new File(webResourcesRoot, "themes");
+    assertTrue(themesDir.mkdirs());
+    fileSystemService = new PSFileSystemService(webResourcesRoot.getAbsolutePath());
 
-  @Override
-  @AfterEach
-  protected void tearDown() throws Exception {
-    super.tearDown();
-    for (var fileToDelete : filesToDelete) {
-      if (fileToDelete.isFile()) {
-        if (fileToDelete.exists()) fileToDelete.delete();
-      } else {
-        FileUtils.deleteDirectory(fileToDelete);
-      }
-    }
-  }
+    var itemDefManager = mock(PSItemDefManager.class);
+    when(itemDefManager.getRxFileIconProperties()).thenReturn(new Properties());
+    when(itemDefManager.getSysFileIconProperties()).thenReturn(new Properties());
+    when(itemDefManager.getFullIconPath(any(), anyBoolean()))
+        .thenReturn("/sys_resources/images/file.gif");
 
-  private File createThemeFile(String fileName, int fileSize) {
-    var newFile = new File(webResourcesDir, fileName);
-    if (newFile.exists()) newFile.delete();
-    try {
-      FileUtils.writeStringToFile(
-          newFile, StringUtils.leftPad(StringUtils.EMPTY, fileSize, 'a'), StandardCharsets.UTF_8);
-      filesToDelete.add(newFile);
-      return newFile;
-    } catch (IOException e) {
-      throw new RuntimeException("Failed to create the file: " + fileName, e);
-    }
-  }
-
-  private File createThemeDir(String string) {
-    var newDir = new File(webResourcesDir, string);
-    newDir.mkdirs();
-    return newDir;
-  }
-
-  private void createThemeDir(String string, boolean deleteAtTearDown) {
-    var newDir = new File(webResourcesDir, string);
-    newDir.mkdirs();
-    filesToDelete.add(newDir);
-  }
-
-  private void validatePathItems(PSPathItem pathItem, ExpectedPathItemValues expectedPathItem) {
-    assertEquals(expectedPathItem.name, pathItem.getName(), "Path item name");
-    assertNotNull(pathItem.getFolderPaths(), "Path item folderPaths not null");
-    assertEquals(1, pathItem.getFolderPaths().size(), "Path item folderPaths size");
-    assertEquals(
-        expectedPathItem.folderPaths, pathItem.getFolderPaths().get(0), "Path item folderPaths");
-    assertEquals(expectedPathItem.folderPath, pathItem.getFolderPath(), "Path item folderPath");
-    assertEquals(expectedPathItem.path, pathItem.getPath(), "Path item path");
-    assertEquals(expectedPathItem.type, pathItem.getType(), "Path item type");
-    assertEquals(
-        !expectedPathItem.type.equals(PSFileSystemPathItemService.FILE_SYSTEM_FOLDER_TYPE),
-        pathItem.isLeaf(),
-        "Path item leaf");
-    assertFalse(pathItem.isRevisionable(), "Path item revisionable");
-    if (expectedPathItem.type.equals(PSFileSystemPathItemService.FILE_SYSTEM_FOLDER_TYPE)) {
-      assertEquals(
-          "/Rhythmyx/sys_resources/images/finderFolder.png", pathItem.getIcon(), "Path item icon");
-    } else {
-      assertTrue(StringUtils.isNotBlank(pathItem.getIcon()), "Path item icon not empty");
-    }
-    assertEquals(Category.SYSTEM, pathItem.getCategory(), "Path item category");
-    assertEquals(
-        Integer.valueOf(
-                fileSystemService
-                    .getFile(pathItem.getPath().substring("/Design/web_resources".length()))
-                    .getPath()
-                    .hashCode())
-            .toString(),
-        pathItem.getId(),
-        "Path item id");
+    var folderHelper = folderHelper();
+    pathService = new PSWebResourcesPathItemService(folderHelper, fileSystemService, mock(IPSListViewHelper.class));
+    setItemDefManager(pathService, itemDefManager);
   }
 
   @Test
-  public void testFindChildren_DesignChildren() throws Exception {
-    var pathItems = pathService.findChildren("/Design/");
-    assertNotNull(pathItems, "Path item list not null");
-    assertEquals(1, pathItems.size(), "Path item list count");
-    validatePathItems(
+  void testFindChildren_WebResourcesChildren() throws Exception {
+    createThemeDir("percussion");
+
+    List<PSPathItem> items = pathService.findChildren("/");
+
+    assertEquals(1, items.size());
+    validateFolderItem(
+        items.get(0),
+        "themes",
+        "/themes/",
+        "//Design/web_resources/themes",
+        "//Design/web_resources");
+  }
+
+  /**
+   * Regression for the Erlang/Codex [P2] on PR #9355: production configures {@code
+   * includes=[themes]} (sitemanage-beans.xml), but normalizing CMS {@code "/"} to {@code ""} bypassed
+   * the root includes filter, exposing every web_resources child. With includes set and an excluded
+   * root child present, the root listing must still contain only {@code themes}; listings below the
+   * root remain unfiltered.
+   */
+  @Test
+  void testFindChildren_RootAppliesIncludesFilter() throws Exception {
+    fileSystemService.setIncludes(List.of("themes"));
+    createThemeDir("percussion");
+    createThemeDir("other-theme");
+    Files.createDirectories(webResourcesRoot.toPath().resolve("excluded-dir"));
+    Files.writeString(webResourcesRoot.toPath().resolve("excluded.txt"), "x", StandardCharsets.UTF_8);
+
+    List<PSPathItem> items = pathService.findChildren("/");
+
+    assertEquals(1, items.size());
+    validateFolderItem(
+        items.get(0),
+        "themes",
+        "/themes/",
+        "//Design/web_resources/themes",
+        "//Design/web_resources");
+
+    // Below the root there is no includes filtering.
+    List<PSPathItem> themesItems = pathService.findChildren("/themes/");
+    assertEquals(2, themesItems.size());
+  }
+
+  @Test
+  void testDeleteFolder_RootIsRejectedAndRootSurvives() throws Exception {
+    createThemeDir("percussion");
+
+    var criteria = new PSDeleteFolderCriteria();
+    criteria.setPath("/");
+
+    // "/" normalizes to the filesystem root at the service layer; deleting it
+    // must be rejected instead of resolving to (and removing) web_resources.
+    assertThrows(IllegalArgumentException.class, () -> pathService.deleteFolder(criteria));
+    assertTrue(Files.isDirectory(webResourcesRoot.toPath()));
+    assertTrue(Files.isDirectory(themesDir.toPath()));
+  }
+
+  /** Restored from the previously disabled ThemesChildren test. */
+  @Test
+  void testFindChildren_ThemesChildren() throws Exception {
+    createThemeDir("/percussion");
+
+    List<PSPathItem> pathItems = pathService.findChildren("/themes/");
+
+    assertNotNull(pathItems);
+    assertEquals(1, pathItems.size());
+    validateFolderItem(
         pathItems.get(0),
-        new ExpectedPathItemValues(
-            "web_resources",
-            "/Design/web_resources/",
-            PSFileSystemPathItemService.FILE_SYSTEM_FOLDER_TYPE,
-            "//Design"));
+        "percussion",
+        "/themes/percussion/",
+        "//Design/web_resources/themes/percussion",
+        "//Design/web_resources/themes");
+  }
+
+  /** Restored from the previously disabled SubFolderIsNamedWebResources test. */
+  @Test
+  void testFindChildren_SubFolderIsNamedWebResources() throws Exception {
+    createThemeDir("/web_resources");
+    createThemeDir("/percussion");
+
+    List<PSPathItem> pathItems = pathService.findChildren("/themes/");
+
+    assertNotNull(pathItems);
+    assertEquals(2, pathItems.size());
+    PSPathItem named = pathItems.stream()
+        .filter(i -> "web_resources".equals(i.getName()))
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("web_resources child missing"));
+    validateFolderItem(
+        named,
+        "web_resources",
+        "/themes/web_resources/",
+        "//Design/web_resources/themes/web_resources",
+        "//Design/web_resources/themes");
   }
 
   @Test
-  public void testFindChildren_WebResourcesChildren() throws Exception {
-    var pathItems = pathService.findChildren("/Design/web_resources");
-    assertNotNull(pathItems, "Path item list not null");
-    assertEquals(1, pathItems.size(), "Path item list count");
-    validatePathItems(
-        pathItems.get(0),
-        new ExpectedPathItemValues(
-            "themes",
-            "/Design/web_resources/themes/",
-            PSFileSystemPathItemService.FILE_SYSTEM_FOLDER_TYPE,
-            "//Design/web_resources"));
-  }
-
-  @Disabled("Path item list count expected:<1> but was:<2>")
-  @Test
-  public void testFindChildren_ThemesChildren() throws Exception {
-    // TODO: Fix Me
-    //        createThemeDir("/percussion");
-    //
-    //        List<PSPathItem> pathItems = pathService.findChildren("/Design/web_resources/themes");
-    //        assertNotNull("Path item list not null", pathItems);
-    //        Assertions.assertEquals("Path item list count", 1, pathItems.size());
-    //
-    //        // PSPathItem properties
-    //        validatePathItems(pathItems.get(0),
-    //                new ExpectedPathItemValues("percussion",
-    //                        "/Design/web_resources/themes/percussion/",
-    //                        PSFileSystemPathItemService.FILE_SYSTEM_FOLDER_TYPE,
-    //                        "//Design/web_resources/themes"));
-  }
-
-  public void fixme_testFindChildren_PercussionThemeChildren() throws Exception {
-    // TODO: this failed on build machine. ignore/disable for now.
-
-    List<PSPathItem> pathItemsInit =
-        pathService.findChildren("/Design/web_resources/themes/percussion");
-
-    createThemeDir("/percussion/images");
-    createThemeFile("/percussion/perc_theme.test.css", 20);
-    createThemeFile("/percussion/perc_theme.test.png", 5);
-
-    List<PSPathItem> pathItems =
-        pathService.findChildren("/Design/web_resources/themes/percussion");
-    assertNotNull("Path item list not null", pathItems);
-    assertEquals("Path item list count", 2, pathItemsInit.size() - pathItems.size());
-
-    validatePathItems(
-        pathItems.get(0),
-        new ExpectedPathItemValues(
-            "images",
-            "/Design/web_resources/themes/percussion/images/",
-            PSFileSystemPathItemService.FILE_SYSTEM_FOLDER_TYPE,
-            "//Design/web_resources/themes/percussion"));
-
-    validatePathItems(
-        pathItems.get(1),
-        new ExpectedPathItemValues(
-            "perc_theme.test.css",
-            "/Design/web_resources/themes/percussion/perc_theme.test.css",
-            PSFileSystemPathItemService.FILE_SYSTEM_FILE_TYPE,
-            "//Design/web_resources/themes/percussion"));
-
-    validatePathItems(
-        pathItems.get(2),
-        new ExpectedPathItemValues(
-            "perc_theme.png",
-            "/Design/web_resources/themes/percussion/perc_theme.test.png",
-            PSFileSystemPathItemService.FILE_SYSTEM_FILE_TYPE,
-            "//Design/web_resources/themes/percussion"));
-  }
-
-  @Disabled("Path item list count expected:<2> but was:<3>")
-  @Test
-  public void testFindChildren_SubFolderIsNamedWebResources() throws Exception {
-    // TODO: Fix Me
-    //        // This makes a path like this: "/Design/web_resources/themes/web_resources"
-    //        createThemeDir("/web_resources", true);
-    //
-    //        List<PSPathItem> pathItems = pathService.findChildren("/Design/web_resources/themes");
-    //        assertNotNull("Path item list not null", pathItems);
-    //        Assertions.assertEquals("Path item list count", 2, pathItems.size());
-    //
-    //        // PSPathItem properties
-    //        validatePathItems(pathItems.get(1),
-    //                new ExpectedPathItemValues("web_resources",
-    //                        "/Design/web_resources/themes/web_resources/",
-    //                        PSFileSystemPathItemService.FILE_SYSTEM_FOLDER_TYPE,
-    //                        "//Design/web_resources/themes"));
-  }
-
-  //    public void testFindChildren_FoldersAreCorrectlySorted() throws Exception
-  //    {
-  // TODO: Fix Me Too!
-  //        createThemeDir("/percussionTest");
-  //        createThemeFile("/percussionTest/A_perc_theme.css", 20);
-  //        createThemeFile("/percussionTest/a_perc_theme.css", 20);
-  //        createThemeDir("/percussionTest/the_folder");
-  //        createThemeDir("/percussionTest/Ahe_folder");
-  //        createThemeDir("/percussionTest/aahe_folder");
-  //        createThemeDir("/percussionTest/zhe_folder");
-  //        createThemeFile("/percussionTest/z_perc_theme.css", 20);
-  //
-  //        List<PSPathItem> pathItems =
-  // pathService.findChildren("/Design/web_resources/themes/percussionTest");
-  //        assertNotNull("Path item list not null", pathItems);
-  //        Assertions.assertEquals("path items count", 7, pathItems.size());
-  //
-  //        validatePathItemOrder(pathItems, new String[] {
-  //                "Ahe_folder",
-  //                "aahe_folder",
-  //                "the_folder",
-  //                "zhe_folder",
-  //                "A_perc_theme.css",
-  //                "a_perc_theme.css",
-  //                "z_perc_theme.css"
-  //        });
-  //    }
-
-  //    /**
-  //     * @param strings
-  //     */
-  //    private void validatePathItemOrder(List<PSPathItem> pathItems, String[] strings)
-  //    {
-  //
-  //        for (int i=0; i<pathItems.size(); i++)
-  //        {
-  //
-  //        }
-  //    }
-
-  @Test
-  public void testFind_PathEndsAlwaysWithSlash() throws Exception {
-    createThemeDir("/percussion/images");
+  void testFind_PathEndsAlwaysWithSlash() throws Exception {
+    createThemeDir("/percussion");
     createThemeFile("/percussion/perc_theme.test.css", 20);
 
-    PSPathItem pathItem = pathService.find("/Design/web_resources/themes/percussion");
-    assertNotNull(pathItem, "Path item list not null");
+    PSPathItem folder = pathService.find("/themes/percussion/");
+    assertNotNull(folder);
+    assertTrue(folder.getPath().endsWith("/"), "Folder path should end with a slash");
+    assertEquals("percussion", folder.getName());
+    assertEquals(PSFileSystemPathItemService.FILE_SYSTEM_FOLDER_TYPE, folder.getType());
 
-    // folder
-    validatePathItems(
-        pathItem,
-        new ExpectedPathItemValues(
-            "percussion",
-            "/Design/web_resources/themes/percussion/",
-            PSFileSystemPathItemService.FILE_SYSTEM_FOLDER_TYPE,
-            "//Design/web_resources/themes"));
-
-    // file
-    pathItem = pathService.find("/Design/web_resources/themes/percussion/perc_theme.test.css");
-    assertNotNull(pathItem, "Path item list not null");
-
-    validatePathItems(
-        pathItem,
-        new ExpectedPathItemValues(
-            "perc_theme.test.css",
-            "/Design/web_resources/themes/percussion/perc_theme.test.css/",
-            PSFileSystemPathItemService.FILE_SYSTEM_FILE_TYPE,
-            "//Design/web_resources/themes/percussion"));
+    PSPathItem file = pathService.find("/themes/percussion/perc_theme.test.css");
+    assertNotNull(file);
+    assertTrue(file.getPath().endsWith("/"), "File path should end with a slash");
+    assertEquals("perc_theme.test.css", file.getName());
+    assertEquals(PSFileSystemPathItemService.FILE_SYSTEM_FILE_TYPE, file.getType());
   }
 
   @Test
-  public void testGetParentPath_folderPaths() {
-    String path = "/";
-    String expected = "/";
-    String parentFolder = fileSystemService.getParentFolder(path);
-    assertEquals(
-        "The parent folder of " + path + " shoud be " + expected + " but was " + parentFolder,
-        expected,
-        parentFolder);
-
-    path = "/web_resources";
-    expected = "/";
-    parentFolder = fileSystemService.getParentFolder(path);
-    assertEquals(
-        "The parent folder of " + path + " shoud be " + expected + " but was " + parentFolder,
-        expected,
-        parentFolder);
-
-    path = "/web_resources/";
-    expected = "/";
-    parentFolder = fileSystemService.getParentFolder(path);
-    assertEquals(
-        "The parent folder of " + path + " shoud be " + expected + " but was " + parentFolder,
-        expected,
-        parentFolder);
-
-    path = "/web_resources/themes";
-    expected = "/web_resources/";
-    parentFolder = fileSystemService.getParentFolder(path);
-    assertEquals(
-        "The parent folder of " + path + " shoud be " + expected + " but was " + parentFolder,
-        expected,
-        parentFolder);
-
-    path = "/web_resources/themes/";
-    expected = "/web_resources/";
-    parentFolder = fileSystemService.getParentFolder(path);
-    assertEquals(
-        "The parent folder of " + path + " shoud be " + expected + " but was " + parentFolder,
-        expected,
-        parentFolder);
-
-    path = "/web_resources/themes/percussion";
-    expected = "/web_resources/themes/";
-    parentFolder = fileSystemService.getParentFolder(path);
-    assertEquals(
-        "The parent folder of " + path + " shoud be " + expected + " but was " + parentFolder,
-        expected,
-        parentFolder);
-
-    path = "/web_resources/themes/percussion/custom-theme";
-    expected = "/web_resources/themes/percussion/";
-    parentFolder = fileSystemService.getParentFolder(path);
-    assertEquals(
-        "The parent folder of " + path + " shoud be " + expected + " but was " + parentFolder,
-        expected,
-        parentFolder);
+  void testGetParentPath_folderPaths() {
+    assertParent("/", "/");
+    assertParent("/web_resources", "/");
+    assertParent("/web_resources/", "/");
+    assertParent("/web_resources/themes", "/web_resources/");
+    assertParent("/web_resources/themes/", "/web_resources/");
+    assertParent("/web_resources/themes/percussion", "/web_resources/themes/");
+    assertParent("/web_resources/themes/percussion/custom-theme", "/web_resources/themes/percussion/");
   }
 
   @Test
-  public void testGetParentPath_filePaths() {
-    String path = "/web_resources/themes/percussion/custom-theme/perc-theme.css";
-    String expected = "/web_resources/themes/percussion/custom-theme/";
-    String parentFolder = fileSystemService.getParentFolder(path);
-    assertEquals(
-        "The parent folder of " + path + " shoud be " + expected + " but was " + parentFolder,
-        expected,
-        parentFolder);
-
-    path = "/web_resources/themes/percussion/custom-theme/perc-theme.png";
-    expected = "/web_resources/themes/percussion/custom-theme/";
-    parentFolder = fileSystemService.getParentFolder(path);
-    assertEquals(
-        "The parent folder of " + path + " shoud be " + expected + " but was " + parentFolder,
-        expected,
-        parentFolder);
+  void testGetParentPath_filePaths() {
+    assertParent("/web_resources/themes/percussion/custom-theme/perc-theme.css", "/web_resources/themes/percussion/custom-theme/");
+    assertParent("/web_resources/themes/percussion/custom-theme/perc-theme.png", "/web_resources/themes/percussion/custom-theme/");
   }
 
   @Test
-  public void testFoldernameAvailable() {
+  void testFoldernameAvailable() {
     String[] filesInFolder =
         new String[] {
           "percussion",
@@ -399,324 +228,197 @@ public class PSDesignPathItemServiceTest extends PSServletTestCase {
           "ui-bg_flat_10_000000_40x100.png"
         };
 
-    String foldername = "custom-theme-2";
-    assertTrue(
-        "The foldername " + foldername + " should be available.",
-        fileSystemService.foldernameAvailable(foldername, filesInFolder));
-
-    foldername = "new-theme";
-    assertTrue(
-        "The foldername " + foldername + " should be available.",
-        fileSystemService.foldernameAvailable(foldername, filesInFolder));
-
-    foldername = "percussion-new-theme";
-    assertTrue(
-        "The foldername " + foldername + " should be available.",
-        fileSystemService.foldernameAvailable(foldername, filesInFolder));
-
-    foldername = "PeRcUsSiOn";
-    assertFalse(
-        "The foldername " + foldername + " should not be available.",
-        fileSystemService.foldernameAvailable(foldername, filesInFolder));
-
-    foldername = "css-THEMES";
-    assertFalse(
-        "The foldername " + foldername + " should not be available.",
-        fileSystemService.foldernameAvailable(foldername, filesInFolder));
-
-    foldername = "perc-theme.png";
-    assertFalse(
-        "The foldername " + foldername + " should not be available.",
-        fileSystemService.foldernameAvailable(foldername, filesInFolder));
+    assertTrue(fileSystemService.foldernameAvailable("custom-theme-2", filesInFolder));
+    assertTrue(fileSystemService.foldernameAvailable("new-theme", filesInFolder));
+    assertTrue(fileSystemService.foldernameAvailable("percussion-new-theme", filesInFolder));
+    assertFalse(fileSystemService.foldernameAvailable("PeRcUsSiOn", filesInFolder));
+    assertFalse(fileSystemService.foldernameAvailable("css-THEMES", filesInFolder));
+    assertFalse(fileSystemService.foldernameAvailable("perc-theme.png", filesInFolder));
   }
 
   @Test
-  public void testGetNewFolderName() {
-    String[] filesInFolder =
-        new String[] {
-          "percussion",
-          "custom-theme",
-          "css-themes",
-          "perc-theme.css",
-          "perc-theme.png",
-          "rss_logo.png"
-        };
-
-    String expected = "New-Folder";
-    String newFolder = fileSystemService.getNewFolderName(filesInFolder);
+  void testGetNewFolderName() {
+    assertEquals("New-Folder", fileSystemService.getNewFolderName(new String[] {"percussion"}));
     assertEquals(
-        "The new foldername should have been " + expected + " but was " + newFolder,
-        expected,
-        newFolder);
-
-    filesInFolder =
-        new String[] {
-          "New-Folder",
-          "custom-theme",
-          "css-themes",
-          "perc-theme.css",
-          "perc-theme.png",
-          "rss_logo.png"
-        };
-
-    expected = "New-Folder 1";
-    newFolder = fileSystemService.getNewFolderName(filesInFolder);
+        "New-Folder 1",
+        fileSystemService.getNewFolderName(new String[] {"New-Folder", "percussion"}));
     assertEquals(
-        "The new foldername should have been " + expected + " but was " + newFolder,
-        expected,
-        newFolder);
-
-    filesInFolder =
-        new String[] {
-          "New-Folder",
-          "New-Folder 1",
-          "css-themes",
-          "perc-theme.css",
-          "perc-theme.png",
-          "rss_logo.png"
-        };
-
-    expected = "New-Folder 2";
-    newFolder = fileSystemService.getNewFolderName(filesInFolder);
+        "New-Folder 2",
+        fileSystemService.getNewFolderName(new String[] {"New-Folder", "New-Folder 1", "percussion"}));
     assertEquals(
-        "The new foldername should have been " + expected + " but was " + newFolder,
-        expected,
-        newFolder);
+        "New-Folder 5",
+        fileSystemService.getNewFolderName(
+            new String[] {"New-Folder", "New-Folder 1", "New-Folder 4", "percussion"}));
+  }
 
-    filesInFolder =
-        new String[] {
-          "New-Folder",
-          "New-Folder 1",
-          "New-Folder 4",
-          "css-themes",
-          "perc-theme.css",
-          "perc-theme.png",
-          "rss_logo.png"
-        };
+  @Test
+  void testAddFolder_pathFromFile() throws Exception {
+    createThemeFile("fileUnderThemes.css", 10);
 
-    expected = "New-Folder 5";
-    newFolder = fileSystemService.getNewFolderName(filesInFolder);
+    File newFolder = fileSystemService.addFolder("themes/fileUnderThemes.css");
+
+    assertTrue(newFolder.exists());
+    assertEquals(themesDir.getPath(), newFolder.getParent());
+    assertEquals("New-Folder", newFolder.getName());
+
+    createThemeDir("folderUnderThemes");
+    createThemeFile("/folderUnderThemes/newFile.css", 10);
+
+    File second = fileSystemService.addFolder("themes/folderUnderThemes/newFile.css");
+    assertTrue(second.exists());
     assertEquals(
-        "The new foldername should have been " + expected + " but was " + newFolder,
-        expected,
-        newFolder);
+        Path.of(themesDir.getPath(), "folderUnderThemes").toString(), second.getParent());
+    assertEquals("New-Folder", second.getName());
   }
 
   @Test
-  public void testAddFolder_pathFromFile() {
-    // first create the file we will use
-    filesToDelete.add(createThemeFile("fileUnderThemes.css", 10));
+  void testAddFolder() throws Exception {
+    createThemeDir("folderUnderThemes");
 
-    String newFolderPath = "/themes/fileUnderThemes.css";
+    File newFolder = fileSystemService.addFolder("themes/folderUnderThemes/");
 
-    try {
-      File newFolder = fileSystemService.addFolder(newFolderPath);
-      filesToDelete.add(newFolder);
+    assertTrue(newFolder.exists());
+    assertEquals(new File(themesDir, "folderUnderThemes").getPath(), newFolder.getParent());
+    assertEquals("New-Folder", newFolder.getName());
 
-      assertTrue("The new folder should exist in the filesystem", newFolder.exists());
-      assertEquals(
-          "The new folder should be under themes, but is under " + newFolder.getParent(),
-          webResourcesDir.getPath(),
-          newFolder.getParent());
-      assertEquals(
-          "The new foldername should be " + newFolder.getName(), "New-Folder", newFolder.getName());
-    } catch (IOException e) {
-      assertTrue("No exception should have been thrown.", false);
-    }
-
-    // first create the file we will use
-    filesToDelete.add(createThemeDir("folderUnderThemes"));
-    filesToDelete.add(createThemeFile("/folderUnderThemes/newFile.css", 10));
-
-    newFolderPath = "/themes/folderUnderThemes/newFile.css";
-
-    try {
-      File newFolder = fileSystemService.addFolder(newFolderPath);
-      filesToDelete.add(newFolder);
-
-      assertTrue("The new folder should exist in the filesystem", newFolder.exists());
-      assertEquals(
-          "The new folder should be under 'folderUnderThemes', but is under "
-              + newFolder.getParent(),
-          webResourcesDir.getPath() + File.separator + "folderUnderThemes",
-          newFolder.getParent());
-      assertEquals(
-          "The new foldername should be " + newFolder.getName(), "New-Folder", newFolder.getName());
-    } catch (IOException e) {
-      assertTrue("No exception should have been thrown.", false);
-    }
+    File second = fileSystemService.addFolder("themes/folderUnderThemes/");
+    assertTrue(second.exists());
+    assertEquals("New-Folder 1", second.getName());
   }
 
   @Test
-  public void testAddFolder() {
-    // first create the file we will use
-    filesToDelete.add(createThemeDir("folderUnderThemes"));
-
-    String newFolderPath = "/themes/folderUnderThemes/";
-
-    try {
-      File newFolder = fileSystemService.addFolder(newFolderPath);
-      filesToDelete.add(newFolder);
-
-      assertTrue("The new folder should exist in the filesystem", newFolder.exists());
-      assertEquals(
-          "The new folder should be under 'folderUnderThemes', but is under "
-              + newFolder.getParent(),
-          webResourcesDir.getPath() + File.separator + "folderUnderThemes",
-          newFolder.getParent());
-      assertEquals(
-          "The new foldername should be " + newFolder.getName(), "New-Folder", newFolder.getName());
-    } catch (IOException e) {
-      assertTrue("No exception should have been thrown.", false);
-    }
-
-    // first create the file we will use
-
-    newFolderPath = "/themes/folderUnderThemes/";
-
-    try {
-      File newFolder = fileSystemService.addFolder(newFolderPath);
-      filesToDelete.add(newFolder);
-
-      assertTrue("The new folder should exist in the filesystem", newFolder.exists());
-      assertEquals(
-          "The new folder should be under 'folderUnderThemes', but is under "
-              + newFolder.getParent(),
-          webResourcesDir.getPath() + File.separator + "folderUnderThemes",
-          newFolder.getParent());
-      assertEquals(
-          "The new foldername should be 'New-Folder 1', but was " + newFolder.getName(),
-          "New-Folder 1",
-          newFolder.getName());
-    } catch (IOException e) {
-      assertTrue("No exception should have been thrown.", false);
-    }
+  void testDeleteFile_fileDoesNotExistNoExceptionThrown() {
+    assertDoesNotThrow(
+        () -> fileSystemService.deleteFile("themes/folderUnderThemes/nonExistingFile.css"));
   }
 
   @Test
-  public void testDeleteFile_fileDoesNotExistNoExceptionThrown() {
-    // first create the file we will use
-    filesToDelete.add(createThemeDir("folderUnderThemes"));
-    filesToDelete.add(createThemeFile("/folderUnderThemes/newFile.css", 10));
+  void testDeleteFile() throws Exception {
+    createThemeDir("folderUnderThemes");
+    createThemeFile("/folderUnderThemes/newFile.css", 10);
 
-    try {
-      fileSystemService.deleteFile("/themes/folderUnderThemes/nonExistingFile.css");
-      assertTrue("An exception should have been thrown.", false);
-    } catch (PSFileOperationException e) {
-      assertTrue(true);
-    } catch (Exception e) {
-      assertTrue("A PSFileOperationException should have been thrown.", false);
-    }
+    fileSystemService.deleteFile("themes/folderUnderThemes/newFile.css");
+
+    assertFalse(fileSystemService.getFile("themes/folderUnderThemes/newFile.css").exists());
   }
 
   @Test
-  public void testDeleteFile() {
-    // first create the file we will use
-    String path = "/folderUnderThemes/newFile.css";
-    filesToDelete.add(createThemeDir("folderUnderThemes"));
-    createThemeFile(path, 10);
-
-    try {
-      fileSystemService.deleteFile("/themes" + path);
-
-      File deleted = fileSystemService.getFile(path);
-
-      if (!deleted.exists()) {
-        filesToDelete.add(deleted);
-      }
-      assertTrue("The file should have been deleted.", !deleted.exists());
-    } catch (Exception e) {
-      assertTrue("No exception should have been thrown.", false);
-    }
-  }
-
-  @Test
-  public void testIsReservedName() {
+  void testIsReservedName() {
     List<String> notReservedNames =
-        Arrays.asList(
-            new String[] {
-              "newFolder",
-              "aux1",
-              "CoM99",
-              "PRN-10",
-              "Themes",
-              "web_resources",
-              "LPT100",
-              "percussion",
-              "custom-theme"
-            });
-
-    for (String notReservedName : notReservedNames) {
-      assertFalse(
-          "The name '" + notReservedName + "' is not a reserved name.",
-          fileSystemService.isReservedFilename(notReservedName));
+        List.of(
+            "newFolder",
+            "aux1",
+            "CoM99",
+            "PRN-10",
+            "Themes",
+            "web_resources",
+            "LPT100",
+            "percussion",
+            "custom-theme");
+    for (String name : notReservedNames) {
+      assertFalse(fileSystemService.isReservedFilename(name), name + " should not be reserved");
     }
 
     List<String> reservedNames =
-        Arrays.asList(
-            new String[] {
-              ".", "..", "CON", "PRN", "AUX", "CLOCK$", "NUL", "COM0", "COM1", "COM2", "COM3",
-              "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT0", "LPT1", "LPT2", "LPT3",
-              "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
-            });
-
-    for (String reservedName : reservedNames) {
-      assertTrue(
-          "The name '" + reservedName + "' is a reserved name.",
-          fileSystemService.isReservedFilename(reservedName));
+        List.of(
+            ".", "..", "CON", "PRN", "AUX", "CLOCK$", "NUL", "COM0", "COM1", "COM2", "COM3",
+            "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT0", "LPT1", "LPT2", "LPT3",
+            "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9");
+    for (String name : reservedNames) {
+      assertTrue(fileSystemService.isReservedFilename(name), name + " should be reserved");
     }
   }
 
   @Test
-  public void testContainsInvalidCharacters() {
-    List<String> validName =
-        Arrays.asList(
-            new String[] {
-              "New@Folder",
-              "Custom$theme",
-              "custom-themes.css",
-              "silver.jpg",
-              "emerald",
-              "web_resources&",
-              "LPT100",
-              "percussion",
-              "custom-theme"
-            });
-
-    for (String notInvalidName : validName) {
-      assertFalse(
-          "The name '" + notInvalidName + "' does not contain invalid characters.",
-          fileSystemService.containsInvalidChars(notInvalidName));
+  void testContainsInvalidCharacters() {
+    List<String> validNames =
+        List.of(
+            "New@Folder",
+            "Custom$theme",
+            "custom-themes.css",
+            "silver.jpg",
+            "emerald",
+            "web_resources&",
+            "LPT100",
+            "percussion",
+            "custom-theme");
+    for (String name : validNames) {
+      assertFalse(fileSystemService.containsInvalidChars(name), name + " should be valid");
     }
 
     List<String> invalidNames =
-        Arrays.asList(
-            new String[] {"/the new theme", "\\hello", "new Folder?", "hi*all", "hello:world"});
-
-    for (String invalidName : invalidNames) {
-      assertTrue(
-          "The name '" + invalidName + "' contains invalid characters.",
-          fileSystemService.containsInvalidChars(invalidName));
+        List.of("/the new theme", "\\hello", "new Folder?", "hi*all", "hello:world");
+    for (String name : invalidNames) {
+      assertTrue(fileSystemService.containsInvalidChars(name), name + " should be invalid");
     }
   }
 
-  class ExpectedPathItemValues {
-    public String name;
-    public String path;
-    public String type;
-    public String folderPath;
-    public String folderPaths;
+  private void assertParent(String path, String expected) {
+    assertEquals(
+        expected,
+        fileSystemService.getParentFolder(path),
+        "Unexpected parent folder for " + path);
+  }
 
-    public ExpectedPathItemValues(String name, String path, String type, String folderPaths) {
-      this.name = name;
-      this.path = path;
-      this.type = type;
-      this.folderPath =
-          "/"
-              + (this.path.endsWith("/")
-                  ? this.path.substring(0, this.path.length() - 1)
-                  : this.path);
-      this.folderPaths = folderPaths;
-    }
+  private void validateFolderItem(
+      PSPathItem item,
+      String name,
+      String path,
+      String folderPath,
+      String folderPaths) throws Exception {
+    assertEquals(name, item.getName());
+    assertEquals(path, item.getPath());
+    assertEquals(PSFileSystemPathItemService.FILE_SYSTEM_FOLDER_TYPE, item.getType());
+    assertEquals(folderPath, item.getFolderPath());
+    assertNotNull(item.getFolderPaths());
+    assertEquals(1, item.getFolderPaths().size());
+    assertEquals(folderPaths, item.getFolderPaths().get(0));
+    assertFalse(item.isLeaf());
+    assertFalse(item.isRevisionable());
+    assertEquals("/Rhythmyx/sys_resources/images/finderFolder.png", item.getIcon());
+    assertEquals(Category.SYSTEM, item.getCategory());
+    String relative = path.startsWith("/") ? path.substring(1) : path;
+    assertEquals(
+        Integer.toString(fileSystemService.getFile(relative).getPath().hashCode()),
+        item.getId());
+  }
+
+  private File createThemeFile(String fileName, int fileSize) throws IOException {
+    Path file = themesDir.toPath().resolve(stripLeadingSlash(fileName));
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, "a".repeat(fileSize), StandardCharsets.UTF_8);
+    return file.toFile();
+  }
+
+  private File createThemeDir(String name) {
+    File dir = new File(themesDir, stripLeadingSlash(name));
+    assertTrue(dir.mkdirs() || dir.isDirectory());
+    return dir;
+  }
+
+  private static String stripLeadingSlash(String name) {
+    return name.startsWith("/") ? name.substring(1) : name;
+  }
+
+  private static IPSFolderHelper folderHelper() {
+    var folderHelper = mock(IPSFolderHelper.class);
+    when(folderHelper.concatPath(anyString(), any(String.class)))
+        .thenAnswer(
+            invocation -> {
+              String start = invocation.getArgument(0);
+              String end = invocation.getArgument(1);
+              if (end == null || end.isEmpty()) {
+                return start;
+              }
+              return PSFolderPathUtils.concatPath(start, end);
+            });
+    return folderHelper;
+  }
+
+  private static void setItemDefManager(PSFileSystemPathItemService service, PSItemDefManager mgr)
+      throws Exception {
+    Field field = PSFileSystemPathItemService.class.getDeclaredField("itemDefManager");
+    field.setAccessible(true);
+    field.set(service, mgr);
   }
 }

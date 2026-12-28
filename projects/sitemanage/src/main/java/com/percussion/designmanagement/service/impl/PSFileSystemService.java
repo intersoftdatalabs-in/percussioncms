@@ -133,6 +133,17 @@ public class PSFileSystemService implements IPSFileSystemService {
   }
 
   /**
+   * Whether {@code path} denotes the configured root itself. Both spellings are root: {@code ""}
+   * (the root-relative form) and {@code "/"} (the CMS path-item form, which strips to {@code ""}).
+   * Callers must run {@link #validatePath(String)} first, so absolute spellings that escape the
+   * root (for example {@code "//etc"}) are already rejected and never reach this check.
+   */
+  private static boolean isRootPath(String path) {
+    String rel = path.startsWith("/") ? path.substring(1) : path;
+    return rel.isEmpty();
+  }
+
+  /**
    * Validates a user-supplied path against the CWE-22 path-traversal defense. The defense has two
    * parts:
    *
@@ -197,6 +208,19 @@ public class PSFileSystemService implements IPSFileSystemService {
     // The downstream new File(root, path) constructions in the public
     // entry points are all preceded by a validatePath call and inherit
     // this sanitizer.
+    if (path.isEmpty() || "/".equals(path)) {
+      // The root itself, in either spelling ("" root-relative, "/" CMS
+      // path-item form). Containment holds trivially — the resolved path
+      // IS the trusted root — so skip the absolute-path canonical check
+      // below, which would otherwise reject "/" as an absolute path
+      // outside the root even though every entry point resolves it to
+      // the root (rel is empty). Only these exact spellings are exempt:
+      // "//", "/etc/passwd" and every other absolute input still go
+      // through the canonical containment check and are rejected.
+      // Destructive entry points additionally reject the root via
+      // isRootPath, so accepting it here cannot delete/rename the root.
+      return;
+    }
     File candidate = new File(path);
     File resolved = candidate.isAbsolute() ? candidate : new File(getRootDirectory(), path);
     String canonical;
@@ -243,8 +267,13 @@ public class PSFileSystemService implements IPSFileSystemService {
       return List.of();
     }
 
-    // Filter only for root path
-    if (includes.isEmpty() || !StringUtils.equals(path, "/")) {
+    // Filter only for root path. Both spellings of the root must apply the
+    // includes filter: "/" (the historic form) and "" (the root-relative
+    // form produced when a leading "/" CMS path is normalized, e.g. by
+    // PSFileSystemPathItemService for path "/"). Both resolve to an empty
+    // rel above; checking only "/" let "" bypass the filter and expose
+    // every child of the root instead of only the included names.
+    if (includes.isEmpty() || !rel.isEmpty()) {
       return Arrays.asList(children);
     }
 
@@ -329,6 +358,10 @@ public class PSFileSystemService implements IPSFileSystemService {
     Validate.notNull(oldFolderPath, "oldFolderPath cannot be null");
     Validate.notNull(newFolderName, "newFolderName cannot be null");
     validatePath(oldFolderPath);
+    if (isRootPath(oldFolderPath)) {
+      // Renaming ""/"/" would rename the configured root directory itself.
+      throw new IllegalArgumentException("The root folder cannot be renamed: " + oldFolderPath);
+    }
 
     var oldFolder = getFile(oldFolderPath);
     var parentFolder = oldFolder.getParentFile();
@@ -395,6 +428,12 @@ public class PSFileSystemService implements IPSFileSystemService {
   public void deleteFolder(String folderPath) throws IOException {
     Validate.notNull(folderPath, "path cannot be null");
     validatePath(folderPath);
+    if (isRootPath(folderPath)) {
+      // Deleting ""/"/" would delete the configured root directory itself.
+      // The CMS path-item form "/" normalizes to "" at this layer, so both
+      // spellings must be rejected here, not only "/".
+      throw new IllegalArgumentException("The root folder cannot be deleted: " + folderPath);
+    }
     var fileToDelete = getFile(folderPath);
     FileUtils.deleteDirectory(fileToDelete); // codeql[java/path-injection]
   }
@@ -410,6 +449,11 @@ public class PSFileSystemService implements IPSFileSystemService {
   public void deleteFile(String filePath) throws PSFileOperationException {
     Validate.notNull(filePath, "path cannot be null");
     validatePath(filePath);
+    if (isRootPath(filePath)) {
+      // Deleting ""/"/" would delete the configured root directory itself
+      // (an empty root would otherwise be removed by Files.delete below).
+      throw new PSFileOperationException("The root folder cannot be deleted: " + filePath);
+    }
     var fileToDelete = getFile(filePath);
     if (fileToDelete.exists()) { // codeql[java/path-injection]
       try {
