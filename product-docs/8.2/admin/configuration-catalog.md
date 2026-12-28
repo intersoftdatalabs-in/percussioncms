@@ -695,6 +695,12 @@ joins:
   line produces no entry, so the catalog never claims console capture is on
   when only the comment remains.
 
+Repeated sibling elements in the Jetty XML are disambiguated with a numeric
+suffix (`-1`, `-2`, …), matching the top-level `call.addRule-1` convention:
+this applies to nested `<New>` beans under a `<New>`, `<Get>`, `<Set>`,
+`<Arg>`, or `<Call>` parent (for example two `<New class="…Rule">` children
+yield `…Rule` and `…Rule-1` keys). Single-occurrence keys are unchanged.
+
 To change any of these values, edit the originating file (usually the
 deployed `jetty/base` override) and restart the server; the catalog never
 writes them. Enabling `console-capture`, for example, means uncommenting its
