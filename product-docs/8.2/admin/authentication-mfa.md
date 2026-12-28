@@ -532,10 +532,11 @@ Selecting one starts an OpenID Connect Authorization Code flow with PKCE (`S256`
 Some identity providers omit the email, user name, or group claims from the ID token and serve
 them only from the OpenID Connect **UserInfo** endpoint. When a UserInfo endpoint is configured
 (or advertised as `userinfo_endpoint` in discovery) **and** the verified ID token lacks a claim
-sign-in needs — the effective **Username Claim** (or `preferred_username`), the effective **Email
-Claim** (or `email`), the effective **Groups Claim** (or `groups`), or any claim a claim-role
-mapping reads — the server calls that endpoint once, presenting the token response's access
-token as a Bearer token. The call uses the same protections as the rest of the handshake: the
+sign-in needs — the effective **Username Claim** (or `preferred_username`; a missing configured
+username claim triggers the fallback even when a fallback name is present, because the configured
+claim outranks the fallbacks), the effective **Email Claim** (or `email`), the effective
+**Groups Claim** (or `groups`), or any claim a claim-role mapping reads — the server calls that
+endpoint once, presenting the token response's access token as a Bearer token. The call uses the same protections as the rest of the handshake: the
 endpoint must be an allowed issuer-origin `https` URL (loopback `http` only for mock IdPs) with
 no embedded credentials, redirects are never followed, and connect/read deadlines and a response
 size cap bound the request.

@@ -1163,6 +1163,59 @@ class SsoOidcLoginServiceTest {
   }
 
   @Test
+  void userInfoStandardEmailDoesNotInheritVerificationWhenEmailClaimIsCustom() throws Exception {
+    // Codex P1 regression (#9274 round 3): emailClaim=mail but usernameClaim=email, so username
+    // resolution consumes the standard email claim. The ID token's unbound email_verified=true
+    // must not verify a UserInfo standard email that UserInfo itself marks unverified.
+    directory.roles.put("victim@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    directory.roles.put("sub-123", new LinkedHashSet<>(List.of("Editor")));
+    SsoIdpConfig body = oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUsernameClaim("email");
+    body.setEmailClaim("mail");
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", null);
+    idp.extraClaims.put("email", null);
+    idp.extraClaims.put("email_verified", Boolean.TRUE);
+    idp.extraClaims.put("groups", null);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("email", "victim@example.com");
+    idp.userInfoClaims.put("email_verified", Boolean.FALSE);
+    idp.userInfoClaims.put("groups", List.of("qa-editors"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("sub-123", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(Set.of("Contributor"), directory.roles.get("victim@example.com"));
+    assertEquals(1, idp.userInfoFetches.get());
+  }
+
+  @Test
+  void userInfoFallbackFetchesMissingConfiguredUsernameDespiteFallbackName() throws Exception {
+    // Codex P2 regression (#9274 round 3): usernameClaim=upn is absent from the ID token while
+    // preferred_username (the fallback mock account) is present. The configured claim outranks
+    // the fallback, so UserInfo must be fetched and its upn must select the account.
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUsernameClaim("upn");
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("upn", "custom.user");
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("custom.user", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(1, idp.userInfoFetches.get());
+  }
+
+  @Test
   void stalledDiscoveryBodyReadTimesOut() throws Exception {
     // Regression (#8979 Erlang P2): response headers followed by a stalled body must fail at the
     // body-read deadline instead of pinning the caller thread (short test deadline injected).

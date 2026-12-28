@@ -817,16 +817,26 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
    */
   private static JWTClaimsSet mergeUserInfoClaims(
       SsoIdpConfig cfg, JWTClaimsSet claims, JsonNode userInfo) {
-    // Email and email_verified must merge as a bound pair (#9274, Codex P1 rounds 1-2): a
+    // Email and email_verified must merge as a bound pair (#9274, Codex P1 rounds 1-3): a
     // verification flag imported from UserInfo may fill a missing email_verified only for the
-    // address it verifies (the retained ID-token address when identical, or the UserInfo address
-    // being filled alongside it); symmetrically, an address filled from UserInfo must never
-    // inherit a verified flag the ID token asserted without any address.
-    String effectiveEmailClaim =
-        SsoOidcClaimResolution.effectiveEmailClaim(cfg.getEmailClaim());
-    boolean retainedEmailPresent = hasUsableClaimValue(claims.getClaims(), effectiveEmailClaim);
-    String retainedEmail =
-        SsoOidcClaimResolution.claimAsString(claims.getClaims(), effectiveEmailClaim);
+    // address it verifies; symmetrically, an address filled from UserInfo must never inherit a
+    // verified flag the ID token asserted without that address. The binding covers every email
+    // claim username resolution can consume — the configured email claim and the standard
+    // {@code email} claim (which a {@code usernameClaim=email} configuration resolves through) —
+    // not only the configured email-storage claim.
+    Set<String> emailClaimNames = new LinkedHashSet<>();
+    emailClaimNames.add(SsoOidcClaimResolution.effectiveEmailClaim(cfg.getEmailClaim()));
+    emailClaimNames.add(SsoIdpConfig.DEFAULT_EMAIL_CLAIM);
+    Map<String, String> retainedEmails = new LinkedHashMap<>();
+    Map<String, String> userInfoEmails = new LinkedHashMap<>();
+    for (String emailClaimName : emailClaimNames) {
+      if (hasUsableClaimValue(claims.getClaims(), emailClaimName)) {
+        retainedEmails.put(
+            emailClaimName,
+            SsoOidcClaimResolution.claimAsString(claims.getClaims(), emailClaimName));
+      }
+      userInfoEmails.put(emailClaimName, textOrNull(userInfo, emailClaimName));
+    }
     boolean retainedEmailVerifiedTrue =
         Boolean.TRUE.equals(claims.getClaims().get("email_verified"));
     JsonNode userInfoEmailVerifiedNode = userInfo.get("email_verified");
@@ -834,7 +844,6 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
         userInfoEmailVerifiedNode != null
             && userInfoEmailVerifiedNode.isBoolean()
             && userInfoEmailVerifiedNode.booleanValue();
-    String userInfoEmail = textOrNull(userInfo, effectiveEmailClaim);
     JWTClaimsSet.Builder enriched = new JWTClaimsSet.Builder(claims);
     List<String> filledClaims = new ArrayList<>();
     for (Map.Entry<String, JsonNode> field : userInfo.properties()) {
@@ -843,19 +852,28 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
         continue;
       }
       if ("email_verified".equals(name)) {
-        if (retainedEmailPresent) {
-          if (userInfoEmail == null
-              || retainedEmail == null
-              || !retainedEmail.trim().equalsIgnoreCase(userInfoEmail.trim())) {
+        if (!retainedEmails.isEmpty()) {
+          boolean verifiesEveryRetainedAddress =
+              retainedEmails.entrySet().stream()
+                  .allMatch(
+                      retained ->
+                          retained.getValue() != null
+                              && userInfoEmails.get(retained.getKey()) != null
+                              && retained
+                                  .getValue()
+                                  .trim()
+                                  .equalsIgnoreCase(
+                                      userInfoEmails.get(retained.getKey()).trim()));
+          if (!verifiesEveryRetainedAddress) {
             continue;
           }
-        } else if (userInfoEmail == null) {
+        } else if (userInfoEmails.values().stream().allMatch(value -> value == null)) {
           // A verification flag without its address is unbound; never import it alone.
           continue;
         }
       }
-      if (effectiveEmailClaim.equals(name)
-          && !retainedEmailPresent
+      if (emailClaimNames.contains(name)
+          && !retainedEmails.containsKey(name)
           && retainedEmailVerifiedTrue
           && !userInfoEmailVerifiedTrue) {
         // Filling this address would pair it with the ID token's unbound verified=true.
@@ -961,12 +979,13 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     }
     String usernameClaim =
         SsoOidcClaimResolution.effectiveUsernameClaim(cfg == null ? null : cfg.getUsernameClaim());
+    // A missing configured username claim triggers the fallback even when a fallback name
+    // (preferred_username, a verified email, sub) is present: the configured claim outranks
+    // those fallbacks at resolution, so only UserInfo can supply the intended account name
+    // (Codex P2, #9274 round 3).
     boolean usernameMissing =
         !SsoOidcClaimResolution.isUsableUserName(
-                SsoOidcClaimResolution.claimAsString(claims, usernameClaim))
-            && !SsoOidcClaimResolution.isUsableUserName(
-                SsoOidcClaimResolution.claimAsString(
-                    claims, SsoIdpConfig.DEFAULT_USERNAME_CLAIM));
+            SsoOidcClaimResolution.claimAsString(claims, usernameClaim));
     if (usernameMissing) {
       return true;
     }
