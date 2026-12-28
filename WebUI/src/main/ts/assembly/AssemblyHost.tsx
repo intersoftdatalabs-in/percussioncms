@@ -1427,6 +1427,15 @@ export function AssemblyHost({
   const [takedownErrorDetail, setTakedownErrorDetail] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   /**
+   * Cross-action guard (#9367 Codex P2): Stage, Remove from staging, Take
+   * down, and Publish Now all target the same item and conflict, so one
+   * in-flight item-level publish action disables the others (including
+   * while a confirm or the linked-page lookup is pending). The ref closes
+   * the same-tick window before the disabled state renders.
+   */
+  const [publishActionPending, setPublishActionPending] = useState(false);
+  const publishActionLockRef = useRef(false);
+  /**
    * Per-action request epochs (#9367, same guard as #9321): a late
    * completion from a previous item/request can never clear a newer busy
    * flag or report success for the wrong item.
@@ -1825,6 +1834,8 @@ export function AssemblyHost({
     stageGenRef.current += 1;
     unstageGenRef.current += 1;
     takedownGenRef.current += 1;
+    publishActionLockRef.current = false;
+    setPublishActionPending(false);
     setStageBusy(false);
     setStageDone(false);
     setStageErrorKey(null);
@@ -4107,7 +4118,7 @@ export function AssemblyHost({
   }
 
   function handleOpenPublishNow(): void {
-    if (!showPublishNow || publishBusy) {
+    if (!showPublishNow || publishBusy || publishActionPending) {
       return;
     }
     setPublishServerError(null);
@@ -4170,7 +4181,13 @@ export function AssemblyHost({
    * and unsaved drafts are never reloaded or cleared.
    */
   async function handleStage(): Promise<void> {
-    if (contentId == null || postScheduleRefreshBusy) {
+    if (
+      contentId == null ||
+      postScheduleRefreshBusy ||
+      publishActionPending ||
+      publishActionLockRef.current ||
+      publishBusy
+    ) {
       return;
     }
     const itemId = String(contentId);
@@ -4181,32 +4198,51 @@ export function AssemblyHost({
     const isCurrent = (): boolean =>
       gen === stageGenRef.current && activeContentIdRef.current === itemId;
     const confirmFn = confirmStage ?? publishConfirmDialogs.confirm;
-    const outcome = await runEditorStage({
-      eligible: canStageFromEditor(publishActionMode, kind),
-      confirm: async () => {
-        const ok = await confirmFn(message(EDITOR_MSG.CONFIRM_STAGE));
-        return ok && isCurrent();
-      },
-      stage: () => stageItem(itemId, kind),
-      onStart: () => {
-        if (!isCurrent()) {
-          return;
-        }
-        setStageBusy(true);
-        setStageDone(false);
-        setStageErrorKey(null);
-        setStageErrorDetail("");
-      },
-      onSettled: () => {
-        if (isCurrent()) {
-          setStageBusy(false);
-        }
-      },
-    });
-    if (!isCurrent()) {
-      return;
+    publishActionLockRef.current = true;
+    setPublishActionPending(true);
+    try {
+      const outcome = await runEditorStage({
+        eligible: canStageFromEditor(publishActionMode, kind),
+        confirm: async () => {
+          const ok = await confirmFn(message(EDITOR_MSG.CONFIRM_STAGE));
+          // Recheck the live read-only state after the confirm await (Codex
+          // P2): switching to Preview only while the dialog is pending must
+          // not stage the item.
+          return (
+            ok &&
+            isCurrent() &&
+            canStageFromEditor(
+              previewOnlyRef.current ? "view" : "edit",
+              kind,
+            )
+          );
+        },
+        stage: () => stageItem(itemId, kind),
+        onStart: () => {
+          if (!isCurrent()) {
+            return;
+          }
+          setStageBusy(true);
+          setStageDone(false);
+          setStageErrorKey(null);
+          setStageErrorDetail("");
+        },
+        onSettled: () => {
+          if (isCurrent()) {
+            setStageBusy(false);
+          }
+        },
+      });
+      if (!isCurrent()) {
+        return;
+      }
+      applyEditorStageOutcome(outcome);
+    } finally {
+      if (isCurrent()) {
+        publishActionLockRef.current = false;
+        setPublishActionPending(false);
+      }
     }
-    applyEditorStageOutcome(outcome);
   }
 
   /**
@@ -4215,7 +4251,13 @@ export function AssemblyHost({
    * failure stays on the host and never claims success.
    */
   async function handleRemoveFromStaging(): Promise<void> {
-    if (contentId == null || postScheduleRefreshBusy) {
+    if (
+      contentId == null ||
+      postScheduleRefreshBusy ||
+      publishActionPending ||
+      publishActionLockRef.current ||
+      publishBusy
+    ) {
       return;
     }
     const itemId = String(contentId);
@@ -4225,47 +4267,64 @@ export function AssemblyHost({
     const gen = ++unstageGenRef.current;
     const isCurrent = (): boolean =>
       gen === unstageGenRef.current && activeContentIdRef.current === itemId;
-    if (!canRemoveFromStagingFromEditor(publishActionMode, kind)) {
-      if (isCurrent()) {
-        setUnstageDone(false);
-        setUnstageErrorDetail("");
-        setUnstageErrorKey(EDITOR_MSG.REMOVE_FROM_STAGING_UNAVAILABLE);
-      }
-      return;
-    }
-    const confirmFn =
-      confirmRemoveFromStaging ?? publishConfirmDialogs.confirm;
-    const confirmed = await confirmFn(
-      message(EDITOR_MSG.CONFIRM_REMOVE_FROM_STAGING),
-    );
-    if (!confirmed || !isCurrent()) {
-      return;
-    }
-    setUnstageBusy(true);
-    setUnstageDone(false);
-    setUnstageErrorKey(null);
-    setUnstageErrorDetail("");
+    publishActionLockRef.current = true;
+    setPublishActionPending(true);
     try {
-      const removed = await removeFromStaging(itemId, kind);
-      if (!isCurrent()) {
+      if (!canRemoveFromStagingFromEditor(publishActionMode, kind)) {
+        if (isCurrent()) {
+          setUnstageDone(false);
+          setUnstageErrorDetail("");
+          setUnstageErrorKey(EDITOR_MSG.REMOVE_FROM_STAGING_UNAVAILABLE);
+        }
         return;
       }
-      if (!removed) {
-        setUnstageErrorKey(EDITOR_MSG.REMOVE_FROM_STAGING_UNAVAILABLE);
-        return;
-      }
-      setUnstageDone(true);
-    } catch (err) {
-      if (!isCurrent()) {
-        return;
-      }
-      setUnstageErrorDetail(
-        formatApiError(err, message(EDITOR_MSG.REMOVE_FROM_STAGING_FAILED)),
+      const confirmFn =
+        confirmRemoveFromStaging ?? publishConfirmDialogs.confirm;
+      const confirmed = await confirmFn(
+        message(EDITOR_MSG.CONFIRM_REMOVE_FROM_STAGING),
       );
-      setUnstageErrorKey(EDITOR_MSG.REMOVE_FROM_STAGING_FAILED);
+      // Recheck mode + item after the confirm await (Codex P2).
+      if (
+        !confirmed ||
+        !isCurrent() ||
+        !canRemoveFromStagingFromEditor(
+          previewOnlyRef.current ? "view" : "edit",
+          kind,
+        )
+      ) {
+        return;
+      }
+      setUnstageBusy(true);
+      setUnstageDone(false);
+      setUnstageErrorKey(null);
+      setUnstageErrorDetail("");
+      try {
+        const removed = await removeFromStaging(itemId, kind);
+        if (!isCurrent()) {
+          return;
+        }
+        if (!removed) {
+          setUnstageErrorKey(EDITOR_MSG.REMOVE_FROM_STAGING_UNAVAILABLE);
+          return;
+        }
+        setUnstageDone(true);
+      } catch (err) {
+        if (!isCurrent()) {
+          return;
+        }
+        setUnstageErrorDetail(
+          formatApiError(err, message(EDITOR_MSG.REMOVE_FROM_STAGING_FAILED)),
+        );
+        setUnstageErrorKey(EDITOR_MSG.REMOVE_FROM_STAGING_FAILED);
+      } finally {
+        if (isCurrent()) {
+          setUnstageBusy(false);
+        }
+      }
     } finally {
       if (isCurrent()) {
-        setUnstageBusy(false);
+        publishActionLockRef.current = false;
+        setPublishActionPending(false);
       }
     }
   }
@@ -4276,7 +4335,13 @@ export function AssemblyHost({
    * takedown GET (or PUT of the linked-page list when non-empty).
    */
   async function handleTakedown(): Promise<void> {
-    if (contentId == null || postScheduleRefreshBusy) {
+    if (
+      contentId == null ||
+      postScheduleRefreshBusy ||
+      publishActionPending ||
+      publishActionLockRef.current ||
+      publishBusy
+    ) {
       return;
     }
     const itemId = String(contentId);
@@ -4286,48 +4351,67 @@ export function AssemblyHost({
     const gen = ++takedownGenRef.current;
     const isCurrent = (): boolean =>
       gen === takedownGenRef.current && activeContentIdRef.current === itemId;
-    if (!canTakedownFromEditor(publishActionMode, kind)) {
-      if (isCurrent()) {
-        setTakedownDone(false);
-        setTakedownErrorDetail("");
-        setTakedownErrorKey(EDITOR_MSG.TAKEDOWN_UNAVAILABLE);
-      }
-      return;
-    }
-    const linked = await loadTakedownLinked(itemId);
-    if (!isCurrent()) {
-      return;
-    }
-    const confirmFn = confirmTakedown ?? publishConfirmDialogs.confirm;
-    const confirmed = await confirmFn(formatEditorTakedownConfirm(linked));
-    if (!confirmed || !isCurrent()) {
-      return;
-    }
-    setTakedownBusy(true);
-    setTakedownDone(false);
-    setTakedownErrorKey(null);
-    setTakedownErrorDetail("");
+    publishActionLockRef.current = true;
+    setPublishActionPending(true);
     try {
-      const takenDown = await takedownItem(itemId, kind, linked);
-      if (!isCurrent()) {
+      if (!canTakedownFromEditor(publishActionMode, kind)) {
+        if (isCurrent()) {
+          setTakedownDone(false);
+          setTakedownErrorDetail("");
+          setTakedownErrorKey(EDITOR_MSG.TAKEDOWN_UNAVAILABLE);
+        }
         return;
       }
-      if (!takenDown) {
-        setTakedownErrorKey(EDITOR_MSG.TAKEDOWN_UNAVAILABLE);
+      const linked = await loadTakedownLinked(itemId);
+      // Recheck live item + read-only mode after the linked-page await
+      // (Codex P2): switching to Preview only must not open the confirm or
+      // take the item down.
+      if (
+        !isCurrent() ||
+        !canTakedownFromEditor(previewOnlyRef.current ? "view" : "edit", kind)
+      ) {
         return;
       }
-      setTakedownDone(true);
-    } catch (err) {
-      if (!isCurrent()) {
+      const confirmFn = confirmTakedown ?? publishConfirmDialogs.confirm;
+      const confirmed = await confirmFn(formatEditorTakedownConfirm(linked));
+      if (
+        !confirmed ||
+        !isCurrent() ||
+        !canTakedownFromEditor(previewOnlyRef.current ? "view" : "edit", kind)
+      ) {
         return;
       }
-      setTakedownErrorDetail(
-        formatApiError(err, message(EDITOR_MSG.TAKEDOWN_FAILED)),
-      );
-      setTakedownErrorKey(EDITOR_MSG.TAKEDOWN_FAILED);
+      setTakedownBusy(true);
+      setTakedownDone(false);
+      setTakedownErrorKey(null);
+      setTakedownErrorDetail("");
+      try {
+        const takenDown = await takedownItem(itemId, kind, linked);
+        if (!isCurrent()) {
+          return;
+        }
+        if (!takenDown) {
+          setTakedownErrorKey(EDITOR_MSG.TAKEDOWN_UNAVAILABLE);
+          return;
+        }
+        setTakedownDone(true);
+      } catch (err) {
+        if (!isCurrent()) {
+          return;
+        }
+        setTakedownErrorDetail(
+          formatApiError(err, message(EDITOR_MSG.TAKEDOWN_FAILED)),
+        );
+        setTakedownErrorKey(EDITOR_MSG.TAKEDOWN_FAILED);
+      } finally {
+        if (isCurrent()) {
+          setTakedownBusy(false);
+        }
+      }
     } finally {
       if (isCurrent()) {
-        setTakedownBusy(false);
+        publishActionLockRef.current = false;
+        setPublishActionPending(false);
       }
     }
   }
@@ -6158,7 +6242,9 @@ export function AssemblyHost({
             type="button"
             className={styles.slotBtn}
             data-testid="assembly-publish-now"
-            disabled={publishBusy || publishOpen || savingFields}
+            disabled={
+              publishBusy || publishOpen || savingFields || publishActionPending
+            }
             onClick={handleOpenPublishNow}
           >
             {message(
@@ -6178,6 +6264,9 @@ export function AssemblyHost({
             data-testid="assembly-stage-item"
             disabled={
               stageBusy ||
+              publishActionPending ||
+              publishBusy ||
+              publishOpen ||
               loading ||
               fieldPayload == null ||
               savingFields ||
@@ -6196,6 +6285,9 @@ export function AssemblyHost({
             data-testid="assembly-unstage-item"
             disabled={
               unstageBusy ||
+              publishActionPending ||
+              publishBusy ||
+              publishOpen ||
               loading ||
               fieldPayload == null ||
               savingFields ||
@@ -6218,6 +6310,9 @@ export function AssemblyHost({
             data-testid="assembly-takedown"
             disabled={
               takedownBusy ||
+              publishActionPending ||
+              publishBusy ||
+              publishOpen ||
               loading ||
               fieldPayload == null ||
               savingFields ||

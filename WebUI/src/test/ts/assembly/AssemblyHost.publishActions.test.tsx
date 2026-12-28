@@ -423,6 +423,115 @@ describe("AssemblyHost stage the open page (#9367)", () => {
   });
 });
 
+describe("AssemblyHost serializes item-level publishing actions (#9367)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("disables and serializes other publish actions while Stage is in flight", async () => {
+    let resolveStage: ((value: boolean) => void) | null = null;
+    const stageItem = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveStage = resolve;
+        }),
+    );
+    const removeFromStaging = vi.fn().mockResolvedValue(true);
+    const takedownItem = vi.fn().mockResolvedValue(true);
+    const publishPage = vi.fn().mockResolvedValue(true);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        stageItem,
+        confirmStage: () => true,
+        removeFromStaging,
+        confirmRemoveFromStaging: () => true,
+        takedownItem,
+        loadTakedownLinked: vi.fn().mockResolvedValue([]),
+        confirmTakedown: () => true,
+        publishPage,
+      }),
+    );
+    await awaitTitleField();
+    await awaitEnabled("assembly-stage-item");
+    fireEvent.click(screen.getByTestId("assembly-stage-item"));
+    await waitFor(() => {
+      expect(stageItem).toHaveBeenCalledWith("42", "page");
+    });
+    expect(
+      (screen.getByTestId("assembly-unstage-item") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("assembly-takedown") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("assembly-publish-now") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("assembly-unstage-item"));
+    fireEvent.click(screen.getByTestId("assembly-takedown"));
+    expect(removeFromStaging).not.toHaveBeenCalled();
+    expect(takedownItem).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveStage?.(true);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-stage-done").textContent).toMatch(
+        /staged/i,
+      );
+    });
+    await awaitEnabled("assembly-unstage-item");
+    await awaitEnabled("assembly-takedown");
+    await awaitEnabled("assembly-publish-now");
+  });
+
+  it("does not open the takedown confirm or take down after switching to Preview only during the linked-page lookup", async () => {
+    let resolveLinked: ((rows: { pagePath: string }[]) => void) | null = null;
+    const loadTakedownLinked = vi.fn(
+      () =>
+        new Promise<{ pagePath: string }[]>((resolve) => {
+          resolveLinked = resolve;
+        }),
+    );
+    const confirmTakedown = vi.fn().mockReturnValue(true);
+    const takedownItem = vi.fn().mockResolvedValue(true);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadTakedownLinked,
+        confirmTakedown,
+        takedownItem,
+      }),
+    );
+    await awaitTitleField();
+    await awaitEnabled("assembly-takedown");
+    fireEvent.click(screen.getByTestId("assembly-takedown"));
+    await waitFor(() => {
+      expect(loadTakedownLinked).toHaveBeenCalledWith("42");
+    });
+    fireEvent.click(screen.getByTestId("assembly-preview-only-toggle"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-takedown")).toBeNull();
+    });
+    await act(async () => {
+      resolveLinked?.([{ pagePath: "/Sites/Demo/Home" }]);
+      await Promise.resolve();
+    });
+    expect(confirmTakedown).not.toHaveBeenCalled();
+    expect(takedownItem).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("assembly-confirm")).toBeNull();
+
+    // Leaving Preview only restores the controls; the cancelled action
+    // released its pending lock.
+    fireEvent.click(screen.getByTestId("assembly-preview-only-toggle"));
+    await awaitEnabled("assembly-takedown");
+  });
+});
+
 describe("AssemblyHost remove from staging (#9367)", () => {
   afterEach(() => {
     cleanup();
