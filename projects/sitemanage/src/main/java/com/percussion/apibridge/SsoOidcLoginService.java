@@ -163,6 +163,17 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       Pattern.compile("[A-Za-z0-9._@+|~-]{1,128}");
 
   /**
+   * Upper bound for a preserved {@code sub} subject (#9417): OIDC {@code sub} values are opaque
+   * pairwise identifiers and commonly are not CMS user names, so the raw subject is bounded here
+   * and carried through account-link resolution instead of being forced through the CMS {@link
+   * #USER_NAME_PATTERN}; only the effective CMS user name is validated against that pattern. The
+   * bound matches the account-link store's subject limit ({@code
+   * SsoAccountLinkService.MAX_SUBJECT_LENGTH}), so every linkable subject survives — mirroring
+   * the SAML NameID handling in {@code SsoSamlLoginService} (#9354).
+   */
+  private static final int MAX_SUBJECT_LENGTH = SsoAccountLinkService.MAX_SUBJECT_LENGTH;
+
+  /**
    * Claims never taken from the UserInfo response (#9274): the registered ID-token claims
    * already verified against the signed token ({@code iss}, {@code aud}, {@code exp}, {@code
    * nbf}, {@code iat}, {@code jti}), the authorization-bound {@code azp}/{@code nonce}, {@code sub}
@@ -349,7 +360,7 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     TokenExchangeResult tokens = exchangeCode(cfg, secrets, meta, code.trim(), storedState);
     JWTClaimsSet claims = validateIdToken(cfg, meta, tokens.idToken(), storedState.nonce());
     claims = enrichClaimsFromUserInfo(cfg, meta, claims, tokens.accessToken());
-    return mapClaims(cfg, claims, tokens.idToken());
+    return mapClaims(cfg, claims, tokens.idToken(), storedState.linkingUserName());
   }
 
   private SsoIdpConfig requireUsableOidcProvider(String providerId) throws PSSsoLoginException {
@@ -1463,18 +1474,13 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
         left.getBytes(StandardCharsets.UTF_8), right.getBytes(StandardCharsets.UTF_8));
   }
 
-  private PSSsoLoginResult mapClaims(SsoIdpConfig cfg, JWTClaimsSet claims, String idToken)
+  private PSSsoLoginResult mapClaims(
+      SsoIdpConfig cfg, JWTClaimsSet claims, String idToken, String linkingUserName)
       throws PSSsoLoginException {
-    String subject = usableSubject(claims);
-    // Explicit account link wins (#8981): a previously linked (provider, sub) identity
-    // resolves to its CMS user even when today's claims carry a different preferred name.
+    String subject = boundedSubject(claims);
     String linkedUserName = resolveLinkedUserName(cfg, subject);
-    String userName = linkedUserName != null ? linkedUserName : resolveUserName(cfg, claims);
-    if (userName == null) {
-      throw new PSSsoLoginException(
-          ErrorCode.PROVISIONING_DENIED,
-          "OIDC claims did not contain a usable CMS user name");
-    }
+    String linkingUser = StringUtils.trimToNull(linkingUserName);
+    String userName = effectiveUserName(cfg, claims, linkedUserName, linkingUser);
     boolean emailVerified = isEmailVerified(claims);
     List<String> allRoles;
     List<String> existingRoles;
@@ -1560,9 +1566,11 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     if (finalRoles.isEmpty()) {
       throw new PSSsoLoginException(ErrorCode.NO_ROLES, "No CMS role is assigned for this user");
     }
-    // Auto-link only on verified ownership (#8981): the IdP authenticated this subject and
-    // asserted a verified email. Unverified-email sign-ins never create a link.
-    if (linkedUserName == null && emailVerified) {
+    // Auto-link only on verified ownership (#8981, #9417): the IdP authenticated this subject
+    // and asserted a verified email, or this completion is the explicit profile-linking
+    // handshake for the already-authenticated linking user (whose session proved ownership
+    // before the handshake started). Unverified-email claim-mapped sign-ins never create a link.
+    if (linkedUserName == null && (emailVerified || linkingUser != null)) {
       maybeAutoLink(cfg, subject, userName);
     }
     // OIDC sid (#9192): identifies the IdP session for back-channel logout matching; optional.
@@ -1625,9 +1633,45 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     return out;
   }
 
-  private static String usableSubject(JWTClaimsSet claims) {
-    String sub = claimAsString(claims, "sub");
-    return isUsableUserName(sub) ? sub.trim() : null;
+  /**
+   * Bounded preserved {@code sub} (#9417): OIDC subjects are opaque pairwise identifiers and
+   * commonly contain characters outside the CMS user-name pattern (or exceed its length), so
+   * the raw subject is bounded here and carried through account-link/linking resolution in
+   * {@link #mapClaims}, which validates only the effective CMS user name. Only a blank,
+   * overlong (beyond the shared account-link subject bound), or control-character-bearing
+   * subject is unusable at this stage.
+   */
+  private static String boundedSubject(JWTClaimsSet claims) {
+    String sub = StringUtils.trimToNull(claimAsString(claims, "sub"));
+    return sub == null
+            || sub.length() > MAX_SUBJECT_LENGTH
+            || sub.chars().anyMatch(c -> c < 0x20 || c == 0x7F)
+        ? null
+        : sub;
+  }
+
+  /**
+   * Effective CMS user name for a validated subject (#8981, #9417): an explicit account link
+   * wins (a previously linked opaque {@code sub} resolves to its CMS user even when today's
+   * claims carry a different preferred name), then the profile-linking user from the pending
+   * state (the already-authenticated CMS user, so the validated subject can be linked to it),
+   * then the claim chain. Only the effective name must match the USER_NAME pattern; when no
+   * link, linking user, or usable claim supplies one — an unlinked opaque sub with no other
+   * usable claim — sign-in is rejected cleanly here, before any JIT provisioning could create
+   * an account named by an opaque identifier.
+   */
+  private String effectiveUserName(
+      SsoIdpConfig cfg, JWTClaimsSet claims, String linkedUserName, String linkingUser)
+      throws PSSsoLoginException {
+    String userName =
+        linkedUserName != null
+            ? linkedUserName
+            : linkingUser != null ? linkingUser : resolveUserName(cfg, claims);
+    if (userName == null || !isUsableUserName(userName)) {
+      throw new PSSsoLoginException(
+          ErrorCode.PROVISIONING_DENIED, "OIDC claims did not contain a usable CMS user name");
+    }
+    return userName;
   }
 
   private String resolveLinkedUserName(SsoIdpConfig cfg, String subject) {
