@@ -130,6 +130,22 @@ In the detail panel, set **New value** and choose **Save**:
   for keys that use that vocabulary), strings, lists, and paths. An invalid
   value is rejected by the server (HTTP 400) **before any file is written**,
   and the validation message is shown inline in the editor.
+- **Schema-driven editor controls and constraint metadata (#9397).**
+  `GET /services/configcatalog` and `GET /services/configcatalog/{key}` expose
+  optional `allowedValues`, `allowEmpty`, `minValue`, and `maxValue` fields
+  derived from the same validation rules the server enforces. Enum keys render
+  a `<select>` listing the accepted values (with a localized *Not set* empty
+  option when `allowEmpty` is `true`), and vocabulary-restricted boolean keys
+  expose their exact `yes`/`no`, `y`/`n`, or `true`/`false` set. Bounded numeric
+  keys render a numeric input (`type="number"`) with `min`/`max` attributes and
+  an inline constraint hint (for example *Allowed range: 1 to 65535* for
+  `bindPort`, *Minimum: 10* for `responseCloseDelay`, or *Maximum: 90* for a
+  max-only bound). Out-of-range, blank (when empty is not allowed), and
+  non-integer numeric edits are rejected client-side inline before any request
+  is sent, consistent with the server's HTTP 400 validation; the server remains
+  authoritative for rules not expressible as min/max (for example `0` is
+  rejected for `psxServerCacheSettings.maxPageSize` and `agingTime`, and
+  cross-key CORS/retention rules still return 400).
 - **Cross-key CORS validation (#9268):** `allowCredentials` accepts only
   `true`/`false` (the CORS filter reads it with `Boolean.parseBoolean`) and
   cannot be `true` while `allowedOrigins` is or contains the `*` wildcard;
@@ -822,7 +838,18 @@ REST (secrets masked in every response):
   `Security`/`HTTP/TLS`/`Shutdown`/`Logging`/`Tomcat`), and the
   repository/startup domains (#9314, categories `Datasources`/
   `Diagnostics` plus the `config.xml` `BrowserUISettings` `Server` entries)
-  carry `readOnly: true` and `ADMIN` visibility; datasource, proxy, and
+  carry `readOnly: true` and `ADMIN` visibility. Each entry also carries the
+  optional schema-driven constraint metadata (#9397): `allowedValues` (closed
+  enum or vocabulary-restricted boolean values; absent for free-form and
+  generic boolean keys), `allowEmpty` (`true` when validation accepts an
+  empty/unset value, `false` when empty is rejected), and
+  `minValue`/`maxValue` (inclusive bounds for bounded integer/long keys; absent
+  when unbounded or non-numeric). These fields mirror the server-side
+  validation rules one-to-one — for example `bindPort` carries `minValue: 1`,
+  `maxValue: 65535`; `logTo` carries `allowedValues: ["DBMS", "FILE"]`,
+  `allowEmpty: false`; and `proxyProtocol` carries
+  `allowedValues: ["http", "https"]`, `allowEmpty: true`. Discovered domains
+  remain masked/read-only; datasource, proxy, and
   delivery-server usernames/passwords, object store login id/password,
   repository `UID`/`PWD`, TLS
   keystore/truststore/key-manager and Tomcat `keystorePass` passphrases, the
@@ -838,6 +865,8 @@ REST (secrets masked in every response):
 - `GET /services/configcatalog/{key}` — for example
   `GET /services/configcatalog/auth.mail.password` returns
   `currentValue: "********"` when a password is set, never the password.
+  The same optional `allowedValues` / `allowEmpty` / `minValue` / `maxValue`
+  constraint metadata (#9397) is returned as on the list endpoint.
   For a Designer-only caller, an `ADMIN`-visibility key returns 404, the
   same as an unknown key.
 - `PUT /services/configcatalog/{key}` with `{ "value": "<typed value>" }` —

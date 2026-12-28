@@ -138,6 +138,56 @@ describe("configcatalog api", () => {
     expect(legacy?.restartRequiredSince).toBeUndefined();
   });
 
+  it("constraint metadata is coerced from the wire and junk is ignored (#9397)", () => {
+    const enumEntry = asConfigurationCatalogEntry({
+      key: "proxyProtocol",
+      dataType: "string",
+      allowedValues: ["http", "https"],
+      allowEmpty: true,
+    });
+    expect(enumEntry?.allowedValues).toEqual(["http", "https"]);
+    expect(enumEntry?.allowEmpty).toBe(true);
+
+    const numericEntry = asConfigurationCatalogEntry({
+      key: "bindPort",
+      dataType: "integer",
+      allowEmpty: false,
+      minValue: 1,
+      maxValue: 65535,
+    });
+    expect(numericEntry?.minValue).toBe(1);
+    expect(numericEntry?.maxValue).toBe(65535);
+    expect(numericEntry?.allowEmpty).toBe(false);
+    expect(numericEntry?.allowedValues).toBeUndefined();
+
+    // Older payloads omit the fields; malformed values coerce to undefined.
+    const legacy = asConfigurationCatalogEntry({ key: "bindPort" });
+    expect(legacy?.allowedValues).toBeUndefined();
+    expect(legacy?.allowEmpty).toBeUndefined();
+    expect(legacy?.minValue).toBeUndefined();
+    expect(legacy?.maxValue).toBeUndefined();
+
+    const junk = asConfigurationCatalogEntry({
+      key: "bindPort",
+      allowedValues: "not-an-array",
+      allowEmpty: "yes",
+      minValue: "not-a-number",
+      maxValue: null,
+    });
+    expect(junk?.allowedValues).toBeUndefined();
+    expect(junk?.allowEmpty).toBeUndefined();
+    expect(junk?.minValue).toBeUndefined();
+    expect(junk?.maxValue).toBeUndefined();
+    // Mixed junk arrays keep only string entries; numeric strings are tolerated by numberField.
+    const mixed = asConfigurationCatalogEntry({
+      key: "bindPort",
+      allowedValues: ["1", 2, null],
+      minValue: "1",
+    });
+    expect(mixed?.allowedValues).toEqual(["1"]);
+    expect(mixed?.minValue).toBe(1);
+  });
+
   it("secret values are re-masked client-side even if the wire carried a raw value", () => {
     const entry = asConfigurationCatalogEntry({
       key: "auth.mail.password",

@@ -2677,4 +2677,203 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
     expect(screen.getByTestId("config-catalog-table")).toBeDefined();
   });
+
+  // #9397: schema-driven editor controls + constraint metadata from the server.
+  const LOG_TO = {
+    key: "logTo",
+    displayName: "Log destination",
+    category: "Server",
+    sourceFile: "server.properties",
+    dataType: "string",
+    defaultValue: "FILE",
+    currentValue: "FILE",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    allowedValues: ["DBMS", "FILE"],
+    allowEmpty: false,
+  };
+
+  const PROXY_PROTOCOL = {
+    key: "proxyProtocol",
+    displayName: "Proxy protocol",
+    category: "Server",
+    sourceFile: "server.properties",
+    dataType: "string",
+    defaultValue: "",
+    currentValue: "HTTP",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: true,
+    allowedValues: ["http", "https"],
+    allowEmpty: true,
+  };
+
+  const BOUNDED_PORT = {
+    ...PORT,
+    allowedValues: undefined,
+    allowEmpty: false,
+    minValue: 1,
+    maxValue: 65535,
+  };
+
+  const MIN_ONLY_DELAY = {
+    key: "responseCloseDelay",
+    displayName: "Response close delay (ms)",
+    category: "Threading",
+    sourceFile: "server.properties",
+    dataType: "integer",
+    defaultValue: "10",
+    currentValue: "25",
+    secret: false,
+    restartRequired: false,
+    visibility: "ADMIN",
+    modifiedFromDefault: true,
+    allowEmpty: false,
+    minValue: 10,
+  };
+
+  const MAX_ONLY_NUMERIC = {
+    key: "maxOnlyExample",
+    displayName: "Max only example",
+    category: "Server",
+    sourceFile: "server.properties",
+    dataType: "integer",
+    defaultValue: "5",
+    currentValue: "5",
+    secret: false,
+    restartRequired: false,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+    allowEmpty: false,
+    maxValue: 5,
+  };
+
+  it("renders enum keys as a schema-driven select from allowedValues and saves the chosen value (#9397)", async () => {
+    mockedList.mockResolvedValue([LOG_TO]);
+    mockedGet.mockResolvedValue(LOG_TO);
+    mockedUpdate.mockResolvedValue({ ...LOG_TO, currentValue: "DBMS" });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-logTo"));
+    await screen.findByTestId("config-detail");
+
+    const editor = screen.getByTestId("config-edit-input") as HTMLSelectElement;
+    expect(editor.tagName).toBe("SELECT");
+    expect(Array.from(editor.options).map((o) => o.value)).toEqual(["DBMS", "FILE"]);
+    expect(editor.value).toBe("FILE");
+
+    fireEvent.change(editor, { target: { value: "DBMS" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("logTo", "DBMS"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("DBMS"),
+    );
+  });
+
+  it("adds a localized empty option to an enum select when allowEmpty is true and normalizes case (#9397)", async () => {
+    mockedList.mockResolvedValue([PROXY_PROTOCOL]);
+    mockedGet.mockResolvedValue(PROXY_PROTOCOL);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-proxyProtocol"));
+    await screen.findByTestId("config-detail");
+
+    const editor = screen.getByTestId("config-edit-input") as HTMLSelectElement;
+    expect(editor.tagName).toBe("SELECT");
+    expect(Array.from(editor.options).map((o) => o.value)).toEqual(["", "http", "https"]);
+    // "HTTP" normalizes to the matching allowed value so the select shows the real option.
+    expect(editor.value).toBe("http");
+    expect(Array.from(editor.options).map((o) => o.textContent)).toContain("Not set");
+
+    // Saving the explicit unset option sends the empty value.
+    mockedUpdate.mockResolvedValue({ ...PROXY_PROTOCOL, currentValue: "" });
+    fireEvent.change(editor, { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("proxyProtocol", ""));
+  });
+
+  it("renders bounded numeric keys as number inputs with min/max attributes and localized constraint hints (#9397)", async () => {
+    mockedList.mockResolvedValue([BOUNDED_PORT, MIN_ONLY_DELAY, MAX_ONLY_NUMERIC]);
+    mockedGet.mockImplementation(async (key: string) => {
+      if (key === "bindPort") return BOUNDED_PORT;
+      if (key === "responseCloseDelay") return MIN_ONLY_DELAY;
+      return MAX_ONLY_NUMERIC;
+    });
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    fireEvent.click(screen.getByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    let input = screen.getByTestId("config-edit-input") as HTMLInputElement;
+    expect(input.tagName).toBe("INPUT");
+    expect(input.type).toBe("number");
+    expect(input.getAttribute("min")).toBe("1");
+    expect(input.getAttribute("max")).toBe("65535");
+    expect(input.value).toBe("8080");
+    expect(screen.getByTestId("config-constraint-hint").textContent).toContain(
+      "Allowed range: 1 to 65535",
+    );
+
+    fireEvent.click(screen.getByTestId("config-detail-close"));
+    fireEvent.click(screen.getByTestId("config-inspect-responseCloseDelay"));
+    await screen.findByTestId("config-detail");
+    input = screen.getByTestId("config-edit-input") as HTMLInputElement;
+    expect(input.type).toBe("number");
+    expect(input.getAttribute("min")).toBe("10");
+    expect(input.getAttribute("max")).toBeNull();
+    expect(screen.getByTestId("config-constraint-hint").textContent).toContain("Minimum: 10");
+
+    fireEvent.click(screen.getByTestId("config-detail-close"));
+    fireEvent.click(screen.getByTestId("config-inspect-maxOnlyExample"));
+    await screen.findByTestId("config-detail");
+    input = screen.getByTestId("config-edit-input") as HTMLInputElement;
+    expect(input.type).toBe("number");
+    expect(input.getAttribute("min")).toBeNull();
+    expect(input.getAttribute("max")).toBe("5");
+    expect(screen.getByTestId("config-constraint-hint").textContent).toContain("Maximum: 5");
+  });
+
+  it("blocks out-of-range, non-integer, and blank numeric edits client-side with inline errors (#9397)", async () => {
+    mockedList.mockResolvedValue([BOUNDED_PORT]);
+    mockedGet.mockResolvedValue(BOUNDED_PORT);
+    mockedUpdate.mockResolvedValue({ ...BOUNDED_PORT, currentValue: "65535" });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    const input = screen.getByTestId("config-edit-input") as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: "70000" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-edit-error").textContent).toContain("at most 65535"),
+    );
+    expect(mockedUpdate).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "0" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-edit-error").textContent).toContain("at least 1"),
+    );
+    expect(mockedUpdate).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "2.5" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-edit-error").textContent).toMatch(/whole number/),
+    );
+    expect(mockedUpdate).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-edit-error").textContent).toMatch(/whole number/),
+    );
+    expect(mockedUpdate).not.toHaveBeenCalled();
+
+    // A value at the advertised upper bound passes client validation and saves.
+    fireEvent.change(input, { target: { value: "65535" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("bindPort", "65535"));
+  });
 });

@@ -160,6 +160,29 @@ public class ConfigurationCatalogResourceTest {
   }
 
   @Test
+  public void constraintMetadataPassesThroughUnchanged() {
+    // #9397: the resource must not drop or alter constraint metadata on list/detail responses.
+    ConfigurationCatalogEntry expected = entry("bindPort");
+    expected.setAllowedValues(List.of("1"));
+    expected.setAllowEmpty(false);
+    expected.setMinValue(1L);
+    expected.setMaxValue(65535L);
+    when(adaptor.findEntryByKey("bindPort")).thenReturn(expected);
+    when(adaptor.listEntries(null, null, null)).thenReturn(List.of(expected));
+
+    ConfigurationCatalogEntry detail = resource.getEntry("bindPort");
+    assertEquals(List.of("1"), detail.getAllowedValues());
+    assertEquals(Boolean.FALSE, detail.getAllowEmpty());
+    assertEquals(1L, detail.getMinValue());
+    assertEquals(65535L, detail.getMaxValue());
+
+    ConfigurationCatalogEntry listed = resource.listEntries(null, null, null).get(0);
+    assertEquals(Boolean.FALSE, listed.getAllowEmpty());
+    assertEquals(1L, listed.getMinValue());
+    assertEquals(65535L, listed.getMaxValue());
+  }
+
+  @Test
   public void updateNullBodyIs400() {
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> resource.updateEntry("bindPort", null));

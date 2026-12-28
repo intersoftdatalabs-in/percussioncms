@@ -784,6 +784,14 @@ export const ADMIN_MSG = {
   CONFIG_YES: "perc.ui.admin.configcatalog@Yes",
   CONFIG_NO: "perc.ui.admin.configcatalog@No",
   CONFIG_EDIT_VALUE_LABEL: "perc.ui.admin.configcatalog@New value",
+  // Schema-driven editor constraint hints and client validation (#9397).
+  CONFIG_CONSTRAINT_RANGE: "perc.ui.admin.configcatalog@Allowed range: {0} to {1}",
+  CONFIG_CONSTRAINT_MIN: "perc.ui.admin.configcatalog@Minimum: {0}",
+  CONFIG_CONSTRAINT_MAX: "perc.ui.admin.configcatalog@Maximum: {0}",
+  CONFIG_CONSTRAINT_MIN_ERROR: "perc.ui.admin.configcatalog@Value must be at least {0}",
+  CONFIG_CONSTRAINT_MAX_ERROR: "perc.ui.admin.configcatalog@Value must be at most {0}",
+  /** Reuses the existing cross-namespace whole-number validation term (#9397). */
+  CONFIG_VALIDATION_WHOLE_NUMBER: "perc.ui.assembly@Enter a whole number.",
   CONFIG_SAVE: "perc.ui.admin.configcatalog@Save",
   CONFIG_SAVING: "perc.ui.admin.configcatalog@Saving...",
   CONFIG_ROLLBACK: "perc.ui.admin.configcatalog@Roll back last change",
