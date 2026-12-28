@@ -205,6 +205,63 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
   });
 
+  it("offers the DTS realm, Tomcat users, and system/config routing source files (#9399)", async () => {
+    mockedList.mockResolvedValue([]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-source-filter");
+
+    for (const source of [
+      "dts-realm.properties",
+      "dts-realm.xml",
+      "tomcat-users.xml",
+      "addThumbnailURL.properties",
+      "RequestHandlers.xml",
+      "activeassembly.xml",
+      "agentmanager.xml",
+      "compare.xml",
+      "globaltemplates.xml",
+      "jobhandler.xml",
+      "storedActions.xml",
+      "webservices.xml",
+      "mimemap.properties",
+      "sys_PackageConfiguration.xml",
+      "sys_DependencyMap.xml",
+      "sys_library_loader.xml",
+      "csmaps.xml",
+      "rw_processes.xml",
+      "sys_processes.xml",
+    ]) {
+      expect(
+        screen
+          .getByTestId("config-source-filter")
+          .querySelector(`option[value="${source}"]`),
+      ).not.toBeNull();
+    }
+    for (const category of ["Auth", "Server", "Import"]) {
+      expect(
+        screen
+          .getByTestId("config-category-filter")
+          .querySelector(`option[value="${category}"]`),
+      ).not.toBeNull();
+    }
+
+    fireEvent.change(screen.getByTestId("config-category-filter"), {
+      target: { value: "Auth" },
+    });
+    fireEvent.change(screen.getByTestId("config-source-filter"), {
+      target: { value: "dts-realm.properties" },
+    });
+    fireEvent.click(screen.getByTestId("config-refresh"));
+
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith({
+        query: "",
+        category: "Auth",
+        sourceFile: "dts-realm.properties",
+      }),
+    );
+  });
+
   it("modified-from-default filter narrows visible rows client-side", async () => {
     mockedList.mockResolvedValue([
       PORT,

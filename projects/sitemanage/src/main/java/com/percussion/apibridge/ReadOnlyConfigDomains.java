@@ -137,6 +137,21 @@ import org.w3c.dom.NodeList;
  * secret context propagates down the Jetty XML walk so a value nested under a credential-named
  * {@code <Set>} or {@code <Call>} is masked too.
  *
+ * <p>The DTS realm/Tomcat-user and remaining {@code system/config} routing/operational domains
+ * (#9399, Slice of #9029) extend the same discovery to {@code etc/dts-realm.properties} (Jetty
+ * HashLoginService {@code username: password[,roles]} entries, passwords always masked) and
+ * {@code etc/dts-realm.xml} under the deployed DTS {@code Deployment/Server} layout,
+ * {@code conf/tomcat-users.xml} (Tomcat user passwords always masked), and the remaining
+ * {@code system/config} routing/operational files: {@code addThumbnailURL.properties},
+ * {@code RequestHandlers.xml} plus the seven {@code requestHandlers/*.xml} files
+ * ({@code activeassembly}, {@code agentmanager}, {@code compare}, {@code globaltemplates},
+ * {@code jobhandler}, {@code storedActions}, {@code webservices}), {@code mimemap.properties}
+ * (summarized as a single mapping-count entry rather than hundreds of rows), the deployer
+ * {@code sys_PackageConfiguration.xml}/{@code sys_DependencyMap.xml} dependency metadata,
+ * {@code sys_library_loader.xml}, {@code csmaps.xml}, and the {@code rw_processes.xml}/
+ * {@code sys_processes.xml} process definitions. All entries are read-only Admin entries;
+ * missing files degrade gracefully and XML parses through the XXE-hardened builder.
+ *
  * <p>Missing files yield an empty discovery (the static Server/JVM catalog is unaffected), so
  * unit/embedded contexts without a deployed logging/datasource layout simply show no read-only
  * domain entries. All path resolution uses {@link Path} joins (Windows/Linux/macOS safe).
@@ -195,6 +210,29 @@ final class ReadOnlyConfigDomains {
   static final String SOURCE_JETTY_REWRITE_XML = "jetty-rewrite.xml";
   static final String SOURCE_JETTY_LOGIN_CONF = "login.conf";
   static final String SOURCE_PERC_LOGGING_INI = "perc-logging.ini";
+  static final String SOURCE_DTS_REALM_PROPERTIES = "dts-realm.properties";
+  static final String SOURCE_DTS_REALM_XML = "dts-realm.xml";
+  static final String SOURCE_TOMCAT_USERS_XML = "tomcat-users.xml";
+  static final String SOURCE_ADD_THUMBNAIL_URL_PROPERTIES = "addThumbnailURL.properties";
+  static final String SOURCE_REQUEST_HANDLERS_XML = "RequestHandlers.xml";
+  static final String SOURCE_MIMEMAP_PROPERTIES = "mimemap.properties";
+  static final String SOURCE_SYS_PACKAGE_CONFIGURATION_XML = "sys_PackageConfiguration.xml";
+  static final String SOURCE_SYS_DEPENDENCY_MAP_XML = "sys_DependencyMap.xml";
+  static final String SOURCE_SYS_LIBRARY_LOADER_XML = "sys_library_loader.xml";
+  static final String SOURCE_CSMAPS_XML = "csmaps.xml";
+  static final String SOURCE_RW_PROCESSES_XML = "rw_processes.xml";
+  static final String SOURCE_SYS_PROCESSES_XML = "sys_processes.xml";
+
+  /** Per-handler routing config files shipped under {@code system/config/requestHandlers/} (#9399). */
+  static final List<String> REQUEST_HANDLER_CONFIG_FILES =
+      List.of(
+          "activeassembly.xml",
+          "agentmanager.xml",
+          "compare.xml",
+          "globaltemplates.xml",
+          "jobhandler.xml",
+          "storedActions.xml",
+          "webservices.xml");
 
   static final String CATEGORY_LOGGING = "Logging";
   static final String CATEGORY_DATASOURCES = "Datasources";
@@ -1912,14 +1950,17 @@ final class ReadOnlyConfigDomains {
    * Production discovery for the catalog: every read-only domain (logging/datasources #9122, CMS
    * Jetty #9236, outbound #9237 via {@link #discover()}, the {@code system/config} operational
    * files and remaining {@code config.xml} sections #9270, plus the DTS security/Catalina/logging
-   * and Tomcat 11 files #9271, plus the CMS Jetty runtime/Artemis/rewrite/JAAS files #9398).
-   * Missing files contribute no entries.
+   * and Tomcat 11 files #9271, plus the CMS Jetty runtime/Artemis/rewrite/JAAS files #9398, plus
+   * the DTS realm/Tomcat-user files and remaining {@code system/config} routing/operational files
+   * #9399). Missing files contribute no entries.
    */
   static Discovery discoverAll() {
     Accumulator acc = new Accumulator();
     acc.addAll(discover());
     discoverSystemConfig(systemConfigFiles(), acc);
     discoverDts(dtsConfigFiles(), acc);
+    discoverDtsRealm(dtsRealmConfigFiles(), acc);
+    discoverSystemConfigRouting(systemConfigRoutingFiles(), acc);
     discoverJettyRuntime(jettyRuntimeConfigFiles(), acc);
     return acc.toDiscovery();
   }
@@ -5467,6 +5508,1145 @@ final class ReadOnlyConfigDomains {
     return values;
   }
 
+
+  // ---------------------------------------------------------------------------------------------
+  // DTS realm/Tomcat users and remaining system/config routing/operational files (#9399)
+  // ---------------------------------------------------------------------------------------------
+
+  /** Resolved DTS realm and Tomcat user files (any component may be {@code null}/absent). */
+  record DtsRealmConfigFiles(Path dtsRealmProperties, Path dtsRealmXml, Path tomcatUsersXml) {
+
+    static DtsRealmConfigFiles of(Path dtsRealmProperties, Path dtsRealmXml, Path tomcatUsersXml) {
+      return new DtsRealmConfigFiles(dtsRealmProperties, dtsRealmXml, tomcatUsersXml);
+    }
+
+    static DtsRealmConfigFiles none() {
+      return of(null, null, null);
+    }
+
+    /** Resolve the DTS realm/users files under one deployed {@code Deployment/Server} dir. */
+    static DtsRealmConfigFiles under(Path dtsServerRoot) {
+      Path etc = dtsServerRoot.resolve("etc");
+      return of(
+          etc.resolve(SOURCE_DTS_REALM_PROPERTIES),
+          etc.resolve(SOURCE_DTS_REALM_XML),
+          dtsServerRoot.resolve("conf").resolve(SOURCE_TOMCAT_USERS_XML));
+    }
+  }
+
+  /**
+   * Resolved remaining {@code system/config} routing/operational files (#9399; any component may
+   * be {@code null}/absent). The per-handler config list follows
+   * {@link #REQUEST_HANDLER_CONFIG_FILES} order.
+   */
+  record SystemConfigRoutingFiles(
+      Path addThumbnailUrlProperties,
+      Path requestHandlersXml,
+      List<Path> requestHandlerConfigs,
+      Path mimemapProperties,
+      Path sysPackageConfigurationXml,
+      Path sysDependencyMapXml,
+      Path sysLibraryLoaderXml,
+      Path csmapsXml,
+      Path rwProcessesXml,
+      Path sysProcessesXml) {
+
+    SystemConfigRoutingFiles {
+      requestHandlerConfigs =
+          requestHandlerConfigs == null ? List.of() : List.copyOf(requestHandlerConfigs);
+    }
+
+    static SystemConfigRoutingFiles of(
+        Path addThumbnailUrlProperties,
+        Path requestHandlersXml,
+        List<Path> requestHandlerConfigs,
+        Path mimemapProperties,
+        Path sysPackageConfigurationXml,
+        Path sysDependencyMapXml,
+        Path sysLibraryLoaderXml,
+        Path csmapsXml,
+        Path rwProcessesXml,
+        Path sysProcessesXml) {
+      return new SystemConfigRoutingFiles(
+          addThumbnailUrlProperties,
+          requestHandlersXml,
+          requestHandlerConfigs,
+          mimemapProperties,
+          sysPackageConfigurationXml,
+          sysDependencyMapXml,
+          sysLibraryLoaderXml,
+          csmapsXml,
+          rwProcessesXml,
+          sysProcessesXml);
+    }
+
+    static SystemConfigRoutingFiles none() {
+      return of(null, null, List.of(), null, null, null, null, null, null, null);
+    }
+
+    /**
+     * Resolve the routing/operational files under one source-layout {@code system/config}
+     * directory (portable Path joins); production discovery uses dedicated deployed layouts.
+     */
+    static SystemConfigRoutingFiles under(Path configDir) {
+      List<Path> handlerConfigs = new ArrayList<>();
+      for (String fileName : REQUEST_HANDLER_CONFIG_FILES) {
+        handlerConfigs.add(configDir.resolve("requestHandlers").resolve(fileName));
+      }
+      return of(
+          configDir.resolve(SOURCE_ADD_THUMBNAIL_URL_PROPERTIES),
+          configDir.resolve(SOURCE_REQUEST_HANDLERS_XML),
+          handlerConfigs,
+          configDir.resolve(SOURCE_MIMEMAP_PROPERTIES),
+          configDir.resolve("Deployer").resolve(SOURCE_SYS_PACKAGE_CONFIGURATION_XML),
+          configDir.resolve("Deployment").resolve(SOURCE_SYS_DEPENDENCY_MAP_XML),
+          configDir.resolve(SOURCE_SYS_LIBRARY_LOADER_XML),
+          configDir.resolve(SOURCE_CSMAPS_XML),
+          configDir.resolve(SOURCE_RW_PROCESSES_XML),
+          configDir.resolve(SOURCE_SYS_PROCESSES_XML));
+    }
+  }
+
+  /**
+   * Production DTS realm/Tomcat-users resolution: production {@code Deployment/Server} wins over
+   * {@code Staging/Deployment/Server}; missing DTS directories simply yield no entries.
+   */
+  static DtsRealmConfigFiles dtsRealmConfigFiles() {
+    List<Path> roots = dtsServerRootCandidates();
+    return new DtsRealmConfigFiles(
+        firstExistingUnder(roots, "etc", SOURCE_DTS_REALM_PROPERTIES),
+        firstExistingUnder(roots, "etc", SOURCE_DTS_REALM_XML),
+        firstExistingUnder(roots, "conf", SOURCE_TOMCAT_USERS_XML));
+  }
+
+  /**
+   * Production routing/operational file resolution: deployed {@code rxconfig/Server} and
+   * {@code rxconfig/Server/requestHandlers} layouts, the deployer {@code sys_Packager} /
+   * {@code sys_MultiServerManager} config directories, and the source-tree {@code system/config}
+   * fallback. Missing files resolve to {@code null} and contribute no entries.
+   */
+  static SystemConfigRoutingFiles systemConfigRoutingFiles() {
+    List<Path> handlerConfigs = new ArrayList<>();
+    for (String fileName : REQUEST_HANDLER_CONFIG_FILES) {
+      Path found =
+          firstExistingFile(systemConfigSubdirCandidates(List.of("requestHandlers"), fileName));
+      if (found != null) {
+        handlerConfigs.add(found);
+      }
+    }
+    return new SystemConfigRoutingFiles(
+        firstExistingFile(systemConfigCandidates(SOURCE_ADD_THUMBNAIL_URL_PROPERTIES)),
+        firstExistingFile(systemConfigCandidates(SOURCE_REQUEST_HANDLERS_XML)),
+        handlerConfigs,
+        firstExistingFile(systemConfigCandidates(SOURCE_MIMEMAP_PROPERTIES)),
+        firstExistingFile(sysPackagerConfigCandidates()),
+        firstExistingFile(sysDependencyMapCandidates()),
+        firstExistingFile(systemConfigCandidates(SOURCE_SYS_LIBRARY_LOADER_XML)),
+        firstExistingFile(systemConfigCandidates(SOURCE_CSMAPS_XML)),
+        firstExistingFile(systemConfigCandidates(SOURCE_RW_PROCESSES_XML)),
+        firstExistingFile(systemConfigCandidates(SOURCE_SYS_PROCESSES_XML)));
+  }
+
+  private static List<Path> sysPackagerConfigCandidates() {
+    return deployedSubdirCandidates(
+        SOURCE_SYS_PACKAGE_CONFIGURATION_XML,
+        List.of("sys_Packager", "server", "cfg"),
+        "Deployer");
+  }
+
+  private static List<Path> sysDependencyMapCandidates() {
+    return deployedSubdirCandidates(
+        SOURCE_SYS_DEPENDENCY_MAP_XML,
+        List.of("sys_MultiServerManager", "server", "cfg"),
+        "Deployment");
+  }
+
+  /**
+   * Candidates for a deployer/MSM config file: the deployed domain {@code server/cfg} layout
+   * under each install root, the {@code rxconfig/Server/<sourceSubdir>} and
+   * {@code rxconfig/<sourceSubdir>} layouts, and the source-tree
+   * {@code system/config/<sourceSubdir>} layout. Each segment uses portable Path joins.
+   */
+  private static List<Path> deployedSubdirCandidates(
+      String fileName, List<String> deployedSegments, String sourceSubdir) {
+    Set<Path> roots = new LinkedHashSet<>();
+    roots.addAll(installRoots());
+    roots.addAll(baseCandidates());
+    List<Path> candidates = new ArrayList<>();
+    for (Path root : roots) {
+      Path deployed = root;
+      for (String segment : deployedSegments) {
+        deployed = deployed.resolve(segment);
+      }
+      candidates.add(deployed.resolve(fileName));
+      candidates.add(
+          root.resolve("rxconfig").resolve("Server").resolve(sourceSubdir).resolve(fileName));
+      candidates.add(root.resolve("rxconfig").resolve(sourceSubdir).resolve(fileName));
+      candidates.add(
+          root.resolve("system").resolve("config").resolve(sourceSubdir).resolve(fileName));
+    }
+    return candidates;
+  }
+
+  /**
+   * Parse the given DTS realm/Tomcat-user files (any may be {@code null}/absent). Absent or
+   * unreadable files contribute no entries; malformed or entity-bearing XML contributes none.
+   */
+  static Discovery discoverDtsRealm(DtsRealmConfigFiles files) {
+    Accumulator acc = new Accumulator();
+    discoverDtsRealm(files, acc);
+    return acc.toDiscovery();
+  }
+
+  private static void discoverDtsRealm(DtsRealmConfigFiles files, Accumulator acc) {
+    if (files == null) {
+      return;
+    }
+    if (isRegular(files.dtsRealmProperties())) {
+      parseDtsRealmProperties(files.dtsRealmProperties(), acc);
+    }
+    if (isRegular(files.dtsRealmXml())) {
+      parseDtsRealmXml(files.dtsRealmXml(), acc);
+    }
+    if (isRegular(files.tomcatUsersXml())) {
+      parseTomcatUsersXml(files.tomcatUsersXml(), acc);
+    }
+  }
+
+  /**
+   * Parse a Jetty HashLoginService realm file ({@code username: password[,roles...]} per line).
+   * Passwords are always masked (secret raw values, never returned raw). A {@code key=value}
+   * line without a colon is treated as a generic realm setting through the shared classifier so
+   * secret-named settings are still masked; comment and blank lines are ignored.
+   */
+  private static void parseDtsRealmProperties(Path path, Accumulator acc) {
+    List<String> lines;
+    try {
+      lines = Files.readAllLines(path, StandardCharsets.UTF_8);
+    } catch (IOException | RuntimeException e) {
+      log.debug(
+          "Unable to read {} for read-only catalog discovery: {}",
+          path.getFileName(),
+          e.getMessage());
+      return;
+    }
+    Set<String> used = new LinkedHashSet<>();
+    int index = 0;
+    for (String rawLine : lines) {
+      String line = rawLine.trim();
+      if (line.isEmpty() || line.startsWith("#") || line.startsWith("!")) {
+        continue;
+      }
+      int colon = line.indexOf(':');
+      int equals = line.indexOf('=');
+      if (colon > 0 && (equals < 0 || colon < equals)) {
+        addDtsRealmUserEntry(line, colon, index++, used, acc);
+        continue;
+      }
+      if (equals > 0) {
+        String settingKey = line.substring(0, equals).trim();
+        String settingValue = line.substring(equals + 1).trim();
+        addOperationalXmlValue(
+            acc,
+            "dtsRealm.setting." + keyToken(settingKey, "setting-" + index),
+            "DTS realm setting '" + settingKey + "'",
+            CATEGORY_AUTH,
+            SOURCE_DTS_REALM_PROPERTIES,
+            settingValue);
+        index++;
+      }
+    }
+  }
+
+  private static void addDtsRealmUserEntry(
+      String line, int colon, int index, Set<String> used, Accumulator acc) {
+    String username = line.substring(0, colon).trim();
+    if (username.isEmpty()) {
+      return;
+    }
+    String rest = line.substring(colon + 1).trim();
+    String identity = uniqueIdentity(keyToken(username, "user-" + index), index, used);
+    String base = "dtsRealm.user." + identity;
+    int comma = rest.indexOf(',');
+    String password = comma >= 0 ? rest.substring(0, comma).trim() : rest;
+    String roles = comma >= 0 ? rest.substring(comma + 1).trim() : "";
+    acc.add(
+        readOnlyDef(
+            base + ".password",
+            "DTS realm password for user '" + username + "'",
+            "DTS realm credential from "
+                + SOURCE_DTS_REALM_PROPERTIES
+                + ". Always masked; never returned raw (read-only).",
+            CATEGORY_AUTH,
+            SOURCE_DTS_REALM_PROPERTIES,
+            "string",
+            true,
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN),
+        password);
+    if (!roles.isEmpty()) {
+      addOperationalXmlValue(
+          acc,
+          base + ".roles",
+          "DTS realm roles for user '" + username + "'",
+          CATEGORY_AUTH,
+          SOURCE_DTS_REALM_PROPERTIES,
+          roles);
+    }
+  }
+
+  /**
+   * Parse {@code etc/dts-realm.xml}: Jetty HashLoginService bean declarations (found by their
+   * {@code <New>} elements) keyed by bean id, with their {@code <Set name=…>} settings. A
+   * credential-named set (for example {@code password}) is always masked; nested system
+   * properties keep their attributes. Malformed or entity-bearing XML contributes no entries.
+   */
+  private static void parseDtsRealmXml(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_DTS_REALM_XML);
+    if (doc == null) {
+      return;
+    }
+    NodeList beans = doc.getElementsByTagName("New");
+    Set<String> usedBeans = new LinkedHashSet<>();
+    for (int i = 0; i < beans.getLength(); i++) {
+      if (!(beans.item(i) instanceof Element bean)) {
+        continue;
+      }
+      addDtsRealmBean(bean, i, usedBeans, acc);
+    }
+  }
+
+  private static void addDtsRealmBean(
+      Element bean, int index, Set<String> usedBeans, Accumulator acc) {
+    String id = StringUtils.trimToNull(bean.getAttribute("id"));
+    String beanClass = StringUtils.trimToNull(bean.getAttribute("class"));
+    String identity =
+        uniqueIdentity(identityToken(id != null ? id : beanClass, "bean-" + index), index, usedBeans);
+    String base = "dtsRealm." + identity;
+    String label = "Jetty realm bean " + (id != null ? id : identity);
+    addOperationalXmlValue(
+        acc, base + ".class", label + " class", CATEGORY_AUTH, SOURCE_DTS_REALM_XML,
+        beanClass);
+    Set<String> usedSets = new LinkedHashSet<>();
+    int setIndex = 0;
+    for (Element set : childElements(bean)) {
+      if (!"Set".equals(localTag(set))) {
+        continue;
+      }
+      String setName = StringUtils.trimToNull(set.getAttribute("name"));
+      String segment =
+          uniqueIdentity(identityToken(setName, "set-" + setIndex), setIndex, usedSets);
+      String setBase = base + ".set." + segment;
+      String setLabel = label + " set " + (setName != null ? setName : segment);
+      boolean forceSecret = setName != null && looksSecretKey(setName);
+      addDtsRealmSet(set, setBase, setLabel, forceSecret, acc);
+      setIndex++;
+    }
+  }
+
+  private static void addDtsRealmSet(
+      Element set, String setBase, String label, boolean forceSecret, Accumulator acc) {
+    List<Element> children = childElements(set);
+    if (children.isEmpty()) {
+      String text = StringUtils.trimToNull(set.getTextContent());
+      if (text != null) {
+        addOperationalXmlValue(
+            acc, setBase, label, CATEGORY_AUTH, SOURCE_DTS_REALM_XML, text, forceSecret);
+      }
+      return;
+    }
+    for (Element child : children) {
+      String tag = localTag(child);
+      String childBase = setBase + "." + lowerFirst(keyToken(tag, tag));
+      boolean childSecret = forceSecret || looksSecretKey(tag);
+      addXmlAttributesWithSecret(
+          acc, child, childBase, label + " " + tag, CATEGORY_AUTH, SOURCE_DTS_REALM_XML,
+          childSecret);
+      String text = StringUtils.trimToNull(child.getTextContent());
+      if (text != null) {
+        if (hasElementChild(child)) {
+          addDtsRealmSet(child, childBase, label + " " + tag, childSecret, acc);
+        } else {
+          addOperationalXmlValue(
+              acc, childBase, label + " " + tag, CATEGORY_AUTH, SOURCE_DTS_REALM_XML, text,
+              childSecret);
+        }
+      }
+    }
+  }
+
+  /** Emit sorted XML attributes carrying a forced secret context (credential-named parents). */
+  private static void addXmlAttributesWithSecret(
+      Accumulator acc,
+      Element element,
+      String base,
+      String label,
+      String category,
+      String sourceFile,
+      boolean forceSecret) {
+    for (String attr : sortedAttributeNames(element)) {
+      addOperationalXmlValue(
+          acc,
+          base + "." + keyToken(attr, attr),
+          label + " " + attr,
+          category,
+          sourceFile,
+          element.getAttribute(attr),
+          forceSecret);
+    }
+  }
+
+  /**
+   * Parse {@code tomcat-users.xml} (role/user elements): every user password attribute is
+   * always masked (force-secret) and other credential-named attributes/values use the shared
+   * classifier. Malformed or entity-bearing XML contributes no entries.
+   */
+  private static void parseTomcatUsersXml(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_TOMCAT_USERS_XML);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null) {
+      return;
+    }
+    int roleIndex = 0;
+    int userIndex = 0;
+    for (Element child : childElements(root)) {
+      String tag = localTag(child);
+      if ("role".equals(tag)) {
+        addTomcatUsersAttributes(child, "dtsUsers.role." + roleIndex++, "role", acc);
+      } else if ("user".equals(tag)) {
+        addTomcatUsersAttributes(child, "dtsUsers.user." + userIndex++, "user", acc);
+      } else {
+        addTomcatUsersAttributes(
+            child,
+            "dtsUsers." + keyToken(tag, "element") + "." + userIndex++,
+            tag,
+            acc);
+      }
+    }
+  }
+
+  private static void addTomcatUsersAttributes(
+      Element element, String base, String label, Accumulator acc) {
+    for (String attr : sortedAttributeNames(element)) {
+      String value = StringUtils.trimToNull(element.getAttribute(attr));
+      if (value == null) {
+        continue;
+      }
+      boolean forceSecret =
+          "password".equalsIgnoreCase(attr)
+              || "passwd".equalsIgnoreCase(attr)
+              || "pwd".equalsIgnoreCase(attr)
+              || isDtsSecretName(attr);
+      addOperationalXmlValue(
+          acc,
+          base + "." + keyToken(attr, attr),
+          "Tomcat " + label + " " + attr,
+          CATEGORY_AUTH,
+          SOURCE_TOMCAT_USERS_XML,
+          value,
+          forceSecret);
+    }
+  }
+
+  /**
+   * Parse the given remaining {@code system/config} routing/operational files (any may be
+   * {@code null}/absent). Absent or unreadable files contribute no entries; malformed or
+   * entity-bearing XML contributes none for that file.
+   */
+  static Discovery discoverSystemConfigRouting(SystemConfigRoutingFiles files) {
+    Accumulator acc = new Accumulator();
+    discoverSystemConfigRouting(files, acc);
+    return acc.toDiscovery();
+  }
+
+  private static void discoverSystemConfigRouting(
+      SystemConfigRoutingFiles files, Accumulator acc) {
+    if (files == null) {
+      return;
+    }
+    if (isRegular(files.addThumbnailUrlProperties())) {
+      addSystemPropertiesFile(
+          files.addThumbnailUrlProperties(),
+          SOURCE_ADD_THUMBNAIL_URL_PROPERTIES,
+          CATEGORY_SERVER,
+          "addThumbnailURL",
+          "Thumbnail URL mapping",
+          null,
+          acc);
+    }
+    if (isRegular(files.requestHandlersXml())) {
+      parseRequestHandlersXml(files.requestHandlersXml(), acc);
+    }
+    for (Path handlerConfig : files.requestHandlerConfigs()) {
+      if (!isRegular(handlerConfig)) {
+        continue;
+      }
+      parseRequestHandlerConfigFile(handlerConfig, handlerConfig.getFileName().toString(), acc);
+    }
+    if (isRegular(files.mimemapProperties())) {
+      addMimeMapSummary(files.mimemapProperties(), acc);
+    }
+    if (isRegular(files.sysPackageConfigurationXml())) {
+      parsePackageConfiguration(files.sysPackageConfigurationXml(), acc);
+    }
+    if (isRegular(files.sysDependencyMapXml())) {
+      parseDependencyMap(
+          files.sysDependencyMapXml(),
+          SOURCE_SYS_DEPENDENCY_MAP_XML,
+          "dependencyMap",
+          "Dependency map",
+          acc);
+    }
+    if (isRegular(files.sysLibraryLoaderXml())) {
+      parseLibraryLoader(files.sysLibraryLoaderXml(), acc);
+    }
+    if (isRegular(files.csmapsXml())) {
+      parseCharacterEncodings(files.csmapsXml(), acc);
+    }
+    if (isRegular(files.rwProcessesXml())) {
+      parseProcesses(files.rwProcessesXml(), SOURCE_RW_PROCESSES_XML, "rwProcesses", acc);
+    }
+    if (isRegular(files.sysProcessesXml())) {
+      parseProcesses(files.sysProcessesXml(), SOURCE_SYS_PROCESSES_XML, "sysProcesses", acc);
+    }
+  }
+
+  /** Add every sorted non-skipped XML attribute as a read-only operational entry. */
+  private static void addXmlAttributes(
+      Accumulator acc,
+      Element element,
+      String base,
+      String label,
+      String category,
+      String sourceFile,
+      String... skip) {
+    Set<String> skipped = Set.of(skip);
+    for (String attr : sortedAttributeNames(element)) {
+      if (skipped.contains(attr)) {
+        continue;
+      }
+      addOperationalXmlValue(
+          acc,
+          base + "." + keyToken(attr, attr),
+          label + " " + attr,
+          category,
+          sourceFile,
+          element.getAttribute(attr));
+    }
+  }
+
+  /**
+   * Parse {@code RequestHandlers.xml}: each {@code RequestHandlerDef} keyed by its
+   * {@code handlerName} (fallback index), its attributes, and each nested
+   * {@code RequestRoots/RequestRoot} ({@code baseName}) with indexed {@code RequestType} texts.
+   */
+  private static void parseRequestHandlersXml(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_REQUEST_HANDLERS_XML);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null) {
+      return;
+    }
+    Set<String> used = new LinkedHashSet<>();
+    int index = 0;
+    for (Element def : childElements(root)) {
+      if (!"RequestHandlerDef".equals(localTag(def))) {
+        continue;
+      }
+      addRequestHandlerDef(def, index++, used, acc);
+    }
+  }
+
+  private static void addRequestHandlerDef(
+      Element def, int index, Set<String> used, Accumulator acc) {
+    String handlerName = StringUtils.trimToNull(def.getAttribute("handlerName"));
+    String identity = uniqueIdentity(keyToken(handlerName, "handler-" + index), index, used);
+    String base = "requestHandlers." + identity;
+    String label = "Request handler '" + (handlerName != null ? handlerName : identity) + "'";
+    addXmlAttributes(acc, def, base, label, CATEGORY_SERVER, SOURCE_REQUEST_HANDLERS_XML);
+    int rootIndex = 0;
+    for (Element roots : childElements(def)) {
+      if (!"RequestRoots".equals(localTag(roots))) {
+        continue;
+      }
+      for (Element reqRoot : childElements(roots)) {
+        if (!"RequestRoot".equals(localTag(reqRoot))) {
+          continue;
+        }
+        String rootBase = base + ".requestRoot." + rootIndex++;
+        addXmlAttributes(
+            acc, reqRoot, rootBase, label + " request root", CATEGORY_SERVER,
+            SOURCE_REQUEST_HANDLERS_XML);
+        int typeIndex = 0;
+        for (Element type : childElements(reqRoot)) {
+          if (!"RequestType".equals(localTag(type))) {
+            continue;
+          }
+          addOperationalXmlValue(
+              acc,
+              rootBase + ".requestType." + typeIndex++,
+              label + " request type",
+              CATEGORY_SERVER,
+              SOURCE_REQUEST_HANDLERS_XML,
+              type.getTextContent());
+        }
+      }
+    }
+  }
+
+  /**
+   * Parse one {@code requestHandlers/*.xml} file. Known structures (agent list, compare options,
+   * global template options, job handler categories/jobs, stored action sets/actions) map onto
+   * structured read-only entries; an empty/unknown placeholder root still yields one presence
+   * entry keyed under {@code requestHandlerConfig.<file>}.
+   */
+  private static void parseRequestHandlerConfigFile(
+      Path path, String fileName, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, fileName);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null) {
+      return;
+    }
+    String token =
+        keyToken(
+            fileName.endsWith(".xml") ? fileName.substring(0, fileName.length() - 4) : fileName,
+            "requestHandler");
+    String base = "requestHandlerConfig." + token;
+    switch (localTag(root)) {
+      case "agentlist" -> addAgentManagerConfig(root, base, fileName, acc);
+      case "Compare" -> addCompareConfig(root, base, fileName, acc);
+      case "GlobalTemplateHandlerConfig" -> addGlobalTemplatesConfig(root, base, fileName, acc);
+      case "PSXJobHandlerConfiguration" -> addJobHandlerConfig(root, base, fileName, acc);
+      case "StoredActions" -> addStoredActionsConfig(root, base, fileName, acc);
+      default ->
+          addOperationalXmlValue(
+              acc,
+              base,
+              "Request handler configuration " + fileName + " (empty)",
+              CATEGORY_SERVER,
+              fileName,
+              "");
+    }
+  }
+
+  private static void addAgentManagerConfig(
+      Element root, String base, String sourceFile, Accumulator acc) {
+    Set<String> used = new LinkedHashSet<>();
+    int index = 0;
+    for (Element agent : childElements(root)) {
+      if (!"agent".equals(localTag(agent))) {
+        continue;
+      }
+      String name = StringUtils.trimToNull(agent.getAttribute("name"));
+      String identity = uniqueIdentity(keyToken(name, "agent-" + index), index, used);
+      String agentBase = base + ".agent." + identity;
+      String label = "Agent manager agent '" + (name != null ? name : identity) + "'";
+      addXmlAttributes(acc, agent, agentBase, label, CATEGORY_SERVER, sourceFile);
+      for (Element child : childElements(agent)) {
+        String tag = localTag(child);
+        if ("schedule".equals(tag)) {
+          addXmlAttributes(
+              acc, child, agentBase + ".schedule", label + " schedule", CATEGORY_SERVER,
+              sourceFile);
+        } else {
+          addOperationalXmlValue(
+              acc,
+              agentBase + "." + keyToken(tag, tag),
+              label + " " + tag,
+              CATEGORY_SERVER,
+              sourceFile,
+              child.getTextContent());
+        }
+      }
+      index++;
+    }
+  }
+
+  private static void addCompareConfig(
+      Element root, String base, String sourceFile, Accumulator acc) {
+    addXmlAttributes(acc, root, base, "Compare settings", CATEGORY_SERVER, sourceFile);
+    for (Element options : childElements(root)) {
+      if (!"options".equals(localTag(options))) {
+        continue;
+      }
+      addCompareOptions(options, base, sourceFile, acc);
+    }
+  }
+
+  private static void addCompareOptions(
+      Element options, String base, String sourceFile, Accumulator acc) {
+    Set<String> used = new LinkedHashSet<>();
+    int index = 0;
+    for (Element option : childElements(options)) {
+      if (!"option".equals(localTag(option))) {
+        continue;
+      }
+      String name = StringUtils.trimToNull(option.getAttribute("name"));
+      String identity = uniqueIdentity(keyToken(name, "option-" + index), index, used);
+      String optBase = base + ".option." + identity;
+      String label = "Compare option '" + (name != null ? name : identity) + "'";
+      addXmlAttributes(
+          acc, option, optBase, label, CATEGORY_SERVER, sourceFile, "name");
+      addOperationalXmlValue(
+          acc, optBase, label, CATEGORY_SERVER, sourceFile, option.getTextContent());
+      index++;
+    }
+  }
+
+  private static void addGlobalTemplatesConfig(
+      Element root, String base, String sourceFile, Accumulator acc) {
+    Set<String> used = new LinkedHashSet<>();
+    int index = 0;
+    for (Element option : childElements(root)) {
+      if (!"Option".equals(localTag(option))) {
+        continue;
+      }
+      String name = StringUtils.trimToNull(option.getAttribute("name"));
+      String identity = uniqueIdentity(keyToken(name, "option-" + index), index, used);
+      String optBase = base + ".option." + identity;
+      String label = "Global templates option '" + (name != null ? name : identity) + "'";
+      addXmlAttributes(
+          acc, option, optBase, label, CATEGORY_SERVER, sourceFile, "name");
+      addOperationalXmlValue(
+          acc, optBase, label, CATEGORY_SERVER, sourceFile, option.getTextContent());
+      index++;
+    }
+  }
+
+  private static void addJobHandlerConfig(
+      Element root, String base, String sourceFile, Accumulator acc) {
+    for (Element child : childElements(root)) {
+      String tag = localTag(child);
+      if ("InitParams".equals(tag)) {
+        addInitParams(child, base + ".initParam", "Job handler parameter", sourceFile, acc);
+      } else if ("Categories".equals(tag)) {
+        addJobCategories(child, base, sourceFile, acc);
+      } else {
+        addOperationalXmlValue(
+            acc,
+            base + "." + keyToken(tag, tag),
+            "Job handler " + tag,
+            CATEGORY_SERVER,
+            sourceFile,
+            child.getTextContent());
+      }
+    }
+  }
+
+  private static void addJobCategories(
+      Element categories, String base, String sourceFile, Accumulator acc) {
+    Set<String> used = new LinkedHashSet<>();
+    int catIndex = 0;
+    for (Element category : childElements(categories)) {
+      if (!"Category".equals(localTag(category))) {
+        continue;
+      }
+      String name = StringUtils.trimToNull(category.getAttribute("name"));
+      String identity =
+          uniqueIdentity(keyToken(name, "category-" + catIndex), catIndex, used);
+      String catBase = base + ".category." + identity;
+      String label = "Job category '" + (name != null ? name : identity) + "'";
+      addXmlAttributes(acc, category, catBase, label, CATEGORY_SERVER, sourceFile);
+      addJobCategoryChildren(category, catBase, label, sourceFile, acc);
+      catIndex++;
+    }
+  }
+
+  private static void addJobCategoryChildren(
+      Element category, String catBase, String label, String sourceFile, Accumulator acc) {
+    for (Element child : childElements(category)) {
+      String tag = localTag(child);
+      if ("InitParams".equals(tag)) {
+        addInitParams(
+            child, catBase + ".initParam", label + " parameter", sourceFile, acc);
+      } else if ("Jobs".equals(tag)) {
+        addJobs(child, catBase, label, sourceFile, acc);
+      } else {
+        addOperationalXmlValue(
+            acc,
+            catBase + "." + keyToken(tag, tag),
+            label + " " + tag,
+            CATEGORY_SERVER,
+            sourceFile,
+            child.getTextContent());
+      }
+    }
+  }
+
+  private static void addJobs(
+      Element jobs, String catBase, String label, String sourceFile, Accumulator acc) {
+    Set<String> usedJobs = new LinkedHashSet<>();
+    int jobIndex = 0;
+    for (Element job : childElements(jobs)) {
+      if (!"Job".equals(localTag(job))) {
+        continue;
+      }
+      String jobType = StringUtils.trimToNull(job.getAttribute("jobType"));
+      String identity =
+          uniqueIdentity(keyToken(jobType, "job-" + jobIndex), jobIndex, usedJobs);
+      String jobBase = catBase + ".job." + identity;
+      String jobLabel = label + " job '" + (jobType != null ? jobType : identity) + "'";
+      addXmlAttributes(acc, job, jobBase, jobLabel, CATEGORY_SERVER, sourceFile);
+      for (Element jobChild : childElements(job)) {
+        if ("InitParams".equals(localTag(jobChild))) {
+          addInitParams(
+              jobChild, jobBase + ".initParam", jobLabel + " parameter", sourceFile, acc);
+        }
+      }
+      jobIndex++;
+    }
+  }
+
+  private static void addInitParams(
+      Element initParams, String base, String labelPrefix, String sourceFile, Accumulator acc) {
+    Set<String> used = new LinkedHashSet<>();
+    int index = 0;
+    for (Element param : childElements(initParams)) {
+      String name = StringUtils.trimToNull(param.getAttribute("name"));
+      String identity = uniqueIdentity(keyToken(name, "param-" + index), index, used);
+      String paramBase = base + "." + identity;
+      String label = labelPrefix + " '" + (name != null ? name : identity) + "'";
+      String value = StringUtils.trimToNull(param.getAttribute("value"));
+      if (value == null) {
+        value = StringUtils.trimToNull(param.getTextContent());
+      }
+      addOperationalXmlValue(acc, paramBase, label, CATEGORY_SERVER, sourceFile, value);
+      addXmlAttributes(
+          acc, param, paramBase, label, CATEGORY_SERVER, sourceFile, "name", "value");
+      index++;
+    }
+  }
+
+  private static void addStoredActionsConfig(
+      Element root, String base, String sourceFile, Accumulator acc) {
+    Set<String> usedSets = new LinkedHashSet<>();
+    int setIndex = 0;
+    for (Element set : childElements(root)) {
+      if (!"ActionSet".equals(localTag(set))) {
+        continue;
+      }
+      String setName = StringUtils.trimToNull(set.getAttribute("name"));
+      String identity =
+          uniqueIdentity(keyToken(setName, "actionSet-" + setIndex), setIndex, usedSets);
+      String setBase = base + ".actionSet." + identity;
+      String setLabel = "Stored action set '" + (setName != null ? setName : identity) + "'";
+      addXmlAttributes(acc, set, setBase, setLabel, CATEGORY_SERVER, sourceFile);
+      addStoredActionSetEntries(set, setBase, setLabel, sourceFile, acc);
+      setIndex++;
+    }
+  }
+
+  private static void addStoredActionSetEntries(
+      Element set, String setBase, String setLabel, String sourceFile, Accumulator acc) {
+    Set<String> usedActions = new LinkedHashSet<>();
+    int actionIndex = 0;
+    for (Element action : childElements(set)) {
+      if (!"Action".equals(localTag(action))) {
+        continue;
+      }
+      String actionName = StringUtils.trimToNull(action.getAttribute("name"));
+      String identity =
+          uniqueIdentity(
+              keyToken(actionName, "action-" + actionIndex), actionIndex, usedActions);
+      String actionBase = setBase + ".action." + identity;
+      String actionLabel =
+          setLabel + " action '" + (actionName != null ? actionName : identity) + "'";
+      addXmlAttributes(acc, action, actionBase, actionLabel, CATEGORY_SERVER, sourceFile);
+      actionIndex++;
+    }
+  }
+
+  /**
+   * Summarize {@code mimemap.properties} (#9399) as a single read-only mapping-count entry
+   * rather than emitting hundreds of extension rows. Malformed/unreadable files parse to zero.
+   */
+  private static void addMimeMapSummary(Path path, Accumulator acc) {
+    int count = parseOrderedProperties(path).size();
+    acc.add(
+        readOnlyDef(
+            "mimeMap.entryCount",
+            "MIME map entry count",
+            "Read-only summary of "
+                + SOURCE_MIMEMAP_PROPERTIES
+                + ": "
+                + count
+                + " extension-to-MIME mappings are configured (edit "
+                + SOURCE_MIMEMAP_PROPERTIES
+                + " and restart to change).",
+            CATEGORY_SERVER,
+            SOURCE_MIMEMAP_PROPERTIES,
+            "integer",
+            false,
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN),
+        Integer.toString(count));
+  }
+
+  /**
+   * Parse {@code Deployer/sys_PackageConfiguration.xml}: dependency definitions, deploy order,
+   * and uninstall-ignore object types (category {@code Import}).
+   */
+  private static void parsePackageConfiguration(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_SYS_PACKAGE_CONFIGURATION_XML);
+    if (doc == null) {
+      return;
+    }
+    addDependencyDefs(
+        doc,
+        SOURCE_SYS_PACKAGE_CONFIGURATION_XML,
+        "packageConfiguration",
+        "Package configuration",
+        acc);
+    addIndexedAttributeElements(
+        doc.getElementsByTagName("PkgElement"),
+        "packageConfiguration.deployOrder",
+        "Package deploy order entry",
+        SOURCE_SYS_PACKAGE_CONFIGURATION_XML,
+        acc);
+    NodeList uninstallObjects = doc.getElementsByTagName("Object");
+    for (int i = 0; i < uninstallObjects.getLength(); i++) {
+      if (uninstallObjects.item(i) instanceof Element object) {
+        addXmlAttributes(
+            acc,
+            object,
+            "packageConfiguration.uninstallIgnoreType." + i,
+            "Uninstall ignore type " + i,
+            CATEGORY_IMPORT,
+            SOURCE_SYS_PACKAGE_CONFIGURATION_XML);
+      }
+    }
+  }
+
+  /** Parse {@code Deployment/sys_DependencyMap.xml} dependency definitions. */
+  private static void parseDependencyMap(
+      Path path, String sourceFile, String keyPrefix, String label, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, sourceFile);
+    if (doc == null) {
+      return;
+    }
+    addDependencyDefs(doc, sourceFile, keyPrefix, label, acc);
+  }
+
+  private static void addDependencyDefs(
+      Document doc, String sourceFile, String keyPrefix, String label, Accumulator acc) {
+    NodeList defs = doc.getElementsByTagName("PSXDependencyDef");
+    Set<String> used = new LinkedHashSet<>();
+    for (int i = 0; i < defs.getLength(); i++) {
+      if (!(defs.item(i) instanceof Element def)) {
+        continue;
+      }
+      String objectType = StringUtils.trimToNull(def.getAttribute("objectType"));
+      String identity =
+          uniqueIdentity(keyToken(objectType, "objectType-" + i), i, used);
+      addXmlAttributes(
+          acc,
+          def,
+          keyPrefix + ".dependency." + identity,
+          label + " dependency '" + (objectType != null ? objectType : identity) + "'",
+          CATEGORY_IMPORT,
+          sourceFile);
+    }
+  }
+
+  private static void addIndexedAttributeElements(
+      NodeList nodes, String base, String label, String sourceFile, Accumulator acc) {
+    for (int i = 0; i < nodes.getLength(); i++) {
+      if (nodes.item(i) instanceof Element element) {
+        addXmlAttributes(
+            acc, element, base + "." + i, label + " " + i, CATEGORY_IMPORT, sourceFile);
+      }
+    }
+  }
+
+  /** Parse {@code sys_library_loader.xml}: trace toggle and per-OS native library entries. */
+  private static void parseLibraryLoader(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_SYS_LIBRARY_LOADER_XML);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null) {
+      return;
+    }
+    addXmlAttributes(
+        acc, root, "libraryLoader", "Library loader", CATEGORY_SERVER,
+        SOURCE_SYS_LIBRARY_LOADER_XML);
+    Set<String> used = new LinkedHashSet<>();
+    int groupIndex = 0;
+    for (Element group : childElements(root)) {
+      if (!"NativeLibs".equals(localTag(group))) {
+        continue;
+      }
+      addNativeLibGroup(group, groupIndex++, used, acc);
+    }
+  }
+
+  private static void addNativeLibGroup(
+      Element group, int groupIndex, Set<String> used, Accumulator acc) {
+    String os = StringUtils.trimToNull(group.getAttribute("os"));
+    String identity =
+        uniqueIdentity(keyToken(os, "nativeLibs-" + groupIndex), groupIndex, used);
+    String groupBase = "libraryLoader.nativeLibs." + identity;
+    String label = "Native library group '" + (os != null ? os : identity) + "'";
+    addXmlAttributes(
+        acc, group, groupBase, label, CATEGORY_SERVER, SOURCE_SYS_LIBRARY_LOADER_XML);
+    int libIndex = 0;
+    for (Element lib : childElements(group)) {
+      if (!"NativeLib".equals(localTag(lib))) {
+        continue;
+      }
+      addXmlAttributes(
+          acc,
+          lib,
+          groupBase + ".nativeLib." + libIndex++,
+          label + " native library",
+          CATEGORY_SERVER,
+          SOURCE_SYS_LIBRARY_LOADER_XML);
+    }
+  }
+
+  /** Parse {@code csmaps.xml}: per-encoding names/metadata and alias names. */
+  private static void parseCharacterEncodings(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_CSMAPS_XML);
+    if (doc == null) {
+      return;
+    }
+    NodeList encodings = doc.getElementsByTagName("PSEncoding");
+    Set<String> used = new LinkedHashSet<>();
+    for (int i = 0; i < encodings.getLength(); i++) {
+      if (encodings.item(i) instanceof Element encoding) {
+        addCharacterEncoding(encoding, i, used, acc);
+      }
+    }
+  }
+
+  private static void addCharacterEncoding(
+      Element encoding, int index, Set<String> used, Accumulator acc) {
+    String javaName = StringUtils.trimToNull(encoding.getAttribute("javaName"));
+    String stdName = StringUtils.trimToNull(encoding.getAttribute("stdName"));
+    String identity =
+        uniqueIdentity(keyToken(javaName != null ? javaName : stdName, "encoding-" + index),
+            index, used);
+    String base = "csmaps.encoding." + identity;
+    String label = "Character encoding " + (stdName != null ? stdName : identity);
+    for (String attr : sortedAttributeNames(encoding)) {
+      String value = StringUtils.trimToNull(encoding.getAttribute(attr));
+      if (value != null) {
+        addOperationalXmlValue(
+            acc,
+            base + "." + keyToken(attr, attr),
+            label + " " + attr,
+            CATEGORY_SERVER,
+            SOURCE_CSMAPS_XML,
+            value);
+      }
+    }
+    int aliasIndex = 0;
+    for (Element alias : childElements(encoding)) {
+      if (!"Alias".equals(localTag(alias))) {
+        continue;
+      }
+      String aliasName = StringUtils.trimToNull(alias.getAttribute("name"));
+      if (aliasName != null) {
+        addOperationalXmlValue(
+            acc,
+            base + ".alias." + aliasIndex++,
+            label + " alias " + aliasIndex,
+            CATEGORY_SERVER,
+            SOURCE_CSMAPS_XML,
+            aliasName);
+      }
+    }
+  }
+
+  /** Parse {@code rw_processes.xml} / {@code sys_processes.xml} process definitions. */
+  private static void parseProcesses(
+      Path path, String sourceFile, String keyPrefix, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, sourceFile);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null) {
+      return;
+    }
+    Set<String> used = new LinkedHashSet<>();
+    int procIndex = 0;
+    for (Element process : childElements(root)) {
+      if (!"PSXProcess".equals(localTag(process))) {
+        continue;
+      }
+      addProcess(process, procIndex, used, sourceFile, keyPrefix, acc);
+      procIndex++;
+    }
+  }
+
+  private static void addProcess(
+      Element process,
+      int index,
+      Set<String> used,
+      String sourceFile,
+      String keyPrefix,
+      Accumulator acc) {
+    String name = StringUtils.trimToNull(process.getAttribute("name"));
+    String identity = uniqueIdentity(keyToken(name, "process-" + index), index, used);
+    String procBase = keyPrefix + ".process." + identity;
+    String label = "Process '" + (name != null ? name : identity) + "'";
+    addXmlAttributes(acc, process, procBase, label, CATEGORY_SERVER, sourceFile);
+    int defIndex = 0;
+    for (Element def : childElements(process)) {
+      if (!"PSXProcessDef".equals(localTag(def))) {
+        continue;
+      }
+      addProcessDef(def, procBase + ".processDef." + defIndex++, label, sourceFile, acc);
+    }
+  }
+
+  private static void addProcessDef(
+      Element def, String defBase, String procLabel, String sourceFile, Accumulator acc) {
+    String os = StringUtils.trimToNull(def.getAttribute("os"));
+    String label = procLabel + " process definition" + (os != null ? " (" + os + ")" : "");
+    addXmlAttributes(acc, def, defBase, label, CATEGORY_SERVER, sourceFile);
+    for (Element child : childElements(def)) {
+      String tag = localTag(child);
+      if ("params".equals(tag) || "env".equals(tag)) {
+        addProcessParams(child, defBase + "." + keyToken(tag, tag), label + " " + tag,
+            sourceFile, acc);
+      } else {
+        String childBase = defBase + "." + keyToken(tag, tag);
+        addXmlAttributes(
+            acc, child, childBase, label + " " + tag, CATEGORY_SERVER, sourceFile);
+        String text = StringUtils.trimToNull(child.getTextContent());
+        if (text != null) {
+          addOperationalXmlValue(
+              acc, childBase, label + " " + tag, CATEGORY_SERVER, sourceFile, text);
+        }
+      }
+    }
+  }
+
+  private static void addProcessParams(
+      Element params, String base, String label, String sourceFile, Accumulator acc) {
+    int index = 0;
+    for (Element param : childElements(params)) {
+      String paramBase = base + "." + index++;
+      addXmlAttributes(
+          acc, param, paramBase, label + " parameter", CATEGORY_SERVER, sourceFile);
+      String text = StringUtils.trimToNull(param.getTextContent());
+      if (text != null) {
+        addOperationalXmlValue(
+            acc, paramBase, label + " parameter", CATEGORY_SERVER, sourceFile, text);
+      }
+    }
+  }
 
   // ---------------------------------------------------------------------------------------------
   // Production path resolution (portable Path joins only)

@@ -618,6 +618,115 @@ const PERC_LOGGING_ENTRY = {
   readOnly: true,
 };
 
+// Read-only DTS realm/Tomcat-user and system/config routing/operational samples (#9399).
+const DTS_REALM_PWD_ENTRY = {
+  key: "dtsRealm.user.ps_manager.password",
+  displayName: "DTS realm password for user 'ps_manager'",
+  category: "Auth",
+  sourceFile: "dts-realm.properties",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const TOMCAT_USERS_PWD_ENTRY = {
+  key: "dtsUsers.user.0.password",
+  displayName: "Tomcat user password",
+  category: "Auth",
+  sourceFile: "tomcat-users.xml",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const REQUEST_HANDLER_ENTRY = {
+  key: "requestHandlers.agenthandler.className",
+  displayName: "Request handler 'agenthandler' className",
+  category: "Server",
+  sourceFile: "RequestHandlers.xml",
+  dataType: "string",
+  currentValue: "com.percussion.server.agent.PSAgentRequestHandler",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const MIMEMAP_SUMMARY_ENTRY = {
+  key: "mimeMap.entryCount",
+  displayName: "MIME map entry count",
+  category: "Server",
+  sourceFile: "mimemap.properties",
+  dataType: "integer",
+  currentValue: "571",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const PACKAGE_CONFIG_ENTRY = {
+  key: "packageConfiguration.dependency.AclDef.handlerClass",
+  displayName: "Package configuration dependency 'AclDef' handlerClass",
+  category: "Import",
+  sourceFile: "sys_PackageConfiguration.xml",
+  dataType: "string",
+  currentValue: "com.percussion.deployer.server.dependencies.PSAclDefDependencyHandler",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const LIBRARY_LOADER_ENTRY = {
+  key: "libraryLoader.traceEnabled",
+  displayName: "Library loader traceEnabled",
+  category: "Server",
+  sourceFile: "sys_library_loader.xml",
+  dataType: "string",
+  currentValue: "no",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const DTS_REALM_AND_ROUTING_SOURCE_FILES = [
+  "dts-realm.properties",
+  "dts-realm.xml",
+  "tomcat-users.xml",
+  "addThumbnailURL.properties",
+  "RequestHandlers.xml",
+  "activeassembly.xml",
+  "agentmanager.xml",
+  "compare.xml",
+  "globaltemplates.xml",
+  "jobhandler.xml",
+  "storedActions.xml",
+  "webservices.xml",
+  "mimemap.properties",
+  "sys_PackageConfiguration.xml",
+  "sys_DependencyMap.xml",
+  "sys_library_loader.xml",
+  "csmaps.xml",
+  "rw_processes.xml",
+  "sys_processes.xml",
+];
+
 test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   test("Admin can search the live catalog and inspect the restart flag", async ({
     page,
@@ -4032,6 +4141,151 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     expect(
       loggingEntries.some((e) => e.key.includes("console-capture")),
     ).toBe(false);
+  });
+
+  test("DTS realm, Tomcat users, and system/config routing files render read-only with filters (#9399)", async ({ page }) => {
+    // Deterministic intercept: realm/Tomcat-user credentials and routing entries must show the
+    // Read-only badge, Admin visibility, and the new source-file filters.
+    const consoleErrors = watchConsole(page);
+    const entries = [
+      DTS_REALM_PWD_ENTRY,
+      TOMCAT_USERS_PWD_ENTRY,
+      REQUEST_HANDLER_ENTRY,
+      MIMEMAP_SUMMARY_ENTRY,
+      PACKAGE_CONFIG_ENTRY,
+      LIBRARY_LOADER_ENTRY,
+    ];
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(entries),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    for (const entry of entries) {
+      await expect(page.getByTestId(`config-readonly-${entry.key}`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId(`config-visibility-${entry.key}`)).toContainText("Admin");
+    }
+    await expect(
+      page.getByTestId(`config-current-${DTS_REALM_PWD_ENTRY.key}`),
+    ).toContainText("********");
+    await expect(
+      page.getByTestId(`config-current-${TOMCAT_USERS_PWD_ENTRY.key}`),
+    ).toContainText("********");
+    await expect(
+      page.getByTestId(`config-current-${REQUEST_HANDLER_ENTRY.key}`),
+    ).toContainText("PSAgentRequestHandler");
+
+    for (const source of DTS_REALM_AND_ROUTING_SOURCE_FILES) {
+      await expect(
+        page.locator(`#perc-config-source option[value="${source}"]`),
+      ).toHaveCount(1);
+    }
+    for (const category of ["Auth", "Server", "Import"]) {
+      await expect(
+        page.locator(`#perc-config-category option[value="${category}"]`),
+      ).toHaveCount(1);
+    }
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9399-config-dts-realm-system-routing.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live DTS realm, Tomcat users, and system/config routing files are discovered read-only (#9399)", async ({ page }) => {
+    await loginAsAdmin(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+
+    const summary = await page.evaluate(async ({ baseUrl, sources }) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const bySource = {};
+      for (const sourceFile of sources) {
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers },
+        );
+        if (!response.ok) {
+          throw new Error(
+            `configcatalog fetch failed for ${sourceFile}: HTTP ${response.status}`,
+          );
+        }
+        const body = JSON.parse(await response.text());
+        const entries = Array.isArray(body)
+          ? body
+          : body.ConfigurationCatalogEntry || body.entries;
+        if (!Array.isArray(entries)) {
+          throw new Error(`configcatalog response for ${sourceFile} is not an entry list`);
+        }
+        bySource[sourceFile] = entries;
+      }
+      return bySource;
+    }, { baseUrl: BASE_URL, sources: DTS_REALM_AND_ROUTING_SOURCE_FILES });
+
+    const all = Object.values(summary).flat();
+    test.skip(all.length === 0, "no DTS realm or system/config routing files discovered on this cell layout");
+    for (const [sourceFile, entries] of Object.entries(summary)) {
+      for (const entry of entries) {
+        expect(entry.readOnly).toBe(true);
+        expect(entry.visibility).toBe("ADMIN");
+        expect(entry.sourceFile).toBe(sourceFile);
+        if (entry.key && entry.key.endsWith(".password")) {
+          expect(entry.secret).toBe(true);
+          expect(entry.currentValue).toBe("********");
+        }
+      }
+    }
+    const mimeSummary = (summary["mimemap.properties"] || []).find(
+      (e) => e.key === "mimeMap.entryCount",
+    );
+    if (mimeSummary) {
+      expect(mimeSummary.category).toBe("Server");
+    }
+    const requestHandler = (summary["RequestHandlers.xml"] || []).find(
+      (e) => e.key === "requestHandlers.agenthandler.className",
+    );
+    if (requestHandler) {
+      expect(requestHandler.category).toBe("Server");
+      expect(requestHandler.currentValue).toContain("AgentRequestHandler");
+    }
+    const packageDep = (summary["sys_PackageConfiguration.xml"] || []).find(
+      (e) => e.key === "packageConfiguration.dependency.AclDef.handlerClass",
+    );
+    if (packageDep) {
+      expect(packageDep.category).toBe("Import");
+    }
+    const realmPassword = (summary["dts-realm.properties"] || []).find(
+      (e) => e.key === "dtsRealm.user.ps_manager.password",
+    );
+    if (realmPassword) {
+      expect(realmPassword.secret).toBe(true);
+      expect(realmPassword.currentValue).toBe("********");
+    }
   });
 
   test("non-Admin never mounts the configuration tab", async ({ page }) => {
