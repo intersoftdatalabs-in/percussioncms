@@ -413,6 +413,7 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 | IdP Entity ID, IdP SSO URL, IdP SLO URL, IdP Signing Certificate, Additional IdP Signing Certificates | SAML | Entity ID and SSO URL are required, as is at least one trusted IdP signing certificate: the primary certificate, or an entry under **Additional IdP Signing Certificates** for rollover. The SP signing certificate and private key must be supplied together; the private key is likewise write-only and encrypted at rest. |
 | SP Encryption Certificate, SP Encryption Private Key | SAML | Optional pair, supplied together (an RSA key pair whose private key matches the certificate). The certificate is published in the SP metadata as an `encryption` KeyDescriptor so the IdP can encrypt assertions to it; the private key is write-only, encrypted at rest, never returned, and blank-on-edit keeps the stored key. To remove the pair, tick **Clear the SP encryption keypair on save** — clearing the fields alone is rejected as a half-pair rather than silently dropping the stored key. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
 | NameID Format, Force authentication (ForceAuthn), Required AuthnContext ClassRef | SAML | Optional SAML 2.0 protocol choices, all blank/off by default so existing providers keep their current behavior. **NameID Format** chooses the standard nameid-format URN requested in the AuthnRequest and advertised in the SP metadata (blank = `unspecified`). **Force authentication** adds `ForceAuthn="true"` to the AuthnRequest so the IdP re-authenticates the user even with an existing IdP session. **Required AuthnContext ClassRef** sends a `RequestedAuthnContext` (exact match) and rejects assertions whose authentication context does not match it. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
+| Stable Attribute (`stableAttribute`) | SAML | Optional SAML attribute name carrying a stable authenticated account identifier (for example `uid` or `employeeNumber`), resolved before NameID and account-link mapping. The assertion must carry exactly one usable value (missing or ambiguous values fail sign-in with no session); the value selects the linked CMS account, names a first-time JIT account, or matches an existing CMS user, and links are recorded under it. Ephemeral per-login NameIDs therefore never become CMS user names or link keys. Email attributes (`email`, `mail`, and the standard OID/WS-Federation email URIs) are rejected on save and at sign-in because email attributes never select a CMS user. Blank/absent on a new provider keeps the historical NameID mapping; on update, omit the field to keep the stored value (existing Admin saves do not send it yet) or send it blank to clear it. Configure through the provider API (`PUT /services/sso/idp-configs/{providerId}`); the Admin form field is added with the transient NameID option. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
 | Secondary SP Signing Certificate / Private Key, Secondary SP Encryption Certificate / Private Key | SAML | Optional staged keypairs for SP key rollover, each supplied together like its primary counterpart. The secondary **certificates** are public and are published in the SP metadata as additional signing/encryption `KeyDescriptor` entries (in addition to the primary certificates), so the IdP can trust — and, for encryption, encrypt to — the new keys before rollover. The secondary **private keys** are write-only, encrypted at rest, never returned, and blank-on-edit keeps the stored key; tick **Clear the secondary SP signing/encryption keypair on save** to remove a staged pair deliberately. During rollover the IdP may encrypt assertions to either published encryption certificate and the server decrypts with either private key. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
 | Claim Role Mappings | both | External claim/attribute → CMS role rules (for example IdP `groups` value `cms-editors` → CMS role `Editor`). An empty external value matches any value for that claim. |
 | Username Claim, Email Claim, Groups Claim | OIDC | Optional claim-name overrides for IdPs that do not assert the standard claim names (for example `upn`, `mail`, or `memberOf`). All three are optional: leaving a field blank keeps the historical defaults — user name from `preferred_username`, email from `email`, groups from `groups`. A configured username claim is tried first and sign-in then falls through to the default chain; the email claim is used only when `email_verified` is boolean `true`, exactly as with the default `email` claim. The groups claim names the claim whose values the dry-run preview reports; role granting always stays claim-role-mapping driven. |
@@ -696,15 +697,27 @@ such as `=` padding or `/`): sign-in carries the bounded opaque subject through 
 linking and validates the resulting CMS user name separately, so a linked opaque subject
 signs in as its linked CMS account (link it first from **Profile → Security → Linked identity
 providers**), while an unlinked opaque subject is rejected at sign-in and is never
-just-in-time provisioned as a CMS account under the opaque value. `transient` is rejected
-on save: transient identifiers are ephemeral per
-login, but sign-in uses the NameID itself as the CMS username/account-link key, so an IdP
-honoring `transient` would break returning users (sign-in denied with just-in-time
-provisioning off, or a freshly provisioned account per login with it on) until account
-selection can use a stable authenticated attribute independent of the NameID. The other
+just-in-time provisioned as a CMS account under the opaque value. `transient` remains rejected
+on save: transient identifiers are ephemeral per login, and although account selection can now
+use a configured **Stable Attribute** independent of the NameID (see below), the transient
+format option is not yet re-enabled for save or the Admin form. The other
 standard formats (`encrypted`, `kerberos`, `X509SubjectName`,
 `WindowsDomainQualifiedName`) are likewise rejected on save until subject handling for
 them exists.
+**Stable-attribute account selection.** A SAML provider may configure a **Stable Attribute**
+(`stableAttribute`) naming a stable authenticated attribute asserted by the IdP (for example
+`uid`, `employeeNumber`, or `sAMAccountName`). Set it through the provider
+API (`PUT /services/sso/idp-configs/{providerId}`); the Admin form field is added together with
+the transient NameID option. When configured, the attribute value is resolved before any
+NameID or account-link mapping: the assertion must carry exactly one usable value, and a
+missing, blank, or ambiguous value fails sign-in closed with no CMS session. The value is used
+as the account-link subject (links are looked up and recorded under it), as the candidate CMS
+user name, and as the first-time JIT account name, so an ephemeral or opaque NameID never
+becomes a CMS user name or link key; the asserted NameID remains only the Single Logout
+subject. Email attributes (`email`, `mail`, and the standard OID/WS-Federation email URIs) can
+never be configured as the stable attribute — the save is rejected, and a legacy registry entry
+naming one is refused at sign-in — because email attributes never select a CMS user. Blank
+preserves the historical NameID-based mapping.
 **Force authentication**
 emits `ForceAuthn="true"` on the AuthnRequest, requiring the IdP to re-authenticate the user
 even when an IdP session exists (blank/off emits nothing). **Required AuthnContext ClassRef**
@@ -768,7 +781,10 @@ fixed error message and **no** CMS session is issued:
   carries that exact `AuthnContextClassRef` (see above).
 - The RelayState/AuthnRequest is single-use and the Assertion ID has not been replayed.
 
-Identity mapping uses the SAML `NameID` as the CMS user name. Attributes named `email`/`mail` and
+Identity mapping uses the configured **Stable Attribute** value when one is set, otherwise the
+SAML `NameID`, as the CMS user name and account-link selector (see
+[Stable-attribute account selection](#saml-20-service-provider-sign-in); email attributes never
+select a user). Attributes named `email`/`mail` and
 `displayName`/`name`/`cn` (including standard OID and WS-Federation URIs) populate the account's
 email and display-name attributes when a new account is provisioned. Role mapping uses the
 provider's **Claim Role Mappings**: the attribute name in `sourceClaim` (for example `groups`,
@@ -803,7 +819,8 @@ policy), local sign-in is unchanged. If SSO configuration is unreadable, sign-in
 to hybrid behavior so administrators are never locked out by an IdP misconfiguration.
 
 **Account linking.** Users can explicitly link an external identity
-(`provider + subject` — the OIDC `sub` or SAML NameID) to their existing CMS account from
+(`provider + subject` — the OIDC `sub`, or for SAML the configured **Stable Attribute** value
+when set and otherwise the SAML NameID) to their existing CMS account from
 **Profile → Security → Linked identity providers**. Linking starts an IdP handshake from
 the signed-in profile session: the server links the validated subject to that CMS account
 and returns to the profile; no new session is issued for a claim-mapped account. A subject

@@ -178,6 +178,32 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           SsoIdpConfig.NAMEID_FORMAT_PERSISTENT,
           SsoIdpConfig.NAMEID_FORMAT_EMAIL);
 
+  /**
+   * SAML attribute names commonly carrying the user's email address (#9422). Email attributes
+   * never select a CMS user: configuring one as {@code stableAttribute} is rejected on save,
+   * and the login path refuses it as defense in depth for legacy/hand-edited registry entries.
+   */
+  static final String[] EMAIL_ATTRIBUTES = {
+    "email",
+    "mail",
+    "urn:oid:0.9.2342.19200300.100.1.3",
+    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress"
+  };
+
+  /** Whether the attribute name is one of the email attributes (case-insensitive, #9422). */
+  static boolean isEmailAttributeName(String attributeName) {
+    if (attributeName == null) {
+      return false;
+    }
+    String trimmed = attributeName.trim();
+    for (String emailAttribute : EMAIL_ATTRIBUTES) {
+      if (emailAttribute.equalsIgnoreCase(trimmed)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
   private final Supplier<Path> registryFile;
@@ -508,7 +534,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
 
     boolean oidc = body.getType() == SsoProviderType.OIDC;
     EffectiveSecrets secrets = resolveEffectiveSecrets(body, oidc, existing);
-    StoredIdp candidate = buildCandidate(key, body, oidc, secrets);
+    StoredIdp candidate = buildCandidate(key, body, oidc, existing, secrets);
 
     validateForSave(candidate);
 
@@ -677,11 +703,15 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    * order the previous inline constructor arguments were evaluated.
    */
   private StoredIdp buildCandidate(
-      String key, SsoIdpConfig body, boolean oidc, EffectiveSecrets secrets) {
+      String key,
+      SsoIdpConfig body,
+      boolean oidc,
+      StoredIdp existing,
+      EffectiveSecrets secrets) {
     if (oidc) {
       return oidcCandidate(key, body, secrets);
     }
-    return samlCandidate(key, body, secrets);
+    return samlCandidate(key, body, existing, secrets);
   }
 
   private StoredIdp oidcCandidate(String key, SsoIdpConfig body, EffectiveSecrets secrets) {
@@ -725,7 +755,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         cleanAcrValues(body.getAcrValues(), "acrValues"),
         cleanMaxAge(body.getMaxAge()),
         cleanAcrValues(body.getRequiredAcrValues(), "requiredAcrValues"),
-        // SAML protocol options and staged pairs (#9317) are SAML-only; OIDC drops them.
+        // SAML account selection, protocol options, and staged pairs (#9422/#9317) are
+        // SAML-only; OIDC drops them.
+        null,
         null,
         false,
         null,
@@ -735,7 +767,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         null);
   }
 
-  private StoredIdp samlCandidate(String key, SsoIdpConfig body, EffectiveSecrets secrets) {
+  private StoredIdp samlCandidate(
+      String key, SsoIdpConfig body, StoredIdp existing, EffectiveSecrets secrets) {
     // A binding without its endpoint URL is treated as absent (#9219 round 3): clearing the
     // optional SLO URL in the admin UI (or an API client sending only a stale binding) must
     // remove the endpoint, not be rejected. The binding value is still validated first, so an
@@ -813,6 +846,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         List.of(),
         null,
         List.of(),
+        // #9422: omitted (null) keeps the stored stable attribute so existing Admin UI saves,
+        // which do not send the field yet, cannot silently clear it; an explicit blank clears.
+        body.getStableAttribute() == null
+            ? (existing == null ? null : existing.stableAttribute())
+            : cleanStableAttribute(body.getStableAttribute()),
         cleanNameIdFormat(body.getNameIdFormat()),
         Boolean.TRUE.equals(body.getForceAuthn()),
         cleanAuthnContextClassRef(body.getAuthnContextClassRef()),
@@ -1810,6 +1848,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             existing.acrValues(),
             existing.maxAge(),
             existing.requiredAcrValues(),
+            existing.stableAttribute(),
             existing.nameIdFormat(),
             existing.forceAuthn(),
             existing.authnContextClassRef(),
@@ -1941,6 +1980,15 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     // registry — cannot complete sign-in, so testConfig flags it instead of reporting the
     // provider complete. Save rejects such values earlier in cleanNameIdFormat; this covers
     // already-stored entries.
+    // A stored stable account-selection attribute that names an email attribute (#9422) is
+    // never usable: email attributes never select a CMS user. Save rejects it earlier in
+    // cleanStableAttribute; this covers legacy/hand-edited registry entries.
+    String stableAttribute = StringUtils.trimToNull(stored.stableAttribute());
+    if (stableAttribute != null && isEmailAttributeName(stableAttribute)) {
+      problems.add(
+          "SAML stableAttribute must not be an email attribute: email attributes never select"
+              + " a CMS user");
+    }
     if (StringUtils.isNotBlank(stored.nameIdFormat())
         && !NAMEID_FORMATS.contains(stored.nameIdFormat().trim())) {
       if (SsoIdpConfig.NAMEID_FORMAT_TRANSIENT.equals(stored.nameIdFormat().trim())) {
@@ -2197,6 +2245,25 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       return SsoIdpConfig.SAML_BINDING_REDIRECT;
     }
     return null;
+  }
+
+  /**
+   * Normalizes the SAML stable account-selection attribute on save (#9422): blank means
+   * {@code null} (historical NameID mapping); otherwise the trimmed attribute name must be a
+   * single token (no whitespace/control characters) of bounded length and must not name an
+   * email attribute — email attributes never select a CMS user.
+   */
+  private static String cleanStableAttribute(String value) {
+    String cleaned = cleanClaimName(value, "stableAttribute");
+    if (cleaned == null) {
+      return null;
+    }
+    if (isEmailAttributeName(cleaned)) {
+      throw new IllegalArgumentException(
+          "stableAttribute must not be an email attribute: email attributes never select a"
+              + " CMS user");
+    }
+    return cleaned;
   }
 
   /**
@@ -2539,6 +2606,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         StringUtils.isNotBlank(stored.encryptedEncryptionPrivateKey()));
     out.setClearEncryptionKeypair(null);
     out.setClaimRoleMappings(new ArrayList<>(stored.claimRoleMappings()));
+    out.setStableAttribute(stored.stableAttribute());
     out.setNameIdFormat(stored.nameIdFormat());
     out.setForceAuthn(stored.forceAuthn());
     out.setAuthnContextClassRef(stored.authnContextClassRef());
@@ -2728,8 +2796,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         type == SsoProviderType.OIDC ? stringListOrEmpty(node, "acrValues") : List.of(),
         type == SsoProviderType.OIDC ? intOrNull(node, "maxAge") : null,
         type == SsoProviderType.OIDC ? stringListOrEmpty(node, "requiredAcrValues") : List.of(),
-        // SAML protocol options and staged pairs (#9317): absent on legacy entries reads as
-        // the historical defaults (unspecified format, no ForceAuthn, no required context).
+        // SAML account selection, protocol options, and staged pairs (#9422/#9317): absent on
+        // legacy entries reads as the historical defaults (NameID mapping, unspecified format,
+        // no ForceAuthn, no required context).
+        textOrNull(node, "stableAttribute"),
         textOrNull(node, "nameIdFormat"),
         booleanOrFalse(node, "forceAuthn"),
         textOrNull(node, "authnContextClassRef"),
@@ -2864,6 +2934,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         putText(node, "encryptedSigningPrivateKey", s.encryptedSigningPrivateKey());
         putText(node, "encryptionCertificate", s.encryptionCertificate());
         putText(node, "encryptedEncryptionPrivateKey", s.encryptedEncryptionPrivateKey());
+        putText(node, "stableAttribute", s.stableAttribute());
         putText(node, "nameIdFormat", s.nameIdFormat());
         if (s.forceAuthn()) {
           node.put("forceAuthn", true);
@@ -3033,6 +3104,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       List<String> acrValues,
       Integer maxAge,
       List<String> requiredAcrValues,
+      String stableAttribute,
       String nameIdFormat,
       boolean forceAuthn,
       String authnContextClassRef,
@@ -3050,7 +3122,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         String encryptedSigningPrivateKey, String encryptionCertificate,
         String encryptedEncryptionPrivateKey, List<ClaimRoleMapping> claimRoleMappings,
         String prompt, List<String> acrValues, Integer maxAge, List<String> requiredAcrValues,
-        String nameIdFormat, boolean forceAuthn, String authnContextClassRef,
+        String stableAttribute, String nameIdFormat, boolean forceAuthn,
+        String authnContextClassRef,
         String secondarySigningCertificate, String encryptedSecondarySigningPrivateKey,
         String secondaryEncryptionCertificate, String encryptedSecondaryEncryptionPrivateKey) {
       this.displayName = displayName;
@@ -3093,6 +3166,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       this.maxAge = maxAge;
       this.requiredAcrValues =
           requiredAcrValues != null ? List.copyOf(requiredAcrValues) : List.of();
+      this.stableAttribute = stableAttribute;
       this.nameIdFormat = nameIdFormat;
       this.forceAuthn = forceAuthn;
       this.authnContextClassRef = authnContextClassRef;
@@ -3170,6 +3244,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           acrValues,
           maxAge,
           requiredAcrValues,
+          stableAttribute,
           nameIdFormat,
           forceAuthn,
           authnContextClassRef,
@@ -3225,6 +3300,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           acrValues,
           maxAge,
           requiredAcrValues,
+          stableAttribute,
           nameIdFormat,
           forceAuthn,
           authnContextClassRef,

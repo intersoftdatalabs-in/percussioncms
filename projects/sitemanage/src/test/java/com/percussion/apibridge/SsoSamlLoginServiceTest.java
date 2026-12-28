@@ -155,6 +155,13 @@ class SsoSamlLoginServiceTest {
     adaptor.saveConfig(PROVIDER, body);
   }
 
+  private void configureStable(
+      boolean jit, List<ClaimRoleMapping> mappings, String stableAttribute) {
+    SsoIdpConfig body = samlBody(jit, mappings);
+    body.setStableAttribute(stableAttribute);
+    adaptor.saveConfig(PROVIDER, body);
+  }
+
   private static PSSsoSamlLoginState pending(long createdAt) {
     return new PSSsoSamlLoginState(
         PROVIDER, REQUEST_ID, RELAY_STATE, "/cm/app/", "en-us", createdAt);
@@ -1354,6 +1361,149 @@ class SsoSamlLoginServiceTest {
     assertEquals("alice", result.userName());
     assertEquals("alice", result.subject());
     assertEquals("alice", links.resolveLinkedUserName(PROVIDER, "alice").orElseThrow());
+  }
+
+  // ------------------------------------------------ stable-attribute account selection (#9422)
+
+  @Test
+  void stableAttributeLinkedMatchSelectsLinkedUserIndependentOfNameId() throws Exception {
+    // #9422: with a configured stable attribute, the account link is resolved under the
+    // stable attribute value — never under the NameID. A link on the NameID must not select a
+    // different account, and the NameID may be ephemeral/opaque.
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    links.link(PROVIDER, "SAML", "alice-uid", "alice");
+    links.link(PROVIDER, "SAML", "alice-ephemeral", "mallory");
+    configureStable(false, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")), "uid");
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Viewer")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "alice-ephemeral";
+    spec.nameIdFormat = SsoIdpConfig.NAMEID_FORMAT_TRANSIENT;
+    spec.attributes.put("uid", List.of("alice-uid"));
+
+    PSSsoSamlLoginResult result = complete(sign(spec));
+
+    assertEquals("alice", result.userName());
+    assertEquals(List.of("Viewer", "Editor"), result.roles());
+    assertEquals("alice-ephemeral", result.subject(), "asserted NameID stays the SLO subject");
+    assertEquals("alice", links.resolveLinkedUserName(PROVIDER, "alice-uid").orElseThrow());
+    assertTrue(directory.rolesForUser("mallory").isEmpty());
+    assertTrue(directory.rolesForUser("alice-ephemeral").isEmpty());
+  }
+
+  @Test
+  void stableAttributeMissingIsRejectedEvenWhenNameIdLooksValid() throws Exception {
+    // #9422: the configured stable attribute must be asserted; a valid-looking NameID or an
+    // email attribute never substitutes for it.
+    configureStable(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")), "uid");
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "alice";
+    spec.attributes.remove("uid");
+
+    assertEquals(ErrorCode.INVALID_NAME_ID, rejection(sign(spec)));
+    assertEquals(0, directory.setRolesCalls);
+    assertTrue(directory.rolesForUser("alice").isEmpty());
+  }
+
+  @Test
+  void stableAttributeMultipleDistinctValuesAreRejected() throws Exception {
+    // #9422: ambiguous assertions fail closed instead of picking a value.
+    configureStable(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")), "uid");
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "alice";
+    spec.attributes.put("uid", List.of("alice", "bob"));
+
+    assertEquals(ErrorCode.INVALID_NAME_ID, rejection(sign(spec)));
+    assertEquals(0, directory.setRolesCalls);
+    assertTrue(directory.rolesForUser("alice").isEmpty());
+    assertTrue(directory.rolesForUser("bob").isEmpty());
+  }
+
+  @Test
+  void stableAttributeNameMatchingIsExact() throws Exception {
+    // #9422: SAML attribute names are case-sensitive; UID must not satisfy a configured uid.
+    configureStable(false, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")), "uid");
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Viewer")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "alice";
+    spec.attributes.remove("uid");
+    spec.attributes.put("UID", List.of("alice"));
+
+    assertEquals(ErrorCode.INVALID_NAME_ID, rejection(sign(spec)));
+    assertEquals(0, directory.setRolesCalls);
+  }
+
+  @Test
+  void ephemeralNameIdNeverBecomesJitUserNameWithStableAttribute() throws Exception {
+    // #9422: with a stable attribute configured, JIT names the new account from the stable
+    // attribute value and auto-links that value — an ephemeral transient NameID is never
+    // provisioned or recorded as a link subject.
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    configureStable(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")), "uid");
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "_ephemeral-login-id";
+    spec.nameIdFormat = SsoIdpConfig.NAMEID_FORMAT_TRANSIENT;
+    spec.attributes.put("uid", List.of("newuser"));
+    spec.attributes.put("email", List.of("newuser@example.com"));
+
+    PSSsoSamlLoginResult result = complete(sign(spec));
+
+    assertEquals("newuser", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals("_ephemeral-login-id", result.subject());
+    assertEquals(SsoIdpConfig.NAMEID_FORMAT_TRANSIENT, result.nameIdFormat());
+    assertEquals(List.of("Editor"), directory.rolesForUser("newuser"));
+    assertTrue(directory.rolesForUser("_ephemeral-login-id").isEmpty());
+    assertTrue(directory.emails.containsKey("newuser"));
+    assertFalse(directory.emails.containsKey("_ephemeral-login-id"));
+    assertEquals("newuser", links.resolveLinkedUserName(PROVIDER, "newuser").orElseThrow());
+    assertTrue(links.resolveLinkedUserName(PROVIDER, "_ephemeral-login-id").isEmpty());
+  }
+
+  @Test
+  void stableAttributeLinkHandshakeLinksStableValueNotNameId() throws Exception {
+    // #9422: a profile linking handshake records the stable attribute value as the link
+    // subject so subsequent logins resolve the linked CMS user independent of the NameID.
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    configureStable(false, List.of(new ClaimRoleMapping("groups", null, "Editor")), "uid");
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Viewer")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "ephemeral-link-id";
+    spec.attributes.put("uid", List.of("alice-uid"));
+    PSSsoSamlLoginState linkingPending =
+        new PSSsoSamlLoginState(
+            PROVIDER, REQUEST_ID, RELAY_STATE, "/cm/app/", "en-us", NOW.toEpochMilli(), "alice");
+
+    PSSsoSamlLoginResult result =
+        service.completeLogin(PROVIDER, sign(spec).base64, linkingPending, BASE_URL);
+
+    assertEquals("alice", result.userName());
+    assertEquals(List.of("Viewer", "Editor"), result.roles());
+    assertEquals("alice", links.resolveLinkedUserName(PROVIDER, "alice-uid").orElseThrow());
+    assertTrue(links.resolveLinkedUserName(PROVIDER, "ephemeral-link-id").isEmpty());
+  }
+
+  @Test
+  void storedEmailStableAttributeIsRefusedAtLogin() throws Exception {
+    // #9422: defense in depth for a legacy/hand-edited registry entry naming an email
+    // attribute — the login path fails closed instead of letting email select a user.
+    configureStable(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")), "uid");
+    String registry = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    Files.writeString(
+        registryFile.get(),
+        registry.replace("\"stableAttribute\":\"uid\"", "\"stableAttribute\":\"email\""),
+        StandardCharsets.UTF_8);
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "alice";
+
+    assertEquals(ErrorCode.CONFIG_ERROR, rejection(sign(spec)));
+    assertEquals(0, directory.setRolesCalls);
+    assertTrue(directory.rolesForUser("alice").isEmpty());
   }
 
   @Test

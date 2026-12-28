@@ -2650,6 +2650,118 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void stableAttributeRoundTripsForSamlOnlyAndDefaultsBlank() throws Exception {
+    // #9422: the configured stable account-selection attribute persists for SAML providers
+    // and defaults to blank (historical NameID mapping). OIDC saves drop it as SAML-only.
+    SsoIdpConfig saml = samlBody();
+    saml.setStableAttribute("  uid  ");
+    SsoIdpConfig stored = adaptor.saveConfig("adfs", saml);
+    assertEquals("uid", stored.getStableAttribute());
+    assertEquals("uid", stored.effectiveStableAttribute());
+
+    SsoIdpConfigAdaptor reloaded =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER);
+    assertEquals("uid", reloaded.getConfig("adfs").getStableAttribute());
+    assertEquals("uid", reloaded.getConfig("adfs").effectiveStableAttribute());
+
+    // Omitted on update keeps the stored value so existing Admin UI saves (which do not send
+    // the field yet) cannot silently clear it; an explicit blank clears it.
+    assertEquals("uid", adaptor.saveConfig("adfs", samlBody()).getStableAttribute());
+    SsoIdpConfig clear = samlBody();
+    clear.setStableAttribute("");
+    assertNull(adaptor.saveConfig("adfs", clear).getStableAttribute());
+    assertNull(adaptor.getConfig("adfs").getStableAttribute());
+
+    SsoIdpConfig plain = adaptor.saveConfig("plain", samlBody());
+    assertNull(plain.getStableAttribute());
+    assertNull(plain.effectiveStableAttribute());
+
+    SsoIdpConfig oidc = oidcBody();
+    oidc.setStableAttribute("uid");
+    SsoIdpConfig savedOidc = adaptor.saveConfig("okta", oidc);
+    assertNull(savedOidc.getStableAttribute(), "stableAttribute is SAML-only");
+    assertNull(
+        SsoIdpConfigAdaptor.parseRegistryText(
+                Files.readString(registryFile.get(), StandardCharsets.UTF_8))
+            .get("okta")
+            .stableAttribute());
+  }
+
+  @Test
+  void stableAttributeRejectsEmailAttributesAndInvalidNames() {
+    // #9422: email attributes never select a CMS user, so none of the standard email
+    // attribute names (case-insensitive) can be configured as the stable attribute.
+    String[] emailAttributes = {
+      "email",
+      "mail",
+      "EMAIL",
+      "urn:oid:0.9.2342.19200300.100.1.3",
+      "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress"
+    };
+    for (String email : emailAttributes) {
+      SsoIdpConfig body = samlBody();
+      body.setStableAttribute(email);
+      IllegalArgumentException ex =
+          assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("bad", body), email);
+      assertTrue(ex.getMessage().contains("stableAttribute"), email + " -> " + ex.getMessage());
+      assertTrue(ex.getMessage().contains("email attribute"), email + " -> " + ex.getMessage());
+    }
+    assertNull(adaptor.getConfig("bad"), "rejected saves must not persist");
+
+    SsoIdpConfig spaced = samlBody();
+    spaced.setStableAttribute("u id");
+    IllegalArgumentException spacedEx =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("bad", spaced));
+    assertTrue(spacedEx.getMessage().contains("stableAttribute"), spacedEx.getMessage());
+
+    SsoIdpConfig overlong = samlBody();
+    overlong.setStableAttribute("a".repeat(257));
+    IllegalArgumentException longEx =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("bad", overlong));
+    assertTrue(longEx.getMessage().contains("stableAttribute"), longEx.getMessage());
+    assertNull(adaptor.getConfig("bad"), "rejected saves must not persist");
+  }
+
+  @Test
+  void testConfigFlagsStoredEmailStableAttribute() throws Exception {
+    // #9422: a legacy/hand-edited registry entry naming an email attribute as the stable
+    // selector must be flagged by testConfig instead of reported complete.
+    Files.createDirectories(registryFile.get().getParent());
+    Files.writeString(
+        registryFile.get(),
+        "{\"providers\":{\"legacy-email-stable\":{\"type\":\"SAML\",\"enabled\":true,"
+            + "\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\","
+            + "\"idpCertificate\":\"MIICertIdp\","
+            + "\"stableAttribute\":\"email\"}}}",
+        StandardCharsets.UTF_8);
+
+    SsoIdpConfigTestResult result = adaptor.testConfig("legacy-email-stable");
+    assertEquals(Boolean.FALSE, result.getValid());
+    assertTrue(
+        result.getMessages().stream()
+            .anyMatch(m -> m.contains("stableAttribute") && m.contains("email attribute")),
+        String.valueOf(result.getMessages()));
+  }
+
+  @Test
+  void metadataImportPreservesStableAttribute() throws Exception {
+    // #9422: SAML metadata import rewrites metadata-derived fields only; the configured
+    // stable account-selection attribute must survive the import untouched.
+    SsoIdpConfig saml = samlBody();
+    saml.setStableAttribute("employeeNumber");
+    adaptor.saveConfig("adfs", saml);
+    var key = SsoSamlTestSupport.newKeyMaterial();
+
+    SsoIdpConfig updated =
+        adaptor.importSamlMetadata(
+            "adfs", metadataXml(key.certificateBase64(), key.certificateBase64()));
+
+    assertEquals("employeeNumber", updated.getStableAttribute());
+    assertEquals("employeeNumber", adaptor.getConfig("adfs").getStableAttribute());
+  }
+
+  @Test
   void metadataImportPreservesRoleSyncMode() throws Exception {
     // #9316: SAML metadata import/refresh rewrites metadata fields only; the stored role
     // sync mode must survive the import untouched.
