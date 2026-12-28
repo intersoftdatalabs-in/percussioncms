@@ -1346,9 +1346,10 @@ public class SitesAdaptor implements ISiteAdaptor {
    * the additional/after-body-open/before-body-close head/body content fields). Omitted body
    * content is left unchanged so a description or base URL PUT does not wipe it. The jQuery
    * override flags and {@code siteProtocol}/{@code defaultDocument}/{@code defaultFileExtention}
-   * apply only when the client actually sent them ({@code *Specified} markers, #9407); an
-   * explicit blank {@code defaultFileExtention} clears it. Markup is stored as text and is not
-   * executed here.
+   * apply on update only when the client actually sent them ({@code *Specified} markers, #9407);
+   * on create an omitted property keeps the DTO default ({@code https} / {@code index.html}),
+   * matching the pre-#9407 create semantics. An explicit blank {@code defaultFileExtention}
+   * clears it. Markup is stored as text and is not executed here.
    */
   static void applyWritableFields(IPSSite target, Site request, boolean create) {
     if (request.getDescription() != null) {
@@ -1359,32 +1360,9 @@ public class SitesAdaptor implements ISiteAdaptor {
     if (request.getBaseUrl() != null) {
       target.setBaseUrl(request.getBaseUrl().trim());
     }
-    if (request.getSiteAdditionalHeadContent() != null) {
-      String head = request.getSiteAdditionalHeadContent().trim();
-      target.setSiteAdditionalHeadContent(head);
-    }
-    if (request.getSiteAfterBodyOpenContent() != null) {
-      target.setSiteAfterBodyOpenContent(request.getSiteAfterBodyOpenContent().trim());
-    }
-    if (request.getSiteBeforeBodyCloseContent() != null) {
-      target.setSiteBeforeBodyCloseContent(request.getSiteBeforeBodyCloseContent().trim());
-    }
-    if (request.isOverrideSystemJQuerySpecified()) {
-      target.setOverrideSystemJQuery(request.isOverrideSystemJQuery());
-    }
-    if (request.isOverrideSystemJQueryUISpecified()) {
-      target.setOverrideSystemJQueryUI(request.isOverrideSystemJQueryUI());
-    }
-    if (request.isSiteProtocolSpecified()) {
-      target.setSiteProtocol(normalizeSiteProtocol(request.getSiteProtocol()));
-    }
-    if (request.isDefaultDocumentSpecified()) {
-      target.setDefaultDocument(normalizeDefaultDocument(request.getDefaultDocument()));
-    }
-    if (request.isDefaultFileExtentionSpecified()) {
-      target.setDefaultFileExtension(
-          normalizeDefaultFileExtention(request.getDefaultFileExtention()));
-    }
+    applyBodyContentFields(target, request);
+    applyJQueryOverrideFields(target, request, create);
+    applyProtocolAndDocumentFields(target, request, create);
     if (request.getFolderRoot() != null) {
       target.setFolderRoot(normalizeFolderRoot(request.getFolderRoot()));
     }
@@ -1396,6 +1374,54 @@ public class SitesAdaptor implements ISiteAdaptor {
     }
     if (request.isPageBasedSiteSpecified()) {
       target.setPageBased(request.isPageBasedSite());
+    }
+  }
+
+  /** Non-null body-content fields replace the stored markup (trimmed); omitted preserves. */
+  private static void applyBodyContentFields(IPSSite target, Site request) {
+    if (request.getSiteAdditionalHeadContent() != null) {
+      target.setSiteAdditionalHeadContent(request.getSiteAdditionalHeadContent().trim());
+    }
+    if (request.getSiteAfterBodyOpenContent() != null) {
+      target.setSiteAfterBodyOpenContent(request.getSiteAfterBodyOpenContent().trim());
+    }
+    if (request.getSiteBeforeBodyCloseContent() != null) {
+      target.setSiteBeforeBodyCloseContent(request.getSiteBeforeBodyCloseContent().trim());
+    }
+  }
+
+  /** jQuery override flags apply when specified; on create the DTO default (false) applies. */
+  private static void applyJQueryOverrideFields(IPSSite target, Site request, boolean create) {
+    if (request.isOverrideSystemJQuerySpecified() || create) {
+      target.setOverrideSystemJQuery(request.isOverrideSystemJQuery());
+    }
+    if (request.isOverrideSystemJQueryUISpecified() || create) {
+      target.setOverrideSystemJQueryUI(request.isOverrideSystemJQueryUI());
+    }
+  }
+
+  /**
+   * Protocol/default-document/extension apply when specified (validated); on create an omitted
+   * property keeps the DTO default ({@code https} / {@code index.html}), matching the pre-#9407
+   * create semantics, while update omission preserves the stored value.
+   */
+  private static void applyProtocolAndDocumentFields(
+      IPSSite target, Site request, boolean create) {
+    if (request.isSiteProtocolSpecified()) {
+      target.setSiteProtocol(normalizeSiteProtocol(request.getSiteProtocol()));
+    } else if (create) {
+      target.setSiteProtocol(request.getSiteProtocol());
+    }
+    if (request.isDefaultDocumentSpecified()) {
+      target.setDefaultDocument(normalizeDefaultDocument(request.getDefaultDocument()));
+    } else if (create) {
+      target.setDefaultDocument(request.getDefaultDocument());
+    }
+    if (request.isDefaultFileExtentionSpecified()) {
+      target.setDefaultFileExtension(
+          normalizeDefaultFileExtention(request.getDefaultFileExtention()));
+    } else if (create) {
+      target.setDefaultFileExtension(request.getDefaultFileExtention());
     }
   }
 

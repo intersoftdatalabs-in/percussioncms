@@ -473,6 +473,21 @@ class SitesAdaptorCreateUpdateDeleteTest {
   }
 
   @Test
+  void create_omittedSettings_applyDtoDefaults() {
+    when(siteManager.findSite("NightlySite")).thenReturn(null);
+    PSSite created = new PSSite();
+    when(siteManager.createSite()).thenReturn(created);
+
+    Site out = adaptor.createSiteFromRequest(body("NightlySite", "Docs", null));
+
+    assertEquals("https", created.getSiteProtocol());
+    assertEquals("index.html", created.getDefaultDocument());
+    assertEquals("https", out.getSiteProtocol());
+    assertEquals("index.html", out.getDefaultDocument());
+    verify(siteManager).saveSite(created);
+  }
+
+  @Test
   void create_injectionFields_persist() {
     when(siteManager.findSite("NightlySite")).thenReturn(null);
     PSSite created = new PSSite();

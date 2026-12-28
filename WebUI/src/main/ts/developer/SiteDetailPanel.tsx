@@ -645,6 +645,7 @@ export function SiteDetailPanel({
               <input
                 data-testid="developer-site-protocol-input"
                 style={{ ...inputStyle, fontFamily: "monospace" }}
+                aria-label={DEV_MSG.SITE_COL_PROTOCOL}
                 value={siteProtocol}
                 disabled={fieldsLocked || saveBusy || deleteBusy}
                 aria-invalid={protocolInvalid || undefined}
@@ -667,6 +668,7 @@ export function SiteDetailPanel({
               <input
                 data-testid="developer-site-default-document-input"
                 style={{ ...inputStyle, fontFamily: "monospace" }}
+                aria-label={DEV_MSG.SITE_COL_DEFAULT_DOC}
                 value={defaultDocument}
                 disabled={fieldsLocked || saveBusy || deleteBusy}
                 aria-invalid={defaultDocInvalid || undefined}
@@ -691,6 +693,7 @@ export function SiteDetailPanel({
               <input
                 data-testid="developer-site-default-file-extension-input"
                 style={{ ...inputStyle, fontFamily: "monospace" }}
+                aria-label={DEV_MSG.SITE_COL_EXT}
                 value={defaultFileExtention}
                 disabled={fieldsLocked || saveBusy || deleteBusy}
                 aria-invalid={defaultExtInvalid || undefined}

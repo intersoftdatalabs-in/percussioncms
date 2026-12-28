@@ -596,6 +596,19 @@ describe("SiteDetailPanel", () => {
       (screen.getByTestId("developer-site-additional-head-input") as HTMLTextAreaElement).value,
     ).toBe("<meta name=\"head\">");
     expect(screen.getByTestId("developer-site-protocol-input")).toBeDisabled();
+    expect(screen.getByTestId("developer-site-protocol-input").getAttribute("aria-label")).toBe(
+      DEV_MSG.SITE_COL_PROTOCOL,
+    );
+    expect(
+      screen
+        .getByTestId("developer-site-default-document-input")
+        .getAttribute("aria-label"),
+    ).toBe(DEV_MSG.SITE_COL_DEFAULT_DOC);
+    expect(
+      screen
+        .getByTestId("developer-site-default-file-extension-input")
+        .getAttribute("aria-label"),
+    ).toBe(DEV_MSG.SITE_COL_EXT);
     expect(screen.getByTestId("developer-site-override-jquery")).toBeDisabled();
     expect(screen.getByTestId("developer-site-after-body-open-input")).toBeDisabled();
 
