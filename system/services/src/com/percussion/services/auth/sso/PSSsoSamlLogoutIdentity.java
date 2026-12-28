@@ -26,5 +26,14 @@ package com.percussion.services.auth.sso;
  * @param providerId configured SAML provider id that authenticated the target sessions
  * @param nameId SAML {@code NameID} from the request, may be {@code null}
  * @param sessionIndex SAML {@code SessionIndex} from the request, may be {@code null}
+ * @param nameIdFormat SAML {@code NameID/@Format} from the request (#9354), may be {@code
+ *     null} when the IdP omitted it
  */
-public record PSSsoSamlLogoutIdentity(String providerId, String nameId, String sessionIndex) {}
+public record PSSsoSamlLogoutIdentity(
+    String providerId, String nameId, String sessionIndex, String nameIdFormat) {
+
+  /** Back-compat constructor for callers predating the request NameID format (#9354). */
+  public PSSsoSamlLogoutIdentity(String providerId, String nameId, String sessionIndex) {
+    this(providerId, nameId, sessionIndex, null);
+  }
+}

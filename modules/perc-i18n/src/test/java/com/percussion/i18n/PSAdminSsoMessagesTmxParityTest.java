@@ -56,7 +56,8 @@ import org.xml.sax.InputSource;
  * claim-override/dry-run-preview keys under #9241, taking the pin to 115 TUs, plus the 4 role-sync-mode
  * keys under #9316, taking the pin to 119 TUs, plus the 9 OIDC discovery auto-import keys under
  * #9273, taking the pin to 128 TUs, plus the 6 OIDC authentication-policy keys under #9318,
- * taking the pin to 134 TUs): every TU
+ * taking the pin to 134 TUs, plus the 14 SAML protocol-option/staged-keypair keys under
+ * #9317, taking the pin to 148 TUs): every TU
  * in scope must ship
  * a non-blank segment for {@code en-us} and for each of the 21 ship-matrix non-en locales (same
  * {@code REQUIRED_NON_EN_LOCALES} contract as the sibling admin/assembly parity guards), with
@@ -90,9 +91,10 @@ public class PSAdminSsoMessagesTmxParityTest {
    * Total {@code perc.ui.admin.sso@*} translation units in {@code CmsUi.tmx} (74 at #9013, +7 at
    * #9191, +9 net-new at #9193, +5 SP encryption keypair keys at #9272, +20 claim-override and
    * dry-run-preview keys at #9241, +4 role-sync-mode keys at #9316, +9 OIDC discovery auto-import
-   * keys at #9273, +6 OIDC authentication-policy keys at #9318; 134 total).
+   * keys at #9273, +6 OIDC authentication-policy keys at #9318, +14 SAML protocol-option/staged-keypair
+   * keys at #9317; 148 total).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 134;
+  private static final int EXPECTED_TOTAL_COUNT = 148;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");
@@ -224,7 +226,40 @@ public class PSAdminSsoMessagesTmxParityTest {
               Map.ofEntries(
                   Map.entry(
                       "es",
-                      "Autoritativo (las funciones asignadas se revocan cuando se eliminan en el IdP)"))));
+                      "Autoritativo (las funciones asignadas se revocan cuando se eliminan en el IdP)"))),
+          // #9317: bn/hi machine drafts transliterated the embedded SP literal and pl/he
+          // rendered the IdP literal in words; pins lock the repaired Latin-token segments
+          // (same repair pattern as #9191/#9272).
+          Map.entry(
+              "Force authentication at the IdP (ForceAuthn)",
+              Map.ofEntries(Map.entry("pl", "Wymuś uwierzytelnienie u IdP (ForceAuthn)"))),
+          Map.entry(
+              "Secondary SP Signing Certificate (rollover)",
+              Map.ofEntries(Map.entry("bn", "সেকেন্ডারি SP সাইনিং সার্টিফিকেট (রোলওভার)"), Map.entry("hi", "माध्यमिक SP हस्ताक्षर प्रमाणपत्र (रोलओवर)"))),
+          Map.entry(
+              "Secondary SP Signing Private Key",
+              Map.ofEntries(Map.entry("bn", "সেকেন্ডারি SP সাইনিং প্রাইভেট কী"), Map.entry("hi", "सेकेंडरी SP निजी कुंजी पर हस्ताक्षर कर रहे हैं"))),
+          Map.entry(
+              "Clear the secondary SP signing keypair on save",
+              Map.ofEntries(Map.entry("hi", "सेव करने पर द्वितीयक SP साइनिंग कीपेयर साफ़ करें"))),
+          Map.entry(
+              "Secondary SP Encryption Certificate (rollover)",
+              Map.ofEntries(Map.entry("bn", "সেকেন্ডারি SP এনক্রিপশন সার্টিফিকেট (রোলওভার)"), Map.entry("hi", "माध्यमिक SP एन्क्रिप्शन प्रमाणपत्र (रोलओवर)"))),
+          Map.entry(
+              "Secondary SP Encryption Private Key",
+              Map.ofEntries(Map.entry("hi", "माध्यमिक SP एन्क्रिप्शन निजी कुंजी"))),
+          Map.entry(
+              "Clear the secondary SP encryption keypair on save",
+              Map.ofEntries(Map.entry("hi", "सेव करने पर सेकेंडरी SP एन्क्रिप्शन कीपेयर साफ़ करें"))),
+          Map.entry(
+              "Secondary SP signing certificate and private key must be supplied together, or clear the secondary signing keypair.",
+              Map.ofEntries(Map.entry("bn", "সেকেন্ডারি SP সাইনিং সার্টিফিকেট এবং প্রাইভেট কী একসাথে সরবরাহ করতে হবে অথবা সেকেন্ডারি সাইনিং কীপেয়ারটি সাফ করতে হবে।"), Map.entry("hi", "सेकेंडरी SP हस्ताक्षर प्रमाणपत्र और निजी कुंजी एक साथ प्रदान की जानी चाहिए, या सेकेंडरी साइनिंग कुंजी जोड़ी को साफ़ करना चाहिए।"))),
+          Map.entry(
+              "Secondary SP encryption certificate and private key must be supplied together, or clear the secondary encryption keypair.",
+              Map.ofEntries(Map.entry("hi", "द्वितीयक SP एन्क्रिप्शन प्रमाणपत्र और निजी कुंजी एक साथ प्रदान की जानी चाहिए, या द्वितीयक एन्क्रिप्शन कुंजीयुग्म को साफ़ करना चाहिए।"))),
+          Map.entry(
+              "Secondary SP certificates are published in SP metadata as additional KeyDescriptors so the IdP can trust the new keys before rollover.",
+              Map.ofEntries(Map.entry("he", "אישורי SP משניים מתפרסמים במטא נתונים של SP כתיאורי מפתח נוספים כך שה-IdP יכול לסמוך על המפתחות החדשים לפני המעבר."), Map.entry("pl", "Dodatkowe certyfikaty SP są publikowane w metadanych SP jako dodatkowe deskryptory kluczy, dzięki czemu IdP może zaufać nowym kluczom przed przeniesieniem."))));
 
   @Test
   public void adminSsoKeys_haveExpectedCount() throws Exception {

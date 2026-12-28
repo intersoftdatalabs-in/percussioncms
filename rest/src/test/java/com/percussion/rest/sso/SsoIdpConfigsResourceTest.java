@@ -18,6 +18,7 @@ package com.percussion.rest.sso;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -241,6 +242,79 @@ public class SsoIdpConfigsResourceTest {
     assertEquals(
         true, readJson.contains("\"encryptionPrivateKeyConfigured\":true"), readJson);
     assertEquals(false, readJson.contains("clearEncryptionKeypair"), readJson);
+  }
+
+  /**
+   * SAML protocol options and staged SP keypair wire contract (#9317): options and secondary
+   * certificates round-trip, staged private keys and clear instructions decode on PUT but
+   * never serialize, and {@code forceAuthn} survives the wire in both directions (regression:
+   * an {@code isForceAuthn()} helper was autodetected by Jackson as a second getter for the
+   * property and silently dropped the value on PUT — found by live Playwright proof).
+   */
+  @Test
+  public void samlProtocolOptionsWireContractRoundTripsAndStagedKeysNeverSerialized()
+      throws Exception {
+    ObjectMapper mapper = new JacksonContextResolver().getContext(SsoIdpConfig.class);
+
+    String putJson =
+        "{\"SsoIdpConfig\":{\"id\":\"adfs\",\"type\":\"SAML\","
+            + "\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\","
+            + "\"idpCertificate\":\"MIICertIdp\","
+            + "\"nameIdFormat\":\"urn:oasis:names:tc:SAML:2.0:nameid-format:persistent\","
+            + "\"forceAuthn\":true,"
+            + "\"authnContextClassRef\":\"urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport\","
+            + "\"secondarySigningCertificate\":\"MIICertSp2\","
+            + "\"secondarySigningPrivateKey\":\"staged-signing-key-value\","
+            + "\"clearSecondarySigningKeypair\":true,"
+            + "\"secondaryEncryptionCertificate\":\"MIICertEnc2\","
+            + "\"secondaryEncryptionPrivateKey\":\"staged-encryption-key-value\","
+            + "\"clearSecondaryEncryptionKeypair\":true}}";
+    SsoIdpConfig decoded = mapper.readValue(putJson, SsoIdpConfig.class);
+    assertEquals(
+        "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent", decoded.getNameIdFormat());
+    assertEquals(true, decoded.getForceAuthn());
+    assertTrue(decoded.effectiveForceAuthn());
+    assertEquals(
+        "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
+        decoded.getAuthnContextClassRef());
+    assertEquals("MIICertSp2", decoded.getSecondarySigningCertificate());
+    assertEquals("staged-signing-key-value", decoded.getSecondarySigningPrivateKey());
+    assertEquals(true, decoded.getClearSecondarySigningKeypair());
+    assertEquals("MIICertEnc2", decoded.getSecondaryEncryptionCertificate());
+    assertEquals("staged-encryption-key-value", decoded.getSecondaryEncryptionPrivateKey());
+    assertEquals(true, decoded.getClearSecondaryEncryptionKeypair());
+
+    SsoIdpConfig readBack = config("adfs");
+    readBack.setType(SsoProviderType.SAML);
+    readBack.setNameIdFormat("urn:oasis:names:tc:SAML:2.0:nameid-format:persistent");
+    readBack.setForceAuthn(true);
+    readBack.setAuthnContextClassRef(
+        "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport");
+    readBack.setSecondarySigningCertificate("MIICertSp2");
+    readBack.setSecondarySigningPrivateKey("staged-signing-key-value");
+    readBack.setSecondarySigningPrivateKeyConfigured(true);
+    readBack.setClearSecondarySigningKeypair(true);
+    readBack.setSecondaryEncryptionCertificate("MIICertEnc2");
+    readBack.setSecondaryEncryptionPrivateKey("staged-encryption-key-value");
+    readBack.setSecondaryEncryptionPrivateKeyConfigured(true);
+    readBack.setClearSecondaryEncryptionKeypair(true);
+    String readJson = mapper.writeValueAsString(readBack);
+    assertEquals(false, readJson.contains("staged-signing-key-value"), readJson);
+    assertEquals(false, readJson.contains("\"secondarySigningPrivateKey\":"), readJson);
+    assertEquals(false, readJson.contains("staged-encryption-key-value"), readJson);
+    assertEquals(false, readJson.contains("\"secondaryEncryptionPrivateKey\":"), readJson);
+    assertEquals(false, readJson.contains("clearSecondarySigningKeypair"), readJson);
+    assertEquals(false, readJson.contains("clearSecondaryEncryptionKeypair"), readJson);
+    assertEquals(true, readJson.contains("\"forceAuthn\":true"), readJson);
+    assertEquals(
+        true,
+        readJson.contains(
+            "\"nameIdFormat\":\"urn:oasis:names:tc:SAML:2.0:nameid-format:persistent\""),
+        readJson);
+    assertEquals(true, readJson.contains("\"secondarySigningCertificate\":\"MIICertSp2\""), readJson);
+    assertEquals(
+        true, readJson.contains("\"secondaryEncryptionCertificate\":\"MIICertEnc2\""), readJson);
   }
 
   @Test

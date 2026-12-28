@@ -107,7 +107,6 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   private static final String NS_XMLDSIG = "http://www.w3.org/2000/09/xmldsig#";
   private static final String BINDING_POST = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST";
   private static final String BINDING_REDIRECT = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect";
-  private static final String NAMEID_UNSPECIFIED = "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified";
   private static final String STATUS_SUCCESS = "urn:oasis:names:tc:SAML:2.0:status:Success";
   private static final String CONFIRMATION_BEARER = "urn:oasis:names:tc:SAML:2.0:cm:bearer";
 
@@ -144,6 +143,16 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   private static final Pattern REQUEST_ID = Pattern.compile("_[A-Za-z0-9_-]{20,64}");
   private static final Pattern RELAY_STATE = Pattern.compile("[A-Za-z0-9_-]{32,64}");
   private static final Pattern USER_NAME = Pattern.compile("[A-Za-z0-9._@+|~-]{1,128}");
+
+  /**
+   * Upper bound for a preserved NameID subject (#9354): persistent NameIDs are opaque
+   * (SAML Core §8.3.7) and commonly contain characters such as {@code =} or {@code /}, so the
+   * raw subject is bounded here and carried through account-link resolution instead of being
+   * forced through the CMS {@link #USER_NAME} pattern; only the effective CMS user name is
+   * validated against that pattern. The bound matches the account-link store's subject limit
+   * ({@code SsoAccountLinkService.MAX_SUBJECT_LENGTH}), so every linkable subject survives.
+   */
+  private static final int MAX_NAME_ID_LENGTH = SsoAccountLinkService.MAX_SUBJECT_LENGTH;
   private static final Pattern EMAIL =
       Pattern.compile("[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}");
   private static final Pattern LOCALE_TAG =
@@ -202,28 +211,19 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     } catch (IllegalArgumentException e) {
       throw new PSSsoSamlException(ErrorCode.CONFIG_ERROR, e.getMessage(), e);
     }
-    String signingCertBase64 = null;
-    if (StringUtils.isNotBlank(cfg.getSigningCertificate())) {
-      try {
-        signingCertBase64 = normalizeCertificateBase64(cfg.getSigningCertificate());
-        parseCertificate(cfg.getSigningCertificate());
-      } catch (CertificateException | IllegalArgumentException e) {
-        throw new PSSsoSamlException(
-            ErrorCode.CONFIG_ERROR, "SP signing certificate is not a valid X.509 certificate", e);
-      }
-    }
-    String encryptionCertBase64 = null;
-    if (StringUtils.isNotBlank(cfg.getEncryptionCertificate())) {
-      try {
-        encryptionCertBase64 = normalizeCertificateBase64(cfg.getEncryptionCertificate());
-        parseCertificate(cfg.getEncryptionCertificate());
-      } catch (CertificateException | IllegalArgumentException e) {
-        throw new PSSsoSamlException(
-            ErrorCode.CONFIG_ERROR,
+    // Primary plus staged secondary certificates (#9317): every configured SP certificate is
+    // published as its own KeyDescriptor so the IdP can trust the staged key during rollover
+    // before it becomes the active primary.
+    List<String> signingCertBase64s =
+        normalizeSpCertificates(
+            cfg.effectiveSigningCertificates(),
+            "SP signing certificate is not a valid X.509 certificate",
+            "staged SP signing certificate is not a valid X.509 certificate");
+    List<String> encryptionCertBase64s =
+        normalizeSpCertificates(
+            cfg.effectiveEncryptionCertificates(),
             "SP encryption certificate is not a valid X.509 certificate",
-            e);
-      }
-    }
+            "staged SP encryption certificate is not a valid X.509 certificate");
     StringBuilder sb = new StringBuilder(1024);
     sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     sb.append("<md:EntityDescriptor xmlns:md=\"")
@@ -238,11 +238,13 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         .append(" protocolSupportEnumeration=\"")
         .append(NS_SAML_PROTOCOL)
         .append("\">\n");
-    if (signingCertBase64 != null) {
+    for (String signingCertBase64 : signingCertBase64s) {
       appendKeyDescriptor(sb, "signing", signingCertBase64);
     }
     // #9272: advertise the SP encryption certificate so the IdP can encrypt assertions to it.
-    if (encryptionCertBase64 != null) {
+    // #9317: a staged secondary encryption certificate is published the same way, so the IdP
+    // may encrypt to either key while rollover is in flight.
+    for (String encryptionCertBase64 : encryptionCertBase64s) {
       appendKeyDescriptor(sb, "encryption", encryptionCertBase64);
     }
     sb.append("    <md:SingleLogoutService Binding=\"")
@@ -256,7 +258,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         .append(escapeXml(endpoints.sloUrl()))
         .append("\"/>\n");
     sb.append("    <md:NameIDFormat>")
-        .append(NAMEID_UNSPECIFIED)
+        .append(escapeXml(cfg.effectiveNameIdFormat()))
         .append("</md:NameIDFormat>\n");
     sb.append("    <md:AssertionConsumerService Binding=\"")
         .append(BINDING_POST)
@@ -266,6 +268,28 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     sb.append("  </md:SPSSODescriptor>\n");
     sb.append("</md:EntityDescriptor>\n");
     return sb.toString();
+  }
+
+  /**
+   * Validates and base64-normalizes configured SP certificates (#9317) for SP metadata. The
+   * first entry is the primary certificate; later entries are staged secondaries, each with
+   * its own config-error message so an operator can tell which pair to fix.
+   */
+  private static List<String> normalizeSpCertificates(
+      List<String> certificates, String primaryError, String secondaryError)
+      throws PSSsoSamlException {
+    List<String> out = new ArrayList<>();
+    for (int i = 0; i < certificates.size(); i++) {
+      String certificate = certificates.get(i);
+      try {
+        out.add(normalizeCertificateBase64(certificate));
+        parseCertificate(certificate);
+      } catch (CertificateException | IllegalArgumentException e) {
+        throw new PSSsoSamlException(
+            ErrorCode.CONFIG_ERROR, i == 0 ? primaryError : secondaryError, e);
+      }
+    }
+    return out;
   }
 
   private static void appendKeyDescriptor(StringBuilder sb, String use, String certBase64) {
@@ -329,7 +353,14 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     String relayState = randomToken(32);
     String issueInstant = clock.instant().toString();
     String authnRequest =
-        buildAuthnRequestXml(requestId, issueInstant, ssoUrl, endpoints);
+        buildAuthnRequestXml(
+            requestId,
+            issueInstant,
+            ssoUrl,
+            endpoints,
+            cfg.effectiveNameIdFormat(),
+            cfg.effectiveForceAuthn(),
+            cfg.effectiveAuthnContextClassRef());
 
     String redirect = null;
     String html = null;
@@ -387,10 +418,31 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         resolveAssertion(doc, response, cfg, idpCerts);
 
     validateIssuer(response, assertion, cfg.getEntityId());
-    String userName = extractNameId(assertion);
+    NameIdExtraction nameIdExtraction = extractNameId(assertion);
+    String userName = nameIdExtraction.nameId();
+    // Explicit account link wins (#8981, #9354): a linked (opaque) NameID resolves to its CMS
+    // user even when the NameID itself is not a CMS user name, and a profile-linking handshake
+    // (pending state carries the already-authenticated CMS user) resolves to that user so the
+    // validated subject can be linked to it. Only the effective CMS user name must match the
+    // USER_NAME pattern; an unlinked opaque subject is rejected cleanly here — before replay
+    // recording and before any JIT provisioning could create an account named by an opaque
+    // identifier. Email attributes never select a user.
+    String linkedUserName = resolveLinkedUserName(cfg, userName);
+    String effectiveUserName =
+        linkedUserName != null
+            ? linkedUserName
+            : StringUtils.isNotBlank(pendingState.linkingUserName())
+                ? pendingState.linkingUserName().trim()
+                : userName;
+    if (!USER_NAME.matcher(effectiveUserName).matches()) {
+      throw new PSSsoSamlException(ErrorCode.INVALID_NAME_ID, "SAML NameID is not usable");
+    }
     long assertionExpiryMs =
         validateSubjectConfirmations(assertion, endpoints, pendingState, now);
     long conditionsExpiryMs = validateConditions(assertion, endpoints, now);
+    // #9317: a configured required AuthnContext must match the assertion before the replay
+    // cache records the assertion id, so a mismatched assertion never burns its id.
+    requireRequiredAuthnContext(cfg, assertion);
     long expiryMs = Math.max(assertionExpiryMs, conditionsExpiryMs);
     long cappedExpiry = Math.min(expiryMs, nowMs + 24L * 60L * 60L * 1000L);
     String assertionId = requireAssertionId(assertion);
@@ -400,11 +452,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
 
     Map<String, List<String>> attributes = extractAttributes(assertion);
     String sessionIndex = extractSessionIndex(assertion);
-    // Explicit account link wins (#8981): a linked NameID resolves to its CMS user even
-    // when the NameID itself is not a CMS user name. Email attributes never select a user.
-    String linkedUserName = resolveLinkedUserName(cfg, userName);
-    String effectiveUserName = linkedUserName != null ? linkedUserName : userName;
-    return mapIdentity(cfg, effectiveUserName, attributes, userName, sessionIndex);
+    return mapIdentity(
+        cfg, effectiveUserName, attributes, userName, sessionIndex, nameIdExtraction.nameIdFormat());
   }
 
   private static void requireMatchingPendingState(
@@ -623,6 +672,41 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     return assertionId;
   }
 
+  /**
+   * Enforces the configured required authentication context (#9317): when {@code
+   * authnContextClassRef} is set, at least one {@code AuthnContextClassRef} value in the
+   * assertion's {@code AuthnStatement} must equal it exactly. Assertions without an
+   * {@code AuthnStatement} (or without a class reference) never satisfy a requirement.
+   */
+  private static void requireRequiredAuthnContext(SsoIdpConfig cfg, Element assertion)
+      throws PSSsoSamlException {
+    String required = cfg.effectiveAuthnContextClassRef();
+    if (required == null) {
+      return;
+    }
+    if (!extractAuthnContextClassRefs(assertion).contains(required)) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_RESPONSE,
+          "SAML assertion AuthnContext does not match the required authentication context");
+    }
+  }
+
+  private static List<String> extractAuthnContextClassRefs(Element assertion) {
+    List<String> out = new ArrayList<>();
+    for (Element statement : childElements(assertion, NS_SAML_ASSERTION, "AuthnStatement")) {
+      for (Element context : childElements(statement, NS_SAML_ASSERTION, "AuthnContext")) {
+        for (Element classRef :
+            childElements(context, NS_SAML_ASSERTION, "AuthnContextClassRef")) {
+          String value = StringUtils.trimToNull(classRef.getTextContent());
+          if (value != null) {
+            out.add(value);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
   private static String extractSessionIndex(Element assertion) {
     List<Element> statements = childElements(assertion, NS_SAML_ASSERTION, "AuthnStatement");
     if (statements.isEmpty()) {
@@ -686,27 +770,56 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       String requestId,
       String issueInstant,
       String ssoUrl,
-      PSSsoSamlSpEndpoints endpoints) {
-    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
-        + "<samlp:AuthnRequest xmlns:samlp=\""
-        + NS_SAML_PROTOCOL
-        + "\" xmlns:saml=\""
-        + NS_SAML_ASSERTION
-        + "\" ID=\""
-        + escapeXml(requestId)
-        + "\" Version=\"2.0\" IssueInstant=\""
-        + escapeXml(issueInstant)
-        + "\" Destination=\""
-        + escapeXml(ssoUrl)
-        + "\" ProtocolBinding=\""
-        + BINDING_POST
-        + "\" AssertionConsumerServiceURL=\""
-        + escapeXml(endpoints.acsUrl())
-        + "\"><saml:Issuer>"
-        + escapeXml(endpoints.entityId())
-        + "</saml:Issuer><samlp:NameIDPolicy Format=\""
-        + NAMEID_UNSPECIFIED
-        + "\" AllowCreate=\"true\"/></samlp:AuthnRequest>";
+      PSSsoSamlSpEndpoints endpoints,
+      String nameIdFormat,
+      boolean forceAuthn,
+      String authnContextClassRef) {
+    // #9317: with the historical defaults (unspecified format, no ForceAuthn, no required
+    // context) the emitted shape is unchanged; configured values only add the ForceAuthn
+    // attribute and the RequestedAuthnContext element.
+    StringBuilder sb = new StringBuilder(512);
+    sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
+    sb.append("<samlp:AuthnRequest xmlns:samlp=\"")
+        .append(NS_SAML_PROTOCOL)
+        .append("\" xmlns:saml=\"")
+        .append(NS_SAML_ASSERTION)
+        .append("\" ID=\"")
+        .append(escapeXml(requestId))
+        .append("\" Version=\"2.0\" IssueInstant=\"")
+        .append(escapeXml(issueInstant))
+        .append("\" Destination=\"")
+        .append(escapeXml(ssoUrl))
+        .append("\" ProtocolBinding=\"")
+        .append(BINDING_POST)
+        .append("\" AssertionConsumerServiceURL=\"")
+        .append(escapeXml(endpoints.acsUrl()))
+        .append("\"");
+    if (forceAuthn) {
+      sb.append(" ForceAuthn=\"true\"");
+    }
+    sb.append("><saml:Issuer>")
+        .append(escapeXml(endpoints.entityId()))
+        .append("</saml:Issuer><samlp:NameIDPolicy Format=\"")
+        .append(escapeXml(nameIdFormat))
+        .append("\"");
+    // SAML 2.0 Errata E14 (§3.4.1.1): AllowCreate MUST NOT be used with the transient
+    // NameID format (a conforming IdP may reject it with InvalidNameIDPolicy), so it is
+    // omitted for transient and emitted as true for every other format. Transient is no
+    // longer accepted on save (#9354 round 3 — ephemeral IDs cannot identify a returning
+    // user); this branch remains protocol-correct defense for legacy/hand-edited stored
+    // entries that still carry the transient format.
+    if (!SsoIdpConfig.NAMEID_FORMAT_TRANSIENT.equals(nameIdFormat)) {
+      sb.append(" AllowCreate=\"true\"");
+    }
+    sb.append("/>");
+    if (authnContextClassRef != null) {
+      sb.append("<samlp:RequestedAuthnContext Comparison=\"exact\">")
+          .append("<saml:AuthnContextClassRef>")
+          .append(escapeXml(authnContextClassRef))
+          .append("</saml:AuthnContextClassRef></samlp:RequestedAuthnContext>");
+    }
+    sb.append("</samlp:AuthnRequest>");
+    return sb.toString();
   }
 
   private static String buildRedirectUrl(
@@ -1018,7 +1131,14 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     }
   }
 
-  private static String extractNameId(Element assertion) throws PSSsoSamlException {
+  /**
+   * Assertion NameID value plus its {@code Format} attribute (#9354): the format is preserved
+   * into the login result/session identity so Single Logout emits the same format the IdP
+   * asserted instead of a hardcoded {@code unspecified}.
+   */
+  private record NameIdExtraction(String nameId, String nameIdFormat) {}
+
+  private static NameIdExtraction extractNameId(Element assertion) throws PSSsoSamlException {
     List<Element> subjects = childElements(assertion, NS_SAML_ASSERTION, "Subject");
     if (subjects.isEmpty()) {
       throw new PSSsoSamlException(ErrorCode.INVALID_NAME_ID, "SAML Subject is missing");
@@ -1028,10 +1148,17 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       throw new PSSsoSamlException(ErrorCode.INVALID_NAME_ID, "SAML NameID is missing");
     }
     String nameId = textOf(nameIds.get(0));
-    if (!USER_NAME.matcher(nameId).matches()) {
+    // Preserve the bounded opaque subject (#9354): persistent NameIDs (§8.3.7) commonly
+    // contain '=' or '/' (e.g. base64 padding) and must survive to account-link resolution
+    // in completeLogin, which validates the effective CMS user name separately. Only a
+    // blank, overlong, or control-character-bearing subject is unusable at this stage.
+    if (StringUtils.isBlank(nameId)
+        || nameId.length() > MAX_NAME_ID_LENGTH
+        || nameId.chars().anyMatch(c -> c < 0x20 || c == 0x7F)) {
       throw new PSSsoSamlException(ErrorCode.INVALID_NAME_ID, "SAML NameID is not usable");
     }
-    return nameId;
+    String nameIdFormat = StringUtils.trimToNull(nameIds.get(0).getAttribute("Format"));
+    return new NameIdExtraction(nameId, nameIdFormat);
   }
 
   private static long validateSubjectConfirmations(
@@ -1192,7 +1319,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       String userName,
       Map<String, List<String>> attributes,
       String subject,
-      String sessionIndex)
+      String sessionIndex,
+      String nameIdFormat)
       throws PSSsoSamlException {
     List<String> allRoles;
     List<String> existingRoles;
@@ -1277,7 +1405,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     // subject itself — resolution never used the email attribute — so this is bookkeeping
     // for a subject-proven sign-in, not an email-collision link.
     maybeAutoLink(cfg, subject, userName);
-    return new PSSsoSamlLoginResult(userName, finalRoles, subject, sessionIndex);
+    return new PSSsoSamlLoginResult(userName, finalRoles, subject, sessionIndex, nameIdFormat);
   }
 
   /**

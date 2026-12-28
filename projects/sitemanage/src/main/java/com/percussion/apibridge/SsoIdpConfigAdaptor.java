@@ -146,6 +146,38 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC,
           SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_POST);
 
+  /**
+   * SAML NameID formats accepted on save (#9317): only the formats the assertion parser can
+   * actually consume <em>and</em> whose values are stable enough to identify a returning user.
+   * Blank means the historical {@code unspecified} default; anything else is a 400. The
+   * remaining standard formats are deliberately excluded until the needed handling exists —
+   * accepting them would save a configuration whose conforming sign-ins are guaranteed to
+   * fail: {@code encrypted} requires {@code EncryptedID} decryption (only
+   * {@code EncryptedAssertion} decryption exists in {@code SsoSamlLoginService}).
+   * {@code persistent} NameIDs are opaque (Core §8.3.7 — commonly {@code =} padding or
+   * {@code /}): the parser preserves the bounded opaque subject through account-link
+   * resolution and validates only the effective CMS user name (#9354 round 4), so a linked
+   * opaque subject signs in as its linked user and an unlinked opaque subject is rejected
+   * cleanly instead of being JIT-provisioned under the opaque value. The remaining
+   * formats ({@code WindowsDomainQualifiedName}, {@code X509SubjectName}, {@code kerberos})
+   * stay excluded until their format-specific subject semantics (canonicalization and
+   * escaping) are defined.
+   * {@code transient} parses, but its identifiers are ephemeral per login (Core §8.3.4) while
+   * sign-in uses the NameID itself as the CMS username/account-link key
+   * ({@code SsoSamlLoginService.completeLogin}), so an honoring IdP would break returning
+   * users ({@code PROVISIONING_DENIED} with JIT disabled, a fresh JIT account per login with
+   * JIT enabled) until account selection can use a stable authenticated attribute independent
+   * of the NameID (#9354 round 3). The {@code SsoIdpConfig.NAMEID_FORMAT_*} constants for those
+   * formats keep their correct standard URNs (encrypted/kerberos/transient are SAML 2.0;
+   * X509/Windows keep their SAML 1.1 URNs with X/W casing, Core §8.3.3/§8.3.4) for when that
+   * handling lands. The admin UI offers exactly this consumable set.
+   */
+  private static final Set<String> NAMEID_FORMATS =
+      Set.of(
+          SsoIdpConfig.NAMEID_FORMAT_UNSPECIFIED,
+          SsoIdpConfig.NAMEID_FORMAT_PERSISTENT,
+          SsoIdpConfig.NAMEID_FORMAT_EMAIL);
+
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
   private final Supplier<Path> registryFile;
@@ -256,6 +288,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           String encryptionKey =
               decryptSecret(
                   stored.encryptedEncryptionPrivateKey(), "encryption private key");
+          String secondarySigningKey =
+              decryptSecret(
+                  stored.encryptedSecondarySigningPrivateKey(),
+                  "secondary signing private key");
+          String secondaryEncryptionKey =
+              decryptSecret(
+                  stored.encryptedSecondaryEncryptionPrivateKey(),
+                  "secondary encryption private key");
           String encryptedClientSecret =
               clientSecret == null ? stored.encryptedClientSecret() : cipher.encrypt(clientSecret);
           String encryptedSigningKey =
@@ -266,16 +306,33 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
               encryptionKey == null
                   ? stored.encryptedEncryptionPrivateKey()
                   : cipher.encrypt(encryptionKey);
+          String encryptedSecondarySigningKey =
+              secondarySigningKey == null
+                  ? stored.encryptedSecondarySigningPrivateKey()
+                  : cipher.encrypt(secondarySigningKey);
+          String encryptedSecondaryEncryptionKey =
+              secondaryEncryptionKey == null
+                  ? stored.encryptedSecondaryEncryptionPrivateKey()
+                  : cipher.encrypt(secondaryEncryptionKey);
           if (!java.util.Objects.equals(encryptedClientSecret, stored.encryptedClientSecret())
               || !java.util.Objects.equals(encryptedSigningKey, stored.encryptedSigningPrivateKey())
               || !java.util.Objects.equals(
-                  encryptedEncryptionKey, stored.encryptedEncryptionPrivateKey())) {
+                  encryptedEncryptionKey, stored.encryptedEncryptionPrivateKey())
+              || !java.util.Objects.equals(
+                  encryptedSecondarySigningKey, stored.encryptedSecondarySigningPrivateKey())
+              || !java.util.Objects.equals(
+                  encryptedSecondaryEncryptionKey,
+                  stored.encryptedSecondaryEncryptionPrivateKey())) {
             changed = true;
           }
           rotated.put(
               e.getKey(),
               stored.withSecrets(
-                  encryptedClientSecret, encryptedSigningKey, encryptedEncryptionKey));
+                  encryptedClientSecret,
+                  encryptedSigningKey,
+                  encryptedEncryptionKey,
+                  encryptedSecondarySigningKey,
+                  encryptedSecondaryEncryptionKey));
         } catch (RuntimeException ex) {
           log.error(
               "SSO secure-key rotation: failed to re-encrypt provider {}, leaving stored secrets untouched",
@@ -464,7 +521,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             ? StringUtils.isNotBlank(body.getClientSecret())
             : StringUtils.isNotBlank(body.getSigningPrivateKey())
                 || StringUtils.isNotBlank(body.getEncryptionPrivateKey())
-                || Boolean.TRUE.equals(body.getClearEncryptionKeypair());
+                || StringUtils.isNotBlank(body.getSecondarySigningPrivateKey())
+                || StringUtils.isNotBlank(body.getSecondaryEncryptionPrivateKey())
+                || Boolean.TRUE.equals(body.getClearEncryptionKeypair())
+                || Boolean.TRUE.equals(body.getClearSecondarySigningKeypair())
+                || Boolean.TRUE.equals(body.getClearSecondaryEncryptionKeypair());
     String detail =
         "type="
             + candidate.type()
@@ -499,7 +560,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   private record EffectiveSecrets(
       String encryptedClientSecret,
       String encryptedSigningKey,
-      String encryptedEncryptionKey) {}
+      String encryptedEncryptionKey,
+      String encryptedSecondarySigningKey,
+      String encryptedSecondaryEncryptionKey) {}
 
   /**
    * Resolves the effective secrets for a save before any candidate field is cleaned, matching
@@ -508,19 +571,41 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    * ciphertext and an over-long value is rejected even for the inactive protocol. The SP
    * encryption pair is the one exception to blank-keeps-stored: an explicit {@code
    * clearEncryptionKeypair} request (#9272) removes it, and combining that instruction with new
-   * encryption material in the same save is rejected instead of guessed at.
+   * encryption material in the same save is rejected instead of guessed at. The staged
+   * secondary pairs (#9317) follow the same clear rule via {@code clearSecondarySigningKeypair}
+   * and {@code clearSecondaryEncryptionKeypair}.
    */
   private EffectiveSecrets resolveEffectiveSecrets(
       SsoIdpConfig body, boolean oidc, StoredIdp existing) {
     String newClientSecret = blankToNull(body.getClientSecret());
     String newSigningKey = blankToNull(body.getSigningPrivateKey());
     String newEncryptionKey = blankToNull(body.getEncryptionPrivateKey());
+    String newSecondarySigningKey = blankToNull(body.getSecondarySigningPrivateKey());
+    String newSecondaryEncryptionKey = blankToNull(body.getSecondaryEncryptionPrivateKey());
     boolean clearEncryption = !oidc && Boolean.TRUE.equals(body.getClearEncryptionKeypair());
     if (clearEncryption
         && (newEncryptionKey != null || StringUtils.isNotBlank(body.getEncryptionCertificate()))) {
       throw new IllegalArgumentException(
           "clearEncryptionKeypair cannot be combined with a new SP encryption certificate or"
               + " private key in the same save");
+    }
+    boolean clearSecondarySigning =
+        !oidc && Boolean.TRUE.equals(body.getClearSecondarySigningKeypair());
+    if (clearSecondarySigning
+        && (newSecondarySigningKey != null
+            || StringUtils.isNotBlank(body.getSecondarySigningCertificate()))) {
+      throw new IllegalArgumentException(
+          "clearSecondarySigningKeypair cannot be combined with a new staged SP signing"
+              + " certificate or private key in the same save");
+    }
+    boolean clearSecondaryEncryption =
+        !oidc && Boolean.TRUE.equals(body.getClearSecondaryEncryptionKeypair());
+    if (clearSecondaryEncryption
+        && (newSecondaryEncryptionKey != null
+            || StringUtils.isNotBlank(body.getSecondaryEncryptionCertificate()))) {
+      throw new IllegalArgumentException(
+          "clearSecondaryEncryptionKeypair cannot be combined with a new staged SP encryption"
+              + " certificate or private key in the same save");
     }
     return new EffectiveSecrets(
         effectiveEncryptedSecret(
@@ -530,7 +615,21 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         clearEncryption
             ? null
             : effectiveEncryptedSecret(
-                !oidc, newEncryptionKey, storedEncryptionKey(existing), "encryption private key"));
+                !oidc, newEncryptionKey, storedEncryptionKey(existing), "encryption private key"),
+        clearSecondarySigning
+            ? null
+            : effectiveEncryptedSecret(
+                !oidc,
+                newSecondarySigningKey,
+                storedSecondarySigningKey(existing),
+                "secondary signing private key"),
+        clearSecondaryEncryption
+            ? null
+            : effectiveEncryptedSecret(
+                !oidc,
+                newSecondaryEncryptionKey,
+                storedSecondaryEncryptionKey(existing),
+                "secondary encryption private key"));
   }
 
   /**
@@ -560,6 +659,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
 
   private static String storedEncryptionKey(StoredIdp existing) {
     return existing == null ? null : existing.encryptedEncryptionPrivateKey();
+  }
+
+  private static String storedSecondarySigningKey(StoredIdp existing) {
+    return existing == null ? null : existing.encryptedSecondarySigningPrivateKey();
+  }
+
+  private static String storedSecondaryEncryptionKey(StoredIdp existing) {
+    return existing == null ? null : existing.encryptedSecondaryEncryptionPrivateKey();
   }
 
   /**
@@ -617,7 +724,15 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         cleanPrompt(body.getPrompt()),
         cleanAcrValues(body.getAcrValues(), "acrValues"),
         cleanMaxAge(body.getMaxAge()),
-        cleanAcrValues(body.getRequiredAcrValues(), "requiredAcrValues"));
+        cleanAcrValues(body.getRequiredAcrValues(), "requiredAcrValues"),
+        // SAML protocol options and staged pairs (#9317) are SAML-only; OIDC drops them.
+        null,
+        false,
+        null,
+        null,
+        null,
+        null,
+        null);
   }
 
   private StoredIdp samlCandidate(String key, SsoIdpConfig body, EffectiveSecrets secrets) {
@@ -638,6 +753,27 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         clearEncryption
             ? null
             : cleanText(body.getEncryptionCertificate(), "encryptionCertificate", MAX_CERT_LENGTH, null);
+    // Staged secondary pairs (#9317): explicit clears remove the certificate with its key,
+    // mirroring the primary encryption pair above (secret side nulled in resolveEffectiveSecrets).
+    boolean clearSecondarySigning = Boolean.TRUE.equals(body.getClearSecondarySigningKeypair());
+    String secondarySigningCertificate =
+        clearSecondarySigning
+            ? null
+            : cleanText(
+                body.getSecondarySigningCertificate(),
+                "secondarySigningCertificate",
+                MAX_CERT_LENGTH,
+                null);
+    boolean clearSecondaryEncryption =
+        Boolean.TRUE.equals(body.getClearSecondaryEncryptionKeypair());
+    String secondaryEncryptionCertificate =
+        clearSecondaryEncryption
+            ? null
+            : cleanText(
+                body.getSecondaryEncryptionCertificate(),
+                "secondaryEncryptionCertificate",
+                MAX_CERT_LENGTH,
+                null);
     return new StoredIdp(
         cleanDisplayName(body, key),
         body.getType(),
@@ -676,7 +812,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         null,
         List.of(),
         null,
-        List.of());
+        List.of(),
+        cleanNameIdFormat(body.getNameIdFormat()),
+        Boolean.TRUE.equals(body.getForceAuthn()),
+        cleanAuthnContextClassRef(body.getAuthnContextClassRef()),
+        secondarySigningCertificate,
+        secrets.encryptedSecondarySigningKey(),
+        secondaryEncryptionCertificate,
+        secrets.encryptedSecondaryEncryptionKey());
   }
 
   private static String cleanDisplayName(SsoIdpConfig body, String key) {
@@ -1666,7 +1809,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             existing.prompt(),
             existing.acrValues(),
             existing.maxAge(),
-            existing.requiredAcrValues());
+            existing.requiredAcrValues(),
+            existing.nameIdFormat(),
+            existing.forceAuthn(),
+            existing.authnContextClassRef(),
+            existing.secondarySigningCertificate(),
+            existing.encryptedSecondarySigningPrivateKey(),
+            existing.secondaryEncryptionCertificate(),
+            existing.encryptedSecondaryEncryptionPrivateKey());
     registry.put(key, candidate);
     writeRegistry(registry);
     // Structured audit (#9238): certificate count only — never certificate material itself.
@@ -1694,12 +1844,22 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         new SsoSecrets(
             decryptSecret(stored.encryptedClientSecret(), "client secret"),
             decryptSecret(stored.encryptedSigningPrivateKey(), "signing private key"),
-            decryptSecret(stored.encryptedEncryptionPrivateKey(), "encryption private key")));
+            decryptSecret(stored.encryptedEncryptionPrivateKey(), "encryption private key"),
+            decryptSecret(
+                stored.encryptedSecondarySigningPrivateKey(),
+                "secondary signing private key"),
+            decryptSecret(
+                stored.encryptedSecondaryEncryptionPrivateKey(),
+                "secondary encryption private key")));
   }
 
   /** Decrypted secrets for internal login flows. Never serialize. */
   public record SsoSecrets(
-      String clientSecret, String signingPrivateKey, String encryptionPrivateKey) {}
+      String clientSecret,
+      String signingPrivateKey,
+      String encryptionPrivateKey,
+      String secondarySigningPrivateKey,
+      String secondaryEncryptionPrivateKey) {}
 
   /**
    * Non-admin internal seam for the SAML 2.0 login flow (#8980): one stored provider by id with
@@ -1776,6 +1936,25 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     if (stored.effectiveIdpCertificates().isEmpty()) {
       problems.add("SAML idpCertificate is required");
     }
+    // A stored NameID format outside the consumable set (#9354 round 2; transient removed in
+    // round 3) — e.g. a legacy entry saved before the allowlist narrowed, or a hand-edited
+    // registry — cannot complete sign-in, so testConfig flags it instead of reporting the
+    // provider complete. Save rejects such values earlier in cleanNameIdFormat; this covers
+    // already-stored entries.
+    if (StringUtils.isNotBlank(stored.nameIdFormat())
+        && !NAMEID_FORMATS.contains(stored.nameIdFormat().trim())) {
+      if (SsoIdpConfig.NAMEID_FORMAT_TRANSIENT.equals(stored.nameIdFormat().trim())) {
+        problems.add(
+            "SAML nameIdFormat transient is not supported: transient NameIDs are ephemeral"
+                + " per login and cannot identify a returning CMS user (the NameID is used"
+                + " as the username/account-link key); use unspecified, persistent, or"
+                + " emailAddress");
+      } else {
+        problems.add(
+            "SAML nameIdFormat is not a supported format the assertion parser can consume"
+                + " (unspecified, persistent, emailAddress)");
+      }
+    }
     boolean hasCert = StringUtils.isNotBlank(stored.signingCertificate());
     boolean hasKey = StringUtils.isNotBlank(stored.encryptedSigningPrivateKey());
     if (hasCert != hasKey) {
@@ -1788,6 +1967,24 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     if (hasEncryptionCert != hasEncryptionKey) {
       problems.add(
           "SAML encryptionCertificate and encryptionPrivateKey must be supplied together");
+    }
+    // Staged secondary pairs (#9317) are optional but likewise all-or-nothing.
+    boolean hasSecondarySigningCert = StringUtils.isNotBlank(stored.secondarySigningCertificate());
+    boolean hasSecondarySigningKey =
+        StringUtils.isNotBlank(stored.encryptedSecondarySigningPrivateKey());
+    if (hasSecondarySigningCert != hasSecondarySigningKey) {
+      problems.add(
+          "SAML secondarySigningCertificate and secondarySigningPrivateKey must be supplied"
+              + " together");
+    }
+    boolean hasSecondaryEncryptionCert =
+        StringUtils.isNotBlank(stored.secondaryEncryptionCertificate());
+    boolean hasSecondaryEncryptionKey =
+        StringUtils.isNotBlank(stored.encryptedSecondaryEncryptionPrivateKey());
+    if (hasSecondaryEncryptionCert != hasSecondaryEncryptionKey) {
+      problems.add(
+          "SAML secondaryEncryptionCertificate and secondaryEncryptionPrivateKey must be"
+              + " supplied together");
     }
   }
 
@@ -2000,6 +2197,71 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       return SsoIdpConfig.SAML_BINDING_REDIRECT;
     }
     return null;
+  }
+
+  /**
+   * Normalizes the requested SAML NameID format on save (#9317): blank means {@code null}
+   * (the historical unspecified default at runtime); otherwise the trimmed value must be one
+   * of the consumable {@link #NAMEID_FORMATS} or the save is a 400. Standard-but-unconsumable
+   * formats (encrypted, kerberos, X509SubjectName, WindowsDomainQualifiedName) are rejected
+   * here rather than saved into a guaranteed-failing sign-in configuration, as is {@code
+   * transient} (#9354 round 3): its ephemeral per-login identifiers cannot identify a
+   * returning user because sign-in uses the NameID itself as the CMS username/link key.
+   * {@code persistent} is accepted: its opaque values are preserved (bounded) through
+   * account-link resolution at sign-in and the effective CMS user name is validated
+   * separately (#9354 round 4).
+   */
+  private static String cleanNameIdFormat(String value) {
+    String cleaned = cleanText(value, "nameIdFormat", MAX_TEXT_LENGTH, null);
+    if (cleaned == null) {
+      return null;
+    }
+    if (SsoIdpConfig.NAMEID_FORMAT_TRANSIENT.equals(cleaned)) {
+      throw new IllegalArgumentException(
+          "nameIdFormat transient is not supported: transient NameIDs are ephemeral per"
+              + " login and cannot identify a returning CMS user (the NameID is used as the"
+              + " username/account-link key); use unspecified, persistent, or emailAddress");
+    }
+    if (!NAMEID_FORMATS.contains(cleaned)) {
+      throw new IllegalArgumentException(
+          "nameIdFormat must be one of the supported SAML nameid-format URNs (unspecified,"
+              + " persistent, emailAddress; blank uses unspecified)");
+    }
+    return cleaned;
+  }
+
+  /**
+   * Normalizes the required SAML AuthnContext class reference on save (#9317): blank means
+   * {@code null} (no required context); otherwise the trimmed value must be a single
+   * URI-like token (scheme plus {@code :}, no whitespace, control, or XML-breaking
+   * characters) — enterprise IdPs use custom class-ref URIs, so no allowlist applies beyond
+   * shape.
+   */
+  private static String cleanAuthnContextClassRef(String value) {
+    String cleaned = cleanText(value, "authnContextClassRef", MAX_TEXT_LENGTH, null);
+    if (cleaned == null) {
+      return null;
+    }
+    int colon = cleaned.indexOf(':');
+    if (colon < 1) {
+      throw new IllegalArgumentException(
+          "authnContextClassRef must be a URI (for example"
+              + " urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport)");
+    }
+    for (int i = 0; i < cleaned.length(); i++) {
+      char c = cleaned.charAt(i);
+      if (Character.isWhitespace(c)
+          || Character.isISOControl(c)
+          || c == '<'
+          || c == '>'
+          || c == '&'
+          || c == '"'
+          || c == '\'') {
+        throw new IllegalArgumentException(
+            "authnContextClassRef must be a single URI without spaces or markup characters");
+      }
+    }
+    return cleaned;
   }
 
   private static String cleanText(String value, String field, int maxLength, String fallback) {
@@ -2277,6 +2539,19 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         StringUtils.isNotBlank(stored.encryptedEncryptionPrivateKey()));
     out.setClearEncryptionKeypair(null);
     out.setClaimRoleMappings(new ArrayList<>(stored.claimRoleMappings()));
+    out.setNameIdFormat(stored.nameIdFormat());
+    out.setForceAuthn(stored.forceAuthn());
+    out.setAuthnContextClassRef(stored.authnContextClassRef());
+    out.setSecondarySigningCertificate(stored.secondarySigningCertificate());
+    out.setSecondarySigningPrivateKey(null);
+    out.setSecondarySigningPrivateKeyConfigured(
+        StringUtils.isNotBlank(stored.encryptedSecondarySigningPrivateKey()));
+    out.setClearSecondarySigningKeypair(null);
+    out.setSecondaryEncryptionCertificate(stored.secondaryEncryptionCertificate());
+    out.setSecondaryEncryptionPrivateKey(null);
+    out.setSecondaryEncryptionPrivateKeyConfigured(
+        StringUtils.isNotBlank(stored.encryptedSecondaryEncryptionPrivateKey()));
+    out.setClearSecondaryEncryptionKeypair(null);
     return out;
   }
 
@@ -2452,7 +2727,16 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         type == SsoProviderType.OIDC ? textOrNull(node, "prompt") : null,
         type == SsoProviderType.OIDC ? stringListOrEmpty(node, "acrValues") : List.of(),
         type == SsoProviderType.OIDC ? intOrNull(node, "maxAge") : null,
-        type == SsoProviderType.OIDC ? stringListOrEmpty(node, "requiredAcrValues") : List.of());
+        type == SsoProviderType.OIDC ? stringListOrEmpty(node, "requiredAcrValues") : List.of(),
+        // SAML protocol options and staged pairs (#9317): absent on legacy entries reads as
+        // the historical defaults (unspecified format, no ForceAuthn, no required context).
+        textOrNull(node, "nameIdFormat"),
+        booleanOrFalse(node, "forceAuthn"),
+        textOrNull(node, "authnContextClassRef"),
+        textOrNull(node, "secondarySigningCertificate"),
+        textOrNull(node, "encryptedSecondarySigningPrivateKey"),
+        textOrNull(node, "secondaryEncryptionCertificate"),
+        textOrNull(node, "encryptedSecondaryEncryptionPrivateKey"));
   }
 
   /** Tolerant registry read for the optional OIDC {@code maxAge} (#9318); absent/non-numeric is null. */
@@ -2580,6 +2864,21 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         putText(node, "encryptedSigningPrivateKey", s.encryptedSigningPrivateKey());
         putText(node, "encryptionCertificate", s.encryptionCertificate());
         putText(node, "encryptedEncryptionPrivateKey", s.encryptedEncryptionPrivateKey());
+        putText(node, "nameIdFormat", s.nameIdFormat());
+        if (s.forceAuthn()) {
+          node.put("forceAuthn", true);
+        }
+        putText(node, "authnContextClassRef", s.authnContextClassRef());
+        putText(node, "secondarySigningCertificate", s.secondarySigningCertificate());
+        putText(
+            node,
+            "encryptedSecondarySigningPrivateKey",
+            s.encryptedSecondarySigningPrivateKey());
+        putText(node, "secondaryEncryptionCertificate", s.secondaryEncryptionCertificate());
+        putText(
+            node,
+            "encryptedSecondaryEncryptionPrivateKey",
+            s.encryptedSecondaryEncryptionPrivateKey());
         for (ClaimRoleMapping m : s.claimRoleMappings()) {
           ObjectNode mapping = node.withArrayProperty("claimRoleMappings").addObject();
           putText(mapping, "sourceClaim", m.getSourceClaim());
@@ -2733,7 +3032,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       String prompt,
       List<String> acrValues,
       Integer maxAge,
-      List<String> requiredAcrValues) {
+      List<String> requiredAcrValues,
+      String nameIdFormat,
+      boolean forceAuthn,
+      String authnContextClassRef,
+      String secondarySigningCertificate,
+      String encryptedSecondarySigningPrivateKey,
+      String secondaryEncryptionCertificate,
+      String encryptedSecondaryEncryptionPrivateKey) {
     StoredIdp(String displayName, SsoProviderType type, boolean enabled, SsoLoginPolicy policy,
         boolean breakGlassLocalAdminEnabled, boolean jitProvisioningEnabled, SsoRoleSyncMode roleSyncMode, String issuer, String clientId, String encryptedClientSecret,
         String authorizationEndpoint, String tokenEndpoint, String tokenEndpointAuthMethod, boolean tokenEndpointAuthMethodExplicit, String jwksUri, String userInfoEndpoint,
@@ -2743,7 +3049,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         String idpCertificate, List<String> idpCertificates, String signingCertificate,
         String encryptedSigningPrivateKey, String encryptionCertificate,
         String encryptedEncryptionPrivateKey, List<ClaimRoleMapping> claimRoleMappings,
-        String prompt, List<String> acrValues, Integer maxAge, List<String> requiredAcrValues) {
+        String prompt, List<String> acrValues, Integer maxAge, List<String> requiredAcrValues,
+        String nameIdFormat, boolean forceAuthn, String authnContextClassRef,
+        String secondarySigningCertificate, String encryptedSecondarySigningPrivateKey,
+        String secondaryEncryptionCertificate, String encryptedSecondaryEncryptionPrivateKey) {
       this.displayName = displayName;
       this.type = type;
       this.enabled = enabled;
@@ -2784,6 +3093,13 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       this.maxAge = maxAge;
       this.requiredAcrValues =
           requiredAcrValues != null ? List.copyOf(requiredAcrValues) : List.of();
+      this.nameIdFormat = nameIdFormat;
+      this.forceAuthn = forceAuthn;
+      this.authnContextClassRef = authnContextClassRef;
+      this.secondarySigningCertificate = secondarySigningCertificate;
+      this.encryptedSecondarySigningPrivateKey = encryptedSecondarySigningPrivateKey;
+      this.secondaryEncryptionCertificate = secondaryEncryptionCertificate;
+      this.encryptedSecondaryEncryptionPrivateKey = encryptedSecondaryEncryptionPrivateKey;
     }
 
     /**
@@ -2853,14 +3169,23 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           prompt,
           acrValues,
           maxAge,
-          requiredAcrValues);
+          requiredAcrValues,
+          nameIdFormat,
+          forceAuthn,
+          authnContextClassRef,
+          secondarySigningCertificate,
+          encryptedSecondarySigningPrivateKey,
+          secondaryEncryptionCertificate,
+          encryptedSecondaryEncryptionPrivateKey);
     }
 
     /** Copy with rotated secret ciphertexts (key-rotation re-encryption). */
     StoredIdp withSecrets(
         String newEncryptedClientSecret,
         String newEncryptedSigningKey,
-        String newEncryptedEncryptionKey) {
+        String newEncryptedEncryptionKey,
+        String newEncryptedSecondarySigningKey,
+        String newEncryptedSecondaryEncryptionKey) {
       return new StoredIdp(
           displayName,
           type,
@@ -2899,7 +3224,40 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           prompt,
           acrValues,
           maxAge,
-          requiredAcrValues);
+          requiredAcrValues,
+          nameIdFormat,
+          forceAuthn,
+          authnContextClassRef,
+          secondarySigningCertificate,
+          newEncryptedSecondarySigningKey,
+          secondaryEncryptionCertificate,
+          newEncryptedSecondaryEncryptionKey);
+    }
+
+    /**
+     * Effective SP signing certificates (#9317): primary first, then staged secondary,
+     * trimmed and deduplicated — mirrors {@link SsoIdpConfig#effectiveSigningCertificates()}.
+     */
+    List<String> effectiveSigningCertificates() {
+      return dedupedCertificates(signingCertificate, secondarySigningCertificate);
+    }
+
+    /** Effective SP encryption certificates (#9317): primary first, then staged secondary. */
+    List<String> effectiveEncryptionCertificates() {
+      return dedupedCertificates(encryptionCertificate, secondaryEncryptionCertificate);
+    }
+
+    private static List<String> dedupedCertificates(String primary, String secondary) {
+      java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+      List<String> out = new ArrayList<>();
+      for (String certificate : new String[] {primary, secondary}) {
+        if (certificate != null
+            && !certificate.isBlank()
+            && seen.add(certificate.trim())) {
+          out.add(certificate.trim());
+        }
+      }
+      return out;
     }
   }
 

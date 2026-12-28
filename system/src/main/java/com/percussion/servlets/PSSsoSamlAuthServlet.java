@@ -439,7 +439,8 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
               "SAML",
               StringUtils.defaultIfBlank(result.subject(), result.userName()),
               result.sessionIndex(),
-              null));
+              null,
+              result.nameIdFormat()));
       Subject subject = buildSubject(result);
       PSServletRequestWrapper wrapped = new PSServletRequestWrapper(request, subject);
       String userName = PSSecurityFilter.extractSubjectUserName(wrapped, subject);

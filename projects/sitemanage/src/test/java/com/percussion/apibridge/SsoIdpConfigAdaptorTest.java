@@ -415,6 +415,366 @@ class SsoIdpConfigAdaptorTest {
         "encryption-key-v1", adaptor.decryptSecrets("adfs").orElseThrow().encryptionPrivateKey());
   }
 
+  // ------------------------------------------------ SAML protocol options & staged pairs (#9317)
+
+  @Test
+  void samlProtocolOptionsRoundTripAndDefaultCleanly() {
+    SsoIdpConfig body = samlBody();
+    body.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT);
+    body.setForceAuthn(true);
+    body.setAuthnContextClassRef(
+        "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport");
+    SsoIdpConfig stored = adaptor.saveConfig("adfs", body);
+    assertEquals(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT, stored.getNameIdFormat());
+    assertEquals(Boolean.TRUE, stored.getForceAuthn());
+    assertEquals(
+        "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
+        stored.getAuthnContextClassRef());
+    assertEquals(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT, stored.effectiveNameIdFormat());
+    assertTrue(stored.effectiveForceAuthn());
+
+    // A plain save (existing configs) defaults to the historical posture.
+    SsoIdpConfig plain = adaptor.saveConfig("plain", samlBody());
+    assertNull(plain.getNameIdFormat());
+    assertEquals(Boolean.FALSE, plain.getForceAuthn());
+    assertNull(plain.getAuthnContextClassRef());
+    assertEquals(SsoIdpConfig.NAMEID_FORMAT_UNSPECIFIED, plain.effectiveNameIdFormat());
+    assertFalse(plain.effectiveForceAuthn());
+    assertNull(plain.effectiveAuthnContextClassRef());
+  }
+
+  @Test
+  void samlProtocolOptionsRejectInvalidValues() {
+    SsoIdpConfig badFormat = samlBody();
+    badFormat.setNameIdFormat("urn:example:not-a-nameid-format");
+    IllegalArgumentException formatEx =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", badFormat));
+    assertTrue(formatEx.getMessage().contains("nameIdFormat"), formatEx.getMessage());
+
+    SsoIdpConfig noScheme = samlBody();
+    noScheme.setAuthnContextClassRef("PasswordProtectedTransport");
+    IllegalArgumentException contextEx =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", noScheme));
+    assertTrue(contextEx.getMessage().contains("authnContextClassRef"), contextEx.getMessage());
+
+    SsoIdpConfig spaced = samlBody();
+    spaced.setAuthnContextClassRef("urn:example:has space");
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs2", spaced));
+    assertTrue(adaptor.listConfigs().isEmpty(), "rejected saves must not persist");
+  }
+
+  @Test
+  void samlNameIdFormatAllowlistAcceptsOnlyConsumableFormats() {
+    // Consumable standard URNs pinned literally (#9354): the stable formats the assertion
+    // parser can consume, matching the admin UI options. Persistent values may be opaque
+    // (unlinked opaque subjects are rejected at sign-in; linked ones resolve through
+    // account linking — see SsoSamlLoginServiceTest round-4 tests).
+    String[] consumable = {
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified",
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
+    };
+    for (int i = 0; i < consumable.length; i++) {
+      SsoIdpConfig body = samlBody();
+      body.setNameIdFormat(consumable[i]);
+      assertEquals(
+          consumable[i], adaptor.saveConfig("fmt" + i, body).getNameIdFormat(), consumable[i]);
+    }
+
+    // Transient must be rejected on save with a clear 400 (#9354 round 3): its identifiers
+    // are ephemeral per login, but sign-in uses the NameID itself as the CMS
+    // username/account-link key, so a returning user would be denied (JIT off) or freshly
+    // JIT-provisioned per login (JIT on).
+    SsoIdpConfig transientBody = samlBody();
+    transientBody.setNameIdFormat("urn:oasis:names:tc:SAML:2.0:nameid-format:transient");
+    IllegalArgumentException transientEx =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> adaptor.saveConfig("badfmt-transient", transientBody));
+    assertTrue(transientEx.getMessage().contains("nameIdFormat"), transientEx.getMessage());
+    assertTrue(transientEx.getMessage().contains("transient"), transientEx.getMessage());
+    assertTrue(transientEx.getMessage().contains("ephemeral"), transientEx.getMessage());
+    assertNull(adaptor.getConfig("badfmt-transient"), "rejected saves must not persist");
+
+    // Standard-but-unconsumable formats must be rejected on save (#9354 round 2): a
+    // conforming IdP response for encrypted carries EncryptedID (only EncryptedAssertion
+    // decryption exists), and kerberos (name/instance@REALM), X509SubjectName (DN values),
+    // and WindowsDomainQualifiedName (DOMAIN-backslash-user) remain excluded until their
+    // format-specific subject semantics are defined (round 4: bounded opaque subjects now
+    // survive to account-link resolution generally, so exclusion is deliberate scope, not
+    // a parser USER_NAME limitation). Their URNs stay pinned here
+    // so the constants in SsoIdpConfig keep the correct standard spellings: encrypted/
+    // kerberos/transient are SAML 2.0 formats, X509/Windows keep SAML 1.1 URNs with X/W casing.
+    String[] unsupportedStandard = {
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:encrypted",
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:kerberos",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:X509SubjectName",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:WindowsDomainQualifiedName",
+    };
+    for (String bad : unsupportedStandard) {
+      SsoIdpConfig body = samlBody();
+      body.setNameIdFormat(bad);
+      IllegalArgumentException ex =
+          assertThrows(
+              IllegalArgumentException.class, () -> adaptor.saveConfig("badfmt", body), bad);
+      assertTrue(ex.getMessage().contains("nameIdFormat"), bad + " -> " + ex.getMessage());
+    }
+    assertNull(adaptor.getConfig("badfmt"), "rejected saves must not persist");
+
+    // The non-standard variants the pre-round-1 allowlist wrongly accepted must also be
+    // rejected.
+    String[] nonStandard = {
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:encrypted",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:kerberos",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:x509SubjectName",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:windowsDomainQualifiedName",
+    };
+    for (String bad : nonStandard) {
+      SsoIdpConfig body = samlBody();
+      body.setNameIdFormat(bad);
+      IllegalArgumentException ex =
+          assertThrows(
+              IllegalArgumentException.class, () -> adaptor.saveConfig("badfmt", body), bad);
+      assertTrue(ex.getMessage().contains("nameIdFormat"), bad + " -> " + ex.getMessage());
+    }
+    assertNull(adaptor.getConfig("badfmt"), "rejected saves must not persist");
+  }
+
+  @Test
+  void testConfigFlagsStoredUnsupportedNameIdFormat() throws Exception {
+    // A legacy/hand-edited registry entry carrying a format the parser cannot consume
+    // (#9354 round 2) must be flagged by testConfig instead of reported complete.
+    Files.createDirectories(registryFile.get().getParent());
+    Files.writeString(
+        registryFile.get(),
+        "{\"providers\":{\"legacy-encrypted\":{\"type\":\"SAML\",\"enabled\":true,"
+            + "\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\","
+            + "\"idpCertificate\":\"MIICertIdp\","
+            + "\"nameIdFormat\":\"urn:oasis:names:tc:SAML:2.0:nameid-format:encrypted\"}}}",
+        StandardCharsets.UTF_8);
+
+    SsoIdpConfigTestResult result = adaptor.testConfig("legacy-encrypted");
+    assertEquals(Boolean.FALSE, result.getValid());
+    assertTrue(
+        result.getMessages().stream().anyMatch(m -> m.contains("nameIdFormat")),
+        String.valueOf(result.getMessages()));
+  }
+
+  @Test
+  void testConfigFlagsStoredTransientNameIdFormat() throws Exception {
+    // A legacy/hand-edited registry entry carrying transient (#9354 round 3) must be
+    // flagged by testConfig with the ephemeral-identity reason instead of reported
+    // complete: NameID is the username/link key, so ephemeral IDs break returning users.
+    Files.createDirectories(registryFile.get().getParent());
+    Files.writeString(
+        registryFile.get(),
+        "{\"providers\":{\"legacy-transient\":{\"type\":\"SAML\",\"enabled\":true,"
+            + "\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\","
+            + "\"idpCertificate\":\"MIICertIdp\","
+            + "\"nameIdFormat\":\"urn:oasis:names:tc:SAML:2.0:nameid-format:transient\"}}}",
+        StandardCharsets.UTF_8);
+
+    SsoIdpConfigTestResult result = adaptor.testConfig("legacy-transient");
+    assertEquals(Boolean.FALSE, result.getValid());
+    assertTrue(
+        result.getMessages().stream()
+            .anyMatch(m -> m.contains("nameIdFormat") && m.contains("transient")),
+        String.valueOf(result.getMessages()));
+  }
+
+  @Test
+  void secondaryPairsRoundTripEncryptedBlankKeepsAndClearRemoves() throws Exception {
+    SsoIdpConfig create = samlBody();
+    create.setSigningCertificate("MIICertSp");
+    create.setSigningPrivateKey("signing-key-v1");
+    create.setSecondarySigningCertificate("MIICertSp2");
+    // mkd-code-review[secrets.heuristic]: adjudicated false positive (#9317) — fake fixture key
+    // proving the stored file never contains plaintext staged-key material.
+    create.setSecondarySigningPrivateKey("secondary-signing-key-v1");
+    create.setEncryptionCertificate("MIICertEnc");
+    create.setEncryptionPrivateKey("encryption-key-v1");
+    create.setSecondaryEncryptionCertificate("MIICertEnc2");
+    create.setSecondaryEncryptionPrivateKey("secondary-encryption-key-v1");
+    SsoIdpConfig stored = adaptor.saveConfig("adfs", create);
+    assertEquals("MIICertSp2", stored.getSecondarySigningCertificate());
+    assertEquals(Boolean.TRUE, stored.getSecondarySigningPrivateKeyConfigured());
+    assertNull(stored.getSecondarySigningPrivateKey(), "read DTO must never carry the staged key");
+    assertEquals("MIICertEnc2", stored.getSecondaryEncryptionCertificate());
+    assertEquals(Boolean.TRUE, stored.getSecondaryEncryptionPrivateKeyConfigured());
+    assertNull(stored.getSecondaryEncryptionPrivateKey());
+    assertEquals(
+        "secondary-signing-key-v1",
+        adaptor.decryptSecrets("adfs").orElseThrow().secondarySigningPrivateKey());
+    assertEquals(
+        "secondary-encryption-key-v1",
+        adaptor.decryptSecrets("adfs").orElseThrow().secondaryEncryptionPrivateKey());
+    String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertFalse(fileText.contains("secondary-signing-key-v1"), "staged signing key leaked to disk");
+    assertFalse(
+        fileText.contains("secondary-encryption-key-v1"), "staged encryption key leaked to disk");
+
+    // Blank staged keys on update keep the stored ciphertexts (certificates round-trip).
+    SsoIdpConfig blankUpdate = samlBody();
+    blankUpdate.setSigningCertificate("MIICertSp");
+    blankUpdate.setSecondarySigningCertificate("MIICertSp2");
+    blankUpdate.setEncryptionCertificate("MIICertEnc");
+    blankUpdate.setSecondaryEncryptionCertificate("MIICertEnc2");
+    adaptor.saveConfig("adfs", blankUpdate);
+    assertEquals(
+        "secondary-signing-key-v1",
+        adaptor.decryptSecrets("adfs").orElseThrow().secondarySigningPrivateKey());
+    assertEquals(
+        "secondary-encryption-key-v1",
+        adaptor.decryptSecrets("adfs").orElseThrow().secondaryEncryptionPrivateKey());
+
+    // Explicit clears remove each staged pair and leave the primary pairs untouched.
+    SsoIdpConfig clear = samlBody();
+    clear.setSigningCertificate("MIICertSp");
+    clear.setEncryptionCertificate("MIICertEnc");
+    clear.setClearSecondarySigningKeypair(true);
+    clear.setClearSecondaryEncryptionKeypair(true);
+    SsoIdpConfig cleared = adaptor.saveConfig("adfs", clear);
+    assertNull(cleared.getSecondarySigningCertificate());
+    assertEquals(Boolean.FALSE, cleared.getSecondarySigningPrivateKeyConfigured());
+    assertNull(cleared.getSecondaryEncryptionCertificate());
+    assertEquals(Boolean.FALSE, cleared.getSecondaryEncryptionPrivateKeyConfigured());
+    assertNull(adaptor.decryptSecrets("adfs").orElseThrow().secondarySigningPrivateKey());
+    assertNull(adaptor.decryptSecrets("adfs").orElseThrow().secondaryEncryptionPrivateKey());
+    assertEquals(
+        "signing-key-v1", adaptor.decryptSecrets("adfs").orElseThrow().signingPrivateKey());
+    assertTrue(adaptor.testConfig("adfs").getValid());
+  }
+
+  @Test
+  void secondaryHalfPairsAndClearConflictsRejected() {
+    SsoIdpConfig certOnly = samlBody();
+    certOnly.setSecondarySigningCertificate("MIICertSp2");
+    IllegalArgumentException signingEx =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", certOnly));
+    assertTrue(
+        signingEx.getMessage().contains("secondarySigningCertificate"), signingEx.getMessage());
+
+    SsoIdpConfig keyOnly = samlBody();
+    keyOnly.setSecondaryEncryptionPrivateKey("secondary-encryption-key-v1");
+    IllegalArgumentException encryptionEx =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs2", keyOnly));
+    assertTrue(
+        encryptionEx.getMessage().contains("secondaryEncryptionCertificate"),
+        encryptionEx.getMessage());
+
+    SsoIdpConfig conflict = samlBody();
+    conflict.setSecondarySigningCertificate("MIICertSp2");
+    conflict.setSecondarySigningPrivateKey("secondary-signing-key-v1");
+    conflict.setClearSecondarySigningKeypair(true);
+    IllegalArgumentException clearEx =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs3", conflict));
+    assertTrue(
+        clearEx.getMessage().contains("clearSecondarySigningKeypair"), clearEx.getMessage());
+    assertTrue(adaptor.listConfigs().isEmpty(), "rejected saves must not persist");
+  }
+
+  @Test
+  void oidcSaveDropsSamlProtocolOptionsAndSecondaryPairs() {
+    SsoIdpConfig oidc = oidcBody();
+    oidc.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT);
+    oidc.setForceAuthn(true);
+    oidc.setAuthnContextClassRef("urn:example:context");
+    oidc.setSecondarySigningCertificate("stale-cert");
+    oidc.setSecondarySigningPrivateKey("stale-signing-key");
+    oidc.setClearSecondaryEncryptionKeypair(true);
+    SsoIdpConfig stored = adaptor.saveConfig("okta", oidc);
+    assertNull(stored.getNameIdFormat());
+    assertEquals(Boolean.FALSE, stored.getForceAuthn());
+    assertNull(stored.getAuthnContextClassRef());
+    assertNull(stored.getSecondarySigningCertificate());
+    assertEquals(Boolean.FALSE, stored.getSecondarySigningPrivateKeyConfigured());
+    assertNull(adaptor.decryptSecrets("okta").orElseThrow().secondarySigningPrivateKey());
+    assertTrue(adaptor.testConfig("okta").getValid());
+  }
+
+  @Test
+  void legacyRegistryWithoutSamlProtocolOptionsReadsDefaults() throws Exception {
+    Files.createDirectories(registryFile.get().getParent());
+    Files.writeString(
+        registryFile.get(),
+        "{\"providers\":{\"legacy\":{\"type\":\"SAML\",\"enabled\":true,"
+            + "\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\","
+            + "\"idpCertificate\":\"MIICert\"}}}",
+        StandardCharsets.UTF_8);
+
+    SsoIdpConfig legacy = adaptor.getConfig("legacy");
+    assertNull(legacy.getNameIdFormat());
+    assertEquals(SsoIdpConfig.NAMEID_FORMAT_UNSPECIFIED, legacy.effectiveNameIdFormat());
+    assertEquals(Boolean.FALSE, legacy.getForceAuthn());
+    assertNull(legacy.effectiveAuthnContextClassRef());
+    assertNull(legacy.getSecondarySigningCertificate());
+    assertEquals(Boolean.FALSE, legacy.getSecondaryEncryptionPrivateKeyConfigured());
+    assertTrue(legacy.effectiveSigningCertificates().isEmpty());
+    assertTrue(legacy.effectiveEncryptionCertificates().isEmpty());
+  }
+
+  @Test
+  void rotationReencryptsSecondarySecretsUnderNewKey() throws Exception {
+    java.util.function.Function<String, String> decode =
+        ct -> {
+          int colon = ct.indexOf(':');
+          return new String(
+              Base64.getDecoder().decode(ct.substring(colon + 1)), StandardCharsets.UTF_8);
+        };
+    SsoIdpConfigAdaptor.SecretCipher cipherV1 =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            return "ENC1:"
+                + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return ciphertext == null ? null : decode.apply(ciphertext);
+          }
+        };
+    SsoIdpConfigAdaptor.SecretCipher cipherV2 =
+        new SsoIdpConfigAdaptor.SecretCipher() {
+          @Override
+          public String encrypt(String plaintext) {
+            return "ENC2:"
+                + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+          }
+
+          @Override
+          public String decrypt(String ciphertext) {
+            return ciphertext == null ? null : decode.apply(ciphertext);
+          }
+        };
+
+    SsoIdpConfigAdaptor before =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, cipherV1);
+    SsoIdpConfig create = samlBody();
+    create.setSecondarySigningCertificate("MIICertSp2");
+    create.setSecondarySigningPrivateKey("secondary-signing-key-v1");
+    create.setSecondaryEncryptionCertificate("MIICertEnc2");
+    create.setSecondaryEncryptionPrivateKey("secondary-encryption-key-v1");
+    before.saveConfig("adfs", create);
+    assertTrue(Files.readString(registryFile.get(), StandardCharsets.UTF_8).contains("ENC1:"));
+
+    SsoIdpConfigAdaptor after =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, cipherV2);
+    after.rotateSecrets();
+
+    String rotated = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertFalse(rotated.contains("ENC1:"), "old-key staged ciphertext must not survive rotation");
+    assertEquals(
+        "secondary-signing-key-v1",
+        after.decryptSecrets("adfs").orElseThrow().secondarySigningPrivateKey());
+    assertEquals(
+        "secondary-encryption-key-v1",
+        after.decryptSecrets("adfs").orElseThrow().secondaryEncryptionPrivateKey());
+  }
+
   @Test
   void oidcSaveDropsStaleEncryptionPair() {
     SsoIdpConfig oidc = oidcBody();

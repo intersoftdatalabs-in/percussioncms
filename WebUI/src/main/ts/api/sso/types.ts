@@ -111,6 +111,26 @@ export interface SsoIdpConfig {
   /** Write-only clear instruction: true removes the stored encryption keypair (#9272). */
   clearEncryptionKeypair?: boolean;
   claimRoleMappings?: ClaimRoleMapping[];
+  /** SAML NameID format URN requested at sign-in (#9317); blank/absent uses unspecified. */
+  nameIdFormat?: string;
+  /** SAML ForceAuthn request flag (#9317); absent/false preserves current behavior. */
+  forceAuthn?: boolean;
+  /** Required SAML AuthnContext class reference (#9317); blank/absent requires no context. */
+  authnContextClassRef?: string;
+  /** Staged secondary SP signing certificate (public; extra metadata KeyDescriptor, #9317). */
+  secondarySigningCertificate?: string;
+  /** Write-only: sent on PUT, never returned by reads. */
+  secondarySigningPrivateKey?: string;
+  secondarySigningPrivateKeyConfigured?: boolean;
+  /** Write-only clear instruction: true removes the staged signing keypair (#9317). */
+  clearSecondarySigningKeypair?: boolean;
+  /** Staged secondary SP encryption certificate (public; extra metadata KeyDescriptor, #9317). */
+  secondaryEncryptionCertificate?: string;
+  /** Write-only: sent on PUT, never returned by reads. */
+  secondaryEncryptionPrivateKey?: string;
+  secondaryEncryptionPrivateKeyConfigured?: boolean;
+  /** Write-only clear instruction: true removes the staged encryption keypair (#9317). */
+  clearSecondaryEncryptionKeypair?: boolean;
 }
 
 export interface SsoIdpConfigTestResult {

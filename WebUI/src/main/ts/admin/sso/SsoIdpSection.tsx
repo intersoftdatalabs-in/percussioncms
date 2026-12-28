@@ -51,6 +51,21 @@ import { ADMIN_MSG } from "../messages";
 
 const ID_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 
+/**
+ * SAML NameID formats offered in the provider form (#9317). Option labels are the format
+ * URNs themselves (technical identifiers administrators copy); the empty value keeps the
+ * server-side unspecified default. `transient` is deliberately not offered (#9354 round 3):
+ * its ephemeral per-login identifiers cannot identify a returning user because sign-in uses
+ * the NameID itself as the CMS username/account-link key, and the server rejects it on save.
+ */
+const NAMEID_FORMAT_UNSPECIFIED =
+  "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified";
+const NAMEID_FORMAT_OPTIONS: string[] = [
+  "",
+  "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+  "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
+];
+
 /** Mirror of the server URL rule: https, or http only to a loopback host (mock IdPs). */
 function isSafeServiceUrl(value: string): boolean {
   try {
@@ -271,6 +286,10 @@ export const SsoIdpSection: React.FC = () => {
       signingPrivateKey: undefined,
       encryptionPrivateKey: undefined,
       clearEncryptionKeypair: undefined,
+      secondarySigningPrivateKey: undefined,
+      clearSecondarySigningKeypair: undefined,
+      secondaryEncryptionPrivateKey: undefined,
+      clearSecondaryEncryptionKeypair: undefined,
       claimRoleMappings:
         config.claimRoleMappings && config.claimRoleMappings.length > 0
           ? config.claimRoleMappings.map((m) => ({ ...m }))
@@ -359,6 +378,31 @@ export const SsoIdpSection: React.FC = () => {
         Boolean(form.encryptionPrivateKeyConfigured);
       if (!encryptionClear && encryptionCertPresent !== encryptionKeyPresent) {
         errors.push(message(ADMIN_MSG.SSO_ERR_ENCRYPTION_PAIR));
+      }
+      // Staged secondary pairs (#9317): optional, but all-or-nothing like the primary pairs —
+      // unless the admin explicitly clears the staged pair, which removes both halves on save.
+      const secondarySigningClear = Boolean(form.clearSecondarySigningKeypair);
+      const secondarySigningCertPresent = Boolean(
+        cleanOptional(form.secondarySigningCertificate),
+      );
+      const secondarySigningKeyPresent =
+        Boolean(cleanOptional(form.secondarySigningPrivateKey)) ||
+        Boolean(form.secondarySigningPrivateKeyConfigured);
+      if (!secondarySigningClear && secondarySigningCertPresent !== secondarySigningKeyPresent) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_SECONDARY_SIGNING_PAIR));
+      }
+      const secondaryEncryptionClear = Boolean(form.clearSecondaryEncryptionKeypair);
+      const secondaryEncryptionCertPresent = Boolean(
+        cleanOptional(form.secondaryEncryptionCertificate),
+      );
+      const secondaryEncryptionKeyPresent =
+        Boolean(cleanOptional(form.secondaryEncryptionPrivateKey)) ||
+        Boolean(form.secondaryEncryptionPrivateKeyConfigured);
+      if (
+        !secondaryEncryptionClear &&
+        secondaryEncryptionCertPresent !== secondaryEncryptionKeyPresent
+      ) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_SECONDARY_ENCRYPTION_PAIR));
       }
       // With Clear ticked, typed cert/key values stay in form state (so unticking restores
       // them) but are never submitted — payload construction defers the actual clearing.
@@ -498,6 +542,43 @@ export const SsoIdpSection: React.FC = () => {
             : undefined,
       clearEncryptionKeypair:
         !isOidc && form.clearEncryptionKeypair ? true : undefined,
+      // SAML protocol options (#9317): SAML only; blank keeps the historical defaults
+      // (unspecified NameID format, no ForceAuthn, no required AuthnContext).
+      nameIdFormat: isOidc ? undefined : cleanOptional(form.nameIdFormat),
+      forceAuthn: isOidc ? undefined : Boolean(form.forceAuthn),
+      authnContextClassRef: isOidc ? undefined : cleanOptional(form.authnContextClassRef),
+      // Staged secondary SP pairs (#9317): submitted only for SAML; an explicit clear sends
+      // the clear instruction alone (no cert/key material) so the server removes the pair.
+      secondarySigningCertificate:
+        isOidc || form.clearSecondarySigningKeypair
+          ? undefined
+          : cleanOptional(form.secondarySigningCertificate),
+      secondarySigningPrivateKeyConfigured: isOidc
+        ? undefined
+        : form.secondarySigningPrivateKeyConfigured,
+      secondarySigningPrivateKey:
+        isOidc || form.clearSecondarySigningKeypair
+          ? undefined
+          : form.secondarySigningPrivateKey && form.secondarySigningPrivateKey.trim()
+            ? form.secondarySigningPrivateKey
+            : undefined,
+      clearSecondarySigningKeypair:
+        !isOidc && form.clearSecondarySigningKeypair ? true : undefined,
+      secondaryEncryptionCertificate:
+        isOidc || form.clearSecondaryEncryptionKeypair
+          ? undefined
+          : cleanOptional(form.secondaryEncryptionCertificate),
+      secondaryEncryptionPrivateKeyConfigured: isOidc
+        ? undefined
+        : form.secondaryEncryptionPrivateKeyConfigured,
+      secondaryEncryptionPrivateKey:
+        isOidc || form.clearSecondaryEncryptionKeypair
+          ? undefined
+          : form.secondaryEncryptionPrivateKey && form.secondaryEncryptionPrivateKey.trim()
+            ? form.secondaryEncryptionPrivateKey
+            : undefined,
+      clearSecondaryEncryptionKeypair:
+        !isOidc && form.clearSecondaryEncryptionKeypair ? true : undefined,
       claimRoleMappings: mappings,
     };
     setSaving(true);
@@ -949,6 +1030,17 @@ export const SsoIdpSection: React.FC = () => {
             encryptionPrivateKey: undefined,
             encryptionPrivateKeyConfigured: undefined,
             clearEncryptionKeypair: undefined,
+            nameIdFormat: undefined,
+            forceAuthn: undefined,
+            authnContextClassRef: undefined,
+            secondarySigningCertificate: undefined,
+            secondarySigningPrivateKey: undefined,
+            secondarySigningPrivateKeyConfigured: undefined,
+            clearSecondarySigningKeypair: undefined,
+            secondaryEncryptionCertificate: undefined,
+            secondaryEncryptionPrivateKey: undefined,
+            secondaryEncryptionPrivateKeyConfigured: undefined,
+            clearSecondaryEncryptionKeypair: undefined,
           }
         : {
             issuer: undefined,
@@ -1645,6 +1737,135 @@ export const SsoIdpSection: React.FC = () => {
                     }}
                   />{" "}
                   {message(ADMIN_MSG.SSO_FORM_ENCRYPTION_CLEAR)}
+                </label>
+              )}
+              <label htmlFor="sso-idp-nameid-format">
+                {message(ADMIN_MSG.SSO_FORM_NAMEID_FORMAT)}
+              </label>
+              <select
+                id="sso-idp-nameid-format"
+                data-testid="sso-idp-nameid-format"
+                value={text(form.nameIdFormat)}
+                onChange={(e) => setForm({ ...form, nameIdFormat: e.target.value })}
+              >
+                {NAMEID_FORMAT_OPTIONS.map((value) => (
+                  <option key={value || "unspecified"} value={value}>
+                    {value || NAMEID_FORMAT_UNSPECIFIED}
+                  </option>
+                ))}
+              </select>
+              <label>
+                <input
+                  type="checkbox"
+                  data-testid="sso-idp-force-authn"
+                  checked={Boolean(form.forceAuthn)}
+                  onChange={(e) => setForm({ ...form, forceAuthn: e.target.checked })}
+                />{" "}
+                {message(ADMIN_MSG.SSO_FORM_FORCE_AUTHN)}
+              </label>
+              <label htmlFor="sso-idp-authn-context">
+                {message(ADMIN_MSG.SSO_FORM_AUTHN_CONTEXT)}
+              </label>
+              <input
+                id="sso-idp-authn-context"
+                data-testid="sso-idp-authn-context"
+                placeholder="urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport"
+                value={text(form.authnContextClassRef)}
+                onChange={(e) => setForm({ ...form, authnContextClassRef: e.target.value })}
+              />
+              <p data-testid="sso-idp-saml-rollover-help">
+                {message(ADMIN_MSG.SSO_FORM_SAML_ROLLOVER_HELP)}
+              </p>
+              <label htmlFor="sso-idp-secondary-signing-cert">
+                {message(ADMIN_MSG.SSO_FORM_SECONDARY_SIGNING_CERT)}
+              </label>
+              <textarea
+                id="sso-idp-secondary-signing-cert"
+                data-testid="sso-idp-secondary-signing-cert"
+                disabled={Boolean(form.clearSecondarySigningKeypair)}
+                value={text(form.secondarySigningCertificate)}
+                onChange={(e) =>
+                  setForm({ ...form, secondarySigningCertificate: e.target.value })
+                }
+              />
+              <label htmlFor="sso-idp-secondary-signing-key">
+                {message(ADMIN_MSG.SSO_FORM_SECONDARY_SIGNING_KEY)}
+              </label>
+              <textarea
+                id="sso-idp-secondary-signing-key"
+                data-testid="sso-idp-secondary-signing-key"
+                autoComplete="off"
+                disabled={Boolean(form.clearSecondarySigningKeypair)}
+                value={text(form.secondarySigningPrivateKey)}
+                onChange={(e) =>
+                  setForm({ ...form, secondarySigningPrivateKey: e.target.value })
+                }
+              />
+              {editingId != null &&
+                form.secondarySigningPrivateKeyConfigured &&
+                !form.clearSecondarySigningKeypair && (
+                  <p data-testid="sso-idp-secondary-signing-key-keep">
+                    {message(ADMIN_MSG.SSO_FORM_SECONDARY_SIGNING_KEY_KEEP)}
+                  </p>
+                )}
+              {editingId != null && form.secondarySigningPrivateKeyConfigured && (
+                <label>
+                  <input
+                    type="checkbox"
+                    data-testid="sso-idp-secondary-signing-clear"
+                    checked={Boolean(form.clearSecondarySigningKeypair)}
+                    onChange={(e) => {
+                      // Do NOT blank the fields here (Codex P2, #9272 pattern): unchecking
+                      // must restore the administrator's cert/key exactly.
+                      setForm({ ...form, clearSecondarySigningKeypair: e.target.checked });
+                    }}
+                  />{" "}
+                  {message(ADMIN_MSG.SSO_FORM_SECONDARY_SIGNING_CLEAR)}
+                </label>
+              )}
+              <label htmlFor="sso-idp-secondary-encryption-cert">
+                {message(ADMIN_MSG.SSO_FORM_SECONDARY_ENCRYPTION_CERT)}
+              </label>
+              <textarea
+                id="sso-idp-secondary-encryption-cert"
+                data-testid="sso-idp-secondary-encryption-cert"
+                disabled={Boolean(form.clearSecondaryEncryptionKeypair)}
+                value={text(form.secondaryEncryptionCertificate)}
+                onChange={(e) =>
+                  setForm({ ...form, secondaryEncryptionCertificate: e.target.value })
+                }
+              />
+              <label htmlFor="sso-idp-secondary-encryption-key">
+                {message(ADMIN_MSG.SSO_FORM_SECONDARY_ENCRYPTION_KEY)}
+              </label>
+              <textarea
+                id="sso-idp-secondary-encryption-key"
+                data-testid="sso-idp-secondary-encryption-key"
+                autoComplete="off"
+                disabled={Boolean(form.clearSecondaryEncryptionKeypair)}
+                value={text(form.secondaryEncryptionPrivateKey)}
+                onChange={(e) =>
+                  setForm({ ...form, secondaryEncryptionPrivateKey: e.target.value })
+                }
+              />
+              {editingId != null &&
+                form.secondaryEncryptionPrivateKeyConfigured &&
+                !form.clearSecondaryEncryptionKeypair && (
+                  <p data-testid="sso-idp-secondary-encryption-key-keep">
+                    {message(ADMIN_MSG.SSO_FORM_SECONDARY_ENCRYPTION_KEY_KEEP)}
+                  </p>
+                )}
+              {editingId != null && form.secondaryEncryptionPrivateKeyConfigured && (
+                <label>
+                  <input
+                    type="checkbox"
+                    data-testid="sso-idp-secondary-encryption-clear"
+                    checked={Boolean(form.clearSecondaryEncryptionKeypair)}
+                    onChange={(e) => {
+                      setForm({ ...form, clearSecondaryEncryptionKeypair: e.target.checked });
+                    }}
+                  />{" "}
+                  {message(ADMIN_MSG.SSO_FORM_SECONDARY_ENCRYPTION_CLEAR)}
                 </label>
               )}
               <span>{message(ADMIN_MSG.SSO_FORM_IDP_CERTS_ADD)}</span>

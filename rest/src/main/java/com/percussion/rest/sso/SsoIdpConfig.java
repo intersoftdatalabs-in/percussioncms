@@ -62,6 +62,67 @@ public class SsoIdpConfig {
   /** Default groups claim when {@code groupsClaim} is blank (#9241). */
   public static final String DEFAULT_GROUPS_CLAIM = "groups";
 
+  /** SAML NameID format used when {@code nameIdFormat} is blank (#9317): the historical default. */
+  public static final String NAMEID_FORMAT_UNSPECIFIED =
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified";
+
+  /**
+   * SAML NameID format: transient (#9317). Retained with its correct SAML 2.0 URN, but not
+   * accepted on save (#9354 round 3): transient identifiers are ephemeral per login while
+   * sign-in uses the NameID itself as the CMS username/account-link key, so an honoring IdP
+   * would break returning users until account selection can use a stable authenticated
+   * attribute independent of the NameID.
+   */
+  public static final String NAMEID_FORMAT_TRANSIENT =
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
+
+  /**
+   * SAML NameID format: persistent (#9317). Persistent values are opaque (§8.3.7) and may
+   * contain characters such as {@code =} or {@code /}; sign-in preserves the bounded opaque
+   * subject through account-link resolution and validates the effective CMS user name
+   * separately, so linked opaque subjects sign in as their linked user while unlinked
+   * opaque subjects are rejected (#9354 round 4).
+   */
+  public static final String NAMEID_FORMAT_PERSISTENT =
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent";
+
+  /** SAML NameID format: email address (#9317). */
+  public static final String NAMEID_FORMAT_EMAIL =
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress";
+
+  /**
+   * SAML NameID format: encrypted (#9317) — a SAML 2.0 URN, not SAML 1.1. Retained with its
+   * correct URN, but not accepted on save until {@code EncryptedID} subject handling exists
+   * (the parser consumes only direct {@code NameID} values today; #9354 round 2).
+   */
+  public static final String NAMEID_FORMAT_ENCRYPTED =
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:encrypted";
+
+  /**
+   * SAML NameID format: Kerberos principal name (#9317) — a SAML 2.0 URN, not SAML 1.1.
+   * Retained with its correct URN, but not accepted on save until the parser can consume
+   * {@code name/instance@REALM} values (#9354 round 2).
+   */
+  public static final String NAMEID_FORMAT_KERBEROS =
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:kerberos";
+
+  /**
+   * SAML NameID format: X.509 subject name (#9317). Standard casing is {@code X509SubjectName}
+   * (capital X) in the SAML 1.1 URN (SAML 2.0 Core §8.3.3). Retained with its correct URN, but
+   * not accepted on save until the parser can consume DN values (#9354 round 2).
+   */
+  public static final String NAMEID_FORMAT_X509_SUBJECT_NAME =
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:X509SubjectName";
+
+  /**
+   * SAML NameID format: Windows domain qualified name (#9317). Standard casing is {@code
+   * WindowsDomainQualifiedName} (capital W) in the SAML 1.1 URN (SAML 2.0 Core §8.3.4).
+   * Retained with its correct URN, but not accepted on save until the parser can consume
+   * {@code DOMAIN&#92;user} values (#9354 round 2).
+   */
+  public static final String NAMEID_FORMAT_WINDOWS_DOMAIN_QUALIFIED_NAME =
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:WindowsDomainQualifiedName";
+
   private String id;
   private String displayName;
   private SsoProviderType type;
@@ -147,6 +208,48 @@ public class SsoIdpConfig {
   private Boolean clearEncryptionKeypair;
 
   private List<ClaimRoleMapping> claimRoleMappings = new ArrayList<>();
+
+  // SAML 2.0 protocol options (#9317): blank/absent preserves the historical posture
+  // (unspecified NameID format, no ForceAuthn, no required authentication context).
+  private String nameIdFormat;
+  private Boolean forceAuthn;
+  private String authnContextClassRef;
+
+  // Staged (secondary) SP signing keypair for rollover (#9317): the certificate is published
+  // in SP metadata as an additional signing KeyDescriptor so the IdP can trust it before the
+  // staged key becomes active; the private key is write-only and encrypted at rest.
+  private String secondarySigningCertificate;
+
+  @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+  private String secondarySigningPrivateKey;
+
+  private Boolean secondarySigningPrivateKeyConfigured;
+
+  /**
+   * Write-only instruction (#9317): {@code true} on a save removes the stored staged signing
+   * certificate and private key together. Blank/absent keeps the stored pair. Never persisted
+   * and never echoed on read.
+   */
+  @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+  private Boolean clearSecondarySigningKeypair;
+
+  // Staged (secondary) SP encryption keypair for rollover (#9317): the certificate is published
+  // as an additional encryption KeyDescriptor so the IdP may encrypt assertions to either key
+  // during rollover; both private keys are tried when decrypting. Write-only key material.
+  private String secondaryEncryptionCertificate;
+
+  @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+  private String secondaryEncryptionPrivateKey;
+
+  private Boolean secondaryEncryptionPrivateKeyConfigured;
+
+  /**
+   * Write-only instruction (#9317): {@code true} on a save removes the stored staged encryption
+   * certificate and private key together. Blank/absent keeps the stored pair; never persisted
+   * and never echoed on read.
+   */
+  @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+  private Boolean clearSecondaryEncryptionKeypair;
 
   public SsoIdpConfig() {}
 
@@ -714,5 +817,210 @@ public class SsoIdpConfig {
   public void setClaimRoleMappings(List<ClaimRoleMapping> claimRoleMappings) {
     this.claimRoleMappings =
         claimRoleMappings != null ? new ArrayList<>(claimRoleMappings) : new ArrayList<>();
+  }
+
+  /**
+   * Effective NameID format (#9317): the configured format when non-blank, otherwise the
+   * historical {@code unspecified} format. Not a bean getter — never serialized as its own
+   * wire field.
+   */
+  public String effectiveNameIdFormat() {
+    return nameIdFormat != null && !nameIdFormat.isBlank()
+        ? nameIdFormat.trim()
+        : NAMEID_FORMAT_UNSPECIFIED;
+  }
+
+  /**
+   * Effective required authentication-context class reference (#9317): the configured value
+   * when non-blank, otherwise {@code null} (no assertion AuthnContext is required). Not a bean
+   * getter — never serialized as its own wire field.
+   */
+  public String effectiveAuthnContextClassRef() {
+    return authnContextClassRef != null && !authnContextClassRef.isBlank()
+        ? authnContextClassRef.trim()
+        : null;
+  }
+
+  /**
+   * Whether ForceAuthn is requested (#9317): blank/absent means {@code false}. Deliberately
+   * not named {@code isForceAuthn()}: Jackson would autodetect that as a second getter for
+   * the {@code forceAuthn} property and break wire deserialization (live Playwright proof).
+   */
+  public boolean effectiveForceAuthn() {
+    return Boolean.TRUE.equals(forceAuthn);
+  }
+
+  /**
+   * Effective SP signing certificates (#9317): the primary certificate first, then the staged
+   * secondary certificate, trimmed and deduplicated — mirrors {@link #effectiveIdpCertificates()}.
+   * Not a bean getter — never serialized as its own wire field.
+   */
+  public List<String> effectiveSigningCertificates() {
+    return dedupedCertificates(signingCertificate, secondarySigningCertificate);
+  }
+
+  /**
+   * Effective SP encryption certificates (#9317): the primary certificate first, then the staged
+   * secondary certificate, trimmed and deduplicated. Not a bean getter.
+   */
+  public List<String> effectiveEncryptionCertificates() {
+    return dedupedCertificates(encryptionCertificate, secondaryEncryptionCertificate);
+  }
+
+  private static List<String> dedupedCertificates(String primary, String secondary) {
+    List<String> out = new ArrayList<>();
+    java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+    for (String certificate : new String[] {primary, secondary}) {
+      if (certificate != null && !certificate.isBlank()) {
+        String trimmed = certificate.trim();
+        if (seen.add(trimmed)) {
+          out.add(trimmed);
+        }
+      }
+    }
+    return out;
+  }
+
+  @Schema(
+      description =
+          "SAML NameID format requested in the AuthnRequest and advertised in SP metadata."
+              + " Supported values are the unspecified, persistent, and emailAddress"
+              + " nameid-format URNs — the stable formats the assertion parser can consume"
+              + " (persistent values are opaque: linked subjects resolve through account"
+              + " linking and unlinked opaque subjects are rejected at sign-in);"
+              + " transient is rejected on save because its ephemeral per-login identifiers"
+              + " cannot identify a returning user (the NameID is used as the CMS"
+              + " username/account-link key), and other standard formats (encrypted,"
+              + " kerberos, X509SubjectName, WindowsDomainQualifiedName) are rejected until"
+              + " subject handling for them exists. Blank uses unspecified, the historical"
+              + " default (#9317).")
+  public String getNameIdFormat() {
+    return nameIdFormat;
+  }
+
+  public void setNameIdFormat(String nameIdFormat) {
+    this.nameIdFormat = nameIdFormat;
+  }
+
+  @Schema(
+      description =
+          "When true, the AuthnRequest carries ForceAuthn=\"true\", requiring the IdP to"
+              + " re-authenticate the user (#9317). Blank/false preserves current behavior.")
+  public Boolean getForceAuthn() {
+    return forceAuthn;
+  }
+
+  public void setForceAuthn(Boolean forceAuthn) {
+    this.forceAuthn = forceAuthn;
+  }
+
+  @Schema(
+      description =
+          "Required SAML authentication-context class reference (URI), sent as"
+              + " RequestedAuthnContext in the AuthnRequest and verified against the assertion"
+              + " AuthnContext at sign-in. Blank requires no particular context (#9317).")
+  public String getAuthnContextClassRef() {
+    return authnContextClassRef;
+  }
+
+  public void setAuthnContextClassRef(String authnContextClassRef) {
+    this.authnContextClassRef = authnContextClassRef;
+  }
+
+  @Schema(
+      description =
+          "Staged secondary SP signing certificate for key rollover (public; published as an"
+              + " additional signing KeyDescriptor in SP metadata, #9317)")
+  public String getSecondarySigningCertificate() {
+    return secondarySigningCertificate;
+  }
+
+  public void setSecondarySigningCertificate(String secondarySigningCertificate) {
+    this.secondarySigningCertificate = secondarySigningCertificate;
+  }
+
+  @Schema(
+      description =
+          "Staged secondary SP signing private key. Write-only: encrypted at rest, never"
+              + " returned. Blank on update keeps the stored key; use"
+              + " clearSecondarySigningKeypair to remove the staged pair (#9317).")
+  public String getSecondarySigningPrivateKey() {
+    return secondarySigningPrivateKey;
+  }
+
+  public void setSecondarySigningPrivateKey(String secondarySigningPrivateKey) {
+    this.secondarySigningPrivateKey = secondarySigningPrivateKey;
+  }
+
+  @Schema(description = "True when a staged secondary signing private key is stored (read-only flag)")
+  public Boolean getSecondarySigningPrivateKeyConfigured() {
+    return secondarySigningPrivateKeyConfigured;
+  }
+
+  public void setSecondarySigningPrivateKeyConfigured(Boolean secondarySigningPrivateKeyConfigured) {
+    this.secondarySigningPrivateKeyConfigured = secondarySigningPrivateKeyConfigured;
+  }
+
+  @Schema(
+      description =
+          "Write-only clear instruction: true removes the stored staged secondary SP signing"
+              + " certificate and private key together. Cannot be combined with new staged"
+              + " signing material; never persisted and never returned on read (#9317).")
+  public Boolean getClearSecondarySigningKeypair() {
+    return clearSecondarySigningKeypair;
+  }
+
+  public void setClearSecondarySigningKeypair(Boolean clearSecondarySigningKeypair) {
+    this.clearSecondarySigningKeypair = clearSecondarySigningKeypair;
+  }
+
+  @Schema(
+      description =
+          "Staged secondary SP encryption certificate for key rollover (public; published as an"
+              + " additional encryption KeyDescriptor in SP metadata, #9317)")
+  public String getSecondaryEncryptionCertificate() {
+    return secondaryEncryptionCertificate;
+  }
+
+  public void setSecondaryEncryptionCertificate(String secondaryEncryptionCertificate) {
+    this.secondaryEncryptionCertificate = secondaryEncryptionCertificate;
+  }
+
+  @Schema(
+      description =
+          "Staged secondary SP encryption private key (RSA). Write-only: encrypted at rest,"
+              + " never returned. Blank on update keeps the stored key; use"
+              + " clearSecondaryEncryptionKeypair to remove the staged pair (#9317).")
+  public String getSecondaryEncryptionPrivateKey() {
+    return secondaryEncryptionPrivateKey;
+  }
+
+  public void setSecondaryEncryptionPrivateKey(String secondaryEncryptionPrivateKey) {
+    this.secondaryEncryptionPrivateKey = secondaryEncryptionPrivateKey;
+  }
+
+  @Schema(
+      description =
+          "True when a staged secondary encryption private key is stored (read-only flag)")
+  public Boolean getSecondaryEncryptionPrivateKeyConfigured() {
+    return secondaryEncryptionPrivateKeyConfigured;
+  }
+
+  public void setSecondaryEncryptionPrivateKeyConfigured(
+      Boolean secondaryEncryptionPrivateKeyConfigured) {
+    this.secondaryEncryptionPrivateKeyConfigured = secondaryEncryptionPrivateKeyConfigured;
+  }
+
+  @Schema(
+      description =
+          "Write-only clear instruction: true removes the stored staged secondary SP encryption"
+              + " certificate and private key together. Cannot be combined with new staged"
+              + " encryption material; never persisted and never returned on read (#9317).")
+  public Boolean getClearSecondaryEncryptionKeypair() {
+    return clearSecondaryEncryptionKeypair;
+  }
+
+  public void setClearSecondaryEncryptionKeypair(Boolean clearSecondaryEncryptionKeypair) {
+    this.clearSecondaryEncryptionKeypair = clearSecondaryEncryptionKeypair;
   }
 }

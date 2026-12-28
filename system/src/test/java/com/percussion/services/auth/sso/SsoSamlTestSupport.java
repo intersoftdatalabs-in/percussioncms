@@ -148,9 +148,13 @@ public final class SsoSamlTestSupport {
     public String confirmationNotOnOrAfter = Instant.now().plusSeconds(300).toString();
     public String status = "urn:oasis:names:tc:SAML:2.0:status:Success";
     public String nameId = "alice";
+    /** NameID {@code Format} attribute (#9354); {@code null} omits the attribute. */
+    public String nameIdFormat;
     public Map<String, List<String>> attributes = new LinkedHashMap<>();
     public List<List<String>> audienceRestrictionGroups = new ArrayList<>();
     public List<ConfirmationSpec> confirmations = new ArrayList<>();
+    /** AuthnContextClassRef values for the AuthnStatement (#9317); empty emits no statement. */
+    public List<String> authnContextClassRefs = new ArrayList<>();
 
     public ResponseSpec attribute(String name, String... values) {
       attributes.computeIfAbsent(name, k -> new ArrayList<>()).addAll(List.of(values));
@@ -612,6 +616,9 @@ public final class SsoSamlTestSupport {
 
     Element subject = doc.createElementNS(NS_SAML_ASSERTION, "saml:Subject");
     Element nameId = doc.createElementNS(NS_SAML_ASSERTION, "saml:NameID");
+    if (spec.nameIdFormat != null) {
+      nameId.setAttribute("Format", spec.nameIdFormat);
+    }
     nameId.setTextContent(spec.nameId);
     subject.appendChild(nameId);
     if (spec.confirmations.isEmpty()) {
@@ -652,6 +659,19 @@ public final class SsoSamlTestSupport {
       }
     }
     assertion.appendChild(conditions);
+
+    if (!spec.authnContextClassRefs.isEmpty()) {
+      Element authnStatement = doc.createElementNS(NS_SAML_ASSERTION, "saml:AuthnStatement");
+      Element authnContext = doc.createElementNS(NS_SAML_ASSERTION, "saml:AuthnContext");
+      for (String classRef : spec.authnContextClassRefs) {
+        Element classRefElement =
+            doc.createElementNS(NS_SAML_ASSERTION, "saml:AuthnContextClassRef");
+        classRefElement.setTextContent(classRef);
+        authnContext.appendChild(classRefElement);
+      }
+      authnStatement.appendChild(authnContext);
+      assertion.appendChild(authnStatement);
+    }
 
     if (!spec.attributes.isEmpty()) {
       Element statement = doc.createElementNS(NS_SAML_ASSERTION, "saml:AttributeStatement");
