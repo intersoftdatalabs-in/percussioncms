@@ -41,9 +41,15 @@ export interface ExplorerConfirmDialogs {
  * initial focus on Cancel). A second request resolves the displaced
  * promise fail-closed, and unmount resolves any pending promise
  * fail-closed, so no action can run on a missing answer.</p>
+ *
+ * <p>An optional {@code resetKey} (#9368) cancels any pending confirmation
+ * fail-closed and clears the dialog when it changes (for example when the
+ * host switches to another item), so a confirmation opened for one item can
+ * never approve an action against the next.</p>
  */
 export function useExplorerConfirmDialog(
   testIdPrefix: string,
+  resetKey?: string | number | null,
 ): ExplorerConfirmDialogs {
   const [confirmBody, setConfirmBody] = useState<string | null>(null);
   const confirmResolveRef = useRef<((confirmed: boolean) => void) | null>(
@@ -79,6 +85,20 @@ export function useExplorerConfirmDialog(
       }
     };
   }, []);
+
+  const resetKeyRef = useRef(resetKey);
+  useEffect(() => {
+    if (resetKeyRef.current === resetKey) {
+      return;
+    }
+    resetKeyRef.current = resetKey;
+    const confirmResolve = confirmResolveRef.current;
+    confirmResolveRef.current = null;
+    setConfirmBody(null);
+    if (confirmResolve) {
+      confirmResolve(false);
+    }
+  }, [resetKey]);
 
   const element = (
     <>

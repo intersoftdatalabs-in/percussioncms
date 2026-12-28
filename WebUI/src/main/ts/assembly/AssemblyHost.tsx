@@ -1171,8 +1171,11 @@ export function AssemblyHost({
 }: AssemblyHostProps = {}): React.ReactElement {
   const navigate = useNavigate();
   const [params, setSearchParams] = useSearchParams();
-  const editorConfirmDialogs = useExplorerConfirmDialog("assembly-lifecycle-confirm");
   const contentId = parsePositiveInt(params.get("contentId"));
+  const editorConfirmDialogs = useExplorerConfirmDialog(
+    "assembly-lifecycle-confirm",
+    contentId,
+  );
   const requestedTemplateId = parsePositiveInt(params.get("templateId"));
   const resolvedAutosaveStore: AutosaveStorage | null =
     autosaveStorage === undefined
@@ -5599,22 +5602,79 @@ export function AssemblyHost({
   }
 
   /**
+   * True when the open item changed while a lifecycle confirm or request
+   * was pending (#9368 Codex P2): a confirmation opened for one item must
+   * never act on the next item. Checks both the reset epoch and the live
+   * item id mirror so pre-effect navigation is also rejected.
+   */
+  function lifecycleRequestStale(gen: number, itemId: string): boolean {
+    return (
+      gen !== lifecycleGenRef.current ||
+      activeContentIdRef.current !== itemId
+    );
+  }
+
+  /**
    * Apply refreshed server fields to the assembled overlay after a
    * lifecycle write (rename, #9368) and rebase the saved snapshot on them.
+   * Edits made while the write was in flight are preserved: untouched
+   * fields adopt the refreshed server values, locally edited fields keep
+   * the author's draft, and the dirty/autosave state is recomputed instead
+   * of silently overwritten (rename in-flight edit loss, Codex P2).
    */
   function applyLifecycleReloadedFields(refreshed: ItemEditorFields): void {
     const ownerId = String(contentId ?? "");
-    setFieldPayload(refreshed);
-    clearMetadataDraft();
-    setFieldErrors({});
-    const refreshedOverlay = contentOverlayFields(refreshed, schemaFields);
     const doc = getPreviewDocument(frameRef.current);
+    const bar = fieldBarNode();
+    const visible = collectVisibleFieldEdits(
+      doc,
+      bar,
+      ownerId,
+      overlayFieldsRef.current,
+    );
+    const metadataEdits = metadataFieldEdits(
+      contentId,
+      metadataRowsRef.current,
+      metadataDraftRef.current,
+    );
+    const locallyEdited = new Set([
+      ...changedOverlayEdits(visible, fieldBaselineRef.current).map(
+        (edit) => edit.name,
+      ),
+      ...metadataEdits.map((edit) => edit.name),
+    ]);
+    const refreshedOverlay = contentOverlayFields(refreshed, schemaFields);
+    setFieldPayload(refreshed);
+    setFieldErrors({});
+    if (locallyEdited.size > 0) {
+      const untouched = refreshedOverlay
+        .filter((field) => !locallyEdited.has(field.name))
+        .map((field) => ({ name: field.name, value: field.value }));
+      if (doc != null) {
+        restoreOverlayValues(doc, untouched);
+      }
+      if (bar != null) {
+        restoreOverlayValues(bar, untouched);
+      }
+      const nextBaseline = new Map(fieldBaselineRef.current);
+      for (const field of untouched) {
+        nextBaseline.set(
+          overlayEditKey({ contentId: ownerId, name: field.name }),
+          field.value,
+        );
+      }
+      fieldBaselineRef.current = nextBaseline;
+      // Keep the metadata draft (it only holds edited rows) and recompute
+      // dirty/autosave so the newer edits stay guarded.
+      syncSessionDraft();
+      return;
+    }
+    clearMetadataDraft();
     if (doc != null) {
       const hits = applyFieldOverlay(doc, refreshedOverlay, ownerId);
       restoreOverlayValues(doc, refreshedOverlay);
       setInlineFieldNames([...new Set(hits.map((hit) => hit.name))]);
     }
-    const bar = fieldBarNode();
     if (bar != null) {
       restoreOverlayValues(bar, refreshedOverlay);
     }
@@ -5666,11 +5726,11 @@ export function AssemblyHost({
     setRenameErrorDetail("");
     const itemId = String(contentId);
     try {
-      if (!(await confirmDiscardForLeave()) || gen !== lifecycleGenRef.current) {
+      if (!(await confirmDiscardForLeave()) || lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const located = await loadItemLocation(itemId);
-      if (previewOnlyRef.current || gen !== lifecycleGenRef.current) {
+      if (previewOnlyRef.current || lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const itemPath = String(located?.path ?? "").trim();
@@ -5679,11 +5739,11 @@ export function AssemblyHost({
         return;
       }
       await renameItem(itemPath, wanted);
-      if (gen !== lifecycleGenRef.current) {
+      if (lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const refreshed = await loadFields(itemId);
-      if (gen !== lifecycleGenRef.current) {
+      if (lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const loaded = assemblyListingName(refreshed);
@@ -5696,7 +5756,7 @@ export function AssemblyHost({
       setItemPath(itemPathAfterRename(itemPath, wanted));
       setRenameDone(true);
     } catch (err) {
-      if (isSessionRedirectError(err) || gen !== lifecycleGenRef.current) {
+      if (isSessionRedirectError(err) || lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const errorKey = assemblyRenameErrorKey(editorRenameErrorReason(err));
@@ -5720,13 +5780,14 @@ export function AssemblyHost({
       return;
     }
     const gen = lifecycleGenRef.current;
+    const itemId = String(contentId);
     setMoveBusy(true);
     setMoveDone(false);
     setMoveErrorKey(null);
     setMoveErrorDetail("");
     try {
-      const located = await loadItemLocation(String(contentId));
-      if (previewOnlyRef.current || gen !== lifecycleGenRef.current) {
+      const located = await loadItemLocation(itemId);
+      if (previewOnlyRef.current || lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const parent = parentFolderOfItemPath(located?.path);
@@ -5737,7 +5798,7 @@ export function AssemblyHost({
       setMoveSourceParent(parent);
       setMoveOpen(true);
     } catch (err) {
-      if (isSessionRedirectError(err) || gen !== lifecycleGenRef.current) {
+      if (isSessionRedirectError(err) || lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const errorKey = assemblyMoveErrorKey(editorMoveErrorReason(err));
@@ -5765,13 +5826,14 @@ export function AssemblyHost({
       return;
     }
     const gen = lifecycleGenRef.current;
+    const itemId = String(contentId);
     setMoveBusy(true);
     setMoveDone(false);
     setMoveErrorKey(null);
     setMoveErrorDetail("");
     try {
-      const located = await loadItemLocation(String(contentId));
-      if (previewOnlyRef.current || gen !== lifecycleGenRef.current) {
+      const located = await loadItemLocation(itemId);
+      if (previewOnlyRef.current || lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const source = String(located?.path ?? "").trim();
@@ -5785,14 +5847,14 @@ export function AssemblyHost({
         return;
       }
       await moveItem(source, target);
-      if (gen !== lifecycleGenRef.current) {
+      if (lifecycleRequestStale(gen, itemId)) {
         return;
       }
       setMoveSourceParent(target);
       setItemPath(itemPathAfterMove(source, target));
       setMoveDone(true);
     } catch (err) {
-      if (isSessionRedirectError(err) || gen !== lifecycleGenRef.current) {
+      if (isSessionRedirectError(err) || lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const errorKey = assemblyMoveErrorKey(editorMoveErrorReason(err));
@@ -5814,18 +5876,30 @@ export function AssemblyHost({
       setCopyErrorKey(EDITOR_MSG.COPY_UNAVAILABLE);
       return;
     }
+    const itemId = String(contentId);
+    const gen = lifecycleGenRef.current;
     const confirmFn = confirmCopy ?? editorConfirmDialogs.confirm;
     if (!(await confirmFn(message(assemblyCopyConfirmKey(kind))))) {
       return;
     }
-    if (!(await confirmDiscardForLeave())) {
+    if (lifecycleRequestStale(gen, itemId)) {
       return;
     }
-    await continueCopy(kind);
+    if (
+      !(await confirmDiscardForLeave()) ||
+      lifecycleRequestStale(gen, itemId)
+    ) {
+      return;
+    }
+    await continueCopy(kind, gen, itemId);
   }
 
-  async function continueCopy(kind: EditorCopyKind): Promise<void> {
-    if (contentId == null) {
+  async function continueCopy(
+    kind: EditorCopyKind,
+    gen: number,
+    itemId: string,
+  ): Promise<void> {
+    if (contentId == null || lifecycleRequestStale(gen, itemId)) {
       return;
     }
     if (previewOnlyRef.current) {
@@ -5833,17 +5907,15 @@ export function AssemblyHost({
       setCopyErrorDetail("");
       return;
     }
-    const gen = lifecycleGenRef.current;
     setCopyBusy(true);
     setCopyErrorKey(null);
     setCopyErrorDetail("");
-    const itemId = String(contentId);
     try {
       const result =
         kind === "promotable"
           ? await copyPromotable(itemId)
           : await copyItem(itemId);
-      if (gen !== lifecycleGenRef.current) {
+      if (lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const nextId = assemblyCopyLandingId(result);
@@ -5852,19 +5924,22 @@ export function AssemblyHost({
         setCopyErrorDetail("Copy result was missing item id");
         return;
       }
-      if (!(await confirmDiscardForLeave()) || gen !== lifecycleGenRef.current) {
+      if (
+        !(await confirmDiscardForLeave()) ||
+        lifecycleRequestStale(gen, itemId)
+      ) {
         return;
       }
       switchOpenItem(nextId);
     } catch (err) {
-      if (isSessionRedirectError(err) || gen !== lifecycleGenRef.current) {
+      if (isSessionRedirectError(err) || lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const errorKey = assemblyCopyErrorKey(editorCopyErrorReason(err));
       setCopyErrorKey(errorKey);
       setCopyErrorDetail(formatApiError(err, message(errorKey)));
     } finally {
-      if (gen === lifecycleGenRef.current) {
+      if (!lifecycleRequestStale(gen, itemId)) {
         setCopyBusy(false);
       }
     }
@@ -5880,14 +5955,15 @@ export function AssemblyHost({
       return;
     }
     const gen = lifecycleGenRef.current;
+    const itemId = String(contentId);
     setCopyBusy(true);
     setCopyFolderDone("");
     setCopyErrorKey(null);
     setCopyErrorDetail("");
     setCopyFolderServerError(null);
     try {
-      const located = await loadItemLocation(String(contentId));
-      if (previewOnlyRef.current || gen !== lifecycleGenRef.current) {
+      const located = await loadItemLocation(itemId);
+      if (previewOnlyRef.current || lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const parent = parentFolderOfItemPath(located?.path);
@@ -5898,7 +5974,7 @@ export function AssemblyHost({
       setCopyFolderDefault(parent);
       setCopyFolderOpen(true);
     } catch (err) {
-      if (isSessionRedirectError(err) || gen !== lifecycleGenRef.current) {
+      if (isSessionRedirectError(err) || lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const errorKey = assemblyCopyErrorKey(editorCopyErrorReason(err));
@@ -5927,13 +6003,14 @@ export function AssemblyHost({
       return;
     }
     const gen = lifecycleGenRef.current;
+    const itemId = String(contentId);
     setCopyBusy(true);
     setCopyFolderDone("");
     setCopyErrorKey(null);
     setCopyErrorDetail("");
     try {
-      const located = await loadItemLocation(String(contentId));
-      if (previewOnlyRef.current || gen !== lifecycleGenRef.current) {
+      const located = await loadItemLocation(itemId);
+      if (previewOnlyRef.current || lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const source = String(located?.path ?? "").trim();
@@ -5942,12 +6019,12 @@ export function AssemblyHost({
         return;
       }
       await copyItemToFolder(source, target);
-      if (gen !== lifecycleGenRef.current) {
+      if (lifecycleRequestStale(gen, itemId)) {
         return;
       }
       setCopyFolderDone(target);
     } catch (err) {
-      if (isSessionRedirectError(err) || gen !== lifecycleGenRef.current) {
+      if (isSessionRedirectError(err) || lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const reason = editorCopyErrorReason(err);
@@ -5977,14 +6054,22 @@ export function AssemblyHost({
       setRecycleErrorKey(EDITOR_MSG.RECYCLE_UNAVAILABLE);
       return;
     }
+    const itemId = String(contentId);
+    const gen = lifecycleGenRef.current;
     const confirmFn = confirmRecycle ?? editorConfirmDialogs.confirm;
     if (!(await confirmFn(message(EDITOR_MSG.CONFIRM_RECYCLE)))) {
       return;
     }
-    if (!(await confirmDiscardForLeave())) {
+    if (lifecycleRequestStale(gen, itemId)) {
       return;
     }
-    await continueRecycle();
+    if (
+      !(await confirmDiscardForLeave()) ||
+      lifecycleRequestStale(gen, itemId)
+    ) {
+      return;
+    }
+    await continueRecycle(gen, itemId);
   }
 
   function resetRecycleOutcome(): void {
@@ -5993,16 +6078,19 @@ export function AssemblyHost({
     setRecycleErrorDetail("");
   }
 
-  async function continueRecycle(): Promise<void> {
-    if (contentId == null || previewOnlyRef.current) {
+  async function continueRecycle(gen: number, itemId: string): Promise<void> {
+    if (
+      contentId == null ||
+      previewOnlyRef.current ||
+      lifecycleRequestStale(gen, itemId)
+    ) {
       return;
     }
-    const gen = lifecycleGenRef.current;
     setRecycleBusy(true);
     resetRecycleOutcome();
     try {
-      const target = await resolveRecycleTarget(String(contentId));
-      if (previewOnlyRef.current || gen !== lifecycleGenRef.current) {
+      const target = await resolveRecycleTarget(itemId);
+      if (previewOnlyRef.current || lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const resolved = editorRecycleItemPath(target);
@@ -6012,20 +6100,20 @@ export function AssemblyHost({
         return;
       }
       await recycleItem(resolved.path);
-      if (gen !== lifecycleGenRef.current) {
+      if (lifecycleRequestStale(gen, itemId)) {
         return;
       }
-      setRecycledContentId(contentId);
+      setRecycledContentId(Number(itemId));
       openExplorerOrNavigate(assemblyRecycleRoute(resolved.path));
     } catch (err) {
-      if (isSessionRedirectError(err) || gen !== lifecycleGenRef.current) {
+      if (isSessionRedirectError(err) || lifecycleRequestStale(gen, itemId)) {
         return;
       }
       const errorKey = assemblyRecycleErrorKey(editorRecycleErrorReason(err));
       setRecycleErrorKey(errorKey);
       setRecycleErrorDetail(formatApiError(err, message(errorKey)));
     } finally {
-      if (gen === lifecycleGenRef.current) {
+      if (!lifecycleRequestStale(gen, itemId)) {
         setRecycleBusy(false);
       }
     }

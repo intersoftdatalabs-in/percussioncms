@@ -21,10 +21,12 @@ import { useExplorerConfirmDialog } from "../../../main/ts/contentExplorer/useEx
 
 function Harness({
   onConfirmResult,
+  resetKey,
 }: {
   onConfirmResult?: (value: boolean) => void;
+  resetKey?: string | number | null;
 }): React.ReactElement {
-  const dialogs = useExplorerConfirmDialog("dlg");
+  const dialogs = useExplorerConfirmDialog("dlg", resetKey);
   const [text, setText] = useState("");
   return (
     <div>
@@ -109,5 +111,19 @@ describe("useExplorerConfirmDialog (#8769)", () => {
     await screen.findByTestId("dlg");
     unmount();
     await waitFor(() => expect(seen).toEqual([false]));
+  });
+
+  it("a resetKey change cancels a pending confirm false and closes the dialog (#9368)", async () => {
+    const seen: boolean[] = [];
+    const { rerender } = render(
+      <Harness resetKey="42" onConfirmResult={(v) => seen.push(v)} />,
+    );
+    fireEvent.click(screen.getByText("ask confirm"));
+    await screen.findByTestId("dlg");
+    rerender(
+      <Harness resetKey="99" onConfirmResult={(v) => seen.push(v)} />,
+    );
+    await waitFor(() => expect(seen).toEqual([false]));
+    expect(screen.queryByTestId("dlg")).toBeNull();
   });
 });

@@ -728,6 +728,125 @@ describe("AssemblyHost item lifecycle actions (#9368)", () => {
     expect(screen.queryByTestId("editor-recycle")).toBeNull();
   });
 
+  it("preserves edits made while rename is in flight (#9368 Codex P2)", async () => {
+    let resolveRename: (() => void) | undefined;
+    const renameItem = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRename = resolve;
+        }),
+    );
+    const refreshed: ItemEditorFields = {
+      ...pageFields,
+      name: "Renamed",
+      revision: 4,
+      fields: pageFields.fields.map((field) =>
+        field.name === "sys_title" ? { ...field, value: "Renamed" } : field,
+      ),
+    };
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(pageFields)
+      .mockResolvedValue(refreshed);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        renameItem,
+        loadFields,
+        loadItemLocation: vi.fn().mockResolvedValue({ path: "//Sites/Demo/Home" }),
+      }),
+    );
+    await awaitLifecycleReady();
+    fireEvent.change(screen.getByTestId("editor-rename-name"), {
+      target: { value: "Renamed" },
+    });
+    fireEvent.click(screen.getByTestId("editor-rename"));
+    await waitFor(() => {
+      expect(renameItem).toHaveBeenCalledWith("//Sites/Demo/Home", "Renamed");
+    });
+    // Author edits metadata while the rename POST is still pending.
+    fireEvent.click(screen.getByTestId("assembly-metadata-toggle"));
+    fireEvent.click(screen.getByTestId("editor-metadata-group-toggle-seo"));
+    fireEvent.change(screen.getByTestId("assembly-metadata-field-page_title"), {
+      target: { value: "Mid-flight title" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+    });
+    act(() => {
+      resolveRename?.();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-renamed")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("assembly-metadata-field-page_title") as HTMLInputElement)
+        .value,
+    ).toBe("Mid-flight title");
+    expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+    expect(
+      screen.getByTestId("assembly-host").getAttribute("data-item-path"),
+    ).toBe("//Sites/Demo/Renamed");
+  });
+
+  it.each(["copy", "recycle"] as const)(
+    "cancels a pending %s confirmation when the item changes (#9368 Codex P2)",
+    async (action) => {
+      const copyItem = vi.fn().mockResolvedValue({
+        itemId: "99",
+        folderPath: "//Sites/Demo",
+        promotable: false,
+      });
+      const recycleItem = vi.fn().mockResolvedValue(undefined);
+      const resolveRecycleTarget = vi.fn().mockResolvedValue({
+        path: "//Sites/Demo/Home",
+        type: "percPage",
+      });
+      const loadFields = vi
+        .fn()
+        .mockResolvedValueOnce(pageFields)
+        .mockResolvedValue({
+          ...pageFields,
+          contentId: "99",
+          name: "Other",
+          fields: pageFields.fields.map((field) =>
+            field.name === "sys_title" ? { ...field, value: "Other" } : field,
+          ),
+        });
+      renderHost(
+        "?contentId=42&templateId=7",
+        baseProps({
+          copyItem,
+          recycleItem,
+          resolveRecycleTarget,
+          loadFields,
+        }),
+      );
+      await awaitLifecycleReady();
+      fireEvent.click(
+        screen.getByTestId(
+          action === "copy" ? "editor-new-copy" : "editor-recycle",
+        ),
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("assembly-lifecycle-confirm")).toBeTruthy();
+      });
+      // Navigate to another item while the confirm is open.
+      fireEvent.click(screen.getByTestId("nav-probe"));
+      await waitFor(() => {
+        expect(screen.getByTestId("assembly-content-id").textContent).toContain(
+          "99",
+        );
+      });
+      await waitFor(() => {
+        expect(screen.queryByTestId("assembly-lifecycle-confirm")).toBeNull();
+      });
+      expect(copyItem).not.toHaveBeenCalled();
+      expect(resolveRecycleTarget).not.toHaveBeenCalled();
+      expect(recycleItem).not.toHaveBeenCalled();
+    },
+  );
+
   it("drops a late rename response after the host switches items", async () => {
     let resolveRename: (() => void) | undefined;
     const renameItem = vi.fn(
