@@ -370,3 +370,32 @@ extensions:
           "path-injection",
           "manual",
         ]
+      # PSLocalCommandHandler void validators (CodeQL alert 2135, PR #9448
+      # trusted-base overloads). Runtime: validatePath(File,String) rejects
+      # absolute paths and dot/dotdot segments; the trusted-base overload
+      # canonicalizes path and base and requires canonical containment, and
+      # throws otherwise — so a normal return sanitizes Argument[0].
+      # CodeQL does not model the throwing void validator, flagging
+      # path.exists() after validatePath in doRemoveFileSystemObject.
+      - [
+          "com.percussion.process",
+          "PSLocalCommandHandler",
+          false,
+          "validatePath",
+          "(File,String)",
+          "",
+          "Argument[0]",
+          "path-injection",
+          "manual",
+        ]
+      - [
+          "com.percussion.process",
+          "PSLocalCommandHandler",
+          false,
+          "validatePath",
+          "(File,String,File)",
+          "",
+          "Argument[0]",
+          "path-injection",
+          "manual",
+        ]

@@ -577,3 +577,34 @@ query-filters:
         after rebase onto the mitigation; if re-fingerprinted, dismiss FP
         referencing the suppressions.md row — do not re-edit sinks to chase
         IDs. Same disposition family as #1064/#1066/#1067/#726/#797.
+  # --- CodeQL #2135 PSLocalCommandHandler trusted-base exists residual ---
+  # Runtime: doRemoveFileSystemObject(File, File trustedBase) re-validates via
+  # validatePath immediately before the exists() sink — canonical containment
+  # under the trusted base when a base is supplied (daemon m_pathRoot, itself
+  # gated by PSPathInjectionGuard.requireUnderBase in PSProcessDaemon), and
+  # the relative-only validator (rejects absolute paths and dot/dotdot
+  # segments) when the base is null. removeRecursive re-validates every child.
+  # Model pack Argument[0] barriers for both validatePath overloads
+  # (pack 0.0.16; GHA does not load local packs). Bulk T043 exclude above
+  # already lists this file; dedicated entry + glob keeps the filter matching
+  # after the PR #9448 trusted-base re-fingerprint (SitesAdaptor #1984
+  # pattern). Sink-line // codeql[java/path-injection] is documentation only.
+  # Tests: PSLocalCommandHandlerTrustedBaseTest,
+  # PSLocalCommandHandlerSecurityTest, PSProcessDaemonPathInjectionTest.
+  # Do not re-edit the annotated sink to chase IDs.
+  - exclude:
+      id: java/path-injection
+      paths:
+        - "system/src/main/java/com/percussion/process/PSLocalCommandHandler.java"
+        - "**/process/PSLocalCommandHandler.java"
+      reason: >-
+        Alert #2135: path.exists() in doRemoveFileSystemObject(File, File)
+        after validatePath(path, "doRemoveFileSystemObject", trustedBase)
+        (called twice immediately before the sink). Runtime containment is
+        canonical (getCanonicalFile on base and path, startsWith check)
+        for the trusted-base overloads landed in PR #9448, and
+        relative-only for the null-base public contract; the daemon caller
+        handleRm passes only PSPathInjectionGuard.requireUnderBase-validated
+        files under m_pathRoot. CodeQL does not model the void throwing
+        validatePath validator. Same disposition family as the T043
+        multi-pass residuals (#671-#689, #708-#716) and #2133.
