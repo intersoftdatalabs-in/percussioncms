@@ -66930,16 +66930,16 @@
     <tuv xml:lang="ru"><seg>Переопределить системный jQuery UI</seg></tuv><tuv xml:lang="he"><seg>החלפת jQuery UI של המערכת</seg></tuv><tuv xml:lang="uk"><seg>Перевизначити системний jQuery UI</seg></tuv><tuv xml:lang="lou"><seg>Override system jQuery UI</seg></tuv><tuv xml:lang="pl"><seg>Nadpisz systemowe jQuery UI</seg></tuv><tuv xml:lang="tr"><seg>Sistem jQuery UI'sini geçersiz kıl</seg></tuv><tuv xml:lang="de"><seg>System-jQuery-UI überschreiben</seg></tuv><tuv xml:lang="zh-cn"><seg>覆盖系统 jQuery UI</seg></tuv><tuv xml:lang="ja-jp"><seg>システム jQuery UI を上書きする</seg></tuv><tuv xml:lang="nb"><seg>Overstyr system-jQuery UI</seg></tuv><tuv xml:lang="pt"><seg>Substituir o jQuery UI do sistema</seg></tuv><tuv xml:lang="sv"><seg>Åsidosätt system-jQuery UI</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Additional head content">
       <tuv xml:lang="en-us"><seg>Additional head content</seg></tuv>
-      <tuv xml:lang="ar"><seg>محتوى إضافي للرأس</seg></tuv>
-      <tuv xml:lang="bn"><seg>অতিরিক্ত হেড সামগ্রী</seg></tuv>
-      <tuv xml:lang="es"><seg>Contenido adicional del encabezado</seg></tuv>
-      <tuv xml:lang="fr"><seg>Contenu d'en-tête supplémentaire</seg></tuv>
+      <tuv xml:lang="ar"><seg>محتوى الرأس الإضافي</seg></tuv>
+      <tuv xml:lang="bn"><seg>অতিরিক্ত হেড কন্টেন্ট</seg></tuv>
+      <tuv xml:lang="es"><seg>contenido de encabezado adicional</seg></tuv>
+      <tuv xml:lang="fr"><seg>contenu d'en-tête supplémentaire</seg></tuv>
       <tuv xml:lang="hi"><seg>अतिरिक्त हेड सामग्री</seg></tuv>
-      <tuv xml:lang="it"><seg>Contenuto aggiuntivo dell'intestazione</seg></tuv>
+      <tuv xml:lang="it"><seg>contenuto dell'intestazione aggiuntivo</seg></tuv>
       <tuv xml:lang="nl"><seg>Extra head-inhoud</seg></tuv>
       <tuv xml:lang="te"><seg>అదనపు హెడ్ కంటెంట్</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>附加頁首內容</seg></tuv>
-    <tuv xml:lang="ru"><seg>Дополнительное содержимое заголовка</seg></tuv><tuv xml:lang="he"><seg>תוכן ראש נוסף</seg></tuv><tuv xml:lang="uk"><seg>Додатковий вміст заголовка</seg></tuv><tuv xml:lang="lou"><seg>Additional head content</seg></tuv><tuv xml:lang="pl"><seg>Dodatkowa zawartość nagłówka</seg></tuv><tuv xml:lang="tr"><seg>Ek başlık içeriği</seg></tuv><tuv xml:lang="de"><seg>Zusätzlicher Kopfinhalt</seg></tuv><tuv xml:lang="zh-cn"><seg>附加页眉内容</seg></tuv><tuv xml:lang="ja-jp"><seg>追加のヘッドコンテンツ</seg></tuv><tuv xml:lang="nb"><seg>Ytterligere toppinnhold</seg></tuv><tuv xml:lang="pt"><seg>Conteúdo adicional do cabeçalho</seg></tuv><tuv xml:lang="sv"><seg>Ytterligare head-innehåll</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>額外頭部內容</seg></tuv>
+    <tuv xml:lang="ru"><seg>Дополнительный контент заголовка</seg></tuv><tuv xml:lang="he"><seg>תוכן כותרת נוסף</seg></tuv><tuv xml:lang="uk"><seg>Додатковий контент заголовка</seg></tuv><tuv xml:lang="lou"><seg>Additional head kontni</seg></tuv><tuv xml:lang="pl"><seg>Dodatkowa zawartość nagłówka</seg></tuv><tuv xml:lang="tr"><seg>Ek başlık içeriği</seg></tuv><tuv xml:lang="de"><seg>Zusätzlicher Head-Inhalt</seg></tuv><tuv xml:lang="zh-cn"><seg>额外头部内容</seg></tuv><tuv xml:lang="ja-jp"><seg>追加のヘッド コンテンツ</seg></tuv><tuv xml:lang="nb"><seg>Ytterligere head-innhold</seg></tuv><tuv xml:lang="pt"><seg>Conteúdo adicional do cabeçalho</seg></tuv><tuv xml:lang="sv"><seg>Ytterligare head-innehåll</seg></tuv></tu>
     <tu tuid="perc.ui.developer@After body open content">
       <tuv xml:lang="en-us"><seg>After body open content</seg></tuv>
       <tuv xml:lang="ar"><seg>محتوى بعد وسم فتح الجسم</seg></tuv>
