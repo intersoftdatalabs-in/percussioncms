@@ -46,7 +46,7 @@ class SsoScimAuditErrorCodesTest {
       // Log templates take actor/target/detail params from PSSystemAuditLogger.ssoEvent.
       assertEquals(3, countPlaceholders(code.logMessageTemplate()), code.name());
     }
-    assertEquals(8, SsoAuditErrorCodes.values().length);
+    assertEquals(10, SsoAuditErrorCodes.values().length);
   }
 
   @Test

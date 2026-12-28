@@ -162,6 +162,8 @@ export const SsoIdpSection: React.FC = () => {
   const [acrValuesText, setAcrValuesText] = useState<string>("");
   const [requiredAcrValuesText, setRequiredAcrValuesText] = useState<string>("");
   const [maxAgeText, setMaxAgeText] = useState<string>("");
+  // SAML metadata refresh interval in hours (#9364): blank means 0 (manual refresh only).
+  const [metadataIntervalText, setMetadataIntervalText] = useState<string>("");
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState<boolean>(false);
 
@@ -257,6 +259,7 @@ export const SsoIdpSection: React.FC = () => {
     setAcrValuesText("");
     setRequiredAcrValuesText("");
     setMaxAgeText("");
+    setMetadataIntervalText("");
     setMetadataXmlText("");
     setMetadataUrlText("");
     resetClaimPreview();
@@ -299,6 +302,11 @@ export const SsoIdpSection: React.FC = () => {
     setAcrValuesText((config.acrValues ?? []).join(" "));
     setRequiredAcrValuesText((config.requiredAcrValues ?? []).join(" "));
     setMaxAgeText(config.maxAge != null ? String(config.maxAge) : "");
+    setMetadataIntervalText(
+      config.metadataRefreshIntervalHours != null
+        ? String(config.metadataRefreshIntervalHours)
+        : "0",
+    );
     setMetadataXmlText("");
     setMetadataUrlText("");
     resetClaimPreview();
@@ -404,6 +412,22 @@ export const SsoIdpSection: React.FC = () => {
       ) {
         errors.push(message(ADMIN_MSG.SSO_ERR_SECONDARY_ENCRYPTION_PAIR));
       }
+      // Persisted SAML metadata refresh schedule (#9364), mirroring server save validation:
+      // the URL must be SSRF-safe when present; the interval is blank (= 0, manual only) or a
+      // whole number of hours between 0 and 720.
+      const metadataUrlValue = cleanOptional(form.metadataUrl);
+      if (metadataUrlValue && !isSafeServiceUrl(metadataUrlValue)) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_URL_HTTPS));
+      }
+      const metadataIntervalRaw = metadataIntervalText.trim();
+      if (metadataIntervalRaw) {
+        const parsed = /^\d+$/.test(metadataIntervalRaw)
+          ? Number(metadataIntervalRaw)
+          : Number.NaN;
+        if (!Number.isInteger(parsed) || parsed < 0 || parsed > 720) {
+          errors.push(message(ADMIN_MSG.SSO_ERR_METADATA_INTERVAL));
+        }
+      }
       // With Clear ticked, typed cert/key values stay in form state (so unticking restores
       // them) but are never submitted — payload construction defers the actual clearing.
     }
@@ -446,6 +470,11 @@ export const SsoIdpSection: React.FC = () => {
       }))
       .filter((m) => m.sourceClaim && m.roleName);
     const isOidc = form.type === "OIDC";
+    // SAML metadata refresh interval (#9364): blank means 0 (manual refresh only); validate()
+    // has already rejected non-numeric/out-of-range text.
+    const metadataIntervalRaw = metadataIntervalText.trim();
+    const parsedMetadataInterval =
+      metadataIntervalRaw === "" ? 0 : Number(metadataIntervalRaw);
     const payload: SsoIdpConfig = {
       ...form,
       id: (editingId ?? form.id).trim(),
@@ -547,6 +576,14 @@ export const SsoIdpSection: React.FC = () => {
       nameIdFormat: isOidc ? undefined : cleanOptional(form.nameIdFormat),
       forceAuthn: isOidc ? undefined : Boolean(form.forceAuthn),
       authnContextClassRef: isOidc ? undefined : cleanOptional(form.authnContextClassRef),
+      // Persisted SAML metadata refresh schedule (#9364): the URL is sent trimmed — an explicit
+      // "" clears the stored URL while an omitted field (OIDC) drops it server-side. The
+      // last-refresh result fields are server-maintained: never sent (the form spread above
+      // would otherwise echo the read values back; the server ignores them regardless).
+      metadataUrl: isOidc ? undefined : (form.metadataUrl ?? "").trim(),
+      metadataRefreshIntervalHours: isOidc ? undefined : parsedMetadataInterval,
+      metadataLastRefreshedAt: undefined,
+      metadataLastRefreshError: undefined,
       // Staged secondary SP pairs (#9317): submitted only for SAML; an explicit clear sends
       // the clear instruction alone (no cert/key material) so the server removes the pair.
       secondarySigningCertificate:
@@ -792,17 +829,23 @@ export const SsoIdpSection: React.FC = () => {
     }
   };
 
-  /** SSRF-safe refresh of the edited provider from an https metadata URL (#9193). */
+  /**
+   * SSRF-safe refresh of the edited provider from an https metadata URL (#9193). The ad-hoc
+   * refresh URL wins when typed; otherwise the provider's persisted metadata URL (the form's
+   * saved value, #9364) is reused for one-click refresh.
+   */
   const onRefreshMetadata = async (): Promise<void> => {
     const targetId = editingId;
-    if (!targetId || !metadataUrlText.trim()) {
+    const effectiveMetadataUrl =
+      metadataUrlText.trim() || form.metadataUrl?.trim() || "";
+    if (!targetId || !effectiveMetadataUrl) {
       return;
     }
     const seq = editorSeq.current;
     setMetadataBusy(true);
     setError(null);
     try {
-      const updated = await refreshSamlMetadata(targetId, metadataUrlText.trim());
+      const updated = await refreshSamlMetadata(targetId, effectiveMetadataUrl);
       await applyMetadataOutcome(updated, ADMIN_MSG.SSO_METADATA_REFRESHED, seq);
     } catch (err) {
       handleApiError(err);
@@ -1013,6 +1056,7 @@ export const SsoIdpSection: React.FC = () => {
     setAcrValuesText("");
     setRequiredAcrValuesText("");
     setMaxAgeText("");
+    setMetadataIntervalText("");
     setForm((prev) => ({
       ...prev,
       type: nextType,
@@ -1041,6 +1085,10 @@ export const SsoIdpSection: React.FC = () => {
             secondaryEncryptionPrivateKey: undefined,
             secondaryEncryptionPrivateKeyConfigured: undefined,
             clearSecondaryEncryptionKeypair: undefined,
+            metadataUrl: undefined,
+            metadataRefreshIntervalHours: undefined,
+            metadataLastRefreshedAt: undefined,
+            metadataLastRefreshError: undefined,
           }
         : {
             issuer: undefined,
@@ -1773,6 +1821,39 @@ export const SsoIdpSection: React.FC = () => {
                 value={text(form.authnContextClassRef)}
                 onChange={(e) => setForm({ ...form, authnContextClassRef: e.target.value })}
               />
+              <label htmlFor="sso-idp-config-metadata-url">
+                {message(ADMIN_MSG.SSO_FORM_METADATA_URL)}
+              </label>
+              <input
+                id="sso-idp-config-metadata-url"
+                data-testid="sso-idp-config-metadata-url"
+                placeholder="https://idp.example.com/metadata.xml"
+                value={text(form.metadataUrl)}
+                onChange={(e) => setForm({ ...form, metadataUrl: e.target.value })}
+              />
+              <label htmlFor="sso-idp-config-metadata-interval">
+                {message(ADMIN_MSG.SSO_FORM_METADATA_INTERVAL)}
+              </label>
+              <input
+                id="sso-idp-config-metadata-interval"
+                data-testid="sso-idp-config-metadata-interval"
+                inputMode="numeric"
+                placeholder="0"
+                value={metadataIntervalText}
+                onChange={(e) => setMetadataIntervalText(e.target.value)}
+              />
+              {form.metadataLastRefreshedAt && (
+                <p data-testid="sso-idp-metadata-last-refreshed">
+                  {message(ADMIN_MSG.SSO_FORM_METADATA_LAST_REFRESHED)}{" "}
+                  {form.metadataLastRefreshedAt}
+                </p>
+              )}
+              {form.metadataLastRefreshError && (
+                <p data-testid="sso-idp-metadata-last-error">
+                  {message(ADMIN_MSG.SSO_FORM_METADATA_LAST_ERROR)}{" "}
+                  {form.metadataLastRefreshError}
+                </p>
+              )}
               <p data-testid="sso-idp-saml-rollover-help">
                 {message(ADMIN_MSG.SSO_FORM_SAML_ROLLOVER_HELP)}
               </p>
@@ -1960,7 +2041,10 @@ export const SsoIdpSection: React.FC = () => {
                   <button
                     type="button"
                     data-testid="sso-idp-metadata-refresh-btn"
-                    disabled={metadataBusy || !metadataUrlText.trim()}
+                    disabled={
+                      metadataBusy ||
+                      !(metadataUrlText.trim() || form.metadataUrl?.trim())
+                    }
                     onClick={() => void onRefreshMetadata()}
                   >
                     {message(ADMIN_MSG.SSO_METADATA_REFRESH_BUTTON)}

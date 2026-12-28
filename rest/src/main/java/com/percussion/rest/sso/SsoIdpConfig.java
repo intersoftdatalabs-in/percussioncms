@@ -257,6 +257,15 @@ public class SsoIdpConfig {
   @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
   private Boolean clearSecondaryEncryptionKeypair;
 
+  // SAML metadata refresh schedule (#9364): the IdP metadata document URL is persisted on the
+  // provider so the server can re-fetch it in the background when certificates rotate. The
+  // last-refresh timestamp/error are server-maintained result fields: they are returned on
+  // read, but a save never takes them from the caller (the stored values are kept).
+  private String metadataUrl;
+  private Integer metadataRefreshIntervalHours;
+  private String metadataLastRefreshedAt;
+  private String metadataLastRefreshError;
+
   public SsoIdpConfig() {}
 
   @Schema(description = "Stable provider id (letters, digits, dash, underscore, dot)")
@@ -1059,5 +1068,70 @@ public class SsoIdpConfig {
 
   public void setClearSecondaryEncryptionKeypair(Boolean clearSecondaryEncryptionKeypair) {
     this.clearSecondaryEncryptionKeypair = clearSecondaryEncryptionKeypair;
+  }
+
+  /**
+   * Effective metadata refresh interval in hours (#9364): the configured value when present and
+   * positive, otherwise {@code 0} (manual refresh only). Not a bean getter — never serialized as
+   * its own wire field. Save-time validation is stricter (0–720); this is the refresh path's
+   * defense-in-depth for stubbed or legacy stored configs.
+   */
+  public int effectiveMetadataRefreshIntervalHours() {
+    return metadataRefreshIntervalHours != null && metadataRefreshIntervalHours > 0
+        ? metadataRefreshIntervalHours
+        : 0;
+  }
+
+  @Schema(
+      description =
+          "IdP metadata document URL for SAML providers (#9364). Persisted on save (absolute"
+              + " https URL, http only for loopback mock IdPs, no embedded credentials) so a manual"
+              + " refresh can reuse it and, when metadataRefreshIntervalHours is positive, the"
+              + " server re-fetches it in the background before IdP certificates expire. Omit on"
+              + " update to keep the stored URL; send an explicit blank to clear it. SAML only.")
+  public String getMetadataUrl() {
+    return metadataUrl;
+  }
+
+  public void setMetadataUrl(String metadataUrl) {
+    this.metadataUrl = metadataUrl;
+  }
+
+  @Schema(
+      description =
+          "Background SAML metadata refresh interval in hours (#9364): 0 (default) means manual"
+              + " refresh only; valid values are 0–720. Omit on update to keep the stored interval."
+              + " SAML only.")
+  public Integer getMetadataRefreshIntervalHours() {
+    return metadataRefreshIntervalHours;
+  }
+
+  public void setMetadataRefreshIntervalHours(Integer metadataRefreshIntervalHours) {
+    this.metadataRefreshIntervalHours = metadataRefreshIntervalHours;
+  }
+
+  @Schema(
+      description =
+          "ISO instant of the last successful SAML metadata refresh (#9364), server-maintained:"
+              + " returned on read and ignored on save. Absent until a refresh has succeeded.")
+  public String getMetadataLastRefreshedAt() {
+    return metadataLastRefreshedAt;
+  }
+
+  public void setMetadataLastRefreshedAt(String metadataLastRefreshedAt) {
+    this.metadataLastRefreshedAt = metadataLastRefreshedAt;
+  }
+
+  @Schema(
+      description =
+          "Sanitized message of the last failed SAML metadata refresh attempt (#9364),"
+              + " server-maintained: returned on read and ignored on save. Never carries stack"
+              + " traces, response bodies, or credentials; cleared by the next successful refresh.")
+  public String getMetadataLastRefreshError() {
+    return metadataLastRefreshError;
+  }
+
+  public void setMetadataLastRefreshError(String metadataLastRefreshError) {
+    this.metadataLastRefreshError = metadataLastRefreshError;
   }
 }

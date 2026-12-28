@@ -131,6 +131,20 @@ export interface SsoIdpConfig {
   secondaryEncryptionPrivateKeyConfigured?: boolean;
   /** Write-only clear instruction: true removes the staged encryption keypair (#9317). */
   clearSecondaryEncryptionKeypair?: boolean;
+  /**
+   * SAML metadata document URL persisted for manual-reuse and scheduled refresh (#9364).
+   * Blank/unset on a new provider means no scheduled refresh; send "" to clear it on update.
+   */
+  metadataUrl?: string;
+  /**
+   * Background SAML metadata refresh interval in hours (#9364): 0 = manual refresh only,
+   * valid values 0–720. Read responses carry the effective value for SAML providers.
+   */
+  metadataRefreshIntervalHours?: number;
+  /** ISO instant of the last successful metadata refresh (#9364); server-maintained, read-only. */
+  metadataLastRefreshedAt?: string;
+  /** Sanitized last metadata refresh failure (#9364); server-maintained, read-only. */
+  metadataLastRefreshError?: string;
 }
 
 export interface SsoIdpConfigTestResult {

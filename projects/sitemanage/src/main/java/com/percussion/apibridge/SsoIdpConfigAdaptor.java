@@ -53,6 +53,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -65,6 +66,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
@@ -131,6 +134,20 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   private static final int MAX_ACR_VALUE_LENGTH = 128;
   private static final int MAX_ACR_VALUES = 10;
   static final int MAX_MAX_AGE_SECONDS = 604800;
+
+  /**
+   * Bounds for the persisted SAML metadata refresh schedule (#9364): the interval is 0 (manual
+   * refresh only) or 1–720 hours; a stored refresh error is capped so a hostile or broken IdP
+   * document can never bloat the registry.
+   */
+  static final int MAX_METADATA_REFRESH_INTERVAL_HOURS = 720;
+
+  static final int MAX_METADATA_REFRESH_ERROR_LENGTH = 256;
+
+  /** Background metadata-refresh tick: due providers are re-checked hourly (#9364). */
+  static final long METADATA_REFRESH_TICK_MINUTES = 60;
+
+  static final long METADATA_REFRESH_INITIAL_DELAY_MINUTES = 5;
 
   /** OIDC {@code prompt} values accepted on save (#9318); {@code none} must stand alone. */
   private static final Set<String> PROMPT_VALUES =
@@ -229,7 +246,41 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   public SsoIdpConfigAdaptor() {
     this(SsoIdpConfigAdaptor::defaultRegistryFile, null, new PsEncryptorCipher());
     registerRotationListenerOnce();
+    startMetadataRefreshSchedulerOnce();
   }
+
+  /**
+   * Starts the bounded background SAML metadata refresher exactly once (#9364), mirroring {@link
+   * #registerRotationListenerOnce()}: production constructs this adaptor as a Spring singleton, so
+   * the static daemon scheduler drives {@link #refreshDueSamlMetadataProviders(Instant)} on that
+   * instance. Test constructors never start it; tests call the tick method directly.
+   */
+  private void startMetadataRefreshSchedulerOnce() {
+    if (!METADATA_SCHEDULER_STARTED.compareAndSet(false, true)) {
+      return;
+    }
+    METADATA_SCHEDULER.scheduleAtFixedRate(
+        () -> {
+          try {
+            refreshDueSamlMetadataProviders(Instant.now());
+          } catch (RuntimeException e) {
+            log.error("Scheduled SAML metadata refresh tick failed", e);
+          }
+        },
+        METADATA_REFRESH_INITIAL_DELAY_MINUTES,
+        METADATA_REFRESH_TICK_MINUTES,
+        TimeUnit.MINUTES);
+  }
+
+  private static final AtomicBoolean METADATA_SCHEDULER_STARTED = new AtomicBoolean(false);
+
+  private static final ScheduledExecutorService METADATA_SCHEDULER =
+      java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+          runnable -> {
+            Thread thread = new Thread(runnable, "sso-saml-metadata-refresh");
+            thread.setDaemon(true);
+            return thread;
+          });
 
   /**
    * Registers the secure-key rotation listener exactly once (peer pattern: {@code
@@ -565,6 +616,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             + candidate.jitProvisioningEnabled()
             + " roleSyncMode="
             + candidate.roleSyncMode()
+            + " metadataRefreshIntervalHours="
+            + effectiveMetadataRefreshIntervalHours(candidate)
             + " secretChanged="
             + secretChanged;
     auditSso(
@@ -764,6 +817,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         null,
         null,
         null,
+        null,
+        // SAML metadata refresh schedule (#9364) is SAML-only; OIDC drops it.
+        null,
+        null,
+        null,
         null);
   }
 
@@ -857,7 +915,19 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         secondarySigningCertificate,
         secrets.encryptedSecondarySigningKey(),
         secondaryEncryptionCertificate,
-        secrets.encryptedSecondaryEncryptionKey());
+        secrets.encryptedSecondaryEncryptionKey(),
+        // SAML metadata refresh schedule (#9364), three-state like stableAttribute above:
+        // omitted (null) keeps the stored schedule so legacy Admin saves cannot silently clear
+        // it; an explicit blank URL / interval 0 clears it. The last-refresh result fields are
+        // server-maintained (#9364): a save always keeps the stored values, never the body's.
+        body.getMetadataUrl() == null
+            ? (existing == null ? null : existing.metadataUrl())
+            : cleanMetadataUrl(body.getMetadataUrl()),
+        body.getMetadataRefreshIntervalHours() == null
+            ? (existing == null ? null : existing.metadataRefreshIntervalHours())
+            : cleanMetadataRefreshIntervalHours(body.getMetadataRefreshIntervalHours()),
+        existing == null ? null : existing.metadataLastRefreshedAt(),
+        existing == null ? null : existing.metadataLastRefreshError());
   }
 
   private static String cleanDisplayName(SsoIdpConfig body, String key) {
@@ -1743,11 +1813,18 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   }
 
   /**
-   * Refresh one stored SAML provider from a metadata URL (#9193), SSRF-safe: the URL is
+   * Refresh one stored SAML provider from a metadata URL (#9193, Admin), SSRF-safe: the URL is
    * re-validated immediately before fetching (https, http only for loopback, no embedded
    * credentials), redirects are never followed by the shared {@link SsoLiveIdpProbe} fetcher, and
    * connect/read timeouts plus the 256 KiB body cap bound the fetch. The provider is confirmed to
    * exist and be SAML before any network call.
+   *
+   * <p>Persisted schedule (#9364): a supplied URL is stored as the provider's {@code metadataUrl}
+   * on success — and on a recorded fetch failure, so the scheduled refresher can retry it — while
+   * a blank URL reuses the already-stored one for one-click refresh. Success stamps {@code
+   * metadataLastRefreshedAt} and clears {@code metadataLastRefreshError}; failure keeps the active
+   * certificates, records a sanitized {@code metadataLastRefreshError}, audits the failure
+   * ({@code SSO-2010}), and rethrows exactly as before (400 unsafe/oversized/parse, 502 fetch).
    */
   @Override
   public SsoIdpConfig refreshSamlMetadata(String id, String metadataUrl) {
@@ -1762,41 +1839,293 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           "SAML metadata can only be refreshed for a SAML provider");
     }
     String target = StringUtils.trimToNull(metadataUrl);
+    if (target == null) {
+      target = StringUtils.trimToNull(existing.metadataUrl());
+    }
     if (target == null || !isSafeServiceUrl(target)) {
       throw new IllegalArgumentException(
           "metadataUrl must be an absolute https URL (http only for localhost); embedded"
               + " credentials are rejected");
     }
+    FetchAttempt attempt = fetchAndParseMetadata(target);
+    if (attempt.parsed() == null) {
+      recordMetadataRefreshFailure(
+          key, target, attempt.sanitizedError(), "manual", false, null);
+      if (attempt.parseFailure() != null) {
+        throw attempt.parseFailure();
+      }
+      if (attempt.tooLarge()) {
+        throw new IllegalArgumentException("IdP metadata document is too large");
+      }
+      throw new WebApplicationException(attempt.sanitizedError(), Response.Status.BAD_GATEWAY);
+    }
+    synchronized (registryLock) {
+      return applyParsedMetadata(
+              key,
+              attempt.parsed(),
+              new MetadataRefreshOutcome(
+                  target, Instant.now().toString(), null, "manual", false, null))
+          .config();
+    }
+  }
+
+  /**
+   * One SSRF-safe fetch+parse of a pre-validated metadata URL. Never throws for fetch/status/
+   * size outcomes: the result carries either the parsed metadata or a sanitized error (host label
+   * and HTTP status only — never a response body, credentials, or stack trace), plus the original
+   * parse failure when the document itself was rejected so the manual path can rethrow it (#9364).
+   */
+  private FetchAttempt fetchAndParseMetadata(String target) {
     SsoLiveIdpProbe.FetchOutcome fetched;
     try {
       fetched =
           liveFetcher.fetch(target, "application/samlmetadata+xml, application/xml, */*");
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      throw new WebApplicationException(
-          "Metadata fetch was interrupted", Response.Status.BAD_GATEWAY);
+      return FetchAttempt.failure("Metadata fetch was interrupted");
     } catch (IOException e) {
-      throw new WebApplicationException(
-          "Metadata fetch failed for " + SsoLiveIdpProbe.hostLabel(target),
-          Response.Status.BAD_GATEWAY);
+      return FetchAttempt.failure(
+          "Metadata fetch failed for " + SsoLiveIdpProbe.hostLabel(target));
     }
     if (fetched == null || fetched.statusCode() / 100 != 2) {
-      throw new WebApplicationException(
-          "Metadata fetch failed for " + SsoLiveIdpProbe.hostLabel(target),
-          Response.Status.BAD_GATEWAY);
+      int status = fetched == null ? 0 : fetched.statusCode();
+      return FetchAttempt.failure(
+          "Metadata fetch failed for "
+              + SsoLiveIdpProbe.hostLabel(target)
+              + " (HTTP "
+              + status
+              + ")");
     }
     if (fetched.body() == null) {
-      throw new IllegalArgumentException("IdP metadata document is too large");
+      return FetchAttempt.oversized();
     }
-    SamlIdpMetadataParser.ParsedMetadata parsed =
-        SamlIdpMetadataParser.parse(new String(fetched.body(), StandardCharsets.UTF_8));
+    try {
+      return FetchAttempt.success(
+          SamlIdpMetadataParser.parse(new String(fetched.body(), StandardCharsets.UTF_8)));
+    } catch (RuntimeException e) {
+      return FetchAttempt.parseFailure(e);
+    }
+  }
+
+  /** Result of one metadata fetch+parse attempt (#9364). Exactly one outcome is set. */
+  private record FetchAttempt(
+      SamlIdpMetadataParser.ParsedMetadata parsed,
+      String sanitizedError,
+      boolean tooLarge,
+      RuntimeException parseFailure) {
+    static FetchAttempt success(SamlIdpMetadataParser.ParsedMetadata parsed) {
+      return new FetchAttempt(parsed, null, false, null);
+    }
+
+    static FetchAttempt failure(String sanitizedError) {
+      return new FetchAttempt(null, sanitizeMetadataRefreshError(sanitizedError), false, null);
+    }
+
+    static FetchAttempt oversized() {
+      return new FetchAttempt(null, "IdP metadata document is too large", true, null);
+    }
+
+    static FetchAttempt parseFailure(RuntimeException failure) {
+      return new FetchAttempt(
+          null, "Metadata document could not be parsed", false, failure);
+    }
+  }
+
+  /**
+   * Refresh outcome persisted alongside parsed metadata (#9364): the URL used, the success
+   * timestamp, and the trigger for audit detail. {@code requireStoredUrlUnchanged} guards the
+   * scheduled path against an administrator repointing the provider mid-fetch, and
+   * {@code expectedBeforeFetch} (scheduled path only, {@code null} for manual refresh) is the
+   * stored provider captured before the fetch began: when it no longer equals the stored
+   * provider under {@code registryLock}, a newer refresh/import/save landed during the fetch
+   * and the stale scheduled result must not overwrite it — even when the URL is unchanged
+   * (manual certificate rotation with the same URL).
+   */
+  private record MetadataRefreshOutcome(
+      String metadataUrl,
+      String lastRefreshedAt,
+      String lastRefreshError,
+      String trigger,
+      boolean requireStoredUrlUnchanged,
+      StoredIdp expectedBeforeFetch) {}
+
+  /**
+   * Records a sanitized refresh failure on the stored provider (#9364): certs and the last
+   * <em>successful</em> timestamp are kept (so the provider stays due and the next tick retries),
+   * the URL used is persisted when supplied, and a structured {@code SSO-2010} failure event is
+   * emitted. A registry that cannot be strict-read (corrupt/unavailable) must never mask the
+   * caller's real error — persistence failures are logged and swallowed here. The scheduled
+   * path passes {@code requireStoredUrlUnchanged} plus the pre-fetch {@code expectedBeforeFetch}
+   * snapshot so a stale failure cannot overwrite an administrator's mid-fetch repoint or a
+   * newer same-URL manual refresh (mirroring the success-path guard in
+   * {@code applyParsedMetadata}); skipped failures are neither persisted nor audited.
+   */
+  private void recordMetadataRefreshFailure(
+      String key, String metadataUrl, String sanitizedError, String trigger,
+      boolean requireStoredUrlUnchanged, StoredIdp expectedBeforeFetch) {
+    String error = sanitizeMetadataRefreshError(sanitizedError);
+    boolean record = true;
+    try {
+      synchronized (registryLock) {
+        Map<String, StoredIdp> registry = readRegistryStrict();
+        StoredIdp existing = registry.get(key);
+        if (existing != null && existing.type() == SsoProviderType.SAML) {
+          if ((requireStoredUrlUnchanged
+                  && metadataUrl != null
+                  && !metadataUrl.equals(StringUtils.trimToNull(existing.metadataUrl())))
+              || (expectedBeforeFetch != null && !expectedBeforeFetch.equals(existing))) {
+            log.debug(
+                "Scheduled SAML metadata refresh failure for provider {} not recorded: stored provider changed during fetch",
+                key);
+            record = false;
+          } else {
+            registry.put(
+                key,
+                existing.withMetadataRefresh(
+                    metadataUrl != null ? metadataUrl : existing.metadataUrl(),
+                    existing.metadataRefreshIntervalHours(),
+                    existing.metadataLastRefreshedAt(),
+                    error));
+            writeRegistry(registry);
+          }
+        }
+      }
+    } catch (RuntimeException e) {
+      log.warn(
+          "Unable to record SAML metadata refresh failure for provider {}: {}", key, e.getMessage());
+    }
+    if (record) {
+      auditSso(
+          SsoAuditErrorCodes.METADATA_REFRESH_FAILED, key, "trigger=" + trigger + " error=" + error);
+    }
+  }
+
+  /**
+   * Effective stored metadata refresh interval in hours (#9364): {@code null}/non-positive means
+   * manual-only (0). Defense-in-depth for legacy/hand-edited registry entries; save validation
+   * is stricter.
+   */
+  static int effectiveMetadataRefreshIntervalHours(StoredIdp stored) {
+    Integer interval = stored == null ? null : stored.metadataRefreshIntervalHours();
+    return interval != null && interval > 0 ? interval : 0;
+  }
+
+  /**
+   * Whether a stored SAML provider is due for a scheduled metadata refresh at {@code now} (#9364):
+   * SAML type, positive interval, a persisted SSRF-safe metadata URL (re-validated here so a
+   * hand-edited registry cannot widen the fetch surface), and either no successful refresh yet or
+   * the interval elapsed since {@code metadataLastRefreshedAt}. Unparseable timestamps read as due
+   * (bounded by the hourly tick).
+   */
+  static boolean isMetadataRefreshDue(StoredIdp stored, Instant now) {
+    if (stored == null || stored.type() != SsoProviderType.SAML) {
+      return false;
+    }
+    int intervalHours = effectiveMetadataRefreshIntervalHours(stored);
+    if (intervalHours <= 0) {
+      return false;
+    }
+    String url = StringUtils.trimToNull(stored.metadataUrl());
+    if (url == null || !isSafeServiceUrl(url)) {
+      return false;
+    }
+    String last = StringUtils.trimToNull(stored.metadataLastRefreshedAt());
+    if (last == null) {
+      return true;
+    }
+    Instant lastInstant;
+    try {
+      lastInstant = Instant.parse(last);
+    } catch (RuntimeException e) {
+      return true;
+    }
+    return !now.isBefore(lastInstant.plus(Duration.ofHours(intervalHours)));
+  }
+
+  /**
+   * One scheduled-refresh tick (#9364): attempts every due SAML provider and returns how many
+   * were attempted. Package-visible seam for the scheduler and tests; never throws for a single
+   * provider's fetch/parse failure (recorded on that provider instead, certs retained).
+   *
+   * @param now tick instant (success timestamps are stamped from it)
+   * @return number of providers attempted this tick
+   */
+  int refreshDueSamlMetadataProviders(Instant now) {
+    int attempted = 0;
+    for (Map.Entry<String, StoredIdp> entry : readRegistry().entrySet()) {
+      if (!isMetadataRefreshDue(entry.getValue(), now)) {
+        continue;
+      }
+      attempted++;
+      try {
+        refreshSamlMetadataInBackground(entry.getKey(), now);
+      } catch (RuntimeException e) {
+        log.warn(
+            "Scheduled SAML metadata refresh failed for provider {} ({}): {}",
+            entry.getKey(),
+            e.getClass().getSimpleName(),
+            e.getMessage());
+      }
+    }
+    return attempted;
+  }
+
+  /**
+   * Scheduled refresh of one provider (#9364): re-reads and re-checks due-ness, captures the
+   * stored provider as the pre-fetch snapshot, fetches outside {@code registryLock}, then
+   * applies under the lock only when the stored provider is unchanged since the snapshot (an
+   * administrator repoint — or a newer same-URL manual refresh/import — mid-fetch wins).
+   * Failures keep the active certificates and are recorded/audited; an interrupted scheduler
+   * thread records nothing (shutdown).
+   *
+   * @return true when fresh metadata was applied, false when skipped or failed (recorded)
+   */
+  boolean refreshSamlMetadataInBackground(String key, Instant now) {
+    StoredIdp stored = readRegistry().get(key);
+    if (stored == null || !isMetadataRefreshDue(stored, now)) {
+      return false;
+    }
+    String target = stored.metadataUrl().trim();
+    FetchAttempt attempt = fetchAndParseMetadata(target);
+    if (attempt.parsed() == null) {
+      if (Thread.currentThread().isInterrupted()) {
+        log.debug("Scheduled SAML metadata refresh for provider {} interrupted; skipping record", key);
+        return false;
+      }
+      recordMetadataRefreshFailure(
+          key, target, attempt.sanitizedError(), "scheduled", true, stored);
+      return false;
+    }
     synchronized (registryLock) {
-      return applyParsedMetadata(key, parsed);
+      return applyParsedMetadata(
+              key,
+              attempt.parsed(),
+              new MetadataRefreshOutcome(target, now.toString(), null, "scheduled", true, stored))
+          .applied();
     }
   }
 
   /** Replace one SAML provider's metadata-derived fields under the registry lock. Caller holds it. */
   private SsoIdpConfig applyParsedMetadata(String key, SamlIdpMetadataParser.ParsedMetadata parsed) {
+    return applyParsedMetadata(key, parsed, null).config();
+  }
+
+  /**
+   * Outcome of {@link #applyParsedMetadata(String, SamlIdpMetadataParser.ParsedMetadata,
+   * MetadataRefreshOutcome)} (#9364): the wire config to return, and whether the fetched metadata
+   * was actually applied (false only when the scheduled path's pre-fetch snapshot/URL guard
+   * skipped it).
+   */
+  private record ApplyResult(SsoIdpConfig config, boolean applied) {}
+
+  /**
+   * Replace one SAML provider's metadata-derived fields under the registry lock. Caller holds it.
+   * A {@code null} outcome is the paste/import path (#9193): existing schedule/result fields are
+   * kept and the historical {@code CONFIG_UPDATED} audit stands. A refresh outcome (#9364)
+   * persists the URL/success stamp and audits {@code SSO-2009} with its trigger.
+   */
+  private ApplyResult applyParsedMetadata(
+      String key, SamlIdpMetadataParser.ParsedMetadata parsed, MetadataRefreshOutcome outcome) {
     Map<String, StoredIdp> registry = readRegistryStrict();
     StoredIdp existing = registry.get(key);
     if (existing == null) {
@@ -1804,6 +2133,22 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
     if (existing.type() != SsoProviderType.SAML) {
       throw new IllegalArgumentException("SAML metadata can only be imported into a SAML provider");
+    }
+    if (outcome != null
+        && outcome.expectedBeforeFetch() != null
+        && !outcome.expectedBeforeFetch().equals(existing)) {
+      log.debug(
+          "Scheduled SAML metadata refresh for provider {} skipped: stored provider changed during fetch",
+          key);
+      return new ApplyResult(toWire(key, existing), false);
+    }
+    if (outcome != null
+        && outcome.requireStoredUrlUnchanged()
+        && !outcome.metadataUrl().equals(StringUtils.trimToNull(existing.metadataUrl()))) {
+      log.debug(
+          "Scheduled SAML metadata refresh for provider {} skipped: stored metadataUrl changed during fetch",
+          key);
+      return new ApplyResult(toWire(key, existing), false);
     }
     List<String> certificates = parsed.certificates();
     StoredIdp candidate =
@@ -1855,15 +2200,29 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             existing.secondarySigningCertificate(),
             existing.encryptedSecondarySigningPrivateKey(),
             existing.secondaryEncryptionCertificate(),
-            existing.encryptedSecondaryEncryptionPrivateKey());
+            existing.encryptedSecondaryEncryptionPrivateKey(),
+            outcome == null ? existing.metadataUrl() : outcome.metadataUrl(),
+            existing.metadataRefreshIntervalHours(),
+            outcome == null ? existing.metadataLastRefreshedAt() : outcome.lastRefreshedAt(),
+            outcome == null ? existing.metadataLastRefreshError() : outcome.lastRefreshError());
     registry.put(key, candidate);
     writeRegistry(registry);
-    // Structured audit (#9238): certificate count only — never certificate material itself.
-    auditSso(
-        SsoAuditErrorCodes.CONFIG_UPDATED,
-        key,
-        "source=saml-metadata certificates=" + certificates.size());
-    return toWire(key, candidate);
+    if (outcome == null) {
+      // Structured audit (#9238): certificate count only — never certificate material itself.
+      auditSso(
+          SsoAuditErrorCodes.CONFIG_UPDATED,
+          key,
+          "source=saml-metadata certificates=" + certificates.size());
+    } else {
+      auditSso(
+          SsoAuditErrorCodes.METADATA_REFRESH_SUCCEEDED,
+          key,
+          "trigger="
+              + outcome.trigger()
+              + " source=saml-metadata-refresh certificates="
+              + certificates.size());
+    }
+    return new ApplyResult(toWire(key, candidate), true);
   }
 
   /**
@@ -2003,6 +2362,18 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
                 + " (unspecified, persistent, emailAddress)");
       }
     }
+    // A stored metadata refresh interval outside 0-720 (#9364) — a legacy/hand-edited registry
+    // entry — can never run as configured, so testConfig flags it. Save rejects it earlier in
+    // cleanMetadataRefreshIntervalHours; an unsafe stored metadataUrl is flagged by
+    // collectUrlProblems below (SAML URL list).
+    Integer metadataInterval = stored.metadataRefreshIntervalHours();
+    if (metadataInterval != null
+        && (metadataInterval < 0 || metadataInterval > MAX_METADATA_REFRESH_INTERVAL_HOURS)) {
+      problems.add(
+          "SAML metadataRefreshIntervalHours must be between 0 and "
+              + MAX_METADATA_REFRESH_INTERVAL_HOURS
+              + " (0 = manual refresh only)");
+    }
     boolean hasCert = StringUtils.isNotBlank(stored.signingCertificate());
     boolean hasKey = StringUtils.isNotBlank(stored.encryptedSigningPrivateKey());
     if (hasCert != hasKey) {
@@ -2053,6 +2424,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     } else if (stored.type() == SsoProviderType.SAML) {
       urls.add(stored.ssoServiceUrl());
       urls.add(stored.sloServiceUrl());
+      // The persisted metadata URL is server-fetched (#9364), so it must pass the same SSRF
+      // rule every time it is read back (a hand-edited registry cannot widen the surface).
+      urls.add(stored.metadataUrl());
     } else {
       // Unknown type (e.g. a hand-seeded registry entry): fall back to every URL field.
       urls.add(stored.issuer());
@@ -2130,6 +2504,71 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           field + " must be an absolute https URL (http is allowed only for localhost)");
     }
     return cleaned;
+  }
+
+  /**
+   * Normalizes the persisted SAML metadata URL on save (#9364): blank means {@code null} (no
+   * scheduled/manual-reuse URL); otherwise the same SSRF-safe rule as every service URL,
+   * additionally naming embedded credentials because this URL is fetched by the server.
+   */
+  private static String cleanMetadataUrl(String value) {
+    String cleaned = cleanText(value, "metadataUrl", MAX_URL_LENGTH, null);
+    if (cleaned != null && !isSafeServiceUrl(cleaned)) {
+      throw new IllegalArgumentException(
+          "metadataUrl must be an absolute https URL (http is allowed only for localhost);"
+              + " embedded credentials are rejected");
+    }
+    return cleaned;
+  }
+
+  /**
+   * Normalizes the SAML metadata refresh interval on save (#9364): 0 = manual refresh only,
+   * otherwise 1–{@link #MAX_METADATA_REFRESH_INTERVAL_HOURS} hours; anything else is a 400.
+   * Absent ({@code null}) never reaches here — the caller keeps the stored interval.
+   */
+  private static Integer cleanMetadataRefreshIntervalHours(Integer value) {
+    if (value < 0 || value > MAX_METADATA_REFRESH_INTERVAL_HOURS) {
+      throw new IllegalArgumentException(
+          "metadataRefreshIntervalHours must be between 0 and "
+              + MAX_METADATA_REFRESH_INTERVAL_HOURS
+              + " (0 = manual refresh only)");
+    }
+    return value;
+  }
+
+  /**
+   * Sanitizes a metadata-refresh error for persistence and audit (#9364): control characters are
+   * collapsed to single spaces and the result is capped at {@link
+   * #MAX_METADATA_REFRESH_ERROR_LENGTH}. Callers pass only internally generated messages (host
+   * labels / HTTP status / fixed strings) — never exception text, response bodies, or URLs with
+   * userinfo — so neither stack traces nor secrets can reach the stored field or audit detail.
+   */
+  static String sanitizeMetadataRefreshError(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return "Metadata refresh failed";
+    }
+    StringBuilder out = new StringBuilder(Math.min(raw.length(), MAX_METADATA_REFRESH_ERROR_LENGTH + 1));
+    boolean lastWasSpace = false;
+    for (int i = 0; i < raw.length(); i++) {
+      char c = raw.charAt(i);
+      if (Character.isISOControl(c) || Character.isWhitespace(c)) {
+        if (!lastWasSpace) {
+          out.append(' ');
+          lastWasSpace = true;
+        }
+      } else {
+        out.append(c);
+        lastWasSpace = false;
+      }
+      if (out.length() >= MAX_METADATA_REFRESH_ERROR_LENGTH) {
+        break;
+      }
+    }
+    String cleaned = out.toString().trim();
+    if (cleaned.length() > MAX_METADATA_REFRESH_ERROR_LENGTH) {
+      cleaned = cleaned.substring(0, MAX_METADATA_REFRESH_ERROR_LENGTH).trim();
+    }
+    return cleaned.isEmpty() ? "Metadata refresh failed" : cleaned;
   }
 
   /**
@@ -2620,6 +3059,16 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     out.setSecondaryEncryptionPrivateKeyConfigured(
         StringUtils.isNotBlank(stored.encryptedSecondaryEncryptionPrivateKey()));
     out.setClearSecondaryEncryptionKeypair(null);
+    // SAML metadata refresh schedule (#9364): the interval reads back as its effective value
+    // (0 = manual only) so an unrelated Admin save round-trips it instead of dropping it to
+    // "keep stored" by omission; OIDC carries none of the four fields.
+    out.setMetadataUrl(stored.metadataUrl());
+    out.setMetadataRefreshIntervalHours(
+        stored.type() == SsoProviderType.SAML
+            ? effectiveMetadataRefreshIntervalHours(stored)
+            : null);
+    out.setMetadataLastRefreshedAt(stored.metadataLastRefreshedAt());
+    out.setMetadataLastRefreshError(stored.metadataLastRefreshError());
     return out;
   }
 
@@ -2806,7 +3255,13 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         textOrNull(node, "secondarySigningCertificate"),
         textOrNull(node, "encryptedSecondarySigningPrivateKey"),
         textOrNull(node, "secondaryEncryptionCertificate"),
-        textOrNull(node, "encryptedSecondaryEncryptionPrivateKey"));
+        textOrNull(node, "encryptedSecondaryEncryptionPrivateKey"),
+        // SAML metadata refresh schedule (#9364): absent on legacy entries reads as
+        // manual-only (no URL, no interval, no result) — the historical behavior.
+        type == SsoProviderType.SAML ? textOrNull(node, "metadataUrl") : null,
+        type == SsoProviderType.SAML ? intOrNull(node, "metadataRefreshIntervalHours") : null,
+        type == SsoProviderType.SAML ? textOrNull(node, "metadataLastRefreshedAt") : null,
+        type == SsoProviderType.SAML ? textOrNull(node, "metadataLastRefreshError") : null);
   }
 
   /** Tolerant registry read for the optional OIDC {@code maxAge} (#9318); absent/non-numeric is null. */
@@ -2950,6 +3405,12 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             node,
             "encryptedSecondaryEncryptionPrivateKey",
             s.encryptedSecondaryEncryptionPrivateKey());
+        putText(node, "metadataUrl", s.metadataUrl());
+        if (s.metadataRefreshIntervalHours() != null) {
+          node.put("metadataRefreshIntervalHours", s.metadataRefreshIntervalHours().intValue());
+        }
+        putText(node, "metadataLastRefreshedAt", s.metadataLastRefreshedAt());
+        putText(node, "metadataLastRefreshError", s.metadataLastRefreshError());
         for (ClaimRoleMapping m : s.claimRoleMappings()) {
           ObjectNode mapping = node.withArrayProperty("claimRoleMappings").addObject();
           putText(mapping, "sourceClaim", m.getSourceClaim());
@@ -3111,7 +3572,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       String secondarySigningCertificate,
       String encryptedSecondarySigningPrivateKey,
       String secondaryEncryptionCertificate,
-      String encryptedSecondaryEncryptionPrivateKey) {
+      String encryptedSecondaryEncryptionPrivateKey,
+      String metadataUrl,
+      Integer metadataRefreshIntervalHours,
+      String metadataLastRefreshedAt,
+      String metadataLastRefreshError) {
     StoredIdp(String displayName, SsoProviderType type, boolean enabled, SsoLoginPolicy policy,
         boolean breakGlassLocalAdminEnabled, boolean jitProvisioningEnabled, SsoRoleSyncMode roleSyncMode, String issuer, String clientId, String encryptedClientSecret,
         String authorizationEndpoint, String tokenEndpoint, String tokenEndpointAuthMethod, boolean tokenEndpointAuthMethodExplicit, String jwksUri, String userInfoEndpoint,
@@ -3125,7 +3590,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         String stableAttribute, String nameIdFormat, boolean forceAuthn,
         String authnContextClassRef,
         String secondarySigningCertificate, String encryptedSecondarySigningPrivateKey,
-        String secondaryEncryptionCertificate, String encryptedSecondaryEncryptionPrivateKey) {
+        String secondaryEncryptionCertificate, String encryptedSecondaryEncryptionPrivateKey,
+        String metadataUrl, Integer metadataRefreshIntervalHours, String metadataLastRefreshedAt,
+        String metadataLastRefreshError) {
       this.displayName = displayName;
       this.type = type;
       this.enabled = enabled;
@@ -3174,6 +3641,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       this.encryptedSecondarySigningPrivateKey = encryptedSecondarySigningPrivateKey;
       this.secondaryEncryptionCertificate = secondaryEncryptionCertificate;
       this.encryptedSecondaryEncryptionPrivateKey = encryptedSecondaryEncryptionPrivateKey;
+      this.metadataUrl = metadataUrl;
+      this.metadataRefreshIntervalHours = metadataRefreshIntervalHours;
+      this.metadataLastRefreshedAt = metadataLastRefreshedAt;
+      this.metadataLastRefreshError = metadataLastRefreshError;
     }
 
     /**
@@ -3251,7 +3722,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           secondarySigningCertificate,
           encryptedSecondarySigningPrivateKey,
           secondaryEncryptionCertificate,
-          encryptedSecondaryEncryptionPrivateKey);
+          encryptedSecondaryEncryptionPrivateKey,
+          metadataUrl,
+          metadataRefreshIntervalHours,
+          metadataLastRefreshedAt,
+          metadataLastRefreshError);
     }
 
     /** Copy with rotated secret ciphertexts (key-rotation re-encryption). */
@@ -3307,7 +3782,70 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           secondarySigningCertificate,
           newEncryptedSecondarySigningKey,
           secondaryEncryptionCertificate,
-          newEncryptedSecondaryEncryptionKey);
+          newEncryptedSecondaryEncryptionKey,
+          metadataUrl,
+          metadataRefreshIntervalHours,
+          metadataLastRefreshedAt,
+          metadataLastRefreshError);
+    }
+
+    /** Copy with the SAML metadata refresh schedule/result fields replaced (#9364). */
+    StoredIdp withMetadataRefresh(
+        String newMetadataUrl,
+        Integer newMetadataRefreshIntervalHours,
+        String newMetadataLastRefreshedAt,
+        String newMetadataLastRefreshError) {
+      return new StoredIdp(
+          displayName,
+          type,
+          enabled,
+          policy,
+          breakGlassLocalAdminEnabled,
+          jitProvisioningEnabled,
+          roleSyncMode,
+          issuer,
+          clientId,
+          encryptedClientSecret,
+          authorizationEndpoint,
+          tokenEndpoint,
+          tokenEndpointAuthMethod,
+          tokenEndpointAuthMethodExplicit,
+          jwksUri,
+          userInfoEndpoint,
+          endSessionEndpoint,
+          redirectUri,
+          scopes,
+          usernameClaim,
+          emailClaim,
+          groupsClaim,
+          entityId,
+          ssoServiceUrl,
+          ssoServiceBinding,
+          sloServiceUrl,
+          sloServiceBinding,
+          idpCertificate,
+          idpCertificates,
+          signingCertificate,
+          encryptedSigningPrivateKey,
+          encryptionCertificate,
+          encryptedEncryptionPrivateKey,
+          claimRoleMappings,
+          prompt,
+          acrValues,
+          maxAge,
+          requiredAcrValues,
+          stableAttribute,
+          nameIdFormat,
+          forceAuthn,
+          authnContextClassRef,
+          secondarySigningCertificate,
+          encryptedSecondarySigningPrivateKey,
+          secondaryEncryptionCertificate,
+          encryptedSecondaryEncryptionPrivateKey,
+          newMetadataUrl,
+          newMetadataRefreshIntervalHours,
+          newMetadataLastRefreshedAt,
+          newMetadataLastRefreshError);
     }
 
     /**
