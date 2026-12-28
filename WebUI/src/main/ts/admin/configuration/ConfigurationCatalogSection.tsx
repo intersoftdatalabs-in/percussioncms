@@ -152,7 +152,11 @@ function visibilityLabel(visibility: string | undefined): string {
  * startupProcessManager.properties; #9357: tika-config.xml, featureset.xml,
  * stylesheetCleanupFilter.xml, sys_createTranslations.properties and
  * contentconnector.xml; #9398: broker.xml, perc-mq.xml, jetty-rewrite.xml,
- * login.conf and perc-logging.ini).
+ * login.conf and perc-logging.ini; #9399: dts-realm.properties, dts-realm.xml,
+ * tomcat-users.xml, addThumbnailURL.properties, RequestHandlers.xml, the
+ * requestHandlers/*.xml files, mimemap.properties, sys_PackageConfiguration.xml,
+ * sys_DependencyMap.xml, sys_library_loader.xml, csmaps.xml, rw_processes.xml
+ * and sys_processes.xml).
  */
 const SOURCE_FILES = [
   "server.properties",
@@ -201,6 +205,25 @@ const SOURCE_FILES = [
   "jetty-rewrite.xml",
   "login.conf",
   "perc-logging.ini",
+  "dts-realm.properties",
+  "dts-realm.xml",
+  "tomcat-users.xml",
+  "addThumbnailURL.properties",
+  "RequestHandlers.xml",
+  "activeassembly.xml",
+  "agentmanager.xml",
+  "compare.xml",
+  "globaltemplates.xml",
+  "jobhandler.xml",
+  "storedActions.xml",
+  "webservices.xml",
+  "mimemap.properties",
+  "sys_PackageConfiguration.xml",
+  "sys_DependencyMap.xml",
+  "sys_library_loader.xml",
+  "csmaps.xml",
+  "rw_processes.xml",
+  "sys_processes.xml",
 ] as const;
 
 const inputStyle: React.CSSProperties = {

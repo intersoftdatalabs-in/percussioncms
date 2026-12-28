@@ -618,6 +618,78 @@ const PERC_LOGGING_ENTRY = {
   readOnly: true,
 };
 
+// Read-only DTS realm / system-config routing domain samples (#9399).
+const DTS_REALM_XML_ENTRY = {
+  key: "dts.realm.metadataLogin.set.config",
+  displayName: "DTS realm bean metadataLogin set config",
+  category: "Security",
+  sourceFile: "dts-realm.xml",
+  dataType: "string",
+  currentValue: "dts-realm.properties",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const TOMCAT_USERS_PWD_ENTRY = {
+  key: "dts.tomcatUsers.user.0.password",
+  displayName: "DTS Tomcat user ps_manager password",
+  category: "Security",
+  sourceFile: "tomcat-users.xml",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const REQUEST_HANDLER_ENTRY = {
+  key: "requestHandlers.handler.0.handlerName",
+  displayName: "Request handler 0 name",
+  category: "Server",
+  sourceFile: "RequestHandlers.xml",
+  dataType: "string",
+  currentValue: "agenthandler",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const MIMEMAP_ENTRY = {
+  key: "mimemap.aif",
+  displayName: "MIME mapping aif",
+  category: "Server",
+  sourceFile: "mimemap.properties",
+  dataType: "string",
+  currentValue: "audio/aiff",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const DEPENDENCY_MAP_ENTRY = {
+  key: "deployment.dependencyMap.dependencyDef.0.objectType",
+  displayName: "Dependency definition Community objectType",
+  category: "Publishing",
+  sourceFile: "sys_DependencyMap.xml",
+  dataType: "string",
+  currentValue: "Community",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
 test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   test("Admin can search the live catalog and inspect the restart flag", async ({
     page,
@@ -4032,6 +4104,184 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     expect(
       loggingEntries.some((e) => e.key.includes("console-capture")),
     ).toBe(false);
+  });
+
+  test("DTS realm and routing files render read-only with filters (#9399)", async ({ page }) => {
+    // Deterministic intercept: dts-realm/tomcat-users masked entries and the routing/operational
+    // samples must show the Read-only badge, the Admin visibility, and the new source filters.
+    const consoleErrors = watchConsole(page);
+    const entries = [
+      DTS_REALM_XML_ENTRY,
+      TOMCAT_USERS_PWD_ENTRY,
+      REQUEST_HANDLER_ENTRY,
+      MIMEMAP_ENTRY,
+      DEPENDENCY_MAP_ENTRY,
+    ];
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(entries),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    for (const entry of entries) {
+      await expect(page.getByTestId(`config-readonly-${entry.key}`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId(`config-visibility-${entry.key}`)).toContainText("Admin");
+    }
+    await expect(
+      page.getByTestId("config-current-dts.tomcatUsers.user.0.password"),
+    ).toContainText("********");
+    await expect(
+      page.getByTestId("config-current-requestHandlers.handler.0.handlerName"),
+    ).toContainText("agenthandler");
+
+    for (const source of [
+      "dts-realm.properties",
+      "dts-realm.xml",
+      "tomcat-users.xml",
+      "addThumbnailURL.properties",
+      "RequestHandlers.xml",
+      "activeassembly.xml",
+      "agentmanager.xml",
+      "compare.xml",
+      "globaltemplates.xml",
+      "jobhandler.xml",
+      "storedActions.xml",
+      "webservices.xml",
+      "mimemap.properties",
+      "sys_PackageConfiguration.xml",
+      "sys_DependencyMap.xml",
+      "sys_library_loader.xml",
+      "csmaps.xml",
+      "rw_processes.xml",
+      "sys_processes.xml",
+    ]) {
+      await expect(
+        page.locator(`#perc-config-source option[value="${source}"]`),
+      ).toHaveCount(1);
+    }
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9399-config-dts-routing-readonly.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live DTS realm and routing files are discovered read-only (#9399)", async ({ page }) => {
+    await loginAsAdmin(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+
+    const summary = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const fetchEntries = async (sourceFile) => {
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers },
+        );
+        if (!response.ok) {
+          throw new Error(
+            `configcatalog fetch failed for ${sourceFile}: HTTP ${response.status}`,
+          );
+        }
+        const body = JSON.parse(await response.text());
+        const entries = Array.isArray(body)
+          ? body
+          : body.ConfigurationCatalogEntry || body.entries;
+        if (!Array.isArray(entries)) {
+          throw new Error(`configcatalog response for ${sourceFile} is not an entry list`);
+        }
+        return entries;
+      };
+      const sources = [
+        "dts-realm.properties",
+        "dts-realm.xml",
+        "tomcat-users.xml",
+        "addThumbnailURL.properties",
+        "RequestHandlers.xml",
+        "agentmanager.xml",
+        "compare.xml",
+        "globaltemplates.xml",
+        "jobhandler.xml",
+        "storedActions.xml",
+        "mimemap.properties",
+        "sys_PackageConfiguration.xml",
+        "sys_DependencyMap.xml",
+        "sys_library_loader.xml",
+        "csmaps.xml",
+        "rw_processes.xml",
+        "sys_processes.xml",
+      ];
+      const bySource = {};
+      for (const sourceFile of sources) {
+        bySource[sourceFile] = await fetchEntries(sourceFile);
+      }
+      return bySource;
+    }, BASE_URL);
+
+    const all = Object.values(summary).flat();
+    test.skip(all.length === 0, "no DTS realm/routing files discovered on this cell layout");
+    for (const [sourceFile, entries] of Object.entries(summary)) {
+      for (const entry of entries) {
+        expect(entry.readOnly).toBe(true);
+        expect(entry.visibility).toBe("ADMIN");
+        expect(entry.sourceFile).toBe(sourceFile);
+      }
+    }
+    // Realm credentials are never returned raw: every realm-properties entry is a masked
+    // secret, and every tomcat-users password/digest entry is a masked secret.
+    for (const entry of summary["dts-realm.properties"] || []) {
+      expect(entry.secret).toBe(true);
+    }
+    for (const entry of summary["tomcat-users.xml"] || []) {
+      if (entry.key.endsWith(".password") || entry.key.endsWith(".digest")) {
+        expect(entry.secret).toBe(true);
+        expect(entry.currentValue ?? "********").toBe("********");
+      }
+    }
+    const handler = (summary["RequestHandlers.xml"] || []).find(
+      (e) => e.key === "requestHandlers.handler.0.handlerName",
+    );
+    if (handler) {
+      expect(handler.category).toBe("Server");
+      expect(handler.currentValue).toBe("agenthandler");
+    }
+    const mime = (summary["mimemap.properties"] || []).find((e) => e.key === "mimemap.aif");
+    if (mime) {
+      expect(mime.category).toBe("Server");
+      expect(mime.currentValue).toBe("audio/aiff");
+    }
+    const realmConfig = (summary["dts-realm.xml"] || []).find(
+      (e) => e.key === "dts.realm.metadataLogin.set.config",
+    );
+    if (realmConfig) {
+      expect(realmConfig.category).toBe("Security");
+      expect(realmConfig.currentValue).toBe("dts-realm.properties");
+    }
   });
 
   test("non-Admin never mounts the configuration tab", async ({ page }) => {
