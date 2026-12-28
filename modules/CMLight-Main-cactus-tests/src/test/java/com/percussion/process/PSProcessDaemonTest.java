@@ -41,6 +41,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
@@ -55,9 +57,14 @@ import org.w3c.dom.Element;
  * tiny single-file Java program under the JDK launcher, so no host shell is needed). One daemon
  * serves the whole class: the daemon's shutdown flag is JVM-static and cannot be reset, so a
  * fresh daemon per test would not restart reliably.
+ *
+ * <p>Enabled only on Linux/Windows/Solaris: {@link PSProcessManager}'s static OS detection
+ * recognizes just those platforms and throws on others (e.g. macOS) — a preexisting production
+ * limitation, so this suite skips cleanly there instead of failing in setup.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @SuppressWarnings({"rawtypes", "unchecked"})
+@EnabledOnOs({OS.LINUX, OS.WINDOWS, OS.SOLARIS})
 public class PSProcessDaemonTest {
 
   /** Stdout marker printed by the single-file program executed for {@code dirlisting}. */

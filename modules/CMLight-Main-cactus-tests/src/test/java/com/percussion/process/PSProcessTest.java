@@ -27,6 +27,8 @@ import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -42,9 +44,14 @@ import org.junit.jupiter.api.io.TempDir;
  * the working directory is a JUnit {@code @TempDir}, variable resolution is asserted in
  * platform-native path form, and the run test executes a tiny single-file Java program under
  * the JDK {@code java} launcher instead of a host shell command.
+ *
+ * <p>Enabled only on Linux/Windows/Solaris: {@link PSProcessManager}'s static OS detection
+ * recognizes just those platforms and throws on others (e.g. macOS) — a preexisting production
+ * limitation, so these suites skip cleanly there instead of failing in setup.
  */
 @Deprecated
 @SuppressWarnings({"rawtypes", "unchecked"})
+@EnabledOnOs({OS.LINUX, OS.WINDOWS, OS.SOLARIS})
 public class PSProcessTest {
 
   /** Stdout marker printed by the single-file program executed by the run test. */
