@@ -18,11 +18,14 @@ package com.percussion.rest.scim;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -56,7 +59,7 @@ public class ScimGroupsResourceTest {
   public void unauthenticatedReturnsScim401() {
     doThrow(ScimException.unauthenticated()).when(adaptor).authenticate("Bearer bad");
 
-    Response response = resource.getGroup("Bearer bad", "Editors");
+    Response response = resource.getGroup("Bearer bad", "Editors", null, null);
 
     assertEquals(401, response.getStatus());
     assertTrue(response.getEntity() instanceof ScimError);
@@ -85,7 +88,7 @@ public class ScimGroupsResourceTest {
 
     assertEquals(
         200,
-        resource.listGroups("Bearer tok", null, 1, 100, "displayName", "ascending")
+        resource.listGroups("Bearer tok", null, 1, 100, "displayName", "ascending", null, null)
             .getStatus());
     ScimPatchRequest patchBody = new ScimPatchRequest();
     patchBody.setOperations(List.of(op));
@@ -99,7 +102,7 @@ public class ScimGroupsResourceTest {
     ScimGroup editors = group("Editors");
     when(adaptor.getGroup("Editors")).thenReturn(editors);
 
-    Response response = resource.getGroup("Bearer tok", "Editors");
+    Response response = resource.getGroup("Bearer tok", "Editors", null, null);
 
     assertEquals(200, response.getStatus());
     String etag = response.getHeaderString("ETag");
@@ -116,7 +119,7 @@ public class ScimGroupsResourceTest {
     expected.setResources(List.of(group("Editors"), group("Authors")));
     when(adaptor.listGroups(null, 1, 100, "displayName", "ascending")).thenReturn(expected);
 
-    Response response = resource.listGroups("Bearer tok", null, 1, 100, "displayName", "ascending");
+    Response response = resource.listGroups("Bearer tok", null, 1, 100, "displayName", "ascending", null, null);
 
     assertEquals(200, response.getStatus());
     ScimGroupListResponse body = (ScimGroupListResponse) response.getEntity();
@@ -147,6 +150,67 @@ public class ScimGroupsResourceTest {
     Response staleDelete = resource.deleteGroup("Bearer tok", "\"old\"", "Editors");
     assertEquals(412, staleDelete.getStatus());
     assertEquals("412", ((ScimError) staleDelete.getEntity()).getStatus());
+  }
+
+  private static ScimGroup fullGroup(String name) {
+    ScimGroup full = group(name);
+    full.setExternalId("ext-" + name);
+    ScimGroupRef member = new ScimGroupRef("alice");
+    member.setRef("https://example.com/scim/v2/Users/alice");
+    full.setMembers(List.of(member));
+    return full;
+  }
+
+  @Test
+  public void listGroupsAppliesAttributesProjection() {
+    ScimGroupListResponse expected = new ScimGroupListResponse();
+    expected.setResources(List.of(fullGroup("Editors")));
+    when(adaptor.listGroups(null, 1, 100, null, null)).thenReturn(expected);
+
+    Response response =
+        resource.listGroups("Bearer tok", null, 1, 100, null, null, "displayName,members.value", null);
+
+    assertEquals(200, response.getStatus());
+    ScimGroup projected = ((ScimGroupListResponse) response.getEntity()).getResources().get(0);
+    assertEquals(List.of(ScimGroup.SCHEMA), projected.getSchemas());
+    assertEquals("Editors", projected.getId());
+    assertEquals("Editors", projected.getDisplayName());
+    assertEquals("alice", projected.getMembers().get(0).getValue());
+    assertNull(projected.getMembers().get(0).getDisplay());
+    assertNull(projected.getMembers().get(0).getRef());
+    assertNull(projected.getExternalId());
+  }
+
+  @Test
+  public void getGroupExcludedAttributesKeepsPreProjectionEtagAndMeta() {
+    ScimGroup editors = fullGroup("Editors");
+    String expectedEtag = ScimEtag.forGroup(editors);
+    when(adaptor.getGroup("Editors")).thenReturn(editors);
+
+    Response response = resource.getGroup("Bearer tok", "Editors", null, "members.$ref");
+
+    assertEquals(200, response.getStatus());
+    assertEquals(expectedEtag, response.getHeaderString("ETag"));
+    ScimGroup projected = (ScimGroup) response.getEntity();
+    assertEquals("Editors", projected.getDisplayName());
+    assertEquals("alice", projected.getMembers().get(0).getValue());
+    assertNull(projected.getMembers().get(0).getRef());
+    assertNotNull(projected.getMeta());
+    assertEquals(expectedEtag, projected.getMeta().getVersion());
+  }
+
+  @Test
+  public void invalidProjectionReturns400WithoutCallingAdaptor() {
+    Response response = resource.getGroup("Bearer tok", "Editors", "members..value", null);
+
+    assertEquals(400, response.getStatus());
+    assertEquals("invalidValue", ((ScimError) response.getEntity()).getScimType());
+    verify(adaptor, never()).getGroup(any(String.class));
+
+    Response listResponse =
+        resource.listGroups("Bearer tok", null, 1, 100, null, null, null, "members,");
+    assertEquals(400, listResponse.getStatus());
+    verify(adaptor, never()).listGroups(any(), eq(1), eq(100), isNull(), isNull());
   }
 
   @Test

@@ -470,6 +470,115 @@ class ScimProvisioningAdaptorTest {
         ascendingPage.getResources().stream().map(ScimGroup::getDisplayName).toList());
   }
 
+  @Test
+  void getUserAppliesAttributesProjectionCaseInsensitively() {
+    createUserWithExternalId("charlie", "charlie@example.com", "ext-charlie");
+
+    ScimUser projected = adaptor.getUser("charlie", "USERname,ExternalId,emails.VALUE", null);
+
+    assertEquals(ScimUser.SCHEMA, projected.getSchemas().get(0));
+    assertEquals("charlie", projected.getId());
+    assertEquals("charlie", projected.getUserName());
+    assertEquals("ext-charlie", projected.getExternalId());
+    assertEquals("charlie@example.com", projected.getEmails().get(0).getValue());
+    assertNull(projected.getEmails().get(0).getType());
+    assertNull(projected.getDisplayName());
+    assertNull(projected.getActive());
+    assertTrue(projected.getGroups().isEmpty());
+    assertNull(projected.getPassword());
+  }
+
+  @Test
+  void listUsersAppliesProjectionAfterFilterAndSort() {
+    var projected = adaptor.listUsers(null, 1, 100, "userName", "descending", "userName,active", null);
+
+    assertEquals(2, projected.getTotalResults());
+    // bob sorts first descending; projection does not disturb filter/sort order.
+    assertEquals("bob", projected.getResources().get(0).getUserName());
+    assertEquals(Boolean.TRUE, projected.getResources().get(0).getActive());
+    assertNull(projected.getResources().get(0).getDisplayName());
+    assertTrue(projected.getResources().get(0).getEmails().isEmpty());
+
+    var filtered =
+        adaptor.listUsers("userName eq \"alice\"", 1, 100, null, null, "userName", null);
+    assertEquals(1, filtered.getTotalResults());
+    assertEquals("alice", filtered.getResources().get(0).getUserName());
+    assertTrue(filtered.getResources().get(0).getGroups().isEmpty());
+  }
+
+  @Test
+  void getAndListGroupsApplyProjection() {
+    ScimGroup created = new ScimGroup();
+    created.setDisplayName("TeamAlpha");
+    created.setExternalId("grp-1");
+    adaptor.createGroup(created);
+
+    ScimGroup projected = adaptor.getGroup("Editors", "displayName,members.value", null);
+    assertEquals(ScimGroup.SCHEMA, projected.getSchemas().get(0));
+    assertEquals("Editors", projected.getId());
+    assertEquals("Editors", projected.getDisplayName());
+    assertEquals("alice", projected.getMembers().get(0).getValue());
+    assertNull(projected.getMembers().get(0).getDisplay());
+    assertNull(projected.getExternalId());
+
+    ScimGroup withExternalId = adaptor.getGroup("TeamAlpha", "displayName,externalId", null);
+    assertEquals("grp-1", withExternalId.getExternalId());
+    assertTrue(withExternalId.getMembers().isEmpty());
+
+    var excluded = adaptor.listGroups(null, 1, 100, null, null, null, "members");
+    assertEquals(4, excluded.getTotalResults());
+    assertTrue(excluded.getResources().stream().allMatch(g -> g.getMembers().isEmpty()));
+    assertTrue(excluded.getResources().stream().allMatch(g -> g.getId() != null));
+  }
+
+  @Test
+  void excludedAttributesNeverRemoveSchemasOrIdAndAttributesWinsOverExcluded() {
+    ScimUser projected = adaptor.getUser("alice", null, "id,schemas,active,emails");
+
+    assertEquals(ScimUser.SCHEMA, projected.getSchemas().get(0));
+    assertEquals("alice", projected.getId());
+    assertEquals("alice", projected.getUserName());
+    assertNull(projected.getActive());
+    assertTrue(projected.getEmails().isEmpty());
+
+    ScimUser precedence = adaptor.getUser("alice", "userName", "userName,displayName");
+    assertEquals("alice", precedence.getUserName());
+    assertNull(precedence.getDisplayName());
+  }
+
+  @Test
+  void unsupportedProjectionNamesAreIgnoredAndPasswordNeverReturned() {
+    ScimUser projected = adaptor.getUser("alice", "name.givenName,password,userName", null);
+
+    assertEquals("alice", projected.getId());
+    assertEquals("alice", projected.getUserName());
+    assertNull(projected.getPassword());
+    assertTrue(projected.getEmails().isEmpty());
+  }
+
+  @Test
+  void malformedProjectionNamesAre400InvalidValue() {
+    ScimException badUser =
+        assertThrows(
+            ScimException.class, () -> adaptor.getUser("alice", "userName,,emails", null));
+    assertEquals(400, badUser.getHttpStatus());
+    assertEquals("invalidValue", badUser.getScimType());
+
+    ScimException badList =
+        assertThrows(
+            ScimException.class,
+            () -> adaptor.listUsers(null, 1, 100, null, null, "emails[value eq \"x\"]", null));
+    assertEquals(400, badList.getHttpStatus());
+    assertEquals("invalidValue", badList.getScimType());
+
+    ScimException badGroup =
+        assertThrows(
+            ScimException.class, () -> adaptor.getGroup("Editors", null, "members..value"));
+    assertEquals(400, badGroup.getHttpStatus());
+    assertEquals("invalidValue", badGroup.getScimType());
+    assertTrue(badGroup.getMessage().contains("excludedAttributes"));
+  }
+
   private ScimUser createUserWithExternalId(String name, String email, String externalId) {
     ScimUser body = new ScimUser();
     body.setUserName(name);

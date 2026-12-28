@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -63,7 +64,7 @@ public class ScimUsersResourceTest {
   public void unauthenticatedReturnsScim401() {
     doThrow(ScimException.unauthenticated()).when(adaptor).authenticate(null);
 
-    Response response = resource.listUsers(null, null, 1, 100, null, null);
+    Response response = resource.listUsers(null, null, 1, 100, null, null, null, null);
 
     assertEquals(401, response.getStatus());
     assertEquals("Bearer", response.getHeaderString("WWW-Authenticate"));
@@ -82,7 +83,8 @@ public class ScimUsersResourceTest {
     when(adaptor.listUsers("userName eq \"alice\"", 1, 25, "userName", "descending")).thenReturn(expected);
 
     Response response =
-        resource.listUsers("Bearer tok", "userName eq \"alice\"", 1, 25, "userName", "descending");
+        resource.listUsers(
+            "Bearer tok", "userName eq \"alice\"", 1, 25, "userName", "descending", null, null);
 
     assertEquals(200, response.getStatus());
     assertEquals(expected, response.getEntity());
@@ -94,7 +96,7 @@ public class ScimUsersResourceTest {
   public void getUserNotFoundReturnsScim404() {
     doThrow(ScimException.notFound("User not found: bob")).when(adaptor).getUser("bob");
 
-    Response response = resource.getUser("Bearer tok", "bob");
+    Response response = resource.getUser("Bearer tok", "bob", null, null);
 
     assertEquals(404, response.getStatus());
     assertEquals("404", ((ScimError) response.getEntity()).getStatus());
@@ -105,7 +107,7 @@ public class ScimUsersResourceTest {
     ScimUser alice = user("alice");
     when(adaptor.getUser("alice")).thenReturn(alice);
 
-    Response response = resource.getUser("Bearer tok", "alice");
+    Response response = resource.getUser("Bearer tok", "alice", null, null);
 
     assertEquals(200, response.getStatus());
     String etag = response.getHeaderString("ETag");
@@ -136,7 +138,7 @@ public class ScimUsersResourceTest {
     expected.setResources(List.of(user("alice"), user("bob")));
     when(adaptor.listUsers(null, 1, 100, null, null)).thenReturn(expected);
 
-    Response response = resource.listUsers("Bearer tok", null, 1, 100, null, null);
+    Response response = resource.listUsers("Bearer tok", null, 1, 100, null, null, null, null);
 
     assertEquals(200, response.getStatus());
     ScimUserListResponse body = (ScimUserListResponse) response.getEntity();
@@ -206,9 +208,94 @@ public class ScimUsersResourceTest {
     assertEquals("412", ((ScimError) staleDelete.getEntity()).getStatus());
   }
 
+  private static ScimUser fullUser(String name) {
+    ScimUser full = user(name);
+    full.setDisplayName("Display " + name);
+    full.setExternalId("ext-" + name);
+    full.setPassword("secret");
+    full.setEmails(List.of(new ScimEmail(name + "@example.com", "work", Boolean.TRUE)));
+    full.setGroups(List.of(new ScimGroupRef("Editors")));
+    return full;
+  }
+
+  @Test
+  public void listUsersAppliesAttributesProjectionAfterMetaAnnotation() {
+    ScimUserListResponse expected = new ScimUserListResponse();
+    expected.setTotalResults(1);
+    expected.setResources(List.of(fullUser("alice")));
+    when(adaptor.listUsers(null, 1, 100, null, null)).thenReturn(expected);
+
+    Response response =
+        resource.listUsers("Bearer tok", null, 1, 100, null, null, "userName,emails.value", null);
+
+    assertEquals(200, response.getStatus());
+    ScimUser projected = ((ScimUserListResponse) response.getEntity()).getResources().get(0);
+    assertEquals(List.of(ScimUser.SCHEMA), projected.getSchemas());
+    assertEquals("alice", projected.getId());
+    assertEquals("alice", projected.getUserName());
+    assertEquals("alice@example.com", projected.getEmails().get(0).getValue());
+    assertNull(projected.getEmails().get(0).getType());
+    assertNull(projected.getDisplayName());
+    assertNull(projected.getExternalId());
+    assertNull(projected.getActive());
+    assertTrue(projected.getGroups().isEmpty());
+    assertNull(projected.getPassword());
+    // meta was not requested, so the projected body carries none.
+    assertNull(projected.getMeta());
+  }
+
+  @Test
+  public void getUserProjectionKeepsPreProjectionEtag() {
+    ScimUser alice = fullUser("alice");
+    String expectedEtag = ScimEtag.forUser(alice);
+    when(adaptor.getUser("alice")).thenReturn(alice);
+
+    Response response = resource.getUser("Bearer tok", "alice", "userName", null);
+
+    assertEquals(200, response.getStatus());
+    // The ETag header is derived from the full resource, so it does not vary with projection.
+    assertEquals(expectedEtag, response.getHeaderString("ETag"));
+    ScimUser projected = (ScimUser) response.getEntity();
+    assertEquals("alice", projected.getUserName());
+    assertTrue(projected.getEmails().isEmpty());
+    assertTrue(projected.getGroups().isEmpty());
+    assertNull(projected.getMeta());
+  }
+
+  @Test
+  public void getUserExcludedAttributesKeepsMetaVersionAndEtag() {
+    ScimUser alice = fullUser("alice");
+    when(adaptor.getUser("alice")).thenReturn(alice);
+
+    Response response = resource.getUser("Bearer tok", "alice", null, "emails,groups");
+
+    assertEquals(200, response.getStatus());
+    ScimUser projected = (ScimUser) response.getEntity();
+    assertEquals("alice", projected.getUserName());
+    assertEquals("Display alice", projected.getDisplayName());
+    assertTrue(projected.getEmails().isEmpty());
+    assertTrue(projected.getGroups().isEmpty());
+    assertNotNull(projected.getMeta());
+    assertEquals(response.getHeaderString("ETag"), projected.getMeta().getVersion());
+  }
+
+  @Test
+  public void invalidProjectionReturns400WithoutCallingAdaptor() {
+    Response listResponse =
+        resource.listUsers("Bearer tok", null, 1, 100, null, null, "userName,,emails", null);
+    assertEquals(400, listResponse.getStatus());
+    assertEquals("invalidValue", ((ScimError) listResponse.getEntity()).getScimType());
+    verify(adaptor, never()).listUsers(any(), eq(1), eq(100), isNull(), isNull());
+
+    Response getResponse = resource.getUser("Bearer tok", "alice", null, "emails..value");
+    assertEquals(400, getResponse.getStatus());
+    assertEquals("invalidValue", ((ScimError) getResponse.getEntity()).getScimType());
+    verify(adaptor, never()).getUser(any(String.class));
+  }
+
   @Test
   public void missingAdaptorReturns503ScimError() {
-    Response response = new ScimUsersResource().getUser("Bearer tok", "alice");
+    Response response = new ScimUsersResource().getUser("Bearer tok", "alice", null, null);
 
     assertEquals(503, response.getStatus());
     assertTrue(response.getEntity() instanceof ScimError);
