@@ -1147,6 +1147,10 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
       var dfc = new DisplayFormatColumn();
       dfc.setAscendingSort(col.isAscendingSort());
       dfc.setCategorized(col.isCategorized());
+      dfc.setGroupingType(
+          col.isCategorized()
+              ? PSDisplayColumn.GROUPING_CATEGORY
+              : PSDisplayColumn.GROUPING_FLAT);
       dfc.setDateType(col.isDateType());
       dfc.setDescendingSort(col.isDescendingSort());
       dfc.setDescription(col.getDescription());
@@ -1646,8 +1650,17 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
       String colLabel = firstNonBlank(dto.getDisplayName(), source);
       String render = firstNonBlank(dto.getRenderType(), PSDisplayColumn.DATATYPE_TEXT);
       String desc = dto.getDescription() == null ? "" : dto.getDescription();
+      // groupingType (0=flat, 1=categorized) mirrors categorized on the wire.
+      // Honor either field so categorized-only legacy clients and
+      // groupingType-aware clients both round-trip. The *Type flags are
+      // derived server-side from renderType and are read-only indicators here.
+      if (dto.getGroupingType() != PSDisplayColumn.GROUPING_FLAT
+          && dto.getGroupingType() != PSDisplayColumn.GROUPING_CATEGORY) {
+        throw new IllegalArgumentException(
+            "invalid groupingType: " + dto.getGroupingType() + " (expected 0 or 1)");
+      }
       int grouping =
-          dto.isCategorized()
+          dto.isCategorized() || dto.getGroupingType() == PSDisplayColumn.GROUPING_CATEGORY
               ? PSDisplayColumn.GROUPING_CATEGORY
               : PSDisplayColumn.GROUPING_FLAT;
       PSKey colKey = PSDisplayColumn.createKey(source, displayId, false);

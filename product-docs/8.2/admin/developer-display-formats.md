@@ -34,7 +34,7 @@ lock-status icon (hover for lock user and time, click for a toast with lock
 user, lock time, and last-save timestamp):
 
 - **General** — internal name, label/description (with inline **Set label** / **Set description**), usage-flag checkboxes (**Folders**, **Views & searches**, **Related content**), and display options.
-- **Columns** — column list, ordering, per-column **Column label**, **Render type** (**Text**, **Number**, **Date**, **Image**), **Width**, **Categorized** (**Flat** / **Categorized**), and default sort column/direction.
+- **Columns** — column list, ordering, per-column **Column label**, **Render type** (**Text**, **Number**, **Date**, **Image**), a read-only **Data type** indicator, **Width**, **Categorized** (**Flat** / **Categorized**, stored as numeric `groupingType` **0** / **1**), and default sort column/direction.
 - **Communities** — allowed communities selection (All communities toggle plus dual-list **Available** / **Selected** slush-bucket picker).
 - **Security** — Object ACL permissions.
 
@@ -128,6 +128,12 @@ match the current filter"; clearing the box restores the full list.
    pixel value, or blank for unset), and **Categorized** (**Flat** or
    **Categorized**). Those inputs are disabled while read-only or when another
    session holds the lock; packaged formats display the stored values as text.
+   The **Data type** column is a read-only indicator derived from the server
+   (`textType` / `numberType` / `dateType` / `imageType` flags): changing
+   **Render type** updates it, and integrators can read the same flags from
+   `GET /services/displayformats/{idOrName}`. **Categorized** is stored as the
+   numeric `groupingType` (**0** = Flat, **1** = Categorized) alongside the
+   `categorized` boolean; the editor keeps both fields in sync on save.
 4. Click **Save columns**. After a successful save, a following
    `GET /services/displayformats/{name}` lists the columns in the saved
    order, returns `sortedColumnNames` for the default sort column, and
@@ -264,7 +270,7 @@ The chrome calls:
 | Save | `PUT /services/displayformats/{idOrName}` (label, description already on the form, and any changed usage flags) |
 | Save label | `PUT /services/displayformats/{idOrName}` (`label` only; omit `description`, `columns`, `allowedCommunities`, and usage flags; a blank label does not clear the name) |
 | Save description | `PUT /services/displayformats/{idOrName}` (`description` only; omit `columns`, `allowedCommunities`, and usage flags; blank description clears) |
-| Save columns | `PUT /services/displayformats/{idOrName}` (`columns` replaces the list including `displayName`, `renderType`, `width`, and `categorized`; `sortedColumnNames` persists default sort — with `columns` uses that column's `ascendingSort`; without `columns` matches the stored list) |
+| Save columns | `PUT /services/displayformats/{idOrName}` (`columns` replaces the list including `displayName`, `renderType`, `width`, `categorized`, and numeric `groupingType` (**0** = Flat, **1** = Categorized; either field may be sent — the server honors both; the `*Type` data-type flags are derived from `renderType`); `sortedColumnNames` persists default sort — with `columns` uses that column's `ascendingSort`; without `columns` matches the stored list) |
 | Save usage flags | `PUT /services/displayformats/{idOrName}` (`validForFolder`, `validForViewsAndSearches`, `validForRelatedContent`; omit a flag to leave its stored state unchanged) |
 | Save communities | `PUT /services/displayformats/{idOrName}` (`allowedCommunities` array; empty array is all communities) |
 | Copy | `POST /services/displayformats/{idOrName}/copy` (Jackson root `DisplayFormatCopy` with the new `name`; `200` with created copy, `400` invalid name, `403` non-Admin, `404` missing source, `409` duplicate) |

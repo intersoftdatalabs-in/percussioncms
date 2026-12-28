@@ -61,10 +61,15 @@ import {
   addDisplayFormatColumn,
   applyColumnSortDirection,
   catalogFieldsNotInUse,
+  columnDataType,
+  columnGroupingType,
   columnsEditEqual,
   columnSourceKey,
+  dataTypeFlags,
   defaultSortSource,
   DISPLAY_FORMAT_RENDER_TYPES,
+  GROUPING_CATEGORY,
+  GROUPING_FLAT,
   isColumnAscendingSort,
   isPackagedDisplayFormat,
   isSysTitleColumn,
@@ -1045,7 +1050,18 @@ export function DisplayFormatDetailPanel({
   function handleColumnPropertyChange(
     index: number,
     patch: Partial<
-      Pick<DisplayFormatColumn, "displayName" | "renderType" | "width" | "categorized">
+      Pick<
+        DisplayFormatColumn,
+        | "displayName"
+        | "renderType"
+        | "width"
+        | "categorized"
+        | "groupingType"
+        | "textType"
+        | "numberType"
+        | "dateType"
+        | "imageType"
+      >
     >,
   ): void {
     if (packaged || busy || fieldsLocked) {
@@ -1599,6 +1615,7 @@ export function DisplayFormatDetailPanel({
             DEV_MSG.DF_COL_SOURCE,
             DEV_MSG.DF_COL_COL_LABEL,
             DEV_MSG.DF_COL_RENDER,
+            DEV_MSG.DF_COL_DATATYPE,
             DEV_MSG.DF_COL_WIDTH,
             DEV_MSG.DF_COL_CATEGORIZED,
             DEV_MSG.DF_COL_SORT,
@@ -1640,7 +1657,10 @@ export function DisplayFormatDetailPanel({
                   value={normalizeColumnRenderType(c.renderType)}
                   disabled={busy || fieldsLocked}
                   onChange={(e) =>
-                    handleColumnPropertyChange(i, { renderType: e.target.value })
+                    handleColumnPropertyChange(i, {
+                      renderType: e.target.value,
+                      ...dataTypeFlags(e.target.value),
+                    })
                   }
                 >
                   {DISPLAY_FORMAT_RENDER_TYPES.map((renderType) => (
@@ -1656,6 +1676,15 @@ export function DisplayFormatDetailPanel({
                   ))}
                 </select>
               ),
+              <span key="datatype" data-testid={`developer-df-column-datatype-${i}`}>
+                {columnDataType(c) === "Text"
+                  ? DEV_MSG.DF_RENDER_TEXT
+                  : columnDataType(c) === "Number"
+                    ? DEV_MSG.DF_RENDER_NUMBER
+                    : columnDataType(c) === "Date"
+                      ? DEV_MSG.DF_RENDER_DATE
+                      : DEV_MSG.DF_RENDER_IMAGE}
+              </span>,
               packaged ? (
                 c.width != null && c.width > 0 ? (
                   String(c.width)
@@ -1681,7 +1710,7 @@ export function DisplayFormatDetailPanel({
                 />
               ),
               packaged ? (
-                c.categorized ? (
+                columnGroupingType(c) === GROUPING_CATEGORY ? (
                   DEV_MSG.DF_GROUP_CATEGORIZED
                 ) : (
                   DEV_MSG.DF_GROUP_FLAT
@@ -1692,16 +1721,23 @@ export function DisplayFormatDetailPanel({
                   data-testid={`developer-df-column-categorized-${i}`}
                   aria-label={DEV_MSG.DF_COL_CATEGORIZED}
                   style={inputStyle}
-                  value={c.categorized ? "categorized" : "flat"}
+                  value={String(columnGroupingType(c))}
                   disabled={busy || fieldsLocked}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const groupingType =
+                      e.target.value === String(GROUPING_CATEGORY)
+                        ? GROUPING_CATEGORY
+                        : GROUPING_FLAT;
                     handleColumnPropertyChange(i, {
-                      categorized: e.target.value === "categorized",
-                    })
-                  }
+                      groupingType,
+                      categorized: groupingType === GROUPING_CATEGORY,
+                    });
+                  }}
                 >
-                  <option value="flat">{DEV_MSG.DF_GROUP_FLAT}</option>
-                  <option value="categorized">{DEV_MSG.DF_GROUP_CATEGORIZED}</option>
+                  <option value={String(GROUPING_FLAT)}>{DEV_MSG.DF_GROUP_FLAT}</option>
+                  <option value={String(GROUPING_CATEGORY)}>
+                    {DEV_MSG.DF_GROUP_CATEGORIZED}
+                  </option>
                 </select>
               ),
               packaged ? (

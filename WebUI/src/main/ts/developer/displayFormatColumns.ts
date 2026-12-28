@@ -147,6 +147,11 @@ export function addDisplayFormatColumn(
       renderType: "Text",
       width: 0,
       categorized: false,
+      groupingType: GROUPING_FLAT,
+      textType: true,
+      numberType: false,
+      dateType: false,
+      imageType: false,
       ascendingSort: true,
     },
   ];
@@ -201,6 +206,53 @@ export function normalizeColumnRenderType(value: string | undefined | null): str
   return match || "Text";
 }
 
+/** PSDisplayColumn.GROUPING_FLAT — column rows list flat in the UI. */
+export const GROUPING_FLAT = 0;
+
+/** PSDisplayColumn.GROUPING_CATEGORY — rows grouped under a virtual folder. */
+export const GROUPING_CATEGORY = 1;
+
+/**
+ * Resolved numeric grouping for a column. The wire carries both the boolean
+ * {@code categorized} and the numeric {@code groupingType}; they agree on
+ * payloads from the current adaptor. Resolve categorized when either field
+ * says category so legacy ({@code categorized}-only) and new
+ * ({@code groupingType}-only) payloads both display and save correctly.
+ */
+export function columnGroupingType(col: DisplayFormatColumn): number {
+  return col.categorized === true || col.groupingType === GROUPING_CATEGORY
+    ? GROUPING_CATEGORY
+    : GROUPING_FLAT;
+}
+
+/**
+ * Read-only data-type indicator for a column, from the server-derived
+ * {@code *Type} flags. Exactly one flag is set per column on current
+ * payloads; legacy payloads without flags fall back to {@code renderType}.
+ * Returns one of {@link DISPLAY_FORMAT_RENDER_TYPES}.
+ */
+export function columnDataType(col: DisplayFormatColumn): string {
+  if (col.textType === true) return "Text";
+  if (col.numberType === true) return "Number";
+  if (col.dateType === true) return "Date";
+  if (col.imageType === true) return "Image";
+  return normalizeColumnRenderType(col.renderType);
+}
+
+/** {@code *Type} flag patch matching a render type (exactly one flag true). */
+export function dataTypeFlags(renderType: string): Pick<
+  DisplayFormatColumn,
+  "textType" | "numberType" | "dateType" | "imageType"
+> {
+  const normalized = normalizeColumnRenderType(renderType);
+  return {
+    textType: normalized === "Text",
+    numberType: normalized === "Number",
+    dateType: normalized === "Date",
+    imageType: normalized === "Image",
+  };
+}
+
 /** Width value for display: positive integers only, otherwise 0 (unset). */
 export function parseColumnWidth(value: string | undefined | null): number {
   if (value == null) {
@@ -215,7 +267,18 @@ export function updateDisplayFormatColumn(
   columns: DisplayFormatColumn[],
   index: number,
   patch: Partial<
-    Pick<DisplayFormatColumn, "displayName" | "renderType" | "width" | "categorized">
+    Pick<
+      DisplayFormatColumn,
+      | "displayName"
+      | "renderType"
+      | "width"
+      | "categorized"
+      | "groupingType"
+      | "textType"
+      | "numberType"
+      | "dateType"
+      | "imageType"
+    >
   >,
 ): DisplayFormatColumn[] {
   if (index < 0 || index >= columns.length) {
@@ -293,7 +356,8 @@ export function columnEditSignature(columns: DisplayFormatColumn[]): string {
       const displayName = (c.displayName ?? "").trim();
       const renderType = normalizeColumnRenderType(c.renderType);
       const width = c.width != null && c.width > 0 ? c.width : 0;
-      const categorized = c.categorized === true ? "categorized" : "flat";
+      const categorized =
+        columnGroupingType(c) === GROUPING_CATEGORY ? "categorized" : "flat";
       const sort = isColumnAscendingSort(c) ? "asc" : "desc";
       return `${columnSourceKey(c.source)}\t${displayName}\t${renderType}\t${width}\t${categorized}\t${sort}`;
     })

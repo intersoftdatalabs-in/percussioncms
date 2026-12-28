@@ -1284,6 +1284,57 @@ class DisplayFormatAdaptorWriteTest {
     assertEquals(PSDisplayColumn.DATATYPE_NUMBER, readBack.getRenderType());
     assertEquals(220, readBack.getWidth());
     assertTrue(readBack.isCategorized());
+    assertEquals(PSDisplayColumn.GROUPING_CATEGORY, readBack.getGroupingType());
+    assertTrue(readBack.isNumberType());
+  }
+
+  @Test
+  void update_honors_grouping_type_without_categorized_flag() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+    when(designWs.loadDisplayFormats(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of(nativeDf));
+
+    DisplayFormat body = new DisplayFormat();
+    DisplayFormatColumnList cols = new DisplayFormatColumnList();
+    DisplayFormatColumn title = new DisplayFormatColumn();
+    title.setSource("sys_title");
+    title.setDisplayName("Headline");
+    title.setRenderType(PSDisplayColumn.DATATYPE_DATE);
+    title.setGroupingType(PSDisplayColumn.GROUPING_CATEGORY);
+    title.setPosition(0);
+    cols.add(title);
+    body.setColumns(cols);
+
+    DisplayFormat out = adaptor.updateDisplayFormat("MyFmt", body);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<PSDisplayFormat>> saved = ArgumentCaptor.forClass(List.class);
+    verify(designWs).saveDisplayFormats(saved.capture(), eq(true), eq("test-session"), eq("Admin"));
+    PSDisplayColumn persistedCol =
+        (PSDisplayColumn) saved.getValue().get(0).getColumnContainer().get(0);
+    assertTrue(persistedCol.isCategorized());
+    DisplayFormatColumn readBack = out.getColumns().get(0);
+    assertEquals(PSDisplayColumn.GROUPING_CATEGORY, readBack.getGroupingType());
+    assertTrue(readBack.isCategorized());
+    assertTrue(readBack.isDateType());
+    assertFalse(readBack.isTextType());
+  }
+
+  @Test
+  void apply_columns_rejects_out_of_range_grouping_type() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    DisplayFormatColumnList cols = new DisplayFormatColumnList();
+    DisplayFormatColumn title = new DisplayFormatColumn();
+    title.setSource("sys_title");
+    title.setGroupingType(7);
+    cols.add(title);
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> DisplayFormatAdaptor.applyColumns(nativeDf, cols));
+    assertTrue(ex.getMessage().contains("groupingType"));
   }
 
   private PSErrorResultsException lockResultsException() {

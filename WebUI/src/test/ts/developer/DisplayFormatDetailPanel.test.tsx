@@ -108,7 +108,7 @@ describe("DisplayFormatDetailPanel", () => {
     expect(screen.getByTestId("developer-df-detail-title").textContent).toContain("Default View");
     const dfColumnsTable = screen.getByTestId("developer-df-columns-table");
     expect(dfColumnsTable.tagName).toBe("TABLE");
-    expect(dfColumnsTable.querySelectorAll("thead th")).toHaveLength(8);
+    expect(dfColumnsTable.querySelectorAll("thead th")).toHaveLength(9);
     expect(dfColumnsTable.querySelector('tbody tr[data-df-column-source="sys_title"]')).toBeTruthy();
     expect(dfColumnsTable.querySelector('tbody tr[data-testid="developer-df-column-row-0"]')).toBeTruthy();
     expect(screen.queryByTestId("developer-df-gaps")).toBeNull();
@@ -1745,7 +1745,7 @@ describe("DisplayFormatDetailPanel", () => {
       target: { value: "275" },
     });
     fireEvent.change(screen.getByTestId("developer-df-column-categorized-0"), {
-      target: { value: "categorized" },
+      target: { value: "1" },
     });
     fireEvent.click(screen.getByTestId("developer-df-columns-save"));
     await waitFor(() => {
@@ -1758,6 +1758,11 @@ describe("DisplayFormatDetailPanel", () => {
       renderType: "Number",
       width: 275,
       categorized: true,
+      groupingType: 1,
+      textType: false,
+      numberType: true,
+      dateType: false,
+      imageType: false,
     });
     await waitFor(() => {
       expect(onColumnsSaved).toHaveBeenCalledWith(savedDetail);
@@ -1791,6 +1796,38 @@ describe("DisplayFormatDetailPanel", () => {
     expect(row.textContent).toContain("Text");
     expect(row.textContent).toContain("200");
     expect(row.textContent).toContain(DEV_MSG.DF_GROUP_CATEGORIZED);
+    expect(screen.getByTestId("developer-df-column-datatype-0").textContent).toContain(
+      DEV_MSG.DF_RENDER_TEXT,
+    );
+  });
+
+  it("shows data-type badge and groupingType from server flags (#9410)", async () => {
+    getDisplayFormatDetail.mockResolvedValue({
+      ...sampleDetail,
+      name: "qa9410fmt",
+      label: "Typed format",
+      columns: [
+        {
+          source: "sys_title",
+          displayName: "Title",
+          position: 0,
+          renderType: "Date",
+          width: 120,
+          dateType: true,
+          groupingType: 1,
+        },
+      ],
+    });
+    render(<DisplayFormatDetailPanel idOrName="qa9410fmt" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-columns-table")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-df-column-datatype-0").textContent).toContain(
+      DEV_MSG.DF_RENDER_DATE,
+    );
+    expect(
+      (screen.getByTestId("developer-df-column-categorized-0") as HTMLSelectElement).value,
+    ).toBe("1");
   });
 
   it("edits usage flags under lock, PUTs them, and ignores them on label-only save", async () => {
