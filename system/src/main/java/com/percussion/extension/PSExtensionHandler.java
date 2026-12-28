@@ -427,16 +427,6 @@ public abstract class PSExtensionHandler implements IPSExtensionHandler {
     storeConfig();
   }
 
-  /**
-   * Returns a list of files that the extension requires by cataloging the files in the resource
-   * directory.
-   *
-   * @param def The extension def. May not be <code>null</code>.
-   * @return An Iterator over <code>0</code> or more URL objects. Path is relative to the code root
-   *     of the extension. Never <code>null</code>.
-   * @throws IllegalArgumentException if def is <code>null</code>.
-   * @throws PSExtensionException if the files cannot be located.
-   */
   /** Catalogs extension resources for install/update callers. */
   @FunctionalInterface
   interface ResourceCataloger {
@@ -456,6 +446,16 @@ public abstract class PSExtensionHandler implements IPSExtensionHandler {
     def.setSuppliedResources(cataloger.catalog(def));
   }
 
+  /**
+   * Returns a list of files that the extension requires by cataloging the files in the resource
+   * directory.
+   *
+   * @param def The extension def. May not be <code>null</code>.
+   * @return An Iterator over <code>0</code> or more URL objects. Path is relative to the code root
+   *     of the extension. Never <code>null</code>.
+   * @throws IllegalArgumentException if def is <code>null</code>.
+   * @throws PSExtensionException if the files cannot be located.
+   */
   public Iterator<URL> getResources(IPSExtensionDef def) throws PSExtensionException {
     if (def == null) throw new IllegalArgumentException("def may not be null.");
 
