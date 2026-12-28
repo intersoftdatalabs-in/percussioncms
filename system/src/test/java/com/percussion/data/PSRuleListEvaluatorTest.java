@@ -25,11 +25,9 @@ import com.percussion.error.PSNotFoundException;
 import com.percussion.extension.PSExtensionException;
 import com.percussion.server.PSRequest;
 import com.percussion.util.PSCollection;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /** Unit test for the <code>PSRuleListEvaluator</code>. */
-@Disabled("Temporarily disabled — failing in perc-system test run")
 public class PSRuleListEvaluatorTest {
   /** Test AND rule evaluations. */
   @Test

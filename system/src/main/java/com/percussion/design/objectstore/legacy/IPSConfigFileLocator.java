@@ -37,4 +37,23 @@ public interface IPSConfigFileLocator {
    * @return The file, never <code>null</code>.
    */
   public File getSpringConfigFile();
+
+  /**
+   * Get the location of the JNDI datasource configuration file, if available.
+   *
+   * @return The file, or <code>null</code> if this locator does not provide one.
+   */
+  default File getJndiDsFile() {
+    return null;
+  }
+
+  /**
+   * Get the location of the login configuration file holding security-domain credentials, if
+   * available.
+   *
+   * @return The file, or <code>null</code> if this locator does not provide one.
+   */
+  default File getLoginCfgFile() {
+    return null;
+  }
 }

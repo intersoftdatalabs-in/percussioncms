@@ -29,17 +29,22 @@ import com.percussion.security.PSEncryptor;
 import com.percussion.security.PSSecurityProvider;
 import com.percussion.util.PSCollection;
 import com.percussion.utils.io.PathUtils;
+import com.percussion.utils.testing.PSTestResourceUtils;
 import com.percussion.xml.PSXmlDocumentBuilder;
 import java.io.FileInputStream;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Iterator;
 import java.util.Properties;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.w3c.dom.Document;
 
 /** Test case for the {@link PSSecurityProviderConverter} class. */
-@Disabled("Temporarily disabled — failing in perc-system test run")
 public class PSSecurityProviderConverterTest extends PSBaseConverterTest {
+
+  @TempDir Path tempDir;
   /**
    * Test the converter with existing conversions.
    *
@@ -48,15 +53,27 @@ public class PSSecurityProviderConverterTest extends PSBaseConverterTest {
   @Test
   public void testConversion() throws Exception {
     // load legacy config to ensure it is correct
-    Document doc = PSXmlDocumentBuilder.createXmlDocument(new FileInputStream(m_legacyFile), false);
+    String legacyFile =
+        PSTestResourceUtils.getFile(PSSecurityProviderConverterTest.class, m_legacyFile, null)
+            .getAbsolutePath();
+    String springFile =
+        PSTestResourceUtils.getFile(PSSecurityProviderConverterTest.class, m_springFile, null)
+            .getAbsolutePath();
+    String jndiDSFile =
+        PSTestResourceUtils.getFile(PSSecurityProviderConverterTest.class, m_jndiDSFile, null)
+            .getAbsolutePath();
+    String loginFile =
+        PSTestResourceUtils.getFile(PSSecurityProviderConverterTest.class, m_loginFile, null)
+            .getAbsolutePath();
+    Document doc =
+        PSXmlDocumentBuilder.createXmlDocument(new FileInputStream(legacyFile), false);
     PSLegacyServerConfig legacyConfig = new PSLegacyServerConfig(doc);
 
     // check legacy config
     checkLegacy(legacyConfig);
 
     // create the config
-    IPSConfigFileLocator locator =
-        initFileLocator(m_legacyFile, m_springFile, m_jndiDSFile, m_loginFile);
+    IPSConfigFileLocator locator = initFileLocator(legacyFile, springFile, jndiDSFile, loginFile);
 
     // create the ctx
     PSConfigurationCtx ctx =
@@ -66,7 +83,15 @@ public class PSSecurityProviderConverterTest extends PSBaseConverterTest {
                     PathUtils.getRxDir().getAbsolutePath().concat(PSEncryptor.SECURE_DIR))
                 .OLD_SECURITY_KEY());
 
-    PSInstRepositoryInfo repInfo = new PSInstRepositoryInfo(m_resourceDir);
+    Path repoRoot = tempDir.resolve("rxroot");
+    Path repoPropsDir = repoRoot.resolve("rxconfig").resolve("Installer");
+    Files.createDirectories(repoPropsDir);
+    try (InputStream propsIn =
+        PSSecurityProviderConverterTest.class.getResourceAsStream(
+            m_resourceDir + "rxconfig/Installer/rxrepository.properties")) {
+      Files.copy(propsIn, repoPropsDir.resolve("rxrepository.properties"));
+    }
+    PSInstRepositoryInfo repInfo = new PSInstRepositoryInfo(repoRoot.toString());
 
     PSSecurityProviderConverter spConverter = new PSSecurityProviderConverter(ctx, repInfo, true);
 

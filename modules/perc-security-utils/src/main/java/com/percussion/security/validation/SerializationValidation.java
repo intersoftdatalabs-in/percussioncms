@@ -78,6 +78,9 @@ public class SerializationValidation {
               "java.util.Calendar",
               "java.util.Locale",
               "java.util.TimeZone",
+              // JDK internal TimeZone implementation stored inside serialized
+              // Calendar/SimpleDateFormat instances (see java.util.Calendar.readObject).
+              "sun.util.calendar.ZoneInfo",
               "java.text.SimpleDateFormat",
               "java.text.DecimalFormat",
               "java.text.Format",

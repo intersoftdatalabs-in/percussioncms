@@ -46,8 +46,15 @@ public class PSAuthenticationTest {
 
   @AfterEach
   public void teardown() {
-    // Reset the deploy dir property if it was set prior to test
-    if (rxdeploydir != null) System.setProperty("rxdeploydir", rxdeploydir);
+    // Reset the deploy dir property if it was set prior to test; otherwise
+    // clear it so the deleted @TempDir path does not leak into later tests
+    // in the same JVM (a subsequent PathUtils.clearRxDir() would then make
+    // PathUtils.getRxDir() fail on the nonexistent leaked path).
+    if (rxdeploydir != null) {
+      System.setProperty("rxdeploydir", rxdeploydir);
+    } else {
+      System.clearProperty("rxdeploydir");
+    }
   }
 
   public PSAuthenticationTest() {}

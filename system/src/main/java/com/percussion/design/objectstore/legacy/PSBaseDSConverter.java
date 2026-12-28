@@ -26,7 +26,10 @@ import com.percussion.utils.container.PSContainerUtilsFactory;
 import com.percussion.utils.container.PSJndiDatasourceImpl;
 import com.percussion.utils.container.config.model.impl.BaseContainerUtils;
 import com.percussion.utils.jdbc.IPSDatasourceConfig;
+import com.percussion.utils.jdbc.IPSDatasourceResolver;
 import com.percussion.utils.jdbc.PSDatasourceConfig;
+import com.percussion.utils.jdbc.PSDatasourceResolver;
+import com.percussion.utils.spring.PSSpringConfiguration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -117,12 +120,77 @@ public abstract class PSBaseDSConverter {
     String normalizedDatabase = database == null ? "" : database;
     String normalizedOrigin = origin == null ? "" : origin;
 
-    Set<String> configNames = new HashSet<>();
-    BaseContainerUtils containerUtils = PSContainerUtilsFactory.getInstance();
-    List<IPSDatasourceConfig> configs =
-        containerUtils.getDatasourceResolver().getDatasourceConfigurations();
+    PSSpringConfiguration springConfig = m_configCtx.getSpringConfig();
 
-    String repoDSName = containerUtils.getDatasourceResolver().getRepositoryDatasource();
+    /*
+     * Resolve the datasource configurations from the container store first.
+     * On shipped Jetty installs the canonical store is the container's
+     * perc-ds.properties (loaded via PSContainerUtilsFactory), while the
+     * sys_datasourceResolver bean in the shipped server-beans.xml has its
+     * <property> elements commented out, so loading it through
+     * PSSpringConfiguration throws. When the container store has no usable
+     * configurations (e.g. a populated JBoss-style spring bean, or the
+     * hermetic converter test fixtures), fall back to the spring bean.
+     */
+    IPSDatasourceResolver resolver = null;
+    boolean resolverFromContainer = false;
+
+    IPSDatasourceResolver containerResolver = null;
+    Exception containerLoadFailure = null;
+    try {
+      containerResolver = getContainerDatasourceResolver();
+    } catch (Exception e) {
+      containerLoadFailure = e;
+      getLogger()
+          .warn(
+              "Unable to load container datasource resolver, falling back to spring configuration",
+              e);
+    }
+    if (hasDatasourceConfigurations(containerResolver)) {
+      resolver = containerResolver;
+      resolverFromContainer = true;
+    }
+
+    PSDatasourceResolver springResolver = null;
+    Exception springLoadFailure = null;
+    if (resolver == null) {
+      try {
+        springResolver =
+            (PSDatasourceResolver)
+                springConfig.getBean(PSSpringConfiguration.DS_RESOLVER_NAME);
+      } catch (Exception e) {
+        springLoadFailure = e;
+      }
+      if (hasDatasourceConfigurations(springResolver)) {
+        resolver = springResolver;
+      }
+    }
+
+    if (resolver == null) {
+      // Neither store has usable configurations. Prefer an obtained (empty)
+      // container resolver so updateConfig can create the first configuration
+      // in the canonical store; otherwise an obtained empty spring resolver.
+      if (containerResolver != null) {
+        resolver = containerResolver;
+        resolverFromContainer = true;
+      } else if (springResolver != null) {
+        resolver = springResolver;
+      } else {
+        IllegalArgumentException failure =
+            new IllegalArgumentException(
+                "Unable to load datasource resolver",
+                springLoadFailure != null ? springLoadFailure : containerLoadFailure);
+        if (springLoadFailure != null && containerLoadFailure != null) {
+          failure.addSuppressed(containerLoadFailure);
+        }
+        throw failure;
+      }
+    }
+
+    Set<String> configNames = new HashSet<>();
+    List<IPSDatasourceConfig> configs = resolver.getDatasourceConfigurations();
+
+    String repoDSName = resolver.getRepositoryDatasource();
     for (IPSDatasourceConfig config : configs) {
       if (isDatasourceConfigMatch(config, ds, normalizedDatabase, normalizedOrigin)) {
         return config.getName().equals(repoDSName) ? "" : config.getName();
@@ -133,7 +201,14 @@ public abstract class PSBaseDSConverter {
     String configName =
         m_updateConfig
             ? createDatasourceConfig(
-                containerUtils, configs, configNames, ds, normalizedDatabase, normalizedOrigin)
+                resolver,
+                springConfig,
+                resolverFromContainer,
+                configs,
+                configNames,
+                ds,
+                normalizedDatabase,
+                normalizedOrigin)
             : null;
 
     if (configName == null) {
@@ -157,7 +232,9 @@ public abstract class PSBaseDSConverter {
    * @return The created configuration name, or empty if it references the repository datasource.
    */
   private String createDatasourceConfig(
-      BaseContainerUtils containerUtils,
+      IPSDatasourceResolver resolver,
+      PSSpringConfiguration springConfig,
+      boolean resolverFromContainer,
       List<IPSDatasourceConfig> configs,
       Set<String> configNames,
       IPSJndiDatasource ds,
@@ -172,15 +249,24 @@ public abstract class PSBaseDSConverter {
 
     // need to determine if it references the repository
     if (matchesRepository(ds, newConfig)) {
-      containerUtils.getDatasourceResolver().setRepositoryDatasource(configName);
+      resolver.setRepositoryDatasource(configName);
       configName = "";
     }
 
-    containerUtils
-        .getDatasourceResolver()
-        .addDatasourceConfig(configName, ds.getName(), origin, database);
-
-    PSContainerUtilsFactory.getConfigurationContextInstance().save();
+    resolver.setDatasourceConfigurations(configs);
+    if (resolverFromContainer) {
+      // Persist through the container store (Jetty: perc-ds.properties).
+      // Writing only the spring bean would leave the new configuration
+      // out of the canonical Jetty store. Sync the context JNDI datasources
+      // first: when the ctx list is detached from the container list (the
+      // rx-ds.xml-present flow), a JNDI datasource created by
+      // getJndiDatasource would otherwise be invisible to this save and the
+      // new resolver entry would dangle.
+      syncJndiDatasourcesToContainerConfig();
+      saveContainerDatasourceConfig();
+    } else {
+      springConfig.setBean(resolver);
+    }
 
     getLogger().info("Created datatsource configuration with name: " + configName);
     return configName;
@@ -198,6 +284,78 @@ public abstract class PSBaseDSConverter {
                 + "\", and origin \""
                 + origin
                 + "\"");
+  }
+
+  /**
+   * Get the container-backed datasource resolver.
+   *
+   * <p>Seam for tests: production code reads the resolver loaded from the container
+   * configuration store (on Jetty, {@code jetty/base/etc/perc-ds.properties}).
+   *
+   * @return The container datasource resolver, may be {@code null} or empty in test fixtures.
+   */
+  protected IPSDatasourceResolver getContainerDatasourceResolver() {
+    return PSContainerUtilsFactory.getInstance().getDatasourceResolver();
+  }
+
+  /**
+   * Get the container configuration that the sync/save seams operate on.
+   *
+   * <p>Seam for tests: production code returns the container configuration held by {@link
+   * PSContainerUtilsFactory}.
+   *
+   * @return The container configuration, never {@code null} in production.
+   */
+  protected BaseContainerUtils getContainerConfig() {
+    return PSContainerUtilsFactory.getConfigurationContextInstance().getConfig();
+  }
+
+  /**
+   * Syncs the context JNDI datasources into the container configuration.
+   *
+   * <p>Called immediately before {@link #saveContainerDatasourceConfig()} so a container save
+   * persists converter-created JNDI datasources together with their resolver entries, even when
+   * the context list is detached from the container list.
+   *
+   * <p>The merge is by JNDI name (see {@link PSConfigurationCtx#mergeDatasourcesByName}): the
+   * context entries win on conflict, but container-only entries — datasources that exist only
+   * in the container store (on Jetty, {@code perc-ds.properties}) and not in the legacy {@code
+   * rx-ds.xml}-derived context list — are preserved. Installing the context list wholesale
+   * would make the following container save rewrite {@code perc-ds.properties} without them
+   * and permanently delete them.
+   *
+   * <p>Seam for tests: production code merges the context datasource list into the container
+   * configuration returned by {@link #getContainerConfig()}.
+   */
+  protected void syncJndiDatasourcesToContainerConfig() {
+    List<IPSJndiDatasource> datasources = m_configCtx.getJndiDatasources();
+    if (datasources == null || datasources.isEmpty()) {
+      // Nothing converter-created to persist. Installing an empty list would
+      // drop the container datasources (the container save rejects an empty
+      // list), so leave the container list authoritative.
+      return;
+    }
+    BaseContainerUtils containerConfig = getContainerConfig();
+    containerConfig.setDatasources(
+        PSConfigurationCtx.mergeDatasourcesByName(
+            containerConfig.getDatasources(), datasources));
+  }
+
+  /**
+   * Persist container datasource configurations.
+   *
+   * <p>Seam for tests: production code saves the container configuration context, which on
+   * Jetty writes {@code perc-ds.properties} through the Jetty adapter.
+   */
+  protected void saveContainerDatasourceConfig() {
+    PSContainerUtilsFactory.getConfigurationContextInstance().save();
+  }
+
+  /** @return {@code true} if the resolver holds at least one datasource configuration. */
+  private static boolean hasDatasourceConfigurations(IPSDatasourceResolver resolver) {
+    return resolver != null
+        && resolver.getDatasourceConfigurations() != null
+        && !resolver.getDatasourceConfigurations().isEmpty();
   }
 
   /**

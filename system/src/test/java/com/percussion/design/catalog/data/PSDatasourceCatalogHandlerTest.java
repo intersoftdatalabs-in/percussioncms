@@ -34,7 +34,9 @@ import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
 /** Test class for the {@link PSDatasourceCatalogHandler} class. */
-@Disabled("Temporarily disabled — failing in perc-system test run")
+@Disabled(
+    "External-only: requires a live Rhythmyx server (designer/catalog connection);"
+        + " cannot run hermetically in the perc-system suite")
 public class PSDatasourceCatalogHandlerTest extends PSObjectStoreTest {
   // see base class
 

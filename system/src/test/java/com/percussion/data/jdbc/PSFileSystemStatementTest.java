@@ -24,20 +24,30 @@ import com.percussion.security.error.PSExceptionUtils;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
+import java.util.Comparator;
+import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 /** Unit tests for the PSFileSystemStatementTest class */
 public class PSFileSystemStatementTest {
   private static final Logger log = LogManager.getLogger(IPSConstants.TEST_LOG);
 
-  @TempDir public File tempFolder;
+  /**
+   * Working directory for the test tree. A relative path under target/ is used because the
+   * FileSystem JDBC SQL grammar only accepts forward-slash file specifications with
+   * [A-Za-z0-9_.] path components.
+   */
+  private static final String WORK_ROOT = "target/psfsrecurse";
+
+  private Path workRoot;
 
   public static void main(String[] args) {
     StringBuilder buf = new StringBuilder(args.length * 10);
@@ -71,8 +81,10 @@ public class PSFileSystemStatementTest {
   /** Set up the testing directories and files */
   @BeforeEach
   public void setUp() throws IOException {
+    workRoot = Path.of(WORK_ROOT);
+    deleteTree(workRoot);
     // make the testing directories
-    m_rootDir = new File(tempFolder, "Testing/PSFileSystemStatementTest");
+    m_rootDir = workRoot.resolve("Testing").resolve("PSFileSystemStatementTest").toFile();
     m_rootDir.mkdirs();
     m_2Dir = new File(m_rootDir, "Dir2");
     m_3Dir = new File(m_2Dir, "Dir3");
@@ -191,13 +203,35 @@ public class PSFileSystemStatementTest {
     }
   }
 
+  @AfterEach
+  public void tearDown() throws IOException {
+    deleteTree(workRoot);
+  }
+
+  private static void deleteTree(Path root) throws IOException {
+    if (root == null || !Files.exists(root)) {
+      return;
+    }
+    try (Stream<Path> paths = Files.walk(root)) {
+      paths
+          .sorted(Comparator.reverseOrder())
+          .forEach(
+              p -> {
+                try {
+                  Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                  // best effort cleanup
+                }
+              });
+    }
+  }
+
   /** Test recursive file building */
   @Test
-  @Disabled // TODO: Fix ME!
   public void testRecursive() throws Exception {
-    String tempPath = tempFolder.getAbsolutePath();
     PSFileSystemStatement statement = new PSFileSystemStatement(null);
-    String sqlQuery = "SELECT name, fullname, path, modified, length FROM '" + tempPath + "*'";
+    String sqlQuery =
+        "SELECT name, fullname, path, modified, length FROM \"" + WORK_ROOT + "/*\"";
 
     ResultSet result = statement.executeQuery(sqlQuery);
     int i = 0;

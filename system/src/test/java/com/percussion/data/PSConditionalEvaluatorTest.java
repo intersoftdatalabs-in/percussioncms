@@ -20,12 +20,14 @@ package com.percussion.data;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.percussion.design.objectstore.PSDateLiteral;
+import com.percussion.design.objectstore.PSLiteral;
 import com.percussion.design.objectstore.PSLiteralSet;
 import com.percussion.design.objectstore.PSNumericLiteral;
 import com.percussion.design.objectstore.PSTextLiteral;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import org.apache.commons.lang3.time.FastDateFormat;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -35,7 +37,6 @@ import org.junit.jupiter.api.Test;
  * @version 1.0
  * @since 1.0
  */
-@Disabled("Temporarily disabled — failing in perc-system test run")
 public class PSConditionalEvaluatorTest {
 
   @Test
@@ -517,6 +518,241 @@ public class PSConditionalEvaluatorTest {
     right.add(Integer.valueOf(2));
     testLessThan(left, right);
     testLikeCase(left, right, false, false);
+  }
+
+  /**
+   * Regression (Erlang review 6524444166, PR #9350): a singular value tested against an empty
+   * list/set must evaluate membership (IN=false, NOTIN=true) instead of throwing
+   * IndexOutOfBoundsException from getDateFormat().
+   */
+  @Test
+  public void testInNotInEmptyListAndSet() throws Exception {
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of(), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of(), PSConditionalEvaluator.OPCODE_NOTIN));
+
+    PSLiteralSet emptySet = new PSLiteralSet(PSLiteral.class);
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            "a", emptySet, PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "a", emptySet, PSConditionalEvaluator.OPCODE_NOTIN));
+  }
+
+  /**
+   * Regression (Erlang review 6524444166, PR #9350): empty-string (DATATYPE_NULLTEXT) elements in
+   * a list must convert to text literals so membership evaluates instead of throwing
+   * ClassCastException (or a wrong-type PSEvaluationException for a leading empty element).
+   */
+  @Test
+  public void testInNotInListWithEmptyStringElements() throws Exception {
+    // trailing empty element
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of("a", ""), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of("a", ""), PSConditionalEvaluator.OPCODE_NOTIN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "", List.of("a", ""), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            "b", List.of("a", ""), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "b", List.of("a", ""), PSConditionalEvaluator.OPCODE_NOTIN));
+
+    // only an empty element
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "", List.of(""), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of(""), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of(""), PSConditionalEvaluator.OPCODE_NOTIN));
+
+    // leading empty element (set type must normalize to TEXTSET)
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of("", "a"), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "", List.of("", "a"), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            "a", List.of("", "a"), PSConditionalEvaluator.OPCODE_NOTIN));
+
+    // null element represents DB null (""), same as an empty string
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "", Arrays.asList("a", null), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "a", Arrays.asList("a", null), PSConditionalEvaluator.OPCODE_IN));
+  }
+
+  /**
+   * Regression (Erlang re-review 6524686145 follow-up, PR #9350): a decimal {@code double} list
+   * element must convert through the canonical string form ({@code BigDecimal.valueOf}), matching
+   * the scalar conversion, so {@code 0.1 IN [0.1]} is true. The exact-binary {@code
+   * BigDecimal(double)} form made it false.
+   */
+  @Test
+  public void testInNotInDecimalDoubleList() throws Exception {
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            0.1, List.of(0.1), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            0.1, List.of(0.1), PSConditionalEvaluator.OPCODE_NOTIN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            0.1, List.of(0.2), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            0.1, List.of(0.2), PSConditionalEvaluator.OPCODE_NOTIN));
+    // exact-binary-representable control stays true
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            1.5, List.of(1.5), PSConditionalEvaluator.OPCODE_IN));
+  }
+
+  /**
+   * Regression (Erlang re-review follow-up, PR #9350): a null DB element (represented as {@code ""}
+   * / {@code PSTextLiteral}) in a numeric-first list must not abort membership evaluation with an
+   * unchecked {@link ClassCastException}; it evaluates consistently with the empty-string handling
+   * for text sets.
+   */
+  @Test
+  public void testInNotInMixedNumericNullList() throws Exception {
+    // '' matches the null element: IN true / NOTIN false (evaluates, no ClassCastException)
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "", Arrays.asList(1, null), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            "", Arrays.asList(1, null), PSConditionalEvaluator.OPCODE_NOTIN));
+    // numeric members/non-members still evaluate against the numeric element
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            1, Arrays.asList(1, null), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            2, Arrays.asList(1, null), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            2, Arrays.asList(1, null), PSConditionalEvaluator.OPCODE_NOTIN));
+    // leading null element: numeric match later in the list still evaluates
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            1, Arrays.asList(null, 1), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "", Arrays.asList(null, 1), PSConditionalEvaluator.OPCODE_IN));
+    // empty-string element in a numeric-first list behaves the same as a null element
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            "", Arrays.asList(1, ""), PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            1, Arrays.asList(1, ""), PSConditionalEvaluator.OPCODE_IN));
+  }
+
+  /**
+   * Regression (Erlang BLOCK #3, PR #9350): a {@code PSDateLiteral} left operand tested against a
+   * list whose leading element is null (DB null, converted to an empty text literal) must
+   * evaluate membership against the remaining elements instead of aborting when the empty
+   * element is routed through the text-to-date conversion branch.
+   */
+  @Test
+  public void testInNotInDateLiteralListWithLeadingNullElement() throws Exception {
+    java.util.Date d = new java.util.Date(1000);
+    java.util.Date other = new java.util.Date(2000);
+    FastDateFormat fmt = FastDateFormat.getInstance("yyyy.MM.dd");
+
+    // exact reproduced shape: PSDateLiteral IN [null, sameDate]
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            new PSDateLiteral(d, fmt),
+            Arrays.asList(null, d),
+            PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            new PSDateLiteral(d, fmt),
+            Arrays.asList(null, d),
+            PSConditionalEvaluator.OPCODE_NOTIN));
+
+    // raw Date control with the same leading-null shape
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(d, Arrays.asList(null, d), PSConditionalEvaluator.OPCODE_IN));
+
+    // leading empty-string element behaves the same as a leading null element
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            new PSDateLiteral(d, fmt),
+            Arrays.asList("", d),
+            PSConditionalEvaluator.OPCODE_IN));
+
+    // non-member date still evaluates (false), it does not abort on the null element
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            new PSDateLiteral(d, fmt),
+            Arrays.asList(null, other),
+            PSConditionalEvaluator.OPCODE_IN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            new PSDateLiteral(d, fmt),
+            Arrays.asList(null, other),
+            PSConditionalEvaluator.OPCODE_NOTIN));
+  }
+
+  /**
+   * Regression (Erlang BLOCK #4, PR #9350): a null element in a left-hand list compared to a
+   * non-null right-hand list must preserve null handling (evaluate false / declared
+   * PSEvaluationException) instead of regressing to an unchecked NullPointerException from
+   * routing DATATYPE_NULL through the right operand's TEXT type.
+   */
+  @Test
+  public void testEqualsListWithNullElementDoesNotThrowNpe() throws Exception {
+    // exact reproduced shape
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            Arrays.asList((Object) null), List.of("a"), PSConditionalEvaluator.OPCODE_EQUALS));
+
+    // numeric right operand took the same unchecked path via compare()
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            Arrays.asList((Object) null), List.of(1), PSConditionalEvaluator.OPCODE_EQUALS));
+
+    // both elements null still compares as nulls
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            Arrays.asList((Object) null),
+            Arrays.asList((Object) null),
+            PSConditionalEvaluator.OPCODE_EQUALS));
+  }
+
+  /** BETWEEN against an empty set must fail with the declared PSEvaluationException, not IOOBE. */
+  @Test
+  public void testBetweenEmptySetThrowsDeclaredException() {
+    PSLiteralSet emptySet = new PSLiteralSet(PSLiteral.class);
+    assertThrows(
+        com.percussion.error.PSEvaluationException.class,
+        () ->
+            PSConditionalEvaluator.makeComparable2(
+                "a", emptySet, PSConditionalEvaluator.OPCODE_BETWEEN));
+    assertThrows(
+        com.percussion.error.PSEvaluationException.class,
+        () ->
+            PSConditionalEvaluator.makeComparable2(
+                "a", List.of(), PSConditionalEvaluator.OPCODE_BETWEEN));
   }
 
   private void testTheseCases(Object left, Object right) {

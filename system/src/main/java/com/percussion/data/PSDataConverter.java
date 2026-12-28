@@ -25,10 +25,13 @@ import com.percussion.server.PSConsole;
 import com.percussion.util.PSDataTypeConverter;
 import java.io.File;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.text.DecimalFormat;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.apache.commons.lang3.time.FastDateFormat;
@@ -85,6 +88,15 @@ public final class PSDataConverter {
       return null;
     }
 
+    // unwrap literal wrappers so comparisons operate on plain JDK types
+    if (data instanceof PSNumericLiteral) {
+      data = ((PSNumericLiteral) data).getNumber();
+    } else if (data instanceof PSDateLiteral) {
+      data = ((PSDateLiteral) data).getDate();
+    } else if (data instanceof PSTextLiteral) {
+      data = data.toString();
+    }
+
     var srcType = getDataType(data);
 
     switch (srcType) {
@@ -128,6 +140,54 @@ public final class PSDataConverter {
       return data; // already a literal set
     }
 
+    if (data instanceof List<?>) {
+      PSLiteralSet literalSet = new PSLiteralSet(PSLiteral.class);
+      for (Object obj : (List<?>) data) {
+        if (obj instanceof PSLiteral) {
+          literalSet.add((PSLiteral) obj);
+          continue;
+        }
+        int type = getDataType(obj);
+        PSLiteral literal;
+        switch (type) {
+          case DATATYPE_NUMERIC:
+            // Float/BigInteger and other Number wrappers classified NUMERIC must use the
+            // canonical BigDecimal form (see toBigDecimal): PSNumericLiteral(Number) would
+            // build the exact-binary BigDecimal(double) expansion for a raw Float.
+            literal = new PSNumericLiteral(toBigDecimal((Number) obj), new DecimalFormat());
+            break;
+          case DATATYPE_LONG:
+          case DATATYPE_INT:
+            literal = new PSNumericLiteral((Number) obj, new DecimalFormat());
+            break;
+          case DATATYPE_DOUBLE:
+            // Use the canonical decimal form (BigDecimal.valueOf, as the scalar conversion in
+            // convertFromDouble does) instead of the exact-binary BigDecimal(double) that
+            // PSNumericLiteral(Number) would build for a raw Double — otherwise 0.1 IN [0.1]
+            // compares 0.1 against 0.1000000000000000055... and wrongly evaluates false.
+            literal =
+                new PSNumericLiteral(
+                    BigDecimal.valueOf(((Double) obj).doubleValue()), new DecimalFormat());
+            break;
+          case DATATYPE_DATE:
+            literal = new PSDateLiteral((Date) obj, FastDateFormat.getInstance());
+            break;
+          // Empty strings (DATATYPE_NULLTEXT) and null elements (DATATYPE_NULL, the DB-null
+          // representation is "") are text literals; falling through to the default would
+          // return the raw List and break membership evaluation downstream.
+          case DATATYPE_NULLTEXT:
+          case DATATYPE_NULL:
+          case DATATYPE_TEXT:
+            literal = new PSTextLiteral(obj == null ? "" : obj.toString());
+            break;
+          default:
+            return data;
+        }
+        literalSet.add(literal);
+      }
+      return literalSet;
+    }
+
     if (getDataType(data) != DATATYPE_TEXT) {
       return data; // can't convert non-text to set
     }
@@ -169,6 +229,17 @@ public final class PSDataConverter {
     if (data instanceof Integer) {
       return DATATYPE_INT;
     }
+    // Any other Number wrapper (Float, Short, Byte, BigInteger, ...) is numeric too.
+    // Classifying these as DATATYPE_UNKNOWN made mixed-numeric comparisons
+    // (Float vs Double, Short vs Integer, Byte vs Long, Float vs BigDecimal)
+    // fall through to the strict text-only fallback in compare() and throw,
+    // where the pre-table-driven code compared them via the string fallback.
+    // The common numeric path is DATATYPE_NUMERIC (BigDecimal conversion in
+    // convertFromNumeric), which the best-comparison table already resolves
+    // numeric-vs-numeric pairs to.
+    if (data instanceof Number) {
+      return DATATYPE_NUMERIC;
+    }
     if (data instanceof Date || data instanceof PSDateLiteral) {
       return DATATYPE_DATE;
     }
@@ -176,11 +247,84 @@ public final class PSDataConverter {
       var text = data.toString();
       return text.isEmpty() ? DATATYPE_NULLTEXT : DATATYPE_TEXT;
     }
+    if (data instanceof PSLiteralSet) {
+      PSLiteralSet set = (PSLiteralSet) data;
+      if (set.isEmpty()) return DATATYPE_NULL;
+      return getSetDataType(set.get(0));
+    }
+    if (data instanceof List<?>) {
+      List<?> list = (List<?>) data;
+      if (list.isEmpty()) return DATATYPE_NULL;
+      return getSetDataType(list.get(0));
+    }
     if (data instanceof File) {
       return DATATYPE_FILE;
     }
 
     return DATATYPE_UNKNOWN;
+  }
+
+  /**
+   * Get the set data type for a collection whose first element is {@code firstElement}. A leading
+   * empty-string element ({@code DATATYPE_NULLTEXT}) normalizes to a text set: an empty string is
+   * a text value, and typing the set as NULLTEXT|SET_FLAG would make membership comparison
+   * against non-empty text unsupported.
+   */
+  private static int getSetDataType(Object firstElement) {
+    int elementType = getDataType(firstElement);
+    if (elementType == DATATYPE_NULLTEXT) {
+      elementType = DATATYPE_TEXT;
+    }
+    return elementType | DATATYPE_SET_FLAG;
+  }
+
+  /**
+   * Determine the best data type to use when comparing the specified types.
+   *
+   * @param leftType the left data type
+   * @param rightType the right data type
+   * @return the PSDataConverter.DATATYPE_xxx type flag
+   */
+  public static int getBestComparisonType(int leftType, int rightType) {
+    /* Special case the case where the DB contains null ("" here) to use string comparison, so an
+    error will not occur when saying, for instance 1=NULL */
+    if ((leftType == DATATYPE_NULLTEXT) || (rightType == DATATYPE_NULLTEXT)) {
+      if ((leftType == DATATYPE_FILE) || (rightType == DATATYPE_FILE)) {
+        return DATATYPE_NULLTEXT;
+      }
+      return DATATYPE_TEXT;
+    }
+
+    if (leftType == DATATYPE_NULL) {
+      // A Java-null left operand has no concrete type to compare as: routing
+      // it to the right operand's type leaves a null value for the typed
+      // comparison (e.g. TEXT compareStrings(null, ...)). Compare as null,
+      // matching the pre-table-driven behaviour (best type was the left type).
+      return DATATYPE_NULL;
+    }
+
+    if (leftType == DATATYPE_FILE) {
+      if ((rightType == DATATYPE_NULL) || (rightType == DATATYPE_NULLTEXT)) return rightType;
+      return DATATYPE_UNKNOWN;
+    }
+
+    Map<Integer, Integer> rightMap = BEST_COMPARISON_TYPES.get(leftType);
+    if (rightMap == null) return DATATYPE_UNKNOWN;
+    return rightMap.getOrDefault(rightType, DATATYPE_UNKNOWN);
+  }
+
+  /**
+   * Registers a mapping of right-hand comparison types to the best common comparison type for the
+   * supplied left-hand types.
+   */
+  private static void registerComparison(int result, int[] leftTypes, int[] rightTypes) {
+    for (int left : leftTypes) {
+      Map<Integer, Integer> rightMap =
+          BEST_COMPARISON_TYPES.computeIfAbsent(left, key -> new HashMap<>());
+      for (int right : rightTypes) {
+        rightMap.put(right, result);
+      }
+    }
   }
 
   // Private helper methods for conversion
@@ -197,6 +341,9 @@ public final class PSDataConverter {
     if (a == null) return (b == null) ? 0 : -1;
     if (b == null) return 1;
     if (a.equals(b)) return 0;
+
+    int leftType = getDataType(a);
+    int rightType = getDataType(b);
 
     // If same or compatible class and Comparable, use Comparable
     if (a.getClass().isInstance(b) && a instanceof Comparable) {
@@ -232,13 +379,55 @@ public final class PSDataConverter {
       // not date
     }
 
-    // Fallback to string comparison
-    String sa = a.toString();
-    String sb = b.toString();
-    return sa.compareTo(sb);
+    // Fallback to string comparison only when both operands are textual; mixed
+    // numeric/date vs non-convertible text is an invalid comparison.
+    if (isTextLike(leftType) && isTextLike(rightType)) {
+      String sa = a.toString();
+      String sb = b.toString();
+      return sa.compareTo(sb);
+    }
+
+    throw new IllegalArgumentException(
+        "unsupported comparison: "
+            + getTypeString(leftType)
+            + " "
+            + getTypeString(rightType)
+            + " "
+            + a);
+  }
+
+  private static boolean isTextLike(int type) {
+    return type == DATATYPE_TEXT || type == DATATYPE_NULLTEXT;
   }
 
   // Private helper methods for conversion
+
+  /**
+   * Converts any {@link Number} to the canonical {@link BigDecimal} form used for numeric
+   * comparisons. Integral wrappers use their exact {@code longValue}; {@link BigInteger} is
+   * preserved exactly; {@link Double} uses {@link BigDecimal#valueOf(double)} (the canonical
+   * decimal form, not the exact-binary expansion); {@link Float} uses its canonical string form
+   * for the same reason — widening a float to double first would keep the widened binary
+   * expansion (0.1f → 0.10000000149011612) and break equality with Double/BigDecimal 0.1.
+   */
+  private static BigDecimal toBigDecimal(Number number) {
+    if (number == null) {
+      return null;
+    }
+    if (number instanceof BigDecimal) {
+      return (BigDecimal) number;
+    }
+    if (number instanceof BigInteger) {
+      return new BigDecimal((BigInteger) number);
+    }
+    if (number instanceof Float) {
+      return new BigDecimal(number.toString());
+    }
+    if (number instanceof Double) {
+      return BigDecimal.valueOf(number.doubleValue());
+    }
+    return BigDecimal.valueOf(number.longValue());
+  }
 
   private static Object convertFromNumeric(Object data, int dstType) {
     var number =
@@ -252,13 +441,32 @@ public final class PSDataConverter {
       case DATATYPE_INT:
       case DATATYPE_LONG:
       case DATATYPE_DOUBLE:
-        throw new IllegalArgumentException(
-            "Invalid conversion from "
-                + getTypeString(DATATYPE_NUMERIC)
-                + " to "
-                + getTypeString(dstType));
+        // BigDecimal-backed values keep the historical strict refusal. Other Number
+        // wrappers (Float, Short, Byte, BigInteger, ...) reach this method only via the
+        // DATATYPE_NUMERIC classification; returning the canonical boxed type keeps both
+        // operands the same class when a caller compares at this best type (returning the
+        // raw wrapper would fail the second operand's compareTo with a class cast).
+        if (number instanceof BigDecimal) {
+          throw new IllegalArgumentException(
+              "Invalid conversion from "
+                  + getTypeString(DATATYPE_NUMERIC)
+                  + " to "
+                  + getTypeString(dstType));
+        }
+        if (number == null) {
+          return null;
+        }
+        if (dstType == DATATYPE_INT) {
+          return Integer.valueOf(number.intValue());
+        }
+        if (dstType == DATATYPE_LONG) {
+          return Long.valueOf(number.longValue());
+        }
+        return Double.valueOf(number.doubleValue());
+      case DATATYPE_NUMERIC:
+        return toBigDecimal(number);
       default:
-        return data;
+        return number;
     }
   }
 
@@ -469,7 +677,7 @@ public final class PSDataConverter {
     return literalSet;
   }
 
-  private static String getTypeString(int type) {
+  public static String getTypeString(int type) {
     switch (type) {
       case DATATYPE_NUMERIC:
         return "NUMERIC";
@@ -489,6 +697,12 @@ public final class PSDataConverter {
         return "FILE";
       case DATATYPE_NULL:
         return "NULL";
+      case DATATYPE_NUMERICSET:
+        return "NUMERICSET";
+      case DATATYPE_DATESET:
+        return "DATESET";
+      case DATATYPE_TEXTSET:
+        return "TEXTSET";
       default:
         return "UNKNOWN";
     }
@@ -509,6 +723,93 @@ public final class PSDataConverter {
   public static final int DATATYPE_NULLTEXT = 7;
   public static final int DATATYPE_FILE = 8;
   public static final int DATATYPE_NULL = 9;
+  public static final int DATATYPE_SET_FLAG = 0x8000;
+  public static final int DATATYPE_NUMERICSET = DATATYPE_NUMERIC | DATATYPE_SET_FLAG;
+  public static final int DATATYPE_DATESET = DATATYPE_DATE | DATATYPE_SET_FLAG;
+  public static final int DATATYPE_TEXTSET = DATATYPE_TEXT | DATATYPE_SET_FLAG;
+
+  /** Lookup table of best common comparison types keyed by left type then right type. */
+  private static final Map<Integer, Map<Integer, Integer>> BEST_COMPARISON_TYPES = new HashMap<>();
+
+  static {
+    registerComparison(
+        DATATYPE_NUMERIC,
+        new int[] {DATATYPE_NUMERIC, DATATYPE_NUMERICSET},
+        new int[] {
+          DATATYPE_NUMERIC,
+          DATATYPE_NUMERICSET,
+          DATATYPE_DATE,
+          DATATYPE_DATESET,
+          DATATYPE_TEXT,
+          DATATYPE_TEXTSET,
+          DATATYPE_DOUBLE,
+          DATATYPE_LONG,
+          DATATYPE_INT
+        });
+    registerComparison(
+        DATATYPE_NUMERIC,
+        new int[] {DATATYPE_LONG},
+        new int[] {DATATYPE_NUMERIC, DATATYPE_DOUBLE, DATATYPE_NUMERICSET, DATATYPE_DATE, DATATYPE_DATESET});
+    registerComparison(
+        DATATYPE_LONG,
+        new int[] {DATATYPE_LONG},
+        new int[] {DATATYPE_INT, DATATYPE_LONG, DATATYPE_TEXT, DATATYPE_TEXTSET});
+    registerComparison(
+        DATATYPE_NUMERIC,
+        new int[] {DATATYPE_INT},
+        new int[] {DATATYPE_NUMERIC, DATATYPE_NUMERICSET, DATATYPE_DATE, DATATYPE_DATESET});
+    registerComparison(DATATYPE_INT, new int[] {DATATYPE_INT}, new int[] {DATATYPE_INT});
+    registerComparison(
+        DATATYPE_DOUBLE,
+        new int[] {DATATYPE_INT},
+        new int[] {DATATYPE_TEXT, DATATYPE_TEXTSET, DATATYPE_DOUBLE});
+    registerComparison(DATATYPE_LONG, new int[] {DATATYPE_INT}, new int[] {DATATYPE_LONG});
+    registerComparison(
+        DATATYPE_NUMERIC,
+        new int[] {DATATYPE_DOUBLE},
+        new int[] {DATATYPE_LONG, DATATYPE_NUMERIC, DATATYPE_NUMERICSET, DATATYPE_DATE, DATATYPE_DATESET});
+    registerComparison(
+        DATATYPE_DOUBLE,
+        new int[] {DATATYPE_DOUBLE},
+        new int[] {DATATYPE_INT, DATATYPE_TEXT, DATATYPE_TEXTSET, DATATYPE_DOUBLE});
+    registerComparison(
+        DATATYPE_NUMERIC,
+        new int[] {DATATYPE_DATESET, DATATYPE_DATE},
+        new int[] {
+          DATATYPE_INT,
+          DATATYPE_LONG,
+          DATATYPE_DOUBLE,
+          DATATYPE_NUMERIC,
+          DATATYPE_NUMERICSET,
+          DATATYPE_DATE,
+          DATATYPE_DATESET
+        });
+    registerComparison(
+        DATATYPE_DATE,
+        new int[] {DATATYPE_DATESET, DATATYPE_DATE},
+        new int[] {DATATYPE_TEXT, DATATYPE_TEXTSET});
+    registerComparison(
+        DATATYPE_NUMERIC,
+        new int[] {DATATYPE_TEXTSET, DATATYPE_TEXT},
+        new int[] {DATATYPE_NUMERIC, DATATYPE_NUMERICSET});
+    registerComparison(DATATYPE_LONG, new int[] {DATATYPE_TEXTSET, DATATYPE_TEXT}, new int[] {DATATYPE_LONG});
+    registerComparison(
+        DATATYPE_DOUBLE,
+        new int[] {DATATYPE_TEXTSET, DATATYPE_TEXT},
+        new int[] {DATATYPE_INT, DATATYPE_DOUBLE});
+    registerComparison(
+        DATATYPE_DATE,
+        new int[] {DATATYPE_TEXTSET, DATATYPE_TEXT},
+        new int[] {DATATYPE_DATE, DATATYPE_DATESET});
+    registerComparison(
+        DATATYPE_TEXT,
+        new int[] {DATATYPE_TEXTSET, DATATYPE_TEXT},
+        new int[] {DATATYPE_TEXT, DATATYPE_TEXTSET});
+    registerComparison(
+        DATATYPE_TEXT,
+        new int[] {DATATYPE_UNKNOWN},
+        new int[] {DATATYPE_TEXT, DATATYPE_TEXTSET});
+  }
 
   // Private constructor to prevent instantiation
   private PSDataConverter() {

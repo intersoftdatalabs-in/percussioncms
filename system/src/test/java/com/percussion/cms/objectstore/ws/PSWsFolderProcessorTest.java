@@ -52,7 +52,6 @@ import java.util.Properties;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -291,9 +290,8 @@ public class PSWsFolderProcessorTest extends PSClientTestCase {
    *
    * @throws Exception if an error occurs.
    */
-  @Disabled // TODO: Fix this
   @Test
-  public void fixme_testFolderProcessor() throws Exception {
+  public void testFolderProcessor() throws Exception {
     // The get the component type for the PSFolder class
     String folderType = PSDbComponent.getComponentType(PSFolder.class);
 

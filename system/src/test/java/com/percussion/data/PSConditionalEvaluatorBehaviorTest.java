@@ -17,7 +17,6 @@
 
 package com.percussion.data;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -41,12 +40,11 @@ import org.junit.jupiter.api.Test;
  * evaluators in {@link PSConditionalEvaluator} that were extracted into helpers for issue
  * #9377.
  *
- * <p>The legacy {@code PSConditionalEvaluatorTest} is class-disabled and is owned by the
- * disabled-test restoration work (#9279 / PR #9350), so these tests live in their own class
- * and reach the private static evaluators by reflection. Cases are chosen where the current
- * literal-set stubs coincide with the intended set semantics (non-member IN/NOTIN and
- * out-of-range BETWEEN/NOTBETWEEN), so the assertions pin observable behavior without
- * depending on the stubbed membership/range computation.
+ * <p>These tests live in their own class and reach the private static evaluators by
+ * reflection. Cases are chosen where the literal-set semantics restored by #9279 coincide
+ * with the behavior pinned for the #9377 helper extraction (non-member IN/NOTIN and
+ * out-of-range BETWEEN/NOTBETWEEN), so the assertions pin observable behavior of the
+ * restored membership/range computation.
  */
 class PSConditionalEvaluatorBehaviorTest {
 
@@ -248,19 +246,44 @@ class PSConditionalEvaluatorBehaviorTest {
   @Test
   void numericSetDirectStringLeftParsedWithDateFormat() throws Exception {
     // A string left operand with a date-literal set and a date format exercises the
-    // parse-left branch of the preparation helper. The unparseable string falls through
-    // with the original left value, and the stubbed result is the NOTBETWEEN outcome.
+    // parse-left branch of the preparation helper. Since #9279 restored the stubbed
+    // BETWEEN comparison, an unparseable string (which falls through with the original
+    // left value) now fails with the declared PSEvaluationException from the data
+    // converter instead of the former stubbed NOTBETWEEN outcome.
     FastDateFormat format = FastDateFormat.getInstance("yyyy.MM.dd");
     PSLiteralSet dateSet = new PSLiteralSet(PSDateLiteral.class);
     dateSet.add(new PSDateLiteral(new Date(1000), format));
     dateSet.add(new PSDateLiteral(new Date(2000), format));
 
+    assertThrows(
+        PSEvaluationException.class,
+        () ->
+            compareWithNumericSet(
+                PSConditionalEvaluator.OPCODE_NOTBETWEEN, "not-a-date", dateSet, format));
+    assertThrows(
+        PSEvaluationException.class,
+        () ->
+            compareWithNumericSet(
+                PSConditionalEvaluator.OPCODE_BETWEEN, "not-a-date", dateSet, format));
+
+    // A parseable string is converted to a date by the preparation helper and then
+    // evaluated with true range semantics.
+    PSLiteralSet parseableSet = new PSLiteralSet(PSDateLiteral.class);
+    parseableSet.add(new PSDateLiteral(format.parse("1999.08.12"), format));
+    parseableSet.add(new PSDateLiteral(format.parse("1999.08.13"), format));
+
     assertTrue(
         compareWithNumericSet(
-            PSConditionalEvaluator.OPCODE_NOTBETWEEN, "not-a-date", dateSet, format));
-    assertEquals(
-        Boolean.FALSE,
-        compareWithNumericSet(PSConditionalEvaluator.OPCODE_BETWEEN, "not-a-date", dateSet, format));
+            PSConditionalEvaluator.OPCODE_BETWEEN, "1999.08.12", parseableSet, format));
+    assertFalse(
+        compareWithNumericSet(
+            PSConditionalEvaluator.OPCODE_NOTBETWEEN, "1999.08.12", parseableSet, format));
+    assertFalse(
+        compareWithNumericSet(
+            PSConditionalEvaluator.OPCODE_BETWEEN, "1990.01.01", parseableSet, format));
+    assertTrue(
+        compareWithNumericSet(
+            PSConditionalEvaluator.OPCODE_NOTBETWEEN, "1990.01.01", parseableSet, format));
   }
 
   private static PSLiteralSet numericSet(long... values) {

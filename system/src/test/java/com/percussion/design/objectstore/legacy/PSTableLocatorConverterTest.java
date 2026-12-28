@@ -29,16 +29,13 @@ import com.percussion.utils.io.PathUtils;
 import com.percussion.utils.jdbc.IPSDatasourceConfig;
 import com.percussion.utils.jdbc.IPSDatasourceResolver;
 import com.percussion.xml.PSXmlDocumentBuilder;
-import java.io.FileInputStream;
 import java.util.ArrayList;
 import java.util.List;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
 /** Test case for the {@link PSTableLocatorConverter} class. */
-@Disabled
 public class PSTableLocatorConverterTest extends PSBaseConverterTest {
   /**
    * Test the converter with existing conversions.
@@ -310,11 +307,8 @@ public class PSTableLocatorConverterTest extends PSBaseConverterTest {
   private Element getTableXml(String name) throws Exception {
     Document doc =
         PSXmlDocumentBuilder.createXmlDocument(
-            new FileInputStream(
-                "UnitTestResources/com/percussion/design/"
-                    + "objectstore/legacy/tablelocator-"
-                    + name
-                    + ".xml"),
+            PSTableLocatorConverterTest.class.getResourceAsStream(
+                "/com/percussion/design/objectstore/legacy/tablelocator-" + name + ".xml"),
             false);
     return doc.getDocumentElement();
   }
