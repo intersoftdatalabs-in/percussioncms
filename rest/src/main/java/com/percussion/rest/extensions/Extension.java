@@ -19,9 +19,11 @@
 
 package com.percussion.rest.extensions;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import jakarta.xml.bind.annotation.XmlTransient;
 import java.util.List;
 import java.util.Map;
 
@@ -61,6 +63,13 @@ public class Extension {
           "When true if an error occurs on processing the original request parameters will be"
               + " restored.")
   private boolean restoreRequestParamsOnError;
+
+  /**
+   * True only when {@link #setRestoreRequestParamsOnError(boolean)} ran. The field initializer is
+   * {@code false}, so an omitted JSON property must not be treated as an explicit write (partial
+   * extension PUT would otherwise reset the stored flag on every unrelated save, #9408).
+   */
+  private transient boolean restoreRequestParamsOnErrorSpecified;
 
   @Schema(name = "jexlExtension", description = "When true, this extension is a Jexl extension.")
   private boolean jexlExtension;
@@ -172,6 +181,16 @@ public class Extension {
 
   public void setRestoreRequestParamsOnError(boolean restoreRequestParamsOnError) {
     this.restoreRequestParamsOnError = restoreRequestParamsOnError;
+    this.restoreRequestParamsOnErrorSpecified = true;
+  }
+
+  /**
+   * Whether the client included {@code restoreRequestParamsOnError} (setter), not the Java default.
+   */
+  @JsonIgnore
+  @XmlTransient
+  public boolean isRestoreRequestParamsOnErrorSpecified() {
+    return restoreRequestParamsOnErrorSpecified;
   }
 
   public boolean isJexlExtension() {

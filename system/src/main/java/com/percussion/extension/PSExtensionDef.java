@@ -299,6 +299,21 @@ public class PSExtensionDef implements IPSExtensionDef, Serializable, IPSCloneTu
   }
 
   /**
+   * Sets supplied resources explicitly for callers that own the value (REST Admin write, #9408).
+   * {@link PSExtensionHandler#install} keeps this list instead of re-deriving it from resource
+   * locations; the XML/package install path keeps the historical derivation.
+   */
+  public void setSuppliedResourcesExplicit(Iterator<URL> resources) {
+    setSuppliedResources(resources);
+    suppliedResourcesExplicit = true;
+  }
+
+  /** Whether supplied resources were pinned explicitly and must not be re-derived on install. */
+  public boolean isSuppliedResourcesExplicit() {
+    return suppliedResourcesExplicit;
+  }
+
+  /**
    * @see IPSExtensionDef
    */
   public void setDeprecated(boolean isDeprecated) {
@@ -536,6 +551,14 @@ public class PSExtensionDef implements IPSExtensionDef, Serializable, IPSCloneTu
    * after such a call.
    */
   private Collection<URL> suppliedResources;
+
+  /**
+   * True when a caller pinned {@link #suppliedResources} explicitly (REST Admin write, #9408) so
+   * {@link PSExtensionHandler#install} keeps the supplied list instead of re-deriving it from
+   * resource locations. Not persisted: the XML/package install path keeps the historical
+   * derivation.
+   */
+  private transient boolean suppliedResourcesExplicit;
 
   /**
    * The names of applications referenced by the implementation of this extension as <code>String

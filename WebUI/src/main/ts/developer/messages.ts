@@ -3104,6 +3104,23 @@ export const DEV_MSG_KEYS = {
   EX_FORM_IFACES: "perc.ui.developer@Interfaces (one per line)",
   EX_FORM_CLASSNAME: "perc.ui.developer@Java class name",
   EX_FORM_DEPRECATED: "perc.ui.developer@Deprecated",
+  EX_FORM_RESTORE_PARAMS: "perc.ui.developer@Restore request parameters on error",
+  EX_RESOURCE_LOCATIONS: "perc.ui.developer@Resource locations",
+  EX_RESOURCE_LOCATIONS_HINT:
+    "perc.ui.developer@Resource addresses loaded by this extension.",
+  EX_SUPPLIED_RESOURCES: "perc.ui.developer@Supplied resources",
+  EX_SUPPLIED_RESOURCES_HINT:
+    "perc.ui.developer@Resources this extension supplies to other extensions.",
+  EX_REQUIRED_APPLICATIONS: "perc.ui.developer@Required applications",
+  EX_REQUIRED_APPLICATIONS_HINT:
+    "perc.ui.developer@Extensions this extension depends on (handler, context, and name separated by slashes).",
+  EX_RESOURCE_LOCATIONS_ADD: "perc.ui.developer@Add resource location",
+  EX_SUPPLIED_RESOURCES_ADD: "perc.ui.developer@Add supplied resource",
+  EX_REQUIRED_APPLICATIONS_ADD: "perc.ui.developer@Add required application",
+  EX_LIST_ENTRY_REMOVE: "perc.ui.developer@Remove entry",
+  EX_RESOURCE_URL_INVALID: "perc.ui.developer@Enter a valid absolute web address.",
+  EX_REQUIRED_APP_INVALID:
+    "perc.ui.developer@Enter a valid extension reference with handler, context, and name separated by slashes.",
   EX_NAME_HINT:
     "perc.ui.developer@Required. Valid Java identifier. New registrations use context user/.",
   EX_NAME_READONLY: "perc.ui.developer@Name cannot be changed after the extension is created.",

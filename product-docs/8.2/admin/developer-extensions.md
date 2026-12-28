@@ -22,8 +22,9 @@ with an interactive lock-status icon (hover for lock user and time, click for a
 toast with lock user, lock time, and last-save timestamp), and three tabs:
 
 - **General** — FQN/context/version metadata, interfaces, class name (Java)
-  or script body (JavaScript), deprecated flag, and design gaps when reported
-  by the server.
+  or script body (JavaScript), deprecated flag, **Restore request parameters
+  on error**, **Resource locations**, **Supplied resources**, **Required
+  applications**, and design gaps when reported by the server.
 - **Methods** — Extension method map and per-method parameters.
 - **Parameters** — Extra initialization parameters dialog and runtime
   parameters table.
@@ -68,9 +69,11 @@ Delete disabled.
    plus the handler-owned field: a **class name** (`initParameters.className`)
    for Java and custom handlers, or a monospace **JavaScript body** editor
    (`initParameters.scriptBody`) for JavaScript handlers. Optional deprecated
-   flag, method map, runtime params, and init parameters round out the form.
-   **Save** stays disabled until those fields are valid. **Cancel** (either step, or
-   **Escape**) returns to the catalog and does not create the extension.
+   flag, **Restore request parameters on error**, **Resource locations**,
+   **Supplied resources**, **Required applications**, method map, runtime
+   params, and init parameters round out the form. **Save** stays disabled
+   until those fields are valid. **Cancel** (either step, or **Escape**)
+   returns to the catalog and does not create the extension.
 4. Click **Save**. A duplicate FQN is **409**. Invalid input is **400**
    (including a Java extension without `className` and a JavaScript extension
    without `scriptBody`). A non-Admin session is **403**. After a successful create, the name and handler
@@ -97,7 +100,27 @@ Delete disabled.
    every parameter and **Save** **clears** the list. Blank names are dropped
    client-side. On REST, `runtimeParameters` omitted keeps the current list;
    `[]` clears. System and handler-owned rows stay read-only.
-9. Click **Delete** and confirm in the in-app dialog (not a browser prompt).
+9. Under **General**, on the **Restore request parameters on error** checkbox and
+   the **Resource locations**, **Supplied resources**, and **Required
+   applications** sections, **Add** / **Remove** entries and **Save**. Each
+   entry is a single value:
+
+   - **Resource locations** (`resourceLocations`) and **Supplied resources**
+     (`suppliedResources`) — absolute addresses (a scheme such as `http`,
+     `https`, or `file` is required).
+   - **Required applications** (`requiredApplications`) — extension references
+     in `handler/context/name` form (for example
+     `Java/global/percussion/generic/sys_ToUpperCase`).
+
+   Invalid entries are flagged inline and **Save** does not call the server
+   until they are corrected; the REST API rejects the same values with **400**.
+   Removing every row and saving clears the stored list. GET then Save
+   round-trips unchanged values, and the REST write is partial: an omitted
+   list preserves the stored list, and an omitted
+   `restoreRequestParamsOnError` preserves the stored flag. **Cancel** restores
+   every field to the last saved values. System and handler-owned rows stay
+   read-only.
+10. Click **Delete** and confirm in the in-app dialog (not a browser prompt).
    The catalog returns with a green **Extension deleted** notice. Delete of a
    missing extension is **404**. Delete of a **system** or **handler-owned**
    extension is blocked in the UI and would be **409** on REST.
@@ -130,7 +153,7 @@ The chrome calls:
 | List | `GET /services/extensions/catalog` |
 | Load | `GET /services/extensions/catalog/item?key=` |
 | Create | `POST /services/extensions` (`extensionName` + interfaces; Java needs `className`, JavaScript needs `scriptBody`) |
-| Save | `PUT /services/extensions/catalog/item?key=` (mutable fields including `methods[]` and `runtimeParameters[]`; identity not renamed). `methods` omitted keeps the current list; a blank-name entry clears (JAXB drops empty arrays). `runtimeParameters` omitted keeps the current list; a blank-name entry clears. |
+| Save | `PUT /services/extensions/catalog/item?key=` (mutable fields including `methods[]`, `runtimeParameters[]`, `resourceLocations[]`, `suppliedResources[]`, `requiredApplications[]`, and `restoreRequestParamsOnError`; identity not renamed). `methods` omitted keeps the current list; a blank-name entry clears (JAXB drops empty arrays). `runtimeParameters` omitted keeps the current list; a blank-name entry clears. `resourceLocations`, `suppliedResources`, and `requiredApplications` omitted keep the current list; a blank entry clears. `restoreRequestParamsOnError` omitted preserves the stored flag; invalid resource addresses or required-application references are **400**. |
 | Delete | `DELETE /services/extensions/catalog/item?key=` (`204` on success) |
 
 JSON bodies wrap under an `Extension` root. Detail and write keys use a **query**

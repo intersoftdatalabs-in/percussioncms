@@ -90,6 +90,12 @@ export type ExtensionWriteBody = {
   restoreRequestParamsOnError?: boolean;
   version?: number;
   jexlExtension?: boolean;
+  /** Resource addresses loaded by the extension (#9408). */
+  resourceLocations?: string[];
+  /** Resources this extension supplies to other extensions (#9408). */
+  suppliedResources?: string[];
+  /** Extension references this extension depends on (#9408). */
+  requiredApplications?: string[];
 };
 
 function asArray<T>(payload: unknown): T[] {
@@ -187,6 +193,80 @@ export function normalizeSupportedInterfaces(
   return raw
     .map((s) => (s == null ? "" : String(s).trim()))
     .filter((s) => s.length > 0);
+}
+
+/**
+ * Coerce a wire string-list field (array, bare string when JAXB unwraps a single
+ * element, or null) to editor rows: trimmed, blank entries dropped.
+ */
+export function normalizeExtensionStringList(
+  raw: string[] | string | undefined | null | unknown,
+): string[] {
+  if (raw == null) return [];
+  if (typeof raw === "string") {
+    const t = raw.trim();
+    return t ? [t] : [];
+  }
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: string[] = [];
+  for (const item of raw) {
+    if (item == null) continue;
+    const value = String(item).trim();
+    if (value) out.push(value);
+  }
+  return out;
+}
+
+/** Stable comparison key for editor string lists (blank rows ignored). */
+export function extensionStringListFingerprint(
+  raw: string[] | string | undefined | null | unknown,
+): string {
+  return JSON.stringify(normalizeExtensionStringList(raw));
+}
+
+/**
+ * Absolute resource address accepted by ExtensionAdaptor.toUrls: the server
+ * parses it as a URI and requires a registered URL protocol (#9408).
+ */
+export function isValidExtensionResourceUrl(raw: string): boolean {
+  const value = (raw ?? "").trim();
+  if (!value || /\s/.test(value)) return false;
+  try {
+    const parsed = new URL(value);
+    return Boolean(parsed.protocol);
+  } catch {
+    return false;
+  }
+}
+
+/** Context segment: identifier start, then identifier parts or '-'. */
+function isValidExtensionContextName(segment: string): boolean {
+  if (!segment) return false;
+  const chars = Array.from(segment);
+  if (!/^[\p{ID_Start}_$]$/u.test(chars[0])) return false;
+  for (let i = 1; i < chars.length; i++) {
+    if (!/^[\p{ID_Continue}$\-]$/u.test(chars[i])) return false;
+  }
+  return true;
+}
+
+/**
+ * Extension reference in handler/context/name form as accepted by
+ * PSExtensionRef(fullName) on the server (#9408).
+ */
+export function isValidExtensionReference(raw: string): boolean {
+  const value = (raw ?? "").trim();
+  if (!value) return false;
+  const first = value.indexOf("/");
+  const last = value.lastIndexOf("/");
+  if (first <= 0 || last <= first || last === value.length - 1) return false;
+  const handler = value.slice(0, first);
+  const context = value.slice(first + 1, last);
+  const name = value.slice(last + 1);
+  if (!isValidExtensionName(handler) || !isValidExtensionName(name)) return false;
+  return context.split("/").every(isValidExtensionContextName);
 }
 
 /** Join interfaces for the editor textarea. */
@@ -321,6 +401,17 @@ export function wrapExtensionForWire(
     // Same JAXB empty-array drop as methods: blank-name rows clear server-side.
     wire.runtimeParameters = list.length > 0 ? list : [{ name: "" }];
   }
+  for (const key of [
+    "resourceLocations",
+    "suppliedResources",
+    "requiredApplications",
+  ] as const) {
+    const value = wire[key];
+    if (value === undefined) continue;
+    const list = Array.isArray(value) ? value : [];
+    // Same JAXB empty-array drop: blank entry is skipped server-side and clears the list.
+    wire[key] = list.length > 0 ? list : [""];
+  }
   return { [EXTENSION_ROOT]: wire };
 }
 
@@ -333,6 +424,9 @@ function withGaps(ext: ExtensionDef): ExtensionDef {
     supportedInterfaces: normalizeSupportedInterfaces(
       ext.supportedInterfaces as string[] | string | undefined | null,
     ),
+    resourceLocations: normalizeExtensionStringList(ext.resourceLocations),
+    suppliedResources: normalizeExtensionStringList(ext.suppliedResources),
+    requiredApplications: normalizeExtensionStringList(ext.requiredApplications),
     ...(initParameters ? { initParameters } : {}),
     methods,
     runtimeParameters: runtimeParamsToRows(ext.runtimeParameters),

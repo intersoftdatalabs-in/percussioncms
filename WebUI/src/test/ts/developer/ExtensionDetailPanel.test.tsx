@@ -781,6 +781,187 @@ describe("ExtensionDetailPanel", () => {
     );
   });
 
+  it("renders and saves restore-on-error plus resource lists (#9408)", async () => {
+    const withLists = {
+      ...sampleUserDetail,
+      restoreRequestParamsOnError: true,
+      resourceLocations: ["https://example.com/a.html"],
+      suppliedResources: ["https://example.com/s.js"],
+      requiredApplications: ["Java/global/percussion/generic/sys_ToUpperCase"],
+    };
+    getExtensionDetailMock.mockResolvedValue(withLists);
+    saveExtensionMock.mockResolvedValue(withLists);
+    const onSaved = vi.fn();
+    render(
+      <ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} onSaved={onSaved} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("developer-ex-restore-on-error") as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-ex-resourceloc-input-0") as HTMLInputElement).value,
+    ).toBe("https://example.com/a.html");
+    expect(
+      (screen.getByTestId("developer-ex-supplied-input-0") as HTMLInputElement).value,
+    ).toBe("https://example.com/s.js");
+    expect(
+      (screen.getByTestId("developer-ex-reqapp-input-0") as HTMLInputElement).value,
+    ).toBe("Java/global/percussion/generic/sys_ToUpperCase");
+
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-ex-restore-on-error"));
+    fireEvent.click(screen.getByTestId("developer-ex-resourceloc-add"));
+    fireEvent.change(screen.getByTestId("developer-ex-resourceloc-input-1"), {
+      target: { value: "https://example.com/b.html" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-reqapp-remove-0"));
+    fireEvent.click(screen.getByTestId("developer-ex-reqapp-add"));
+    fireEvent.change(screen.getByTestId("developer-ex-reqapp-input-0"), {
+      target: { value: "JavaScript/user/helper_ext" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-save"));
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalled();
+    });
+    expect(saveExtensionMock).toHaveBeenCalledWith(
+      "my_user_ext",
+      expect.objectContaining({
+        restoreRequestParamsOnError: false,
+        resourceLocations: ["https://example.com/a.html", "https://example.com/b.html"],
+        suppliedResources: ["https://example.com/s.js"],
+        requiredApplications: ["JavaScript/user/helper_ext"],
+      }),
+    );
+  });
+
+  it("removes every list entry and sends empty lists to clear (#9408)", async () => {
+    const withLists = {
+      ...sampleUserDetail,
+      resourceLocations: ["https://example.com/a.html"],
+      suppliedResources: ["https://example.com/s.js"],
+      requiredApplications: ["Java/global/percussion/generic/sys_ToUpperCase"],
+    };
+    getExtensionDetailMock.mockResolvedValue(withLists);
+    saveExtensionMock.mockResolvedValue({
+      ...sampleUserDetail,
+      resourceLocations: [],
+      suppliedResources: [],
+      requiredApplications: [],
+    });
+    render(<ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-ex-resourceloc-remove-0"));
+    fireEvent.click(screen.getByTestId("developer-ex-supplied-remove-0"));
+    fireEvent.click(screen.getByTestId("developer-ex-reqapp-remove-0"));
+    fireEvent.click(screen.getByTestId("developer-ex-lock-save"));
+    await waitFor(() => {
+      expect(saveExtensionMock).toHaveBeenCalled();
+    });
+    expect(saveExtensionMock).toHaveBeenCalledWith(
+      "my_user_ext",
+      expect.objectContaining({
+        resourceLocations: [],
+        suppliedResources: [],
+        requiredApplications: [],
+      }),
+    );
+  });
+
+  it("blocks save on invalid resource URL and required application reference (#9408)", async () => {
+    getExtensionDetailMock.mockResolvedValue(sampleUserDetail);
+    render(<ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-ex-resourceloc-add"));
+    fireEvent.change(screen.getByTestId("developer-ex-resourceloc-input-0"), {
+      target: { value: "not a url" },
+    });
+    expect(screen.getByTestId("developer-ex-resourceloc-error").textContent).toBe(
+      DEV_MSG.EX_RESOURCE_URL_INVALID,
+    );
+    expect(
+      (screen.getByTestId("developer-ex-lock-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    // Fix the URL, then introduce an invalid required application reference.
+    fireEvent.change(screen.getByTestId("developer-ex-resourceloc-input-0"), {
+      target: { value: "https://example.com/ok.html" },
+    });
+    expect(screen.queryByTestId("developer-ex-resourceloc-error")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-ex-reqapp-add"));
+    fireEvent.change(screen.getByTestId("developer-ex-reqapp-input-0"), {
+      target: { value: "not-a-reference" },
+    });
+    expect(screen.getByTestId("developer-ex-reqapp-error").textContent).toBe(
+      DEV_MSG.EX_REQUIRED_APP_INVALID,
+    );
+    expect(
+      (screen.getByTestId("developer-ex-lock-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    fireEvent.change(screen.getByTestId("developer-ex-reqapp-input-0"), {
+      target: { value: "Java/user/helper_ext" },
+    });
+    expect(screen.queryByTestId("developer-ex-reqapp-error")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-ex-lock-save") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("maps REST 400 resource validation failures to the localized message (#9408)", async () => {
+    getExtensionDetailMock.mockResolvedValue(sampleUserDetail);
+    saveExtensionMock.mockRejectedValue({
+      status: 400,
+      statusText: "Bad Request",
+      body: { message: "invalid resourceLocations URL: nope" },
+    });
+    render(<ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-ex-restore-on-error"));
+    fireEvent.click(screen.getByTestId("developer-ex-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-detail-error")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-ex-detail-error").textContent).toContain(
+      DEV_MSG.EX_RESOURCE_URL_INVALID,
+    );
+  });
+
+  it("gates restore-on-error and list editing for system extensions (#9408)", async () => {
+    getExtensionDetailMock.mockResolvedValue({
+      ...sampleSystemDetail,
+      restoreRequestParamsOnError: true,
+      resourceLocations: ["https://example.com/a.html"],
+    });
+    render(<ExtensionDetailPanel idOrName="sys_add" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-immutable-hint")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("developer-ex-restore-on-error") as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-ex-restore-on-error") as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-ex-resourceloc-input-0") as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-ex-resourceloc-add") as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
   it("releases lock and offers Retry on 409 conflict", async () => {
     getExtensionDetailMock.mockResolvedValue(sampleUserDetail);
     saveExtensionMock.mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: { locker: "editor2" } });

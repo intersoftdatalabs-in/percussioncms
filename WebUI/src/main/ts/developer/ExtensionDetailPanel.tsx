@@ -27,13 +27,17 @@ import {
   deleteExtension,
   extensionClassName,
   extensionScriptBody,
+  extensionStringListFingerprint,
   formatExtensionInterfaces,
   getExtensionDetail,
   isExtensionWriteReady,
   isImmutableExtension,
   isJavaScriptExtensionHandler,
   isValidExtensionName,
+  isValidExtensionReference,
+  isValidExtensionResourceUrl,
   normalizeExtensionName,
+  normalizeExtensionStringList,
   parseExtensionInterfaces,
   saveExtension,
   type ExtensionWriteBody,
@@ -124,6 +128,112 @@ function isCustomHandlerName(name: string | undefined | null): boolean {
   );
 }
 
+/** Editable string-list section (add/remove rows) for extension resource fields (#9408). */
+function ExtensionStringListSection({
+  sectionTestId,
+  rowTestIdPrefix,
+  inputTestIdPrefix,
+  removeTestIdPrefix,
+  addTestId,
+  errorTestId,
+  title,
+  hint,
+  addLabel,
+  removeLabel,
+  errorMessage,
+  values,
+  readOnly,
+  isValid,
+  onChange,
+}: {
+  sectionTestId: string;
+  rowTestIdPrefix: string;
+  inputTestIdPrefix: string;
+  removeTestIdPrefix: string;
+  addTestId: string;
+  errorTestId: string;
+  title: string;
+  hint: string;
+  addLabel: string;
+  removeLabel: string;
+  errorMessage: string;
+  values: string[];
+  readOnly: boolean;
+  isValid: (value: string) => boolean;
+  onChange: (next: string[]) => void;
+}): React.ReactElement {
+  const hasInvalid = values.some((v) => v.trim().length > 0 && !isValid(v));
+  return (
+    <section data-testid={sectionTestId} style={{ marginBottom: "16px" }}>
+      <h3 style={{ fontSize: "1rem" }}>{title}</h3>
+      <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>{hint}</p>
+      {values.map((value, i) => {
+        const invalid = value.trim().length > 0 && !isValid(value);
+        return (
+          <div
+            key={`${rowTestIdPrefix}-${i}`}
+            data-testid={`${rowTestIdPrefix}-${i}`}
+            style={{ display: "flex", gap: "8px", marginBottom: "4px", flexWrap: "wrap" }}
+          >
+            <input
+              data-testid={`${inputTestIdPrefix}-${i}`}
+              aria-label={title}
+              aria-invalid={invalid || undefined}
+              style={{ ...inputStyle, fontFamily: "monospace", flex: "1 1 16rem" }}
+              value={value}
+              disabled={readOnly}
+              onChange={(e) =>
+                onChange(values.map((v, j) => (j === i ? e.target.value : v)))
+              }
+              autoComplete="off"
+            />
+            <button
+              type="button"
+              data-testid={`${removeTestIdPrefix}-${i}`}
+              disabled={readOnly}
+              onClick={() => onChange(values.filter((_, j) => j !== i))}
+              style={{
+                padding: "8px",
+                border: `1px solid ${catalogColors.softBorder}`,
+                borderRadius: "4px",
+                background: "transparent",
+                cursor: readOnly ? "not-allowed" : "pointer",
+              }}
+            >
+              {removeLabel}
+            </button>
+          </div>
+        );
+      })}
+      <button
+        type="button"
+        data-testid={addTestId}
+        disabled={readOnly}
+        onClick={() => onChange([...values, ""])}
+        style={{
+          padding: "8px 16px",
+          background: readOnly ? catalogColors.disabled : catalogColors.accent,
+          color: "#fff",
+          border: "none",
+          borderRadius: "4px",
+          cursor: readOnly ? "not-allowed" : "pointer",
+        }}
+      >
+        {addLabel}
+      </button>
+      {hasInvalid ? (
+        <div
+          role="alert"
+          data-testid={errorTestId}
+          style={{ color: catalogColors.error, marginTop: "4px" }}
+        >
+          {errorMessage}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 export function ExtensionDetailPanel({
   idOrName,
   onBack,
@@ -154,6 +264,11 @@ export function ExtensionDetailPanel({
   const [initRows, setInitRows] = useState<InitParamRow[]>([]);
   const [initDialogOpen, setInitDialogOpen] = useState(false);
   const [deprecated, setDeprecated] = useState(false);
+  // #9408 parity fields: restore-on-error checkbox and the three editable string lists.
+  const [restoreOnError, setRestoreOnError] = useState(false);
+  const [resourceLocationRows, setResourceLocationRows] = useState<string[]>([]);
+  const [suppliedResourceRows, setSuppliedResourceRows] = useState<string[]>([]);
+  const [requiredApplicationRows, setRequiredApplicationRows] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -191,6 +306,10 @@ export function ExtensionDetailPanel({
         setParamRows(runtimeParamsToRows(d.runtimeParameters));
         setInitRows(initParamsToRows(d.initParameters));
         setDeprecated(Boolean(d.deprecated));
+        setRestoreOnError(Boolean(d.restoreRequestParamsOnError));
+        setResourceLocationRows(normalizeExtensionStringList(d.resourceLocations));
+        setSuppliedResourceRows(normalizeExtensionStringList(d.suppliedResources));
+        setRequiredApplicationRows(normalizeExtensionStringList(d.requiredApplications));
         setLoading(false);
       })
       .catch((err: unknown) => {
@@ -212,6 +331,32 @@ export function ExtensionDetailPanel({
   const loadedClassName = extensionClassName(detail?.initParameters);
   const loadedScriptBody = extensionScriptBody(detail?.initParameters);
   const loadedDeprecated = Boolean(detail?.deprecated);
+  const loadedRestoreOnError = Boolean(detail?.restoreRequestParamsOnError);
+  const loadedResourceLocationsFp = extensionStringListFingerprint(detail?.resourceLocations);
+  const loadedSuppliedResourcesFp = extensionStringListFingerprint(detail?.suppliedResources);
+  const loadedRequiredApplicationsFp = extensionStringListFingerprint(
+    detail?.requiredApplications,
+  );
+  const resourceLocations = normalizeExtensionStringList(resourceLocationRows);
+  const suppliedResources = normalizeExtensionStringList(suppliedResourceRows);
+  const requiredApplications = normalizeExtensionStringList(requiredApplicationRows);
+  const resourceLocationsFp = extensionStringListFingerprint(resourceLocations);
+  const suppliedResourcesFp = extensionStringListFingerprint(suppliedResources);
+  const requiredApplicationsFp = extensionStringListFingerprint(requiredApplications);
+  const resourceLocationsDirty = resourceLocationsFp !== loadedResourceLocationsFp;
+  const suppliedResourcesDirty = suppliedResourcesFp !== loadedSuppliedResourcesFp;
+  const requiredApplicationsDirty = requiredApplicationsFp !== loadedRequiredApplicationsFp;
+  const resourceLocationsInvalid =
+    resourceLocationsDirty &&
+    resourceLocations.some((value) => !isValidExtensionResourceUrl(value));
+  const suppliedResourcesInvalid =
+    suppliedResourcesDirty &&
+    suppliedResources.some((value) => !isValidExtensionResourceUrl(value));
+  const requiredApplicationsInvalid =
+    requiredApplicationsDirty &&
+    requiredApplications.some((value) => !isValidExtensionReference(value));
+  const listsInvalid =
+    resourceLocationsInvalid || suppliedResourcesInvalid || requiredApplicationsInvalid;
   const loadedMethodsFp = methodsFingerprint(methodsToRows(detail?.methods));
   const loadedParamsFp = runtimeParamsFingerprint(
     runtimeParamsToRows(detail?.runtimeParameters),
@@ -237,12 +382,17 @@ export function ExtensionDetailPanel({
     className.trim() !== loadedClassName.trim() ||
     scriptBody !== loadedScriptBody ||
     deprecated !== loadedDeprecated ||
+    restoreOnError !== loadedRestoreOnError ||
+    resourceLocationsDirty ||
+    suppliedResourcesDirty ||
+    requiredApplicationsDirty ||
     methodsFingerprint(methodRows) !== loadedMethodsFp ||
     runtimeParamsFingerprint(paramRows) !== loadedParamsFp ||
     initParamsFingerprint(initRows) !== loadedInitFp;
   const canSave =
     !busy &&
     dirty &&
+    !listsInvalid &&
     !customHandlerBlank &&
     (isNew || heldLock) &&
     isExtensionWriteReady({
@@ -338,7 +488,10 @@ export function ExtensionDetailPanel({
       supportedInterfaces: interfaces,
       initParameters,
       deprecated,
-      restoreRequestParamsOnError: Boolean(detail?.restoreRequestParamsOnError),
+      restoreRequestParamsOnError: restoreOnError,
+      resourceLocations,
+      suppliedResources,
+      requiredApplications,
       version: detail?.version,
       runtimeParameters: rowsToRuntimeParams(paramRows),
       methods: rowsToMethods(methodRows),
@@ -353,6 +506,13 @@ export function ExtensionDetailPanel({
       return isNew ? DEV_MSG.EX_DUPLICATE : DEV_MSG.EX_SYSTEM;
     }
     if (isApiError(err) && err.status === 400) {
+      const bodyText = JSON.stringify((err as { body?: unknown }).body ?? "");
+      if (bodyText.includes("resourceLocations") || bodyText.includes("suppliedResources")) {
+        return DEV_MSG.EX_RESOURCE_URL_INVALID;
+      }
+      if (bodyText.includes("requiredApplications")) {
+        return DEV_MSG.EX_REQUIRED_APP_INVALID;
+      }
       if (isNew) {
         const fromBody = extractRestErrorMessage(err.body);
         return fromBody || DEV_MSG.EX_INVALID_NAME;
@@ -396,6 +556,10 @@ export function ExtensionDetailPanel({
       setParamRows(runtimeParamsToRows(detail.runtimeParameters));
       setInitRows(initParamsToRows(detail.initParameters));
       setDeprecated(Boolean(detail.deprecated));
+      setRestoreOnError(Boolean(detail.restoreRequestParamsOnError));
+      setResourceLocationRows(normalizeExtensionStringList(detail.resourceLocations));
+      setSuppliedResourceRows(normalizeExtensionStringList(detail.suppliedResources));
+      setRequiredApplicationRows(normalizeExtensionStringList(detail.requiredApplications));
     }
     setError(null);
     setNotice(DEV_MSG.LOCK_EDIT_DISCARDED);
@@ -432,6 +596,10 @@ export function ExtensionDetailPanel({
       setParamRows(runtimeParamsToRows(saved.runtimeParameters));
       setInitRows(initParamsToRows(saved.initParameters));
       setDeprecated(Boolean(saved.deprecated));
+      setRestoreOnError(Boolean(saved.restoreRequestParamsOnError));
+      setResourceLocationRows(normalizeExtensionStringList(saved.resourceLocations));
+      setSuppliedResourceRows(normalizeExtensionStringList(saved.suppliedResources));
+      setRequiredApplicationRows(normalizeExtensionStringList(saved.requiredApplications));
       if (wasNew) {
         setNotice(DEV_MSG.EX_SAVED);
       } else {
@@ -661,6 +829,72 @@ export function ExtensionDetailPanel({
         />
         <label htmlFor="ex-deprecated">{DEV_MSG.EX_FORM_DEPRECATED}</label>
       </div>
+
+      <div style={{ ...fieldStyle, flexDirection: "row", alignItems: "center", gap: "8px" }}>
+        <input
+          id="ex-restore-on-error"
+          data-testid="developer-ex-restore-on-error"
+          type="checkbox"
+          checked={restoreOnError}
+          disabled={readOnly}
+          onChange={(e) => setRestoreOnError(e.target.checked)}
+        />
+        <label htmlFor="ex-restore-on-error">{DEV_MSG.EX_FORM_RESTORE_PARAMS}</label>
+      </div>
+
+      <ExtensionStringListSection
+        sectionTestId="developer-ex-resource-locations"
+        rowTestIdPrefix="developer-ex-resourceloc-row"
+        inputTestIdPrefix="developer-ex-resourceloc-input"
+        removeTestIdPrefix="developer-ex-resourceloc-remove"
+        addTestId="developer-ex-resourceloc-add"
+        errorTestId="developer-ex-resourceloc-error"
+        title={DEV_MSG.EX_RESOURCE_LOCATIONS}
+        hint={DEV_MSG.EX_RESOURCE_LOCATIONS_HINT}
+        addLabel={DEV_MSG.EX_RESOURCE_LOCATIONS_ADD}
+        removeLabel={DEV_MSG.EX_LIST_ENTRY_REMOVE}
+        errorMessage={DEV_MSG.EX_RESOURCE_URL_INVALID}
+        values={resourceLocationRows}
+        readOnly={readOnly}
+        isValid={isValidExtensionResourceUrl}
+        onChange={setResourceLocationRows}
+      />
+
+      <ExtensionStringListSection
+        sectionTestId="developer-ex-supplied-resources"
+        rowTestIdPrefix="developer-ex-supplied-row"
+        inputTestIdPrefix="developer-ex-supplied-input"
+        removeTestIdPrefix="developer-ex-supplied-remove"
+        addTestId="developer-ex-supplied-add"
+        errorTestId="developer-ex-supplied-error"
+        title={DEV_MSG.EX_SUPPLIED_RESOURCES}
+        hint={DEV_MSG.EX_SUPPLIED_RESOURCES_HINT}
+        addLabel={DEV_MSG.EX_SUPPLIED_RESOURCES_ADD}
+        removeLabel={DEV_MSG.EX_LIST_ENTRY_REMOVE}
+        errorMessage={DEV_MSG.EX_RESOURCE_URL_INVALID}
+        values={suppliedResourceRows}
+        readOnly={readOnly}
+        isValid={isValidExtensionResourceUrl}
+        onChange={setSuppliedResourceRows}
+      />
+
+      <ExtensionStringListSection
+        sectionTestId="developer-ex-required-applications"
+        rowTestIdPrefix="developer-ex-reqapp-row"
+        inputTestIdPrefix="developer-ex-reqapp-input"
+        removeTestIdPrefix="developer-ex-reqapp-remove"
+        addTestId="developer-ex-reqapp-add"
+        errorTestId="developer-ex-reqapp-error"
+        title={DEV_MSG.EX_REQUIRED_APPLICATIONS}
+        hint={DEV_MSG.EX_REQUIRED_APPLICATIONS_HINT}
+        addLabel={DEV_MSG.EX_REQUIRED_APPLICATIONS_ADD}
+        removeLabel={DEV_MSG.EX_LIST_ENTRY_REMOVE}
+        errorMessage={DEV_MSG.EX_REQUIRED_APP_INVALID}
+        values={requiredApplicationRows}
+        readOnly={readOnly}
+        isValid={isValidExtensionReference}
+        onChange={setRequiredApplicationRows}
+      />
     </>
   );
   const saveRow = (
@@ -1163,6 +1397,7 @@ export function ExtensionDetailPanel({
       busy={busy}
       dirty={
         dirty &&
+        !listsInvalid &&
         isExtensionWriteReady({
           isNew: false,
           name,
