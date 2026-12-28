@@ -29,8 +29,9 @@ import java.io.Serializable;
  * @param idTokenHint OIDC ID token for {@code id_token_hint} logout, may be {@code null};
  *     server-side session only, never rendered
  * @param nameIdFormat SAML assertion NameID {@code Format} (#9354), may be {@code null}
- *     (SAML sessions stamped before this field existed, or assertions with no Format — Single
- *     Logout then falls back to the provider's effective format)
+ *     (SAML sessions stamped before this field existed, or assertions with no Format — an
+ *     omitted Format is {@code unspecified}, and Single Logout uses {@code unspecified} rather
+ *     than the provider's currently configured format)
  */
 public record PSSsoSessionIdentity(
     String providerId,

@@ -397,12 +397,12 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
     }
     String requestId = "_" + randomToken(24);
     recordPendingLogout(cfg.getId().trim(), requestId);
-    // #9354: emit the assertion NameID format preserved at sign-in; sessions stamped before
-    // that field existed fall back to the provider's effective (configured) format, which is
-    // still the historical unspecified default when none is configured.
-    String nameIdFormat =
-        StringUtils.defaultIfBlank(
-            StringUtils.trimToNull(identity.nameIdFormat()), cfg.effectiveNameIdFormat());
+    // #9354: emit only the assertion NameID format preserved at sign-in. A LogoutRequest must
+    // carry the sign-in format (SAML 2.0 Core §3.7.1); when the assertion omitted Format it is
+    // unspecified (§2.2.2), so a null session format stays null here and the XML builder defaults
+    // it to unspecified. Never substitute the currently configured format: provider config is
+    // mutable and may have changed since sign-in.
+    String nameIdFormat = StringUtils.trimToNull(identity.nameIdFormat());
     String xml =
         buildSamlLogoutRequestXml(
             requestId,

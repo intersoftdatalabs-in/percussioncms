@@ -395,7 +395,11 @@ class SsoSingleLogoutServiceTest {
 
   @Test
   void samlLogoutRequestEmitsPreservedAssertionNameIdFormat() throws Exception {
-    saveSaml("corp", "https://idp.example.com/saml/slo");
+    // The sign-in format wins even when the (mutable) provider config now names a different
+    // format: LogoutRequest must carry the format from the assertion (SAML 2.0 Core §3.7.1).
+    SsoIdpConfig body = samlBody("https://idp.example.com/saml/slo");
+    body.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_EMAIL);
+    adaptor.saveConfig("corp", body);
 
     Optional<String> redirect =
         service.buildLogoutRedirect(
@@ -415,12 +419,14 @@ class SsoSingleLogoutServiceTest {
             "<saml:NameID Format=\"urn:oasis:names:tc:SAML:2.0:nameid-format:persistent\">alice@idp</saml:NameID>"),
         xml);
     assertFalse(xml.contains("nameid-format:unspecified"), xml);
+    assertFalse(xml.contains("nameid-format:emailAddress"), xml);
   }
 
   @Test
-  void samlLogoutRequestFallsBackToConfiguredFormatForLegacySession() throws Exception {
-    // Sessions stamped before the format was preserved (null) use the provider's effective
-    // format; an unconfigured provider keeps the historical unspecified default.
+  void samlLogoutRequestUsesUnspecifiedWhenSessionFormatAbsent() throws Exception {
+    // Erlang #9354: an omitted assertion Format means unspecified (SAML 2.0 Core §2.2.2), so a
+    // session stamped before the format was preserved (null) must NOT inherit the provider's
+    // currently configured format — config is mutable and may post-date sign-in.
     SsoIdpConfig body = samlBody("https://idp.example.com/saml/slo");
     body.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT);
     adaptor.saveConfig("corp", body);
@@ -434,6 +440,9 @@ class SsoSingleLogoutServiceTest {
                     .orElseThrow(),
                 "SAMLRequest"));
     assertTrue(
+        configured.contains("Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified\""),
+        configured);
+    assertFalse(
         configured.contains("Format=\"urn:oasis:names:tc:SAML:2.0:nameid-format:persistent\""),
         configured);
 
