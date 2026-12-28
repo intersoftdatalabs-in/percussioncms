@@ -57,7 +57,9 @@ public interface IViewAdaptor {
    *
    * @param idOrName catalog key (same rules as {@link #findViewByKey})
    * @param body required writable fields (label, description, type, displayFormat, parentCategory,
-   *     url)
+   *     maximumResultSize, caseSensitive, userCustomizable, useExternalSearch, url). Omitted
+   *     fields preserve stored values; an explicit non-zero {@code parentCategory} outside 1–4 or
+   *     a {@code maximumResultSize} below -1 is 400.
    * @return the persisted view, or {@code null} when missing/unsafe
    */
   ViewDef saveView(String idOrName, ViewDef body);

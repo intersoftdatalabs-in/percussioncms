@@ -4,6 +4,7 @@
 
 package com.percussion.rest.views;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.percussion.rest.DesignGap;
 import com.percussion.rest.Guid;
@@ -30,12 +31,35 @@ public class ViewDef {
    * omitted leaves the stored/default category unchanged; any other value outside 1–4 is 400.
    */
   private int parentCategory;
+  /**
+   * Maximum rows this view returns ({@code PSSearch.getMaximumResultSize()}). {@code 0} or
+   * omitted leaves the stored value unchanged; {@code -1} means unlimited; a positive value bounds
+   * results. Any other negative value is 400.
+   */
   private int maximumResultSize;
+
   private boolean standardView;
   private boolean customView;
   private boolean view;
+
+  /**
+   * Whether end users may customize this view's fields. Omitted on PUT keeps the stored flag;
+   * present {@code true}/{@code false} persists the value.
+   */
   private boolean userCustomizable;
+
+  /** Presence marker for {@link #userCustomizable} (set by the Jackson setter). */
+  private boolean userCustomizableSet;
+
+  /**
+   * Case-sensitive matching flag ({@code PSSearch.isCaseSensitive()}). Omitted on PUT keeps the
+   * stored flag; present {@code true}/{@code false} persists the value.
+   */
   private boolean caseSensitive;
+
+  /** Presence marker for {@link #caseSensitive} (set by the Jackson setter). */
+  private boolean caseSensitiveSet;
+
   /**
    * Search engine type, {@code internal} or {@code external} ({@link
    * com.percussion.cms.objectstore.PSSearch#PROP_SEARCH_ENGINE_TYPE}). Null on PUT leaves the stored
@@ -44,10 +68,16 @@ public class ViewDef {
   private String searchEngineType;
 
   /**
-   * Read-only convenience derived from {@link #searchEngineType} and the view kind ({@link
-   * com.percussion.cms.objectstore.PSSearch#useExternalSearch()}). Custom views are never external.
+   * External full-text search flag derived on GET from {@link #searchEngineType} and the view kind
+   * ({@link com.percussion.cms.objectstore.PSSearch#useExternalSearch()}). Custom views are never
+   * external. Writable on POST/PUT: omitted leaves the stored engine type unchanged; {@code true}
+   * selects the external engine and {@code false} selects the internal engine unless an explicit
+   * non-null {@link #searchEngineType} is supplied in the same body.
    */
   private boolean useExternalSearch;
+
+  /** Presence marker for {@link #useExternalSearch} (set by the Jackson setter). */
+  private boolean useExternalSearchSet;
 
   /**
    * Search mode, {@code simple} or {@code advanced} ({@link
@@ -206,6 +236,13 @@ public class ViewDef {
 
   public void setUserCustomizable(boolean userCustomizable) {
     this.userCustomizable = userCustomizable;
+    this.userCustomizableSet = true;
+  }
+
+  /** True when the request body supplied {@code userCustomizable} (partial-update guard). */
+  @JsonIgnore
+  public boolean hasUserCustomizable() {
+    return userCustomizableSet;
   }
 
   public boolean isCaseSensitive() {
@@ -214,6 +251,13 @@ public class ViewDef {
 
   public void setCaseSensitive(boolean caseSensitive) {
     this.caseSensitive = caseSensitive;
+    this.caseSensitiveSet = true;
+  }
+
+  /** True when the request body supplied {@code caseSensitive} (partial-update guard). */
+  @JsonIgnore
+  public boolean hasCaseSensitive() {
+    return caseSensitiveSet;
   }
 
   public String getSearchEngineType() {
@@ -230,6 +274,13 @@ public class ViewDef {
 
   public void setUseExternalSearch(boolean useExternalSearch) {
     this.useExternalSearch = useExternalSearch;
+    this.useExternalSearchSet = true;
+  }
+
+  /** True when the request body supplied {@code useExternalSearch} (partial-update guard). */
+  @JsonIgnore
+  public boolean hasUseExternalSearch() {
+    return useExternalSearchSet;
   }
 
   public String getSearchMode() {

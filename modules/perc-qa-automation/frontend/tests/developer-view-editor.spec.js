@@ -248,6 +248,107 @@ test.describe("Developer view editor (#4085 / UI-07)", () => {
     assertConsoleClean(pageErrors, consoleErrors);
   });
 
+  test("Admin can edit view execution settings and they persist (#9360 / UI-07)", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+    await loginAsAdmin(page);
+    await openViewsCatalog(page);
+
+    const viewName = uniqueViewName();
+    const viewLabel = `${viewName} settings`;
+
+    await page.locator('[data-testid="developer-vw-new"]').click();
+    await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
+    await page.locator('[data-testid="developer-vw-name"]').fill(viewName);
+    await page.locator('[data-testid="developer-vw-label"]').fill(viewLabel);
+    await page.locator('[data-testid="developer-vw-create-wizard-next"]').click();
+
+    const parentSelect = page.locator('[data-testid="developer-vw-parent-category"]');
+    await expect(parentSelect).toHaveValue("1");
+    await parentSelect.selectOption("3");
+
+    const maxInput = page.locator('[data-testid="developer-vw-max-results"]');
+    await expect(maxInput).toHaveValue("");
+    await maxInput.fill("250");
+
+    const caseBox = page.locator('[data-testid="developer-vw-case-sensitive"]');
+    const customizableBox = page.locator('[data-testid="developer-vw-user-customizable"]');
+    const externalBox = page.locator('[data-testid="developer-vw-use-external-search"]');
+    await caseBox.check();
+    await customizableBox.check();
+    await externalBox.check();
+    await expect(page.locator('[data-testid="developer-vw-engine"]')).toHaveValue("external");
+
+    await page.locator('[data-testid="developer-vw-save"]').click();
+    const notice = page.locator('[data-testid="developer-vw-editor-notice"]');
+    const saveError = page.locator('[data-testid="developer-vw-detail-error"]');
+    await expect(notice.or(saveError).first()).toBeVisible({ timeout: 20_000 });
+    if (await saveError.isVisible()) {
+      throw new Error(`Create failed: ${(await saveError.innerText()).trim()}`);
+    }
+
+    await expect(parentSelect).toHaveValue("3");
+    await expect(maxInput).toHaveValue("250");
+    await expect(caseBox).toBeChecked();
+    await expect(customizableBox).toBeChecked();
+    await expect(externalBox).toBeChecked();
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9360-view-write-settings.png",
+      ),
+    });
+
+    // Reopen from the catalog to prove GET persistence of the new settings.
+    await page.locator('[data-testid="developer-vw-back"]').click();
+    await expect(page.locator('[data-testid="developer-vw-panel"]')).toBeVisible({
+      timeout: 20_000,
+    });
+    const createdRow = page.locator(`[data-vw-name="${viewName}"]`);
+    await expect(createdRow).toHaveCount(1, { timeout: 20_000 });
+    await createdRow.click();
+    await expect(page.locator('[data-testid="developer-vw-detail"]')).toBeVisible();
+    await expect(page.locator('[data-testid="developer-vw-parent-category"]')).toHaveValue("3");
+    await expect(page.locator('[data-testid="developer-vw-max-results"]')).toHaveValue("250");
+    await expect(page.locator('[data-testid="developer-vw-case-sensitive"]')).toBeChecked();
+    await expect(page.locator('[data-testid="developer-vw-user-customizable"]')).toBeChecked();
+    await expect(page.locator('[data-testid="developer-vw-use-external-search"]')).toBeChecked();
+    await expect(page.locator('[data-testid="developer-vw-engine"]')).toHaveValue("external");
+
+    // Lock-gated: read-only until Edit; Cancel restores the saved values.
+    await expect(parentSelect).toBeDisabled();
+    await expect(maxInput).toBeDisabled();
+    await expect(caseBox).toBeDisabled();
+    await expect(customizableBox).toBeDisabled();
+    await expect(externalBox).toBeDisabled();
+    await page.locator('[data-testid="developer-vw-lock-edit"]').click();
+    await expect(parentSelect).toBeEnabled();
+    await expect(maxInput).toBeEnabled();
+    await parentSelect.selectOption("4");
+    await maxInput.fill("77");
+    await caseBox.uncheck();
+    await page.locator('[data-testid="developer-vw-lock-cancel"]').click();
+    await expect(parentSelect).toHaveValue("3");
+    await expect(maxInput).toHaveValue("250");
+    await expect(caseBox).toBeChecked();
+
+    // Cleanup: delete the created view through the catalog chrome.
+    await page.locator('[data-testid="developer-vw-delete"]').click();
+    await confirmDeveloperCatalogDelete(page);
+    await expect(page.locator('[data-testid="developer-vw-panel"]')).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.locator(`[data-vw-name="${viewName}"]`)).toHaveCount(0, {
+      timeout: 20_000,
+    });
+
+    assertConsoleClean(pageErrors, consoleErrors);
+  });
+
   test("duplicate view name 409 is surfaced in the UI", async ({ page }) => {
     test.setTimeout(120_000);
     const { pageErrors, consoleErrors } = attachConsoleGuards(page);

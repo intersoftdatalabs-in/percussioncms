@@ -1347,4 +1347,225 @@ describe("ViewDetailPanel", () => {
       DEV_MSG.LOCK_TOAST_LOCAL_TITLE,
     );
   });
+
+  it("lock-gates and persists maximumResultSize, caseSensitive, userCustomizable, and useExternalSearch (#9360)", async () => {
+    const settingsDetail = {
+      ...sampleDetail,
+      parentCategory: 1,
+      maximumResultSize: 100,
+      caseSensitive: false,
+      userCustomizable: false,
+      useExternalSearch: false,
+    };
+    getViewDetail.mockResolvedValue(settingsDetail);
+    saveView.mockResolvedValue({
+      ...settingsDetail,
+      parentCategory: 3,
+      maximumResultSize: 250,
+      caseSensitive: true,
+      userCustomizable: true,
+      useExternalSearch: true,
+      searchEngineType: "external",
+    });
+    const onSaved = vi.fn();
+    render(<ViewDetailPanel idOrName="My View" onBack={() => undefined} onSaved={onSaved} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-max-results")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-vw-parent-category") as HTMLSelectElement).disabled).toBe(
+      true,
+    );
+    expect((screen.getByTestId("developer-vw-max-results") as HTMLInputElement).disabled).toBe(
+      true,
+    );
+    expect((screen.getByTestId("developer-vw-case-sensitive") as HTMLInputElement).disabled).toBe(
+      true,
+    );
+    expect(
+      (screen.getByTestId("developer-vw-user-customizable") as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-vw-use-external-search") as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect((screen.getByTestId("developer-vw-max-results") as HTMLInputElement).value).toBe("100");
+    expect(
+      (screen.getByTestId("developer-vw-use-external-search") as HTMLInputElement).checked,
+    ).toBe(false);
+
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
+    expect((screen.getByTestId("developer-vw-max-results") as HTMLInputElement).disabled).toBe(
+      false,
+    );
+    fireEvent.change(screen.getByTestId("developer-vw-parent-category"), {
+      target: { value: "3" },
+    });
+    fireEvent.change(screen.getByTestId("developer-vw-max-results"), {
+      target: { value: "250" },
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-case-sensitive"));
+    fireEvent.click(screen.getByTestId("developer-vw-user-customizable"));
+    fireEvent.click(screen.getByTestId("developer-vw-use-external-search"));
+    expect((screen.getByTestId("developer-vw-engine") as HTMLSelectElement).value).toBe(
+      "external",
+    );
+
+    fireEvent.click(screen.getByTestId("developer-vw-lock-save"));
+    await waitFor(() => {
+      expect(saveView).toHaveBeenCalled();
+    });
+    expect(saveView).toHaveBeenCalledWith(
+      "0-27-3",
+      expect.objectContaining({
+        parentCategory: 3,
+        maximumResultSize: 250,
+        caseSensitive: true,
+        userCustomizable: true,
+        useExternalSearch: true,
+        searchEngineType: "external",
+      }),
+    );
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalled();
+    });
+  });
+
+  it("discards unsaved execution settings on cancel (#9360)", async () => {
+    const settingsDetail = {
+      ...sampleDetail,
+      parentCategory: 2,
+      maximumResultSize: 77,
+      caseSensitive: true,
+      userCustomizable: false,
+      useExternalSearch: false,
+    };
+    getViewDetail.mockResolvedValue(settingsDetail);
+    render(<ViewDetailPanel idOrName="My View" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-max-results")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-vw-parent-category"), {
+      target: { value: "4" },
+    });
+    fireEvent.change(screen.getByTestId("developer-vw-max-results"), {
+      target: { value: "999" },
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-case-sensitive"));
+    fireEvent.click(screen.getByTestId("developer-vw-lock-cancel"));
+
+    expect((screen.getByTestId("developer-vw-parent-category") as HTMLSelectElement).value).toBe(
+      "2",
+    );
+    expect((screen.getByTestId("developer-vw-max-results") as HTMLInputElement).value).toBe("77");
+    expect((screen.getByTestId("developer-vw-case-sensitive") as HTMLInputElement).checked).toBe(
+      true,
+    );
+    expect(saveView).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid max results client-side before save (#9360)", () => {
+    createView.mockResolvedValue({
+      name: "MyView",
+      label: "",
+      description: "",
+      type: "View",
+      maximumResultSize: -1,
+      fields: [],
+    });
+    render(<ViewDetailPanel idOrName={null} onBack={() => undefined} />);
+    fireEvent.change(screen.getByTestId("developer-vw-name"), {
+      target: { value: "MyView" },
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
+    const save = screen.getByTestId("developer-vw-save") as HTMLButtonElement;
+    const maxInput = screen.getByTestId("developer-vw-max-results") as HTMLInputElement;
+    expect(save.disabled).toBe(false);
+
+    fireEvent.change(maxInput, { target: { value: "0" } });
+    expect(save.disabled).toBe(true);
+    expect(screen.getByTestId("developer-vw-max-results-hint").textContent).toContain(
+      DEV_MSG.VW_MAX_RESULTS_INVALID,
+    );
+
+    fireEvent.change(maxInput, { target: { value: "1.5" } });
+    expect(save.disabled).toBe(true);
+
+    fireEvent.change(maxInput, { target: { value: "-1" } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    expect(createView).toHaveBeenCalledWith(
+      expect.objectContaining({ maximumResultSize: -1 }),
+    );
+  });
+
+  it("treats a stored zero maximumResultSize as omitted so unrelated edits save (#9360)", async () => {
+    getViewDetail.mockResolvedValue({
+      ...sampleDetail,
+      maximumResultSize: 0,
+    });
+    saveView.mockResolvedValue({ ...sampleDetail, label: "Renamed", maximumResultSize: 0 });
+    render(<ViewDetailPanel idOrName="My View" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-max-results")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-vw-max-results") as HTMLInputElement).value).toBe("");
+
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-vw-label"), {
+      target: { value: "Renamed" },
+    });
+    const save = screen.getByTestId("developer-vw-lock-save") as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(saveView).toHaveBeenCalled();
+    });
+    const [, body] = saveView.mock.calls[0];
+    expect(body.label).toBe("Renamed");
+    expect(body).not.toHaveProperty("maximumResultSize");
+  });
+
+  it("clears the external engine when switching to CustomView (#9360)", () => {
+    render(<ViewDetailPanel idOrName={null} onBack={() => undefined} />);
+    fireEvent.change(screen.getByTestId("developer-vw-name"), {
+      target: { value: "MyView" },
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
+    const engine = screen.getByTestId("developer-vw-engine") as HTMLSelectElement;
+    const external = screen.getByTestId(
+      "developer-vw-use-external-search",
+    ) as HTMLInputElement;
+    fireEvent.change(engine, { target: { value: "external" } });
+    expect(external.checked).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-vw-type"), {
+      target: { value: "CustomView" },
+    });
+    expect(external.checked).toBe(false);
+    expect(engine.value).toBe("");
+    expect(external.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-vw-type"), {
+      target: { value: "View" },
+    });
+    expect(external.checked).toBe(false);
+    expect(engine.value).toBe("");
+  });
+
+  it("keeps use external search in sync with the FTS engine select (#9360)", () => {
+    render(<ViewDetailPanel idOrName={null} onBack={() => undefined} />);
+    fireEvent.change(screen.getByTestId("developer-vw-name"), {
+      target: { value: "MyView" },
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-create-wizard-next"));
+    const engine = screen.getByTestId("developer-vw-engine") as HTMLSelectElement;
+    const external = screen.getByTestId(
+      "developer-vw-use-external-search",
+    ) as HTMLInputElement;
+    expect(external.checked).toBe(false);
+    fireEvent.change(engine, { target: { value: "external" } });
+    expect(external.checked).toBe(true);
+    fireEvent.change(engine, { target: { value: "internal" } });
+    expect(external.checked).toBe(false);
+    fireEvent.click(external);
+    expect(engine.value).toBe("external");
+  });
 });

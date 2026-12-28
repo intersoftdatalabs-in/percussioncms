@@ -11,9 +11,10 @@ tags: [admin, developer, views]
 
 **Developer → Views** lists Content Explorer view definitions (Workbench
 **View** editor: unique name, label, type, display format, parent category,
-field criteria, or a classic custom URL). Admins can **create** a standard
+max results, case sensitivity, user-customizable flag, external search, field
+criteria, or a classic custom URL). Admins can **create** a standard
 (field-criteria) view or a **user custom URL** view (`CustomView`), **delete**
-a user view, **edit field criteria and parent category** on a user/standard
+a user view, **edit field criteria, execution settings, and parent category** on a user/standard
 view, **update the URL** on a user custom URL view, and **execute** a user
 custom URL view from this chrome. The **name** is required, must be unique
 
@@ -22,7 +23,7 @@ editor with a sticky header, sticky **Edit / Save / Cancel** toolbar with an
 interactive lock-status icon (hover for lock user and time, click for a toast
 with lock user, lock time, and last-save timestamp), and two tabs:
 
-- **General** — View metadata, **Parent category** placement, properties, field
+- **General** — View metadata, execution and placement settings, properties, field
   criteria (or custom URL), **Execute** results panel, and design gaps.
 - **Security** — Object ACL permissions for the view.
 across views **and** searches (case-insensitive), and must not contain
@@ -75,9 +76,10 @@ stored value. The REST payload carries the same names (`searchEngineType`,
    (required — **Continue** stays disabled until the name is valid: no
    spaces, no `*` / `%`, no `/` or `..`) and optional label. Step
    **2. Details and create** takes the optional description, type (`View`
-   default or `CustomView`), display format id, and **Parent category**
-   (default **My Content**). **Cancel** (either
-   step, or **Escape**) returns to the catalog and does not call the
+   default or `CustomView`), display format id, **Parent category**
+   (default **My Content**), **Max results**, **Case sensitive**, **User
+   customizable search properties**, and **Use external search**. **Cancel**
+   (either step, or **Escape**) returns to the catalog and does not call the
    server.
 4. For a **CustomView**, enter a classic relative **URL** (for example
    `../sys_cxViews/myapp.xml`). Save stays disabled until the URL is
@@ -93,8 +95,9 @@ stored value. The REST payload carries the same names (`searchEngineType`,
    **New view** using that same name stays on the editor with the duplicate
    error. A custom URL create round-trips `url` and `customView` on GET.
 6. Optional: change label, description, type (on create only), display format
-   id, **Parent category**, or (for a user custom URL view) the URL, then
-   **Save** again.
+   id, **Parent category**, **Max results**, **Case sensitive**, **User
+   customizable search properties**, **Use external search**, or (for a user
+   custom URL view) the URL, then **Save** again.
 7. Click **Delete** and confirm in the in-app dialog (not a browser prompt).
    The catalog no longer lists that view.
    Delete of a missing view is **404**. Inbox-family / packaged `sys_cxViews`
@@ -110,6 +113,28 @@ new name only after the server accepts it (`200`); a duplicate name is
 `sys_cxViews` view shows rename as unavailable instead of calling the
 server (**403** if forced). Label, description, type, display format, URL,
 and field criteria stay as they are.
+
+## Execution and placement settings
+
+The General tab (and create step 2) exposes the view execution and placement
+fields that `GET` already returns, lock-gated with the rest of the editor:
+
+| Control | REST field | Notes |
+|---------|------------|-------|
+| **Parent category** | `parentCategory` | Content Explorer Views tree placement: `1` My Content (default), `2` Community Content, `3` All Content, `4` Other Content. |
+| **Max results** | `maximumResultSize` | Positive integer bounds results. `-1` means unlimited. `0` / omitted keeps the stored value; values below `-1` are **400**. |
+| **Case sensitive** | `caseSensitive` | Enables case-sensitive matching for the view. |
+| **User customizable search properties** | `userCustomizable` | Allows end users to customize the view's fields in the search UI. |
+| **Use external search** | `useExternalSearch` | Runs on the external full-text engine (stays in sync with **Search engine** = `external`). Custom URL views always run internally, so the checkbox is disabled for **CustomView**. |
+
+When **Edit** is clicked the controls unlock; **Save** persists only the values
+that changed (a new view sends every value), and **Cancel** restores the stored
+values without calling the server. An invalid **Max results** value blocks
+**Save** and shows the validation message inline. On the wire, omitted booleans
+leave the stored flags unchanged, so partial updates (for example a label-only
+`PUT`) preserve all five fields. Copy view carries the source's parent category,
+max results, case sensitivity, user-customizable flag, and engine type to the
+copy.
 
 ## Parent category (Content Explorer placement)
 
@@ -197,6 +222,11 @@ surface coverage lives in
 - **Parent category** accepts only 1–4 (`My Content`, `Community Content`,
   `All Content`, `Other Content`); an explicit out-of-range value is **400**
   and omitted / `0` on PUT keeps the stored category.
+- **Max results** accepts `-1` (unlimited) or a positive integer; an explicit
+  out-of-range value is **400** and omitted / `0` on PUT keeps the stored value.
+- **Use external search** is disabled for custom URL views (they always run
+  internally); `useExternalSearch=false` selects the internal engine unless the
+  same `PUT` sends an explicit `searchEngineType`.
 - Inbox-family and packaged `sys_cxViews` views cannot be updated, deleted, or
   field-edited here. Creating or saving a user view whose URL is a packaged
   Inbox-family page is **409** and the editor shows the protected hint.
@@ -209,8 +239,8 @@ The chrome calls:
 |--------|---------|
 | List | `GET /services/views` |
 | Load | `GET /services/views/{idOrName}` |
-| Create | `POST /services/views` (`name` required; unique, no spaces; CustomView requires `url`; optional `parentCategory` 1–4, default 1) |
-| Save | `PUT /services/views/{idOrName}` (label, description, type, display format, `parentCategory` 1–4 — omitted/0 keeps the stored category, `url` for user custom URL views; optional `fields`; FTS/folder-scope options: `searchEngineType`, `useExternalSearch`, `searchMode`, `fullTextQuery`, `queryType`, `expansionLevel`, `bodyFilter`, `folderPath`, `includeSubFolders`) |
+| Create | `POST /services/views` (`name` required; unique, no spaces; CustomView requires `url`; optional `parentCategory` 1–4, default 1; `maximumResultSize` -1/positive; `caseSensitive`, `userCustomizable`, `useExternalSearch`) |
+| Save | `PUT /services/views/{idOrName}` (label, description, type, display format, `parentCategory` 1–4 — omitted/0 keeps the stored category, `maximumResultSize` -1/positive — omitted/0 keeps the stored value, `caseSensitive`, `userCustomizable`, `useExternalSearch`, `url` for user custom URL views; optional `fields`; FTS/folder-scope options: `searchEngineType`, `searchMode`, `fullTextQuery`, `queryType`, `expansionLevel`, `bodyFilter`, `folderPath`, `includeSubFolders`) |
 | Rename | `POST /services/views/{idOrName}/rename` (new `name` only; packaged/system is `403`; duplicate is `409`) |
 | Copy | `POST /services/views/{idOrName}/copy` (Jackson root `ViewCopy` with the new `name`; `200` with copied view, `400` invalid name, `403` non-Admin, `404` missing source, `409` duplicate or protected Inbox-family view) |
 | Delete | `DELETE /services/views/{idOrName}` (`204` on success) |

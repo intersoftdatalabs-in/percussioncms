@@ -2493,7 +2493,8 @@ and read `guid.stringValue` or synthesize from `id` when the Guid is omitted.
 Admin **write** persists through `IPSUiDesignWs` (`createViews` / `loadViews` / `saveViews` /
 `deleteViews`) — the same design web service SOAP uses. There is no new SOAP surface.
 **Developer → Views** chrome creates and deletes standard views, saves label /
-description / type / display format / parent category, edits **field criteria** on
+description / type / display format / parent category / max results / case
+sensitivity / user-customizable / external search, edits **field criteria** on
 user/standard views, and creates/updates **user** custom URL views (`url` +
 `customView`) from the same SPA editor — see
 [Developer Views](id:admin-developer-views). Admin REST persists the same
@@ -2516,7 +2517,7 @@ created name (durable persist; a second POST of that name is **409**).
 | `GET` | `/services/views` | List view definitions (name, category, standard vs custom URL; includes `guid`) |
 | `GET` | `/services/views/{idOrName}` | Load one view by name, numeric id, or GUID string (includes `guid` for Object ACL) |
 | `POST` | `/services/views` | **Admin.** Create a standard (field-criteria) view or a **user** custom URL view (`createViews` then `saveViews`) |
-| `PUT` | `/services/views/{idOrName}` | **Admin.** Update label, description, type, display format, `parentCategory` (1–4; omitted/0 keeps stored category), `url` (user custom URL views), and/or `fields` (omit to leave criteria unchanged; empty array clears; unknown field is 400) |
+| `PUT` | `/services/views/{idOrName}` | **Admin.** Update label, description, type, display format, `parentCategory` (1–4; omitted/0 keeps stored category), `maximumResultSize` (-1 unlimited or positive; omitted/0 keeps stored; below -1 is 400), `caseSensitive`, `userCustomizable`, `useExternalSearch`, `url` (user custom URL views), and/or `fields` (omit to leave criteria unchanged; empty array clears; unknown field is 400) |
 | `POST` | `/services/views/{idOrName}/rename` | **Admin.** Rename a custom view (`ViewRename` body; packaged/system is **403**) |
 | `POST` | `/services/views/{idOrName}/copy` | **Admin.** Copy a view to the new `name` in the `ViewCopy` body (type, label, description, display format, custom URL, FTS/folder-scope options, field criteria; packaged standard sources allowed; protected Inbox-family views **409**; source not locked or modified) |
 | `DELETE` | `/services/views/{idOrName}` | **Admin.** Delete a user/standard view (`deleteViews`, `ignoreDependencies=false`) |
@@ -2559,7 +2560,7 @@ Successful response is a paged envelope: `children[]` (Explorer-ready rows with 
 |--------|-----------------|
 | `200` | List / get / create / update / execute success |
 | `204` | Delete success |
-| `400` | Invalid input (missing name, whitespace/wildcard name, invalid or search type, **blank/invalid `url`** on custom URL write, **unknown field** on PUT `fields`), invalid execute body, or an **unsafe/external/traversal** custom URL on execute |
+| `400` | Invalid input (missing name, whitespace/wildcard name, invalid or search type, **blank/invalid `url`** on custom URL write, **unknown field** on PUT `fields`), invalid `parentCategory` / `maximumResultSize`, invalid execute body, or an **unsafe/external/traversal** custom URL on execute |
 | `403` | Caller is not Admin, or the request has no session/user for the design session |
 | `404` | View not found or unsafe key (blank, path separators, `..`) |
 | `409` | Duplicate name, design lock held by another user, dependents, or Inbox-family / packaged `sys_cxViews` write |
@@ -2601,7 +2602,9 @@ display format, max results, and case sensitivity stored on the view design.
 Create (`POST /services/views`) persists immediately (Workbench Finish, not an unsaved
 stub). JSON body requires `name` (unique across views **and** searches, case-insensitive;
 **no whitespace** or wildcards). Optional `label`, `description`, `type`,
-`displayFormatId`, and `parentCategory` are applied before save. `parentCategory`
+`displayFormatId`, `parentCategory`, `maximumResultSize` (-1 unlimited or positive; below
+-1 is **400**), `caseSensitive`, `userCustomizable`, and `useExternalSearch` are applied
+before save. `parentCategory`
 is the Content Explorer Views tree placement (`1` My Content default, `2`
 Community Content, `3` All Content, `4` Other Content); `0` / omitted keeps the
 default, and any other value is **400**. Default `type` is `View`. Accepted types:
@@ -2621,8 +2624,12 @@ and releases it on save. `{idOrName}` may be the view **name** or GUID
 catalog XML lags the JDBC insert, the server still loads by SEARCHID uuid (not
 the packed GUID long) and, when the path GUID misses, by the body `name`.
 Name is not renamed on PUT. Omitted label / description / type /
-display format / `parentCategory` (or `0`) / `url` leave stored values unchanged;
-a non-zero `parentCategory` outside 1–4 is **400**. A user custom URL view may update
+display format / `parentCategory` (or `0`) / `maximumResultSize` (or `0`) /
+booleans / `url` leave stored values unchanged;
+a non-zero `parentCategory` outside 1–4 or a `maximumResultSize` below -1 is
+**400** (before any design read/write). `useExternalSearch` omitted keeps the
+stored engine type; `true` selects `external` and `false` selects `internal`
+when `searchEngineType` is omitted. A user custom URL view may update
 `url`; an explicit blank `url` is **400**. Unknown id/name is **404**. Inbox-family and
 packaged `sys_cxViews` catalog keys (`Inbox`, `Outbox`, `Recent`, `Session`,
 `Checked_Out_By_Me`, `DuplicateFolderPaths`) are **409** (not mutated; the lock is

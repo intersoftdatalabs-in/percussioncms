@@ -2932,6 +2932,12 @@ export const DEV_MSG_KEYS = {
   VW_FORM_URL: "perc.ui.developer@URL",
   VW_FORM_DF: "perc.ui.developer@Display format id",
   VW_FORM_PARENT_CATEGORY: "perc.ui.developer@Parent category",
+  VW_FORM_MAX_RESULTS: "perc.ui.developer@Max results",
+  VW_FORM_CASE_SENSITIVE: "perc.ui.developer@Case sensitive",
+  VW_FORM_USER_CUSTOMIZABLE: "perc.ui.developer@User customizable search properties",
+  VW_FORM_USE_EXTERNAL_SEARCH: "perc.ui.developer@Use external search",
+  VW_MAX_RESULTS_INVALID:
+    "perc.ui.developer@Max results must be -1 (unlimited) or 1 or greater.",
   VW_URL_HINT:
     "perc.ui.developer@Required for a custom URL view. Classic relative path (for example ../sys_cxViews/myapp.xml), no spaces or schemes.",
   VW_INVALID_URL:
