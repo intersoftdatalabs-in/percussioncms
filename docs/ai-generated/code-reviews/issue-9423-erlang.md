@@ -10,7 +10,7 @@ Machine analysis found **1** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 4 analyzed
+- Files: 5 analyzed
 - In-diff: 0 finding(s); preexisting: 1
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
@@ -41,4 +41,4 @@ approve
 
 codex review --base origin/main -c model_reasoning_effort=medium
 
-No actionable regressions were identified. The ownership and generation guards prevent stale asset-change responses from updating another item's overrides or notices. All 13 focused page-override tests passed.
+No actionable regressions were identified. The ownership guards prevent stale asset mutations and reloads from affecting another item's overrides or notices, and all 13 focused page-override tests passed.
