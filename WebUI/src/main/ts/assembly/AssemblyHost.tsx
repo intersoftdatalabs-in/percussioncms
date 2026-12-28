@@ -330,6 +330,9 @@ import {
   subscribeCanvasHostSelection,
   VIEWPORT_PRESET_IDS,
   VIEWPORT_PRESETS,
+  type CanvasDragItem,
+  type CanvasDropPosition,
+  type CanvasInlineFieldKind,
   type CanvasTarget,
   type ViewportPresetId,
 } from "../visualCanvas";
@@ -372,6 +375,7 @@ import {
   addPageRegionWidget,
   applyPageCssOverrideToHead,
   extractPageCssOverride,
+  isPageRegionLocked,
   mergeWorkingPageRegions,
   movePageRegionWidget,
   pageRegionsDirty,
@@ -435,11 +439,14 @@ import {
   invalidChangedNumberFieldNames,
   invalidChangedYesNoFieldNames,
   markAssemblyFieldErrors,
+  normalizeOverlayFieldValue,
+  overlayEditDataType,
   overlayEditKey,
   persistOverlayEdits,
   readOverlayEdits,
   repaintFieldOverlay,
   restoreOverlayValues,
+  restoreOverlayValuesForOwner,
   setPreviewOnly,
   type OverlayField,
   type OverlayFieldEdit,
@@ -1145,6 +1152,29 @@ export function restoreRefusedFieldEdits(
   }
 }
 
+/**
+ * Fallback content type used to match a dragged canvas asset to a widget
+ * catalog option when the validated canvas drag payload carries no
+ * authoritative asset type. The drag payload's own type always wins;
+ * this guess (image extensions to {@code percImageAsset}, markup to
+ * {@code percRawHtmlAsset}, plain-text-like to
+ * {@code percSimpleTextAsset}, anything else to {@code percFileAsset})
+ * only applies to type-less payloads.
+ */
+function canvasAssetContentType(path: string): string {
+  const lower = path.toLowerCase();
+  if (/\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/.test(lower)) {
+    return "percImageAsset";
+  }
+  if (/\.(html?|htm)$/.test(lower)) {
+    return "percRawHtmlAsset";
+  }
+  if (/\.(txt|md|csv|json|xml)$/.test(lower)) {
+    return "percSimpleTextAsset";
+  }
+  return "percFileAsset";
+}
+
 export function AssemblyHost({
   fetchPreview = fetchPreviewLocation,
   loadTemplates = loadAssemblyTemplates,
@@ -1299,6 +1329,15 @@ export function AssemblyHost({
   const slotMutationLockRef = useRef(false);
   /** Canvas hover target mirrored from the preview iframe (host/hover + canvas/hover). */
   const [canvasHoverSlotId, setCanvasHoverSlotId] = useState<number | null>(null);
+  /**
+   * Active canvas drop target reported by the preview iframe
+   * ({@code canvas/drop-target}). Only unlocked page regions are kept here;
+   * locked or unknown targets clear it so the host never advertises a drop
+   * the server would refuse.
+   */
+  const [canvasDropTargetKey, setCanvasDropTargetKey] = useState<string | null>(
+    null,
+  );
   const [workflowState, setWorkflowState] = useState<ItemStateTransition | null>(
     null,
   );
@@ -7423,6 +7462,480 @@ export function AssemblyHost({
     );
   }
 
+  /** Reply to an inline canvas commit with host/inline-ack (#9405). */
+  function postCanvasInlineAck(
+    fieldName: string,
+    status: "saved" | "rejected",
+    detail?: string,
+    ackContentId?: string,
+  ): void {
+    if (canvasOrigin == null) return;
+    const targetWindow = frameRef.current?.contentWindow;
+    if (targetWindow == null) return;
+    postCanvasMessage(
+      targetWindow,
+      createCanvasMessage("host/inline-ack", {
+        fieldName,
+        status,
+        ...(detail ? { message: detail } : {}),
+        ...(ackContentId ? { contentId: ackContentId } : {}),
+      }),
+      canvasOrigin,
+    );
+  }
+
+  /** Page region name for a canvas drop target, or null for non-region targets. */
+  function canvasDropRegionName(target: CanvasTarget): string | null {
+    if (target.kind === "region") return target.regionId;
+    if (target.kind === "widget") return target.regionId;
+    return null;
+  }
+
+  function canvasDropTargetKeyFor(
+    target: CanvasTarget | null,
+    position: CanvasDropPosition | null,
+    index: number | null,
+  ): string | null {
+    if (target == null) return null;
+    return JSON.stringify({ target, position, index });
+  }
+
+  /**
+   * Inline field commit from the preview iframe ({@code canvas/inline-commit}).
+   * Validates the single field through the same overlay gates as Save fields,
+   * persists through the item fields PUT, repaints from the server values, and
+   * answers with {@code host/inline-ack} saved/rejected (#9405).
+   */
+  async function handleCanvasInlineCommit(
+    fieldName: string,
+    value: string,
+    kind: CanvasInlineFieldKind | null,
+    commitContentId: string | null,
+  ): Promise<void> {
+    const doc = getPreviewDocument(frameRef.current);
+    const pageOwnerId = contentId == null ? "" : String(contentId);
+    // Snippet fields carry their dependent item id in
+    // data-assembly-content-id; the sender propagates it so the edit
+    // persists to the snippet item through the same grouped
+    // persistOverlayEdits path Save fields uses (never the page item).
+    const hintedOwnerId = (commitContentId ?? "").trim();
+    const ownerId = hintedOwnerId || pageOwnerId;
+    if (contentId == null || fieldPayload == null || savingFields) {
+      const detail = message(ASSEMBLY_MSG.FIELD_SAVE_FAILED);
+      setFieldNoticeRole("alert");
+      setFieldNotice(detail);
+      postCanvasInlineAck(fieldName, "rejected", detail, ownerId || undefined);
+      return;
+    }
+    // Resolve, normalize, and validate against the commit OWNER's field
+    // set, not the page's: a snippet field may be absent from the page
+    // fields entirely, and a same-named snippet field can differ in
+    // kind/read-only/required from the page field. Loading the owner
+    // (snippet) payload and its content-type schema mirrors how
+    // persistOverlayEdits loads and saves the snippet item below
+    // (#9439 round 2).
+    let ownerFields = overlayFields;
+    if (ownerId !== pageOwnerId) {
+      try {
+        const ownerPayload = await loadFields(ownerId);
+        let ownerSchemaFields: ContentTypeFieldSummary[] = [];
+        if (ownerPayload.contentType) {
+          try {
+            ownerSchemaFields =
+              (await loadType(ownerPayload.contentType)).fields ?? [];
+          } catch {
+            ownerSchemaFields = [];
+          }
+        }
+        ownerFields = contentOverlayFields(ownerPayload, ownerSchemaFields);
+      } catch {
+        const detail = message(ASSEMBLY_MSG.FIELD_SAVE_FAILED);
+        setFieldNoticeRole("alert");
+        setFieldNotice(detail);
+        postCanvasInlineAck(fieldName, "rejected", detail, ownerId);
+        return;
+      }
+    }
+    const field = ownerFields.find((row) => row.name === fieldName);
+    if (field == null || field.readOnly) {
+      const detail = message(ASSEMBLY_MSG.FIELD_SAVE_FAILED);
+      setFieldNoticeRole("alert");
+      setFieldNotice(detail);
+      postCanvasInlineAck(fieldName, "rejected", detail, ownerId);
+      return;
+    }
+    void kind;
+    const normalized = normalizeOverlayFieldValue(field, value);
+    const dataType = overlayEditDataType(field);
+    const edit: OverlayFieldEdit = {
+      contentId: ownerId,
+      name: fieldName,
+      value: normalized,
+      ...(dataType ? { dataType } : {}),
+    };
+    const savedKey = overlayEditKey(edit);
+    const previousBaseline = fieldBaselineRef.current;
+    // Other fields the author has edited but not yet saved (the sender
+    // commits one field at a time) must survive this save: capture them
+    // against the pre-save baseline now and re-apply after the repaint.
+    const captureDirtyDraft = (): Record<string, string> => {
+      const visible = collectVisibleFieldEdits(
+        getPreviewDocument(frameRef.current),
+        fieldBarNode(),
+        pageOwnerId,
+        ownerId === pageOwnerId
+          ? overlayFields
+          : [...overlayFields, ...ownerFields],
+      );
+      const draft: Record<string, string> = {};
+      for (const dirty of changedOverlayEdits(visible, previousBaseline)) {
+        const dirtyKey = overlayEditKey(dirty);
+        if (dirtyKey !== savedKey) {
+          draft[dirtyKey] = dirty.value;
+        }
+      }
+      return draft;
+    };
+    const validation = validateFieldEdits(
+      ownerFields,
+      [edit],
+      fieldBaselineRef.current,
+    );
+    if (validation.hasErrors) {
+      const errors = buildFieldSaveErrors(ownerFields, validation);
+      const notice =
+        pickFieldSaveNotice(ownerFields, validation) ||
+        message(ASSEMBLY_MSG.FIELD_SAVE_FAILED);
+      // Owner-keyed refused restore: a same-named node owned by another
+      // item must not take this owner's saved value (the name-based
+      // restoreRefusedFieldEdits would write it into every same-named
+      // node in the preview).
+      const refused = ownerFields.filter(
+        (row) =>
+          validation.badNumbers.includes(row.name) ||
+          validation.badDates.includes(row.name) ||
+          validation.badDatetimes.includes(row.name) ||
+          validation.badYesNo.includes(row.name),
+      );
+      if (doc != null && refused.length > 0) {
+        restoreOverlayValuesForOwner(doc, refused, ownerId);
+      }
+      setFieldErrors(errors);
+      markAssemblyFieldErrors(doc, errors);
+      setFieldNoticeRole("alert");
+      setFieldNotice(notice);
+      postCanvasInlineAck(fieldName, "rejected", notice, ownerId);
+      return;
+    }
+    const changes = changedOverlayEdits([edit], fieldBaselineRef.current);
+    if (changes.length === 0) {
+      setFieldErrors({});
+      setFieldNoticeRole("status");
+      setFieldNotice(message(ASSEMBLY_MSG.FIELD_SAVED));
+      postCanvasInlineAck(
+        fieldName,
+        "saved",
+        message(ASSEMBLY_MSG.FIELD_SAVED),
+        ownerId,
+      );
+      return;
+    }
+    setFieldErrors({});
+    setSavingFields(true);
+    try {
+      // The page item stays the persist owner: persistOverlayEdits groups
+      // by edit contentId, loads/checks out/saves a snippet item for a
+      // snippet edit, and returns the page payload unchanged for it.
+      const saved = await persistOverlayEdits({
+        ownerId: pageOwnerId,
+        ownerPayload: fieldPayload,
+        edits: changes,
+        loadFields,
+        saveFields,
+        checkout,
+      });
+      // Capture drafts typed before/during the save BEFORE the repaint:
+      // the repaint below restores server values, which would otherwise
+      // silently discard every field except the one just saved.
+      const dirtyDraft = captureDirtyDraft();
+      setFieldPayload(saved);
+      const savedOverlay = contentOverlayFields(saved, schemaFields);
+      const savedServerValue =
+        ownerId === pageOwnerId
+          ? (savedOverlay.find((row) => row.name === fieldName)?.value ??
+            normalized)
+          : normalized;
+      const savedDoc = getPreviewDocument(frameRef.current);
+      if (savedDoc != null) {
+        const hits = applyFieldOverlay(savedDoc, savedOverlay, pageOwnerId);
+        setInlineFieldNames([...new Set(hits.map((hit) => hit.name))]);
+      }
+      const savedBar = fieldBarNode();
+      // Merge only this save: untouched page fields and the saved field
+      // adopt server values (owner-keyed, so a same-named snippet node
+      // is never overwritten with the page value); dirty drafts are
+      // re-applied afterwards and keep their pre-save baseline.
+      const serverDraft: Record<string, string> = {};
+      const savedBarFields: Array<{ name: string; value: string }> = [];
+      for (const row of savedOverlay) {
+        const pageKey = overlayEditKey({
+          contentId: pageOwnerId,
+          name: row.name,
+        });
+        if (!Object.prototype.hasOwnProperty.call(dirtyDraft, pageKey)) {
+          serverDraft[pageKey] = row.value;
+          savedBarFields.push({ name: row.name, value: row.value });
+        }
+      }
+      if (ownerId !== pageOwnerId) {
+        serverDraft[savedKey] = savedServerValue;
+      }
+      if (savedDoc != null) {
+        applyOverlayDraft([savedDoc], serverDraft);
+      }
+      if (savedBar != null) {
+        applyOverlayDraft([savedBar], serverDraft);
+        // The field bar is single-owner (page fields only), so the
+        // name-based restore also reaches any bar node whose
+        // content-id marker is absent.
+        if (savedBarFields.length > 0) {
+          restoreOverlayValues(savedBar, savedBarFields);
+        }
+      }
+      const nextBaseline = snapshotFieldBaseline(pageOwnerId, [
+        savedDoc,
+        savedBar,
+      ]);
+      for (const dirtyKey of Object.keys(dirtyDraft)) {
+        if (previousBaseline.has(dirtyKey)) {
+          nextBaseline.set(dirtyKey, previousBaseline.get(dirtyKey) as string);
+        } else {
+          nextBaseline.delete(dirtyKey);
+        }
+      }
+      nextBaseline.set(savedKey, savedServerValue);
+      fieldBaselineRef.current = nextBaseline;
+      if (Object.keys(dirtyDraft).length > 0) {
+        applyOverlayDraft([savedDoc, savedBar], dirtyDraft);
+        syncSessionDraft();
+      }
+      setFieldErrors({});
+      setFieldNoticeRole("status");
+      setFieldNotice(message(ASSEMBLY_MSG.FIELD_SAVED));
+      postCanvasInlineAck(
+        fieldName,
+        "saved",
+        message(ASSEMBLY_MSG.FIELD_SAVED),
+        ownerId,
+      );
+    } catch (err) {
+      const detail = message(
+        assemblySaveErrorReason(err) === "stale"
+          ? ASSEMBLY_MSG.FIELD_SAVE_STALE
+          : ASSEMBLY_MSG.FIELD_SAVE_FAILED,
+      );
+      const dirtyDraft = captureDirtyDraft();
+      const failedDoc = getPreviewDocument(frameRef.current);
+      if (failedDoc != null) {
+        // Owner-keyed restore of the failed commit's owner fields only:
+        // the name-based restore would write this owner's values into a
+        // same-named node owned by another item (only dirty keys were
+        // repaired afterwards), violating the owner-keyed invariant of
+        // the success path above (#9439 round 2).
+        restoreOverlayValuesForOwner(failedDoc, ownerFields, ownerId);
+        if (Object.keys(dirtyDraft).length > 0) {
+          applyOverlayDraft([failedDoc], dirtyDraft);
+        }
+      }
+      setFieldErrors({});
+      setFieldNoticeRole("alert");
+      setFieldNotice(detail);
+      postCanvasInlineAck(fieldName, "rejected", detail, ownerId);
+    } finally {
+      setSavingFields(false);
+    }
+  }
+
+  /** Track a validated canvas/drop-target; locked or unknown regions never advertise a drop. */
+  function handleCanvasDropTarget(
+    target: CanvasTarget | null,
+    position: CanvasDropPosition | null,
+    index: number | null,
+  ): void {
+    if (target == null) {
+      setCanvasDropTargetKey(null);
+      return;
+    }
+    const regionName = canvasDropRegionName(target);
+    if (regionName == null) {
+      setCanvasDropTargetKey(null);
+      return;
+    }
+    const region = pageRegions.find((row) => row.name === regionName);
+    if (region == null || isPageRegionLocked(region)) {
+      setCanvasDropTargetKey(null);
+      return;
+    }
+    setCanvasDropTargetKey(canvasDropTargetKeyFor(target, position, index));
+  }
+
+  /**
+   * Apply a validated canvas/drop ({@code canvas/drop}) to unlocked page
+   * regions: shared assets place through {@code placeSharedAssetWidget} and
+   * widgets reorder/add through the guarded page region helpers. Locked
+   * regions are refused with the locked hint and never change (#9405).
+   */
+  function handleCanvasDrop(
+    target: CanvasTarget,
+    item: CanvasDragItem,
+    position: CanvasDropPosition | null,
+    index: number | null,
+  ): void {
+    setCanvasDropTargetKey(null);
+    void index;
+    const regionName = canvasDropRegionName(target);
+    if (regionName == null) {
+      return;
+    }
+    const region = pageRegions.find((row) => row.name === regionName);
+    if (region == null) {
+      return;
+    }
+    if (isPageRegionLocked(region)) {
+      setLayoutOverrideNoticeRole("alert");
+      setLayoutOverrideNotice(message(ASSEMBLY_MSG.REGION_LOCKED_HINT));
+      return;
+    }
+    if (item.kind === "asset") {
+      const segments = item.path
+        .replace(/\\/g, "/")
+        .replace(/^\/+/, "")
+        .split("/")
+        .filter(Boolean);
+      const assetName = (
+        item.name ?? segments[segments.length - 1] ?? ""
+      ).trim();
+      if (!assetName) {
+        setLayoutOverrideNoticeRole("alert");
+        setLayoutOverrideNotice(message(ASSEMBLY_MSG.ASSET_PLACE_FAILED));
+        return;
+      }
+      // The sender propagates the drag payload's authoritative asset
+      // content type/id; the extension guess is only a fallback for
+      // payloads that carry none.
+      const authoritativeType = (item.type ?? "").trim();
+      const authoritativeAssetId = (item.assetId ?? "").trim();
+      const placed = placeSharedAssetWidget(
+        pageRegions,
+        regionName,
+        {
+          assetPath: item.path,
+          name: assetName,
+          type: authoritativeType || canvasAssetContentType(item.path),
+          ...(authoritativeAssetId ? { assetId: authoritativeAssetId } : {}),
+        },
+        layoutWidgetOptions,
+      );
+      if (!placed.placed || placed.regions === pageRegions) {
+        setLayoutOverrideNoticeRole("alert");
+        setLayoutOverrideNotice(message(ASSEMBLY_MSG.ASSET_PLACE_FAILED));
+        return;
+      }
+      applyLayoutOverrideRegions(placed.regions);
+      setLayoutOverrideNoticeRole("status");
+      setLayoutOverrideNotice(message(ASSEMBLY_MSG.ASSET_PLACED));
+      return;
+    }
+    if (item.kind === "widget-move") {
+      // Reorder drags from the page-region panel are same-region only
+      // (the panel ignores cross-region widget drops); the guarded
+      // reorder helper refuses locked/out-of-range moves unchanged.
+      if (item.sourceRegionId !== regionName) {
+        return;
+      }
+      const moveTargetIndex =
+        target.kind === "widget"
+          ? region.widgets.findIndex(
+              (row) =>
+                (row.id ?? "").trim() === target.widgetId ||
+                (row.name ?? "").trim() === target.widgetId,
+            )
+          : -1;
+      if (target.kind === "widget" && moveTargetIndex < 0) {
+        return;
+      }
+      let toIndex: number;
+      if (moveTargetIndex >= 0) {
+        toIndex =
+          position === "after" ? moveTargetIndex + 1 : moveTargetIndex;
+        if (item.sourceWidgetIndex < moveTargetIndex) {
+          toIndex -= 1;
+        }
+      } else {
+        toIndex = region.widgets.length - 1;
+      }
+      const next = reorderPageRegionWidget(
+        pageRegions,
+        regionName,
+        item.sourceWidgetIndex,
+        toIndex,
+      );
+      if (next === pageRegions) {
+        return;
+      }
+      applyLayoutOverrideRegions(next);
+      return;
+    }
+    if (item.kind === "widget") {
+      const targetWidgetIndex =
+        target.kind === "widget"
+          ? region.widgets.findIndex(
+              (row) =>
+                (row.id ?? "").trim() === target.widgetId ||
+                (row.name ?? "").trim() === target.widgetId,
+            )
+          : -1;
+      const sourceWidgetIndex =
+        item.sourceRegionId == null || item.sourceRegionId === regionName
+          ? region.widgets.findIndex(
+              (row) =>
+                (item.sourceWidgetId != null &&
+                  (row.id ?? "").trim() === item.sourceWidgetId) ||
+                (item.sourceWidgetId == null &&
+                  item.name != null &&
+                  (row.name ?? "").trim() === item.name),
+            )
+          : -1;
+      if (targetWidgetIndex >= 0 && sourceWidgetIndex >= 0) {
+        let toIndex =
+          position === "after" ? targetWidgetIndex + 1 : targetWidgetIndex;
+        if (sourceWidgetIndex < targetWidgetIndex) {
+          toIndex -= 1;
+        }
+        const next = reorderPageRegionWidget(
+          pageRegions,
+          regionName,
+          sourceWidgetIndex,
+          toIndex,
+        );
+        if (next === pageRegions) {
+          return;
+        }
+        applyLayoutOverrideRegions(next);
+        return;
+      }
+      const next = addPageRegionWidget(pageRegions, regionName, {
+        name: item.name ?? item.definitionId,
+        type: item.definitionId,
+      });
+      if (next === pageRegions) {
+        return;
+      }
+      applyLayoutOverrideRegions(next);
+      return;
+    }
+  }
+
   // Mirror host selection changes into the preview iframe as typed
   // host/select protocol messages.
   useEffect(() => {
@@ -7491,11 +8004,13 @@ export function AssemblyHost({
     styleOverrideHistory,
   ]);
 
-  // Canvas -> host typed messages (#9322): exact-origin + iframe-source +
-  // schema validation through the shared visualCanvas protocol. The injected
-  // preview sender bridge posts canvas/select on click and canvas/hover on
-  // pointer move; targets are checked against the loaded canvas so a stale
-  // or unknown slot id never selects a slot the host does not know.
+  // Canvas -> host typed messages (#9322, #9405): exact-origin +
+  // iframe-source + schema validation through the shared visualCanvas
+  // protocol. The injected preview sender bridge posts canvas/select on
+  // click, canvas/hover on pointer move, canvas/inline-commit on inline
+  // field change/blur, and canvas/drop-target / canvas/drop on drags;
+  // targets are checked against the loaded canvas so a stale or unknown
+  // slot id never selects a slot the host does not know.
   useEffect(() => {
     return subscribeCanvasHostSelection({
       targetWindow: typeof window === "undefined" ? null : window,
@@ -7510,8 +8025,27 @@ export function AssemblyHost({
         }
       },
       onHover: (slotId) => setCanvasHoverSlotId(slotId),
+      onDropTarget: (target, position, index) =>
+        handleCanvasDropTarget(target, position, index),
+      onDrop: (target, item, position, index) =>
+        handleCanvasDrop(target, item, position, index),
+      onInlineCommit: (fieldName, value, kind, contentId) => {
+        void handleCanvasInlineCommit(fieldName, value, kind, contentId);
+      },
     });
-  }, [canvas, canvasOrigin, previewHref, previewReloadTick]);
+  }, [
+    canvas,
+    canvasOrigin,
+    previewHref,
+    previewReloadTick,
+    pageRegions,
+    layoutWidgetOptions,
+    overlayFields,
+    fieldPayload,
+    savingFields,
+    schemaFields,
+    layoutOverrideHistory,
+  ]);
 
   // Return focus to the compare opener after the overlay closes (#9069).
   useEffect(() => {
@@ -7528,6 +8062,7 @@ export function AssemblyHost({
       data-item-class={itemClass}
       data-item-host={itemHost}
       data-item-path={itemPath || undefined}
+      data-canvas-drop-target={canvasDropTargetKey ?? undefined}
     >
       {publishConfirmDialogs.element}
       {editorConfirmDialogs.element}

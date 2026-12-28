@@ -1903,7 +1903,10 @@ export function clearFieldOverlay(root: ParentNode): void {
       html.style.whiteSpace = "";
     }
     html.removeAttribute("data-assembly-field");
-    html.removeAttribute("data-assembly-content-id");
+    // data-assembly-content-id deliberately survives the clear: it is the
+    // per-hit owner marker the next paint reads back (markerElementHit),
+    // so a snippet field keeps its dependent id across repaints instead
+    // of being remounted as the page owner (#9439).
     html.removeAttribute("data-assembly-value");
     html.removeAttribute("data-assembly-required");
     html.removeAttribute("data-assembly-number");
@@ -1988,7 +1991,14 @@ export function repaintFieldOverlay(
   const prior = readOverlayEdits(root, ownerId);
   const hits = applyFieldOverlay(root, fields, ownerId);
   if (prior.length > 0) {
-    restoreOverlayValues(root, prior);
+    // Owner-keyed restore: the name-based restore would write the last
+    // same-named value into every owner's node (page title overwritten
+    // with the snippet title), so each hit takes its own prior value.
+    const draft: Record<string, string> = {};
+    for (const edit of prior) {
+      draft[overlayEditKey(edit)] = edit.value;
+    }
+    applyOverlayDraft([root], draft);
   }
   return { hits, preserved: prior.length > 0 };
 }
@@ -2323,6 +2333,55 @@ function writeNodeValue(el: Element, value: string): void {
   el.textContent = value;
 }
 
+/**
+ * Data type attached to an item field save for one overlay field kind,
+ * mirroring {@link readOverlayEdits} for inline canvas commits.
+ */
+export function overlayEditDataType(
+  field: Pick<OverlayField, "kind" | "numericFloat">,
+): string | undefined {
+  switch (field.kind) {
+    case "link":
+      return "link";
+    case "number":
+      return field.numericFloat === true ? "float" : "integer";
+    case "date":
+      return "date";
+    case "datetime":
+      return "datetime";
+    case "keyword":
+      return "keyword";
+    case "yesno":
+      return "boolean";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Normalize a raw inline field commit value by field kind using the same
+ * canonical rules the preview overlay reads (single-line collapse, long
+ * text line endings, CMS datetime, yes/no).
+ */
+export function normalizeOverlayFieldValue(
+  field: Pick<OverlayField, "kind">,
+  raw: string,
+): string {
+  const text = typeof raw === "string" ? raw : "";
+  switch (field.kind) {
+    case "text":
+      return singleLineText(text);
+    case "longtext":
+      return longTextValue(text);
+    case "datetime":
+      return assemblyDatetimeValue(text);
+    case "yesno":
+      return yesNoText(text) ?? text.trim();
+    default:
+      return text.trim();
+  }
+}
+
 export function readOverlayEdits(
   root: ParentNode,
   fallbackOwnerId: string,
@@ -2365,6 +2424,39 @@ export function restoreOverlayValues(
 ): void {
   const byName = new Map(fields.map((field) => [field.name, field]));
   root.querySelectorAll("[data-assembly-field]").forEach((el) => {
+    const name = el.getAttribute("data-assembly-field")?.trim() ?? "";
+    const field = byName.get(name);
+    if (!field) {
+      return;
+    }
+    writeNodeValue(el, field.value);
+  });
+}
+
+/**
+ * Owner-keyed counterpart to {@link restoreOverlayValues}: only nodes whose
+ * {@code data-assembly-content-id} marker is exactly {@code ownerId} take the
+ * given values. A same-named field painted for another item (page vs snippet)
+ * is never overwritten with this owner's value, matching the owner-keyed
+ * invariant of {@link repaintFieldOverlay} and {@code applyOverlayDraft}
+ * (#9439 round 2). Nodes without an owner marker are left untouched rather
+ * than guessed by name.
+ */
+export function restoreOverlayValuesForOwner(
+  root: ParentNode,
+  fields: readonly { name: string; value: string }[],
+  ownerId: string,
+): void {
+  if (!ownerId) {
+    return;
+  }
+  const byName = new Map(fields.map((field) => [field.name, field]));
+  root.querySelectorAll("[data-assembly-field]").forEach((el) => {
+    const nodeOwnerId =
+      el.getAttribute("data-assembly-content-id")?.trim() ?? "";
+    if (nodeOwnerId !== ownerId) {
+      return;
+    }
     const name = el.getAttribute("data-assembly-field")?.trim() ?? "";
     const field = byName.get(name);
     if (!field) {

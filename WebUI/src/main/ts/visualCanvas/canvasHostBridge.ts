@@ -25,6 +25,9 @@
 
 import {
   subscribeCanvasMessages,
+  type CanvasDragItem,
+  type CanvasDropPosition,
+  type CanvasInlineFieldKind,
   type CanvasMessage,
   type CanvasMessageEventTarget,
   type CanvasTarget,
@@ -45,6 +48,27 @@ export type CanvasHostUpdate =
       readonly clearNotice: boolean;
     }
   | { readonly kind: "hover"; readonly slotId: number | null }
+  | {
+      readonly kind: "drop-target";
+      readonly target: CanvasTarget | null;
+      readonly position: CanvasDropPosition | null;
+      readonly index: number | null;
+    }
+  | {
+      readonly kind: "drop";
+      readonly target: CanvasTarget;
+      readonly position: CanvasDropPosition | null;
+      readonly index: number | null;
+      readonly item: CanvasDragItem;
+    }
+  | {
+      readonly kind: "inline-commit";
+      readonly fieldName: string;
+      readonly value: string;
+      readonly kindHint: CanvasInlineFieldKind | null;
+      /** Owning item id (snippet dependent) or null for the page owner. */
+      readonly contentId: string | null;
+    }
   | { readonly kind: "ignore" };
 
 function findKnownSlot(
@@ -122,6 +146,32 @@ export function resolveCanvasHostMessage(
   if (message.type === "canvas/hover") {
     return resolveHoverTarget(message.payload.target, slots);
   }
+  if (message.type === "canvas/drop-target") {
+    return {
+      kind: "drop-target",
+      target: message.payload.target,
+      position: message.payload.position ?? null,
+      index: message.payload.index ?? null,
+    };
+  }
+  if (message.type === "canvas/drop") {
+    return {
+      kind: "drop",
+      target: message.payload.target,
+      position: message.payload.position ?? null,
+      index: message.payload.index ?? null,
+      item: message.payload.item,
+    };
+  }
+  if (message.type === "canvas/inline-commit") {
+    return {
+      kind: "inline-commit",
+      fieldName: message.payload.fieldName,
+      value: message.payload.value,
+      kindHint: message.payload.kind ?? null,
+      contentId: message.payload.contentId?.trim() || null,
+    };
+  }
   return { kind: "ignore" };
 }
 
@@ -136,6 +186,23 @@ export interface CanvasHostSubscription {
     relationshipId: number | null,
   ) => void;
   readonly onHover: (slotId: number | null) => void;
+  readonly onDropTarget?: (
+    target: CanvasTarget | null,
+    position: CanvasDropPosition | null,
+    index: number | null,
+  ) => void;
+  readonly onDrop?: (
+    target: CanvasTarget,
+    item: CanvasDragItem,
+    position: CanvasDropPosition | null,
+    index: number | null,
+  ) => void;
+  readonly onInlineCommit?: (
+    fieldName: string,
+    value: string,
+    kind: CanvasInlineFieldKind | null,
+    contentId: string | null,
+  ) => void;
 }
 
 /**
@@ -159,6 +226,22 @@ export function subscribeCanvasHostSelection(
         options.onSelect(update.slotId, update.relationshipId);
       } else if (update.kind === "hover") {
         options.onHover(update.slotId);
+      } else if (update.kind === "drop-target") {
+        options.onDropTarget?.(update.target, update.position, update.index);
+      } else if (update.kind === "drop") {
+        options.onDrop?.(
+          update.target,
+          update.item,
+          update.position,
+          update.index,
+        );
+      } else if (update.kind === "inline-commit") {
+        options.onInlineCommit?.(
+          update.fieldName,
+          update.value,
+          update.kindHint,
+          update.contentId,
+        );
       }
     },
   });

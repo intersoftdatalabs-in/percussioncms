@@ -55,9 +55,15 @@ where the server resolves them, numeric ids otherwise).
   outlines that make the slots obvious while editing. The preview runs a
   small same-origin sender bridge: click and hover post origin-checked
   `canvas/select` / `canvas/hover` protocol messages back to the host
-  editor, targeted at the exact editor origin (never `*`). A preview frame
-  that is cross-origin or cannot be verified is ignored (fails closed), so
-  only validated same-origin preview content can drive host selection.
+  editor, targeted at the exact editor origin (never `*`). Inline field
+  edits post `canvas/inline-commit` and the host answers with
+  `host/inline-ack` (saved or rejected, with a short in-frame status
+  badge); drags over annotated canvas targets post `canvas/drop-target`
+  and `canvas/drop`. Every message is exact-origin and source-window
+  checked and schema-validated, and a preview frame that is cross-origin
+  or cannot be verified is ignored (fails closed), so only validated
+  same-origin preview content can drive host selection, inline saves, or
+  drops.
 - **Preview only.** The **Preview only** toggle hides the edit outlines
   and contenteditable chrome so the page reads as a visitor sees it.
   Unsaved field-bar edits are kept — toggling preview only and back does
@@ -88,6 +94,15 @@ Snippet chips are draggable (**Drag to reorder**):
   to move the snippet across slots. The preview-only toggle and the
   on-canvas selection keep working while you arrange; drop targets are
   the slot chips themselves, so the destination is never ambiguous.
+- **In-frame drag/drop protocol.** The preview iframe reports the
+  annotated drop target while a drag is over the canvas
+  (`canvas/drop-target`) and the dropped item on release (`canvas/drop`).
+  The host accepts drops only on **unlocked** page regions: a widget or
+  shared-asset drop on an unlocked page region adds or reorders the widget
+  in the Layout working copy (saved with **Save layout overrides**), while
+  a drop on a **locked** template region is refused with the locked hint
+  and changes nothing. A drag from a foreign payload or an unverified
+  frame is ignored.
 
 ## Content, Layout, and Style modes
 
@@ -304,7 +319,12 @@ inline on a widget asset in **Layout** mode (#9197), with the same checks as
 the Content Editor binary field, or through the Content Editor upload path)
 — and the
 preview reloads from the server values. **Cancel** restores the assembled
-values and sends nothing.
+values and sends nothing. Editing a field inline on the preview and leaving
+it also commits that field: the preview posts `canvas/inline-commit`, the
+host validates and saves the single field through the same fields PUT, and
+replies with `host/inline-ack` — a **saved** or **rejected** badge appears
+inside the preview frame and the session notice mirrors the result; a
+rejected commit leaves the stored value in place.
 
 Validation refuses the save before anything is written:
 

@@ -41,7 +41,9 @@
  *       {@code data-region-id}), region ({@code data-region-id}), explicit
  *       assembly slot markers ({@code data-assembly-slot-id} /
  *       {@code data-assembly-relationship-id}), and classic
- *       {@code PsAaSnippet} / {@code PsAaSlot} PSAAObjectId ids.</li>
+ *       {@code PsAaSnippet} / {@code PsAaSlot} PSAAObjectId ids, and the
+ *       per-hit {@code data-assembly-content-id} owner on painted inline
+ *       field nodes (snippet fields commit to their snippet item).</li>
  * </ul>
  */
 
@@ -185,6 +187,10 @@ export function buildCanvasSenderBridgeScript(
 
   var listeners = [];
   var lastHoverKey = "";
+  var lastInlineKeys = {};
+  var pendingInlineKeys = {};
+  var inlineFocusValues = {};
+  var lastDropTargetKey = "";
   var handle = null;
 
   function listen(target, type, handler, capture) {
@@ -198,6 +204,8 @@ export function buildCanvasSenderBridgeScript(
       lastHoverKey = "";
       post("canvas/hover", { target: null });
     }
+    lastDropTargetKey = "";
+    removeInlineAck();
     while (listeners.length > 0) {
       var entry = listeners.pop();
       // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #9322; precedent #8957) — listener teardown is best-effort during iframe document unload/dispose; each listener removal is independent.
@@ -416,6 +424,435 @@ export function buildCanvasSenderBridgeScript(
     return null;
   }
 
+  function isFormValueElement(el) {
+    return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT";
+  }
+
+  function inlineKindFor(el) {
+    var kind = attr(el, "data-assembly-value");
+    if (
+      kind === "text" ||
+      kind === "longtext" ||
+      kind === "html" ||
+      kind === "link" ||
+      kind === "number" ||
+      kind === "date" ||
+      kind === "datetime" ||
+      kind === "keyword" ||
+      kind === "yesno"
+    ) {
+      return kind;
+    }
+    return null;
+  }
+
+  function resolveInlineField(node) {
+    var el = asElement(node);
+    if (!el) return null;
+    var fieldEl = closest(
+      el,
+      "[data-assembly-field],[data-perc-field],[data-field-name],[data-field]"
+    );
+    if (!fieldEl) return null;
+    var fieldName =
+      attr(fieldEl, "data-assembly-field") ||
+      attr(fieldEl, "data-perc-field") ||
+      attr(fieldEl, "data-field-name") ||
+      attr(fieldEl, "data-field");
+    if (!fieldName) return null;
+    var ownerEl = closest(fieldEl, "[data-assembly-content-id]");
+    var contentId = attr(ownerEl || fieldEl, "data-assembly-content-id");
+    return { el: fieldEl, fieldName: fieldName, contentId: contentId };
+  }
+
+  function inlineFieldKey(resolved) {
+    return (resolved.contentId || "") + "\\n" + resolved.fieldName;
+  }
+
+  var LONG_TEXT_BLOCK =
+    /^(ADDRESS|ARTICLE|BLOCKQUOTE|DD|DIV|DL|DT|FIGCAPTION|FIGURE|H1|H2|H3|H4|H5|H6|LI|P|PRE|SECTION|TR)$/;
+
+  function normalizeLongText(value) {
+    return String(value == null ? "" : value)
+      .replace(/\\r\\n/g, "\\n")
+      .replace(/\\r/g, "\\n")
+      .trim();
+  }
+
+  function longTextFromElement(el) {
+    if (!el || typeof el.childElementCount !== "number" || el.childElementCount === 0) {
+      return normalizeLongText(el && el.textContent != null ? el.textContent : "");
+    }
+    var parts = [];
+    function appendBreak() {
+      if (parts.length > 0 && parts[parts.length - 1].charAt(parts[parts.length - 1].length - 1) !== "\\n") {
+        parts.push("\\n");
+      }
+    }
+    function walk(node) {
+      if (node.nodeType === 3) {
+        parts.push(node.textContent == null ? "" : String(node.textContent));
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (node.tagName === "BR") {
+        parts.push("\\n");
+        return;
+      }
+      var block = LONG_TEXT_BLOCK.test(node.tagName || "");
+      if (block) appendBreak();
+      var children = node.childNodes || [];
+      for (var i = 0; i < children.length; i++) walk(children[i]);
+      if (block) appendBreak();
+    }
+    var children = el.childNodes || [];
+    for (var i = 0; i < children.length; i++) walk(children[i]);
+    return normalizeLongText(parts.join(""));
+  }
+
+  function readInlineFieldValue(fieldEl) {
+    if (isFormValueElement(fieldEl)) {
+      return String(fieldEl.value == null ? "" : fieldEl.value);
+    }
+    var kind = attr(fieldEl, "data-assembly-value");
+    if (kind === "html") {
+      return String(fieldEl.innerHTML == null ? "" : fieldEl.innerHTML).trim();
+    }
+    if (kind === "longtext") {
+      return longTextFromElement(fieldEl);
+    }
+    return String(fieldEl.textContent == null ? "" : fieldEl.textContent).trim();
+  }
+
+  function postInlineCommit(fieldName, value, kind, contentId) {
+    var payload = { fieldName: fieldName, value: value };
+    if (kind != null) payload.kind = kind;
+    if (contentId) payload.contentId = contentId;
+    post("canvas/inline-commit", payload);
+  }
+
+  function commitInline(event, checkFocusBaseline) {
+    var resolved = resolveInlineField(event ? event.target : null);
+    if (!resolved) return;
+    var key = inlineFieldKey(resolved);
+    var value = readInlineFieldValue(resolved.el);
+    if (
+      checkFocusBaseline &&
+      inlineFocusValues[key] !== undefined &&
+      inlineFocusValues[key] === value
+    ) {
+      return;
+    }
+    // Already ack-saved by the host, or the same value is in flight.
+    // A rejected value records neither, so it can be retried after the
+    // host restores the field (dedupe only ever applies after the ack).
+    if (lastInlineKeys[key] === value) return;
+    if (pendingInlineKeys[key] === value) return;
+    pendingInlineKeys[key] = value;
+    inlineFocusValues[key] = value;
+    postInlineCommit(
+      resolved.fieldName,
+      value,
+      inlineKindFor(resolved.el),
+      resolved.contentId || ""
+    );
+  }
+
+  function onFieldFocusIn(event) {
+    var resolved = resolveInlineField(event ? event.target : null);
+    if (!resolved) return;
+    // Recapture on every focus: a first-ever baseline would suppress a
+    // later A->B->A edit back to the original value.
+    inlineFocusValues[inlineFieldKey(resolved)] = readInlineFieldValue(resolved.el);
+  }
+
+  function onFieldChange(event) {
+    commitInline(event, false);
+  }
+
+  function onFieldFocusOut(event) {
+    commitInline(event, true);
+  }
+
+  function readDragData(event, mime) {
+    try {
+      var dt = event ? event.dataTransfer : null;
+      if (!dt || typeof dt.getData !== "function") return "";
+      return dt.getData(mime) || "";
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function dragMimeTypes(event) {
+    try {
+      var dt = event ? event.dataTransfer : null;
+      if (!dt || !dt.types) return [];
+      var out = [];
+      for (var i = 0; i < dt.types.length; i++) out.push(String(dt.types[i]));
+      return out;
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function parseDragJson(event, mime) {
+    var raw = readDragData(event, mime);
+    if (!raw) return null;
+    try {
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return null;
+      return parsed;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function nonNegativeInt(value) {
+    return (
+      typeof value === "number" &&
+      isFinite(value) &&
+      Math.floor(value) === value &&
+      value >= 0
+    );
+  }
+
+  function nonEmptyString(value) {
+    return typeof value === "string" && value.trim() !== "";
+  }
+
+  function resolveDragItem(event) {
+    var types = dragMimeTypes(event);
+    // Page-region widget reorder payload from the Assembly host panel
+    // ({@code PAGE_REGION_WIDGET_DRAG_MIME}: {regionName, widgetIndex}).
+    if (types.indexOf("application/x-perc-page-region-widget") >= 0) {
+      var pageWidget = parseDragJson(event, "application/x-perc-page-region-widget");
+      if (
+        pageWidget &&
+        nonEmptyString(pageWidget.regionName) &&
+        nonNegativeInt(pageWidget.widgetIndex)
+      ) {
+        return {
+          kind: "widget-move",
+          sourceRegionId: String(pageWidget.regionName).trim(),
+          sourceWidgetIndex: pageWidget.widgetIndex
+        };
+      }
+      return null;
+    }
+    // Widget-move payload from the design layout canvas
+    // ({@code WIDGET_MOVE_DRAG_MIME}: {kind:"widget-move", regionId, widgetIndex}).
+    if (types.indexOf("application/x-perc-layout-widget-move") >= 0) {
+      var layoutMove = parseDragJson(event, "application/x-perc-layout-widget-move");
+      if (
+        layoutMove &&
+        layoutMove.kind === "widget-move" &&
+        nonEmptyString(layoutMove.regionId) &&
+        nonNegativeInt(layoutMove.widgetIndex)
+      ) {
+        return {
+          kind: "widget-move",
+          sourceRegionId: String(layoutMove.regionId).trim(),
+          sourceWidgetIndex: layoutMove.widgetIndex
+        };
+      }
+      return null;
+    }
+    // New-widget payload from the design widget palette
+    // ({@code WIDGET_DRAG_MIME}: {kind:"widget", definitionId}).
+    if (types.indexOf("application/x-perc-layout-widget") >= 0) {
+      var layoutWidget = parseDragJson(event, "application/x-perc-layout-widget");
+      if (
+        layoutWidget &&
+        layoutWidget.kind === "widget" &&
+        nonEmptyString(layoutWidget.definitionId)
+      ) {
+        var widgetItem = {
+          kind: "widget",
+          definitionId: String(layoutWidget.definitionId).trim()
+        };
+        if (nonEmptyString(layoutWidget.name)) {
+          widgetItem.name = String(layoutWidget.name).trim();
+        }
+        return widgetItem;
+      }
+      return null;
+    }
+    if (types.indexOf("application/x-perc-shared-asset") >= 0) {
+      var asset = parseDragJson(event, "application/x-perc-shared-asset");
+      if (!asset) return null;
+      var assetPath = String(asset.assetPath || "").trim();
+      if (!assetPath) return null;
+      var assetName = String(asset.name || "").trim();
+      var item = { kind: "asset", path: assetPath.replace(/\\\\/g, "/").replace(/^\\/+/, "") };
+      if (assetName) item.name = assetName;
+      // Carry the authoritative shared-asset type/id from the payload;
+      // the host must not guess the type from the file extension when
+      // the producer already knows it.
+      if (nonEmptyString(asset.type)) item.type = String(asset.type).trim();
+      if (nonEmptyString(asset.assetId)) item.assetId = String(asset.assetId).trim();
+      return item;
+    }
+    return null;
+  }
+
+  function dropPositionFor(target, event) {
+    if (!target) return null;
+    if (target.kind === "widget") {
+      var widgetEl = event && event.target
+        ? closest(asElement(event.target), "[data-widget-id]")
+        : null;
+      if (
+        widgetEl &&
+        typeof widgetEl.getBoundingClientRect === "function" &&
+        event &&
+        typeof event.clientY === "number"
+      ) {
+        try {
+          var rect = widgetEl.getBoundingClientRect();
+          if (rect && rect.height > 0) {
+            return event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+          }
+        } catch (e) {
+          return "inside";
+        }
+      }
+      return "inside";
+    }
+    return "inside";
+  }
+
+  function postDropTarget(target, position) {
+    var payload = { target: target };
+    if (target != null && position != null) payload.position = position;
+    var key = targetKey(payload);
+    if (key === lastDropTargetKey) return;
+    lastDropTargetKey = key;
+    post("canvas/drop-target", payload);
+  }
+
+  function onDragOver(event) {
+    var target = resolveTarget(event ? event.target : null);
+    if (target == null) {
+      postDropTarget(null, null);
+      return;
+    }
+    if (event && typeof event.preventDefault === "function") event.preventDefault();
+    postDropTarget(target, dropPositionFor(target, event));
+  }
+
+  function onDragLeave(event) {
+    if (event && event.relatedTarget) return;
+    postDropTarget(null, null);
+  }
+
+  function onDrop(event) {
+    var target = resolveTarget(event ? event.target : null);
+    if (target == null) {
+      postDropTarget(null, null);
+      return;
+    }
+    var item = resolveDragItem(event);
+    if (item == null) {
+      postDropTarget(null, null);
+      return;
+    }
+    if (event && typeof event.preventDefault === "function") event.preventDefault();
+    postDropTarget(null, null);
+    post("canvas/drop", {
+      target: target,
+      position: dropPositionFor(target, event),
+      item: item
+    });
+  }
+
+  function removeInlineAck() {
+    var doc = window.document;
+    if (!doc || typeof doc.querySelector !== "function") return;
+    var existing = doc.querySelector("[data-perc-inline-ack]");
+    if (existing && existing.parentNode) {
+      try {
+        existing.parentNode.removeChild(existing);
+      } catch (e) {
+        return;
+      }
+    }
+  }
+
+  function showInlineAck(payload) {
+    var doc = window.document;
+    if (!doc || typeof doc.createElement !== "function") return;
+    removeInlineAck();
+    var node = doc.createElement("div");
+    node.setAttribute("data-perc-inline-ack", payload.status);
+    node.setAttribute("data-testid", "assembly-inline-ack");
+    node.setAttribute("role", payload.status === "rejected" ? "alert" : "status");
+    var color = payload.status === "saved" ? "#166534" : "#b91c1c";
+    node.setAttribute(
+      "style",
+      "position:fixed;right:12px;bottom:12px;z-index:2147483647;padding:6px 10px;" +
+        "border-radius:4px;font:12px/1.4 sans-serif;color:#fff;background:" +
+        color +
+        ";box-shadow:0 1px 4px rgba(0,0,0,0.3);"
+    );
+    node.textContent = payload.message || payload.fieldName + ": " + payload.status;
+    var mount = doc.body || doc.documentElement;
+    if (mount && typeof mount.appendChild === "function") {
+      try {
+        mount.appendChild(node);
+      } catch (e) {
+        return;
+      }
+    }
+  }
+
+  function settleInlineAck(payload) {
+    var ackKey = (payload.contentId || "") + "\\n" + payload.fieldName;
+    var pendingKey = ackKey;
+    if (pendingInlineKeys[pendingKey] === undefined) {
+      // The host resolves a missing commit content-id to the page owner,
+      // so an ack may carry the page id for a commit keyed with none.
+      var suffix = "\\n" + payload.fieldName;
+      for (var key in pendingInlineKeys) {
+        if (key.length >= suffix.length && key.slice(key.length - suffix.length) === suffix) {
+          pendingKey = key;
+          break;
+        }
+      }
+    }
+    var pendingValue = pendingInlineKeys[pendingKey];
+    if (pendingValue === undefined) return;
+    delete pendingInlineKeys[pendingKey];
+    if (payload.status === "saved") {
+      // Only an ack-saved value joins the dedupe set; a rejected value
+      // stays retryable (the host restores the field, the author edits
+      // and blurs again, and the same value must post once more).
+      lastInlineKeys[pendingKey] = pendingValue;
+      inlineFocusValues[pendingKey] = pendingValue;
+    } else {
+      delete inlineFocusValues[pendingKey];
+    }
+  }
+
+  function onHostMessage(event) {
+    if (!event) return;
+    if (event.origin !== config.targetOrigin) return;
+    if (event.source !== host) return;
+    var data = event.data;
+    if (!data || typeof data !== "object") return;
+    if (data.channel !== config.channel || data.version !== config.version) return;
+    if (data.direction !== "host->canvas") return;
+    if (data.type !== "host/inline-ack") return;
+    var payload = data.payload;
+    if (!payload || typeof payload !== "object") return;
+    if (typeof payload.fieldName !== "string" || !payload.fieldName) return;
+    if (payload.status !== "saved" && payload.status !== "rejected") return;
+    if (payload.message !== undefined && typeof payload.message !== "string") return;
+    if (payload.contentId !== undefined && typeof payload.contentId !== "string") return;
+    settleInlineAck(payload);
+    showInlineAck(payload);
+  }
+
   function post(type, payload) {
     var envelope = {
       channel: config.channel,
@@ -464,6 +901,14 @@ export function buildCanvasSenderBridgeScript(
   listen(doc, "click", onClick, true);
   listen(doc, "mouseover", onMouseOver, true);
   listen(doc, "mouseout", onMouseOut, true);
+  listen(doc, "change", onFieldChange, true);
+  listen(doc, "focusin", onFieldFocusIn, true);
+  listen(doc, "focusout", onFieldFocusOut, true);
+  listen(doc, "dragenter", onDragOver, true);
+  listen(doc, "dragover", onDragOver, true);
+  listen(doc, "dragleave", onDragLeave, true);
+  listen(doc, "drop", onDrop, true);
+  listen(window, "message", onHostMessage, false);
   if (doc.documentElement) {
     listen(doc.documentElement, "mouseleave", onMouseLeave, false);
   }
