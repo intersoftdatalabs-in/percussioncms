@@ -3480,8 +3480,19 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
           `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
           { headers },
         );
+        if (!response.ok) {
+          throw new Error(
+            `configcatalog fetch failed for ${sourceFile}: HTTP ${response.status}`,
+          );
+        }
         const body = JSON.parse(await response.text());
-        return Array.isArray(body) ? body : body.ConfigurationCatalogEntry || body.entries || [];
+        const entries = Array.isArray(body)
+          ? body
+          : body.ConfigurationCatalogEntry || body.entries;
+        if (!Array.isArray(entries)) {
+          throw new Error(`configcatalog response for ${sourceFile} is not an entry list`);
+        }
+        return entries;
       };
       const sources = [
         "tika-config.xml",

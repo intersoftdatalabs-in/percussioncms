@@ -2015,7 +2015,7 @@ final class ReadOnlyConfigDomains {
         firstExistingFile(systemConfigCandidates(SOURCE_STYLESHEET_CLEANUP_FILTER)),
         firstExistingFile(
             systemConfigSubdirCandidates(
-                List.of("I18n", "i18n"), SOURCE_SYS_CREATE_TRANSLATIONS)),
+                List.of("i18n", "I18n"), SOURCE_SYS_CREATE_TRANSLATIONS)),
         firstExistingFile(
             systemConfigSubdirCandidates(
                 List.of("ContentConnector"), SOURCE_CONTENT_CONNECTOR)));
@@ -2593,11 +2593,15 @@ final class ReadOnlyConfigDomains {
    * {@code createTranslations.}, category {@code Server}). The shipped file comments its keys
    * with {@code //} lines, which {@link Properties} does not treat as comments, so {@code //}
    * lines are dropped before loading; {@code #}/{@code !} comments keep standard semantics.
+   * Bytes decode as ISO-8859-1 — the same encoding {@code Properties.load(InputStream)} uses in
+   * the runtime consumer ({@code PSCreateTranslations}) — so catalog values match what
+   * translation creation actually reads.
    */
   private static void addCreateTranslationsProperties(Path path, Accumulator acc) {
     List<String> lines;
     try {
-      lines = Files.readAllLines(path, StandardCharsets.UTF_8);
+      String text = new String(Files.readAllBytes(path), StandardCharsets.ISO_8859_1);
+      lines = text.lines().toList();
     } catch (IOException | RuntimeException e) {
       log.debug(
           "Unable to read {} for read-only catalog discovery: {}",

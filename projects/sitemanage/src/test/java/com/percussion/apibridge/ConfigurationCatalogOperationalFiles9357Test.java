@@ -403,6 +403,30 @@ class ConfigurationCatalogOperationalFiles9357Test {
     }
   }
 
+  /**
+   * Codex P2 (#9357): the runtime consumer {@code PSCreateTranslations} loads this file via
+   * {@code Properties.load(InputStream)} (ISO-8859-1), so discovery must decode the same way —
+   * a Latin-1 relationship name must surface identically, not fail UTF-8 decoding or mojibake.
+   */
+  @Test
+  void createTranslationsDecodesIso8859_1LikeRuntimeConsumer() throws Exception {
+    byte[] prefix = "sys_relationshiptype=Caf".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+    byte[] suffix = "Type\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+    byte[] content = new byte[prefix.length + 1 + suffix.length];
+    System.arraycopy(prefix, 0, content, 0, prefix.length);
+    content[prefix.length] = (byte) 0xE9; // 'é' in ISO-8859-1
+    System.arraycopy(suffix, 0, content, prefix.length + 1, suffix.length);
+    Path path = tempDir.resolve(ReadOnlyConfigDomains.SOURCE_SYS_CREATE_TRANSLATIONS);
+    Files.write(path, content);
+    ReadOnlyConfigDomains.Discovery discovery =
+        ReadOnlyConfigDomains.discoverSystemConfig(
+            ReadOnlyConfigDomains.SystemConfigFiles.of(
+                null, null, null, null, null, null, null, null, null, null, null, path, null));
+    ConfigurationCatalogAdaptor adaptor = adaptor(true, discovery);
+    assertEquals(
+        "CaféType", entry(adaptor, "createTranslations.sys_relationshiptype").getCurrentValue());
+  }
+
   @Test
   void xxeAndMalformedOperationalXmlContributeNoEntriesAndMissingFilesDegrade() throws Exception {
     String xxeXml =
