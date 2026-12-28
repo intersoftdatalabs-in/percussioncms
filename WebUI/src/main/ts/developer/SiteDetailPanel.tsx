@@ -15,6 +15,7 @@ import {
   isValidSiteDefaultFileExtention,
   isValidSiteProtocol,
   updateSite,
+  type SiteWriteBody,
 } from "../api/developer/sitesApi";
 import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/designGaps";
 import type { NamedObjectRef, SiteDef } from "../api/developer/types";
@@ -430,6 +431,82 @@ export function SiteDetailPanel({
     onUpdated?.(renamed);
   }
 
+  /** Adopt the server-saved site as the new field + baseline state (#9407). */
+  function applySavedSite(saved: SiteDef): void {
+    const nextDesc = saved.description ?? description.trim();
+    const nextBaseUrl = saved.baseUrl ?? baseUrl.trim();
+    const nextWorkflow = saved.workflowName || workflowName;
+    const nextProtocol = saved.siteProtocol ?? siteProtocol.trim();
+    const nextDefaultDocument = saved.defaultDocument ?? defaultDocument.trim();
+    const nextDefaultFileExtention =
+      saved.defaultFileExtention ?? defaultFileExtention.trim();
+    const nextOverrideJQuery =
+      typeof saved.overrideSystemJQuery === "boolean"
+        ? saved.overrideSystemJQuery
+        : overrideSystemJQuery;
+    const nextOverrideJQueryUI =
+      typeof saved.overrideSystemJQueryUI === "boolean"
+        ? saved.overrideSystemJQueryUI
+        : overrideSystemJQueryUI;
+    const nextHeadContent = saved.siteAdditionalHeadContent ?? additionalHeadContent.trim();
+    const nextAfterBodyContent =
+      saved.siteAfterBodyOpenContent ?? afterBodyOpenContent.trim();
+    const nextBeforeBodyContent =
+      saved.siteBeforeBodyCloseContent ?? beforeBodyCloseContent.trim();
+    const nextTemplates = cloneNamedObjectRefs(saved.associatedTemplates);
+    setDescription(nextDesc);
+    setBaseUrl(nextBaseUrl);
+    setWorkflowName(nextWorkflow);
+    setSiteProtocol(nextProtocol);
+    setDefaultDocument(nextDefaultDocument);
+    setDefaultFileExtention(nextDefaultFileExtention);
+    setOverrideSystemJQuery(nextOverrideJQuery);
+    setOverrideSystemJQueryUI(nextOverrideJQueryUI);
+    setAdditionalHeadContent(nextHeadContent);
+    setAfterBodyOpenContent(nextAfterBodyContent);
+    setBeforeBodyCloseContent(nextBeforeBodyContent);
+    setTemplates(nextTemplates);
+    setTemplatesGap(saved.associatedTemplatesGap ?? null);
+    setBaselineDescription(nextDesc);
+    setBaselineBaseUrl(nextBaseUrl);
+    setBaselineWorkflowName(nextWorkflow);
+    setBaselineSiteProtocol(nextProtocol);
+    setBaselineDefaultDocument(nextDefaultDocument);
+    setBaselineDefaultFileExtention(nextDefaultFileExtention);
+    setBaselineOverrideSystemJQuery(nextOverrideJQuery);
+    setBaselineOverrideSystemJQueryUI(nextOverrideJQueryUI);
+    setBaselineAdditionalHeadContent(nextHeadContent);
+    setBaselineAfterBodyOpenContent(nextAfterBodyContent);
+    setBaselineBeforeBodyCloseContent(nextBeforeBodyContent);
+    setBaselineTemplates(cloneNamedObjectRefs(nextTemplates));
+    setNewTplName("");
+    setTplError(null);
+  }
+
+  /** Partial PUT body: untouched fields are omitted so the server preserves them (#9407). */
+  function buildSiteSaveBody(): SiteWriteBody {
+    const chosen = workflowName.trim();
+    return {
+      name: siteKey,
+      description: description.trim(),
+      baseUrl: baseUrl.trim(),
+      ...(chosen ? { workflowName: chosen } : {}),
+      ...(templatesDirty ? { associatedTemplates: toNamedObjectRefPayload(templates) } : {}),
+      ...(protocolDirty ? { siteProtocol: siteProtocol.trim().toLowerCase() } : {}),
+      ...(defaultDocDirty ? { defaultDocument: defaultDocument.trim() } : {}),
+      ...(defaultExtDirty ? { defaultFileExtention: defaultFileExtention.trim() } : {}),
+      ...(jqueryDirty ? { overrideSystemJQuery } : {}),
+      ...(jqueryUIDirty ? { overrideSystemJQueryUI } : {}),
+      ...(headContentDirty
+        ? { siteAdditionalHeadContent: additionalHeadContent.trim() }
+        : {}),
+      ...(afterBodyDirty ? { siteAfterBodyOpenContent: afterBodyOpenContent.trim() } : {}),
+      ...(beforeBodyDirty
+        ? { siteBeforeBodyCloseContent: beforeBodyCloseContent.trim() }
+        : {}),
+    };
+  }
+
   async function handleSave(): Promise<void> {
     if (!siteKey || !heldLock || !dirty || inflight.current) return;
     if (settingsInvalid) {
@@ -447,74 +524,8 @@ export function SiteDetailPanel({
     setSaveError(null);
     setSaveNotice(null);
     try {
-      const chosen = workflowName.trim();
-      const saved = await updateSite(siteKey, {
-        name: siteKey,
-        description: description.trim(),
-        baseUrl: baseUrl.trim(),
-        ...(chosen ? { workflowName: chosen } : {}),
-        ...(templatesDirty ? { associatedTemplates: toNamedObjectRefPayload(templates) } : {}),
-        ...(protocolDirty ? { siteProtocol: siteProtocol.trim().toLowerCase() } : {}),
-        ...(defaultDocDirty ? { defaultDocument: defaultDocument.trim() } : {}),
-        ...(defaultExtDirty ? { defaultFileExtention: defaultFileExtention.trim() } : {}),
-        ...(jqueryDirty ? { overrideSystemJQuery } : {}),
-        ...(jqueryUIDirty ? { overrideSystemJQueryUI } : {}),
-        ...(headContentDirty
-          ? { siteAdditionalHeadContent: additionalHeadContent.trim() }
-          : {}),
-        ...(afterBodyDirty ? { siteAfterBodyOpenContent: afterBodyOpenContent.trim() } : {}),
-        ...(beforeBodyDirty
-          ? { siteBeforeBodyCloseContent: beforeBodyCloseContent.trim() }
-          : {}),
-      });
-      const nextDesc = saved.description ?? description.trim();
-      const nextBaseUrl = saved.baseUrl ?? baseUrl.trim();
-      const nextWorkflow = saved.workflowName || workflowName;
-      const nextProtocol = saved.siteProtocol ?? siteProtocol.trim();
-      const nextDefaultDocument = saved.defaultDocument ?? defaultDocument.trim();
-      const nextDefaultFileExtention =
-        saved.defaultFileExtention ?? defaultFileExtention.trim();
-      const nextOverrideJQuery =
-        typeof saved.overrideSystemJQuery === "boolean"
-          ? saved.overrideSystemJQuery
-          : overrideSystemJQuery;
-      const nextOverrideJQueryUI =
-        typeof saved.overrideSystemJQueryUI === "boolean"
-          ? saved.overrideSystemJQueryUI
-          : overrideSystemJQueryUI;
-      const nextHeadContent = saved.siteAdditionalHeadContent ?? additionalHeadContent.trim();
-      const nextAfterBodyContent =
-        saved.siteAfterBodyOpenContent ?? afterBodyOpenContent.trim();
-      const nextBeforeBodyContent =
-        saved.siteBeforeBodyCloseContent ?? beforeBodyCloseContent.trim();
-      const nextTemplates = cloneNamedObjectRefs(saved.associatedTemplates);
-      setDescription(nextDesc);
-      setBaseUrl(nextBaseUrl);
-      setWorkflowName(nextWorkflow);
-      setSiteProtocol(nextProtocol);
-      setDefaultDocument(nextDefaultDocument);
-      setDefaultFileExtention(nextDefaultFileExtention);
-      setOverrideSystemJQuery(nextOverrideJQuery);
-      setOverrideSystemJQueryUI(nextOverrideJQueryUI);
-      setAdditionalHeadContent(nextHeadContent);
-      setAfterBodyOpenContent(nextAfterBodyContent);
-      setBeforeBodyCloseContent(nextBeforeBodyContent);
-      setTemplates(nextTemplates);
-      setTemplatesGap(saved.associatedTemplatesGap ?? null);
-      setBaselineDescription(nextDesc);
-      setBaselineBaseUrl(nextBaseUrl);
-      setBaselineWorkflowName(nextWorkflow);
-      setBaselineSiteProtocol(nextProtocol);
-      setBaselineDefaultDocument(nextDefaultDocument);
-      setBaselineDefaultFileExtention(nextDefaultFileExtention);
-      setBaselineOverrideSystemJQuery(nextOverrideJQuery);
-      setBaselineOverrideSystemJQueryUI(nextOverrideJQueryUI);
-      setBaselineAdditionalHeadContent(nextHeadContent);
-      setBaselineAfterBodyOpenContent(nextAfterBodyContent);
-      setBaselineBeforeBodyCloseContent(nextBeforeBodyContent);
-      setBaselineTemplates(cloneNamedObjectRefs(nextTemplates));
-      setNewTplName("");
-      setTplError(null);
+      const saved = await updateSite(siteKey, buildSiteSaveBody());
+      applySavedSite(saved);
       const savedAt = new Date().toISOString();
       setHeldLock(false);
       setLockConflict(null);
