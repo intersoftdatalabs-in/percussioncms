@@ -2783,6 +2783,8 @@ test.describe("assembly host author layout/style overrides (non-admin)", () => {
         holdDetach,
         releaseDetach,
       } = await installAssemblyRoutes(page);
+      await loginAsAdmin(page);
+      await page.evaluate(() => localStorage.clear());
       holdDetach();
       await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
       await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
