@@ -30,6 +30,10 @@ import type {
  * Writable identity fields for POST/PUT /services/searches. Name is the catalog
  * key (not renamed on PUT). When {@code fields} is present it replaces criteria.
  * Custom URL searches send {@code url} and {@code customSearch}.
+ * {@code parentCategory} (1–4) sets the Content Explorer placement;
+ * {@code maximumResultSize} (-1 unlimited or positive) bounds results;
+ * {@code caseSensitive}, {@code userCustomizable}, and {@code useExternalSearch}
+ * are optional booleans — omit any of them to leave the stored value unchanged.
  */
 export type SearchWriteBody = Pick<
   SearchDef,
@@ -37,6 +41,12 @@ export type SearchWriteBody = Pick<
 > & {
   /** Omit to leave stored criteria unchanged. Empty array clears criteria. */
   fields?: SearchDef["fields"];
+  /** Content Explorer placement (1–4); 0 / omitted keeps the stored category. */
+  parentCategory?: SearchDef["parentCategory"];
+  /** -1 unlimited or a positive bound; 0 / omitted keeps the stored maximum. */
+  maximumResultSize?: SearchDef["maximumResultSize"];
+  caseSensitive?: SearchDef["caseSensitive"];
+  userCustomizable?: SearchDef["userCustomizable"];
   /** FTS / folder-scope options; omit to leave stored values unchanged. */
   searchEngineType?: SearchDef["searchEngineType"];
   useExternalSearch?: SearchDef["useExternalSearch"];
@@ -262,6 +272,86 @@ export function canonicalSearchType(type: string | undefined | null): string {
     return "Search";
   }
   return t;
+}
+
+/**
+ * Content Explorer placement values ({@code PSSearch.ParentCategory}, UI-06 /
+ * workbench-functional-inventory §8.6): 1 My Content, 2 Community Content,
+ * 3 All Content, 4 Other Content.
+ */
+export const SEARCH_PARENT_CATEGORY_VALUES = [1, 2, 3, 4] as const;
+
+export type SearchParentCategoryValue = (typeof SEARCH_PARENT_CATEGORY_VALUES)[number];
+
+/** Legacy default placement when a search has no explicit parent category. */
+export const SEARCH_PARENT_CATEGORY_DEFAULT: SearchParentCategoryValue = 1;
+
+/**
+ * Coerce a wire/select {@code parentCategory} (number or numeric string) to 1–4.
+ * Returns {@code null} when absent or invalid so callers keep the default.
+ */
+export function parseSearchParentCategory(raw: unknown): SearchParentCategoryValue | null {
+  if (typeof raw === "number" && Number.isInteger(raw)) {
+    return raw === 1 || raw === 2 || raw === 3 || raw === 4 ? raw : null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (/^[1-4]$/.test(trimmed)) {
+      return Number(trimmed) as SearchParentCategoryValue;
+    }
+  }
+  return null;
+}
+
+/** True when {@code raw} is a valid Content Explorer parent category (1–4). */
+export function isValidSearchParentCategory(raw: unknown): raw is SearchParentCategoryValue {
+  return parseSearchParentCategory(raw) != null;
+}
+
+/** {@code PSSearch.UNLIMITED_MAX}: -1 means unlimited results. */
+export const SEARCH_UNLIMITED_MAX_RESULTS = -1;
+
+/** {@code PSSearch.DEFAULT_MAX}: product default when the design max is unset. */
+export const SEARCH_DEFAULT_MAX_RESULTS = 100;
+
+/** Java {@code int} upper bound for the wire {@code maximumResultSize}. */
+export const SEARCH_MAX_RESULTS_LIMIT = 2_147_483_647;
+
+/**
+ * Normalize a wire/input maximumResultSize to trimmed text ("" when absent).
+ * A stored {@code 0} is the wire "omitted/unset" sentinel (the domain also treats
+ * {@code <= 0} as unset at execute time), so it maps to "" and never blocks an
+ * unrelated save with a client-side validation error.
+ */
+export function normalizeSearchMaxResults(raw: unknown): string {
+  if (raw == null) return "";
+  const text = String(raw).trim();
+  return text === "0" ? "" : text;
+}
+
+/**
+ * True when the text is blank (omitted) or a legacy-valid maximum result size:
+ * {@code -1} (unlimited) or a positive whole number that fits the server's Java
+ * {@code int}. Zero, -2, out-of-range values, and non-numeric text are rejected
+ * client-side before save.
+ */
+export function isValidSearchMaxResultsText(raw: string | undefined | null): boolean {
+  const text = raw == null ? "" : String(raw).trim();
+  if (!text) return true;
+  if (!/^-?\d+$/.test(text)) return false;
+  const value = Number(text);
+  if (!Number.isSafeInteger(value) || value > SEARCH_MAX_RESULTS_LIMIT) return false;
+  return value === SEARCH_UNLIMITED_MAX_RESULTS || value >= 1;
+}
+
+/**
+ * Parse a validated maximumResultSize text to the wire number. Blank returns
+ * {@code undefined} so the field is omitted (preserve stored value).
+ */
+export function parseSearchMaxResultsText(raw: string | undefined | null): number | undefined {
+  const text = normalizeSearchMaxResults(raw);
+  if (!text) return undefined;
+  return Number(text);
 }
 
 /** Trim a custom search URL. Empty / null becomes "". */

@@ -44,7 +44,9 @@
  * A yes-no field ({@code sys_SingleCheckBox} / {@code dataType} boolean) saves
  * {@code yes} or {@code no} through the same item field PUT. Cancel, a
  * read-only yes-no, and HTTP 400/403/409 do not claim success. A later slice
- * refuses a yes-no NUL.
+ * refuses a yes-no NUL. Item-level publishing controls (Stage, Remove from
+ * staging, Take down, and Publishing history) mirror the Content Editor
+ * host's permission gates, confirms, notices, and epoch guards (#9367).
  */
 
 import React, {
@@ -107,8 +109,14 @@ import {
   parseTemplateIdFromAction,
 } from "../contentExplorer/actionDispatch";
 import { ExplorerConfirmDialog } from "../contentExplorer/ExplorerConfirmDialog";
+import {
+  loadLinkedPagesForTakedown,
+  type LinkedPageForTakedown,
+} from "../contentExplorer/itemPublish";
 import { EXPLORER_MSG } from "../contentExplorer/messages";
+import { PublishingHistoryDialog } from "../contentExplorer/PublishingHistoryDialog";
 import { ScheduleDatesDialog } from "../contentExplorer/ScheduleDatesDialog";
+import { useExplorerConfirmDialog } from "../contentExplorer/useExplorerConfirmDialog";
 import {
   fetchFieldChoiceCatalog,
   type ChoiceOption,
@@ -190,10 +198,20 @@ import {
 } from "../editor/editorPageMetadata";
 import {
   canPublishFromEditor,
+  canRemoveFromStagingFromEditor,
+  canStageFromEditor,
+  canTakedownFromEditor,
+  canViewPublishHistoryFromEditor,
   editorPublishNowFailureMessage,
+  formatEditorTakedownConfirm,
   publishEditorItem,
+  removeEditorItemFromStaging,
   resolveEditorPublishKind,
+  runEditorStage,
+  stageEditorItem,
+  takedownEditorItem,
   type EditorPublishKind,
+  type EditorStageOutcome,
 } from "../editor/editorPublish";
 import {
   clearedEditorScheduleDates,
@@ -554,6 +572,22 @@ export interface AssemblyHostProps {
     itemId: string,
     kind: EditorPublishKind,
   ) => Promise<boolean>;
+  /**
+   * Stage / Remove from staging / Take down seams (#9367, mirrors
+   * EditorHost #4915/#4916/#4862): the same sitemanage staging and
+   * takedown contracts, confirm dialogs, and linked-page read.
+   */
+  stageItem?: typeof stageEditorItem;
+  confirmStage?: (body: string) => boolean | Promise<boolean>;
+  removeFromStaging?: typeof removeEditorItemFromStaging;
+  confirmRemoveFromStaging?: (body: string) => boolean | Promise<boolean>;
+  takedownItem?: (
+    itemId: string,
+    kind: EditorPublishKind,
+    linked: LinkedPageForTakedown[],
+  ) => Promise<boolean>;
+  loadTakedownLinked?: typeof loadLinkedPagesForTakedown;
+  confirmTakedown?: (body: string) => boolean | Promise<boolean>;
 }
 
 /** Loaded override payload plus template theme context for Layout/Style modes. */
@@ -1060,6 +1094,13 @@ export function AssemblyHost({
   approveIncremental = approveEditorItemToIncrementalQueue,
   unapproveIncremental = unapproveEditorItemOnIncrementalQueue,
   removeIncremental = removeEditorItemFromIncrementalQueue,
+  stageItem = stageEditorItem,
+  confirmStage,
+  removeFromStaging = removeEditorItemFromStaging,
+  confirmRemoveFromStaging,
+  takedownItem = takedownEditorItem,
+  loadTakedownLinked = loadLinkedPagesForTakedown,
+  confirmTakedown,
 }: AssemblyHostProps = {}): React.ReactElement {
   const [params] = useSearchParams();
   const contentId = parsePositiveInt(params.get("contentId"));
@@ -1359,6 +1400,49 @@ export function AssemblyHost({
     null,
   );
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
+  /**
+   * In-app confirm for Stage / Remove from staging / Take down (#9367,
+   * mirrors EditorHost #8769): Cancel / Escape resolves false and nothing
+   * runs, so a displaced or unmounted request can never stage or take down.
+   */
+  const publishConfirmDialogs = useExplorerConfirmDialog("assembly-confirm");
+  /**
+   * Stage / Remove from staging / Take down / Publishing history (#9367,
+   * mirrors EditorHost #4915/#4916/#4862/#4863): the same item-level
+   * publish actions the Content Editor offers. Completion regions stay
+   * mounted so assistive tech announces the change; failures stay on the
+   * host and never claim success; drafts are never reloaded or cleared.
+   */
+  const [stageBusy, setStageBusy] = useState(false);
+  const [stageDone, setStageDone] = useState(false);
+  const [stageErrorKey, setStageErrorKey] = useState<string | null>(null);
+  const [stageErrorDetail, setStageErrorDetail] = useState("");
+  const [unstageBusy, setUnstageBusy] = useState(false);
+  const [unstageDone, setUnstageDone] = useState(false);
+  const [unstageErrorKey, setUnstageErrorKey] = useState<string | null>(null);
+  const [unstageErrorDetail, setUnstageErrorDetail] = useState("");
+  const [takedownBusy, setTakedownBusy] = useState(false);
+  const [takedownDone, setTakedownDone] = useState(false);
+  const [takedownErrorKey, setTakedownErrorKey] = useState<string | null>(null);
+  const [takedownErrorDetail, setTakedownErrorDetail] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  /**
+   * Cross-action guard (#9367 Codex P2): Stage, Remove from staging, Take
+   * down, and Publish Now all target the same item and conflict, so one
+   * in-flight item-level publish action disables the others (including
+   * while a confirm or the linked-page lookup is pending). The ref closes
+   * the same-tick window before the disabled state renders.
+   */
+  const [publishActionPending, setPublishActionPending] = useState(false);
+  const publishActionLockRef = useRef(false);
+  /**
+   * Per-action request epochs (#9367, same guard as #9321): a late
+   * completion from a previous item/request can never clear a newer busy
+   * flag or report success for the wrong item.
+   */
+  const stageGenRef = useRef(0);
+  const unstageGenRef = useRef(0);
+  const takedownGenRef = useRef(0);
   /**
    * Quick Approve/Reject bar + incremental-queue dialogs (#9321, mirrors
    * EditorHost #6483/#5124/#5161/#5162): the session strip carries the same
@@ -1743,6 +1827,28 @@ export function AssemblyHost({
     setApproveRejectBusy(false);
     setApproveRejectError(null);
     setApproveRejectDone(null);
+    // Stage/unstage/takedown state and the publishing-history dialog reset
+    // per item (#9367) with the same epoch guard, so a late completion can
+    // never report success for the previous item or leave a dialog open on
+    // the next one.
+    stageGenRef.current += 1;
+    unstageGenRef.current += 1;
+    takedownGenRef.current += 1;
+    publishActionLockRef.current = false;
+    setPublishActionPending(false);
+    setStageBusy(false);
+    setStageDone(false);
+    setStageErrorKey(null);
+    setStageErrorDetail("");
+    setUnstageBusy(false);
+    setUnstageDone(false);
+    setUnstageErrorKey(null);
+    setUnstageErrorDetail("");
+    setTakedownBusy(false);
+    setTakedownDone(false);
+    setTakedownErrorKey(null);
+    setTakedownErrorDetail("");
+    setHistoryOpen(false);
     if (contentId == null) {
       setFieldPayload(null);
       setSchemaFields([]);
@@ -2151,6 +2257,30 @@ export function AssemblyHost({
     contentId != null &&
     fieldPayload != null &&
     canPublishFromEditor("edit", publishKind);
+  /**
+   * Stage / Remove from staging / Take down / Publishing history gates
+   * (#9367, mirrors EditorHost #4915/#4916/#4862/#4863): edit-session
+   * actions only (Preview only maps to the host's read-only view mode), and
+   * Publishing history stays readable in both modes for an already-open
+   * page or asset.
+   */
+  const publishActionMode: "edit" | "view" = previewOnly ? "view" : "edit";
+  const showStage =
+    contentId != null &&
+    fieldPayload != null &&
+    canStageFromEditor(publishActionMode, publishKind);
+  const showRemoveFromStaging =
+    contentId != null &&
+    fieldPayload != null &&
+    canRemoveFromStagingFromEditor(publishActionMode, publishKind);
+  const showTakedown =
+    contentId != null &&
+    fieldPayload != null &&
+    canTakedownFromEditor(publishActionMode, publishKind);
+  const showPublishingHistory =
+    contentId != null &&
+    fieldPayload != null &&
+    canViewPublishHistoryFromEditor(publishActionMode, publishKind);
   /**
    * Scheduled transitions eligibility mirrors the Content Editor host
    * (#9196): the panel is viewable for any open item, while Set/Clear share
@@ -3988,7 +4118,7 @@ export function AssemblyHost({
   }
 
   function handleOpenPublishNow(): void {
-    if (!showPublishNow || publishBusy) {
+    if (!showPublishNow || publishBusy || publishActionPending) {
       return;
     }
     setPublishServerError(null);
@@ -4018,6 +4148,271 @@ export function AssemblyHost({
       );
     } finally {
       setPublishBusy(false);
+    }
+  }
+
+  /** Map a {@link runEditorStage} outcome onto stage state (#9367, mirrors EditorHost #8850). */
+  function applyEditorStageOutcome(outcome: EditorStageOutcome): void {
+    switch (outcome.status) {
+      case "unavailable":
+        setStageDone(false);
+        setStageErrorDetail("");
+        setStageErrorKey(EDITOR_MSG.STAGE_UNAVAILABLE);
+        break;
+      case "not-staged":
+        setStageErrorKey(EDITOR_MSG.STAGE_UNAVAILABLE);
+        break;
+      case "staged":
+        setStageDone(true);
+        break;
+      case "failed":
+        setStageErrorDetail(outcome.detail);
+        setStageErrorKey(EDITOR_MSG.STAGE_FAILED);
+        break;
+      case "cancelled":
+        break;
+    }
+  }
+
+  /**
+   * Stage the open page or asset (#9367, mirrors EditorHost #4915): confirm,
+   * then call the sitemanage staging GET through {@link runEditorStage}. A
+   * stale item/epoch after the confirm resolves cancels instead of writing,
+   * and unsaved drafts are never reloaded or cleared.
+   */
+  async function handleStage(): Promise<void> {
+    if (
+      contentId == null ||
+      postScheduleRefreshBusy ||
+      publishActionPending ||
+      publishActionLockRef.current ||
+      publishBusy
+    ) {
+      return;
+    }
+    const itemId = String(contentId);
+    const kind = resolveEditorPublishKind(fieldPayload?.contentType, {
+      id: itemId,
+    });
+    const gen = ++stageGenRef.current;
+    const isCurrent = (): boolean =>
+      gen === stageGenRef.current && activeContentIdRef.current === itemId;
+    const confirmFn = confirmStage ?? publishConfirmDialogs.confirm;
+    publishActionLockRef.current = true;
+    setPublishActionPending(true);
+    try {
+      const outcome = await runEditorStage({
+        eligible: canStageFromEditor(publishActionMode, kind),
+        confirm: async () => {
+          const ok = await confirmFn(message(EDITOR_MSG.CONFIRM_STAGE));
+          // Recheck the live read-only state after the confirm await (Codex
+          // P2): switching to Preview only while the dialog is pending must
+          // not stage the item.
+          return (
+            ok &&
+            isCurrent() &&
+            canStageFromEditor(
+              previewOnlyRef.current ? "view" : "edit",
+              kind,
+            )
+          );
+        },
+        stage: () => stageItem(itemId, kind),
+        onStart: () => {
+          if (!isCurrent()) {
+            return;
+          }
+          setStageBusy(true);
+          setStageDone(false);
+          setStageErrorKey(null);
+          setStageErrorDetail("");
+        },
+        onSettled: () => {
+          if (isCurrent()) {
+            setStageBusy(false);
+          }
+        },
+      });
+      if (!isCurrent()) {
+        return;
+      }
+      applyEditorStageOutcome(outcome);
+    } finally {
+      if (isCurrent()) {
+        publishActionLockRef.current = false;
+        setPublishActionPending(false);
+      }
+    }
+  }
+
+  /**
+   * Remove the open page or asset from staging (#9367, mirrors EditorHost
+   * #4916): confirm, then call the sitemanage staging-takedown GET. A
+   * failure stays on the host and never claims success.
+   */
+  async function handleRemoveFromStaging(): Promise<void> {
+    if (
+      contentId == null ||
+      postScheduleRefreshBusy ||
+      publishActionPending ||
+      publishActionLockRef.current ||
+      publishBusy
+    ) {
+      return;
+    }
+    const itemId = String(contentId);
+    const kind = resolveEditorPublishKind(fieldPayload?.contentType, {
+      id: itemId,
+    });
+    const gen = ++unstageGenRef.current;
+    const isCurrent = (): boolean =>
+      gen === unstageGenRef.current && activeContentIdRef.current === itemId;
+    publishActionLockRef.current = true;
+    setPublishActionPending(true);
+    try {
+      if (!canRemoveFromStagingFromEditor(publishActionMode, kind)) {
+        if (isCurrent()) {
+          setUnstageDone(false);
+          setUnstageErrorDetail("");
+          setUnstageErrorKey(EDITOR_MSG.REMOVE_FROM_STAGING_UNAVAILABLE);
+        }
+        return;
+      }
+      const confirmFn =
+        confirmRemoveFromStaging ?? publishConfirmDialogs.confirm;
+      const confirmed = await confirmFn(
+        message(EDITOR_MSG.CONFIRM_REMOVE_FROM_STAGING),
+      );
+      // Recheck mode + item after the confirm await (Codex P2).
+      if (
+        !confirmed ||
+        !isCurrent() ||
+        !canRemoveFromStagingFromEditor(
+          previewOnlyRef.current ? "view" : "edit",
+          kind,
+        )
+      ) {
+        return;
+      }
+      setUnstageBusy(true);
+      setUnstageDone(false);
+      setUnstageErrorKey(null);
+      setUnstageErrorDetail("");
+      try {
+        const removed = await removeFromStaging(itemId, kind);
+        if (!isCurrent()) {
+          return;
+        }
+        if (!removed) {
+          setUnstageErrorKey(EDITOR_MSG.REMOVE_FROM_STAGING_UNAVAILABLE);
+          return;
+        }
+        setUnstageDone(true);
+      } catch (err) {
+        if (!isCurrent()) {
+          return;
+        }
+        setUnstageErrorDetail(
+          formatApiError(err, message(EDITOR_MSG.REMOVE_FROM_STAGING_FAILED)),
+        );
+        setUnstageErrorKey(EDITOR_MSG.REMOVE_FROM_STAGING_FAILED);
+      } finally {
+        if (isCurrent()) {
+          setUnstageBusy(false);
+        }
+      }
+    } finally {
+      if (isCurrent()) {
+        publishActionLockRef.current = false;
+        setPublishActionPending(false);
+      }
+    }
+  }
+
+  /**
+   * Take down (unpublish) the open page or asset (#9367, mirrors EditorHost
+   * #4862): list linked pages on the confirm, then call the sitemanage
+   * takedown GET (or PUT of the linked-page list when non-empty).
+   */
+  async function handleTakedown(): Promise<void> {
+    if (
+      contentId == null ||
+      postScheduleRefreshBusy ||
+      publishActionPending ||
+      publishActionLockRef.current ||
+      publishBusy
+    ) {
+      return;
+    }
+    const itemId = String(contentId);
+    const kind = resolveEditorPublishKind(fieldPayload?.contentType, {
+      id: itemId,
+    });
+    const gen = ++takedownGenRef.current;
+    const isCurrent = (): boolean =>
+      gen === takedownGenRef.current && activeContentIdRef.current === itemId;
+    publishActionLockRef.current = true;
+    setPublishActionPending(true);
+    try {
+      if (!canTakedownFromEditor(publishActionMode, kind)) {
+        if (isCurrent()) {
+          setTakedownDone(false);
+          setTakedownErrorDetail("");
+          setTakedownErrorKey(EDITOR_MSG.TAKEDOWN_UNAVAILABLE);
+        }
+        return;
+      }
+      const linked = await loadTakedownLinked(itemId);
+      // Recheck live item + read-only mode after the linked-page await
+      // (Codex P2): switching to Preview only must not open the confirm or
+      // take the item down.
+      if (
+        !isCurrent() ||
+        !canTakedownFromEditor(previewOnlyRef.current ? "view" : "edit", kind)
+      ) {
+        return;
+      }
+      const confirmFn = confirmTakedown ?? publishConfirmDialogs.confirm;
+      const confirmed = await confirmFn(formatEditorTakedownConfirm(linked));
+      if (
+        !confirmed ||
+        !isCurrent() ||
+        !canTakedownFromEditor(previewOnlyRef.current ? "view" : "edit", kind)
+      ) {
+        return;
+      }
+      setTakedownBusy(true);
+      setTakedownDone(false);
+      setTakedownErrorKey(null);
+      setTakedownErrorDetail("");
+      try {
+        const takenDown = await takedownItem(itemId, kind, linked);
+        if (!isCurrent()) {
+          return;
+        }
+        if (!takenDown) {
+          setTakedownErrorKey(EDITOR_MSG.TAKEDOWN_UNAVAILABLE);
+          return;
+        }
+        setTakedownDone(true);
+      } catch (err) {
+        if (!isCurrent()) {
+          return;
+        }
+        setTakedownErrorDetail(
+          formatApiError(err, message(EDITOR_MSG.TAKEDOWN_FAILED)),
+        );
+        setTakedownErrorKey(EDITOR_MSG.TAKEDOWN_FAILED);
+      } finally {
+        if (isCurrent()) {
+          setTakedownBusy(false);
+        }
+      }
+    } finally {
+      if (isCurrent()) {
+        publishActionLockRef.current = false;
+        setPublishActionPending(false);
+      }
     }
   }
 
@@ -5358,6 +5753,7 @@ export function AssemblyHost({
       data-item-class={itemClass}
       data-item-host={itemHost}
     >
+      {publishConfirmDialogs.element}
       <header className={styles.bar} data-testid="assembly-overlay">
         <span className={styles.title}>{message(ASSEMBLY_MSG.TITLE)}</span>
         <span className={styles.badge}>{message(ASSEMBLY_MSG.BADGE_PREVIEW)}</span>
@@ -5846,7 +6242,9 @@ export function AssemblyHost({
             type="button"
             className={styles.slotBtn}
             data-testid="assembly-publish-now"
-            disabled={publishBusy || publishOpen || savingFields}
+            disabled={
+              publishBusy || publishOpen || savingFields || publishActionPending
+            }
             onClick={handleOpenPublishNow}
           >
             {message(
@@ -5857,6 +6255,134 @@ export function AssemblyHost({
         {publishNotice ? (
           <span role="status" data-testid="assembly-publish-notice">
             {publishNotice}
+          </span>
+        ) : null}
+        {showStage ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-stage-item"
+            disabled={
+              stageBusy ||
+              publishActionPending ||
+              publishBusy ||
+              publishOpen ||
+              loading ||
+              fieldPayload == null ||
+              savingFields ||
+              savingPageOverrides ||
+              postScheduleRefreshBusy
+            }
+            onClick={() => void handleStage()}
+          >
+            {message(stageBusy ? EDITOR_MSG.STAGING : EDITOR_MSG.STAGE)}
+          </button>
+        ) : null}
+        {showRemoveFromStaging ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-unstage-item"
+            disabled={
+              unstageBusy ||
+              publishActionPending ||
+              publishBusy ||
+              publishOpen ||
+              loading ||
+              fieldPayload == null ||
+              savingFields ||
+              savingPageOverrides ||
+              postScheduleRefreshBusy
+            }
+            onClick={() => void handleRemoveFromStaging()}
+          >
+            {message(
+              unstageBusy
+                ? EDITOR_MSG.REMOVING_FROM_STAGING
+                : EDITOR_MSG.REMOVE_FROM_STAGING,
+            )}
+          </button>
+        ) : null}
+        {showTakedown ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-takedown"
+            disabled={
+              takedownBusy ||
+              publishActionPending ||
+              publishBusy ||
+              publishOpen ||
+              loading ||
+              fieldPayload == null ||
+              savingFields ||
+              savingPageOverrides ||
+              postScheduleRefreshBusy
+            }
+            onClick={() => void handleTakedown()}
+          >
+            {message(
+              takedownBusy ? EDITOR_MSG.TAKING_DOWN : EDITOR_MSG.TAKE_DOWN,
+            )}
+          </button>
+        ) : null}
+        {showPublishingHistory ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-publishing-history"
+            disabled={loading || fieldPayload == null}
+            onClick={() => setHistoryOpen(true)}
+          >
+            {message(EDITOR_MSG.PUBLISHING_HISTORY)}
+          </button>
+        ) : null}
+        {/*
+          Stage/takedown results (#9367, mirror of EditorHost #7169): each
+          status region stays mounted and only its text changes so assistive
+          tech announces the completion; failures stay in an alert region
+          and never claim success.
+        */}
+        <span
+          className={styles.meta}
+          role="status"
+          tabIndex={-1}
+          data-testid="assembly-stage-done"
+        >
+          {stageDone ? message(EDITOR_MSG.STAGE_DONE) : ""}
+        </span>
+        <span
+          className={styles.meta}
+          role="status"
+          tabIndex={-1}
+          data-testid="assembly-unstage-done"
+        >
+          {unstageDone ? message(EDITOR_MSG.REMOVE_FROM_STAGING_DONE) : ""}
+        </span>
+        <span
+          className={styles.meta}
+          role="status"
+          tabIndex={-1}
+          data-testid="assembly-takedown-done"
+        >
+          {takedownDone ? message(EDITOR_MSG.TAKEDOWN_DONE) : ""}
+        </span>
+        {stageErrorKey ? (
+          <span role="alert" data-testid="assembly-stage-error">
+            {message(stageErrorKey)}
+            {stageErrorDetail ? ` ${stageErrorDetail}` : ""}
+          </span>
+        ) : null}
+        {unstageErrorKey ? (
+          <span role="alert" data-testid="assembly-unstage-error">
+            {message(unstageErrorKey)}
+            {unstageErrorDetail ? ` ${unstageErrorDetail}` : ""}
+          </span>
+        ) : null}
+        {takedownErrorKey ? (
+          <span role="alert" data-testid="assembly-takedown-error">
+            {message(takedownErrorKey)}
+            {takedownErrorDetail ? ` ${takedownErrorDetail}` : ""}
           </span>
         ) : null}
         {showIncrementalApprove ? (
@@ -6909,6 +7435,12 @@ export function AssemblyHost({
           testIdPrefix="assembly-slot-confirm"
           onConfirm={() => finishSlotConfirm(true)}
           onCancel={() => finishSlotConfirm(false)}
+        />
+      ) : null}
+      {historyOpen && contentId != null ? (
+        <PublishingHistoryDialog
+          itemId={String(contentId)}
+          onClose={() => setHistoryOpen(false)}
         />
       ) : null}
       {publishOpen ? (

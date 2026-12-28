@@ -292,6 +292,50 @@ public class SsoIdpConfigsResource {
   }
 
   @POST
+  @Path("/{id}/discovery/refresh")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Auto-import or refresh OIDC endpoints from issuer discovery",
+      description =
+          "Admin. SSRF-safe fetch of the stored OIDC provider's issuer discovery document"
+              + " (<issuer>/.well-known/openid-configuration; https, or loopback http for mock"
+              + " IdPs; embedded credentials rejected; redirects never followed; bounded timeouts"
+              + " and response size; no credentials sent and no response body echoed). The"
+              + " discovered issuer must match the configured issuer, and every discovered"
+              + " endpoint must be an allowed URL on the issuer origin. Updates"
+              + " authorizationEndpoint, tokenEndpoint, jwksUri, userInfoEndpoint,"
+              + " endSessionEndpoint, and a supported tokenEndpointAuthMethod (an explicit"
+              + " basic/post override is preserved). Returns a field-level change summary and the"
+              + " updated configuration.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Discovery refresh outcome",
+            content =
+                @Content(
+                    schema = @Schema(implementation = SsoOidcDiscoveryRefreshResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid id, non-OIDC provider, or unsafe issuer"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(
+            responseCode = "502",
+            description = "Discovery fetch failed, issuer mismatch, or unsafe discovered endpoint"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SsoOidcDiscoveryRefreshResult refreshOidcDiscovery(@PathParam("id") String id) {
+    try {
+      SsoOidcDiscoveryRefreshResult result = requireAdaptor().refreshOidcDiscovery(id);
+      if (result == null) {
+        throw new WebApplicationException("Identity provider not found", 404);
+      }
+      return result;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
+  @POST
   @Path("/{id}/metadata/import")
   @Consumes({MediaType.APPLICATION_JSON})
   @Produces({MediaType.APPLICATION_JSON})

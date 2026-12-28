@@ -26,6 +26,8 @@ import com.percussion.rest.sso.SsoIdpCertificate;
 import com.percussion.rest.sso.SsoIdpConfigTestResult;
 import com.percussion.rest.sso.SsoJwksDiagnostics;
 import com.percussion.rest.sso.SsoLoginPolicy;
+import com.percussion.rest.sso.SsoOidcDiscoveryChange;
+import com.percussion.rest.sso.SsoOidcDiscoveryRefreshResult;
 import com.percussion.rest.sso.SsoRoleSyncMode;
 import com.percussion.rest.sso.SsoProviderType;
 import com.intsof.percussioncms.auditlog.codes.SsoAuditErrorCodes;
@@ -103,6 +105,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       "Admin role required to inspect SSO JWKS diagnostics";
   static final String ADMIN_REQUIRED_PREVIEW =
       "Admin role required to preview SSO claim mappings";
+  static final String ADMIN_REQUIRED_DISCOVERY =
+      "Admin role required to refresh OIDC discovery for SSO identity providers";
   static final String INVALID_ID = "Invalid identity provider id";
   static final String ID_MISMATCH = "Body id must match the path identity provider id";
   static final String PROVIDER_NOT_FOUND = "Identity provider not found";
@@ -565,6 +569,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   }
 
   private StoredIdp oidcCandidate(String key, SsoIdpConfig body, EffectiveSecrets secrets) {
+    String authMethod = cleanTokenEndpointAuthMethod(body.getTokenEndpointAuthMethod());
     return new StoredIdp(
         cleanDisplayName(body, key),
         body.getType(),
@@ -578,7 +583,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         secrets.encryptedClientSecret(),
         cleanUrl(body.getAuthorizationEndpoint(), "authorizationEndpoint"),
         cleanUrl(body.getTokenEndpoint(), "tokenEndpoint"),
-        cleanTokenEndpointAuthMethod(body.getTokenEndpointAuthMethod()),
+        authMethod,
+        resolveTokenEndpointAuthMethodExplicit(body.getTokenEndpointAuthMethodExplicit(), authMethod),
         cleanUrl(body.getJwksUri(), "jwksUri"),
         cleanUrl(body.getUserInfoEndpoint(), "userInfoEndpoint"),
         cleanUrl(body.getEndSessionEndpoint(), "endSessionEndpoint"),
@@ -633,6 +639,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         null,
         null,
         null,
+        false,
         null,
         null,
         null,
@@ -1151,6 +1158,43 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return out;
   }
 
+  /**
+   * Issuer identity comparison: scheme, host, and effective port are case-insensitive, but the
+   * path/query are case-sensitive (URL paths such as {@code /realms/Team} and {@code /realms/team}
+   * identify different issuers). Trailing slashes are ignored.
+   */
+  private static boolean issuersMatch(String first, String second) {
+    String left = stripTrailingSlash(first == null ? "" : first.trim());
+    String right = stripTrailingSlash(second == null ? "" : second.trim());
+    if (left.isEmpty() || right.isEmpty()) {
+      return false;
+    }
+    if (left.equals(right)) {
+      return true;
+    }
+    try {
+      URI a = new URI(left);
+      URI b = new URI(right);
+      if (a.getScheme() == null
+          || b.getScheme() == null
+          || a.getHost() == null
+          || b.getHost() == null) {
+        return false;
+      }
+      return a.getScheme().equalsIgnoreCase(b.getScheme())
+          && a.getHost().equalsIgnoreCase(b.getHost())
+          && effectivePort(a) == effectivePort(b)
+          && equalOrNull(a.getRawPath(), b.getRawPath())
+          && equalOrNull(a.getRawQuery(), b.getRawQuery());
+    } catch (URISyntaxException e) {
+      return false;
+    }
+  }
+
+  private static boolean equalOrNull(String a, String b) {
+    return a == null ? b == null : a.equals(b);
+  }
+
   private static boolean isSameOriginUrl(String candidate, String issuer) {
     try {
       URI a = new URI(candidate.trim());
@@ -1178,6 +1222,311 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
 
   private static String formatInstant(Instant instant) {
     return instant == null ? null : instant.toString();
+  }
+
+  // ------------------------------------------------ OIDC discovery auto-import (#9273)
+
+  /** Discovery-derived OIDC endpoints, already validated safe and issuer-origin restricted. */
+  private record OidcDiscoveryResolved(
+      String authorizationEndpoint,
+      String tokenEndpoint,
+      String jwksUri,
+      String userInfoEndpoint,
+      String endSessionEndpoint,
+      List<String> tokenEndpointAuthMethods) {}
+
+  /**
+   * Auto-import / refresh one stored OIDC provider's endpoints from its issuer's discovery
+   * document ({@code <issuer>/.well-known/openid-configuration}, #9273). The target is the stored
+   * provider's validated issuer only (never a caller-supplied URL) and the fetch goes through the
+   * shared SSRF-safe {@link SsoLiveIdpProbe} fetcher/allowlist. The discovered issuer must match
+   * the configured issuer and every discovered endpoint must be an allowed URL on the issuer
+   * origin; any failure leaves the stored provider unchanged. An administrator-explicit basic/post
+   * token-endpoint auth-method override is preserved; a method that is {@code auto} or was itself
+   * selected by an earlier discovery refresh is re-derived from the current discovery document
+   * (provenance flag, so an IdP that drops {@code client_secret_post} adapts to
+   * {@code client_secret_basic}).
+   */
+  @Override
+  public SsoOidcDiscoveryRefreshResult refreshOidcDiscovery(String id) {
+    requireAdmin(ADMIN_REQUIRED_DISCOVERY);
+    String key = normalizeId(id);
+    StoredIdp existing = readRegistry().get(key);
+    if (existing == null) {
+      return null;
+    }
+    if (existing.type() != SsoProviderType.OIDC) {
+      throw new IllegalArgumentException(
+          "OIDC discovery refresh is only available for OIDC providers");
+    }
+    String issuer = StringUtils.trimToNull(existing.issuer());
+    if (issuer == null || !isSafeServiceUrl(issuer)) {
+      throw new IllegalArgumentException(
+          "issuer must be an absolute https URL (http only for localhost); embedded"
+              + " credentials are rejected");
+    }
+    String normalizedIssuer = stripTrailingSlash(issuer);
+    String discoveryUrl = normalizedIssuer + "/.well-known/openid-configuration";
+    try {
+      SsoLiveIdpProbe.requireSafeProbeUrl(discoveryUrl);
+    } catch (IOException e) {
+      throw new IllegalArgumentException("OIDC discovery URL is not allowed");
+    }
+    OidcDiscoveryResolved discovered = fetchOidcDiscovery(discoveryUrl, normalizedIssuer);
+
+    synchronized (registryLock) {
+      Map<String, StoredIdp> registry = readRegistryStrict();
+      StoredIdp latest = registry.get(key);
+      if (latest == null) {
+        return null;
+      }
+      if (latest.type() != SsoProviderType.OIDC) {
+        throw new IllegalArgumentException(
+            "OIDC discovery refresh is only available for OIDC providers");
+      }
+      // The endpoints were validated against the issuer fetched above; if another save changed
+      // the stored issuer while the fetch was in flight, applying them would leave a provider
+      // whose endpoints are outside the current issuer origin (rejected by login). Fail closed.
+      String latestIssuer = StringUtils.trimToNull(latest.issuer());
+      if (latestIssuer == null || !issuersMatch(latestIssuer, normalizedIssuer)) {
+        throw new WebApplicationException(
+            "Identity provider issuer changed during the discovery refresh; refresh again",
+            Response.Status.CONFLICT);
+      }
+      String newAuthorization =
+          discovered.authorizationEndpoint() != null
+              ? discovered.authorizationEndpoint()
+              : latest.authorizationEndpoint();
+      String newToken =
+          discovered.tokenEndpoint() != null
+              ? discovered.tokenEndpoint()
+              : latest.tokenEndpoint();
+      String newJwks =
+          discovered.jwksUri() != null ? discovered.jwksUri() : latest.jwksUri();
+      String newUserInfo =
+          discovered.userInfoEndpoint() != null
+              ? discovered.userInfoEndpoint()
+              : latest.userInfoEndpoint();
+      String newEndSession =
+          discovered.endSessionEndpoint() != null
+              ? discovered.endSessionEndpoint()
+              : latest.endSessionEndpoint();
+      String currentAuth =
+          latest.tokenEndpointAuthMethod() == null
+              ? SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO
+              : latest.tokenEndpointAuthMethod();
+      // Provenance (#9273): only an administrator-explicit basic/post override is preserved
+      // across refreshes. A method persisted by an earlier discovery refresh
+      // (explicit=false) is re-derived from the current discovery document, so an IdP that
+      // drops client_secret_post adapts to client_secret_basic instead of failing token
+      // exchange with a frozen, discovery-derived value masquerading as explicit.
+      boolean explicitAuth =
+          latest.tokenEndpointAuthMethodExplicit()
+              && !SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(currentAuth);
+      String chosenAuth = supportedDiscoveryAuthMethod(discovered.tokenEndpointAuthMethods());
+      String newAuth = !explicitAuth && chosenAuth != null ? chosenAuth : currentAuth;
+
+      List<SsoOidcDiscoveryChange> changes = new ArrayList<>();
+      addDiscoveryChange(
+          changes, "authorizationEndpoint", latest.authorizationEndpoint(), newAuthorization);
+      addDiscoveryChange(changes, "tokenEndpoint", latest.tokenEndpoint(), newToken);
+      addDiscoveryChange(changes, "jwksUri", latest.jwksUri(), newJwks);
+      addDiscoveryChange(changes, "userInfoEndpoint", latest.userInfoEndpoint(), newUserInfo);
+      addDiscoveryChange(
+          changes, "endSessionEndpoint", latest.endSessionEndpoint(), newEndSession);
+      addDiscoveryChange(
+          changes, "tokenEndpointAuthMethod", latest.tokenEndpointAuthMethod(), newAuth);
+
+      List<String> messages = new ArrayList<>();
+      messages.add(
+          "OIDC discovery document fetched from "
+              + SsoLiveIdpProbe.hostLabel(discoveryUrl)
+              + ".");
+      if (explicitAuth && !discovered.tokenEndpointAuthMethods().isEmpty()) {
+        messages.add(
+            "Explicit token endpoint auth method preserved: " + currentAuth + ".");
+      } else if (!explicitAuth && chosenAuth != null) {
+        messages.add(
+            "Token endpoint auth method selected from discovery: " + chosenAuth + ".");
+      } else if (!explicitAuth) {
+        messages.add(
+            "Discovery did not advertise a supported token endpoint auth method; keeping "
+                + currentAuth
+                + ".");
+      }
+
+      StoredIdp updated = latest;
+      if (!changes.isEmpty()) {
+        updated =
+            latest.withOidcDiscovery(
+                newAuthorization, newToken, newJwks, newUserInfo, newEndSession, newAuth,
+                explicitAuth);
+        registry.put(key, updated);
+        writeRegistry(registry);
+        StringBuilder changedFields = new StringBuilder();
+        for (SsoOidcDiscoveryChange change : changes) {
+          if (changedFields.length() > 0) {
+            changedFields.append(',');
+          }
+          changedFields.append(change.getField());
+        }
+        auditSso(
+            SsoAuditErrorCodes.CONFIG_UPDATED,
+            key,
+            "source=oidc-discovery changed=" + changedFields);
+        messages.add("Discovery updated " + changes.size() + " field(s).");
+      } else {
+        messages.add("Discovery returned no endpoint changes.");
+      }
+
+      SsoOidcDiscoveryRefreshResult out = new SsoOidcDiscoveryRefreshResult();
+      out.setId(key);
+      out.setType(SsoProviderType.OIDC);
+      out.setIssuer(normalizedIssuer);
+      out.setChanged(!changes.isEmpty());
+      out.setChanges(changes);
+      out.setConfig(toWire(key, updated));
+      out.setMessages(messages);
+      return out;
+    }
+  }
+
+  private OidcDiscoveryResolved fetchOidcDiscovery(
+      String discoveryUrl, String normalizedIssuer) {
+    String label = SsoLiveIdpProbe.hostLabel(discoveryUrl);
+    SsoLiveIdpProbe.FetchOutcome fetched;
+    try {
+      fetched = liveFetcher.fetch(discoveryUrl, "application/json");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new WebApplicationException(
+          "OIDC discovery fetch was interrupted", Response.Status.BAD_GATEWAY);
+    } catch (IOException e) {
+      throw new WebApplicationException(
+          "OIDC discovery fetch failed for " + label, Response.Status.BAD_GATEWAY);
+    }
+    if (fetched == null || fetched.statusCode() / 100 != 2) {
+      throw new WebApplicationException(
+          "OIDC discovery fetch failed for " + label, Response.Status.BAD_GATEWAY);
+    }
+    if (fetched.body() == null || fetched.body().length > SsoLiveIdpProbe.MAX_RESPONSE_BYTES) {
+      throw new WebApplicationException(
+          "OIDC discovery document from " + label + " exceeded the size limit",
+          Response.Status.BAD_GATEWAY);
+    }
+    JsonNode discovery;
+    try {
+      discovery = MAPPER.readTree(new String(fetched.body(), StandardCharsets.UTF_8));
+    } catch (RuntimeException e) {
+      throw new WebApplicationException(
+          "OIDC discovery document from " + label + " is not valid JSON",
+          Response.Status.BAD_GATEWAY);
+    }
+    if (discovery == null || !discovery.isObject()) {
+      throw new WebApplicationException(
+          "OIDC discovery document from " + label + " is not a JSON object",
+          Response.Status.BAD_GATEWAY);
+    }
+    String discoveredIssuer = StringUtils.trimToNull(textOrNull(discovery, "issuer"));
+    if (discoveredIssuer == null || !issuersMatch(discoveredIssuer, normalizedIssuer)) {
+      throw new WebApplicationException(
+          "OIDC discovery issuer does not match the configured issuer at " + label,
+          Response.Status.BAD_GATEWAY);
+    }
+    String authorizationEndpoint =
+        discoveredEndpoint(discovery, "authorization_endpoint", normalizedIssuer, true, label);
+    String tokenEndpoint =
+        discoveredEndpoint(discovery, "token_endpoint", normalizedIssuer, true, label);
+    String jwksUri = discoveredEndpoint(discovery, "jwks_uri", normalizedIssuer, true, label);
+    String userInfoEndpoint =
+        discoveredEndpoint(discovery, "userinfo_endpoint", normalizedIssuer, false, label);
+    String endSessionEndpoint =
+        discoveredEndpoint(discovery, "end_session_endpoint", normalizedIssuer, false, label);
+    return new OidcDiscoveryResolved(
+        authorizationEndpoint,
+        tokenEndpoint,
+        jwksUri,
+        userInfoEndpoint,
+        endSessionEndpoint,
+        parseDiscoveryTokenAuthMethods(discovery, label));
+  }
+
+  /**
+   * Reads and validates one discovery endpoint property. Required endpoints must be present;
+   * optional endpoints may be absent (kept as stored). Any present endpoint must be an allowed
+   * https URL on the issuer origin (loopback http for mock IdPs) — unsafe or cross-origin
+   * metadata fails the refresh closed.
+   */
+  private static String discoveredEndpoint(
+      JsonNode discovery, String property, String normalizedIssuer, boolean required, String label) {
+    String raw = StringUtils.trimToNull(textOrNull(discovery, property));
+    if (raw == null) {
+      if (required) {
+        throw new WebApplicationException(
+            "OIDC discovery document at " + label + " is missing " + property,
+            Response.Status.BAD_GATEWAY);
+      }
+      return null;
+    }
+    if (!isSafeServiceUrl(raw) || !isSameOriginUrl(raw, normalizedIssuer)) {
+      throw new WebApplicationException(
+          "OIDC discovery returned an endpoint that is not allowed or not on the issuer origin",
+          Response.Status.BAD_GATEWAY);
+    }
+    return raw;
+  }
+
+  /** Parses discovery {@code token_endpoint_auth_methods_supported}; malformed metadata fails closed. */
+  private static List<String> parseDiscoveryTokenAuthMethods(JsonNode discovery, String label) {
+    if (discovery == null || !discovery.has("token_endpoint_auth_methods_supported")) {
+      return List.of();
+    }
+    JsonNode raw = discovery.get("token_endpoint_auth_methods_supported");
+    if (raw == null || raw.isNull()) {
+      return List.of();
+    }
+    if (!raw.isArray()) {
+      throw new WebApplicationException(
+          "OIDC discovery token_endpoint_auth_methods_supported at " + label + " is not an array",
+          Response.Status.BAD_GATEWAY);
+    }
+    List<String> methods = new ArrayList<>();
+    for (int i = 0; i < raw.size(); i++) {
+      JsonNode entry = raw.get(i);
+      if (entry == null || !entry.isString() || StringUtils.isBlank(entry.stringValue())) {
+        throw new WebApplicationException(
+            "OIDC discovery token_endpoint_auth_methods_supported at "
+                + label
+                + " contains an invalid entry",
+            Response.Status.BAD_GATEWAY);
+      }
+      methods.add(entry.stringValue().trim().toLowerCase(Locale.ROOT));
+    }
+    return methods;
+  }
+
+  /**
+   * Supported token-endpoint auth method advertised by discovery: {@code client_secret_post} when
+   * offered, otherwise {@code client_secret_basic}; {@code null} when none supported/absent.
+   */
+  private static String supportedDiscoveryAuthMethod(List<String> advertised) {
+    if (advertised == null || advertised.isEmpty()) {
+      return null;
+    }
+    if (advertised.contains(SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_POST)) {
+      return SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_POST;
+    }
+    if (advertised.contains(SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC)) {
+      return SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC;
+    }
+    return null;
+  }
+
+  private static void addDiscoveryChange(
+      List<SsoOidcDiscoveryChange> changes, String field, String previous, String next) {
+    if (!StringUtils.equals(StringUtils.trimToNull(previous), StringUtils.trimToNull(next))) {
+      changes.add(new SsoOidcDiscoveryChange(field, previous, next));
+    }
   }
 
   /**
@@ -1274,6 +1623,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             existing.authorizationEndpoint(),
             existing.tokenEndpoint(),
             existing.tokenEndpointAuthMethod(),
+            existing.tokenEndpointAuthMethodExplicit(),
             existing.jwksUri(),
             existing.userInfoEndpoint(),
             existing.endSessionEndpoint(),
@@ -1549,6 +1899,49 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         : SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO;
   }
 
+  /**
+   * Whether a save-time {@code tokenEndpointAuthMethod} value is an administrator-explicit
+   * override (non-{@code auto}). Evaluated after {@link #cleanTokenEndpointAuthMethod} in the
+   * candidate constructor, so invalid values have already been rejected there.
+   */
+  private static boolean isExplicitTokenEndpointAuthMethod(String value) {
+    return value != null
+        && !value.isBlank()
+        && !SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(value.trim().toLowerCase(Locale.ROOT));
+  }
+
+  /**
+   * Save-time provenance of the token-endpoint auth method (#9332). The wire DTO carries the
+   * stored provenance so an ordinary Admin UI round-trip of a discovery-derived value keeps
+   * {@code explicit=false} instead of freezing it as an administrator override. A client that
+   * omits the field keeps the legacy value-derived rule. An {@code auto} method is never
+   * explicit: Automatic carries no override to preserve.
+   */
+  private static boolean resolveTokenEndpointAuthMethodExplicit(
+      Boolean supplied, String cleanedTokenEndpointAuthMethod) {
+    boolean explicit =
+        supplied != null ? supplied : isExplicitTokenEndpointAuthMethod(cleanedTokenEndpointAuthMethod);
+    return explicit && !SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(cleanedTokenEndpointAuthMethod);
+  }
+
+  /**
+   * Stored provenance of the token-endpoint auth method (#9273): {@code true} only when an
+   * administrator explicitly saved {@code client_secret_basic}/{@code client_secret_post}.
+   * Registries written before provenance was recorded have no field; a non-{@code auto} value
+   * there predates discovery persistence and is treated as explicit, while {@code auto} is not.
+   */
+  private static boolean tokenEndpointAuthMethodExplicit(
+      JsonNode node, String tokenEndpointAuthMethod) {
+    if (node != null && node.has("tokenEndpointAuthMethodExplicit")) {
+      JsonNode raw = node.get("tokenEndpointAuthMethodExplicit");
+      if (raw != null && raw.isBoolean()) {
+        return raw.booleanValue();
+      }
+    }
+    return tokenEndpointAuthMethod != null
+        && !SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(tokenEndpointAuthMethod);
+  }
+
   private static final String SAML_BINDING_POST_URN =
       "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST";
   private static final String SAML_BINDING_REDIRECT_URN =
@@ -1759,6 +2152,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     out.setAuthorizationEndpoint(stored.authorizationEndpoint());
     out.setTokenEndpoint(stored.tokenEndpoint());
     out.setTokenEndpointAuthMethod(stored.tokenEndpointAuthMethod());
+    // Provenance is exposed on the wire (#9332) so an unrelated Admin UI save round-trips a
+    // discovery-derived value as explicit=false instead of freezing it as an override.
+    out.setTokenEndpointAuthMethodExplicit(
+        stored.tokenEndpointAuthMethod() == null ? null : stored.tokenEndpointAuthMethodExplicit());
     out.setJwksUri(stored.jwksUri());
     out.setUserInfoEndpoint(stored.userInfoEndpoint());
     out.setEndSessionEndpoint(stored.endSessionEndpoint());
@@ -1931,6 +2328,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         textOrNull(node, "authorizationEndpoint"),
         textOrNull(node, "tokenEndpoint"),
         type == SsoProviderType.OIDC ? tokenEndpointAuthMethodOrAuto(node) : null,
+        type == SsoProviderType.OIDC
+            ? tokenEndpointAuthMethodExplicit(node, tokenEndpointAuthMethodOrAuto(node))
+            : false,
         textOrNull(node, "jwksUri"),
         textOrNull(node, "userInfoEndpoint"),
         textOrNull(node, "endSessionEndpoint"),
@@ -2030,6 +2430,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         putText(node, "authorizationEndpoint", s.authorizationEndpoint());
         putText(node, "tokenEndpoint", s.tokenEndpoint());
         putText(node, "tokenEndpointAuthMethod", s.tokenEndpointAuthMethod());
+        if (s.tokenEndpointAuthMethod() != null) {
+          node.put("tokenEndpointAuthMethodExplicit", s.tokenEndpointAuthMethodExplicit());
+        }
         putText(node, "jwksUri", s.jwksUri());
         putText(node, "userInfoEndpoint", s.userInfoEndpoint());
         putText(node, "endSessionEndpoint", s.endSessionEndpoint());
@@ -2182,6 +2585,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       String authorizationEndpoint,
       String tokenEndpoint,
       String tokenEndpointAuthMethod,
+      boolean tokenEndpointAuthMethodExplicit,
       String jwksUri,
       String userInfoEndpoint,
       String endSessionEndpoint,
@@ -2204,7 +2608,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       List<ClaimRoleMapping> claimRoleMappings) {
     StoredIdp(String displayName, SsoProviderType type, boolean enabled, SsoLoginPolicy policy,
         boolean breakGlassLocalAdminEnabled, boolean jitProvisioningEnabled, SsoRoleSyncMode roleSyncMode, String issuer, String clientId, String encryptedClientSecret,
-        String authorizationEndpoint, String tokenEndpoint, String tokenEndpointAuthMethod, String jwksUri, String userInfoEndpoint,
+        String authorizationEndpoint, String tokenEndpoint, String tokenEndpointAuthMethod, boolean tokenEndpointAuthMethodExplicit, String jwksUri, String userInfoEndpoint,
         String endSessionEndpoint, String redirectUri, List<String> scopes, String usernameClaim,
         String emailClaim, String groupsClaim, String entityId,
         String ssoServiceUrl, String ssoServiceBinding, String sloServiceUrl, String sloServiceBinding,
@@ -2224,6 +2628,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       this.authorizationEndpoint = authorizationEndpoint;
       this.tokenEndpoint = tokenEndpoint;
       this.tokenEndpointAuthMethod = tokenEndpointAuthMethod;
+      this.tokenEndpointAuthMethodExplicit = tokenEndpointAuthMethodExplicit;
       this.jwksUri = jwksUri;
       this.userInfoEndpoint = userInfoEndpoint;
       this.endSessionEndpoint = endSessionEndpoint;
@@ -2267,6 +2672,52 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       return out;
     }
 
+    /** Copy with OIDC discovery-derived endpoint fields updated (#9273). */
+    StoredIdp withOidcDiscovery(
+        String newAuthorizationEndpoint,
+        String newTokenEndpoint,
+        String newJwksUri,
+        String newUserInfoEndpoint,
+        String newEndSessionEndpoint,
+        String newTokenEndpointAuthMethod,
+        boolean newTokenEndpointAuthMethodExplicit) {
+      return new StoredIdp(
+          displayName,
+          type,
+          enabled,
+          policy,
+          breakGlassLocalAdminEnabled,
+          jitProvisioningEnabled,
+          roleSyncMode,
+          issuer,
+          clientId,
+          encryptedClientSecret,
+          newAuthorizationEndpoint,
+          newTokenEndpoint,
+          newTokenEndpointAuthMethod,
+          newTokenEndpointAuthMethodExplicit,
+          newJwksUri,
+          newUserInfoEndpoint,
+          newEndSessionEndpoint,
+          redirectUri,
+          scopes,
+          usernameClaim,
+          emailClaim,
+          groupsClaim,
+          entityId,
+          ssoServiceUrl,
+          ssoServiceBinding,
+          sloServiceUrl,
+          sloServiceBinding,
+          idpCertificate,
+          idpCertificates,
+          signingCertificate,
+          encryptedSigningPrivateKey,
+          encryptionCertificate,
+          encryptedEncryptionPrivateKey,
+          claimRoleMappings);
+    }
+
     /** Copy with rotated secret ciphertexts (key-rotation re-encryption). */
     StoredIdp withSecrets(
         String newEncryptedClientSecret,
@@ -2286,6 +2737,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           authorizationEndpoint,
           tokenEndpoint,
           tokenEndpointAuthMethod,
+          tokenEndpointAuthMethodExplicit,
           jwksUri,
           userInfoEndpoint,
           endSessionEndpoint,

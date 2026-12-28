@@ -286,6 +286,46 @@ describe("LayoutCanvas region resize (#9245)", () => {
     expect(onResizeRegion).toHaveBeenCalledWith([0], 11);
   });
 
+  it("commits a same-span resize when an inline width overrides the span (#9290)", () => {
+    const onResizeRegion = vi.fn();
+    renderCanvas(
+      "",
+      onResizeRegion,
+      '<div class="perc-region hspan_12" style="width:80px" id="content">',
+    );
+    const slider = screen.getByTestId("design-layout-canvas-resize-0");
+    // End restates 12, but the inline width must be stripped by the model.
+    fireEvent.keyDown(slider, { key: "End" });
+    expect(onResizeRegion).toHaveBeenCalledTimes(1);
+    expect(onResizeRegion).toHaveBeenCalledWith([0], 12);
+  });
+
+  it("commits End on a token-less region with a narrowing inline width (#9290)", () => {
+    const onResizeRegion = vi.fn();
+    renderCanvas(
+      "",
+      onResizeRegion,
+      '<div class="perc-region" style="width:80px" id="content">',
+    );
+    const slider = screen.getByTestId("design-layout-canvas-resize-0");
+    fireEvent.keyDown(slider, { key: "End" });
+    expect(onResizeRegion).toHaveBeenCalledTimes(1);
+    expect(onResizeRegion).toHaveBeenCalledWith([0], 12);
+  });
+
+  it("does not commit End on a token-less region already enforcing width:100% (#9290)", () => {
+    const onResizeRegion = vi.fn();
+    renderCanvas(
+      "",
+      onResizeRegion,
+      '<div class="perc-region" style="width:100%" id="content">',
+    );
+    const slider = screen.getByTestId("design-layout-canvas-resize-0");
+    fireEvent.keyDown(slider, { key: "End" });
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(onResizeRegion).not.toHaveBeenCalled();
+  });
+
   it("previews during pointer drag and commits once on release", () => {
     const onResizeRegion = vi.fn();
     renderCanvas(

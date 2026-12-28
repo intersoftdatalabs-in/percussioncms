@@ -22,6 +22,7 @@ import {
   fetchSsoJwksDiagnostics,
   isSsoIdpForbiddenError,
   refreshSsoJwks,
+  refreshSsoOidcDiscovery,
   importSamlMetadata,
   previewSsoClaimMapping,
   refreshSamlMetadata,
@@ -39,6 +40,7 @@ import type {
   SsoIdpConfig,
   SsoIdpConfigTestResult,
   SsoJwksDiagnostics,
+  SsoOidcDiscoveryRefreshResult,
   SsoProviderType,
   SsoRoleSyncMode,
   SsoTokenEndpointAuthMethod,
@@ -70,6 +72,27 @@ function isSafeServiceUrl(value: string): boolean {
   }
 }
 
+/**
+ * Compare issuer URLs ignoring trailing slashes and scheme/host case, while preserving path case
+ * (URL paths such as /realms/Team vs /realms/team identify different issuers; mirrors the
+ * server comparison).
+ */
+function normalizeIssuer(value: string | undefined): string {
+  let out = (value ?? "").trim();
+  while (out.endsWith("/")) {
+    out = out.slice(0, -1);
+  }
+  if (!out) {
+    return "";
+  }
+  try {
+    const url = new URL(out);
+    return `${url.protocol.toLowerCase()}//${url.host.toLowerCase()}${url.pathname}${url.search}`;
+  } catch {
+    return out;
+  }
+}
+
 function blankForm(type: SsoProviderType = "OIDC"): SsoIdpConfig {
   return {
     id: "",
@@ -81,6 +104,7 @@ function blankForm(type: SsoProviderType = "OIDC"): SsoIdpConfig {
     jitProvisioningEnabled: false,
     roleSyncMode: "ADDITIVE",
     tokenEndpointAuthMethod: "auto",
+    tokenEndpointAuthMethodExplicit: false,
     scopes: [],
     claimRoleMappings: [{ sourceClaim: "", externalValue: "", roleName: "" }],
   };
@@ -133,6 +157,20 @@ export const SsoIdpSection: React.FC = () => {
     useState<SsoClaimMappingPreviewResult | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewBusy, setPreviewBusy] = useState<boolean>(false);
+  // OIDC discovery auto-import / refresh (#9273).
+  const [discoveryBusy, setDiscoveryBusy] = useState<boolean>(false);
+  // Provider whose discovery refresh is in flight (independent of the active editor) (#9273 P2).
+  const [discoveryProviderId, setDiscoveryProviderId] = useState<string | null>(null);
+  const [discoveryResult, setDiscoveryResult] =
+    useState<SsoOidcDiscoveryRefreshResult | null>(null);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  // Latest issuer input value for async discovery completion guards (#9273 Codex P2).
+  const issuerValueRef = useRef<string>("");
+  // True when the admin edited the token-endpoint auth method in this editor session; an
+  // unsaved explicit choice must win over the discovery result on merge (#9273 Codex P2).
+  const authMethodDirtyRef = useRef<boolean>(false);
+  // Latest auth-method selection (including edits made while discovery is in flight).
+  const authMethodValueRef = useRef<string>("auto");
   // Monotonic editor-session sequence (cf. jwksRequestSeq below): bumping it on every
   // openCreate/openEdit/Cancel/save-close invalidates a metadata import/refresh that is
   // still in flight, so its late completion cannot reopen a cancelled editor or
@@ -184,6 +222,13 @@ export const SsoIdpSection: React.FC = () => {
     setPreviewError(null);
     setPreviewBusy(false);
   };
+  useEffect(() => {
+    issuerValueRef.current = form.issuer ?? "";
+  }, [form.issuer]);
+
+  useEffect(() => {
+    authMethodValueRef.current = form.tokenEndpointAuthMethod ?? "auto";
+  }, [form.tokenEndpointAuthMethod]);
 
   const openCreate = (): void => {
     editorSeq.current += 1;
@@ -193,13 +238,24 @@ export const SsoIdpSection: React.FC = () => {
     setMetadataXmlText("");
     setMetadataUrlText("");
     resetClaimPreview();
+    setDiscoveryResult(null);
+    setDiscoveryError(null);
+    authMethodDirtyRef.current = false;
     setFormErrors([]);
     setTestResult(null);
     setFormOpen(true);
   };
 
   const openEdit = (config: SsoIdpConfig): void => {
+    // Reopening the provider that is currently refreshing discovery would load stale endpoints
+    // that a later save could restore over the persisted refresh (#9273 Codex P2). Track the
+    // refreshing provider independently of the active editor so switching editors cannot bypass
+    // this guard.
+    if (discoveryBusy && config.id === discoveryProviderId) {
+      return;
+    }
     editorSeq.current += 1;
+    authMethodDirtyRef.current = false;
     setEditingId(config.id);
     setForm({
       ...config,
@@ -217,6 +273,8 @@ export const SsoIdpSection: React.FC = () => {
     setMetadataXmlText("");
     setMetadataUrlText("");
     resetClaimPreview();
+    setDiscoveryResult(null);
+    setDiscoveryError(null);
     setFormErrors([]);
     setFormOpen(true);
   };
@@ -297,6 +355,11 @@ export const SsoIdpSection: React.FC = () => {
 
   const onSave = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
+    // Serialize the editor writes: a save while discovery is refreshing could overwrite the
+    // endpoints the refresh just persisted (#9273 Codex P2).
+    if (discoveryBusy) {
+      return;
+    }
     const errors = validate();
     setFormErrors(errors);
     if (errors.length > 0) {
@@ -336,6 +399,12 @@ export const SsoIdpSection: React.FC = () => {
       tokenEndpoint: isOidc ? cleanOptional(form.tokenEndpoint) : undefined,
       tokenEndpointAuthMethod: isOidc
         ? (form.tokenEndpointAuthMethod ?? "auto")
+        : undefined,
+      // Provenance round-trip (#9332): an unchanged form echoes the stored flag so an ordinary
+      // save never freezes a discovery-derived method as an explicit administrator override.
+      // Operators changing the select set the flag in the change handler.
+      tokenEndpointAuthMethodExplicit: isOidc
+        ? form.tokenEndpointAuthMethodExplicit
         : undefined,
       jwksUri: isOidc ? cleanOptional(form.jwksUri) : undefined,
       userInfoEndpoint: isOidc ? cleanOptional(form.userInfoEndpoint) : undefined,
@@ -396,9 +465,12 @@ export const SsoIdpSection: React.FC = () => {
     setError(null);
     try {
       await saveSsoIdpConfig(payload);
-      // Closing this editor session invalidates any in-flight metadata completion.
+      // Closing this editor session invalidates any in-flight metadata/discovery completion.
       editorSeq.current += 1;
       setFormOpen(false);
+      setDiscoveryResult(null);
+      setDiscoveryError(null);
+      authMethodDirtyRef.current = false;
       setNotice(message(ADMIN_MSG.SSO_SAVED));
       await load();
     } catch (err) {
@@ -722,6 +794,89 @@ export const SsoIdpSection: React.FC = () => {
     }
   };
 
+  /**
+   * SSRF-safe OIDC discovery auto-import / refresh (#9273). The server fetches only the
+   * stored provider's issuer discovery document; on success the refreshed endpoints are
+   * applied to the form and the field-level diff is shown inline.
+   */
+  const onRefreshDiscovery = async (): Promise<void> => {
+    const targetId = editingId;
+    if (!targetId) {
+      return;
+    }
+    // Discovery targets the SAVED issuer: unsaved issuer changes must be saved first so the
+    // refreshed endpoints cannot be mixed with a different issuer (#9273 Codex P2).
+    const stored = configs.find((c) => c.id === targetId);
+    const storedIssuer = normalizeIssuer(stored?.issuer);
+    if (!storedIssuer || normalizeIssuer(form.issuer) !== storedIssuer) {
+      setDiscoveryError(message(ADMIN_MSG.SSO_DISCOVERY_ISSUER_UNSAVED));
+      setDiscoveryResult(null);
+      return;
+    }
+    const seq = editorSeq.current;
+    setDiscoveryProviderId(targetId);
+    setDiscoveryBusy(true);
+    setDiscoveryError(null);
+    setDiscoveryResult(null);
+    setError(null);
+    try {
+      const result = await refreshSsoOidcDiscovery(targetId);
+      await load();
+      if (editorSeq.current !== seq) {
+        return;
+      }
+      // If the issuer was edited (or another save changed it) while the fetch was in flight,
+      // do not merge endpoints validated against a different issuer (#9273 Codex P2).
+      const resultIssuer = normalizeIssuer(result.issuer);
+      if (!resultIssuer || normalizeIssuer(issuerValueRef.current) !== resultIssuer) {
+        setDiscoveryError(message(ADMIN_MSG.SSO_DISCOVERY_ISSUER_CHANGED));
+        return;
+      }
+      const updated = result.config;
+      if (updated) {
+        // Preserve only an unsaved EXPLICIT basic/post choice; a selected Automatic must take
+        // the method discovery persisted (#9273 Codex P2).
+        const preserveExplicitAuthChoice =
+          authMethodDirtyRef.current && authMethodValueRef.current !== "auto";
+        setForm((prev) => ({
+          ...prev,
+          authorizationEndpoint: updated.authorizationEndpoint,
+          tokenEndpoint: updated.tokenEndpoint,
+          tokenEndpointAuthMethod: preserveExplicitAuthChoice
+            ? prev.tokenEndpointAuthMethod
+            : updated.tokenEndpointAuthMethod ?? prev.tokenEndpointAuthMethod,
+          // Carry discovery provenance from the refreshed config (#9332): a discovery-selected
+          // method stays explicit=false so a later unrelated save does not freeze it.
+          tokenEndpointAuthMethodExplicit: preserveExplicitAuthChoice
+            ? prev.tokenEndpointAuthMethodExplicit
+            : updated.tokenEndpointAuthMethodExplicit ??
+              prev.tokenEndpointAuthMethodExplicit,
+          jwksUri: updated.jwksUri,
+          userInfoEndpoint: updated.userInfoEndpoint,
+          endSessionEndpoint: updated.endSessionEndpoint,
+        }));
+      }
+      setDiscoveryResult(result);
+    } catch (err) {
+      // A failure from a superseded editor session must not surface in the current editor.
+      if (editorSeq.current !== seq) {
+        return;
+      }
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setDiscoveryError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setDiscoveryProviderId(null);
+      setDiscoveryBusy(false);
+    }
+  };
+
+
   const updateMapping = (index: number, patch: Partial<ClaimRoleMapping>): void => {
     setForm((prev) => ({
       ...prev,
@@ -761,6 +916,7 @@ export const SsoIdpSection: React.FC = () => {
             authorizationEndpoint: undefined,
             tokenEndpoint: undefined,
             tokenEndpointAuthMethod: undefined,
+            tokenEndpointAuthMethodExplicit: undefined,
             jwksUri: undefined,
             userInfoEndpoint: undefined,
             endSessionEndpoint: undefined,
@@ -774,6 +930,11 @@ export const SsoIdpSection: React.FC = () => {
   };
 
   const text = (value: string | undefined): string => value ?? "";
+  const hasDiscoveryEndpoints = Boolean(
+    cleanOptional(form.authorizationEndpoint) ||
+      cleanOptional(form.tokenEndpoint) ||
+      cleanOptional(form.jwksUri),
+  );
 
   if (forbidden) {
     return (
@@ -847,6 +1008,7 @@ export const SsoIdpSection: React.FC = () => {
                   <button
                     type="button"
                     data-testid={`sso-idp-edit-${config.id}`}
+                    disabled={discoveryBusy && discoveryProviderId === config.id}
                     onClick={() => openEdit(config)}
                   >
                     {message(ADMIN_MSG.SSO_EDIT)}
@@ -1162,6 +1324,57 @@ export const SsoIdpSection: React.FC = () => {
                 value={text(form.issuer)}
                 onChange={(e) => setForm({ ...form, issuer: e.target.value })}
               />
+              {editingId != null && (
+                <>
+                  <p data-testid="sso-idp-discovery-hint">
+                    {message(ADMIN_MSG.SSO_DISCOVERY_HINT)}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="sso-idp-discovery-refresh"
+                    disabled={discoveryBusy || saving || !cleanOptional(form.issuer)}
+                    onClick={() => void onRefreshDiscovery()}
+                  >
+                    {discoveryBusy
+                      ? message(ADMIN_MSG.SSO_DISCOVERY_BUSY)
+                      : hasDiscoveryEndpoints
+                        ? message(ADMIN_MSG.SSO_DISCOVERY_REFRESH)
+                        : message(ADMIN_MSG.SSO_DISCOVERY_FETCH)}
+                  </button>
+                  {discoveryError && (
+                    <p role="alert" data-testid="sso-idp-discovery-error">
+                      {discoveryError}
+                    </p>
+                  )}
+                  {discoveryResult && (
+                    <div role="status" data-testid="sso-idp-discovery-result">
+                      <p data-testid="sso-idp-discovery-status">
+                        {discoveryResult.changed
+                          ? message(ADMIN_MSG.SSO_DISCOVERY_UPDATED, [
+                              discoveryResult.changes?.length ?? 0,
+                            ])
+                          : message(ADMIN_MSG.SSO_DISCOVERY_NO_CHANGES)}
+                      </p>
+                      {(discoveryResult.changes ?? []).length > 0 && (
+                        <ul data-testid="sso-idp-discovery-changes">
+                          {(discoveryResult.changes ?? []).map((change) => (
+                            <li
+                              key={change.field}
+                              data-testid={`sso-idp-discovery-change-${change.field}`}
+                            >
+                              {message(ADMIN_MSG.SSO_DISCOVERY_CHANGE_LINE, [
+                                change.field,
+                                change.previousValue ?? "-",
+                                change.newValue ?? "-",
+                              ])}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
               <label htmlFor="sso-idp-client-id">{message(ADMIN_MSG.SSO_FORM_CLIENT_ID)}</label>
               <input
                 id="sso-idp-client-id"
@@ -1192,12 +1405,16 @@ export const SsoIdpSection: React.FC = () => {
                 id="sso-idp-token-auth-method"
                 data-testid="sso-idp-token-auth-method"
                 value={form.tokenEndpointAuthMethod ?? "auto"}
-                onChange={(e) =>
+                onChange={(e) => {
+                  authMethodDirtyRef.current = true;
+                  const nextMethod = e.target.value as SsoTokenEndpointAuthMethod;
                   setForm({
                     ...form,
-                    tokenEndpointAuthMethod: e.target.value as SsoTokenEndpointAuthMethod,
-                  })
-                }
+                    tokenEndpointAuthMethod: nextMethod,
+                    // An operator-selected basic/post choice is an explicit override (#9332).
+                    tokenEndpointAuthMethodExplicit: nextMethod !== "auto",
+                  });
+                }}
               >
                 <option value="auto">{message(ADMIN_MSG.SSO_TOKEN_AUTH_AUTO)}</option>
                 <option value="client_secret_basic">
@@ -1589,7 +1806,11 @@ export const SsoIdpSection: React.FC = () => {
             </div>
           )}
 
-          <button type="submit" data-testid="sso-idp-save" disabled={saving}>
+          <button
+            type="submit"
+            data-testid="sso-idp-save"
+            disabled={saving || discoveryBusy}
+          >
             {message(ADMIN_MSG.SAVE)}
           </button>{" "}
           <button
@@ -1602,6 +1823,8 @@ export const SsoIdpSection: React.FC = () => {
               setFormOpen(false);
               setFormErrors([]);
               resetClaimPreview();
+              setDiscoveryResult(null);
+              setDiscoveryError(null);
             }}
           >
             {message(ADMIN_MSG.CANCEL)}

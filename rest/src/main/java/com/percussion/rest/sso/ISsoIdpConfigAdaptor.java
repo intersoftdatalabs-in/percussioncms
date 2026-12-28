@@ -178,4 +178,31 @@ public interface ISsoIdpConfigAdaptor {
       String id, SsoClaimMappingPreviewRequest request) {
     return null;
   }
+
+  /**
+   * Auto-import / refresh one stored OIDC provider's endpoints from its issuer's discovery
+   * document ({@code <issuer>/.well-known/openid-configuration}, #9273, Admin). The server fetches
+   * only the stored provider's validated issuer SSRF-safely ({@code SsoLiveIdpProbe} allowlist:
+   * https, loopback http only for mock IdPs, no embedded credentials, redirects never followed,
+   * bounded timeouts/size), verifies the discovered {@code issuer} matches the configured issuer,
+   * and replaces {@code authorizationEndpoint}, {@code tokenEndpoint}, {@code jwksUri},
+   * {@code userInfoEndpoint}, {@code endSessionEndpoint}, and a supported
+   * {@code tokenEndpointAuthMethod}. Every discovered endpoint must be an allowed URL on the
+   * issuer origin; unsafe or cross-origin endpoints fail the refresh closed without changing the
+   * stored provider. The default implementation exists only so existing test stubs keep
+   * compiling; the sitemanage production adaptor overrides it.
+   *
+   * @param id provider id
+   * @return refresh outcome with a field-level change summary and the updated stored
+   *     configuration (secrets redacted), or {@code null} when no provider with that id is stored
+   * @throws IllegalArgumentException non-OIDC provider, invalid id, or unsafe stored issuer (HTTP
+   *     400)
+   * @throws jakarta.ws.rs.WebApplicationException 403 non-Admin, 502 discovery fetch/validation
+   *     failure (including issuer mismatch)
+   */
+  default SsoOidcDiscoveryRefreshResult refreshOidcDiscovery(String id) {
+    throw new jakarta.ws.rs.WebApplicationException(
+        "OIDC discovery refresh is not available",
+        jakarta.ws.rs.core.Response.Status.NOT_IMPLEMENTED);
+  }
 }

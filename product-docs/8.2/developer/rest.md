@@ -4112,6 +4112,7 @@ CX design **searches** (and optionally **views** on GET/execute) are exposed und
 (`createSearches` / `loadSearches` / `saveSearches` / `deleteSearches`) — the same design
 web service SOAP uses. There is no new SOAP surface. **Developer → Searches** chrome
 creates and deletes searches (and saves label / description / type / display format /
+parent category / max results / case sensitivity / user-customizable / external search /
 custom `url`) and field criteria on user/standard searches — see
 [Developer Searches](id:admin-developer-searches).
 
@@ -4121,7 +4122,7 @@ custom `url`) and field criteria on user/standard searches — see
 | `GET` | `/services/searches?includeViews=true` | List searches **and** views (Explorer saved-search picker) |
 | `GET` | `/services/searches/{idOrName}` | Load one search or view by name, label, GUID, or numeric id |
 | `POST` | `/services/searches` | **Admin.** Create a search (`createSearches` then `saveSearches`) |
-| `PUT` | `/services/searches/{idOrName}` | **Admin.** Update label, description, type, display format, custom `url`, and/or field criteria |
+| `PUT` | `/services/searches/{idOrName}` | **Admin.** Update label, description, type, display format, `parentCategory` (1–4; omitted/0 keeps stored), `maximumResultSize` (-1 unlimited or positive; omitted/0 keeps stored; below -1 is 400), `caseSensitive`, `userCustomizable`, `useExternalSearch`, custom `url`, and/or field criteria |
 | `POST` | `/services/searches/{idOrName}/rename` | **Admin.** Rename a custom search (`SearchRename` body; packaged/system is **403**) |
 | `POST` | `/services/searches/{idOrName}/copy` | **Admin.** Copy a search to the new `name` in the `SearchCopy` body (type, label, description, display format, custom URL, FTS/folder-scope options, field criteria; packaged sources allowed; source not locked or modified) |
 | `DELETE` | `/services/searches/{idOrName}` | **Admin.** Delete a search (`deleteSearches`, `ignoreDependencies=false`) |
@@ -4145,7 +4146,10 @@ updating, or deleting a search.
 Create (`POST /services/searches`) persists immediately (Workbench Finish, not an unsaved
 stub). JSON body requires `name` (unique across searches **and** views, case-insensitive;
 **no whitespace** or wildcards). Optional `label`, `description`, `type`,
-`displayFormatId`, `url`, `customSearch`, and `fields` are applied before save. When
+`displayFormatId`, `parentCategory` (1 My Content default, 2 Community Content, 3 All
+Content, 4 Other Content; non-zero outside 1–4 is **400**), `maximumResultSize` (-1
+unlimited or positive; below -1 is **400**), `caseSensitive`, `userCustomizable`,
+`useExternalSearch`, `url`, `customSearch`, and `fields` are applied before save. When
 `fields` is present the criteria rows are stored with the new search and returned in the
 create echo and subsequent GET (same row shape and replacement semantics as PUT). Default
 `type` is `StandardSearch`. Accepted types: `StandardSearch` (`standard`), `CustomSearch`
@@ -4161,11 +4165,15 @@ with the same name is **409**).
 
 Update (`PUT /services/searches/{idOrName}`) loads with a design lock (`overrideLock=false`)
 and releases it on save. Name is not renamed on PUT. Omitted label / description / type /
-display format / `url` leave stored values unchanged. When `fields` is present it replaces
+display format / `parentCategory` (or 0) / `maximumResultSize` (or 0) / booleans / `url`
+leave stored values unchanged; a non-zero `parentCategory` outside 1–4 or a
+`maximumResultSize` below -1 is **400** (before any design read/write).
+`useExternalSearch` omitted keeps the stored engine type; `true` selects `external` and
+`false` selects `internal` when `searchEngineType` is omitted. When `fields` is present it replaces
 field criteria in order (`fieldName`, `operator`, `fieldValue`, `position`). Omitted
 `fields` leaves stored criteria unchanged; an empty array clears them. Unknown / invalid
 field name is **400**. Packaged/system searches (`Default_Search`, `RC_Search`) reject
-field mutation with **409** (the lock is not stolen). Unknown id/name is
+field or option mutation with **409** (the lock is not stolen). Unknown id/name is
 **404**. A view key is **400**. Locked-by-another-user is **409**. Non-Admin is **403**.
 
 Copy (`POST /services/searches/{idOrName}/copy`, body `{ "SearchCopy": { "name": "newName" } }`) clones type, label, description, display format, custom URL, FTS/folder-scope options, execution properties (including external-engine properties), native field criteria (multi-value IN/BETWEEN and external operators preserved), case sensitivity, maximum result size, parent category, and the user-customizable flag into a new unique search (community visibility and community new-search defaults are not inherited); packaged/system sources (`Default_Search`, `RC_Search`) are allowed and the source is neither locked nor modified. Invalid name is **400**, a view source is **400**, duplicate name is **409**, missing source is **404**, and non-Admin is **403**. Rename (`POST /services/searches/{idOrName}/rename`, body `{ "SearchRename": { "name": "newName" } }`) changes only the internal name; packaged/system sources or targets are **403**, duplicate name or lock conflict is **409**, invalid name is **400**, missing source is **404**, non-Admin is **403**.
@@ -4193,6 +4201,10 @@ Example create body:
     "description": "Created via REST",
     "type": "StandardSearch",
     "displayFormatId": "1",
+    "parentCategory": 1,
+    "maximumResultSize": 100,
+    "caseSensitive": false,
+    "userCustomizable": false,
     "fields": [
       {
         "fieldName": "sys_title",

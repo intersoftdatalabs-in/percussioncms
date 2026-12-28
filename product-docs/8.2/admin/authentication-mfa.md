@@ -409,6 +409,7 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 | SSO Role Sync Mode | both | How sign-in reconciles an existing user's CMS roles with the roles mapped from the current IdP claims. **Additive** (default) only adds mapped roles. **Authoritative** also revokes mapped roles the user no longer gets from the IdP — see [SSO role sync modes](#sso-role-sync-modes-additive-and-authoritative). |
 | Issuer URL, Client ID, Client Secret, Scopes | OIDC | Issuer and client ID are required; the client secret is required when creating a provider and is **write-only** — it is encrypted at rest with the cluster encryption key, never returned by the API or shown in the UI, and blank-on-edit keeps the stored secret. |
 | Token Endpoint Auth Method | OIDC | How client credentials are presented at the token endpoint: **Automatic (from discovery)** (default), **Client secret (HTTP Basic header)** (`client_secret_basic`), or **Client secret (form body)** (`client_secret_post`). An explicit basic/post choice always wins over discovery metadata — including when explicit endpoint overrides skip discovery. Set this explicitly for IdPs that require Basic authentication but whose discovery metadata is unavailable or omits `token_endpoint_auth_methods_supported`. |
+| UserInfo Endpoint | OIDC | Optional override for the OpenID Connect **UserInfo** endpoint. When blank, the `userinfo_endpoint` from provider discovery is used. At sign-in the endpoint is called only when the verified ID token lacks a claim sign-in needs (see [UserInfo fallback](#userinfo-fallback-for-missing-id-token-claims)); it must share the issuer's origin (`https`, or loopback `http` for mock IdPs) or the fallback is skipped. |
 | IdP Entity ID, IdP SSO URL, IdP SLO URL, IdP Signing Certificate, Additional IdP Signing Certificates | SAML | Entity ID and SSO URL are required, as is at least one trusted IdP signing certificate: the primary certificate, or an entry under **Additional IdP Signing Certificates** for rollover. The SP signing certificate and private key must be supplied together; the private key is likewise write-only and encrypted at rest. |
 | SP Encryption Certificate, SP Encryption Private Key | SAML | Optional pair, supplied together (an RSA key pair whose private key matches the certificate). The certificate is published in the SP metadata as an `encryption` KeyDescriptor so the IdP can encrypt assertions to it; the private key is write-only, encrypted at rest, never returned, and blank-on-edit keeps the stored key. To remove the pair, tick **Clear the SP encryption keypair on save** — clearing the fields alone is rejected as a half-pair rather than silently dropping the stored key. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
 | Claim Role Mappings | both | External claim/attribute → CMS role rules (for example IdP `groups` value `cms-editors` → CMS role `Editor`). An empty external value matches any value for that claim. |
@@ -490,6 +491,32 @@ and external entities are forbidden); refresh additionally requires an absolute 
 bounds fetch time and response size. Documents without a usable SSO service or signing
 certificate, or with a non-`https` endpoint, are rejected without changing the stored provider.
 
+**OIDC discovery auto-import / refresh.** For a saved OIDC provider, the editor offers
+**Fetch from discovery** (when no endpoint overrides are stored yet) or **Refresh discovery**,
+backed by `POST /services/sso/idp-configs/{providerId}/discovery/refresh`. The server fetches the
+stored provider's issuer discovery document (`<issuer>/.well-known/openid-configuration`)
+SSRF-safely — the target is always the stored provider's issuer (no URL is accepted from the
+caller), `https` is required (loopback `http` only for mock IdPs), embedded credentials are
+rejected, redirects are never followed, timeouts and response size are bounded, and no
+credentials are sent or echoed. The discovered `issuer` must match the configured issuer, and
+every discovered endpoint must be an allowed URL on the issuer scheme/host/port; a mismatch,
+fetch failure, or unsafe/cross-origin endpoint returns an error and leaves the stored provider
+unchanged. On success the stored `authorizationEndpoint`, `tokenEndpoint`, `jwksUri`,
+`userInfoEndpoint`, and `endSessionEndpoint` are updated from `authorization_endpoint`,
+`token_endpoint`, `jwks_uri`, `userinfo_endpoint`, and `end_session_endpoint` (optional
+endpoints absent from the document keep their stored values). `tokenEndpointAuthMethod` is set
+to a supported method advertised by `token_endpoint_auth_methods_supported` when the provider is
+on **Automatic**; an explicit **Client secret (HTTP Basic header)** or **Client secret (form
+body)** choice is preserved. A method selected by discovery stays discovery-derived: saving the
+provider for an unrelated edit (display name, scopes, endpoints) keeps following later discovery
+changes, while explicitly choosing **Client secret (HTTP Basic header)** or **Client secret (form
+body)** in the editor marks the value as an administrator override. The response carries a
+field-level change summary (previous and new
+values) and the updated configuration (secrets redacted), which the editor shows as an inline
+diff next to the refreshed fields. Save issuer changes before refreshing discovery; if the
+stored issuer changes while a refresh is in flight, the refresh is rejected (HTTP `409`) rather
+than mixing endpoints from two issuers.
+
 ### OIDC sign-in (live handshake)
 
 Enabled OIDC providers appear on the sign-in page as **Sign in with \<provider\>** buttons.
@@ -540,6 +567,42 @@ Selecting one starts an OpenID Connect Authorization Code flow with PKCE (`S256`
    enabled **and** at least one CMS role maps; the verified `email` claim and the `name` claim
    are stored on the JIT account when present.
 
+#### UserInfo fallback for missing ID token claims
+
+Some identity providers omit the email, user name, or group claims from the ID token and serve
+them only from the OpenID Connect **UserInfo** endpoint. When a UserInfo endpoint is configured
+(or advertised as `userinfo_endpoint` in discovery) **and** the verified ID token lacks a claim
+sign-in needs — the effective **Username Claim** (or `preferred_username`; a missing configured
+username claim triggers the fallback even when a fallback name is present, because the configured
+claim outranks the fallbacks), the effective **Email Claim** (or `email`), the effective
+**Groups Claim** (or `groups`), or any claim a claim-role mapping reads — the server calls that
+endpoint once, presenting the token response's access token as a Bearer token. The call uses the same protections as the rest of the handshake: the
+endpoint must be an allowed issuer-origin `https` URL (loopback `http` only for mock IdPs) with
+no embedded credentials, redirects are never followed, and connect/read deadlines and a response
+size cap bound the request.
+
+The UserInfo response is merged defensively:
+
+- Its `sub` must match the verified ID token's `sub` exactly. A mismatch **rejects sign-in** —
+  claims belonging to a different subject are never merged.
+- Only claims **absent** from the ID token are filled. Values the ID token asserts always win,
+  and the registered ID-token claims (`iss`, `aud`, `exp`, `nbf`, `iat`, `jti`, `azp`, `nonce`),
+  `sub`, and `sid` are never taken from UserInfo. In particular, the email address and its
+  `email_verified` flag merge as a bound pair: a verification flag is filled only when the ID
+  token does not assert it (an explicit `false` is never overwritten) and only for the address it
+  verifies — when the ID token already asserts an email, UserInfo's flag merges only if UserInfo
+  asserts the identical address, and an address filled from UserInfo never inherits verification
+  the ID token asserted without an address — so an unverified email still never matches an
+  existing account or is stored on a JIT account.
+- If the endpoint is missing or unsafe, returns a non-2xx status, times out, or returns a
+  malformed or subject-less body, sign-in continues with the ID token claims alone and the server
+  log records a sanitized diagnostic (provider and HTTP status/host only — never access tokens,
+  subjects, or claim values). When the ID token alone is insufficient (for example no mapped
+  role), sign-in then fails with the usual message.
+
+When the ID token already carries every required claim, the UserInfo endpoint is not called at
+all, so providers that do not need the fallback see no behavior change.
+
 Successful SSO sign-in creates the normal CMS session (including the interactive MFA policy
 and audit logging) and honors the post-login redirect validated by the login flow. SAML 2.0
 providers are likewise offered as live sign-in handshakes — see
@@ -555,7 +618,14 @@ run the SSRF-safe live IdP reachability probe described above (the result's `liv
 live-mode outcomes). OIDC providers also expose `GET /{id}/jwks` (cached JWKS diagnostics: key
 ids, last fetch time, next refresh time, last fetch/signature error; reads the in-memory cache
 only and never contacts the IdP) and `POST /{id}/jwks/refresh` (SSRF-safe manual refresh against
-the stored provider's validated JWKS URI). Saved SAML providers also expose the SP metadata
+the stored provider's validated JWKS URI). OIDC providers also expose
+`POST /{id}/discovery/refresh` to auto-import or refresh their endpoints from the stored issuer's
+discovery document (Admin-only; 400 for non-OIDC providers or an unsafe stored issuer; 502 when
+the discovery fetch, issuer check, or discovered-endpoint validation fails), returning a
+field-level change summary. OIDC read responses include `tokenEndpointAuthMethodExplicit`
+(`true` only for an administrator-saved `client_secret_basic`/`client_secret_post` override,
+`false` for Automatic or a discovery-selected method); send it back unchanged on `PUT` so an
+unrelated edit preserves discovery provenance. Saved SAML providers also expose the SP metadata
 download in Admin (**Download SP Metadata**, `GET /auth/saml/{providerId}/metadata`).
 
 ### SAML 2.0 Service Provider sign-in

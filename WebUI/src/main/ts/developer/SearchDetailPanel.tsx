@@ -22,6 +22,8 @@ import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/d
 import {
   SEARCH_DESIGN_GAPS,
   SEARCH_NAME_MAX,
+  SEARCH_PARENT_CATEGORY_DEFAULT,
+  SEARCH_PARENT_CATEGORY_VALUES,
   SEARCH_TYPE_CUSTOM,
   SEARCH_TYPE_STANDARD,
   canonicalSearchType,
@@ -32,18 +34,24 @@ import {
   isCustomSearchType,
   isPackagedSearchName,
   isSearchWriteReady,
+  isValidSearchMaxResultsText,
   isValidSearchName,
   isValidSearchUrl,
+  normalizeSearchMaxResults,
   normalizeSearchName,
   normalizeSearchUrl,
+  parseSearchMaxResultsText,
+  parseSearchParentCategory,
   saveSearch,
+  type SearchParentCategoryValue,
   type SearchWriteBody,
 } from "../api/developer/searchesApi";
+import { VIEW_CATEGORY_MSG } from "../contentExplorer/viewCatalog";
+import { message } from "../i18n/message";
 import type { SearchDef, SearchFieldSummary } from "../api/developer/types";
 import {
   catalogColors,
   errorAlert,
-  metaGrid,
 } from "./catalogStyles";
 import { SimpleCatalogTable } from "./CatalogTable";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
@@ -162,6 +170,13 @@ export function SearchDetailPanel({
   const [type, setType] = useState(SEARCH_TYPE_STANDARD);
   const [url, setUrl] = useState("");
   const [displayFormatId, setDisplayFormatId] = useState("");
+  const [parentCategory, setParentCategory] = useState<SearchParentCategoryValue>(
+    SEARCH_PARENT_CATEGORY_DEFAULT,
+  );
+  const [maxResultsText, setMaxResultsText] = useState("");
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [userCustomizable, setUserCustomizable] = useState(false);
+  const [useExternalSearch, setUseExternalSearch] = useState(false);
   const [searchEngineType, setSearchEngineType] = useState("");
   const [searchMode, setSearchMode] = useState("");
   const [fullTextQuery, setFullTextQuery] = useState("");
@@ -226,6 +241,13 @@ export function SearchDetailPanel({
         setType(typeFromDetail(d, SEARCH_TYPE_STANDARD));
         setUrl(d.url || "");
         setDisplayFormatId(d.displayFormatId == null ? "" : String(d.displayFormatId));
+        setParentCategory(
+          parseSearchParentCategory(d.parentCategory) ?? SEARCH_PARENT_CATEGORY_DEFAULT,
+        );
+        setMaxResultsText(normalizeSearchMaxResults(d.maximumResultSize));
+        setCaseSensitive(Boolean(d.caseSensitive));
+        setUserCustomizable(Boolean(d.userCustomizable));
+        setUseExternalSearch(Boolean(d.useExternalSearch));
         setSearchEngineType(ftsText(d.searchEngineType));
         setSearchMode(ftsText(d.searchMode));
         setFullTextQuery(ftsText(d.fullTextQuery));
@@ -256,6 +278,13 @@ export function SearchDetailPanel({
   const loadedType = typeFromDetail(detail, SEARCH_TYPE_STANDARD);
   const loadedUrl = detail?.url || "";
   const loadedDf = detail?.displayFormatId == null ? "" : String(detail.displayFormatId);
+  const loadedParentCategory =
+    parseSearchParentCategory(detail?.parentCategory) ?? SEARCH_PARENT_CATEGORY_DEFAULT;
+  const loadedMaxResultsText = normalizeSearchMaxResults(detail?.maximumResultSize);
+  const loadedCaseSensitive = Boolean(detail?.caseSensitive);
+  const loadedUserCustomizable = Boolean(detail?.userCustomizable);
+  const loadedUseExternalSearch = Boolean(detail?.useExternalSearch);
+  const maxResultsValid = isValidSearchMaxResultsText(maxResultsText);
   const loadedEngine = ftsText(detail?.searchEngineType);
   const loadedMode = ftsText(detail?.searchMode);
   const loadedFullText = ftsText(detail?.fullTextQuery);
@@ -276,6 +305,14 @@ export function SearchDetailPanel({
     bodyFilter !== loadedBodyFilter ||
     folderPath !== loadedFolder ||
     includeSubFolders !== loadedSubFolders;
+  const maxResultsDirty =
+    maxResultsText.trim() !== "" && maxResultsText.trim() !== loadedMaxResultsText;
+  const settingsDirty =
+    parentCategory !== loadedParentCategory ||
+    maxResultsDirty ||
+    caseSensitive !== loadedCaseSensitive ||
+    userCustomizable !== loadedUserCustomizable ||
+    useExternalSearch !== loadedUseExternalSearch;
   const dirty =
     isNew ||
     normalizeSearchName(name) !== loadedName ||
@@ -284,6 +321,7 @@ export function SearchDetailPanel({
     canonicalSearchType(type) !== canonicalSearchType(loadedType) ||
     normalizeSearchUrl(url) !== normalizeSearchUrl(loadedUrl) ||
     displayFormatId !== loadedDf ||
+    settingsDirty ||
     optionsDirty;
   const loadedFields = normalizeSearchFields(detail?.fields);
   const hideFieldEditor = packaged || customUrl;
@@ -299,6 +337,7 @@ export function SearchDetailPanel({
     !busy &&
     anyDirty &&
     !packaged &&
+    maxResultsValid &&
     (isNew || heldLock) &&
     isSearchWriteReady({ isNew, name, type, url });
   // Step-0 Continue gate mirrors the identity half of canSave: name readiness
@@ -316,9 +355,24 @@ export function SearchDetailPanel({
       label,
       description,
       type: canonicalSearchType(type),
+      parentCategory:
+        parseSearchParentCategory(parentCategory) ?? SEARCH_PARENT_CATEGORY_DEFAULT,
     };
     if (df.trim()) {
       body.displayFormatId = df.trim();
+    }
+    const maxResults = parseSearchMaxResultsText(maxResultsText);
+    if (maxResults !== undefined && (isNew || maxResultsDirty)) {
+      body.maximumResultSize = maxResults;
+    }
+    if (isNew || caseSensitive !== loadedCaseSensitive) {
+      body.caseSensitive = caseSensitive;
+    }
+    if (isNew || userCustomizable !== loadedUserCustomizable) {
+      body.userCustomizable = userCustomizable;
+    }
+    if (!customUrl && (isNew || useExternalSearch !== loadedUseExternalSearch)) {
+      body.useExternalSearch = useExternalSearch;
     }
     // FTS / folder scope: when dirty send every option (empty clears), otherwise
     // carry only the non-empty values so create keeps them.
@@ -432,6 +486,13 @@ export function SearchDetailPanel({
     setType(typeFromDetail(saved, SEARCH_TYPE_STANDARD));
     setUrl(saved.url || "");
     setDisplayFormatId(saved.displayFormatId == null ? "" : String(saved.displayFormatId));
+    setParentCategory(
+      parseSearchParentCategory(saved.parentCategory) ?? SEARCH_PARENT_CATEGORY_DEFAULT,
+    );
+    setMaxResultsText(normalizeSearchMaxResults(saved.maximumResultSize));
+    setCaseSensitive(Boolean(saved.caseSensitive));
+    setUserCustomizable(Boolean(saved.userCustomizable));
+    setUseExternalSearch(Boolean(saved.useExternalSearch));
     setSearchEngineType(ftsText(saved.searchEngineType));
     setSearchMode(ftsText(saved.searchMode));
     setFullTextQuery(ftsText(saved.fullTextQuery));
@@ -662,7 +723,16 @@ export function SearchDetailPanel({
           style={inputStyle}
           value={type}
           disabled={fieldDisabled}
-          onChange={(e) => setType(e.target.value)}
+          onChange={(e) => {
+            const next = e.target.value;
+            setType(next);
+            if (isCustomSearchType(next)) {
+              setUseExternalSearch(false);
+              if (searchEngineType === "external") {
+                setSearchEngineType("");
+              }
+            }
+          }}
         >
           {TYPE_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>
@@ -700,6 +770,90 @@ export function SearchDetailPanel({
           autoComplete="off"
         />
       </div>
+      <div style={fieldStyle}>
+        <label htmlFor="sr-parent-category">{DEV_MSG.SR_FORM_PARENT_CATEGORY}</label>
+        <select
+          id="sr-parent-category"
+          data-testid="developer-sr-parent-category"
+          style={inputStyle}
+          value={parentCategory}
+          disabled={fieldDisabled}
+          onChange={(e) =>
+            setParentCategory(
+              parseSearchParentCategory(e.target.value) ?? SEARCH_PARENT_CATEGORY_DEFAULT,
+            )
+          }
+        >
+          {SEARCH_PARENT_CATEGORY_VALUES.map((category) => (
+            <option key={category} value={category}>
+              {message(VIEW_CATEGORY_MSG[category])}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div style={fieldStyle}>
+        <label htmlFor="sr-max-results">{DEV_MSG.SR_FORM_MAX_RESULTS}</label>
+        <input
+          id="sr-max-results"
+          data-testid="developer-sr-max-results"
+          style={{ ...inputStyle, fontFamily: "monospace" }}
+          inputMode="numeric"
+          value={maxResultsText}
+          disabled={fieldDisabled}
+          onChange={(e) => setMaxResultsText(e.target.value)}
+          autoComplete="off"
+        />
+        <span
+          data-testid="developer-sr-max-results-hint"
+          style={{
+            color: maxResultsValid ? catalogColors.muted : "#c53030",
+            fontSize: "0.85rem",
+          }}
+        >
+          {DEV_MSG.SR_MAX_RESULTS_INVALID}
+        </span>
+      </div>
+      <div style={{ ...fieldStyle, flexDirection: "row", alignItems: "center", gap: "8px" }}>
+        <input
+          id="sr-case-sensitive"
+          data-testid="developer-sr-case-sensitive"
+          type="checkbox"
+          checked={caseSensitive}
+          disabled={fieldDisabled}
+          onChange={(e) => setCaseSensitive(e.target.checked)}
+        />
+        <label htmlFor="sr-case-sensitive">{DEV_MSG.SR_FORM_CASE_SENSITIVE}</label>
+      </div>
+      <div style={{ ...fieldStyle, flexDirection: "row", alignItems: "center", gap: "8px" }}>
+        <input
+          id="sr-user-customizable"
+          data-testid="developer-sr-user-customizable"
+          type="checkbox"
+          checked={userCustomizable}
+          disabled={fieldDisabled}
+          onChange={(e) => setUserCustomizable(e.target.checked)}
+        />
+        <label htmlFor="sr-user-customizable">{DEV_MSG.SR_FORM_USER_CUSTOMIZABLE}</label>
+      </div>
+      <div style={{ ...fieldStyle, flexDirection: "row", alignItems: "center", gap: "8px" }}>
+        <input
+          id="sr-use-external-search"
+          data-testid="developer-sr-use-external-search"
+          type="checkbox"
+          checked={useExternalSearch && !customUrl}
+          disabled={fieldDisabled || customUrl}
+          onChange={(e) => {
+            const checked = e.target.checked;
+            setUseExternalSearch(checked);
+            if (checked) {
+              setSearchEngineType("external");
+            } else if (searchEngineType === "external") {
+              setSearchEngineType("");
+            }
+          }}
+        />
+        <label htmlFor="sr-use-external-search">{DEV_MSG.SR_FORM_USE_EXTERNAL_SEARCH}</label>
+      </div>
       <fieldset
         data-testid="developer-sr-fts"
         style={{ border: `1px solid ${catalogColors.softBorder}`, borderRadius: "4px", marginBottom: "12px" }}
@@ -713,7 +867,15 @@ export function SearchDetailPanel({
             style={inputStyle}
             value={searchEngineType}
             disabled={fieldDisabled}
-            onChange={(e) => setSearchEngineType(e.target.value)}
+            onChange={(e) => {
+              const value = e.target.value;
+              setSearchEngineType(value);
+              if (value === "external") {
+                setUseExternalSearch(true);
+              } else if (useExternalSearch) {
+                setUseExternalSearch(false);
+              }
+            }}
           >
             <option value="">{DEV_MSG.FTS_ENGINE_DEFAULT}</option>
             <option value="internal">{DEV_MSG.FTS_ENGINE_INTERNAL}</option>
@@ -944,16 +1106,6 @@ export function SearchDetailPanel({
               <>
                 {detail?.description && !dirty ? (
                   <p style={{ marginTop: 0, color: catalogColors.muted }}>{detail.description}</p>
-                ) : null}
-                {detail?.guid?.stringValue ? (
-                  <dl style={metaGrid}>
-                    <dt>{DEV_MSG.SR_COL_MAX}</dt>
-                    <dd style={{ margin: 0 }}>
-                      {detail.maximumResultSize != null ? String(detail.maximumResultSize) : "—"}
-                    </dd>
-                    <dt>{DEV_MSG.SR_COL_CASE}</dt>
-                    <dd style={{ margin: 0 }}>{detail.caseSensitive ? DEV_MSG.YES : DEV_MSG.NO}</dd>
-                  </dl>
                 ) : null}
 
                 {identityFields}

@@ -31,6 +31,7 @@ vi.mock("../../../main/ts/api/sso/ssoIdpApi", async () => {
     fetchSsoIdpConfigs: vi.fn(),
     fetchSsoJwksDiagnostics: vi.fn(),
     refreshSsoJwks: vi.fn(),
+    refreshSsoOidcDiscovery: vi.fn(),
     saveSsoIdpConfig: vi.fn(),
     previewSsoClaimMapping: vi.fn(),
     deleteSsoIdpConfig: vi.fn(),
@@ -142,6 +143,31 @@ describe("SsoIdpSection", () => {
       lastRotationAt: "2026-12-26T12:06:00Z",
       valid: true,
       messages: ["JWKS refreshed from the stored provider endpoint."],
+    });
+    vi.mocked(api.refreshSsoOidcDiscovery).mockResolvedValue({
+      id: "okta",
+      type: "OIDC",
+      issuer: "https://idp.example.com",
+      changed: true,
+      changes: [
+        {
+          field: "authorizationEndpoint",
+          newValue: "https://idp.example.com/oauth2/authorize",
+        },
+        {
+          field: "tokenEndpointAuthMethod",
+          previousValue: "auto",
+          newValue: "client_secret_post",
+        },
+      ],
+      config: {
+        ...sampleConfig(),
+        authorizationEndpoint: "https://idp.example.com/oauth2/authorize",
+        tokenEndpoint: "https://idp.example.com/oauth2/token",
+        jwksUri: "https://idp.example.com/oauth2/jwks",
+        tokenEndpointAuthMethod: "client_secret_post",
+      },
+      messages: ["OIDC discovery document fetched from https://idp.example.com."],
     });
   });
 
@@ -1292,5 +1318,566 @@ describe("SsoIdpSection", () => {
     expect(screen.queryByTestId("sso-idp-email-claim")).toBeNull();
     expect(screen.queryByTestId("sso-idp-groups-claim")).toBeNull();
     expect(screen.queryByTestId("sso-idp-claim-preview-panel")).toBeNull();
+  });
+
+  // --------------------------------------- OIDC discovery refresh (#9273)
+
+  it("fetches OIDC discovery for a saved provider and shows the inline diff (#9273)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    const button = screen.getByTestId("sso-idp-discovery-refresh");
+    expect(button.textContent).toContain("Fetch from discovery");
+    fireEvent.click(button);
+
+    await waitFor(() =>
+      expect(api.refreshSsoOidcDiscovery).toHaveBeenCalledWith("okta"),
+    );
+    const result = await screen.findByTestId("sso-idp-discovery-result");
+    expect(result.textContent).toContain("Discovery updated 2 field(s).");
+    expect(screen.getByTestId("sso-idp-discovery-changes").textContent).toContain(
+      "authorizationEndpoint",
+    );
+    expect(
+      screen.getByTestId("sso-idp-discovery-change-authorizationEndpoint").textContent,
+    ).toContain("https://idp.example.com/oauth2/authorize");
+    // Status is rendered through localized TMX strings only, never raw server messages.
+    expect(screen.queryByTestId("sso-idp-discovery-messages")).toBeNull();
+    // Refreshed values populate the form state (auth method select reflects discovery).
+    expect(
+      (screen.getByTestId("sso-idp-token-auth-method") as HTMLSelectElement).value,
+    ).toBe("client_secret_post");
+    // With endpoints present the button now offers a refresh.
+    expect(screen.getByTestId("sso-idp-discovery-refresh").textContent).toContain(
+      "Refresh discovery",
+    );
+  });
+
+  it("surfaces OIDC discovery refresh errors inline (#9273)", async () => {
+    vi.mocked(api.refreshSsoOidcDiscovery).mockRejectedValue(
+      new Error("OIDC discovery issuer does not match the configured issuer"),
+    );
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+
+    const error = await screen.findByTestId("sso-idp-discovery-error");
+    expect(error.textContent).toContain(
+      "OIDC discovery issuer does not match the configured issuer",
+    );
+    expect(screen.queryByTestId("sso-idp-discovery-result")).toBeNull();
+  });
+
+  it("offers OIDC discovery refresh only for OIDC providers (#9273)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    expect(screen.queryByTestId("sso-idp-discovery-refresh")).toBeNull();
+  });
+
+  it("does not apply a late discovery result to a newer editor session (#9273)", async () => {
+    const azure: SsoIdpConfig = {
+      ...sampleConfig(),
+      id: "azure",
+      displayName: "Azure OIDC",
+    };
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleConfig(), azure]);
+    let resolveDiscovery!: (
+      value: Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>,
+    ) => void;
+    const pending = new Promise<
+      Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>
+    >((resolve) => {
+      resolveDiscovery = resolve;
+    });
+    vi.mocked(api.refreshSsoOidcDiscovery).mockImplementation(() => pending);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+    await waitFor(() =>
+      expect(api.refreshSsoOidcDiscovery).toHaveBeenCalledWith("okta"),
+    );
+
+    fireEvent.click(screen.getByTestId("sso-idp-edit-azure"));
+    fireEvent.change(screen.getByTestId("sso-idp-display-name"), {
+      target: { value: "Azure Edited" },
+    });
+
+    resolveDiscovery({
+      id: "okta",
+      type: "OIDC",
+      issuer: "https://idp.example.com",
+      changed: true,
+      changes: [
+        {
+          field: "authorizationEndpoint",
+          newValue: "https://idp.example.com/oauth2/authorize",
+        },
+      ],
+      config: {
+        ...sampleConfig(),
+        authorizationEndpoint: "https://idp.example.com/oauth2/authorize",
+      },
+      messages: [],
+    });
+    await waitFor(() =>
+      expect(api.fetchSsoIdpConfigs).toHaveBeenCalledTimes(2),
+    );
+    await act(async () => {
+      /* flush the guarded completion */
+    });
+
+    expect(
+      (screen.getByTestId("sso-idp-display-name") as HTMLInputElement).value,
+    ).toBe("Azure Edited");
+    expect(screen.queryByTestId("sso-idp-discovery-result")).toBeNull();
+  });
+
+  it("requires unsaved issuer edits to be saved before discovery refresh (#9273 Codex P2)", async () => {
+    vi.mocked(api.refreshSsoOidcDiscovery).mockClear();
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://other.example.com" },
+    });
+
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+
+    const error = await screen.findByTestId("sso-idp-discovery-error");
+    expect(error.textContent).toContain(
+      "Save issuer changes before fetching discovery.",
+    );
+    expect(api.refreshSsoOidcDiscovery).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("sso-idp-discovery-result")).toBeNull();
+  });
+
+  it("treats issuer paths as case-sensitive when gating discovery (#9273 Codex P2)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      { ...sampleConfig(), issuer: "https://idp.example.com/realms/Team" },
+    ]);
+    vi.mocked(api.refreshSsoOidcDiscovery).mockClear();
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://idp.example.com/realms/team" },
+    });
+
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+
+    const error = await screen.findByTestId("sso-idp-discovery-error");
+    expect(error.textContent).toContain(
+      "Save issuer changes before fetching discovery.",
+    );
+    expect(api.refreshSsoOidcDiscovery).not.toHaveBeenCalled();
+  });
+
+  it("preserves an unsaved explicit token auth method choice on discovery merge (#9273 Codex P2)", async () => {
+    vi.mocked(api.refreshSsoOidcDiscovery).mockResolvedValue({
+      id: "okta",
+      type: "OIDC",
+      issuer: "https://idp.example.com",
+      changed: true,
+      changes: [
+        {
+          field: "tokenEndpointAuthMethod",
+          previousValue: "auto",
+          newValue: "client_secret_post",
+        },
+      ],
+      config: {
+        ...sampleConfig(),
+        authorizationEndpoint: "https://idp.example.com/oauth2/authorize",
+        tokenEndpointAuthMethod: "client_secret_post",
+      },
+      messages: [],
+    });
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    // The admin picks an explicit Basic choice before/while discovery runs.
+    fireEvent.change(screen.getByTestId("sso-idp-token-auth-method"), {
+      target: { value: "client_secret_basic" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+    await screen.findByTestId("sso-idp-discovery-result");
+
+    expect(
+      (screen.getByTestId("sso-idp-token-auth-method") as HTMLSelectElement).value,
+    ).toBe("client_secret_basic");
+
+    // Selecting Automatic again must receive the method discovery persisted (#9273 P2).
+    vi.mocked(api.refreshSsoOidcDiscovery).mockClear();
+    vi.mocked(api.refreshSsoOidcDiscovery).mockResolvedValue({
+      id: "okta",
+      type: "OIDC",
+      issuer: "https://idp.example.com",
+      changed: true,
+      changes: [
+        {
+          field: "tokenEndpointAuthMethod",
+          previousValue: "auto",
+          newValue: "client_secret_post",
+        },
+      ],
+      config: {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "client_secret_post",
+      },
+      messages: [],
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-token-auth-method"), {
+      target: { value: "auto" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+    await waitFor(() =>
+      expect(api.refreshSsoOidcDiscovery).toHaveBeenCalledWith("okta"),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("sso-idp-token-auth-method") as HTMLSelectElement).value,
+      ).toBe("client_secret_post"),
+    );
+  });
+
+  it("does not merge discovery endpoints when the issuer changes mid-request (#9273 Codex P2)", async () => {
+    let resolveDiscovery!: (
+      value: Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>,
+    ) => void;
+    const pending = new Promise<
+      Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>
+    >((resolve) => {
+      resolveDiscovery = resolve;
+    });
+    vi.mocked(api.refreshSsoOidcDiscovery).mockImplementation(() => pending);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+    await waitFor(() =>
+      expect(api.refreshSsoOidcDiscovery).toHaveBeenCalledWith("okta"),
+    );
+
+    // The admin edits the issuer while discovery for the saved issuer is in flight.
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://other.example.com" },
+    });
+
+    resolveDiscovery({
+      id: "okta",
+      type: "OIDC",
+      issuer: "https://idp.example.com",
+      changed: true,
+      changes: [
+        {
+          field: "tokenEndpointAuthMethod",
+          previousValue: "auto",
+          newValue: "client_secret_post",
+        },
+      ],
+      config: {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "client_secret_post",
+        authorizationEndpoint: "https://idp.example.com/oauth2/authorize",
+      },
+      messages: [],
+    });
+    await waitFor(() =>
+      expect(api.fetchSsoIdpConfigs).toHaveBeenCalledTimes(2),
+    );
+    await act(async () => {
+      /* flush the guarded completion */
+    });
+
+    const error = await screen.findByTestId("sso-idp-discovery-error");
+    expect(error.textContent).toContain(
+      "The issuer changed during the discovery refresh.",
+    );
+    expect(screen.queryByTestId("sso-idp-discovery-result")).toBeNull();
+    // The stale discovery result was not merged into the edited form.
+    expect(
+      (screen.getByTestId("sso-idp-issuer") as HTMLInputElement).value,
+    ).toBe("https://other.example.com");
+    expect(
+      (screen.getByTestId("sso-idp-token-auth-method") as HTMLSelectElement).value,
+    ).toBe("auto");
+  });
+
+  it("blocks reopening the refreshing provider while discovery is pending (#9273 Codex P2)", async () => {
+    let resolveDiscovery!: (
+      value: Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>,
+    ) => void;
+    const pending = new Promise<
+      Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>
+    >((resolve) => {
+      resolveDiscovery = resolve;
+    });
+    vi.mocked(api.refreshSsoOidcDiscovery).mockImplementation(() => pending);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.change(screen.getByTestId("sso-idp-display-name"), {
+      target: { value: "Okta Edited" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+    await waitFor(() =>
+      expect(api.refreshSsoOidcDiscovery).toHaveBeenCalledWith("okta"),
+    );
+
+    const edit = screen.getByTestId("sso-idp-edit-okta") as HTMLButtonElement;
+    expect(edit.disabled).toBe(true);
+    fireEvent.click(edit);
+    expect(
+      (screen.getByTestId("sso-idp-display-name") as HTMLInputElement).value,
+    ).toBe("Okta Edited");
+
+    resolveDiscovery({
+      id: "okta",
+      type: "OIDC",
+      issuer: "https://idp.example.com",
+      changed: true,
+      changes: [
+        {
+          field: "authorizationEndpoint",
+          newValue: "https://idp.example.com/oauth2/authorize",
+        },
+      ],
+      config: {
+        ...sampleConfig(),
+        authorizationEndpoint: "https://idp.example.com/oauth2/authorize",
+      },
+      messages: [],
+    });
+    await waitFor(() => expect(edit.disabled).toBe(false));
+  });
+
+  it("keeps the refreshing provider blocked after switching editors (#9273 Codex P2)", async () => {
+    const azure: SsoIdpConfig = {
+      ...sampleConfig(),
+      id: "azure",
+      displayName: "Azure OIDC",
+    };
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleConfig(), azure]);
+    let resolveDiscovery!: (
+      value: Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>,
+    ) => void;
+    const pending = new Promise<
+      Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>
+    >((resolve) => {
+      resolveDiscovery = resolve;
+    });
+    vi.mocked(api.refreshSsoOidcDiscovery).mockImplementation(() => pending);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+    await waitFor(() =>
+      expect(api.refreshSsoOidcDiscovery).toHaveBeenCalledWith("okta"),
+    );
+
+    // Switch to another provider mid-flight: the refreshing provider must stay blocked.
+    fireEvent.click(screen.getByTestId("sso-idp-edit-azure"));
+    const editOkta = screen.getByTestId("sso-idp-edit-okta") as HTMLButtonElement;
+    expect(editOkta.disabled).toBe(true);
+    fireEvent.click(editOkta);
+    expect(
+      (screen.getByTestId("sso-idp-display-name") as HTMLInputElement).value,
+    ).toBe("Azure OIDC");
+
+    resolveDiscovery({
+      id: "okta",
+      type: "OIDC",
+      issuer: "https://idp.example.com",
+      changed: true,
+      changes: [
+        {
+          field: "authorizationEndpoint",
+          newValue: "https://idp.example.com/oauth2/authorize",
+        },
+      ],
+      config: {
+        ...sampleConfig(),
+        authorizationEndpoint: "https://idp.example.com/oauth2/authorize",
+      },
+      messages: [],
+    });
+    await waitFor(() => expect(editOkta.disabled).toBe(false));
+  });
+
+  it("disables Save while a discovery refresh is in flight (#9273 Codex P2)", async () => {
+    let resolveDiscovery!: (
+      value: Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>,
+    ) => void;
+    const pending = new Promise<
+      Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>
+    >((resolve) => {
+      resolveDiscovery = resolve;
+    });
+    vi.mocked(api.refreshSsoOidcDiscovery).mockImplementation(() => pending);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    const save = screen.getByTestId("sso-idp-save") as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+    await waitFor(() =>
+      expect(api.refreshSsoOidcDiscovery).toHaveBeenCalledWith("okta"),
+    );
+    expect(save.disabled).toBe(true);
+    expect(
+      (screen.getByTestId("sso-idp-discovery-refresh") as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    resolveDiscovery({
+      id: "okta",
+      type: "OIDC",
+      issuer: "https://idp.example.com",
+      changed: false,
+      changes: [],
+      config: sampleConfig(),
+      messages: [],
+    });
+    await waitFor(() => expect(save.disabled).toBe(false));
+  });
+
+  it("does not show a late discovery failure in a newer editor session (#9273 Codex P2)", async () => {
+    const azure: SsoIdpConfig = {
+      ...sampleConfig(),
+      id: "azure",
+      displayName: "Azure OIDC",
+    };
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleConfig(), azure]);
+    let rejectDiscovery!: (reason: unknown) => void;
+    const pending = new Promise<
+      Awaited<ReturnType<typeof api.refreshSsoOidcDiscovery>>
+    >((_resolve, reject) => {
+      rejectDiscovery = reject;
+    });
+    vi.mocked(api.refreshSsoOidcDiscovery).mockImplementation(() => pending);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+    await waitFor(() =>
+      expect(api.refreshSsoOidcDiscovery).toHaveBeenCalledWith("okta"),
+    );
+
+    fireEvent.click(screen.getByTestId("sso-idp-edit-azure"));
+    rejectDiscovery(new Error("OIDC discovery fetch failed for okta"));
+    await act(async () => {
+      /* flush the guarded rejection */
+    });
+
+    expect(screen.queryByTestId("sso-idp-discovery-error")).toBeNull();
+    expect(screen.queryByTestId("sso-idp-discovery-result")).toBeNull();
+    expect(screen.getByTestId("sso-idp-form")).toBeDefined();
+  });
+
+  // ------------------------------- auth-method provenance round-trip (#9332)
+
+  it("preserves discovery-derived auth-method provenance on an unrelated save (#9332)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "client_secret_post",
+        tokenEndpointAuthMethodExplicit: false,
+        authorizationEndpoint: "https://idp.example.com/oauth2/authorize",
+        tokenEndpoint: "https://idp.example.com/oauth2/token",
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    expect(
+      (screen.getByTestId("sso-idp-token-auth-method") as HTMLSelectElement).value,
+    ).toBe("client_secret_post");
+    // Unrelated edit: rename only, leaving the auth-method control untouched.
+    fireEvent.change(screen.getByTestId("sso-idp-display-name"), {
+      target: { value: "Okta Renamed" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.displayName).toBe("Okta Renamed");
+    expect(payload.tokenEndpointAuthMethod).toBe("client_secret_post");
+    expect(payload.tokenEndpointAuthMethodExplicit).toBe(false);
+  });
+
+  it("marks an operator-selected auth method explicit and Automatic non-explicit (#9332)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "client_secret_post",
+        tokenEndpointAuthMethodExplicit: false,
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.change(screen.getByTestId("sso-idp-token-auth-method"), {
+      target: { value: "client_secret_basic" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const explicitPayload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(explicitPayload.tokenEndpointAuthMethod).toBe("client_secret_basic");
+    expect(explicitPayload.tokenEndpointAuthMethodExplicit).toBe(true);
+
+    vi.mocked(api.saveSsoIdpConfig).mockClear();
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "client_secret_basic",
+        tokenEndpointAuthMethodExplicit: true,
+      },
+    ]);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.change(screen.getByTestId("sso-idp-token-auth-method"), {
+      target: { value: "auto" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const autoPayload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(autoPayload.tokenEndpointAuthMethod).toBe("auto");
+    expect(autoPayload.tokenEndpointAuthMethodExplicit).toBe(false);
+  });
+
+  it("carries discovery provenance into the form after a refresh merge (#9332)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "client_secret_basic",
+        tokenEndpointAuthMethodExplicit: true,
+      },
+    ]);
+    vi.mocked(api.refreshSsoOidcDiscovery).mockResolvedValue({
+      id: "okta",
+      type: "OIDC",
+      issuer: "https://idp.example.com",
+      changed: true,
+      changes: [
+        {
+          field: "tokenEndpointAuthMethod",
+          previousValue: "client_secret_basic",
+          newValue: "client_secret_post",
+        },
+      ],
+      config: {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "client_secret_post",
+        tokenEndpointAuthMethodExplicit: false,
+      },
+      messages: [],
+    });
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    // Operator switches to Automatic so the refreshed discovery method is merged.
+    fireEvent.change(screen.getByTestId("sso-idp-token-auth-method"), {
+      target: { value: "auto" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+    await screen.findByTestId("sso-idp-discovery-result");
+
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.tokenEndpointAuthMethod).toBe("client_secret_post");
+    expect(payload.tokenEndpointAuthMethodExplicit).toBe(false);
   });
 });

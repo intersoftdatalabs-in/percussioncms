@@ -474,6 +474,78 @@ const BROWSER_UI_ENTRY = {
   readOnly: true,
 };
 
+// Read-only remaining operational system/config domain samples (#9357).
+const TIKA_ENTRY = {
+  key: "tika.parser.0.mimeExclude.0",
+  displayName: "Tika parser 0 excluded MIME type",
+  category: "Search",
+  sourceFile: "tika-config.xml",
+  dataType: "string",
+  currentValue: "image/jpeg",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const FEATURESET_ENTRY = {
+  key: "featureset.ContentExplorer.version.2.introduced",
+  displayName: "Feature set entry ContentExplorer version introduced date",
+  category: "Server",
+  sourceFile: "featureset.xml",
+  dataType: "string",
+  currentValue: "20031101",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const STYLESHEET_CLEANUP_ENTRY = {
+  key: "stylesheetCleanupFilter.allowedNamespace.0.declValue",
+  displayName: "Stylesheet cleanup namespace 0 declValue",
+  category: "Server",
+  sourceFile: "stylesheetCleanupFilter.xml",
+  dataType: "string",
+  currentValue: "*xhtml*",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const CREATE_TRANSLATIONS_ENTRY = {
+  key: "createTranslations.sys_relationshiptype",
+  displayName: "Translation relationship type",
+  category: "Server",
+  sourceFile: "sys_createTranslations.properties",
+  dataType: "string",
+  currentValue: "Translation",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const CONTENT_CONNECTOR_SECRET_ENTRY = {
+  key: "contentConnector.Connection.Password",
+  displayName: "Content connector Connection (Password) Password",
+  category: "Import",
+  sourceFile: "contentconnector.xml",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
 test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   test("Admin can search the live catalog and inspect the restart flag", async ({
     page,
@@ -3313,6 +3385,158 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     });
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
     assertQuietConsole(consoleErrors);
+  });
+
+  test("remaining operational files render masked with filters (#9357)", async ({ page }) => {
+    // Deterministic intercept: tika/featureset/stylesheet/translations/content-connector
+    // entries must show the Read-only badge, the masked connector password, and the new
+    // source-file filter options.
+    const consoleErrors = watchConsole(page);
+    const entries = [
+      TIKA_ENTRY,
+      FEATURESET_ENTRY,
+      STYLESHEET_CLEANUP_ENTRY,
+      CREATE_TRANSLATIONS_ENTRY,
+      CONTENT_CONNECTOR_SECRET_ENTRY,
+    ];
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const url = route.request().url();
+      const payload = url.includes("/configcatalog/contentConnector.Connection.Password")
+        ? CONTENT_CONNECTOR_SECRET_ENTRY
+        : entries;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    for (const entry of entries) {
+      await expect(page.getByTestId(`config-readonly-${entry.key}`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId(`config-visibility-${entry.key}`)).toContainText("Admin");
+    }
+    await expect(
+      page.getByTestId("config-current-tika.parser.0.mimeExclude.0"),
+    ).toContainText("image/jpeg");
+    await expect(
+      page.getByTestId("config-current-createTranslations.sys_relationshiptype"),
+    ).toContainText("Translation");
+    await expect(
+      page.getByTestId("config-current-contentConnector.Connection.Password"),
+    ).toContainText("********");
+
+    for (const source of [
+      "tika-config.xml",
+      "featureset.xml",
+      "stylesheetCleanupFilter.xml",
+      "sys_createTranslations.properties",
+      "contentconnector.xml",
+    ]) {
+      await expect(
+        page.locator(`#perc-config-source option[value="${source}"]`),
+      ).toHaveCount(1);
+    }
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9357-config-operational-readonly.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live remaining operational files are discovered masked and read-only (#9357)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+
+    const summary = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const fetchEntries = async (sourceFile) => {
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers },
+        );
+        if (!response.ok) {
+          throw new Error(
+            `configcatalog fetch failed for ${sourceFile}: HTTP ${response.status}`,
+          );
+        }
+        const body = JSON.parse(await response.text());
+        const entries = Array.isArray(body)
+          ? body
+          : body.ConfigurationCatalogEntry || body.entries;
+        if (!Array.isArray(entries)) {
+          throw new Error(`configcatalog response for ${sourceFile} is not an entry list`);
+        }
+        return entries;
+      };
+      const sources = [
+        "tika-config.xml",
+        "featureset.xml",
+        "stylesheetCleanupFilter.xml",
+        "sys_createTranslations.properties",
+        "contentconnector.xml",
+      ];
+      const bySource = {};
+      for (const sourceFile of sources) {
+        bySource[sourceFile] = await fetchEntries(sourceFile);
+      }
+      return bySource;
+    }, BASE_URL);
+
+    const all = Object.values(summary).flat();
+    test.skip(
+      all.length === 0,
+      "no remaining operational files discovered on this cell layout",
+    );
+    for (const [sourceFile, entries] of Object.entries(summary)) {
+      for (const entry of entries) {
+        expect(entry.readOnly).toBe(true);
+        expect(entry.visibility).toBe("ADMIN");
+        expect(entry.sourceFile).toBe(sourceFile);
+      }
+    }
+    const connectorPwd = (summary["contentconnector.xml"] || []).find(
+      (e) => e.key === "contentConnector.Connection.Password",
+    );
+    if (connectorPwd) {
+      expect(connectorPwd.category).toBe("Import");
+      expect(connectorPwd.secret).toBe(true);
+      expect(connectorPwd.currentValue == null || connectorPwd.currentValue === "********").toBe(
+        true,
+      );
+    }
+    const relType = (summary["sys_createTranslations.properties"] || []).find(
+      (e) => e.key === "createTranslations.sys_relationshiptype",
+    );
+    if (relType) {
+      expect(relType.category).toBe("Server");
+      expect(relType.currentValue).toBe("Translation");
+    }
   });
 
   test("non-Admin never mounts the configuration tab", async ({ page }) => {

@@ -21,6 +21,7 @@ import {
   fetchSsoJwksDiagnostics,
   previewSsoClaimMapping,
   refreshSsoJwks,
+  refreshSsoOidcDiscovery,
   saveSsoIdpConfig,
   SsoIdpForbiddenError,
   SSO_IDP_CONFIG_ROOT,
@@ -91,6 +92,27 @@ describe("fetchSsoIdpConfigs", () => {
     expect(out).toHaveLength(1);
     expect(out[0]?.id).toBe("okta");
     expect(out[0]?.clientSecret).toBeUndefined();
+  });
+
+  it("maps auth-method provenance from reads and leaves it undefined when omitted (#9332)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      SsoIdpConfig: [
+        {
+          ...SAMPLE,
+          tokenEndpointAuthMethod: "client_secret_post",
+          tokenEndpointAuthMethodExplicit: false,
+        },
+      ],
+    });
+    const out = await fetchSsoIdpConfigs();
+    expect(out[0]?.tokenEndpointAuthMethod).toBe("client_secret_post");
+    expect(out[0]?.tokenEndpointAuthMethodExplicit).toBe(false);
+
+    vi.mocked(client.get).mockResolvedValue({
+      SsoIdpConfig: [{ ...SAMPLE, tokenEndpointAuthMethod: "client_secret_basic" }],
+    });
+    const legacyOut = await fetchSsoIdpConfigs();
+    expect(legacyOut[0]?.tokenEndpointAuthMethodExplicit).toBeUndefined();
   });
 
   it("unwraps the production ArrayList envelope (Codex P1 round 2)", async () => {
@@ -228,6 +250,74 @@ describe("JWKS diagnostics API (#9192)", () => {
     expect(out.keyIds).toEqual(["kid-2"]);
     expect(out.lastRotationAt).toBe("2026-12-26T12:01:00Z");
     expect(out.valid).toBe(true);
+  });
+
+  it("POSTs the OIDC discovery refresh and maps the field-level diff (#9273)", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      SsoOidcDiscoveryRefreshResult: {
+        id: "okta",
+        type: "OIDC",
+        issuer: "https://idp.example.com",
+        changed: true,
+        changes: [
+          {
+            field: "authorizationEndpoint",
+            previousValue: null,
+            newValue: "https://idp.example.com/oauth2/authorize",
+          },
+          {
+            field: "tokenEndpointAuthMethod",
+            previousValue: "auto",
+            newValue: "client_secret_post",
+          },
+        ],
+        config: {
+          ...SAMPLE,
+          authorizationEndpoint: "https://idp.example.com/oauth2/authorize",
+          tokenEndpoint: "https://idp.example.com/oauth2/token",
+          jwksUri: "https://idp.example.com/oauth2/jwks",
+          tokenEndpointAuthMethod: "client_secret_post",
+          // Even a misbehaving server echo must not surface a write-only secret.
+          clientSecret: "must-not-surface",
+        },
+        messages: ["OIDC discovery document fetched from https://idp.example.com."],
+      },
+    });
+
+    const out = await refreshSsoOidcDiscovery("okta");
+
+    const [url] = vi.mocked(client.post).mock.calls[0] as unknown as [string];
+    expect(url).toContain("/sso/idp-configs/okta/discovery/refresh");
+    expect(out.id).toBe("okta");
+    expect(out.issuer).toBe("https://idp.example.com");
+    expect(out.changed).toBe(true);
+    expect(out.changes).toEqual([
+      {
+        field: "authorizationEndpoint",
+        previousValue: undefined,
+        newValue: "https://idp.example.com/oauth2/authorize",
+      },
+      {
+        field: "tokenEndpointAuthMethod",
+        previousValue: "auto",
+        newValue: "client_secret_post",
+      },
+    ]);
+    expect(out.config?.authorizationEndpoint).toBe(
+      "https://idp.example.com/oauth2/authorize",
+    );
+    expect(out.config?.tokenEndpointAuthMethod).toBe("client_secret_post");
+    expect(out.config?.clientSecret).toBeUndefined();
+    expect(out.messages).toEqual([
+      "OIDC discovery document fetched from https://idp.example.com.",
+    ]);
+  });
+
+  it("maps 403 to the typed forbidden error for OIDC discovery refresh (#9273)", async () => {
+    vi.mocked(client.post).mockRejectedValue({ status: 403, message: "Admin required" });
+    await expect(refreshSsoOidcDiscovery("okta")).rejects.toBeInstanceOf(
+      SsoIdpForbiddenError,
+    );
   });
 
   it("maps 403 to the typed forbidden error for diagnostics calls", async () => {

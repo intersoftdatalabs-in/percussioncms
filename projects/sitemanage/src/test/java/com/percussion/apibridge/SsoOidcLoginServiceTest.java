@@ -871,6 +871,350 @@ class SsoOidcLoginServiceTest {
     assertEquals(Set.of("Contributor"), directory.roles.get("victim@example.com"));
   }
 
+  // ------------------------------------------------------------------ UserInfo fallback (#9274)
+
+  @Test
+  void userInfoFallbackEnrichesClaimsMissingFromIdToken() throws Exception {
+    // The ID token carries none of preferred_username/email/groups; UserInfo serves all three
+    // (with email_verified=true) for the same subject.
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", null);
+    idp.extraClaims.put("email", null);
+    idp.extraClaims.put("email_verified", null);
+    idp.extraClaims.put("groups", null);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("preferred_username", "userinfo-user");
+    idp.userInfoClaims.put("email", "userinfo-user@example.com");
+    idp.userInfoClaims.put("email_verified", Boolean.TRUE);
+    idp.userInfoClaims.put("groups", List.of("qa-editors"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("userinfo-user", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals("sub-123", result.subject());
+    assertEquals("userinfo-user@example.com", directory.emails.get("userinfo-user"));
+    assertEquals(1, idp.userInfoFetches.get());
+    assertEquals("Bearer access-token", idp.lastUserInfoAuthorization);
+  }
+
+  @Test
+  void userInfoFallbackUsesDiscoveredEndpointWhenNoneConfigured() throws Exception {
+    saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
+    idp.advertiseUserInfoEndpoint = true;
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("groups", null);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("groups", List.of("qa-editors"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(1, idp.userInfoFetches.get());
+  }
+
+  @Test
+  void userInfoFallbackNotCalledWhenIdTokenHasRequiredClaims() throws Exception {
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals(0, idp.userInfoFetches.get(), "complete ID token must not call UserInfo");
+    assertNull(idp.lastUserInfoAuthorization);
+  }
+
+  @Test
+  void userInfoSubjectMismatchRejectsSignIn() throws Exception {
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("groups", null);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-999");
+    idp.userInfoClaims.put("groups", List.of("qa-editors"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+
+    assertEquals(ErrorCode.INVALID_TOKEN, ex.getErrorCode());
+    assertFalse(ex.getMessage().contains("access-token"), "access token must never leak");
+    assertEquals(1, idp.userInfoFetches.get());
+    assertTrue(directory.roles.isEmpty(), "mismatched UserInfo claims must never provision");
+  }
+
+  @Test
+  void userInfoNon2xxDegradesToIdTokenClaims() throws Exception {
+    // Email is missing (the trigger) but username/groups are complete, so a UserInfo 500 must
+    // degrade to the ID-token claims alone and sign-in still succeeds without an email.
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("email", null);
+    idp.userInfoStatus = 500;
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(1, idp.userInfoFetches.get());
+    assertFalse(directory.emails.containsKey("oidc-editor"));
+  }
+
+  @Test
+  void userInfoStalledBodyDegradesToIdTokenClaims() throws Exception {
+    // Headers arrive but the body stalls past the read deadline: same graceful degradation.
+    service =
+        new SsoOidcLoginService(
+            configAdaptor,
+            directory,
+            SsoOidcLoginService.defaultHttpClient(),
+            Duration.ofMillis(500));
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("email", null);
+    idp.stallUserInfoBody = true;
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    long startNanos = System.nanoTime();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+    long elapsedMillis = (System.nanoTime() - startNanos) / 1_000_000L;
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(1, idp.userInfoFetches.get());
+    assertTrue(elapsedMillis < 5_000L, "stalled UserInfo read took too long: " + elapsedMillis);
+  }
+
+  @Test
+  void userInfoIdTokenValuesWinOverUserInfoValues() throws Exception {
+    // Only groups are missing; UserInfo also asserts a different username/email. The verified
+    // ID token's values must win — UserInfo only fills what the ID token lacks.
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("groups", null);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("preferred_username", "userinfo-user");
+    idp.userInfoClaims.put("email", "userinfo-user@example.com");
+    idp.userInfoClaims.put("groups", List.of("qa-editors"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals("oidc-editor@example.com", directory.emails.get("oidc-editor"));
+    assertEquals(1, idp.userInfoFetches.get());
+  }
+
+  @Test
+  void userInfoEmailVerifiedForMatchingEmailMergesAndResolvesAccount() throws Exception {
+    // The ID token asserts the email but not email_verified; UserInfo verifies that identical
+    // address, so the verification flag merges and the verified-email resolution applies.
+    directory.roles.put("victim@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    SsoIdpConfig body = oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", null);
+    idp.extraClaims.put("email", "victim@example.com");
+    idp.extraClaims.put("email_verified", null);
+    idp.extraClaims.put("groups", null);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("email", "victim@example.com");
+    idp.userInfoClaims.put("email_verified", Boolean.TRUE);
+    idp.userInfoClaims.put("groups", List.of("qa-editors"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("victim@example.com", result.userName());
+    assertEquals(List.of("Contributor", "Editor"), result.roles());
+    assertEquals(1, idp.userInfoFetches.get());
+  }
+
+  @Test
+  void userInfoEmailVerifiedForDifferentEmailIsNotMerged() throws Exception {
+    // Codex P1 regression (#9274): UserInfo verifies a DIFFERENT email than the ID token's.
+    // Importing email_verified=true would falsely mark the retained unverified address as
+    // verified and could select its existing account — sign-in must fall through to sub.
+    directory.roles.put("victim@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    directory.roles.put("sub-123", new LinkedHashSet<>(List.of("Editor")));
+    SsoIdpConfig body = oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", null);
+    idp.extraClaims.put("email", "victim@example.com");
+    idp.extraClaims.put("email_verified", null);
+    idp.extraClaims.put("groups", null);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("email", "other@example.com");
+    idp.userInfoClaims.put("email_verified", Boolean.TRUE);
+    idp.userInfoClaims.put("groups", List.of("qa-editors"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("sub-123", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(Set.of("Contributor"), directory.roles.get("victim@example.com"));
+    assertEquals(1, idp.userInfoFetches.get());
+  }
+
+  @Test
+  void userInfoEmailDoesNotInheritUnboundIdTokenVerification() throws Exception {
+    // Codex P1 regression (#9274), mirror direction: the ID token asserts email_verified=true
+    // but NO email; UserInfo supplies an explicitly unverified email. Filling that address must
+    // not pair it with the ID token's unbound true flag — sign-in falls through to sub.
+    directory.roles.put("victim@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    directory.roles.put("sub-123", new LinkedHashSet<>(List.of("Editor")));
+    SsoIdpConfig body = oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", null);
+    idp.extraClaims.put("email", null);
+    idp.extraClaims.put("email_verified", Boolean.TRUE);
+    idp.extraClaims.put("groups", null);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("email", "victim@example.com");
+    idp.userInfoClaims.put("email_verified", Boolean.FALSE);
+    idp.userInfoClaims.put("groups", List.of("qa-editors"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("sub-123", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(Set.of("Contributor"), directory.roles.get("victim@example.com"));
+    assertEquals(1, idp.userInfoFetches.get());
+  }
+
+  @Test
+  void userInfoEmailMergesWhenUserInfoVerifiesItAndIdTokenFlagIsUnbound() throws Exception {
+    // Same unbound ID-token flag, but UserInfo supplies the pair (address + verified=true):
+    // the address merges consistently and verified-email resolution applies.
+    directory.roles.put("victim@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    SsoIdpConfig body = oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", null);
+    idp.extraClaims.put("email", null);
+    idp.extraClaims.put("email_verified", Boolean.TRUE);
+    idp.extraClaims.put("groups", null);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("email", "victim@example.com");
+    idp.userInfoClaims.put("email_verified", Boolean.TRUE);
+    idp.userInfoClaims.put("groups", List.of("qa-editors"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("victim@example.com", result.userName());
+    assertEquals(List.of("Contributor", "Editor"), result.roles());
+    assertEquals(1, idp.userInfoFetches.get());
+  }
+
+  @Test
+  void userInfoInvalidAccessTokenHeaderDegradesToIdTokenClaims() throws Exception {
+    // Codex P2 regression (#9274): a header-invalid access token must degrade to the ID-token
+    // claims instead of aborting an otherwise valid sign-in during request construction.
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("email", null);
+    idp.accessToken = "bad\ntoken";
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(0, idp.userInfoFetches.get(), "invalid header value must never be sent");
+  }
+
+  @Test
+  void userInfoStandardEmailDoesNotInheritVerificationWhenEmailClaimIsCustom() throws Exception {
+    // Codex P1 regression (#9274 round 3): emailClaim=mail but usernameClaim=email, so username
+    // resolution consumes the standard email claim. The ID token's unbound email_verified=true
+    // must not verify a UserInfo standard email that UserInfo itself marks unverified.
+    directory.roles.put("victim@example.com", new LinkedHashSet<>(List.of("Contributor")));
+    directory.roles.put("sub-123", new LinkedHashSet<>(List.of("Editor")));
+    SsoIdpConfig body = oidcBody(false, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUsernameClaim("email");
+    body.setEmailClaim("mail");
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.extraClaims = new LinkedHashMap<>();
+    idp.extraClaims.put("preferred_username", null);
+    idp.extraClaims.put("email", null);
+    idp.extraClaims.put("email_verified", Boolean.TRUE);
+    idp.extraClaims.put("groups", null);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("email", "victim@example.com");
+    idp.userInfoClaims.put("email_verified", Boolean.FALSE);
+    idp.userInfoClaims.put("groups", List.of("qa-editors"));
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("sub-123", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(Set.of("Contributor"), directory.roles.get("victim@example.com"));
+    assertEquals(1, idp.userInfoFetches.get());
+  }
+
+  @Test
+  void userInfoFallbackFetchesMissingConfiguredUsernameDespiteFallbackName() throws Exception {
+    // Codex P2 regression (#9274 round 3): usernameClaim=upn is absent from the ID token while
+    // preferred_username (the fallback mock account) is present. The configured claim outranks
+    // the fallback, so UserInfo must be fetched and its upn must select the account.
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setUsernameClaim("upn");
+    body.setUserInfoEndpoint(idp.issuer + "/userinfo");
+    saveProvider("corp", body);
+    idp.userInfoClaims = new LinkedHashMap<>();
+    idp.userInfoClaims.put("sub", "sub-123");
+    idp.userInfoClaims.put("upn", "custom.user");
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("custom.user", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    assertEquals(1, idp.userInfoFetches.get());
+  }
+
   @Test
   void stalledDiscoveryBodyReadTimesOut() throws Exception {
     // Regression (#8979 Erlang P2): response headers followed by a stalled body must fail at the
@@ -1268,6 +1612,13 @@ class SsoOidcLoginServiceTest {
     volatile boolean discoveryIssuerMismatch;
     volatile boolean crossOriginAuthorizationEndpoint;
     volatile boolean discoveryFails;
+    volatile boolean advertiseUserInfoEndpoint;
+    volatile String accessToken = "access-token";
+    volatile int userInfoStatus = 200;
+    volatile boolean stallUserInfoBody;
+    volatile Map<String, Object> userInfoClaims;
+    final AtomicInteger userInfoFetches = new AtomicInteger();
+    volatile String lastUserInfoAuthorization;
     volatile boolean stallDiscoveryBody;
     volatile boolean oversizedDiscoveryBody;
     volatile List<String> discoveryTokenAuthMethods;
@@ -1296,6 +1647,7 @@ class SsoOidcLoginServiceTest {
             respond(exchange, 200, jwksJson());
           });
       server.createContext("/token", this::handleToken);
+      server.createContext("/userinfo", this::handleUserInfo);
       server.createContext("/authorize", exchange -> respond(exchange, 200, "{}"));
       server.start();
     }
@@ -1345,6 +1697,9 @@ class SsoOidcLoginServiceTest {
               .append("/token\",\"jwks_uri\":\"")
               .append(issuer)
               .append("/jwks\"");
+      if (advertiseUserInfoEndpoint) {
+        json.append(",\"userinfo_endpoint\":\"").append(issuer).append("/userinfo\"");
+      }
       if (malformedDiscoveryTokenAuthMethods) {
         json.append(",\"token_endpoint_auth_methods_supported\":\"client_secret_basic\"");
       } else if (discoveryTokenAuthMethods != null) {
@@ -1441,16 +1796,111 @@ class SsoOidcLoginServiceTest {
                 claims.build());
         jwt.sign(new RSASSASigner(signWith));
         String idToken = jwt.serialize();
+        String escapedAccessToken =
+            accessToken
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r");
         respond(
             exchange,
             200,
-            "{\"access_token\":\"access-token\",\"token_type\":\"Bearer\",\"expires_in\":300,"
+            "{\"access_token\":\""
+                + escapedAccessToken
+                + "\",\"token_type\":\"Bearer\",\"expires_in\":300,"
                 + "\"id_token\":\""
                 + idToken
                 + "\"}");
       } catch (Exception e) {
         respond(exchange, 500, "{\"error\":\"server_error\"}");
       }
+    }
+
+    private void handleUserInfo(HttpExchange exchange) throws IOException {
+      userInfoFetches.incrementAndGet();
+      lastUserInfoAuthorization = exchange.getRequestHeaders().getFirst("Authorization");
+      if (!("Bearer " + accessToken).equals(lastUserInfoAuthorization)) {
+        respond(exchange, 401, "{\"error\":\"invalid_token\"}");
+        return;
+      }
+      if (userInfoStatus != 200) {
+        respond(exchange, userInfoStatus, "{\"error\":\"server_error\"}");
+        return;
+      }
+      if (stallUserInfoBody) {
+        byte[] partial = "{\"sub\":".getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(200, 1024);
+        try (OutputStream out = exchange.getResponseBody()) {
+          out.write(partial);
+          out.flush();
+          try {
+            releaseStalledBody.await(10, TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        } catch (IOException e) {
+          // Expected: the client read deadline closes the stream while this handler waits.
+        }
+        return;
+      }
+      respond(exchange, 200, userInfoJson());
+    }
+
+    private String userInfoJson() {
+      Map<String, Object> claims = userInfoClaims;
+      if (claims == null) {
+        claims = new LinkedHashMap<>(Map.of("sub", "sub-123"));
+      }
+      StringBuilder json = new StringBuilder("{");
+      boolean first = true;
+      for (Map.Entry<String, Object> entry : claims.entrySet()) {
+        if (entry.getValue() == null) {
+          continue;
+        }
+        if (!first) {
+          json.append(',');
+        }
+        first = false;
+        json.append(jsonString(entry.getKey())).append(':');
+        appendJsonValue(json, entry.getValue());
+      }
+      return json.append('}').toString();
+    }
+
+    private static void appendJsonValue(StringBuilder json, Object value) {
+      if (value instanceof String text) {
+        json.append(jsonString(text));
+      } else if (value instanceof Boolean || value instanceof Number) {
+        json.append(value);
+      } else if (value instanceof Collection<?> items) {
+        json.append('[');
+        boolean first = true;
+        for (Object item : items) {
+          if (!first) {
+            json.append(',');
+          }
+          first = false;
+          appendJsonValue(json, item);
+        }
+        json.append(']');
+      } else if (value == null) {
+        json.append("null");
+      } else {
+        json.append(jsonString(String.valueOf(value)));
+      }
+    }
+
+    private static String jsonString(String value) {
+      StringBuilder out = new StringBuilder("\"");
+      for (int i = 0; i < value.length(); i++) {
+        char c = value.charAt(i);
+        if (c == '"' || c == '\\') {
+          out.append('\\');
+        }
+        out.append(c);
+      }
+      return out.append('"').toString();
     }
 
     private static String[] parseBasicCredentials(String encoded) {

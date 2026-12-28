@@ -65,6 +65,11 @@
  * (drop indicator, layout undo/redo history, shared-asset drop
  * coexistence, and locked-region guards).</p>
  *
+ * <p>#9367 adds the Content Editor item-level publishing actions to the
+ * visual editor session bar: Stage, Remove from staging, Take down (linked
+ * pages listed on the confirm), and Publishing history (read-only dialog),
+ * all confirming through the in-app dialog and preserving unsaved drafts.</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -1382,6 +1387,184 @@ test.describe("assembly host editor modes and unified session", () => {
       // docs/ai-generated/proofs/issue-9321-assembly-workflow-dialogs.png
       await page.screenshot({
         path: "test-results/live-proof-9321-assembly-workflow-dialogs.png",
+        fullPage: true,
+      });
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "visual editor chrome stages, unstages, takes down, and opens publishing history (#9367)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      test.setTimeout(120_000);
+      const consoleErrors = watchConsole(page);
+      const { publishes } = await installAssemblyRoutes(page);
+      const takedownCalls = [];
+      const historyCalls = [];
+      await page.route(
+        "**/services/itemmanagement/item/findLinkedItems/**",
+        async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify([{ pagePath: "/Sites/Demo/Home" }]),
+          });
+        },
+      );
+      await page.route(
+        "**/services/sitemanage/publish/takedown/**",
+        async (route) => {
+          takedownCalls.push({
+            url: route.request().url(),
+            method: route.request().method(),
+          });
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: "{}",
+          });
+        },
+      );
+      await page.route(
+        "**/services/itemmanagement/item/pubhistory/**",
+        async (route) => {
+          historyCalls.push(route.request().url());
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              ItemPublishingHistory: [
+                { server: "prod", operation: "publish", status: "SUCCESS" },
+              ],
+            }),
+          });
+        },
+      );
+
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const title = page.locator(
+        '[data-testid="assembly-overlay-field-displaytitle"]',
+      );
+      await expect(title).toBeVisible({ timeout: 15_000 });
+
+      // Unsaved-edit hook: every publishing action below must preserve it.
+      await title.fill("Edited before publish actions");
+      await expect(
+        page.locator('[data-testid="assembly-session-dirty"]'),
+      ).toBeVisible({ timeout: 10_000 });
+
+      // Stage: cancel sends nothing, confirm calls page/staging/42.
+      await expect(
+        page.locator('[data-testid="assembly-stage-item"]'),
+      ).toBeEnabled();
+      await page.locator('[data-testid="assembly-stage-item"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-confirm"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="assembly-confirm-body"]'),
+      ).toContainText(/Stage this item/i);
+      await page.locator('[data-testid="assembly-confirm-cancel"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-confirm"]'),
+      ).toHaveCount(0);
+      expect(publishes).toHaveLength(0);
+      await expect(
+        page.locator('[data-testid="assembly-stage-done"]'),
+      ).toBeEmpty();
+      await page.locator('[data-testid="assembly-stage-item"]').click();
+      await page.locator('[data-testid="assembly-confirm-ok"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-stage-done"]'),
+      ).toContainText(/staged/i, { timeout: 10_000 });
+      expect(
+        publishes.some((url) => url.includes("/publish/page/staging/42")),
+      ).toBeTruthy();
+      await expect(
+        page.locator('[data-testid="assembly-stage-error"]'),
+      ).toHaveCount(0);
+
+      // Remove from staging: confirm calls takedown/page/staging/42.
+      await expect(
+        page.locator('[data-testid="assembly-unstage-item"]'),
+      ).toBeEnabled();
+      await page.locator('[data-testid="assembly-unstage-item"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-confirm-body"]'),
+      ).toContainText(/Remove this item from staging/i);
+      await page.locator('[data-testid="assembly-confirm-ok"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-unstage-done"]'),
+      ).toContainText(/removed from staging/i, { timeout: 10_000 });
+      expect(
+        takedownCalls.some((call) =>
+          call.url.includes("/publish/takedown/page/staging/42"),
+        ),
+      ).toBeTruthy();
+      await expect(
+        page.locator('[data-testid="assembly-unstage-error"]'),
+      ).toHaveCount(0);
+
+      // Take down: confirm lists linked pages, then calls takedown/page/42.
+      await expect(
+        page.locator('[data-testid="assembly-takedown"]'),
+      ).toBeEnabled();
+      await page.locator('[data-testid="assembly-takedown"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-confirm-body"]'),
+      ).toContainText("/Sites/Demo/Home");
+      await page.locator('[data-testid="assembly-confirm-ok"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-takedown-done"]'),
+      ).toContainText(/taken down/i, { timeout: 10_000 });
+      expect(
+        takedownCalls.some(
+          (call) =>
+            /\/publish\/takedown\/page\/42(?:$|[?#])/.test(call.url),
+        ),
+      ).toBeTruthy();
+      await expect(
+        page.locator('[data-testid="assembly-takedown-error"]'),
+      ).toHaveCount(0);
+
+      // Publishing history: read-only dialog lists the loaded rows and closes.
+      await expect(
+        page.locator('[data-testid="assembly-publishing-history"]'),
+      ).toBeEnabled();
+      await page.locator('[data-testid="assembly-publishing-history"]').click();
+      await expect(
+        page.locator('[data-testid="explorer-publishing-history-dialog"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('[data-testid="item-history-row"]')).toContainText(
+        "prod",
+        { timeout: 10_000 },
+      );
+      expect(historyCalls.length).toBe(1);
+      expect(historyCalls[0]).toMatch(/\/item\/pubhistory\/42(?:$|[?#])/);
+      await page
+        .locator('[data-testid="explorer-publishing-history-close"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="explorer-publishing-history-dialog"]'),
+      ).toHaveCount(0);
+
+      // Unsaved edits survived every publishing action and dialog.
+      await expect(
+        page.locator('[data-testid="assembly-session-dirty"]'),
+      ).toBeVisible();
+      await expect(title).toHaveValue("Edited before publish actions");
+
+      // C5 Live Proof (#9367): committed copy under
+      // docs/ai-generated/proofs/issue-9367-assembly-publish-actions.png
+      await page.screenshot({
+        path: "test-results/live-proof-9367-assembly-publish-actions.png",
         fullPage: true,
       });
       await expectNoSeriousA11yViolations(page, {

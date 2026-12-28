@@ -1277,6 +1277,86 @@ describe("PageTemplateLayoutEditor drag-and-drop, palette & drawer (#8964)", () 
     expect(content?.region.startTag).toBe('<div id="content">');
   });
 
+  it("Alt+] strips a legacy inline width at the same span instead of no-oping (#9290)", async () => {
+    loadPageTemplateLayout.mockImplementation(async () => {
+      const layout = freshLayout();
+      const container =
+        layout.rootRegion.children[1]?.kind === "region"
+          ? layout.rootRegion.children[1].region
+          : null;
+      const content =
+        container?.children.find(
+          (child) => child.kind === "region" && child.region.regionId === "content",
+        ) ?? null;
+      if (content?.kind === "region") {
+        content.region.startTag =
+          '<div class="perc-region hspan_12" style="width:80px" id="content">';
+      }
+      return layout;
+    });
+    await openEditor();
+    const spanSelect = screen.getByTestId(
+      "design-layout-region-span-1",
+    ) as HTMLSelectElement;
+    expect(spanSelect.value).toBe("12");
+    fireEvent.keyDown(screen.getByTestId("design-layout-region-1"), {
+      key: "]",
+      altKey: true,
+    });
+    // Same reported span, but the layout must dirty so the inline width
+    // override is removed on save.
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+    });
+    expect(spanSelect.value).toBe("12");
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    const saved = savePageTemplateLayout.mock.calls[0]?.[0];
+    const container =
+      saved.rootRegion.children[1]?.kind === "region"
+        ? saved.rootRegion.children[1].region
+        : null;
+    const content =
+      container?.children.find((child) => child.kind === "region") ?? null;
+    expect(content?.region.startTag).not.toContain("width:80px");
+    expect(content?.region.startTag).toContain("hspan_12");
+    expect(content?.region.startTag).toContain('id="content"');
+  });
+
+  it("Full width (no span) enforces width:100% in the saved layout (#9290)", async () => {
+    await openEditor();
+    const spanSelect = screen.getByTestId(
+      "design-layout-region-span-1",
+    ) as HTMLSelectElement;
+    fireEvent.change(spanSelect, { target: { value: "4" } });
+    await waitFor(() => {
+      expect(spanSelect.value).toBe("4");
+    });
+    fireEvent.change(spanSelect, { target: { value: "" } });
+    await waitFor(() => {
+      expect(spanSelect.value).toBe("");
+    });
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    const saved = savePageTemplateLayout.mock.calls[0]?.[0];
+    const container =
+      saved.rootRegion.children[1]?.kind === "region"
+        ? saved.rootRegion.children[1].region
+        : null;
+    const content =
+      container?.children.find((child) => child.kind === "region") ?? null;
+    // Token removed, but width:100% enforces the reported full width even
+    // when the region floats in a horizontal split (no shrink-to-fit).
+    expect(content?.region.startTag).toBe(
+      '<div class="" id="content" style="width:100%">',
+    );
+    expect(content?.region.cssClass).toBe("content-class");
+  });
+
   it("resizes via the canvas slider keyboard controls (#9245)", async () => {
     await openEditor();
     const spanSelect = screen.getByTestId(

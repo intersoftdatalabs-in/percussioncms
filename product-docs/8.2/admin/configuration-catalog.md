@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), and BrowserUISettings (#9314)
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357)
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -55,7 +55,14 @@ backend, schema, and a credential-free `DB_SERVER` summary, with `UID`/`PWD`
 masked), `startupProcessManager.properties` (startup fix/process
 enable-disable flags), plus the `BrowserUISettings` attributes
 (`ContentActions/@uiType`, `SearchSettings/@useCurrentCommunity`) of
-`config.xml`.
+`config.xml`; and the **read-only remaining operational files** (#9357):
+`tika-config.xml` (parser excludes/includes, category `Search`),
+`featureset.xml` (feature versions), `stylesheetCleanupFilter.xml` (allowed
+namespaces, elements, and attributes), `sys_createTranslations.properties`
+(translation relationship type and excluded locales), and
+`contentconnector.xml` (content-connector connection, selectors, extractors,
+loaders, and error handling, category `Import`, with its connection user and
+password always masked).
 Each entry carries typed metadata: key, display name, description, category
 (for example Server, Threading, Logging, Security, Datasources, HTTP/TLS, JVM,
 Shutdown, Outbound, Publishing, Audit, ObjectStore, Auth, Tomcat, Diagnostics), source
@@ -562,6 +569,49 @@ now also matches `pwd`, `credential`, `token`, `authorization`, `loginPw`,
 and `signingKey` spellings, while policy/lifetime exemptions stay readable —
 notably the `allowCredentials` CORS toggle and the `auth.token.*TtlMinutes`
 lifetime knobs are **not** masked.
+
+## Tika, feature set, stylesheet filter, translations, and content connector (#9357)
+
+The catalog also discovers the remaining active operational files under
+`system/config/`. Every entry is **read-only** and **Admin-only**,
+writes/rollbacks return HTTP 405, XML is parsed with external entities and
+DTDs disabled (a malformed or entity-bearing file contributes no entries for
+that file), and absent optional files are omitted with no error:
+
+- **Tika (`tika-config.xml`, category `Search`)** — the service-loader
+  load-error handler (`tika.serviceLoader.loadErrorHandler`) and, per parser
+  in document order, its parser class, excluded and included MIME types, and
+  excluded parser classes (`tika.parser.<index>.class`,
+  `.mimeExclude.<n>`, `.mime.<n>`, `.parserExclude.<n>.class`). Resolved from
+  the deployed `rxconfig/tika-config.xml` layout (or `system/config/` in the
+  source tree).
+- **Feature set (`featureset.xml`, category `Server`)** — per feature, each
+  version's number and introduced date
+  (`featureset.<Feature>.version.<number>.number` / `.introduced`), resolved
+  from `rxconfig/Server/featureset.xml`.
+- **Stylesheet cleanup filter (`stylesheetCleanupFilter.xml`, category
+  `Server`)** — per allowed namespace in document order, its `name`
+  (empty for the default namespace), `declAllowed`, and `declValue`
+  attributes, plus nested allowed element/attribute names
+  (`stylesheetCleanupFilter.allowedNamespace.<index>...`), resolved from
+  `rxconfig/Server/stylesheetCleanupFilter.xml`.
+- **Create translations (`sys_createTranslations.properties`, category
+  `Server`)** — `createTranslations.sys_relationshiptype` (the translation
+  relationship type) and `createTranslations.sys_excludelocales` (the
+  comma/semicolon-separated excluded locales). The shipped file's `//`
+  comment lines are not treated as settings. Resolved from the deployed
+  `rxconfig/i18n/` layout (lowercase; the source tree uses `I18n/`).
+- **Content connector (`contentconnector.xml`, category `Import`)** — the
+  legacy content-loader configuration walked structurally: connection
+  properties, selectors, extractors (including MIME types), loaders, and
+  error handling, keyed by element/property name (for example
+  `contentConnector.Connection.Properties.Port.Value`). The
+  connection `User` login id and `Password` are **always masked**, as is any
+  credential-looking key or value. Resolved from
+  `rxconfig/ContentConnector/contentconnector.xml` when present.
+
+To change any of these values, edit the originating file and restart the
+server to apply it; the catalog never writes them.
 
 ## Authentication, mail, and security-header keys (#9119)
 

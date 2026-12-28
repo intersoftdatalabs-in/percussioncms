@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -601,6 +602,191 @@ class SearchAdaptorWriteTest {
         assertThrows(
             WebApplicationException.class, () -> adaptor.renameSearch("MySearch", "Renamed"));
     assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void create_appliesExecutionAndPlacementSettings() throws Exception {
+    PSSearch search = stubSearch("MySearch", PSSearch.TYPE_STANDARDSEARCH);
+    when(designWs.createSearches(
+            eq(List.of("MySearch")),
+            eq(List.of(PSSearch.TYPE_STANDARDSEARCH)),
+            eq("test-session"),
+            eq("Admin")))
+        .thenReturn(List.of(search));
+    stubCatalogVisibleAfterSave(search, "MySearch");
+
+    SearchDef body = new SearchDef();
+    body.setName("MySearch");
+    body.setParentCategory(2);
+    body.setMaximumResultSize(50);
+    body.setCaseSensitive(true);
+    body.setUserCustomizable(true);
+    body.setUseExternalSearch(true);
+
+    adaptor.createSearch(body);
+
+    verify(search).setParentCategory(2);
+    verify(search).setMaximumNumber(50);
+    verify(search).setCaseSensitive(true);
+    verify(search).setUserCustomizable(true);
+    verify(search)
+        .setProperty(PSSearch.PROP_SEARCH_ENGINE_TYPE, PSSearch.SEARCH_ENGINE_TYPE_EXTERNAL);
+  }
+
+  @Test
+  void create_omittedSettings_preserveStoredDefaults() throws Exception {
+    PSSearch search = stubSearch("MySearch", PSSearch.TYPE_STANDARDSEARCH);
+    when(designWs.createSearches(
+            eq(List.of("MySearch")),
+            eq(List.of(PSSearch.TYPE_STANDARDSEARCH)),
+            eq("test-session"),
+            eq("Admin")))
+        .thenReturn(List.of(search));
+    stubCatalogVisibleAfterSave(search, "MySearch");
+
+    SearchDef body = new SearchDef();
+    body.setName("MySearch");
+
+    adaptor.createSearch(body);
+
+    verify(search, never()).setParentCategory(anyInt());
+    verify(search, never()).setMaximumNumber(anyInt());
+    verify(search, never()).setCaseSensitive(anyBoolean());
+    verify(search, never()).setUserCustomizable(anyBoolean());
+    verify(search, never()).setProperty(eq(PSSearch.PROP_SEARCH_ENGINE_TYPE), any());
+  }
+
+  @Test
+  void create_invalidParentCategory_is400BeforeCreate() {
+    SearchDef body = new SearchDef();
+    body.setName("MySearch");
+    body.setParentCategory(5);
+
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.createSearch(body));
+
+    assertTrue(ex.getMessage().contains("parentCategory"), ex.getMessage());
+    verify(designWs, never()).createSearches(anyList(), anyList(), any(), any());
+    verify(designWs, never()).saveSearches(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void create_negativeMaximumResultSize_is400BeforeCreate() {
+    SearchDef body = new SearchDef();
+    body.setName("MySearch");
+    body.setMaximumResultSize(-2);
+
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.createSearch(body));
+
+    assertTrue(ex.getMessage().contains("maximumResultSize"), ex.getMessage());
+    verify(designWs, never()).createSearches(anyList(), anyList(), any(), any());
+    verify(designWs, never()).saveSearches(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void update_savesExecutionAndPlacementSettings() throws Exception {
+    PSSearch existing = stubSearch("MySearch", PSSearch.TYPE_STANDARDSEARCH);
+    stubCatalogLoad(existing, false);
+    PSSearch locked = stubSearch("MySearch", PSSearch.TYPE_STANDARDSEARCH);
+    when(designWs.loadSearches(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(locked));
+    stubCatalogVisibleAfterSave(locked, "MySearch");
+    when(designWs.findAllSearches()).thenReturn(List.of(locked));
+
+    SearchDef body = new SearchDef();
+    body.setParentCategory(3);
+    body.setMaximumResultSize(-1);
+    body.setCaseSensitive(false);
+    body.setUserCustomizable(true);
+    body.setUseExternalSearch(false);
+
+    adaptor.saveSearch("MySearch", body);
+
+    verify(locked).setParentCategory(3);
+    verify(locked).setMaximumNumber(-1);
+    verify(locked).setCaseSensitive(false);
+    verify(locked).setUserCustomizable(true);
+    verify(locked)
+        .setProperty(PSSearch.PROP_SEARCH_ENGINE_TYPE, PSSearch.SEARCH_ENGINE_TYPE_INTERNAL);
+    verify(designWs).saveSearches(anyList(), eq(true), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void update_invalidParentCategory_is400BeforeLockLoad() throws Exception {
+    PSSearch existing = stubSearch("MySearch", PSSearch.TYPE_STANDARDSEARCH);
+    stubCatalogLoad(existing, false);
+
+    SearchDef body = new SearchDef();
+    body.setParentCategory(-1);
+
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveSearch("MySearch", body));
+
+    assertTrue(ex.getMessage().contains("parentCategory"), ex.getMessage());
+    verify(designWs, never()).loadSearches(anyList(), eq(true), eq(false), any(), any());
+    verify(designWs, never()).saveSearches(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void update_negativeMaximumResultSize_is400BeforeLockLoad() throws Exception {
+    PSSearch existing = stubSearch("MySearch", PSSearch.TYPE_STANDARDSEARCH);
+    stubCatalogLoad(existing, false);
+
+    SearchDef body = new SearchDef();
+    body.setMaximumResultSize(-5);
+
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveSearch("MySearch", body));
+
+    assertTrue(ex.getMessage().contains("maximumResultSize"), ex.getMessage());
+    verify(designWs, never()).loadSearches(anyList(), eq(true), eq(false), any(), any());
+    verify(designWs, never()).saveSearches(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void applyWritableFields_partialBooleanAndEngineSettings() {
+    PSSearch domain = mock(PSSearch.class);
+    SearchDef body = new SearchDef();
+    body.setCaseSensitive(false);
+    body.setUseExternalSearch(false);
+
+    SearchAdaptor.applyWritableFields(domain, body);
+
+    verify(domain).setCaseSensitive(false);
+    verify(domain).setProperty(PSSearch.PROP_SEARCH_ENGINE_TYPE, PSSearch.SEARCH_ENGINE_TYPE_INTERNAL);
+    verify(domain, never()).setUserCustomizable(anyBoolean());
+    verify(domain, never()).setParentCategory(anyInt());
+    verify(domain, never()).setMaximumNumber(anyInt());
+  }
+
+  @Test
+  void applyWritableFields_unlimitedMaximumResultSize() {
+    PSSearch domain = mock(PSSearch.class);
+    SearchDef body = new SearchDef();
+    body.setMaximumResultSize(-1);
+
+    SearchAdaptor.applyWritableFields(domain, body);
+
+    verify(domain).setMaximumNumber(-1);
+    verify(domain, never()).setCaseSensitive(anyBoolean());
+    verify(domain, never()).setUserCustomizable(anyBoolean());
+    verify(domain, never()).setParentCategory(anyInt());
+  }
+
+  @Test
+  void applyWritableFields_packagedSearchRejectsExecutionSettings409() {
+    PSSearch domain = mock(PSSearch.class);
+    when(domain.getName()).thenReturn("Default_Search");
+    SearchDef body = new SearchDef();
+    body.setCaseSensitive(true);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> SearchAdaptor.applyWritableFields(domain, body));
+
+    assertEquals(409, ex.getResponse().getStatus());
+    verify(domain, never()).setCaseSensitive(anyBoolean());
   }
 
   @Test

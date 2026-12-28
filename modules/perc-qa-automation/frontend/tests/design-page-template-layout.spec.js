@@ -1181,6 +1181,46 @@ test.describe("Design page template layout editor (#8395)", () => {
       await spanSelect.selectOption("");
       await expect(spanSelect).toHaveValue("");
       await expect(slider).toHaveAttribute("aria-valuenow", "12");
+
+      // Full width is enforced in saved markup (#9290): no span token, but
+      // an inline width:100% keeps the region full width even when it
+      // floats in a horizontal split (no shrink-to-fit). Save, read the
+      // template XML back from the server, then reopen token-less.
+      await page.locator('[data-testid="design-layout-save"]').click();
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-error"]')).toHaveCount(0);
+      const fullWidthRes = await apiRequest(page, {
+        path: `/pagemanagement/template/${templateId}`,
+      });
+      ensureOk(fullWidthRes, "load template after full-width save");
+      // The template endpoint answers JSON with escaped quotes (or XML
+      // entities on other paths); normalize both before matching markup.
+      const decodedXml = fullWidthRes.text
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&apos;/g, "'")
+        .replace(/&amp;/g, "&")
+        .replace(/\\"/g, '"');
+      expect(decodedXml).toMatch(/<div[^>]*style="[^"]*width:\s*100%/);
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const fullWidthRow = page
+        .locator('tr[data-testid^="design-layout-row-"]')
+        .filter({ hasText: templateName });
+      await expect(fullWidthRow).toHaveCount(1, { timeout: 20_000 });
+      await fullWidthRow.locator('[data-testid^="design-layout-open-"]').click();
+      await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-region-span-0"]')).toHaveValue(
+        "",
+      );
+
       await spanSelect.selectOption("1");
       await expect(spanSelect).toHaveValue("1");
 

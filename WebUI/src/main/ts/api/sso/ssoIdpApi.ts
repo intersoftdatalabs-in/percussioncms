@@ -24,6 +24,8 @@ import type {
   SsoIdpConfig,
   SsoIdpConfigTestResult,
   SsoJwksDiagnostics,
+  SsoOidcDiscoveryChange,
+  SsoOidcDiscoveryRefreshResult,
   SsoRoleSyncMode,
   SsoSamlBinding,
 } from "./types";
@@ -91,6 +93,7 @@ function unwrapOne(raw: unknown): Record<string, unknown> | null {
     "SsoIdpConfigTestResult",
     "SsoJwksDiagnostics",
     "SsoClaimMappingPreviewResult",
+    "SsoOidcDiscoveryRefreshResult",
   ]) {
     const inner = asRecord(rec[key]);
     if (inner) {
@@ -200,6 +203,8 @@ function mapConfig(raw: unknown): SsoIdpConfig | null {
       rec.tokenEndpointAuthMethod === "client_secret_post"
         ? rec.tokenEndpointAuthMethod
         : "auto",
+    // Provenance round-trip (#9332): undefined when the server omits it (legacy response).
+    tokenEndpointAuthMethodExplicit: asBoolean(rec.tokenEndpointAuthMethodExplicit),
     jwksUri: asString(rec.jwksUri),
     userInfoEndpoint: asString(rec.userInfoEndpoint),
     endSessionEndpoint: asString(rec.endSessionEndpoint),
@@ -297,6 +302,44 @@ function mapJwksDiagnostics(raw: unknown): SsoJwksDiagnostics {
     lastSignatureError: asString(rec.lastSignatureError),
     lastRotationAt: asString(rec.lastRotationAt),
     valid: asBoolean(rec.valid),
+    messages: asStringArray(rec.messages),
+  };
+}
+
+function mapDiscoveryChanges(value: unknown): SsoOidcDiscoveryChange[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const out: SsoOidcDiscoveryChange[] = [];
+  for (const item of value) {
+    const rec =
+      asRecord(item) ?? asRecord(asRecord(item)?.SsoOidcDiscoveryChange);
+    if (!rec) {
+      continue;
+    }
+    const field = asString(rec.field);
+    if (!field) {
+      continue;
+    }
+    out.push({
+      field,
+      previousValue: asString(rec.previousValue),
+      newValue: asString(rec.newValue),
+    });
+  }
+  return out;
+}
+
+function mapDiscoveryResult(raw: unknown): SsoOidcDiscoveryRefreshResult {
+  const rec = unwrapOne(raw) ?? {};
+  const configRaw = rec.config;
+  return {
+    id: typeof rec.id === "string" ? rec.id : "",
+    type: rec.type === "SAML" ? "SAML" : rec.type === "OIDC" ? "OIDC" : undefined,
+    issuer: asString(rec.issuer),
+    changed: asBoolean(rec.changed),
+    changes: mapDiscoveryChanges(rec.changes),
+    config: configRaw != null ? mapConfig(configRaw) ?? undefined : undefined,
     messages: asStringArray(rec.messages),
   };
 }
@@ -455,6 +498,22 @@ export async function previewSsoClaimMapping(
       [SSO_CLAIM_MAPPING_PREVIEW_ROOT]: request,
     });
     return mapClaimMappingPreviewResult(raw);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/**
+ * POST /sso/idp-configs/{id}/discovery/refresh — SSRF-safe OIDC discovery auto-import / refresh
+ * (#9273). The server fetches only the stored provider's validated issuer discovery document;
+ * no URL is ever sent by the browser.
+ */
+export async function refreshSsoOidcDiscovery(
+  id: string,
+): Promise<SsoOidcDiscoveryRefreshResult> {
+  try {
+    const raw = await post<unknown>(PATHS.ssoIdpDiscoveryRefresh(id), {});
+    return mapDiscoveryResult(raw);
   } catch (err) {
     rethrowIfForbidden(err);
   }
