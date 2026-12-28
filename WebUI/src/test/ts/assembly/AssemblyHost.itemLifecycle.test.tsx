@@ -1071,4 +1071,107 @@ describe("AssemblyHost item lifecycle actions (#9368)", () => {
       (screen.getByTestId("editor-rename-name") as HTMLInputElement).value,
     ).toBe("Other");
   });
+
+  // Union with #9380 (#9367 publish actions merged first): the publish
+  // cross-action lock and the lifecycle busy serialization must coexist,
+  // so neither action group can start a write while the other is in flight.
+  it("locks item lifecycle actions while a publish action is pending (union with #9367)", async () => {
+    let resolveStage: ((value: boolean) => void) | undefined;
+    const stageItem = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveStage = resolve;
+        }),
+    );
+    const renameItem = vi.fn().mockResolvedValue(undefined);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        stageItem,
+        confirmStage: () => true,
+        renameItem,
+        loadItemLocation: vi.fn().mockResolvedValue({ path: "//Sites/Demo/Home" }),
+      }),
+    );
+    await awaitLifecycleReady();
+    fireEvent.click(screen.getByTestId("assembly-stage-item"));
+    await waitFor(() => {
+      expect(stageItem).toHaveBeenCalledWith("42", "page");
+    });
+    const renameButton = screen.getByTestId(
+      "editor-rename",
+    ) as HTMLButtonElement;
+    const recycleButton = screen.getByTestId(
+      "editor-recycle",
+    ) as HTMLButtonElement;
+    expect(renameButton.disabled).toBe(true);
+    expect(recycleButton.disabled).toBe(true);
+    fireEvent.click(renameButton);
+    expect(renameItem).not.toHaveBeenCalled();
+    act(() => {
+      resolveStage?.(true);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-stage-done").textContent).toMatch(
+        /staged/i,
+      );
+    });
+    await waitFor(() => {
+      expect(renameButton.disabled).toBe(false);
+    });
+  });
+
+  it("locks publish actions while an item lifecycle write is in flight (union with #9367)", async () => {
+    let resolveRename: (() => void) | undefined;
+    const renameItem = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRename = resolve;
+        }),
+    );
+    const stageItem = vi.fn().mockResolvedValue(true);
+    const loadFields = vi
+      .fn()
+      .mockResolvedValueOnce(pageFields)
+      .mockResolvedValue({
+        ...pageFields,
+        name: "Renamed",
+        fields: pageFields.fields.map((field) =>
+          field.name === "sys_title" ? { ...field, value: "Renamed" } : field,
+        ),
+      });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        renameItem,
+        stageItem,
+        confirmStage: () => true,
+        loadFields,
+        loadItemLocation: vi.fn().mockResolvedValue({ path: "//Sites/Demo/Home" }),
+      }),
+    );
+    await awaitLifecycleReady();
+    fireEvent.change(screen.getByTestId("editor-rename-name"), {
+      target: { value: "Renamed" },
+    });
+    fireEvent.click(screen.getByTestId("editor-rename"));
+    await waitFor(() => {
+      expect(renameItem).toHaveBeenCalledWith("//Sites/Demo/Home", "Renamed");
+    });
+    const stageButton = screen.getByTestId(
+      "assembly-stage-item",
+    ) as HTMLButtonElement;
+    expect(stageButton.disabled).toBe(true);
+    fireEvent.click(stageButton);
+    expect(stageItem).not.toHaveBeenCalled();
+    act(() => {
+      resolveRename?.();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-renamed")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(stageButton.disabled).toBe(false);
+    });
+  });
 });

@@ -2487,6 +2487,12 @@ export function AssemblyHost({
   const showItemLifecycle =
     contentId != null && fieldPayload != null && !previewOnly;
   const lifecycleBusy = renameBusy || moveBusy || copyBusy || recycleBusy;
+  // Publish actions (#9367, merged after this lifecycle mount) share the
+  // same serialization: lifecycle controls lock while a publish action is
+  // pending, and the publish handlers below refuse to start while a
+  // lifecycle write is in flight, so the two action groups cannot race
+  // writes on the same item (e.g. recycle during Stage, or takedown
+  // during Rename).
   const lifecycleBlocked =
     loading ||
     fieldPayload == null ||
@@ -2494,7 +2500,10 @@ export function AssemblyHost({
     savingPageOverrides ||
     postScheduleRefreshBusy ||
     scheduleRefreshError != null ||
-    lifecycleBusy;
+    lifecycleBusy ||
+    publishActionPending ||
+    publishBusy ||
+    publishOpen;
   const recycleItemName =
     (fieldPayload?.name ?? "").trim() ||
     (contentId != null ? String(contentId) : "");
@@ -4316,7 +4325,7 @@ export function AssemblyHost({
   }
 
   function handleOpenPublishNow(): void {
-    if (!showPublishNow || publishBusy || publishActionPending) {
+    if (!showPublishNow || publishBusy || publishActionPending || lifecycleBusy) {
       return;
     }
     setPublishServerError(null);
@@ -4384,7 +4393,8 @@ export function AssemblyHost({
       postScheduleRefreshBusy ||
       publishActionPending ||
       publishActionLockRef.current ||
-      publishBusy
+      publishBusy ||
+      lifecycleBusy
     ) {
       return;
     }
@@ -4454,7 +4464,8 @@ export function AssemblyHost({
       postScheduleRefreshBusy ||
       publishActionPending ||
       publishActionLockRef.current ||
-      publishBusy
+      publishBusy ||
+      lifecycleBusy
     ) {
       return;
     }
@@ -4538,7 +4549,8 @@ export function AssemblyHost({
       postScheduleRefreshBusy ||
       publishActionPending ||
       publishActionLockRef.current ||
-      publishBusy
+      publishBusy ||
+      lifecycleBusy
     ) {
       return;
     }
@@ -7158,7 +7170,11 @@ export function AssemblyHost({
             className={styles.slotBtn}
             data-testid="assembly-publish-now"
             disabled={
-              publishBusy || publishOpen || savingFields || publishActionPending
+              publishBusy ||
+              publishOpen ||
+              savingFields ||
+              publishActionPending ||
+              lifecycleBusy
             }
             onClick={handleOpenPublishNow}
           >
@@ -7182,6 +7198,7 @@ export function AssemblyHost({
               publishActionPending ||
               publishBusy ||
               publishOpen ||
+              lifecycleBusy ||
               loading ||
               fieldPayload == null ||
               savingFields ||
@@ -7203,6 +7220,7 @@ export function AssemblyHost({
               publishActionPending ||
               publishBusy ||
               publishOpen ||
+              lifecycleBusy ||
               loading ||
               fieldPayload == null ||
               savingFields ||
@@ -7228,6 +7246,7 @@ export function AssemblyHost({
               publishActionPending ||
               publishBusy ||
               publishOpen ||
+              lifecycleBusy ||
               loading ||
               fieldPayload == null ||
               savingFields ||
