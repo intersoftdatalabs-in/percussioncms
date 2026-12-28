@@ -66,6 +66,8 @@ export type CanvasHostUpdate =
       readonly fieldName: string;
       readonly value: string;
       readonly kindHint: CanvasInlineFieldKind | null;
+      /** Owning item id (snippet dependent) or null for the page owner. */
+      readonly contentId: string | null;
     }
   | { readonly kind: "ignore" };
 
@@ -167,6 +169,7 @@ export function resolveCanvasHostMessage(
       fieldName: message.payload.fieldName,
       value: message.payload.value,
       kindHint: message.payload.kind ?? null,
+      contentId: message.payload.contentId?.trim() || null,
     };
   }
   return { kind: "ignore" };
@@ -198,6 +201,7 @@ export interface CanvasHostSubscription {
     fieldName: string,
     value: string,
     kind: CanvasInlineFieldKind | null,
+    contentId: string | null,
   ) => void;
 }
 
@@ -236,6 +240,7 @@ export function subscribeCanvasHostSelection(
           update.fieldName,
           update.value,
           update.kindHint,
+          update.contentId,
         );
       }
     },

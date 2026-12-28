@@ -203,6 +203,48 @@ describe("canvasHostBridge — host message resolution (#9385)", () => {
       fieldName: "displaytitle",
       value: "Updated",
       kindHint: "text",
+      contentId: null,
+    });
+    // Snippet owner ids propagate; widget-move items pass through (#9439).
+    expect(
+      resolveCanvasHostMessage(
+        createCanvasMessage("canvas/inline-commit", {
+          fieldName: "displaytitle",
+          value: "Snippet edit",
+          contentId: "77",
+        }),
+        SLOTS,
+      ),
+    ).toEqual({
+      kind: "inline-commit",
+      fieldName: "displaytitle",
+      value: "Snippet edit",
+      kindHint: null,
+      contentId: "77",
+    });
+    expect(
+      resolveCanvasHostMessage(
+        createCanvasMessage("canvas/drop", {
+          target: { kind: "widget", regionId: "Main", widgetId: "w2" },
+          position: "before",
+          item: {
+            kind: "widget-move",
+            sourceRegionId: "Main",
+            sourceWidgetIndex: 1,
+          },
+        }),
+        SLOTS,
+      ),
+    ).toEqual({
+      kind: "drop",
+      target: { kind: "widget", regionId: "Main", widgetId: "w2" },
+      position: "before",
+      index: null,
+      item: {
+        kind: "widget-move",
+        sourceRegionId: "Main",
+        sourceWidgetIndex: 1,
+      },
     });
   });
 });
@@ -366,6 +408,22 @@ describe("canvasHostBridge — host subscription (#9385)", () => {
       "displaytitle",
       "Updated",
       null,
+      null,
+    );
+    emit(
+      ORIGIN,
+      source,
+      createCanvasMessage("canvas/inline-commit", {
+        fieldName: "displaytitle",
+        value: "Snippet edit",
+        contentId: "77",
+      }),
+    );
+    expect(onInlineCommit).toHaveBeenLastCalledWith(
+      "displaytitle",
+      "Snippet edit",
+      null,
+      "77",
     );
 
     // Wrong origin, wrong source, and invalid schema never reach callbacks.
@@ -392,7 +450,7 @@ describe("canvasHostBridge — host subscription (#9385)", () => {
       type: "canvas/drop",
       payload: { target: { kind: "region", regionId: "Main" } },
     });
-    expect(onInlineCommit).toHaveBeenCalledTimes(1);
+    expect(onInlineCommit).toHaveBeenCalledTimes(2);
     expect(onDrop).toHaveBeenCalledTimes(1);
     unsubscribe();
     expect(listeners.size).toBe(0);

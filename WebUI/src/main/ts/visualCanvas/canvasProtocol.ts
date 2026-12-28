@@ -69,8 +69,21 @@ export type CanvasDragItem =
       readonly sourceRegionId?: string;
       readonly sourceWidgetId?: string;
     }
+  | {
+      readonly kind: "widget-move";
+      readonly sourceRegionId: string;
+      readonly sourceWidgetIndex: number;
+    }
   | { readonly kind: "region"; readonly sourceRegionId: string }
-  | { readonly kind: "asset"; readonly path: string; readonly name?: string }
+  | {
+      readonly kind: "asset";
+      readonly path: string;
+      readonly name?: string;
+      /** Authoritative shared-asset content type from the drag payload, when known. */
+      readonly type?: string;
+      /** Server item id of the shared asset, when the drag payload carries one. */
+      readonly assetId?: string;
+    }
   | {
       readonly kind: "slot-item";
       readonly slotId: number;
@@ -115,12 +128,21 @@ export interface CanvasInlineCommitPayload {
   readonly fieldName: string;
   readonly value: string;
   readonly kind?: CanvasInlineFieldKind;
+  /**
+   * Owning item id from the painted node's {@code data-assembly-content-id}
+   * (page owner for page fields, snippet dependent id for snippet fields).
+   * Absent when the node carries no owner marker; the host then falls back
+   * to the page item it is editing.
+   */
+  readonly contentId?: string;
 }
 
 export interface HostInlineAckPayload {
   readonly fieldName: string;
   readonly status: "saved" | "rejected";
   readonly message?: string;
+  /** Owning item id the commit was applied to (mirrors the commit contentId). */
+  readonly contentId?: string;
 }
 
 export interface HostViewportPayload {
@@ -425,12 +447,34 @@ function validateRegionDragItem(
     : `${path}.sourceRegionId must be a non-empty string`;
 }
 
+function validateWidgetMoveDragItem(
+  value: Record<string, unknown>,
+  path: string,
+): string | null {
+  const err =
+    checkAllowedKeys(
+      value,
+      ["kind", "sourceRegionId", "sourceWidgetIndex"],
+      path,
+    ) ?? checkRequiredKeys(value, ["kind", "sourceRegionId", "sourceWidgetIndex"], path);
+  if (err) {
+    return err;
+  }
+  if (!isNonEmptyString(value.sourceRegionId)) {
+    return `${path}.sourceRegionId must be a non-empty string`;
+  }
+  if (!isNonNegativeInteger(value.sourceWidgetIndex)) {
+    return `${path}.sourceWidgetIndex must be a non-negative integer`;
+  }
+  return null;
+}
+
 function validateAssetDragItem(
   value: Record<string, unknown>,
   path: string,
 ): string | null {
   const err =
-    checkAllowedKeys(value, ["kind", "path", "name"], path) ??
+    checkAllowedKeys(value, ["kind", "path", "name", "type", "assetId"], path) ??
     checkRequiredKeys(value, ["kind", "path"], path);
   if (err) {
     return err;
@@ -440,6 +484,12 @@ function validateAssetDragItem(
   }
   if (value.name !== undefined && typeof value.name !== "string") {
     return `${path}.name must be a string`;
+  }
+  if (value.type !== undefined && !isNonEmptyString(value.type)) {
+    return `${path}.type must be a non-empty string`;
+  }
+  if (value.assetId !== undefined && !isNonEmptyString(value.assetId)) {
+    return `${path}.assetId must be a non-empty string`;
   }
   return null;
 }
@@ -479,6 +529,8 @@ function validateDragItem(value: unknown, path: string): string | null {
   switch (value.kind) {
     case "widget":
       return validateWidgetDragItem(value, path);
+    case "widget-move":
+      return validateWidgetMoveDragItem(value, path);
     case "region":
       return validateRegionDragItem(value, path);
     case "asset":
@@ -486,7 +538,7 @@ function validateDragItem(value: unknown, path: string): string | null {
     case "slot-item":
       return validateSlotItemDrag(value, path);
     default:
-      return `${path}.kind must be one of widget, region, asset, slot-item`;
+      return `${path}.kind must be one of widget, widget-move, region, asset, slot-item`;
   }
 }
 
@@ -564,13 +616,30 @@ function validateDropPayload(
   );
 }
 
+/**
+ * True for a CMS item id carried as a positive-integer decimal string
+ * (the {@code data-assembly-content-id} marker form). Anything else is
+ * not a content id the host may persist against.
+ */
+function isContentIdString(value: unknown): boolean {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return false;
+  }
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed > 0;
+}
+
 function validateInlineCommitPayload(
   payload: Record<string, unknown>,
 ): string | null {
   const err =
     checkAllowedKeys(
       payload,
-      ["fieldName", "value", "kind"],
+      ["fieldName", "value", "kind", "contentId"],
       "payload",
     ) ?? checkRequiredKeys(payload, ["fieldName", "value"], "payload");
   if (err) {
@@ -589,6 +658,9 @@ function validateInlineCommitPayload(
   ) {
     return "payload.kind is not a supported inline field kind";
   }
+  if (payload.contentId !== undefined && !isContentIdString(payload.contentId)) {
+    return "payload.contentId must be a positive integer string";
+  }
   return null;
 }
 
@@ -598,7 +670,7 @@ function validateInlineAckPayload(
   const err =
     checkAllowedKeys(
       payload,
-      ["fieldName", "status", "message"],
+      ["fieldName", "status", "message", "contentId"],
       "payload",
     ) ?? checkRequiredKeys(payload, ["fieldName", "status"], "payload");
   if (err) {
@@ -612,6 +684,9 @@ function validateInlineAckPayload(
   }
   if (payload.message !== undefined && typeof payload.message !== "string") {
     return "payload.message must be a string";
+  }
+  if (payload.contentId !== undefined && !isContentIdString(payload.contentId)) {
+    return "payload.contentId must be a positive integer string";
   }
   return null;
 }

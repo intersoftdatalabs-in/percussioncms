@@ -1903,7 +1903,10 @@ export function clearFieldOverlay(root: ParentNode): void {
       html.style.whiteSpace = "";
     }
     html.removeAttribute("data-assembly-field");
-    html.removeAttribute("data-assembly-content-id");
+    // data-assembly-content-id deliberately survives the clear: it is the
+    // per-hit owner marker the next paint reads back (markerElementHit),
+    // so a snippet field keeps its dependent id across repaints instead
+    // of being remounted as the page owner (#9439).
     html.removeAttribute("data-assembly-value");
     html.removeAttribute("data-assembly-required");
     html.removeAttribute("data-assembly-number");
@@ -1988,7 +1991,14 @@ export function repaintFieldOverlay(
   const prior = readOverlayEdits(root, ownerId);
   const hits = applyFieldOverlay(root, fields, ownerId);
   if (prior.length > 0) {
-    restoreOverlayValues(root, prior);
+    // Owner-keyed restore: the name-based restore would write the last
+    // same-named value into every owner's node (page title overwritten
+    // with the snippet title), so each hit takes its own prior value.
+    const draft: Record<string, string> = {};
+    for (const edit of prior) {
+      draft[overlayEditKey(edit)] = edit.value;
+    }
+    applyOverlayDraft([root], draft);
   }
   return { hits, preserved: prior.length > 0 };
 }

@@ -421,4 +421,226 @@ describe("AssemblyHost canvas protocol wiring (#9405)", () => {
       screen.getByTestId("assembly-host").getAttribute("data-canvas-drop-target"),
     ).toBeNull();
   });
+
+  it("commits a snippet inline edit to the snippet item, not the page (#9439)", async () => {
+    const previewDoc = document.implementation.createHTMLDocument("preview");
+    previewDoc.body.innerHTML =
+      `<h1 data-perc-field="displaytitle">Welcome</h1>` +
+      `<p data-perc-field="notes">Notes body</p>` +
+      `<span data-perc-field="displaytitle" data-assembly-content-id="77">Snippet title</span>`;
+    const snippetFields: ItemEditorFields = {
+      contentId: "77",
+      contentType: "percPage",
+      name: "Snippet",
+      checkoutUser: "Admin",
+      revision: 1,
+      fields: [
+        { name: "displaytitle", value: "Snippet title" },
+        { name: "notes", value: "Snippet notes" },
+      ],
+    };
+    const saveFields = vi.fn().mockImplementation(
+      async (_itemId: string, payload: ItemEditorFields) => payload,
+    );
+    const loadFields = vi.fn().mockImplementation(async (itemId: string) =>
+      itemId === "77" ? snippetFields : pageFields(),
+    );
+    renderHost(
+      baseProps({
+        getPreviewDocument: () => previewDoc,
+        saveFields,
+        loadFields,
+      }),
+    );
+    const frame = (await waitFor(() =>
+      screen.getByTestId("assembly-preview-frame"),
+    )) as HTMLIFrameElement;
+    const postMessage = vi.spyOn(frame.contentWindow as Window, "postMessage");
+    await waitFor(() => {
+      const snippetNode = previewDoc.querySelector(
+        '[data-assembly-content-id="77"]',
+      );
+      expect(snippetNode).toBeTruthy();
+      expect(snippetNode?.getAttribute("data-assembly-field")).toBe(
+        "displaytitle",
+      );
+    });
+
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/inline-commit", {
+        fieldName: "displaytitle",
+        value: "Snippet updated",
+        kind: "text",
+        contentId: "77",
+      }),
+    );
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalledWith(
+        "77",
+        expect.objectContaining({
+          fields: expect.arrayContaining([
+            expect.objectContaining({
+              name: "displaytitle",
+              value: "Snippet updated",
+            }),
+          ]),
+        }),
+      );
+    });
+    expect(
+      saveFields.mock.calls.some(([itemId]) => itemId === "42"),
+    ).toBe(false);
+    await waitFor(() => {
+      const acks = inlineAckCalls(postMessage).filter(
+        (message) =>
+          (message.payload as Record<string, unknown>).contentId === "77",
+      );
+      expect(acks).toHaveLength(1);
+      expect(
+        (acks[0].payload as Record<string, unknown>).status,
+      ).toBe("saved");
+    });
+    // The snippet node keeps its saved value; the page node is untouched.
+    await waitFor(() => {
+      expect(
+        previewDoc.querySelector('[data-assembly-content-id="77"]')
+          ?.textContent,
+      ).toBe("Snippet updated");
+    });
+    expect(
+      previewDoc.querySelector(
+        '[data-assembly-field="displaytitle"]:not([data-assembly-content-id="77"])',
+      )?.textContent,
+    ).toBe("Welcome");
+  });
+
+  it("preserves other dirty drafts when one inline field saves (#9439)", async () => {
+    const previewDoc = createPreviewDoc();
+    const saveFields = vi.fn().mockImplementation(
+      async (_itemId: string, payload: ItemEditorFields) => payload,
+    );
+    renderHost(
+      baseProps({
+        getPreviewDocument: () => previewDoc,
+        saveFields,
+      }),
+    );
+    const frame = (await waitFor(() =>
+      screen.getByTestId("assembly-preview-frame"),
+    )) as HTMLIFrameElement;
+    const postMessage = vi.spyOn(frame.contentWindow as Window, "postMessage");
+    await waitFor(() => {
+      expect(
+        previewDoc.querySelector('[data-assembly-field="notes"]'),
+      ).toBeTruthy();
+    });
+
+    // Author edits notes in the preview but has not committed it yet.
+    const notesNode = previewDoc.querySelector(
+      '[data-assembly-field="notes"]',
+    ) as HTMLElement;
+    notesNode.textContent = "Draft notes not yet saved";
+
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/inline-commit", {
+        fieldName: "displaytitle",
+        value: "Updated welcome",
+        kind: "text",
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        inlineAckCalls(postMessage).some(
+          (message) =>
+            (message.payload as Record<string, unknown>).status === "saved" &&
+            (message.payload as Record<string, unknown>).fieldName ===
+              "displaytitle",
+        ),
+      ).toBe(true);
+    });
+    // The unsaved notes draft survives the title save repaint.
+    expect(notesNode.textContent).toBe("Draft notes not yet saved");
+    expect(
+      previewDoc.querySelector('[data-assembly-field="displaytitle"]')
+        ?.textContent,
+    ).toBe("Updated welcome");
+
+    // ...and still saves afterwards (baseline was not rebased over it).
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/inline-commit", {
+        fieldName: "notes",
+        value: "Draft notes not yet saved",
+        kind: "longtext",
+      }),
+    );
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalledWith(
+        "42",
+        expect.objectContaining({
+          fields: expect.arrayContaining([
+            expect.objectContaining({
+              name: "notes",
+              value: "Draft notes not yet saved",
+            }),
+          ]),
+        }),
+      );
+    });
+  });
+
+  it("uses the authoritative asset type and reorders on widget-move drops (#9439)", async () => {
+    renderHost(baseProps());
+    const frame = (await waitFor(() =>
+      screen.getByTestId("assembly-preview-frame"),
+    )) as HTMLIFrameElement;
+    fireEvent.click(screen.getByTestId("assembly-mode-tab-layout"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-page-regions")).toBeTruthy();
+    });
+
+    // A .txt asset whose authoritative type is an image asset: the
+    // extension guess (percSimpleTextAsset) matches no catalog widget,
+    // so placement only succeeds through the payload type.
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/drop", {
+        target: { kind: "region", regionId: "Main" },
+        position: "inside",
+        item: {
+          kind: "asset",
+          path: "Assets/SiteA/notes.txt",
+          name: "notes.txt",
+          type: "percImageAsset",
+          assetId: "900",
+        },
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-region-widget-Main-2").textContent)
+        .toContain("notes.txt");
+    });
+
+    // Widget-move drop reorders the placed widget before Hero (w2).
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/drop", {
+        target: { kind: "widget", regionId: "Main", widgetId: "w2" },
+        position: "before",
+        item: {
+          kind: "widget-move",
+          sourceRegionId: "Main",
+          sourceWidgetIndex: 2,
+        },
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-region-widget-Main-0").textContent)
+        .toContain("notes.txt");
+      expect(screen.getByTestId("assembly-region-widget-Main-1").textContent)
+        .toContain("Hero");
+    });
+  });
 });

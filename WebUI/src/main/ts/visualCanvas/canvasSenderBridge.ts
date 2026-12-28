@@ -41,7 +41,9 @@
  *       {@code data-region-id}), region ({@code data-region-id}), explicit
  *       assembly slot markers ({@code data-assembly-slot-id} /
  *       {@code data-assembly-relationship-id}), and classic
- *       {@code PsAaSnippet} / {@code PsAaSlot} PSAAObjectId ids.</li>
+ *       {@code PsAaSnippet} / {@code PsAaSlot} PSAAObjectId ids, and the
+ *       per-hit {@code data-assembly-content-id} owner on painted inline
+ *       field nodes (snippet fields commit to their snippet item).</li>
  * </ul>
  */
 
@@ -186,6 +188,7 @@ export function buildCanvasSenderBridgeScript(
   var listeners = [];
   var lastHoverKey = "";
   var lastInlineKeys = {};
+  var pendingInlineKeys = {};
   var inlineFocusValues = {};
   var lastDropTargetKey = "";
   var handle = null;
@@ -457,7 +460,54 @@ export function buildCanvasSenderBridgeScript(
       attr(fieldEl, "data-field-name") ||
       attr(fieldEl, "data-field");
     if (!fieldName) return null;
-    return { el: fieldEl, fieldName: fieldName };
+    var ownerEl = closest(fieldEl, "[data-assembly-content-id]");
+    var contentId = attr(ownerEl || fieldEl, "data-assembly-content-id");
+    return { el: fieldEl, fieldName: fieldName, contentId: contentId };
+  }
+
+  function inlineFieldKey(resolved) {
+    return (resolved.contentId || "") + "\\n" + resolved.fieldName;
+  }
+
+  var LONG_TEXT_BLOCK =
+    /^(ADDRESS|ARTICLE|BLOCKQUOTE|DD|DIV|DL|DT|FIGCAPTION|FIGURE|H1|H2|H3|H4|H5|H6|LI|P|PRE|SECTION|TR)$/;
+
+  function normalizeLongText(value) {
+    return String(value == null ? "" : value)
+      .replace(/\\r\\n/g, "\\n")
+      .replace(/\\r/g, "\\n")
+      .trim();
+  }
+
+  function longTextFromElement(el) {
+    if (!el || typeof el.childElementCount !== "number" || el.childElementCount === 0) {
+      return normalizeLongText(el && el.textContent != null ? el.textContent : "");
+    }
+    var parts = [];
+    function appendBreak() {
+      if (parts.length > 0 && parts[parts.length - 1].charAt(parts[parts.length - 1].length - 1) !== "\\n") {
+        parts.push("\\n");
+      }
+    }
+    function walk(node) {
+      if (node.nodeType === 3) {
+        parts.push(node.textContent == null ? "" : String(node.textContent));
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (node.tagName === "BR") {
+        parts.push("\\n");
+        return;
+      }
+      var block = LONG_TEXT_BLOCK.test(node.tagName || "");
+      if (block) appendBreak();
+      var children = node.childNodes || [];
+      for (var i = 0; i < children.length; i++) walk(children[i]);
+      if (block) appendBreak();
+    }
+    var children = el.childNodes || [];
+    for (var i = 0; i < children.length; i++) walk(children[i]);
+    return normalizeLongText(parts.join(""));
   }
 
   function readInlineFieldValue(fieldEl) {
@@ -468,37 +518,52 @@ export function buildCanvasSenderBridgeScript(
     if (kind === "html") {
       return String(fieldEl.innerHTML == null ? "" : fieldEl.innerHTML).trim();
     }
+    if (kind === "longtext") {
+      return longTextFromElement(fieldEl);
+    }
     return String(fieldEl.textContent == null ? "" : fieldEl.textContent).trim();
   }
 
-  function postInlineCommit(fieldName, value, kind) {
+  function postInlineCommit(fieldName, value, kind, contentId) {
     var payload = { fieldName: fieldName, value: value };
     if (kind != null) payload.kind = kind;
+    if (contentId) payload.contentId = contentId;
     post("canvas/inline-commit", payload);
   }
 
   function commitInline(event, checkFocusBaseline) {
     var resolved = resolveInlineField(event ? event.target : null);
     if (!resolved) return;
+    var key = inlineFieldKey(resolved);
     var value = readInlineFieldValue(resolved.el);
     if (
       checkFocusBaseline &&
-      inlineFocusValues[resolved.fieldName] !== undefined &&
-      inlineFocusValues[resolved.fieldName] === value
+      inlineFocusValues[key] !== undefined &&
+      inlineFocusValues[key] === value
     ) {
       return;
     }
-    if (lastInlineKeys[resolved.fieldName] === value) return;
-    lastInlineKeys[resolved.fieldName] = value;
-    postInlineCommit(resolved.fieldName, value, inlineKindFor(resolved.el));
+    // Already ack-saved by the host, or the same value is in flight.
+    // A rejected value records neither, so it can be retried after the
+    // host restores the field (dedupe only ever applies after the ack).
+    if (lastInlineKeys[key] === value) return;
+    if (pendingInlineKeys[key] === value) return;
+    pendingInlineKeys[key] = value;
+    inlineFocusValues[key] = value;
+    postInlineCommit(
+      resolved.fieldName,
+      value,
+      inlineKindFor(resolved.el),
+      resolved.contentId || ""
+    );
   }
 
   function onFieldFocusIn(event) {
     var resolved = resolveInlineField(event ? event.target : null);
     if (!resolved) return;
-    if (inlineFocusValues[resolved.fieldName] === undefined) {
-      inlineFocusValues[resolved.fieldName] = readInlineFieldValue(resolved.el);
-    }
+    // Recapture on every focus: a first-ever baseline would suppress a
+    // later A->B->A edit back to the original value.
+    inlineFocusValues[inlineFieldKey(resolved)] = readInlineFieldValue(resolved.el);
   }
 
   function onFieldChange(event) {
@@ -531,36 +596,102 @@ export function buildCanvasSenderBridgeScript(
     }
   }
 
+  function parseDragJson(event, mime) {
+    var raw = readDragData(event, mime);
+    if (!raw) return null;
+    try {
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return null;
+      return parsed;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function nonNegativeInt(value) {
+    return (
+      typeof value === "number" &&
+      isFinite(value) &&
+      Math.floor(value) === value &&
+      value >= 0
+    );
+  }
+
+  function nonEmptyString(value) {
+    return typeof value === "string" && value.trim() !== "";
+  }
+
   function resolveDragItem(event) {
     var types = dragMimeTypes(event);
-    if (types.indexOf("application/x-perc-canvas-drag") >= 0) {
-      var raw = readDragData(event, "application/x-perc-canvas-drag");
-      if (!raw) return null;
-      try {
-        var parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== "object" || typeof parsed.kind !== "string") {
-          return null;
-        }
-        return parsed;
-      } catch (e) {
-        return null;
+    // Page-region widget reorder payload from the Assembly host panel
+    // ({@code PAGE_REGION_WIDGET_DRAG_MIME}: {regionName, widgetIndex}).
+    if (types.indexOf("application/x-perc-page-region-widget") >= 0) {
+      var pageWidget = parseDragJson(event, "application/x-perc-page-region-widget");
+      if (
+        pageWidget &&
+        nonEmptyString(pageWidget.regionName) &&
+        nonNegativeInt(pageWidget.widgetIndex)
+      ) {
+        return {
+          kind: "widget-move",
+          sourceRegionId: String(pageWidget.regionName).trim(),
+          sourceWidgetIndex: pageWidget.widgetIndex
+        };
       }
+      return null;
+    }
+    // Widget-move payload from the design layout canvas
+    // ({@code WIDGET_MOVE_DRAG_MIME}: {kind:"widget-move", regionId, widgetIndex}).
+    if (types.indexOf("application/x-perc-layout-widget-move") >= 0) {
+      var layoutMove = parseDragJson(event, "application/x-perc-layout-widget-move");
+      if (
+        layoutMove &&
+        layoutMove.kind === "widget-move" &&
+        nonEmptyString(layoutMove.regionId) &&
+        nonNegativeInt(layoutMove.widgetIndex)
+      ) {
+        return {
+          kind: "widget-move",
+          sourceRegionId: String(layoutMove.regionId).trim(),
+          sourceWidgetIndex: layoutMove.widgetIndex
+        };
+      }
+      return null;
+    }
+    // New-widget payload from the design widget palette
+    // ({@code WIDGET_DRAG_MIME}: {kind:"widget", definitionId}).
+    if (types.indexOf("application/x-perc-layout-widget") >= 0) {
+      var layoutWidget = parseDragJson(event, "application/x-perc-layout-widget");
+      if (
+        layoutWidget &&
+        layoutWidget.kind === "widget" &&
+        nonEmptyString(layoutWidget.definitionId)
+      ) {
+        var widgetItem = {
+          kind: "widget",
+          definitionId: String(layoutWidget.definitionId).trim()
+        };
+        if (nonEmptyString(layoutWidget.name)) {
+          widgetItem.name = String(layoutWidget.name).trim();
+        }
+        return widgetItem;
+      }
+      return null;
     }
     if (types.indexOf("application/x-perc-shared-asset") >= 0) {
-      var rawAsset = readDragData(event, "application/x-perc-shared-asset");
-      if (!rawAsset) return null;
-      try {
-        var asset = JSON.parse(rawAsset);
-        if (!asset || typeof asset !== "object") return null;
-        var assetPath = String(asset.assetPath || "").trim();
-        if (!assetPath) return null;
-        var assetName = String(asset.name || "").trim();
-        var item = { kind: "asset", path: assetPath.replace(/\\\\/g, "/").replace(/^\\/+/, "") };
-        if (assetName) item.name = assetName;
-        return item;
-      } catch (e) {
-        return null;
-      }
+      var asset = parseDragJson(event, "application/x-perc-shared-asset");
+      if (!asset) return null;
+      var assetPath = String(asset.assetPath || "").trim();
+      if (!assetPath) return null;
+      var assetName = String(asset.name || "").trim();
+      var item = { kind: "asset", path: assetPath.replace(/\\\\/g, "/").replace(/^\\/+/, "") };
+      if (assetName) item.name = assetName;
+      // Carry the authoritative shared-asset type/id from the payload;
+      // the host must not guess the type from the file extension when
+      // the producer already knows it.
+      if (nonEmptyString(asset.type)) item.type = String(asset.type).trim();
+      if (nonEmptyString(asset.assetId)) item.assetId = String(asset.assetId).trim();
+      return item;
     }
     return null;
   }
@@ -675,6 +806,34 @@ export function buildCanvasSenderBridgeScript(
     }
   }
 
+  function settleInlineAck(payload) {
+    var ackKey = (payload.contentId || "") + "\\n" + payload.fieldName;
+    var pendingKey = ackKey;
+    if (pendingInlineKeys[pendingKey] === undefined) {
+      // The host resolves a missing commit content-id to the page owner,
+      // so an ack may carry the page id for a commit keyed with none.
+      var suffix = "\\n" + payload.fieldName;
+      for (var key in pendingInlineKeys) {
+        if (key.length >= suffix.length && key.slice(key.length - suffix.length) === suffix) {
+          pendingKey = key;
+          break;
+        }
+      }
+    }
+    var pendingValue = pendingInlineKeys[pendingKey];
+    if (pendingValue === undefined) return;
+    delete pendingInlineKeys[pendingKey];
+    if (payload.status === "saved") {
+      // Only an ack-saved value joins the dedupe set; a rejected value
+      // stays retryable (the host restores the field, the author edits
+      // and blurs again, and the same value must post once more).
+      lastInlineKeys[pendingKey] = pendingValue;
+      inlineFocusValues[pendingKey] = pendingValue;
+    } else {
+      delete inlineFocusValues[pendingKey];
+    }
+  }
+
   function onHostMessage(event) {
     if (!event) return;
     if (event.origin !== config.targetOrigin) return;
@@ -689,6 +848,8 @@ export function buildCanvasSenderBridgeScript(
     if (typeof payload.fieldName !== "string" || !payload.fieldName) return;
     if (payload.status !== "saved" && payload.status !== "rejected") return;
     if (payload.message !== undefined && typeof payload.message !== "string") return;
+    if (payload.contentId !== undefined && typeof payload.contentId !== "string") return;
+    settleInlineAck(payload);
     showInlineAck(payload);
   }
 

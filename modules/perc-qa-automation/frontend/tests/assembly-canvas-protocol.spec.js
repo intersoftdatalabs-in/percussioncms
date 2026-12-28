@@ -355,12 +355,12 @@ test.describe("assembly host canvas protocol messages", () => {
         const doc = iframe.contentDocument;
         const region = doc.querySelector('[data-testid="canvas-region-main"]');
         const dt = new DataTransfer();
+        // Real WidgetPalette producer payload (WIDGET_DRAG_MIME, #9439).
         dt.setData(
-          "application/x-perc-canvas-drag",
+          "application/x-perc-layout-widget",
           JSON.stringify({
             kind: "widget",
             definitionId: "quote-def",
-            name: "Quote",
           }),
         );
         region.dispatchEvent(
@@ -380,7 +380,7 @@ test.describe("assembly host canvas protocol messages", () => {
       });
       await expect(
         page.locator('[data-testid="assembly-region-widget-Main-2"]'),
-      ).toContainText("Quote", { timeout: 15_000 });
+      ).toContainText("quote-def", { timeout: 15_000 });
 
       await page.evaluate(() => {
         const iframe = document.querySelector(
@@ -389,12 +389,12 @@ test.describe("assembly host canvas protocol messages", () => {
         const doc = iframe.contentDocument;
         const region = doc.querySelector('[data-testid="canvas-region-header"]');
         const dt = new DataTransfer();
+        // Real WidgetPalette producer payload (WIDGET_DRAG_MIME, #9439).
         dt.setData(
-          "application/x-perc-canvas-drag",
+          "application/x-perc-layout-widget",
           JSON.stringify({
             kind: "widget",
             definitionId: "quote-def",
-            name: "Quote",
           }),
         );
         region.dispatchEvent(

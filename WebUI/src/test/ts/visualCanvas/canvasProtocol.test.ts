@@ -184,6 +184,51 @@ describe("canvasProtocol — typed messages", () => {
         }),
       ).ok,
     ).toBe(true);
+    // Owner id, authoritative asset type/id, and widget-move items (#9439).
+    expect(
+      parseCanvasMessage(
+        canvasEnvelope("canvas/inline-commit", {
+          fieldName: "title",
+          value: "x",
+          contentId: "77",
+        }),
+      ).ok,
+    ).toBe(true);
+    expect(
+      parseCanvasMessage(
+        hostEnvelope("host/inline-ack", {
+          fieldName: "title",
+          status: "saved",
+          contentId: "77",
+        }),
+      ).ok,
+    ).toBe(true);
+    expect(
+      parseCanvasMessage(
+        canvasEnvelope("canvas/drop", {
+          target: { kind: "region", regionId: "root" },
+          item: {
+            kind: "asset",
+            path: "Assets/SiteA/hero.jpg",
+            type: "percImageAsset",
+            assetId: "900",
+          },
+        }),
+      ).ok,
+    ).toBe(true);
+    expect(
+      parseCanvasMessage(
+        canvasEnvelope("canvas/drop", {
+          target: { kind: "widget", regionId: "Main", widgetId: "w1" },
+          position: "before",
+          item: {
+            kind: "widget-move",
+            sourceRegionId: "Main",
+            sourceWidgetIndex: 2,
+          },
+        }),
+      ).ok,
+    ).toBe(true);
     expect(
       parseCanvasMessage(
         hostEnvelope("host/viewport", {
@@ -290,9 +335,18 @@ describe("canvasProtocol — typed messages", () => {
       ["inline commit missing value", canvasEnvelope("canvas/inline-commit", { fieldName: "title" })],
       ["inline commit numeric value", canvasEnvelope("canvas/inline-commit", { fieldName: "title", value: 5 })],
       ["inline commit bad kind", canvasEnvelope("canvas/inline-commit", { fieldName: "title", value: "x", kind: "binary" })],
+      ["inline commit non-numeric contentId", canvasEnvelope("canvas/inline-commit", { fieldName: "title", value: "x", contentId: "abc" })],
+      ["inline commit blank contentId", canvasEnvelope("canvas/inline-commit", { fieldName: "title", value: "x", contentId: " " })],
+      ["inline commit numeric contentId", canvasEnvelope("canvas/inline-commit", { fieldName: "title", value: "x", contentId: 42 })],
+      ["inline commit zero contentId", canvasEnvelope("canvas/inline-commit", { fieldName: "title", value: "x", contentId: "0" })],
       ["inline ack bad status", hostEnvelope("host/inline-ack", { fieldName: "title", status: "ok" })],
       ["inline ack blank fieldName", hostEnvelope("host/inline-ack", { fieldName: "", status: "saved" })],
       ["inline ack numeric message", hostEnvelope("host/inline-ack", { fieldName: "title", status: "rejected", message: 4 })],
+      ["inline ack non-numeric contentId", hostEnvelope("host/inline-ack", { fieldName: "title", status: "saved", contentId: "x" })],
+      ["drop widget-move missing index", { ...drop, payload: { target: { kind: "region", regionId: "r1" }, item: { kind: "widget-move", sourceRegionId: "Main" } } }],
+      ["drop widget-move negative index", { ...drop, payload: { target: { kind: "region", regionId: "r1" }, item: { kind: "widget-move", sourceRegionId: "Main", sourceWidgetIndex: -1 } } }],
+      ["drop asset item blank type", { ...drop, payload: { target: { kind: "region", regionId: "r1" }, item: { kind: "asset", path: "/a.png", type: " " } } }],
+      ["drop asset item numeric assetId", { ...drop, payload: { target: { kind: "region", regionId: "r1" }, item: { kind: "asset", path: "/a.png", assetId: 7 } } }],
       ["viewport missing width", hostEnvelope("host/viewport", { presetId: "desktop" })],
       ["viewport unknown preset", hostEnvelope("host/viewport", { presetId: "watch", width: 400 })],
       ["viewport custom too narrow", hostEnvelope("host/viewport", { presetId: "custom", width: 319 })],

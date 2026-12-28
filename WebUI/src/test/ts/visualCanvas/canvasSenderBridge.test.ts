@@ -693,10 +693,11 @@ describe("visualCanvas sender bridge (#9322)", () => {
         toJSON: () => ({}),
       }),
     });
+    // Real WidgetPalette producer payload (#9439): WIDGET_DRAG_MIME.
     const widgetDt = {
-      types: ["application/x-perc-canvas-drag"],
+      types: ["application/x-perc-layout-widget"],
       getData: (mime: string) =>
-        mime === "application/x-perc-canvas-drag"
+        mime === "application/x-perc-layout-widget"
           ? JSON.stringify({
               kind: "widget",
               definitionId: "quote-def",
@@ -748,5 +749,234 @@ describe("visualCanvas sender bridge (#9322)", () => {
     expect(
       after.some((entry) => (entry.message as { type?: string }).type === "canvas/drop"),
     ).toBe(false);
+  });
+
+  it("propagates data-assembly-content-id and preserves longtext breaks (#9439)", () => {
+    const previewDoc = createPreviewDoc(
+      `<div data-testid="notes" data-assembly-field="notes" ` +
+        `data-assembly-content-id="77" data-assembly-value="longtext" ` +
+        `contenteditable="true">First line</div>`,
+    );
+    const origin = "http://localhost:3000";
+    const harness = runBridge(
+      previewDoc,
+      buildCanvasSenderBridgeScript(origin)!,
+      origin,
+    );
+    const notes = previewDoc.querySelector(
+      '[data-testid="notes"]',
+    ) as HTMLElement;
+    notes.dispatchEvent(new Event("focusin", { bubbles: true }));
+    notes.innerHTML = "Line one<br>Line two<p>Third para</p>";
+    notes.dispatchEvent(new Event("focusout", { bubbles: true }));
+    expect(harness.posted).toHaveLength(1);
+    expect(lastCanvasMessage(harness.posted)).toMatchObject({
+      type: "canvas/inline-commit",
+      payload: {
+        fieldName: "notes",
+        value: "Line one\nLine two\nThird para",
+        kind: "longtext",
+        contentId: "77",
+      },
+    });
+    harness.dispose();
+  });
+
+  it("does not let a first-ever focus baseline suppress an A->B->A repeat edit (#9439)", () => {
+    const previewDoc = createPreviewDoc(
+      `<h1 data-testid="title" data-assembly-field="displaytitle" ` +
+        `data-assembly-value="text" contenteditable="true">Alpha</h1>`,
+    );
+    const origin = "http://localhost:3000";
+    const harness = runBridge(
+      previewDoc,
+      buildCanvasSenderBridgeScript(origin)!,
+      origin,
+    );
+    const title = previewDoc.querySelector(
+      '[data-testid="title"]',
+    ) as HTMLElement;
+
+    title.dispatchEvent(new Event("focusin", { bubbles: true }));
+    title.textContent = "Beta";
+    title.dispatchEvent(new Event("focusout", { bubbles: true }));
+    expect(harness.posted).toHaveLength(1);
+    expect(lastCanvasMessage(harness.posted)).toMatchObject({
+      type: "canvas/inline-commit",
+      payload: { fieldName: "displaytitle", value: "Beta" },
+    });
+    harness.dispatchMessage({
+      origin,
+      source: harness.hostWindow,
+      data: createCanvasMessage("host/inline-ack", {
+        fieldName: "displaytitle",
+        status: "saved",
+      }),
+    });
+
+    // Refocus captures Beta; editing back to the original Alpha commits.
+    title.dispatchEvent(new Event("focusin", { bubbles: true }));
+    title.textContent = "Alpha";
+    title.dispatchEvent(new Event("focusout", { bubbles: true }));
+    expect(harness.posted).toHaveLength(2);
+    expect(lastCanvasMessage(harness.posted)).toMatchObject({
+      type: "canvas/inline-commit",
+      payload: { fieldName: "displaytitle", value: "Alpha" },
+    });
+    harness.dispose();
+  });
+
+  it("retries a rejected value after the host ack instead of deduping it pre-ack (#9439)", () => {
+    const previewDoc = createPreviewDoc(
+      `<h1 data-testid="title" data-assembly-field="displaytitle" ` +
+        `data-assembly-value="text" contenteditable="true">Alpha</h1>`,
+    );
+    const origin = "http://localhost:3000";
+    const harness = runBridge(
+      previewDoc,
+      buildCanvasSenderBridgeScript(origin)!,
+      origin,
+    );
+    const title = previewDoc.querySelector(
+      '[data-testid="title"]',
+    ) as HTMLElement;
+
+    title.dispatchEvent(new Event("focusin", { bubbles: true }));
+    title.textContent = "Beta";
+    title.dispatchEvent(new Event("focusout", { bubbles: true }));
+    expect(harness.posted).toHaveLength(1);
+
+    // Change+blur of the same in-flight value still posts only once.
+    title.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(harness.posted).toHaveLength(1);
+
+    harness.dispatchMessage({
+      origin,
+      source: harness.hostWindow,
+      data: createCanvasMessage("host/inline-ack", {
+        fieldName: "displaytitle",
+        status: "rejected",
+        message: "Rejected",
+      }),
+    });
+
+    // The host restores Alpha; the author retypes Beta and blurs again.
+    title.textContent = "Alpha";
+    title.dispatchEvent(new Event("focusin", { bubbles: true }));
+    title.textContent = "Beta";
+    title.dispatchEvent(new Event("focusout", { bubbles: true }));
+    expect(harness.posted).toHaveLength(2);
+    expect(lastCanvasMessage(harness.posted)).toMatchObject({
+      type: "canvas/inline-commit",
+      payload: { fieldName: "displaytitle", value: "Beta" },
+    });
+    harness.dispose();
+  });
+
+  it("resolves the real host-producer drag payloads and carries asset type/id (#9439)", () => {
+    const previewDoc = createPreviewDoc(
+      `<div data-region-id="Main" data-testid="region"><p data-testid="body">Body</p></div>`,
+    );
+    const origin = "http://localhost:3000";
+    const harness = runBridge(
+      previewDoc,
+      buildCanvasSenderBridgeScript(origin)!,
+      origin,
+    );
+    const region = previewDoc.querySelector(
+      '[data-testid="region"]',
+    ) as HTMLElement;
+    const dropOnRegion = (dataTransfer: unknown): void => {
+      const drop = new Event("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(drop, "dataTransfer", { value: dataTransfer });
+      region.dispatchEvent(drop);
+    };
+
+    // PageRegionOverridesPanel producer: {regionName, widgetIndex}.
+    dropOnRegion({
+      types: ["application/x-perc-page-region-widget"],
+      getData: (mime: string) =>
+        mime === "application/x-perc-page-region-widget"
+          ? JSON.stringify({ regionName: "Main", widgetIndex: 1 })
+          : "",
+    });
+    expect(lastCanvasMessage(harness.posted)).toMatchObject({
+      type: "canvas/drop",
+      payload: {
+        item: {
+          kind: "widget-move",
+          sourceRegionId: "Main",
+          sourceWidgetIndex: 1,
+        },
+      },
+    });
+
+    // Design LayoutCanvas move producer: {kind:"widget-move", regionId, widgetIndex}.
+    dropOnRegion({
+      types: ["application/x-perc-layout-widget-move"],
+      getData: (mime: string) =>
+        mime === "application/x-perc-layout-widget-move"
+          ? JSON.stringify({
+              kind: "widget-move",
+              regionId: "Main",
+              widgetIndex: 0,
+            })
+          : "",
+    });
+    expect(lastCanvasMessage(harness.posted)).toMatchObject({
+      type: "canvas/drop",
+      payload: {
+        item: {
+          kind: "widget-move",
+          sourceRegionId: "Main",
+          sourceWidgetIndex: 0,
+        },
+      },
+    });
+
+    // Shared-asset producer: authoritative type/id ride along.
+    dropOnRegion({
+      types: ["application/x-perc-shared-asset"],
+      getData: (mime: string) =>
+        mime === "application/x-perc-shared-asset"
+          ? JSON.stringify({
+              assetPath: "Assets/SiteA/notes.txt",
+              name: "notes.txt",
+              type: "percImageAsset",
+              assetId: "900",
+            })
+          : "",
+    });
+    expect(lastCanvasMessage(harness.posted)).toMatchObject({
+      type: "canvas/drop",
+      payload: {
+        item: {
+          kind: "asset",
+          path: "Assets/SiteA/notes.txt",
+          name: "notes.txt",
+          type: "percImageAsset",
+          assetId: "900",
+        },
+      },
+    });
+
+    // The dead canvas-drag MIME no producer emits posts nothing.
+    const before = harness.posted.length;
+    dropOnRegion({
+      types: ["application/x-perc-canvas-drag"],
+      getData: (mime: string) =>
+        mime === "application/x-perc-canvas-drag"
+          ? JSON.stringify({ kind: "widget", definitionId: "quote-def" })
+          : "",
+    });
+    expect(
+      harness.posted
+        .slice(before)
+        .some(
+          (entry) =>
+            (entry.message as { type?: string }).type === "canvas/drop",
+        ),
+    ).toBe(false);
+    harness.dispose();
   });
 });
