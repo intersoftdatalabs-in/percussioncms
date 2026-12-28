@@ -60,6 +60,7 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
   private static final String RAW_REALM_ALICE_PASSWORD = "Example987!";
   private static final String RAW_REALM_TOKEN = "realm-fallback-token-secret";
   private static final String RAW_REALM_XML_PASSWORD = "realm-xml-secret";
+  private static final String RAW_NESTED_REALM_PASSWORD = "nested-realm-secret";
   private static final String RAW_TOMCAT_USER_PASSWORD = "tomcat-user-secret";
   private static final String RAW_TOMCAT_ADMIN_PASSWORD = "tomcat-admin-secret";
   private static final String RAW_PROCESS_PASSWORD = "process-env-password-secret";
@@ -90,6 +91,7 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
               <Set name="name">metadata</Set>
               <Set name="config">
                 <SystemProperty name="config.home" default="." />
+                <SystemProperty name="realm.password" default="@@NESTED@@" />
                 dts-realm.properties
               </Set>
               <Set name="hotReload">true</Set>
@@ -101,7 +103,8 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
           </Arg>
         </Call>
       </Configure>
-      """;
+      """
+          .replace("@@NESTED@@", RAW_NESTED_REALM_PASSWORD);
 
   private static final String TOMCAT_USERS_XML =
       """
@@ -508,6 +511,15 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
     assertEquals(
         "dts-realm.properties",
         entry(adaptor, "dtsRealm.metadataLogin.set.config").getCurrentValue());
+    ConfigurationCatalogEntry nestedRealmPassword =
+        entry(
+            adaptor,
+            "dtsRealm.metadataLogin.set.config.systemProperty-1.default");
+    assertTrue(nestedRealmPassword.getSecret());
+    assertEquals("********", nestedRealmPassword.getCurrentValue());
+    assertTrue(
+        entry(adaptor, "dtsRealm.metadataLogin.set.config.systemProperty-1.name")
+            .getSecret());
     assertEquals(
         "true", entry(adaptor, "dtsRealm.metadataLogin.set.hotReload").getCurrentValue());
     ConfigurationCatalogEntry realmXmlPassword =
@@ -804,6 +816,7 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
         assertNoFieldContains(e, RAW_REALM_ALICE_PASSWORD);
         assertNoFieldContains(e, RAW_REALM_TOKEN);
         assertNoFieldContains(e, RAW_REALM_XML_PASSWORD);
+        assertNoFieldContains(e, RAW_NESTED_REALM_PASSWORD);
         assertNoFieldContains(e, RAW_TOMCAT_USER_PASSWORD);
         assertNoFieldContains(e, RAW_TOMCAT_ADMIN_PASSWORD);
         assertNoFieldContains(e, RAW_PROCESS_PASSWORD);
@@ -816,6 +829,7 @@ class ConfigurationCatalogDtsRealmRouting9399Test {
       assertNoFieldContains(e, RAW_REALM_ALICE_PASSWORD);
       assertNoFieldContains(e, RAW_REALM_TOKEN);
       assertNoFieldContains(e, RAW_REALM_XML_PASSWORD);
+      assertNoFieldContains(e, RAW_NESTED_REALM_PASSWORD);
       assertNoFieldContains(e, RAW_TOMCAT_USER_PASSWORD);
       assertNoFieldContains(e, RAW_TOMCAT_ADMIN_PASSWORD);
       assertNoFieldContains(e, RAW_PROCESS_PASSWORD);

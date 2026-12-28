@@ -736,9 +736,10 @@ DTS `Deployment/Server` (or `Staging/Deployment/Server`) layout:
 - **Jetty realm wiring (`etc/dts-realm.xml`)** — each HashLoginService
   `<New>` bean keyed by bean id (`dtsRealm.metadataLogin…`), with its class and
   `<Set name=…>` values (`set.name`, `set.hotReload`, …). A credential-named
-  set (for example `password`) is always masked; nested `<SystemProperty>`
-  attributes and mixed direct text are preserved (for example
-  `set.config` carries the realm filename alongside `set.config.systemProperty.*`).
+  set (for example `password`) or nested element whose `name` attribute is
+  credential-bearing is always masked; nested `<SystemProperty>` attributes
+  and mixed direct text are preserved (for example `set.config` carries the
+  realm filename alongside `set.config.systemProperty.*`).
 - **Tomcat users (`conf/tomcat-users.xml`)** — role and user elements keyed
   in order (`dtsUsers.role.<n>.rolename`, `dtsUsers.user.<n>.name`/`.password`/
   `.roles`). Every `password` attribute is **always masked** (force-secret),

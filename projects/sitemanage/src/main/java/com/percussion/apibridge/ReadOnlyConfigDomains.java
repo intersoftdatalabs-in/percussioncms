@@ -5832,14 +5832,23 @@ final class ReadOnlyConfigDomains {
       addOperationalXmlValue(
           acc, setBase, label, CATEGORY_AUTH, SOURCE_DTS_REALM_XML, directText, forceSecret);
     }
+    Set<String> usedSegments = new LinkedHashSet<>();
+    int childIndex = 0;
     for (Element child : children) {
       String tag = localTag(child);
-      String childBase = setBase + "." + lowerFirst(keyToken(tag, tag));
-      boolean childSecret = forceSecret || looksSecretKey(tag);
+      String childName = StringUtils.trimToNull(child.getAttribute("name"));
+      String segment =
+          uniqueIdentity(lowerFirst(keyToken(tag, tag)), childIndex, usedSegments);
+      String childBase = setBase + "." + segment;
+      boolean childSecret =
+          forceSecret
+              || looksSecretKey(tag)
+              || (childName != null && looksSecretKey(childName));
       addXmlAttributesWithSecret(
           acc, child, childBase, label + " " + tag, CATEGORY_AUTH, SOURCE_DTS_REALM_XML,
           childSecret);
       addDtsRealmSet(child, childBase, label + " " + tag, childSecret, acc);
+      childIndex++;
     }
   }
 
