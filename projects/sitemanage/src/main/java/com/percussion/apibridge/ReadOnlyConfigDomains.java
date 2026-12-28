@@ -5473,38 +5473,52 @@ final class ReadOnlyConfigDomains {
           SOURCE_DTS_REALM_XML, attrValue(bean, "class"));
       int setIndex = 0;
       for (Element set : childElementsNamed(bean, "Set")) {
-        String setName = attrValue(set, "name");
-        String setToken = identityToken(setName, "set-" + setIndex++);
-        String setBase = base + ".set." + setToken;
-        String setLabel = label + " set " + (setName != null ? setName : setToken);
-        boolean forceSecret = setName != null && looksSecretKey(setName);
-        // getTextContent flattens the nested <SystemProperty/> (empty element) away, leaving
-        // the trailing file-name text of the config set; a credential-named set masks whole.
-        String text = StringUtils.trimToNull(set.getTextContent());
-        if (text != null) {
-          addOperationalXmlValue(acc, setBase, setLabel, CATEGORY_SECURITY,
-              SOURCE_DTS_REALM_XML, text, forceSecret);
-        }
-        for (Element property : childElementsNamed(set, "SystemProperty")) {
-          // Codex P1 (#9399): a credential-named set (or a credential-named property name)
-          // carries its secret context to the nested name/default values — the generated
-          // keys end in .name/.default, so the leaf classifier alone would miss them.
-          String propertyName = attrValue(property, "name");
-          boolean propertySecret =
-              forceSecret || (propertyName != null && looksSecretKey(propertyName));
-          if (propertyName != null) {
-            addOperationalXmlValue(acc, setBase + ".systemProperty.name",
-                setLabel + " system property name", CATEGORY_SECURITY, SOURCE_DTS_REALM_XML,
-                propertyName, propertySecret);
-          }
-          String propertyDefault = attrValue(property, "default");
-          if (propertyDefault != null) {
-            addOperationalXmlValue(acc, setBase + ".systemProperty.default",
-                setLabel + " system property default", CATEGORY_SECURITY, SOURCE_DTS_REALM_XML,
-                propertyDefault, propertySecret);
-          }
-        }
+        addDtsRealmSet(set, base, label, setIndex++, acc);
       }
+    }
+  }
+
+  /** Emit one realm bean {@code <Set>}: its text value plus nested system-property values. */
+  private static void addDtsRealmSet(
+      Element set, String beanBase, String beanLabel, int setIndex, Accumulator acc) {
+    String setName = attrValue(set, "name");
+    String setToken = identityToken(setName, "set-" + setIndex);
+    String setBase = beanBase + ".set." + setToken;
+    String setLabel = beanLabel + " set " + (setName != null ? setName : setToken);
+    boolean forceSecret = setName != null && looksSecretKey(setName);
+    // getTextContent flattens the nested <SystemProperty/> (empty element) away, leaving
+    // the trailing file-name text of the config set; a credential-named set masks whole.
+    String text = StringUtils.trimToNull(set.getTextContent());
+    if (text != null) {
+      addOperationalXmlValue(acc, setBase, setLabel, CATEGORY_SECURITY,
+          SOURCE_DTS_REALM_XML, text, forceSecret);
+    }
+    for (Element property : childElementsNamed(set, "SystemProperty")) {
+      addDtsRealmProperty(property, setBase, setLabel, forceSecret, acc);
+    }
+  }
+
+  /**
+   * Emit one nested {@code <SystemProperty>} name/default under a realm set. Codex P1 (#9399):
+   * a credential-named set (or a credential-named property name) carries its secret context to
+   * the nested values — the generated keys end in .name/.default, so the leaf classifier alone
+   * would miss them.
+   */
+  private static void addDtsRealmProperty(
+      Element property, String setBase, String setLabel, boolean setSecret, Accumulator acc) {
+    String propertyName = attrValue(property, "name");
+    boolean propertySecret =
+        setSecret || (propertyName != null && looksSecretKey(propertyName));
+    if (propertyName != null) {
+      addOperationalXmlValue(acc, setBase + ".systemProperty.name",
+          setLabel + " system property name", CATEGORY_SECURITY, SOURCE_DTS_REALM_XML,
+          propertyName, propertySecret);
+    }
+    String propertyDefault = attrValue(property, "default");
+    if (propertyDefault != null) {
+      addOperationalXmlValue(acc, setBase + ".systemProperty.default",
+          setLabel + " system property default", CATEGORY_SECURITY, SOURCE_DTS_REALM_XML,
+          propertyDefault, propertySecret);
     }
   }
 
