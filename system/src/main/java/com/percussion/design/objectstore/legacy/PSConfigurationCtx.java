@@ -39,7 +39,9 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.apache.commons.lang3.StringUtils;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -177,6 +179,55 @@ public class PSConfigurationCtx {
     ds.setSecurityDomain(null);
   }
 
+  /**
+   * Merges replacement (context/converter) datasources into the container datasource list by
+   * JNDI name, preserving container-only entries.
+   *
+   * <p>When the legacy {@code rx-ds.xml} file is present, {@link #loadJndiDatasources} returns
+   * only the XML entries (a list detached from the container list), so datasources that exist
+   * only in the container store (on Jetty, {@code perc-ds.properties}) are absent from the
+   * context list. Installing the context list wholesale into the container config and saving
+   * would rewrite {@code perc-ds.properties} from that list alone and permanently delete the
+   * Jetty-only entries. Merging first — incoming entries in order (they win on a JNDI-name
+   * conflict), followed by container entries whose name is not in the incoming list, in
+   * container order — persists converter-created entries without dropping container-only ones.
+   * When both lists are the same reference (the missing/empty {@code rx-ds.xml} fallback, where
+   * the context list is the container list itself) the list is returned as-is, preserving that
+   * aliasing with no duplication.
+   *
+   * @param containerDatasources The current container datasource list, may be {@code null}.
+   * @param incomingDatasources The replacement (context/converter) datasource list, may be
+   *     {@code null}.
+   * @return A new list with the merged datasources, never {@code null}.
+   */
+  static List<IPSJndiDatasource> mergeDatasourcesByName(
+      List<IPSJndiDatasource> containerDatasources, List<IPSJndiDatasource> incomingDatasources) {
+    if (containerDatasources == incomingDatasources) {
+      // Same-reference fallback (the context list IS the container list): return it as-is
+      // so the existing aliasing between the two is preserved, with no duplication.
+      return incomingDatasources != null ? incomingDatasources : new ArrayList<>();
+    }
+    List<IPSJndiDatasource> merged = new ArrayList<>();
+    if (incomingDatasources != null) {
+      merged.addAll(incomingDatasources);
+    }
+    if (containerDatasources != null) {
+      Set<String> incomingNames = new HashSet<>();
+      if (incomingDatasources != null) {
+        for (IPSJndiDatasource ds : incomingDatasources) {
+          incomingNames.add(ds == null ? null : ds.getName());
+        }
+      }
+      for (IPSJndiDatasource ds : containerDatasources) {
+        String name = ds == null ? null : ds.getName();
+        if (!incomingNames.contains(name)) {
+          merged.add(ds);
+        }
+      }
+    }
+    return merged;
+  }
+
   public IPSContainerUtils getUtils() {
     return PSContainerUtilsFactory.getInstance();
   }
@@ -226,7 +277,15 @@ public class PSConfigurationCtx {
     m_springConfig.save();
     DefaultConfigurationContextImpl configurationContext =
         PSContainerUtilsFactory.getConfigurationContextInstance();
-    configurationContext.getConfig().setDatasources(m_datasources);
+    // Merge by JNDI name rather than replacing wholesale: when rx-ds.xml is
+    // present m_datasources holds only the XML entries, and the container
+    // save below rewrites perc-ds.properties from the installed list alone,
+    // so a wholesale install would delete Jetty-only datasources.
+    configurationContext
+        .getConfig()
+        .setDatasources(
+            mergeDatasourcesByName(
+                configurationContext.getConfig().getDatasources(), m_datasources));
     // Persist the installed datasources through the container store so the
     // in-memory install is not lost (or overwritten) by a later container save.
     configurationContext.save();

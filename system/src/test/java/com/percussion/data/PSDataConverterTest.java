@@ -23,6 +23,7 @@ import com.percussion.design.objectstore.PSLiteralSet;
 import com.percussion.design.objectstore.PSNumericLiteral;
 import com.percussion.design.objectstore.PSTextLiteral;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Date;
@@ -198,6 +199,112 @@ public class PSDataConverterTest {
         PSDataConverter.DATATYPE_NULL,
         PSDataConverter.getBestComparisonType(
             PSDataConverter.DATATYPE_NULL, PSDataConverter.DATATYPE_NUMERIC));
+  }
+
+  /**
+   * Regression (Erlang BLOCK, PR #9350): mixed numeric wrapper comparisons must not throw.
+   * Float/Short/Byte (and BigInteger) previously classified as DATATYPE_UNKNOWN, so converting
+   * them to NUMERIC returned the raw wrapper, the numeric branch was skipped, and the strict
+   * text-only fallback threw "unsupported comparison: UNKNOWN ..." — where the pre-table-driven
+   * code compared them via the string fallback. They must classify and compare numerically,
+   * while a genuinely unsupported mixed comparison (numeric vs non-numeric text) still throws.
+   */
+  @Test
+  public void testCompareMixedNumericWrappers() {
+    // Float vs Double
+    assertEquals(0, PSDataConverter.compare(Float.valueOf(1), Double.valueOf(1)));
+    assertTrue(PSDataConverter.compare(Float.valueOf(2), Double.valueOf(1)) > 0);
+    assertTrue(PSDataConverter.compare(Float.valueOf(1), Double.valueOf(2)) < 0);
+    assertTrue(PSDataConverter.compare(Double.valueOf(2), Float.valueOf(1)) > 0);
+    assertTrue(PSDataConverter.compare(Double.valueOf(1), Float.valueOf(2)) < 0);
+    // Canonical float form: 0.1f equals Double 0.1 (the pre-regression string fallback agreed)
+    assertEquals(0, PSDataConverter.compare(Float.valueOf(0.1f), Double.valueOf(0.1)));
+
+    // Short vs Integer
+    assertEquals(0, PSDataConverter.compare(Short.valueOf((short) 1), Integer.valueOf(1)));
+    assertTrue(PSDataConverter.compare(Short.valueOf((short) 2), Integer.valueOf(1)) > 0);
+    assertTrue(PSDataConverter.compare(Integer.valueOf(1), Short.valueOf((short) 2)) < 0);
+
+    // Byte vs Long
+    assertEquals(0, PSDataConverter.compare(Byte.valueOf((byte) 1), Long.valueOf(1)));
+    assertTrue(PSDataConverter.compare(Byte.valueOf((byte) 1), Long.valueOf(2)) < 0);
+    assertTrue(PSDataConverter.compare(Long.valueOf(2), Byte.valueOf((byte) 1)) > 0);
+
+    // Float vs BigDecimal
+    assertEquals(
+        0, PSDataConverter.compare(Float.valueOf(1.5f), new BigDecimal("1.5")));
+    assertTrue(PSDataConverter.compare(Float.valueOf(2.5f), new BigDecimal("1.5")) > 0);
+    assertTrue(
+        PSDataConverter.compare(new BigDecimal("1.5"), Float.valueOf(2.5f)) < 0);
+
+    // Controls: already-supported pairs are unchanged, unsupported pairs still throw.
+    assertEquals(0, PSDataConverter.compare(Integer.valueOf(1), Long.valueOf(1)));
+    assertTrue(PSDataConverter.compare(Float.valueOf(1), Float.valueOf(2)) < 0);
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PSDataConverter.compare(Float.valueOf(1), "invalidNumberValue"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PSDataConverter.compare(Short.valueOf((short) 1), "invalidNumberValue"));
+  }
+
+  /**
+   * Regression (Erlang BLOCK, PR #9350): the numeric wrappers classify as numeric types, convert
+   * to the canonical BigDecimal for DATATYPE_NUMERIC, and the best-comparison table resolves a
+   * Float/Short/Byte operand against every other numeric operand to the numeric path — so the
+   * conditional-evaluator path (convert both sides to the best type, then compareTo) also holds.
+   */
+  @Test
+  public void testNumericWrapperClassificationAndConversion() {
+    assertEquals(PSDataConverter.DATATYPE_NUMERIC, PSDataConverter.getDataType(Float.valueOf(1)));
+    assertEquals(
+        PSDataConverter.DATATYPE_NUMERIC, PSDataConverter.getDataType(Short.valueOf((short) 1)));
+    assertEquals(
+        PSDataConverter.DATATYPE_NUMERIC, PSDataConverter.getDataType(Byte.valueOf((byte) 1)));
+    assertEquals(
+        PSDataConverter.DATATYPE_NUMERIC, PSDataConverter.getDataType(BigInteger.valueOf(1)));
+
+    assertEquals(
+        new BigDecimal("1.5"), PSDataConverter.convert(Float.valueOf(1.5f), PSDataConverter.DATATYPE_NUMERIC));
+    assertEquals(
+        new BigDecimal("0.1"), PSDataConverter.convert(Float.valueOf(0.1f), PSDataConverter.DATATYPE_NUMERIC));
+    assertEquals(
+        BigDecimal.valueOf(2),
+        PSDataConverter.convert(Short.valueOf((short) 2), PSDataConverter.DATATYPE_NUMERIC));
+    assertEquals(
+        BigDecimal.valueOf(3),
+        PSDataConverter.convert(Byte.valueOf((byte) 3), PSDataConverter.DATATYPE_NUMERIC));
+    assertEquals(
+        new BigDecimal("42"),
+        PSDataConverter.convert(BigInteger.valueOf(42), PSDataConverter.DATATYPE_NUMERIC));
+    assertEquals("1.5", PSDataConverter.convert(Float.valueOf(1.5f), PSDataConverter.DATATYPE_TEXT));
+
+    // Mixed numeric pairs resolve to the BigDecimal (NUMERIC) best type on either side.
+    assertEquals(
+        PSDataConverter.DATATYPE_NUMERIC,
+        PSDataConverter.getBestComparisonType(
+            PSDataConverter.getDataType(Float.valueOf(1)),
+            PSDataConverter.getDataType(Double.valueOf(1))));
+    assertEquals(
+        PSDataConverter.DATATYPE_NUMERIC,
+        PSDataConverter.getBestComparisonType(
+            PSDataConverter.getDataType(Short.valueOf((short) 1)),
+            PSDataConverter.getDataType(Integer.valueOf(1))));
+    assertEquals(
+        PSDataConverter.DATATYPE_NUMERIC,
+        PSDataConverter.getBestComparisonType(
+            PSDataConverter.getDataType(Byte.valueOf((byte) 1)),
+            PSDataConverter.getDataType(Long.valueOf(1))));
+
+    // A list of Float elements converts with the canonical decimal form, not the
+    // exact-binary expansion PSNumericLiteral(Number) would build for a raw Float.
+    Object result = PSDataConverter.convertToSet(List.of(Float.valueOf(0.1f)));
+    assertInstanceOf(PSLiteralSet.class, result);
+    PSLiteralSet set = (PSLiteralSet) result;
+    assertEquals(1, set.size());
+    assertInstanceOf(PSNumericLiteral.class, set.get(0));
+    assertEquals(new BigDecimal("0.1"), ((PSNumericLiteral) set.get(0)).getNumber());
+    assertEquals(PSDataConverter.DATATYPE_NUMERICSET, PSDataConverter.getDataType(result));
   }
 
   /** Regression: an empty LIST converts to an empty PSLiteralSet (typed DATATYPE_NULL). */

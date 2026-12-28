@@ -17,14 +17,18 @@ package com.percussion.design.objectstore.legacy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.legacy.security.deprecated.PSLegacyEncrypter;
 import com.percussion.utils.container.IPSJndiDatasource;
+import com.percussion.utils.container.PSJndiDatasourceImpl;
 import com.percussion.utils.container.PSMissingApplicationPolicyException;
 import com.percussion.utils.testing.PSTestResourceUtils;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -77,6 +81,71 @@ public class PSConfigurationCtxTest extends PSBaseConverterTest {
     assertThrows(
         PSMissingApplicationPolicyException.class,
         () -> new PSConfigurationCtx(locator, SECRET_KEY));
+  }
+
+  /**
+   * Regression (Erlang BLOCK/P1, PR #9350): installing the rx-ds.xml-derived context list into
+   * the container config must not delete Jetty-only datasources. The merge keeps the incoming
+   * (context) entries in order — they win on a JNDI-name conflict — and then appends
+   * container-only entries that are absent from the incoming list, in container order. This is
+   * the list the container save rewrites into {@code perc-ds.properties}, so the Jetty-only
+   * entry must survive alongside the context entries.
+   */
+  @Test
+  public void testMergeDatasourcesByNamePreservesContainerOnlyEntries() {
+    IPSJndiDatasource jettyOnly =
+        new PSJndiDatasourceImpl(
+            "jdbc/JettyOnly", "driver", "com.example.Driver", "jettyserver", "sa", "demo");
+    IPSJndiDatasource staleRxDefault =
+        new PSJndiDatasourceImpl(
+            "jdbc/rxdefault", "driver", "com.example.Driver", "stale-server", "sa", "demo");
+    IPSJndiDatasource ctxRxDefault =
+        new PSJndiDatasourceImpl(
+            "jdbc/rxdefault", "driver", "com.example.Driver", "bender", "sa", "demo");
+    IPSJndiDatasource created =
+        new PSJndiDatasourceImpl(
+            "jdbc/LookupDB", "driver", "com.example.Driver", "other", "sa", "demo");
+
+    List<IPSJndiDatasource> merged =
+        PSConfigurationCtx.mergeDatasourcesByName(
+            List.of(jettyOnly, staleRxDefault), List.of(ctxRxDefault, created));
+
+    assertEquals(
+        List.of("jdbc/rxdefault", "jdbc/LookupDB", "jdbc/JettyOnly"),
+        merged.stream().map(IPSJndiDatasource::getName).toList());
+    // The context entry wins on conflict: the stale container rxdefault is not installed.
+    assertSame(ctxRxDefault, merged.get(0));
+    assertSame(created, merged.get(1));
+    assertSame(jettyOnly, merged.get(2));
+  }
+
+  /**
+   * The merge is a no-op copy for the degenerate sides (Erlang BLOCK/P1, PR #9350): a null or
+   * empty incoming list leaves every container entry installed, and the same-reference case
+   * (missing/empty rx-ds.xml fallback, where the context list IS the container list) neither
+   * drops nor duplicates entries.
+   */
+  @Test
+  public void testMergeDatasourcesByNameWithNullOrEmptySides() {
+    IPSJndiDatasource jettyOnly =
+        new PSJndiDatasourceImpl(
+            "jdbc/JettyOnly", "driver", "com.example.Driver", "jettyserver", "sa", "demo");
+    IPSJndiDatasource created =
+        new PSJndiDatasourceImpl(
+            "jdbc/LookupDB", "driver", "com.example.Driver", "other", "sa", "demo");
+    List<IPSJndiDatasource> container = List.of(jettyOnly);
+    List<IPSJndiDatasource> incoming = List.of(created);
+
+    assertEquals(container, PSConfigurationCtx.mergeDatasourcesByName(container, null));
+    assertEquals(container, PSConfigurationCtx.mergeDatasourcesByName(container, List.of()));
+    assertEquals(incoming, PSConfigurationCtx.mergeDatasourcesByName(null, incoming));
+    assertTrue(PSConfigurationCtx.mergeDatasourcesByName(null, null).isEmpty());
+
+    List<IPSJndiDatasource> sameReference = new ArrayList<>(List.of(jettyOnly, created));
+    List<IPSJndiDatasource> mergedSame =
+        PSConfigurationCtx.mergeDatasourcesByName(sameReference, sameReference);
+    assertEquals(sameReference, mergedSame);
+    assertEquals(2, mergedSame.size());
   }
 
   private IPSConfigFileLocator initLocator(String jndiDsXml, String loginConfigXml)

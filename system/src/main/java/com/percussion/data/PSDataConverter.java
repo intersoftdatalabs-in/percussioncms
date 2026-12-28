@@ -25,6 +25,7 @@ import com.percussion.server.PSConsole;
 import com.percussion.util.PSDataTypeConverter;
 import java.io.File;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.text.DecimalFormat;
 import java.util.Arrays;
 import java.util.Date;
@@ -150,6 +151,11 @@ public final class PSDataConverter {
         PSLiteral literal;
         switch (type) {
           case DATATYPE_NUMERIC:
+            // Float/BigInteger and other Number wrappers classified NUMERIC must use the
+            // canonical BigDecimal form (see toBigDecimal): PSNumericLiteral(Number) would
+            // build the exact-binary BigDecimal(double) expansion for a raw Float.
+            literal = new PSNumericLiteral(toBigDecimal((Number) obj), new DecimalFormat());
+            break;
           case DATATYPE_LONG:
           case DATATYPE_INT:
             literal = new PSNumericLiteral((Number) obj, new DecimalFormat());
@@ -222,6 +228,17 @@ public final class PSDataConverter {
     }
     if (data instanceof Integer) {
       return DATATYPE_INT;
+    }
+    // Any other Number wrapper (Float, Short, Byte, BigInteger, ...) is numeric too.
+    // Classifying these as DATATYPE_UNKNOWN made mixed-numeric comparisons
+    // (Float vs Double, Short vs Integer, Byte vs Long, Float vs BigDecimal)
+    // fall through to the strict text-only fallback in compare() and throw,
+    // where the pre-table-driven code compared them via the string fallback.
+    // The common numeric path is DATATYPE_NUMERIC (BigDecimal conversion in
+    // convertFromNumeric), which the best-comparison table already resolves
+    // numeric-vs-numeric pairs to.
+    if (data instanceof Number) {
+      return DATATYPE_NUMERIC;
     }
     if (data instanceof Date || data instanceof PSDateLiteral) {
       return DATATYPE_DATE;
@@ -385,6 +402,33 @@ public final class PSDataConverter {
 
   // Private helper methods for conversion
 
+  /**
+   * Converts any {@link Number} to the canonical {@link BigDecimal} form used for numeric
+   * comparisons. Integral wrappers use their exact {@code longValue}; {@link BigInteger} is
+   * preserved exactly; {@link Double} uses {@link BigDecimal#valueOf(double)} (the canonical
+   * decimal form, not the exact-binary expansion); {@link Float} uses its canonical string form
+   * for the same reason — widening a float to double first would keep the widened binary
+   * expansion (0.1f → 0.10000000149011612) and break equality with Double/BigDecimal 0.1.
+   */
+  private static BigDecimal toBigDecimal(Number number) {
+    if (number == null) {
+      return null;
+    }
+    if (number instanceof BigDecimal) {
+      return (BigDecimal) number;
+    }
+    if (number instanceof BigInteger) {
+      return new BigDecimal((BigInteger) number);
+    }
+    if (number instanceof Float) {
+      return new BigDecimal(number.toString());
+    }
+    if (number instanceof Double) {
+      return BigDecimal.valueOf(number.doubleValue());
+    }
+    return BigDecimal.valueOf(number.longValue());
+  }
+
   private static Object convertFromNumeric(Object data, int dstType) {
     var number =
         (data instanceof PSNumericLiteral) ? ((PSNumericLiteral) data).getNumber() : (Number) data;
@@ -397,13 +441,30 @@ public final class PSDataConverter {
       case DATATYPE_INT:
       case DATATYPE_LONG:
       case DATATYPE_DOUBLE:
-        throw new IllegalArgumentException(
-            "Invalid conversion from "
-                + getTypeString(DATATYPE_NUMERIC)
-                + " to "
-                + getTypeString(dstType));
+        // BigDecimal-backed values keep the historical strict refusal. Other Number
+        // wrappers (Float, Short, Byte, BigInteger, ...) reach this method only via the
+        // DATATYPE_NUMERIC classification; returning the canonical boxed type keeps both
+        // operands the same class when a caller compares at this best type (returning the
+        // raw wrapper would fail the second operand's compareTo with a class cast).
+        if (number instanceof BigDecimal) {
+          throw new IllegalArgumentException(
+              "Invalid conversion from "
+                  + getTypeString(DATATYPE_NUMERIC)
+                  + " to "
+                  + getTypeString(dstType));
+        }
+        if (number == null) {
+          return null;
+        }
+        if (dstType == DATATYPE_INT) {
+          return Integer.valueOf(number.intValue());
+        }
+        if (dstType == DATATYPE_LONG) {
+          return Long.valueOf(number.longValue());
+        }
+        return Double.valueOf(number.doubleValue());
       case DATATYPE_NUMERIC:
-        return number;
+        return toBigDecimal(number);
       default:
         return number;
     }

@@ -24,12 +24,12 @@ import com.percussion.legacy.security.deprecated.PSCryptographer;
 import com.percussion.utils.container.IPSJndiDatasource;
 import com.percussion.utils.container.PSContainerUtilsFactory;
 import com.percussion.utils.container.PSJndiDatasourceImpl;
+import com.percussion.utils.container.config.model.impl.BaseContainerUtils;
 import com.percussion.utils.jdbc.IPSDatasourceConfig;
 import com.percussion.utils.jdbc.IPSDatasourceResolver;
 import com.percussion.utils.jdbc.PSDatasourceConfig;
 import com.percussion.utils.jdbc.PSDatasourceResolver;
 import com.percussion.utils.spring.PSSpringConfiguration;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -299,14 +299,33 @@ public abstract class PSBaseDSConverter {
   }
 
   /**
+   * Get the container configuration that the sync/save seams operate on.
+   *
+   * <p>Seam for tests: production code returns the container configuration held by {@link
+   * PSContainerUtilsFactory}.
+   *
+   * @return The container configuration, never {@code null} in production.
+   */
+  protected BaseContainerUtils getContainerConfig() {
+    return PSContainerUtilsFactory.getConfigurationContextInstance().getConfig();
+  }
+
+  /**
    * Syncs the context JNDI datasources into the container configuration.
    *
    * <p>Called immediately before {@link #saveContainerDatasourceConfig()} so a container save
    * persists converter-created JNDI datasources together with their resolver entries, even when
    * the context list is detached from the container list.
    *
-   * <p>Seam for tests: production code installs a copy of the context datasource list into the
-   * container configuration held by {@link PSContainerUtilsFactory}.
+   * <p>The merge is by JNDI name (see {@link PSConfigurationCtx#mergeDatasourcesByName}): the
+   * context entries win on conflict, but container-only entries — datasources that exist only
+   * in the container store (on Jetty, {@code perc-ds.properties}) and not in the legacy {@code
+   * rx-ds.xml}-derived context list — are preserved. Installing the context list wholesale
+   * would make the following container save rewrite {@code perc-ds.properties} without them
+   * and permanently delete them.
+   *
+   * <p>Seam for tests: production code merges the context datasource list into the container
+   * configuration returned by {@link #getContainerConfig()}.
    */
   protected void syncJndiDatasourcesToContainerConfig() {
     List<IPSJndiDatasource> datasources = m_configCtx.getJndiDatasources();
@@ -316,9 +335,10 @@ public abstract class PSBaseDSConverter {
       // list), so leave the container list authoritative.
       return;
     }
-    PSContainerUtilsFactory.getConfigurationContextInstance()
-        .getConfig()
-        .setDatasources(new ArrayList<>(datasources));
+    BaseContainerUtils containerConfig = getContainerConfig();
+    containerConfig.setDatasources(
+        PSConfigurationCtx.mergeDatasourcesByName(
+            containerConfig.getDatasources(), datasources));
   }
 
   /**
