@@ -26,6 +26,7 @@
  * from {@code modules/perc-qa-automation/frontend}.</p>
  */
 
+const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 
@@ -128,6 +129,13 @@ async function installAssemblyRoutes(page, options = {}) {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ ownerId: 42, templateId: 7, slots: [] }),
+    });
+  });
+  await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ stateName: "Draft", transitionTriggers: [] }),
     });
   });
   await page.route("**/itemmanagement/workflow/checkOut/**", async (route) => {
@@ -294,6 +302,14 @@ test.describe("assembly host canvas protocol messages", () => {
       const saved = JSON.parse(puts[puts.length - 1]);
       const rows = saved.fields || saved.Fields || [];
       expect(fieldValue(rows, "displaytitle")).toBe(NEW_TEXT);
+      await page.screenshot({
+        path: path.join(
+          __dirname,
+          "..",
+          "test-results",
+          "live-proof-9405-canvas-protocol.png",
+        ),
+      });
 
       // Blank a required field: rejected ack in-frame, no extra PUT.
       const putCount = puts.length;
