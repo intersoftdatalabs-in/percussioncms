@@ -27,7 +27,6 @@ import com.percussion.utils.container.PSJndiDatasourceImpl;
 import com.percussion.utils.container.config.model.impl.BaseContainerUtils;
 import com.percussion.utils.jdbc.IPSDatasourceConfig;
 import com.percussion.utils.jdbc.PSDatasourceConfig;
-import com.percussion.utils.jdbc.PSDatasourceResolver;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -115,10 +114,8 @@ public abstract class PSBaseDSConverter {
   protected String getDatasourceName(IPSJndiDatasource ds, String database, String origin) {
     if (ds == null) throw new IllegalArgumentException("ds may not be null");
 
-    if (database == null) database = "";
-    if (origin == null) origin = "";
-
-    PSDatasourceResolver resolver;
+    String normalizedDatabase = database == null ? "" : database;
+    String normalizedOrigin = origin == null ? "" : origin;
 
     Set<String> configNames = new HashSet<>();
     BaseContainerUtils containerUtils = PSContainerUtilsFactory.getInstance();
@@ -127,51 +124,80 @@ public abstract class PSBaseDSConverter {
 
     String repoDSName = containerUtils.getDatasourceResolver().getRepositoryDatasource();
     for (IPSDatasourceConfig config : configs) {
-      if (config.getDataSource().equals(ds.getName())
-          && config.getDatabase().equalsIgnoreCase(database)
-          && config.getOrigin().equalsIgnoreCase(origin))
+      if (isDatasourceConfigMatch(config, ds, normalizedDatabase, normalizedOrigin)) {
         return config.getName().equals(repoDSName) ? "" : config.getName();
-
+      }
       configNames.add(config.getName());
     }
 
-    String configName = null;
-    if (m_updateConfig) {
-      configName = StringUtils.substringAfter(ds.getName(), "jdbc/");
-      configName = ensureUniqueName(configName, configNames);
-
-      PSDatasourceConfig newConfig =
-          new PSDatasourceConfig(configName, ds.getName(), origin, database);
-      configs.add(newConfig);
-
-      // need to determine if it references the repository
-      if (matchesRepository(ds, newConfig)) {
-        containerUtils.getDatasourceResolver().setRepositoryDatasource(configName);
-        configName = "";
-      }
-
-      containerUtils
-          .getDatasourceResolver()
-          .addDatasourceConfig(configName, ds.getName(), origin, database);
-
-      PSContainerUtilsFactory.getConfigurationContextInstance().save();
-
-      getLogger().info("Created datatsource configuration with name: " + configName);
-    }
+    String configName =
+        m_updateConfig
+            ? createDatasourceConfig(
+                containerUtils, configs, configNames, ds, normalizedDatabase, normalizedOrigin)
+            : null;
 
     if (configName == null) {
-      getLogger()
-          .info(
-              "No datasource configuration match found for JNDI datasource \""
-                  + ds.getName()
-                  + "\", database \""
-                  + database
-                  + "\", and origin \""
-                  + origin
-                  + "\"");
+      logDatasourceConfigNotFound(ds, normalizedDatabase, normalizedOrigin);
     }
 
     return configName;
+  }
+
+  /** Returns {@code true} if the supplied config matches the datasource, database, and origin. */
+  private boolean isDatasourceConfigMatch(
+      IPSDatasourceConfig config, IPSJndiDatasource ds, String database, String origin) {
+    return config.getDataSource().equals(ds.getName())
+        && config.getDatabase().equalsIgnoreCase(database)
+        && config.getOrigin().equalsIgnoreCase(origin);
+  }
+
+  /**
+   * Creates and persists a new datasource configuration for the supplied datasource information.
+   *
+   * @return The created configuration name, or empty if it references the repository datasource.
+   */
+  private String createDatasourceConfig(
+      BaseContainerUtils containerUtils,
+      List<IPSDatasourceConfig> configs,
+      Set<String> configNames,
+      IPSJndiDatasource ds,
+      String database,
+      String origin) {
+    String configName = StringUtils.substringAfter(ds.getName(), "jdbc/");
+    configName = ensureUniqueName(configName, configNames);
+
+    PSDatasourceConfig newConfig =
+        new PSDatasourceConfig(configName, ds.getName(), origin, database);
+    configs.add(newConfig);
+
+    // need to determine if it references the repository
+    if (matchesRepository(ds, newConfig)) {
+      containerUtils.getDatasourceResolver().setRepositoryDatasource(configName);
+      configName = "";
+    }
+
+    containerUtils
+        .getDatasourceResolver()
+        .addDatasourceConfig(configName, ds.getName(), origin, database);
+
+    PSContainerUtilsFactory.getConfigurationContextInstance().save();
+
+    getLogger().info("Created datatsource configuration with name: " + configName);
+    return configName;
+  }
+
+  /** Logs that no datasource configuration matched the supplied datasource information. */
+  private void logDatasourceConfigNotFound(
+      IPSJndiDatasource ds, String database, String origin) {
+    getLogger()
+        .info(
+            "No datasource configuration match found for JNDI datasource \""
+                + ds.getName()
+                + "\", database \""
+                + database
+                + "\", and origin \""
+                + origin
+                + "\"");
   }
 
   /**
