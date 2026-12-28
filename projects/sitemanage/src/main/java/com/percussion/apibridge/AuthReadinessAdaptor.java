@@ -34,6 +34,8 @@ import com.percussion.rest.auth.AuthReadinessReport;
 import com.percussion.rest.auth.IAuthReadinessAdaptor;
 import com.percussion.rest.auth.MfaActionResult;
 import com.percussion.rest.auth.PasskeySummary;
+import com.percussion.rest.sso.SsoIdpConfig;
+import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.IPSAuthSecurityDao;
 import com.percussion.services.auth.data.PSAccountSecurity;
@@ -48,6 +50,7 @@ import com.percussion.services.auth.readiness.IPSAuthReadinessService;
 import com.percussion.services.auth.readiness.PSAuthCheckStatus;
 import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
+import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
 import com.percussion.services.auth.recovery.PSAdminRecoveryIssueResult;
 import com.percussion.share.service.exception.PSDataServiceException;
@@ -57,6 +60,7 @@ import com.percussion.user.data.PSUserList;
 import com.percussion.user.data.PSUserProviderType;
 import com.percussion.user.service.IPSUserService;
 import jakarta.servlet.http.HttpSession;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -108,6 +112,25 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
   private final Supplier<String> currentUserSupplier;
   private final Supplier<HttpSession> sessionSupplier;
   private final Supplier<String> clientIpSupplier;
+
+  /**
+   * Enabled SSO provider snapshots for health checks (#9276). Empty until Spring injects {@link
+   * SsoIdpConfigAdaptor} (setter injection, like its JWKS cache) or a test installs a supplier;
+   * the login-page seam returns only enabled providers with secrets redacted.
+   */
+  private Supplier<List<SsoIdpConfig>> ssoProvidersSupplier = List::of;
+
+  @Autowired(required = false)
+  public void setSsoIdpConfigAdaptor(SsoIdpConfigAdaptor ssoIdpConfigAdaptor) {
+    if (ssoIdpConfigAdaptor != null) {
+      this.ssoProvidersSupplier = ssoIdpConfigAdaptor::listEnabledProvidersForLogin;
+    }
+  }
+
+  /** Package-visible seam for isolated unit tests. */
+  void setSsoProvidersSupplier(Supplier<List<SsoIdpConfig>> supplier) {
+    this.ssoProvidersSupplier = supplier != null ? supplier : List::of;
+  }
 
   @Autowired
   public AuthReadinessAdaptor(
@@ -228,6 +251,24 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
               c.getStatus().name(),
               c.getSummary(),
               c.getRemediation()));
+    }
+    // SSO provider health (#9276): SAML certificate expiry + OIDC configuration completeness,
+    // evaluated by the system readiness service over secret-free snapshots of the enabled
+    // providers. A snapshot failure degrades to no SSO checks (logged) instead of failing the
+    // whole readiness report, matching the safe-load pattern used for account data below.
+    for (PSAuthInfraCheck ssoCheck : evaluateSsoChecksSafely()) {
+      if (ssoCheck.getStatus() == PSAuthCheckStatus.FAIL) {
+        anyInfraFail = true;
+      } else if (ssoCheck.getStatus() == PSAuthCheckStatus.WARN) {
+        anyInfraWarn = true;
+      }
+      dtoChecks.add(
+          new AuthInfraCheck(
+              ssoCheck.getCode(),
+              ssoCheck.getLabel(),
+              ssoCheck.getStatus().name(),
+              ssoCheck.getSummary(),
+              ssoCheck.getRemediation()));
     }
     report.setInfraChecks(dtoChecks);
 
@@ -740,6 +781,59 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     } catch (RuntimeException ex) {
       log.debug("MFA count query failed during readiness check: {}", ex.getMessage());
       return Map.of();
+    }
+  }
+
+  private List<PSAuthInfraCheck> evaluateSsoChecksSafely() {
+    try {
+      List<PSSsoProviderReadinessInput> inputs = new ArrayList<>();
+      List<SsoIdpConfig> configs = ssoProvidersSupplier.get();
+      if (configs != null) {
+        for (SsoIdpConfig config : configs) {
+          if (config != null) {
+            inputs.add(toSsoReadinessInput(config));
+          }
+        }
+      }
+      List<PSAuthInfraCheck> evaluated =
+          readinessService.evaluateSsoHealth(inputs, Instant.now());
+      return evaluated != null ? evaluated : List.of();
+    } catch (RuntimeException ex) {
+      log.warn("SSO health evaluation failed during readiness check: {}", ex.getMessage());
+      return List.of();
+    }
+  }
+
+  /**
+   * Projects one wire provider onto the secret-free system snapshot (#9276). For SAML providers
+   * the trusted certificate set is {@link SsoIdpConfig#effectiveIdpCertificates()} (primary plus
+   * rollover additions, deduplicated) with each certificate parsed for its {@code notAfter};
+   * unparseable certificates map to a {@code null} expiry. Secrets are never read here.
+   */
+  static PSSsoProviderReadinessInput toSsoReadinessInput(SsoIdpConfig config) {
+    List<Instant> certificateNotAfter = new ArrayList<>();
+    if (config.getType() == SsoProviderType.SAML) {
+      for (String certificate : config.effectiveIdpCertificates()) {
+        certificateNotAfter.add(certNotAfterOrNull(certificate));
+      }
+    }
+    return new PSSsoProviderReadinessInput(
+        config.getId(),
+        config.getDisplayName(),
+        config.getType() != null ? config.getType().name() : null,
+        Boolean.TRUE.equals(config.getEnabled()),
+        certificateNotAfter,
+        config.getIssuer(),
+        config.getAuthorizationEndpoint(),
+        config.getTokenEndpoint(),
+        config.getJwksUri());
+  }
+
+  private static Instant certNotAfterOrNull(String certificate) {
+    try {
+      return SamlSpSigner.parseX509Certificate(certificate).getNotAfter().toInstant();
+    } catch (RuntimeException ex) {
+      return null;
     }
   }
 

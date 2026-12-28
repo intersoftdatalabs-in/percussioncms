@@ -15,8 +15,23 @@
  */
 package com.percussion.services.auth.readiness;
 
+import java.time.Instant;
+import java.util.List;
+
 /** Evaluates infrastructure prerequisites for MFA, WebAuthn, email verification, and recovery. */
 public interface IPSAuthReadinessService {
 
   PSAuthInfraReport evaluateInfrastructure();
+
+  /**
+   * Evaluates SSO provider health (#9276): SAML IdP certificate expiry (expired, expiring within
+   * 30 days, unparseable, and rollover single-valid-certificate states) and OIDC configuration
+   * completeness for the supplied secret-free provider snapshots. Disabled providers are ignored.
+   * The default implementation returns no checks so existing stubs keep compiling; the production
+   * service overrides it and the sitemanage adaptor appends the checks to the readiness report.
+   */
+  default List<PSAuthInfraCheck> evaluateSsoHealth(
+      List<PSSsoProviderReadinessInput> providers, Instant now) {
+    return List.of();
+  }
 }

@@ -28,6 +28,9 @@ import com.percussion.services.auth.mail.PSAuthMailConfig.ConfigSource;
 import com.percussion.services.auth.readiness.PSAuthCheckStatus;
 import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
+import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -160,5 +163,184 @@ class PSAuthReadinessServiceTest {
     assertEquals(PSAuthCheckStatus.WARN, findCheck(report, "ENCRYPTION_KEY").getStatus());
     assertEquals(PSAuthCheckStatus.FAIL, findCheck(report, "AUTH_SCHEMA").getStatus());
     assertTrue(findCheck(report, "AUTH_SCHEMA").getSummary().contains("PSX_MFA_TOTP"));
+  }
+
+  private static final Instant SSO_NOW = Instant.parse("2026-12-28T12:00:00Z");
+
+  private static PSAuthReadinessService ssoService() {
+    IPSAuthMailService mailService = mock(IPSAuthMailService.class);
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    return new PSAuthReadinessService(mailService, dao, Properties::new, () -> null);
+  }
+
+  private static PSSsoProviderReadinessInput samlProvider(Instant... certExpiries) {
+    List<Instant> certs = new ArrayList<>();
+    for (Instant expiry : certExpiries) {
+      certs.add(expiry);
+    }
+    return new PSSsoProviderReadinessInput(
+        "saml-idp", "SAML IdP", "SAML", true, certs, null, null, null, null);
+  }
+
+  private static PSSsoProviderReadinessInput oidcProvider(
+      String issuer, String authorizationEndpoint, String tokenEndpoint, String jwksUri) {
+    return new PSSsoProviderReadinessInput(
+        "oidc-idp",
+        "OIDC IdP",
+        "OIDC",
+        true,
+        List.of(),
+        issuer,
+        authorizationEndpoint,
+        tokenEndpoint,
+        jwksUri);
+  }
+
+  private static PSAuthInfraCheck findSsoCheck(List<PSAuthInfraCheck> checks, String code) {
+    return checks.stream().filter(c -> code.equals(c.getCode())).findFirst().orElseThrow();
+  }
+
+  @Test
+  void ssoHealthPassesForHealthySamlAndCompleteOidc() {
+    List<PSAuthInfraCheck> checks =
+        ssoService()
+            .evaluateSsoHealth(
+                List.of(
+                    samlProvider(SSO_NOW.plusSeconds(365 * 86_400L)),
+                    oidcProvider(
+                        "https://idp.example.com",
+                        "https://idp.example.com/authorize",
+                        "https://idp.example.com/token",
+                        "https://idp.example.com/jwks")),
+                SSO_NOW);
+    assertEquals(2, checks.size());
+    assertEquals(
+        PSAuthCheckStatus.PASS,
+        findSsoCheck(checks, PSAuthReadinessService.CHECK_SSO_SAML_CERTIFICATE).getStatus());
+    assertEquals(
+        PSAuthCheckStatus.PASS,
+        findSsoCheck(checks, PSAuthReadinessService.CHECK_SSO_OIDC_CONFIGURATION).getStatus());
+  }
+
+  @Test
+  void ssoHealthPassesWithNoEnabledProvidersAndIgnoresDisabledOnes() {
+    PSSsoProviderReadinessInput disabledExpiredSaml =
+        new PSSsoProviderReadinessInput(
+            "off-idp",
+            "Off IdP",
+            "SAML",
+            false,
+            List.of(SSO_NOW.minusSeconds(86_400L)),
+            null,
+            null,
+            null,
+            null);
+    List<PSAuthInfraCheck> checks =
+        ssoService().evaluateSsoHealth(List.of(disabledExpiredSaml), SSO_NOW);
+    assertEquals(
+        PSAuthCheckStatus.PASS,
+        findSsoCheck(checks, PSAuthReadinessService.CHECK_SSO_SAML_CERTIFICATE).getStatus());
+    assertTrue(
+        findSsoCheck(checks, PSAuthReadinessService.CHECK_SSO_SAML_CERTIFICATE)
+            .getSummary()
+            .contains("No enabled SAML"));
+    List<PSAuthInfraCheck> empty = ssoService().evaluateSsoHealth(null, SSO_NOW);
+    assertEquals(2, empty.size());
+    assertEquals(
+        PSAuthCheckStatus.PASS,
+        findSsoCheck(empty, PSAuthReadinessService.CHECK_SSO_OIDC_CONFIGURATION).getStatus());
+  }
+
+  @Test
+  void ssoHealthWarnsWhenSamlCertificateExpiresWithinThirtyDays() {
+    Instant expiring = SSO_NOW.plusSeconds(10 * 86_400L);
+    PSAuthInfraCheck check =
+        findSsoCheck(
+            ssoService().evaluateSsoHealth(List.of(samlProvider(expiring)), SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.WARN, check.getStatus());
+    assertTrue(check.getSummary().contains("SAML IdP (saml-idp)"));
+    assertTrue(check.getSummary().contains("within 30 days"));
+    assertTrue(check.getSummary().contains(expiring.toString()));
+  }
+
+  @Test
+  void ssoHealthFailsWhenSamlCertificatesAreExpiredUnparseableOrMissing() {
+    PSAuthInfraCheck expired =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(List.of(samlProvider(SSO_NOW.minusSeconds(3_600L))), SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.FAIL, expired.getStatus());
+    assertTrue(expired.getSummary().contains("no currently valid"));
+    assertTrue(expired.getSummary().contains("expired certificate"));
+
+    PSAuthInfraCheck unparseable =
+        findSsoCheck(
+            ssoService().evaluateSsoHealth(List.of(samlProvider((Instant) null)), SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.FAIL, unparseable.getStatus());
+    assertTrue(unparseable.getSummary().contains("unparseable"));
+
+    PSAuthInfraCheck missing =
+        findSsoCheck(
+            ssoService().evaluateSsoHealth(List.of(samlProvider()), SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.FAIL, missing.getStatus());
+    assertTrue(missing.getSummary().contains("no trusted IdP signing certificate"));
+  }
+
+  @Test
+  void ssoHealthWarnsWhenRolloverLeavesOnlyOneValidCertificate() {
+    PSAuthInfraCheck check =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        samlProvider(
+                            SSO_NOW.plusSeconds(365 * 86_400L), SSO_NOW.minusSeconds(86_400L))),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.WARN, check.getStatus());
+    assertTrue(check.getSummary().contains("only 1 valid certificate remains during rollover"));
+
+    // Two valid certificates, one expiring soon: WARN for the expiry, not for rollover loss.
+    PSAuthInfraCheck twoValid =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        samlProvider(
+                            SSO_NOW.plusSeconds(365 * 86_400L), SSO_NOW.plusSeconds(5 * 86_400L))),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.WARN, twoValid.getStatus());
+    assertFalse(twoValid.getSummary().contains("only 1 valid"));
+  }
+
+  @Test
+  void ssoHealthFailsOidcWithoutIssuerAndWarnsForDiscoverableMissingEndpoints() {
+    PSAuthInfraCheck noIssuer =
+        findSsoCheck(
+            ssoService().evaluateSsoHealth(List.of(oidcProvider("", null, null, null)), SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_OIDC_CONFIGURATION);
+    assertEquals(PSAuthCheckStatus.FAIL, noIssuer.getStatus());
+    assertTrue(noIssuer.getSummary().contains("missing issuer"));
+    assertTrue(noIssuer.getSummary().contains("authorizationEndpoint"));
+    assertTrue(noIssuer.getSummary().contains("tokenEndpoint"));
+    assertTrue(noIssuer.getSummary().contains("jwksUri"));
+
+    PSAuthInfraCheck discoverable =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        oidcProvider(
+                            "https://idp.example.com", null, "https://idp.example.com/token", "")),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_OIDC_CONFIGURATION);
+    assertEquals(PSAuthCheckStatus.WARN, discoverable.getStatus());
+    assertTrue(discoverable.getSummary().contains("missing authorizationEndpoint, jwksUri"));
+    assertFalse(discoverable.getSummary().contains("tokenEndpoint"));
   }
 }

@@ -279,7 +279,14 @@ export const AdminShell: React.FC<AdminShellProps> = ({
         {activeTab === "logs" && tabPanel("logs", <TaskLogsSection />)}
         {activeTab === "notifications" &&
           tabPanel("notifications", <TaskNotifications />)}
-        {activeTab === "tools" && tabPanel("tools", <ToolsSection initialTool={initialTool} />)}
+        {activeTab === "tools" &&
+          tabPanel(
+            "tools",
+            <ToolsSection
+              initialTool={initialTool}
+              onOpenSsoConfig={() => setActiveTab("sso")}
+            />,
+          )}
         {activeTab === "packages" &&
           tabPanel("packages", <PackagesSection />)}
         {activeTab === "workflow" && tabPanel("workflow", <WorkflowSection />)}

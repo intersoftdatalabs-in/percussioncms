@@ -86,10 +86,13 @@ export function normalizeAdminTool(
 export interface ToolsSectionProps {
   /** Optional initial tool (e.g. deep-link query). Defaults to security audit. */
   initialTool?: AdminToolId | string;
+  /** Opens the SSO Providers tab from the Auth Readiness SSO health hint (#9276). */
+  onOpenSsoConfig?: () => void;
 }
 
 export const ToolsSection: React.FC<ToolsSectionProps> = ({
   initialTool = "security-audit",
+  onOpenSsoConfig,
 }) => {
   const [activeTool, setActiveTool] = useState<AdminToolId>(() =>
     normalizeAdminTool(initialTool),
@@ -161,7 +164,7 @@ export const ToolsSection: React.FC<ToolsSectionProps> = ({
           <AdminSectionErrorBoundary
             label={message(ADMIN_MSG.TOOL_AUTH_READINESS)}
           >
-            <AuthReadinessPanel />
+            <AuthReadinessPanel onOpenSsoConfig={onOpenSsoConfig} />
           </AdminSectionErrorBoundary>
         </div>
       )}
