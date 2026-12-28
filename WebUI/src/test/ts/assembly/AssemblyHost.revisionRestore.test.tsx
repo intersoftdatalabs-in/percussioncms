@@ -2027,3 +2027,530 @@ describe("AssemblyHost revision races round 5 (#9369 Codex P2 x3)", () => {
     await awaitEnabled("assembly-slot-move-up");
   });
 });
+
+describe("AssemblyHost revision races round 6 (#9369 Codex P2 x3 + stale template)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const restoredCanvas = {
+    ownerId: 42,
+    templateId: 7,
+    slots: [
+      {
+        slotId: 3,
+        name: "sidebar",
+        label: "Sidebar",
+        items: [
+          {
+            relationshipId: 88,
+            ownerId: 42,
+            dependentId: 7,
+            slotId: 3,
+            templateId: 4,
+            sortRank: 0,
+          },
+        ],
+      },
+    ],
+  };
+
+  const staleCanvas = {
+    ownerId: 42,
+    templateId: 7,
+    slots: [{ slotId: 99, name: "stale", label: "Stale", items: [] }],
+  };
+
+  function assetPageContext() {
+    return {
+      page: {
+        id: "42",
+        name: "Home",
+        siteName: "SiteA",
+        folderPath: "/About/",
+        templateName: "Generic",
+        head: '<meta name="generator" content="perc">',
+        body: [
+          {
+            name: "Main",
+            type: "PAGE",
+            editable: true,
+            widgets: [
+              {
+                id: "w2",
+                name: "Hero",
+                type: "hero",
+                editable: true,
+                scope: "local",
+                asset: { fields: [{ name: "text", value: "hi" }] },
+              },
+              {
+                id: "w3",
+                name: "Text",
+                type: "text",
+                editable: true,
+                scope: "shared",
+                asset: { id: "99", name: "shared-text", folderPath: "Assets/SiteA" },
+              },
+            ],
+          },
+        ],
+      },
+      theme: "perc-default",
+    };
+  }
+
+  async function openLayoutTab(): Promise<void> {
+    fireEvent.click(screen.getByTestId("assembly-mode-tab-layout"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-page-regions")).toBeTruthy();
+    });
+  }
+
+  it("drops a pre-restore canvas read that lands after the restored canvas (Codex P2)", async () => {
+    let resolveStale: ((canvas: unknown) => void) | null = null;
+    let canvasCalls = 0;
+    const loadCanvas = vi.fn(() => {
+      canvasCalls += 1;
+      if (canvasCalls === 1) {
+        // Initial mount canvas read stays pending across the restore.
+        return new Promise((resolve) => {
+          resolveStale = resolve;
+        });
+      }
+      return Promise.resolve(restoredCanvas);
+    });
+    const restoreRevision = vi.fn().mockResolvedValue(undefined);
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadCanvas: loadCanvas as never,
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+      }),
+    );
+    await awaitTitleField();
+    // The second (templated) read commits the pre-restore canvas; the
+    // first read is still pending and must never overwrite later state.
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-3")).toBeTruthy();
+    });
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-3")).toBeTruthy();
+    });
+
+    // The late pre-restore response drops instead of reinstalling
+    // pre-restore slots over the restored canvas.
+    await act(async () => {
+      resolveStale?.(staleCanvas);
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("assembly-slot-3")).toBeTruthy();
+    expect(screen.queryByTestId("assembly-slot-99")).toBeNull();
+    expect(screen.queryByTestId("assembly-revision-refresh-error")).toBeNull();
+  });
+
+  it("arms the refresh retry when the post-restore canvas reload fails, then recovers (Codex P2)", async () => {
+    let restored = false;
+    let failPostRestoreCanvas = true;
+    const loadCanvas = vi.fn(
+      async (_ownerId: number, templateId?: number | null) => {
+        if (restored && failPostRestoreCanvas) {
+          failPostRestoreCanvas = false;
+          throw new Error("canvas reload failed");
+        }
+        return { ...restoredCanvas, templateId: templateId ?? 7 };
+      },
+    );
+    const restoreRevision = vi.fn(async () => {
+      restored = true;
+    });
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadCanvas: loadCanvas as never,
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+      }),
+    );
+    await awaitTitleField();
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-3")).toBeTruthy();
+    });
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+
+    // The canvas leg rejects: no success claim, panel/retry state stays
+    // armed instead of closing over an empty canvas.
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-revision-refresh-error")).toBeTruthy();
+    });
+    expect(screen.getByTestId("assembly-restore-done").textContent).toBe("");
+    expect(screen.queryByTestId("assembly-slot-3")).toBeNull();
+    await awaitEnabled("assembly-revision-refresh-retry");
+
+    fireEvent.click(screen.getByTestId("assembly-revision-refresh-retry"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-3")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("assembly-revision-refresh-error")).toBeNull();
+    expect(screen.queryByTestId("assembly-restore-panel")).toBeNull();
+  });
+
+  it("refreshes the canvas with the live template after a switch during the promote confirm (Codex P2)", async () => {
+    let restored = false;
+    let resolveConfirm: ((confirmed: boolean) => void) | null = null;
+    const confirmRestore = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveConfirm = resolve;
+        }),
+    );
+    const postRestoreCanvasCalls: Array<[number, number | null | undefined]> = [];
+    const loadCanvas = vi.fn(
+      async (ownerId: number, templateId?: number | null) => {
+        if (restored) {
+          postRestoreCanvasCalls.push([ownerId, templateId]);
+        }
+        return { ownerId, templateId: templateId ?? null, slots: [] };
+      },
+    );
+    const fetchPreview = vi.fn(async (_content: number, template: number) => ({
+      previewUrl: `/assembler/render?sys_contentid=42&sys_template=${template}&sys_revision=1`,
+      contentId: 42,
+      templateId: template,
+      revision: 1,
+    }));
+    const restoreRevision = vi.fn(async () => {
+      restored = true;
+    });
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        fetchPreview,
+        loadTemplates: vi.fn().mockResolvedValue([
+          ...templates,
+          {
+            name: "rffPgAlt",
+            label: "Alt Page",
+            url: "../assembler/render?sys_template=9",
+            sortRank: 1,
+            menuType: "MENUITEM",
+          },
+        ]),
+        loadCanvas: loadCanvas as never,
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: confirmRestore as never,
+      }),
+    );
+    await openRestorePanel(loadRevisions);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-promote") as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("editor-promote"));
+    await waitFor(() => {
+      expect(confirmRestore).toHaveBeenCalled();
+    });
+    // Switch templates while the promote confirm is still pending:
+    // no revision lock is held yet, so the switch legitimately lands.
+    fireEvent.change(screen.getByTestId("assembly-template-select"), {
+      target: { value: "9" },
+    });
+    await waitFor(() => {
+      expect(fetchPreview).toHaveBeenCalledWith(42, 9);
+    });
+    await act(async () => {
+      resolveConfirm?.(true);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    // The post-restore canvas leg used the live template (9), not the
+    // stale closure captured when the promote click started (7).
+    expect(postRestoreCanvasCalls).toEqual([[42, 9]]);
+    expect(screen.queryByTestId("assembly-revision-refresh-error")).toBeNull();
+  });
+
+  it("refuses revision writes while a widget asset promote is in flight, then allows them (Codex P2)", async () => {
+    let resolvePromote: ((result: unknown) => void) | null = null;
+    const promoteWidgetAsset = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolvePromote = resolve;
+        }),
+    );
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadPageOverrides: vi
+          .fn()
+          .mockResolvedValue(assetPageContext()) as never,
+        loadLayoutWidgets: vi.fn().mockResolvedValue([]) as never,
+        promoteWidgetAsset: promoteWidgetAsset as never,
+        detachWidgetAsset: vi
+          .fn()
+          .mockResolvedValue({ assetId: "100", scope: "local" }) as never,
+        loadRevisions,
+      }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-asset-promote-Main-0"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-asset-promote-Main-0"),
+    );
+    fireEvent.change(
+      screen.getByTestId("assembly-region-widget-asset-promote-name-Main-0"),
+      { target: { value: "shared-hero" } },
+    );
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-asset-promote-confirm-Main-0"),
+    );
+    await waitFor(() => {
+      expect(promoteWidgetAsset).toHaveBeenCalled();
+    });
+
+    // Revision toggle locks and refuses while the asset write flies.
+    expect(
+      (screen.getByTestId("assembly-restore-toggle") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("assembly-restore-toggle"));
+    expect(loadRevisions).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("assembly-restore-panel")).toBeNull();
+
+    await act(async () => {
+      resolvePromote?.({ assetId: "99", scope: "shared" });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-layout-override-notice").textContent).toMatch(
+        /promoted/i,
+      );
+    });
+    await awaitEnabled("assembly-restore-toggle");
+    fireEvent.click(screen.getByTestId("assembly-restore-toggle"));
+    await waitFor(() => {
+      expect(loadRevisions).toHaveBeenCalledWith(42);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-panel")).toBeTruthy();
+    });
+  });
+
+  it("refuses widget asset promote/detach while a restore is in flight, then allows them (Codex P2)", async () => {
+    let resolveRestore: (() => void) | null = null;
+    const restoreRevision = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRestore = resolve;
+        }),
+    );
+    const promoteWidgetAsset = vi
+      .fn()
+      .mockResolvedValue({ assetId: "99", scope: "shared" });
+    const detachWidgetAsset = vi
+      .fn()
+      .mockResolvedValue({ assetId: "100", scope: "local" });
+    const loadRevisions = vi.fn().mockResolvedValue(revisionsSummary());
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadPageOverrides: vi
+          .fn()
+          .mockResolvedValue(assetPageContext()) as never,
+        loadLayoutWidgets: vi.fn().mockResolvedValue([]) as never,
+        promoteWidgetAsset: promoteWidgetAsset as never,
+        detachWidgetAsset: detachWidgetAsset as never,
+        loadRevisions,
+        restoreRevision,
+        confirmRestore: () => true,
+      }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-asset-detach-Main-1"),
+      ).toBeTruthy();
+    });
+    await openRestorePanel(loadRevisions);
+    fireEvent.click(screen.getByTestId("assembly-restore-confirm"));
+    await waitFor(() => {
+      expect(restoreRevision).toHaveBeenCalledWith("42", 1);
+    });
+
+    // Detach refuses at the host handler while the restore owns the item.
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-asset-detach-Main-1"),
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(detachWidgetAsset).not.toHaveBeenCalled();
+    // Promote (through its form confirm) refuses the same way.
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-asset-promote-Main-0"),
+    );
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-asset-promote-confirm-Main-0"),
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(promoteWidgetAsset).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveRestore?.();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-restore-done").textContent).toMatch(
+        /prior revision restored/i,
+      );
+    });
+    // After the restore releases the item, detach runs and reloads.
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-asset-detach-Main-1"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-asset-detach-Main-1"),
+    );
+    await waitFor(() => {
+      expect(detachWidgetAsset).toHaveBeenCalledWith(42, "w3", "text");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-layout-override-notice").textContent).toMatch(
+        /detached/i,
+      );
+    });
+  });
+
+  it("drops a late asset-change override reload after navigating to another item (Codex P2)", async () => {
+    let resolveReload: ((context: unknown) => void) | null = null;
+    let overrideCalls = 0;
+    const newRegionContext = {
+      page: {
+        id: "43",
+        name: "About",
+        siteName: "SiteA",
+        folderPath: "/About/",
+        templateName: "Generic",
+        head: "<head></head>",
+        body: [
+          { name: "NewRegion", type: "PAGE", editable: true, widgets: [] },
+        ],
+      },
+      theme: "perc-default",
+    };
+    const loadPageOverrides = vi.fn((id: number) => {
+      overrideCalls += 1;
+      if (id === 42 && overrideCalls === 2) {
+        // Post-detach reload for item 42 stays pending across navigation.
+        return new Promise((resolve) => {
+          resolveReload = resolve;
+        });
+      }
+      if (id === 43) {
+        return Promise.resolve(newRegionContext);
+      }
+      return Promise.resolve(assetPageContext());
+    });
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields(false),
+      contentId: id,
+      name: id === "43" ? "About" : "Home",
+    }));
+    const detachWidgetAsset = vi
+      .fn()
+      .mockResolvedValue({ assetId: "100", scope: "local" });
+    render(
+      <MemoryRouter initialEntries={["/assembly?contentId=42&templateId=7"]}>
+        <Routes>
+          <Route
+            path="/assembly"
+            element={
+              <>
+                <AssemblyHost
+                  {...baseProps({
+                    loadFields,
+                    loadPageOverrides: loadPageOverrides as never,
+                    loadLayoutWidgets: vi.fn().mockResolvedValue([]) as never,
+                    detachWidgetAsset: detachWidgetAsset as never,
+                  })}
+                />
+                <NavProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-asset-detach-Main-1"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-asset-detach-Main-1"),
+    );
+    await waitFor(() => {
+      expect(detachWidgetAsset).toHaveBeenCalledWith(42, "w3", "text");
+      expect(overrideCalls).toBe(2);
+    });
+
+    // Navigate away while the asset reload is still in flight; the new
+    // item's own override read claims the generation and installs.
+    fireEvent.click(screen.getByTestId("nav-probe"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-content-id").textContent).toContain(
+        "43",
+      );
+      expect(screen.getByTestId("assembly-region-NewRegion")).toBeTruthy();
+    });
+
+    // The stale item-42 reload lands late: generation guard drops it
+    // instead of installing item 42's regions over item 43.
+    await act(async () => {
+      resolveReload?.(assetPageContext());
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("assembly-region-NewRegion")).toBeTruthy();
+    expect(screen.queryByTestId("assembly-region-Main")).toBeNull();
+  });
+});

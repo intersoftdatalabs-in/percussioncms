@@ -1427,6 +1427,13 @@ export function AssemblyHost({
   /** Widget asset scope action in flight ({@code region:index} key, spec 998 T019). */
   const [assetActionBusyKey, setAssetActionBusyKey] = useState<string | null>(null);
   /**
+   * Live mirror of the widget-asset busy flag (#9369 Codex P2): revision
+   * writes serialize against widget-asset scope mutations in both
+   * directions, and the ref lets a handler refuse even when its render
+   * closure predates the busy state (mirrors {@code slotMutationLockRef}).
+   */
+  const assetActionBusyRef = useRef(false);
+  /**
    * Widget-asset binary field support by asset content type (#9197): loaded
    * once per distinct asset type so the Layout upload action only appears
    * when the asset actually has an image or file field.
@@ -1701,6 +1708,15 @@ export function AssemblyHost({
    * (pre-promotion) response cannot revert the refreshed href.
    */
   const previewRequestGenRef = useRef(0);
+  /**
+   * Shared canvas-read generation (#9369 Codex P2): every
+   * {@code applyCanvasRefresh} read claims the next generation and only
+   * the current generation may commit slots (or bump the related panel).
+   * The post-revision-write refresh bumps it when it takes ownership, so
+   * an initial/template-switch read still in flight from before the
+   * restore drops instead of overwriting the restored slots.
+   */
+  const canvasGenRef = useRef(0);
   /** Live mirror of the post-restore refresh error for ref-based guards. */
   const revisionRefreshErrorRef = useRef<string | null>(null);
   /**
@@ -2130,6 +2146,13 @@ export function AssemblyHost({
     // by the effect cleanup on item change.)
     pageOverridesGenRef.current += 1;
     pageOverridesPendingRef.current = false;
+    // Canvas reads and widget-asset scope changes for the previous item
+    // are invalidated/cleared with the same reset (#9369 Codex P2), so a
+    // late completion cannot land slots, Layout state, or a busy lock on
+    // the new item.
+    canvasGenRef.current += 1;
+    assetActionBusyRef.current = false;
+    setAssetActionBusyKey(null);
     slotMutationLockRef.current = false;
     setSlotMutationBusy(false);
     setRestoreOpen(false);
@@ -2968,30 +2991,58 @@ export function AssemblyHost({
    * destroy in-flight dialogs (e.g. the bulk-attach report).
    */
   const applyCanvasRefresh = useCallback(
-    async (syncRelatedPanel: boolean, guard?: () => boolean) => {
+    async (
+      syncRelatedPanel: boolean,
+      guard?: () => boolean,
+      templateOverride?: number | null,
+    ): Promise<boolean> => {
+      // Shared generation (#9369 Codex P2): claiming the next generation
+      // invalidates every earlier still-pending canvas read, so only the
+      // newest read may commit. The revision refresh also bumps the
+      // generation when it takes ownership (before any await), so a
+      // pre-restore read landing mid-refresh drops instead of
+      // overwriting restored slots.
+      const gen = ++canvasGenRef.current;
       if (contentId == null) {
         setCanvas(null);
-        return;
+        return false;
       }
+      // Callers that know the live template selection (the
+      // post-revision-write refresh) pass it explicitly; the closure
+      // template is stale by the time a multi-leg refresh finishes
+      // (#9369 Codex P2: template switch during the promote confirm).
+      const effectiveTemplateId =
+        templateOverride !== undefined ? templateOverride : templateId;
+      const isStale = (): boolean =>
+        gen !== canvasGenRef.current || (guard != null && !guard());
       try {
-        const next = await loadCanvas(contentId, templateId);
-        // Codex P2 (#9369): a guarded refresh (revision restore) must
-        // check currency BEFORE committing, so navigating away while
-        // the canvas read is in flight cannot land the previous item's
-        // slots (or bump the related-panel version) on the new item.
-        if (guard != null && !guard()) {
-          return;
+        const next = await loadCanvas(contentId, effectiveTemplateId);
+        // Codex P2 (#9369): check currency/generation BEFORE committing,
+        // so a superseded or navigated-away read cannot land the
+        // previous item's/template's slots (or bump the related-panel
+        // version) over the current canvas.
+        if (isStale()) {
+          return false;
         }
         setCanvas(next);
       } catch {
-        if (guard != null && !guard()) {
-          return;
+        if (isStale()) {
+          return false;
         }
-        setCanvas({ ownerId: contentId, templateId, slots: [] });
+        // Report the failure instead of swallowing it as an empty-canvas
+        // success (#9369 Codex P2): the empty install stays for the
+        // unguarded paths, but a guarded revision refresh reads the
+        // false result and arms its refresh-retry state.
+        setCanvas({ ownerId: contentId, templateId: effectiveTemplateId, slots: [] });
+        if (syncRelatedPanel) {
+          setSlotCanvasVersion((version) => version + 1);
+        }
+        return false;
       }
       if (syncRelatedPanel) {
         setSlotCanvasVersion((version) => version + 1);
       }
+      return true;
     },
     [contentId, templateId, loadCanvas],
   );
@@ -4956,6 +5007,13 @@ export function AssemblyHost({
       // with revision writes in both directions.
       slotMutationBusy ||
       slotMutationLockRef.current ||
+      // Codex P2 (#9369): a widget-asset promote/detach rewrites the
+      // same page relationships and reloads the override document a
+      // revision write replaces, so it serializes with revision writes
+      // in both directions (the asset handler refuses under the
+      // revision lock; this refuses revision writes under it).
+      assetActionBusyKey != null ||
+      assetActionBusyRef.current ||
       revisionWriteLockRef.current ||
       // A committed revision write whose refresh failed must be retried
       // to completion before any new revision write starts.
@@ -4988,6 +5046,11 @@ export function AssemblyHost({
     // (which is null while the initial read is pending — the round-5 bug).
     const overridesWerePending = pageOverridesPendingRef.current;
     pageOverridesGenRef.current += 1;
+    // Invalidate pre-restore canvas reads the same way (#9369 Codex P2):
+    // the canvas leg below claims a fresh generation, but reads still
+    // in flight must drop from this moment, not only once that leg
+    // starts fetching.
+    canvasGenRef.current += 1;
     if (
       isPageItem &&
       (overridesWerePending || pageOverrideContextRef.current != null)
@@ -5175,10 +5238,40 @@ export function AssemblyHost({
     if (!isCurrent()) {
       return false;
     }
-    setRevisionRefreshError(null);
     setPreviewReloadTick((tick) => tick + 1);
-    await applyCanvasRefresh(true, isCurrent);
-    return isCurrent();
+    // Canvas leg (#9369 Codex P2 x2): fetch with the LIVE template
+    // selection (a switch during the promote confirm must not leave
+    // the slot canvas on the pre-switch template while the preview
+    // leg above already uses the live one), and propagate failure:
+    // a rejected canvas reload is a partially-failed refresh, so it
+    // arms/retains the revisionRefreshError retry state instead of
+    // reporting success over an empty canvas. The retry re-runs this
+    // whole refresh, including this leg.
+    const liveCanvasTemplateId = templateIdRef.current;
+    if (liveCanvasTemplateId == null) {
+      setRevisionRefreshError(
+        message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED),
+      );
+      return false;
+    }
+    const canvasRefreshed = await applyCanvasRefresh(
+      true,
+      isCurrent,
+      liveCanvasTemplateId,
+    );
+    if (!canvasRefreshed) {
+      if (isCurrent()) {
+        setRevisionRefreshError(
+          message(ASSEMBLY_MSG.PAGE_STATE_REFRESH_FAILED),
+        );
+      }
+      return false;
+    }
+    if (!isCurrent()) {
+      return false;
+    }
+    setRevisionRefreshError(null);
+    return true;
   }
 
   /**
@@ -5216,7 +5309,11 @@ export function AssemblyHost({
       incrementalUnapproveBusy ||
       incrementalRemoveBusy ||
       slotMutationBusy ||
-      slotMutationLockRef.current
+      slotMutationLockRef.current ||
+      // Codex P2 (#9369): the retry is a revision refresh, so it must
+      // also refuse underneath an in-flight widget-asset scope change.
+      assetActionBusyKey != null ||
+      assetActionBusyRef.current
     ) {
       return;
     }
@@ -6356,15 +6453,19 @@ export function AssemblyHost({
     ownerContentId: number,
     ownerId: string,
   ): Promise<boolean> {
-    // Owner/generation guard (#9423): the asset action captured the item it
-    // belongs to. If the author already navigated away, do not start a
-    // reload or claim the page-override generation — a stale reload must
-    // neither install the old item's document on the new item nor
-    // invalidate the new item's pending mount read.
+    // Owner/generation guard (#9423 + #9369): the asset action captured
+    // the item it belongs to. If the author already navigated away, do
+    // not start a reload or claim the page-override generation — a stale
+    // reload must neither install the old item's document on the new
+    // item nor invalidate the new item's pending mount read. Claiming
+    // the next generation also makes this reload the only read that may
+    // install the post-asset-change document; a newer owner bumping
+    // the generation mid-fetch drops this late response.
     if (activeContentIdRef.current !== ownerId) {
       return false;
     }
     const gen = ++pageOverridesGenRef.current;
+    pageOverridesPendingRef.current = true;
     const fresh = await freshOverrideContextForSave(ownerContentId);
     if (
       gen !== pageOverridesGenRef.current ||
@@ -6372,9 +6473,11 @@ export function AssemblyHost({
     ) {
       return false;
     }
+    pageOverridesPendingRef.current = false;
     if (fresh == null) {
       return false;
     }
+    pageOverrideContextRef.current = fresh;
     setPageOverrideContext(fresh);
     const regions = Array.isArray(fresh.page.body) ? fresh.page.body : [];
     setPageRegionsBaseline(regions);
@@ -6411,6 +6514,13 @@ export function AssemblyHost({
       contentId == null ||
       pageOverrideContext == null ||
       assetActionBusyKey != null ||
+      assetActionBusyRef.current ||
+      // Codex P2 (#9369): refuse underneath a revision write / its
+      // failed-refresh retry state. The ref-based ownership check
+      // covers dialogs opened before the revision flight started;
+      // revision writes reciprocally refuse while this action is busy
+      // (revisionWriteBlocked).
+      revisionWriteOwnsItem() ||
       (kind === "promote" && target == null)
     ) {
       return;
@@ -6431,13 +6541,15 @@ export function AssemblyHost({
     // promote/detach continuation that resolves after the author navigated
     // must drop silently instead of reloading the old item's overrides,
     // reporting its success/failure notice on the new item, or clearing a
-    // newer item's busy key.
+    // newer item's busy key. The busy ref is claimed here (#9369) so
+    // revision writes see it even in a stale render closure.
     const assetOwnerContentId = contentId;
     const assetOwnerId = String(assetOwnerContentId);
     const assetOwnerEpoch = lifecycleGenRef.current;
     const staleAssetOwner = (): boolean =>
       assetOwnerEpoch !== lifecycleGenRef.current ||
       activeContentIdRef.current !== assetOwnerId;
+    assetActionBusyRef.current = true;
     setAssetActionBusyKey(`${regionName}:${widgetIndex}`);
     setLayoutOverrideNotice(null);
     try {
@@ -6478,7 +6590,12 @@ export function AssemblyHost({
       setLayoutOverrideNoticeRole("alert");
       setLayoutOverrideNotice(message(failedKey));
     } finally {
+      // Release only for the item that acquired the lock (#9423 +
+      // #9369): a stale completion after navigation must not clear a
+      // newer item's asset busy flag/key (the per-item reset already
+      // cleared this owner's).
       if (!staleAssetOwner()) {
+        assetActionBusyRef.current = false;
         setAssetActionBusyKey(null);
       }
     }
@@ -7695,7 +7812,8 @@ export function AssemblyHost({
               incrementalApproveBusy ||
               incrementalUnapproveBusy ||
               incrementalRemoveBusy ||
-              slotMutationBusy
+              slotMutationBusy ||
+              assetActionBusyKey != null
             }
             onClick={() => void handleRestoreOpen()}
           >
@@ -7986,6 +8104,7 @@ export function AssemblyHost({
                 incrementalUnapproveBusy ||
                 incrementalRemoveBusy ||
                 slotMutationBusy ||
+                assetActionBusyKey != null ||
                 restoreRevisions.length === 0 ||
                 !restoreRestorable ||
                 parseRevisionId(restoreSelected) == null
@@ -8384,7 +8503,8 @@ export function AssemblyHost({
                 incrementalApproveBusy ||
                 incrementalUnapproveBusy ||
                 incrementalRemoveBusy ||
-                slotMutationBusy
+                slotMutationBusy ||
+                assetActionBusyKey != null
               }
               onClick={() => void handleRetryRevisionRefresh()}
             >
